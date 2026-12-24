@@ -523,12 +523,12 @@ fn refusing_or_cancelling_an_inset_keeps_the_accepted_fragment() {
     fresh.insert(Some(fresh_root), moved.clone());
     assert_eq!(
         actual,
-        run(
+        run_only(
             fresh,
             fresh_root,
             ConstraintSpace::default(),
             flex_factory,
-            1
+            |job| job.step(&mut Budget::new(1)),
         )
         .0
     );
@@ -711,6 +711,9 @@ fn every_slice_matches_uninterrupted_layout() {
         run(t, root, ConstraintSpace::default(), flex_factory, u32::MAX).0
     );
 }
+
+#[path = "support/balance.rs"]
+mod balance;
 
 #[path = "support/captures.rs"]
 mod captures;

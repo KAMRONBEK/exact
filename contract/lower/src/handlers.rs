@@ -39,17 +39,18 @@ impl Lowerer<'_> {
         locals: u16,
         handlers: &mut Vec<(EventKind, ActionsId, Vec<Code>)>,
     ) -> Result<(), LowerError> {
-        // HTML submits implicitly from a single-line input, never a
-        // textarea, whose Enter breaks the line: one behaviour on
-        // every host.
         if event == "submit" && tag == "textarea" {
             return err(
                 "lower-handler-tag",
-                "a `textarea` has no `submit`: its Enter breaks the line, as HTML's does; for Enter to send, take the key's event (`keydown=compose` with `action compose(k: string, e: KeyboardEvent)`) and, when `k == \"Enter\" and not e.shiftKey`, send and call `preventDefault()`",
+                "a `textarea` has no `submit` because Return inserts a newline. \
+                 For multiline text, use `textarea bind=draft` followed by `button \"Send\" press=send`. \
+                 To send on Return, use a single-line `input bind=draft submit=send`. \
+                 Keep the field's label.",
                 a.span,
             );
         }
-        if (event == "beforeinput" || event == "selectionchange" && !crate::tags::paragraph(tag))
+        if (matches!(event, "beforeinput" | "compositionend")
+            || event == "selectionchange" && matches!(tag, "input" | "textarea"))
             && !contract_syntax::edits_text(control)
         {
             return err(
@@ -123,7 +124,11 @@ impl Lowerer<'_> {
                 a.span,
             );
         }
-        let codes = self.handler_args(args, scope, locals)?;
+        let codes = if Ty::list_action(action_param_tys) {
+            self.list_event(tag, ai, a.span, scope, locals)?
+        } else {
+            self.handler_args(args, scope, locals)?
+        };
         let kind = EventKind::from_name(event).expect("tag table admitted an unknown handler");
         handlers.push((kind, self.actions[ai], codes));
         Ok(())

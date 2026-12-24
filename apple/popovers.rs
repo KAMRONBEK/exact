@@ -496,8 +496,31 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             && plan.code_at(left.subject) == plan.code_at(right.subject)
     };
     let names = |id, root| same_guard(id, root) && expr(id, Popovertarget) == expr(root, Id);
+    let separator = |id| {
+        let node = plan.node(id);
+        node.node_type == NodeType::View as u8
+            && node.handlers.len == 0
+            && standalone(plan, &node)
+            && !has(id, Popovertarget)
+            && child_ids(id).is_empty()
+            && (word(id, AccessibilityRole).as_deref() == Some("separator")
+                || (!has(id, AccessibilityRole) && word(id, SemanticTag).as_deref() == Some("hr")))
+    };
+    // Check the definition. A conditional list can have no mounted actions later.
+    let has_items = |menu| children(menu).any(|id| !separator(id));
     let choice = |id: NodesId, root| {
-        let_or_return!(&[label] = child_ids(id) => false);
+        return_if!(separator(id) => true);
+        let labels = match child_ids(id) {
+            [image, rest @ ..] if plan.node(*image).node_type == NodeType::Image as u8 => {
+                return_if!(plan.node(*image).parent != Some(id)
+                    || !prop(*image, ImageSource).is_some_and(|b| {
+                        all_closed_words(plan, &b, |s| exact_core_plan::button_symbol(s).is_some())
+                    }) => false);
+                rest
+            }
+            labels => labels,
+        };
+        return_if!(!(1..=2).contains(&labels.len()) => false);
         button(id)
             && match word(id, AccessibilityRole).as_deref() {
                 Some("menuitemradio") => has(id, AccessibilityChecked),
@@ -508,7 +531,7 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
                 || word(root, Id).is_some_and(|s| word(id, Popovertarget) == Some(s)))
             && word(id, Popovertargetaction).is_some_and(|s| is_popover_hide_action(&s))
             && handles(&plan.node(id), EventKind::Press)
-            && text_label(id, label)
+            && labels.iter().all(|&label| text_label(id, label))
     };
     let opener = |id, root| {
         button(id)
@@ -536,7 +559,7 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             && children(parent).all(|id| {
                 id == root || prop(id, Id).is_none_or(|b| all_closed_words(plan, &b, |s| s != name))
             })
-            && children(root).next().is_some()
+            && has_items(root)
             && children(root).all(|id| choice(id, root)))
         .then_some(opener)
     };
@@ -642,8 +665,7 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
     let leaf = crate::classify::leaf_test(plan);
     let read = |n| {
         let node = plan.node(n);
-        return_if!(exact_core_plan::visibility::passive_hidden_text(plan, &node) && leaf(n) =>
-            fact::HIDDEN);
+        return_if!(mounts.hidden_content(n, &leaf) => fact::HIDDEN);
         fact::from_attrs(BarAttrs {
             node_type: NodeType::from_wire(node.node_type),
             role: word(n, AccessibilityRole).as_deref(),
@@ -808,6 +830,9 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
         }) {
             continue;
         }
+        if !has_items(root) {
+            continue;
+        }
         let mut actions = Vec::new();
         let mut groups = BTreeSet::new();
         if !children(root).all(|id| {
@@ -819,14 +844,13 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             return_if!(group == root
                 || targets.next().is_some()
                 || !groups.insert(group)
-                || child_ids(group).is_empty() => false);
+                || !has_items(group) => false);
             actions.push(group);
             children(group).all(|child| {
                 actions.push(child);
                 choice(child, root)
             })
-        }) || actions.is_empty()
-        {
+        }) {
             continue;
         }
         let is_back = |id| {
@@ -875,6 +899,10 @@ pub fn anchored<'p>(
         plan.node(site).node_type == NodeType::View as u8
             && (menus.contains(&site) || panels.as_ref().is_some_and(|ids| ids.contains(&site)))
     }
+}
+
+pub fn has_panel(plan: &Plan) -> bool {
+    panel_nodes(plan).is_some_and(|nodes| !nodes.is_empty())
 }
 
 /// The engine resolves ordinary invocations by id. A repeated route or a

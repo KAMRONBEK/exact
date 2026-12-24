@@ -70,6 +70,9 @@ public final class ExactSDKHost {
   private struct Request {
     let call: CallContext
     let live: () -> Bool
+    var resolve: ((_ starting: Bool) -> ExactPresenter?)?
+    var presenting = false
+    var ownsPresentation: Bool { !presenting || resolve?(false) != nil }
     var module: ObjectIdentifier?
     var grants: Set<String> = []
   }
@@ -87,9 +90,9 @@ public final class ExactSDKHost {
 
   // Multiple sessions can share a window. Reserve the presenting surface
   // even before the SDK has installed its sheet or child controller.
-  fileprivate func reserveWindow() throws -> () -> Void {
+  private func reserveWindow(_ window: NSObject) throws -> () -> Void {
     let key = UnsafeRawPointer(Unmanaged.passUnretained(Self.presenterKey).toOpaque())
-    guard let window = anchor?.window, objc_getAssociatedObject(window, key) == nil else {
+    guard objc_getAssociatedObject(window, key) == nil else {
       throw ModuleCallError.busy(resource: "presentation")
     }
     let reservation = NSObject()
@@ -108,9 +111,21 @@ public final class ExactSDKHost {
   public init() { self.anchor = nil }
   public init(anchor: ExactNativeView) { self.anchor = anchor }
 
-  public func begin(_ call: CallContext, live: @escaping () -> Bool) {
+  public func begin(
+    _ call: CallContext, resolve: ((Bool) -> ExactPresenter?)? = nil, live: @escaping () -> Bool
+  ) {
     guard !closed, requests[call.requestId] == nil else { return }
-    requests[call.requestId] = Request(call: call, live: live)
+    requests[call.requestId] = Request(call: call, live: live, resolve: resolve)
+  }
+
+  public func ownsPresentation(_ ticket: UInt64) -> Bool {
+    requests[ticket]?.ownsPresentation == true
+  }
+
+  public func retireDetachedPresentation() -> UInt64? {
+    guard let ticket = slots["presentation"]?.ticket, !ownsPresentation(ticket) else { return nil }
+    retire(ticket)
+    return ticket
   }
 
   public func bind(_ module: ExactModuleContext, _ call: CallContext, grants: Set<String>) {
@@ -131,6 +146,7 @@ public final class ExactSDKHost {
   public func close() {
     closed = true
     for ticket in Array(requests.keys) { retire(ticket) }
+    closePickedFiles(self)
     anchor = nil
   }
 
@@ -146,30 +162,37 @@ public final class ExactSDKHost {
     throws
   {
     guard !closed, let request = requests[call.requestId], request.call == call,
-      request.module == ObjectIdentifier(module), request.live(), !Task.isCancelled
+      request.module == ObjectIdentifier(module), request.live(), request.ownsPresentation,
+      !Task.isCancelled
     else { throw ModuleCallError.cancelled(requestId: call.requestId) }
     if let grant, !request.grants.contains(grant) {
       throw ModuleCallError.grantDenied(capability: grant)
     }
   }
 
-  fileprivate func presenter(_ call: CallContext) throws -> ExactPresenter {
-    guard call.userActivation, call.foreground, let window = anchor?.window else {
-      throw ModuleCallError.declaredRefusal(
-        reason: "Presentation needs a live foreground user action")
-    }
+  fileprivate func reservePresenter(_ call: CallContext) throws -> (ExactPresenter, () -> Void) {
+    let inactive = ModuleCallError.declaredRefusal(
+      reason: "Presentation needs a live foreground user action")
+    guard call.userActivation, call.foreground, let anchor else { throw inactive }
     #if os(macOS)
+      guard let window = anchor.window else { throw inactive }
       guard window.isVisible, NSApp.isActive, window.attachedSheet == nil else {
         throw ModuleCallError.busy(resource: "presentation")
       }
-      return window
+      return (window, try reserveWindow(window))
     #else
-      guard window.windowScene?.activationState == .foregroundActive,
-        let root = window.rootViewController, root.presentedViewController == nil
+      // UIKit detaches the session view while an opaque full-screen route is visible.
+      guard let owner = requests[call.requestId]?.resolve?(true),
+        let window = owner.viewIfLoaded?.window,
+        window.windowScene?.activationState == .foregroundActive,
+        anchor.window == nil || anchor.window === window, owner.presentedViewController == nil,
+        !owner.isBeingPresented, !owner.isBeingDismissed, owner.transitionCoordinator == nil
       else {
         throw ModuleCallError.busy(resource: "presentation")
       }
-      return root
+      let release = try reserveWindow(window)
+      requests[call.requestId]?.presenting = true
+      return (owner, release)
     #endif
   }
 
@@ -189,7 +212,9 @@ public final class ExactSDKHost {
         }
         let reply = ExactSDKReply<Value> { [weak self, weak slot] result in
           guard let self, let slot, self.slots[key] === slot else { return false }
-          guard let request = self.requests[call.requestId], request.live() else {
+          guard let request = self.requests[call.requestId], request.live(),
+            request.ownsPresentation
+          else {
             self.cancel(key, slot)
             return false
           }
@@ -239,11 +264,13 @@ extension ExactModuleContext {
     start: @MainActor (ExactPresenter, ExactSDKReply<Value>) throws -> () -> Void
   ) async throws -> Value {
     let host = try sdk(call)
-    let presenter = try host.presenter(call)
-    let release = try host.reserveWindow()
+    let (presenter, release) = try host.reservePresenter(call)
     defer { release() }
     return try await host.run(call, module: self, key: "presentation") { reply in
       try start(presenter, reply)
     }
   }
 }
+
+// The file provider supplies the concrete overload only for apps with a temporary file grant.
+private func closePickedFiles(_: some AnyObject) {}

@@ -71,6 +71,9 @@ extension ExactMacAppDelegate {
         abs(list.mainAxis().offset - 1200) < 1
       else { fatalError("lost list position \(list.mainAxis().offset)") }
     }
+    let symbol = NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: nil)!
+    let systemBack = NSButton(image: symbol, target: nil, action: nil).accessibilityLabel()!
+    precondition(systemBack == (expectsWorker ? "رجوع" : "戻る"), "system Back was \(systemBack)")
     for visit in 0..<2 {
       guard host.performAccessiblePress(find("open-30")!) else { fatalError("link refused") }
       until("conversation") {
@@ -192,6 +195,37 @@ extension ExactMacAppDelegate {
         }), item.isEnabled
       else { fatalError("missing native Back") }
       checkProjection("previous")
+      func checkBack(_ name: String) {
+        let items = window.toolbar!.items.filter { $0.itemIdentifier == item.itemIdentifier }
+        let toolbar = window.accessibilityChildren()?.compactMap { $0 as? NSAccessibilityProtocol }
+          .first { $0.accessibilityRole() == .toolbar }
+        let buttons = toolbar?.accessibilityChildren()?.compactMap {
+          $0 as? NSAccessibilityProtocol
+        }
+        .filter { $0.accessibilityRole() == .button }
+        guard items.count == 1, items.first === item, item.label == name,
+          item.image?.accessibilityDescription == name,
+          buttons?.map({ $0.accessibilityLabel() }) == [name]
+        else { fatalError("Expected one \(name), got \(items.map(\.label))") }
+      }
+      checkBack(systemBack)
+      func pixels(_ image: NSImage, _ direction: NSUserInterfaceLayoutDirection) -> Data {
+        let cg = image.cgImage(
+          forProposedRect: nil, context: nil,
+          hints: [.userInterfaceLayoutDirection: direction.rawValue])!
+        return cg.dataProvider!.data! as Data
+      }
+      let image = item.image!
+      precondition(pixels(image, .leftToRight) == pixels(symbol, .leftToRight))
+      precondition(pixels(image, .rightToLeft) == pixels(symbol, .rightToLeft))
+      precondition(pixels(image, .leftToRight) != pixels(image, .rightToLeft))
+      for ranked in [true, false] {
+        precondition(host.performAccessiblePress(find("reorder")!))
+        until("Back label") {
+          host.snapshot?.text(find("order")!) == (ranked ? "Ranked" : "Natural")
+        }
+        checkBack(ranked ? "Return to Library" : systemBack)
+      }
       let origin = pane.flippedDoc.convert(NSPoint.zero, to: nil).y
       guard let pause = find("pause"), let header = find("detail-header")
       else { fatalError("missing header") }
@@ -620,6 +654,21 @@ extension ExactMacAppDelegate {
       else { fatalError("unreachable toolbar control \(label)") }
       return control
     }
+    for escape in [false, true] {
+      if escape {
+        precondition(paneWindow.makeFirstResponder(nil))
+        sendKey("\u{1B}", code: 53, to: paneWindow)
+      } else {
+        button(paneWindow, "Cancel").performClick(nil)
+      }
+      until("one discard prompt") {
+        if find("editor") == nil { fatalError("Lost the edited sheet on escape=\(escape)") }
+        return appOpenDialogsCount(host) == 1
+      }
+      precondition(host.performAccessiblePress(find("keep-editing")!))
+      until("keep the draft") { appOpenDialogsCount(host) == 0 }
+      precondition(field.string == draft + "jk")
+    }
     mouse(.leftMouseDown)
     expectMore("D")
     precondition(host.performAccessiblePress(find("review-send")!))
@@ -679,7 +728,7 @@ extension ExactMacAppDelegate {
     checkPresentation(host.performAccessiblePress(find("open-page")!))
     until("push within proof") { mounted("page")?.bounds.size == proofSize }
     checkPresentation(proof.isHidden && editor.isHidden && mounted("page")?.superview === pane)
-    checkPresentation(labels() == ["Back"] && appToolbarBack(host)?.id == find("proof-back"))
+    checkPresentation(labels() == [systemBack] && appToolbarBack(host)?.id == find("proof-back"))
     checkPresentation(host.performAccessiblePress(find("open-options")!))
     until("options over proof page") { mounted("options")?.window?.sheetParent === paneWindow }
     let options = mounted("options")!.window!
@@ -843,7 +892,9 @@ extension ExactMacAppDelegate {
     checkPresentation(host.performNavigationBack())
     until("proof restored") { find("page") == nil && !proof.isHidden && labels() == ["Finish"] }
     button(paneWindow, "Finish").performClick(nil)
-    until("editor after proof") { find("proof") == nil && !editor.isHidden && labels() == ["Save"] }
+    until("editor after proof") {
+      find("proof") == nil && !editor.isHidden && labels() == ["Cancel", "Save"]
+    }
     checkPresentation(editor.superview === pane && paneWindow.title == "Compose")
     checkEdges(23, proofSize)
     checkPresentation(paneWindow.firstResponder === opener)
@@ -880,7 +931,7 @@ extension ExactMacAppDelegate {
     precondition(attached == pixel.frame, "wrong initial sheet origin")
     until("address allocation") { address.bounds.size == pane.bounds.size }
     precondition(editor.isHidden && editor.superview === pane)
-    precondition(labels().contains("Back"))
+    precondition(labels().contains(systemBack))
     let lock = mounted("lock")!
     precondition(paneWindow.makeFirstResponder(lock), "Lock focus refused")
     sendKey("j", code: 38, to: paneWindow)
@@ -1014,7 +1065,7 @@ extension ExactMacAppDelegate {
     sendKey(" ", code: 49, to: paneWindow)
     until("disabled modal Back") { appToolbarBack(host)?.enabled == false }
     paneWindow.toolbar?.validateVisibleItems()
-    guard let item = paneWindow.toolbar?.items.first, item.label == "Back", !item.isEnabled,
+    guard let item = paneWindow.toolbar?.items.first, item.label == systemBack, !item.isEnabled,
       appToolbarBack(host)?.id == find("cancel"), !host.performNavigationBack()
     else { fatalError("disabled modal Back left the address picker") }
     precondition(host.performAccessiblePress(find("lock")!))
@@ -1198,6 +1249,11 @@ extension ExactMacAppDelegate {
     checkCapture(host)
     precondition(host.performAccessiblePress(find("compose")!))
     until("new sheet") { mounted("editor")?.window?.sheetParent === window }
+    let clean = mounted("editor")!.window!
+    button(clean, "Cancel").performClick(nil)
+    until("clean Cancel") { clean.sheetParent == nil && macInputWindow(host) === window }
+    precondition(appOpenDialogsCount(host) == 0 && host.performAccessiblePress(find("compose")!))
+    until("compose again") { mounted("editor")?.window?.sheetParent === window }
     let dialogs = MacDialogHost(background: false)
     dialogs.host = host
     host.dialogHostStorage = dialogs

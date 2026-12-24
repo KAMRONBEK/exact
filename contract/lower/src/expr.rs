@@ -9,6 +9,10 @@ use contract_types::{Ref, Scope, Ty};
 use exact_plan::asm::Asm;
 use exact_plan::{Opcode, Stdlib};
 
+mod records;
+pub(crate) use records::field_operand;
+use records::{compile_record_update, record};
+
 pub(crate) struct LocalScope<'a> {
     pub(crate) scope: &'a Scope,
     pub(crate) locals: &'a mut u16,
@@ -165,16 +169,7 @@ fn prepare_value(
     scope: &Scope,
 ) -> Result<Option<Ty>, LowerError> {
     if l.fn_budget.depth > 0 {
-        if l.fn_budget.steps >= MAX_FN_STEPS {
-            return err(
-                "lower-fn-size",
-                format!(
-                    "`fn` expansion exceeded {MAX_FN_STEPS} steps: each `fn` call expands inline; move shared work into a `derive`"
-                ),
-                e.span(),
-            );
-        }
-        l.fn_budget.steps += 1;
+        l.fn_budget.charge(1, e.span())?;
     }
     if !scope.in_action() {
         if let Some((row, ty)) = l.shared_expression(e, scope)? {
@@ -194,12 +189,16 @@ pub(crate) struct FnBudget {
     depth: u32,
     expansions: u32,
     steps: u32,
+    shared: std::collections::HashMap<String, Option<(exact_plan::FunctionsId, u32)>>,
     ternary_types: std::collections::HashMap<*const Expr, Option<Ty>>,
 }
 
 const MAX_FN_DEPTH: u32 = 32;
 const MAX_FN_EXPANSIONS: u32 = 4096;
 const MAX_FN_STEPS: u32 = 32_768;
+
+#[path = "functions.rs"]
+mod functions;
 
 // A shared read can compile its own body. Reserve the emitter's frame only
 // once the expression will be emitted here.
@@ -245,124 +244,19 @@ fn emit(
             asm.simple(Opcode::None);
             Ty::Option(Box::new(Ty::Unknown))
         }
-        // `[a, b]` (LLP 1088 §9.1): the items, then `List n`.
-        Expr::List(items, span) => {
-            let mut item = Ty::Unknown;
-            for x in items {
-                let t = compile(l, asm, x, scope, locals)?;
-                item = item.unify(&t).unwrap_or(Ty::Unknown);
-            }
-            asm.list(members(items.len(), *span)?);
-            Ty::List(Box::new(item))
-        }
+        Expr::List(items, span) => compile_list(l, asm, items, *span, scope, locals)?,
         Expr::Some(inner, _) => {
+            if let Some(chain) = l.types.shapes.expand_optional_chain(inner) {
+                return compile(l, asm, &chain, scope, locals);
+            }
             let t = compile(l, asm, inner, scope, locals)?;
             asm.simple(Opcode::Some);
             Ty::Option(Box::new(t))
         }
         Expr::Template(parts, _) => compile_template(l, asm, parts, scope, locals)?,
-        Expr::Ident(name, span) => match scope.lookup(name) {
-            Some((Ref::Slot(i), t)) => {
-                asm.load_slot(l.slots[i as usize]);
-                t.clone()
-            }
-            Some((Ref::Derive(i), t)) => {
-                asm.load_derive(l.derives[i as usize]);
-                t.clone()
-            }
-            Some((Ref::Resource(i), t)) => {
-                asm.load_resource(l.resources[i as usize]);
-                t.clone()
-            }
-            Some((Ref::Mutation(i), t)) => {
-                asm.load_slot(l.mutation_slots[i as usize]);
-                t.clone()
-            }
-            Some((Ref::Param(i), t)) => {
-                asm.load_param(crate::operand(i as usize, *span, |most| {
-                    format!("`{name}` is parameter {i}, past the {most} an instruction reads: give the action fewer parameters, or pass a record")
-                })?);
-                t.clone()
-            }
-            Some((Ref::Item(d), t)) => {
-                asm.load_item(d as u16);
-                t.clone()
-            }
-            Some((Ref::Index(d), t)) => {
-                asm.load_index(d as u16);
-                t.clone()
-            }
-            Some((Ref::Bound(d), t)) => {
-                asm.load_bound(d as u16);
-                t.clone()
-            }
-            Some((Ref::Local(i), t)) => {
-                asm.load_local(i as u16);
-                t.clone()
-            }
-            Some((Ref::Prop(i), t)) => match l.components.active_props.get(i as usize).copied().flatten() {
-                Some(id) => {
-                    asm.load_derive(id);
-                    t.clone()
-                }
-                None => {
-                    return err(
-                        "lower-prop-in-root",
-                        format!("`{name}` is a prop; props are inlined away"),
-                        *span,
-                    )
-                }
-            },
-            Some((Ref::Action(_), _)) => {
-                return err(
-                    "lower-action-as-value",
-                    format!("`{name}` is an action, not a value"),
-                    *span,
-                )
-            }
-            None => {
-                if l.types.shapes.static_data.contains_key(name) {
-                    l.emit_static_data_ref(asm, name, *span)?
-                } else {
-                    return err(
-                        "lower-unknown-name",
-                        format!("unknown name `{name}`"),
-                        *span,
-                    );
-                }
-            }
-        },
+        Expr::Ident(name, span) => return compile_name(l, asm, name, *span, scope),
         Expr::Member(obj, field, span) => {
-            if let Some(site) = l.types.shapes.write_id_site(e) {
-                let Some(local) = scope.write_id(site) else {
-                    return err(
-                        "lower-unknown-name",
-                        "read a write result's `id` after a named origin `add` in the same action block",
-                        obj.span(),
-                    );
-                };
-                asm.load_local(local as u16);
-                return Ok(Ty::String);
-            }
-            let t = compile(l, asm, obj, scope, locals)?;
-            if field == "detail" && matches!(&t, Ty::Record(shape) if shape == "MouseEvent") {
-                if let Some(sites) = &mut l.sites {
-                    sites.mouse_detail.get_or_insert(*span);
-                }
-            }
-            let Some((index, ty)) = l.types.shapes.member(&t, field) else {
-                let Ty::Record(shape) = t else {
-                    return err("lower-not-a-record", format!("`{t}` has no fields"), *span);
-                };
-                return err(
-                    "lower-unknown-field",
-                    format!("`{shape}` has no field `{field}`"),
-                    *span,
-                );
-            };
-            let ty = ty.clone();
-            asm.field(field_operand(index, field, *span)?);
-            ty
+            compile_member(l, asm, e, obj, field, *span, ValueScope(scope, locals, motion))?
         }
         Expr::Call(name, args, span) => return compile_call(l, asm, name, args, *span, ValueScope(scope, locals, motion)),
         Expr::RecordUpdate { base, fields, span } => {
@@ -442,12 +336,7 @@ fn emit(
             name, value, body, ..
         } => compile_let(l, asm, name, value, body, ValueScope(scope, locals, motion))?,
         Expr::Typed(value, ty, span) => {
-            let t = compile_value(l, asm, value, scope, locals, motion)?;
-            contract_types::ascribe(&t, value, ty, &l.types.shapes, *span, scope).map_err(|e| LowerError {
-                id: e.id,
-                message: e.message,
-                span: e.span,
-            })?
+            compile_typed(l, asm, value, ty, *span, ValueScope(scope, locals, motion))?
         }
         Expr::Arrow { span, .. } => {
             return err(
@@ -457,6 +346,120 @@ fn emit(
             )
         }
     })
+}
+
+/// `[a, b]` (LLP 1088 §9.1): the items, then `List n`.
+#[inline(never)]
+fn compile_list(
+    l: &mut Lowerer<'_>,
+    asm: &mut Asm,
+    items: &[Expr],
+    span: Span,
+    scope: &Scope,
+    locals: &mut u16,
+) -> Result<Ty, LowerError> {
+    let mut item = Ty::Unknown;
+    for x in items {
+        let t = compile(l, asm, x, scope, locals)?;
+        item = item.unify(&t).unwrap_or(Ty::Unknown);
+    }
+    asm.list(members(items.len(), span)?);
+    Ok(Ty::List(Box::new(item)))
+}
+
+#[inline(never)]
+fn compile_member(
+    l: &mut Lowerer<'_>,
+    asm: &mut Asm,
+    e: &Expr,
+    obj: &Expr,
+    field: &str,
+    span: Span,
+    ValueScope(scope, locals, _): ValueScope<'_>,
+) -> Result<Ty, LowerError> {
+    if let Some(site) = l.types.shapes.write_id_site(e) {
+        let Some(local) = scope.write_id(site) else {
+            return err(
+                "lower-unknown-name",
+                "read a write result's `id` after a named origin `add` in the same action block",
+                obj.span(),
+            );
+        };
+        asm.load_local(local as u16);
+        return Ok(Ty::String);
+    }
+    let t = compile(l, asm, obj, scope, locals)?;
+    if let (Ty::Record(shape), Some(sites)) = (&t, &mut l.sites) {
+        sites.read_event_field(shape, field, span, Some((obj, scope)));
+    }
+    let Some((index, ty)) = l.types.shapes.member(&t, field) else {
+        let Ty::Record(shape) = t else {
+            return err("lower-not-a-record", format!("`{t}` has no fields"), span);
+        };
+        return err(
+            "lower-unknown-field",
+            format!("`{shape}` has no field `{field}`"),
+            span,
+        );
+    };
+    let ty = ty.clone();
+    asm.field(field_operand(index, field, span)?);
+    Ok(ty)
+}
+
+#[inline(never)]
+fn compile_typed(
+    l: &mut Lowerer<'_>,
+    asm: &mut Asm,
+    value: &Expr,
+    ty: &contract_syntax::TypeExpr,
+    span: Span,
+    ValueScope(scope, locals, motion): ValueScope<'_>,
+) -> Result<Ty, LowerError> {
+    let t = compile_value(l, asm, value, scope, locals, motion)?;
+    contract_types::ascribe(&t, value, ty, &l.types.shapes, span, scope).map_err(|e| LowerError {
+        id: e.id,
+        message: e.message,
+        span: e.span,
+    })
+}
+
+// Keep name diagnostics off the recursive path through binary expressions and derives.
+#[inline(never)]
+fn compile_name(
+    l: &mut Lowerer<'_>,
+    asm: &mut Asm,
+    name: &str,
+    span: Span,
+    scope: &Scope,
+) -> Result<Ty, LowerError> {
+    let Some((reference, ty)) = scope.lookup(name) else {
+        if l.types.shapes.data(name).is_some() {
+            return l.emit_static_data_ref(asm, name, span);
+        }
+        return err("lower-unknown-name", format!("unknown name `{name}`"), span);
+    };
+    match reference {
+        Ref::Slot(i) => asm.load_slot(l.slots[i as usize]),
+        Ref::Derive(i) => asm.load_derive(l.derives[i as usize]),
+        Ref::Resource(i) => asm.load_resource(l.resources[i as usize]),
+        Ref::Mutation(i) => asm.load_slot(l.mutation_slots[i as usize]),
+        Ref::Param(i) => asm.load_param(crate::operand(i as usize, span, |most| {
+            format!("`{name}` is parameter {i}, past the {most} an instruction reads: give the action fewer parameters, or pass a record")
+        })?),
+        Ref::Item(d) => asm.load_item(d as u16),
+        Ref::Index(d) => asm.load_index(d as u16),
+        Ref::Bound(d) => asm.load_bound(d as u16),
+        Ref::Local(i) => asm.load_local(i as u16),
+        Ref::Prop(i) => {
+            let Some(id) = l.components.active_props.get(i as usize).copied().flatten() else {
+                return err("lower-prop-in-root", format!("`{name}` is a prop; props are inlined away"), span);
+            };
+            asm.load_derive(id)
+        }
+        Ref::Action(_) => return err("lower-action-as-value", format!("`{name}` is an action, not a value"), span),
+    };
+    Ok(ty.clone())
 }
 
 // Keep `compile`'s stack frame small for deeply nested expression trees in debug builds.
@@ -563,6 +566,45 @@ fn compile_call(
     span: contract_syntax::Span,
     ValueScope(scope, locals, motion): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
+    if let (contract_syntax::LOCAL_ID_KEY, [key]) = (name, args) {
+        if compile(l, asm, key, scope, locals)? != Ty::String {
+            asm.call(Stdlib::ToString);
+        }
+        // Keep authored keys containing ':' or '%' inside their own segment.
+        asm.call(Stdlib::EncodeURIComponent);
+        return Ok(Ty::String);
+    }
+    if let (crate::list_actions::PENDING, [Expr::Number(id, _)]) = (name, args) {
+        asm.pending_mutation(exact_plan::MutationsId(*id as u32));
+        return Ok(Ty::Bool);
+    }
+    if name == crate::collection::GRIP_NAME {
+        // The admitted loop's current item is its string key. Evaluate the label once.
+        let prefix = l.b.str("Reorder ");
+        let fallback = |asm: &mut Asm| {
+            asm.str(prefix).load_item(0).simple(Opcode::Concat);
+        };
+        if let [label] = args {
+            if !compile(l, asm, label, scope, locals)?.is_string() {
+                return err(
+                    "lower-attr-type",
+                    "Give the grip a string `aria-label` or omit it to name the row by its key.",
+                    span,
+                );
+            }
+            let blank = asm.label();
+            let end = asm.label();
+            asm.bind_local().load_local(*locals).call(Stdlib::Trim);
+            asm.str(l.b.str("")).simple(Opcode::Ne).jump_if_false(blank);
+            asm.load_local(*locals).jump(end);
+            asm.place(blank);
+            fallback(asm);
+            asm.place(end).drop_local();
+        } else {
+            fallback(asm);
+        }
+        return Ok(Ty::String);
+    }
     if let (contract_syntax::COMPOSITE_KEY, [first, second]) = (name, args) {
         let colon = l.b.str(":");
         let fields = [first, second];
@@ -574,10 +616,54 @@ fn compile_call(
     if name == "formatId" && !l.fns.contains_key(name) {
         return crate::tagged_enums::compile_format_id(l, asm, args, span, scope, locals);
     }
+    if name == "splitCollapsed" && !l.fns.contains_key(name) {
+        let [_, Expr::Str(route, _)] = args else {
+            return err(
+                "type-argument",
+                "splitCollapsed needs a literal split name",
+                span,
+            );
+        };
+        // Share a synchronous source across components and visits. The reader is
+        // qualified by its record shape even when a host loads a plan directly.
+        let Some(&index) = l.types.shapes.route_splits.get(route) else {
+            return err(
+                "type-argument",
+                "splitCollapsed needs a declared split",
+                span,
+            );
+        };
+        if let Some(sites) = &mut l.sites {
+            sites.split_read.get_or_insert(span);
+        }
+        let name = format!("{}:{index}", exact_plan::Plan::SPLIT_READ);
+        let plan = l.b.plan();
+        let existing = plan.resources.iter().position(|r| plan.str(r.name) == name);
+        let id = if let Some(i) = existing {
+            exact_plan::ResourcesId(i as u32)
+        } else {
+            let has_source = plan
+                .sources
+                .iter()
+                .any(|s| plan.str(s.name) == "exactViewport");
+            let boolean = l.ty_id(&Ty::Bool)?;
+            let ty = l.b.record(
+                exact_plan::Plan::SPLIT_READ,
+                &[(&index.to_string(), boolean)],
+            );
+            if !has_source {
+                l.b.source("exactViewport", &[], ty);
+            }
+            l.b.resource(&name, "exactViewport", &[], ty, None)
+        };
+        asm.load_resource(id);
+        asm.field(0);
+        return Ok(Ty::Bool);
+    }
     if name == "path" && !l.fns.contains_key(name) {
         return l.compile_path(asm, args, span, scope, locals);
     }
-    if !l.fns.contains_key(name) && contract_types::strings::is_text_call(name, scope) {
+    if contract_types::strings::is_text_call(name, span, scope, &l.types.shapes) {
         return l.text_call(asm, args, span, scope, locals);
     }
     if let Some(ty) = l.origin_status(asm, name, args, scope) {
@@ -672,11 +758,10 @@ fn compile_call(
         };
         return Ok(Ty::Bool);
     }
-    if contract_types::records::is_record_call(name, &l.types.shapes) {
+    if contract_types::records::builds_record(name, args, span, scope, &l.types.shapes) {
         return record(l, asm, name, args, scope, locals);
     }
     if let Some((f, shared)) = l.fns.get(name).copied() {
-        // Expand in a scope containing only the parameters (LLP 1017 P5).
         if l.fn_budget.depth > MAX_FN_DEPTH {
             return err(
                 "lower-fn-depth",
@@ -684,12 +769,18 @@ fn compile_call(
                 span,
             );
         }
+        let share = !motion && l.fn_budget.shared.contains_key(name);
         let base = *locals;
         let param_tys = l.types.shapes.fns[name].0.clone();
-        let mut params = Vec::with_capacity(f.params.len());
+        let mut params = Vec::new();
         for ((param, arg), want) in f.params.iter().zip(args).zip(param_tys) {
-            let local = argument_local(l, asm, arg, &want, scope, locals)?;
-            params.push((param.name.clone(), local, want));
+            if share {
+                let have = compile(l, asm, arg, scope, locals)?;
+                crate::tagged_enums::coerce_id(asm, &have, &want);
+            } else {
+                let local = argument_local(l, asm, arg, &want, scope, locals)?;
+                params.push((param.name.clone(), local, want));
+            }
         }
         if l.fn_budget.depth == 0 {
             l.fn_budget.expansions = 0;
@@ -699,16 +790,21 @@ fn compile_call(
             return err(
                 "lower-fn-size",
                 format!(
-                    "`{name}` expands past {MAX_FN_EXPANSIONS} calls: each `fn` call expands inline; move shared work into a `derive`"
+                    "`{name}` expands past {MAX_FN_EXPANSIONS} calls: move shared work into a `derive`"
                 ),
                 span,
             );
         }
         l.fn_budget.expansions += 1;
-        let mut inner = Scope::default();
-        inner.push(params);
         l.fn_budget.depth += 1;
-        let body = compile_value(l, asm, shared, &inner, locals, motion);
+        let body = if share {
+            functions::call(l, asm, f, span)
+        } else {
+            // Inline bodies see only their own parameters (LLP 1017 P5).
+            let mut inner = Scope::default();
+            inner.push(params);
+            compile_value(l, asm, shared, &inner, locals, motion)
+        };
         l.fn_budget.depth -= 1;
         body?;
         while *locals > base {
@@ -769,6 +865,8 @@ fn compile_call(
         }
     }
     if f.localized() {
+        l.narrow_weekdays |= f == Stdlib::FormatDate
+            && matches!(args.get(2), Some(Expr::Str(s, _)) if s == "weekday-narrow");
         l.push_format_locale(asm)?;
     }
     asm.call(f);
@@ -837,6 +935,11 @@ fn compile_binary(
                 asm.call(Stdlib::ToString);
             }
             let tb = compile_value(l, asm, b, scope, locals, motion && op == BinOp::Add)?;
+            if matches!(op, BinOp::Eq | BinOp::Ne) {
+                if let Some(sites) = &mut l.sites {
+                    sites.compare_events(&ta, &tb, &l.types.shapes, a.span());
+                }
+            }
             if matches!(op, BinOp::Eq | BinOp::Ne)
                 && matches!(ta, Ty::Id(_, contract_syntax::IdCarrier::String))
                 && matches!(tb, Ty::Id(_, contract_syntax::IdCarrier::Number))
@@ -995,120 +1098,6 @@ fn compile_let(
     Ok(ty)
 }
 
-/// `Shape(field=expr, …)` (LLP 1035.005.000 D3) and `base with { field: expr, … }`
-/// (LLP 1249 D3), checked already: each field's value in declaration order, then
-/// `Record`. An update binds its base once as a local and reads each kept field
-/// from there, compiling `base` once without re-inferring.
-fn record(
-    l: &mut Lowerer<'_>,
-    asm: &mut Asm,
-    shape: &str,
-    args: &[Expr],
-    scope: &Scope,
-    locals: &mut u16,
-) -> Result<Ty, LowerError> {
-    let base = match contract_types::records::base(args) {
-        Some(b) => {
-            compile(l, asm, b, scope, locals)?;
-            asm.bind_local();
-            Some((crate::next_local(locals, b.span())?, b.span()))
-        }
-        None => None,
-    };
-    emit_record_fields(l, asm, shape, args, base, scope, locals)
-}
-
-#[inline(never)]
-fn compile_record_update(
-    l: &mut Lowerer<'_>,
-    asm: &mut Asm,
-    base_expr: &Expr,
-    fields: &[Expr],
-    span: Span,
-    scope: &Scope,
-    locals: &mut u16,
-) -> Result<Ty, LowerError> {
-    let base_ty = compile(l, asm, base_expr, scope, locals)?;
-    let Ty::Record(shape) = base_ty else {
-        return err(
-            "lower-record-base",
-            format!("`with {{ … }}` updates a record value, given `{base_ty}`"),
-            span,
-        );
-    };
-    asm.bind_local();
-    let local = crate::next_local(locals, base_expr.span())?;
-    emit_record_fields(
-        l,
-        asm,
-        &shape,
-        fields,
-        Some((local, base_expr.span())),
-        scope,
-        locals,
-    )
-}
-
-#[cfg(test)]
-std::thread_local! {
-    /// Named-argument visits and field lookups performed by `emit_record_fields`.
-    static RECORD_FIELD_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-fn emit_record_fields(
-    l: &mut Lowerer<'_>,
-    asm: &mut Asm,
-    shape: &str,
-    args: &[Expr],
-    base: Option<(u16, Span)>,
-    scope: &Scope,
-    locals: &mut u16,
-) -> Result<Ty, LowerError> {
-    let fields: Vec<(String, Ty)> = l.types.shapes.map[shape].clone();
-    // Resolve every supplied argument to its declared field slot once, then
-    // emit values in declaration order (`LLP 1184`).
-    let mut overrides: Vec<Option<&Expr>> = vec![None; fields.len()];
-    for arg in args {
-        let Expr::NamedArg(name, value, _) = arg else {
-            continue;
-        };
-        #[cfg(test)]
-        RECORD_FIELD_LOOKUPS.with(|count| count.set(count.get() + 1));
-        if let Some((index, _)) = l.types.shapes.field(shape, name) {
-            overrides[index].get_or_insert(value.as_ref());
-        }
-    }
-    for (i, ((field, want_ty), named)) in fields.iter().zip(overrides).enumerate() {
-        #[cfg(test)]
-        RECORD_FIELD_LOOKUPS.with(|count| count.set(count.get() + 1));
-        match (named, base) {
-            (Some(value), _) => {
-                let have = compile(l, asm, value, scope, locals)?;
-                crate::tagged_enums::coerce_id(asm, &have, want_ty);
-            }
-            (None, Some((local, base_span))) => {
-                asm.load_local(local);
-                asm.field(field_operand(i, field, base_span)?);
-            }
-            (None, None) => {
-                return err(
-                    "lower-record-field",
-                    format!("`{shape}(…)` has no `{field}`"),
-                    args.first().map(Expr::span).unwrap_or_default(),
-                )
-            }
-        }
-    }
-    let ty = Ty::Record(shape.to_owned());
-    let id = l.ty_id(&ty)?;
-    asm.record(id);
-    if base.is_some() {
-        *locals -= 1;
-        asm.drop_local();
-    }
-    Ok(ty)
-}
-
 /// `sortBy(list, callback, direction?)` (@ref LLP 1116.016 §5): the list
 /// bound as the next local, then the roster's `sortBy` on that list, its keys
 /// (a `Map` of the callback over it) and whether it is descending:
@@ -1246,147 +1235,6 @@ fn concat_keeps_legacy_list_tracking_without_declared_maxima() {
         assert_eq!(concat_type(left, right, false), list);
         assert_eq!(concat_type(left, right, true), Ty::Unknown);
     }
-}
-
-#[cfg(test)]
-mod wide_record_tests {
-    use super::RECORD_FIELD_LOOKUPS;
-    use std::fmt::Write as _;
-
-    fn wide_record_program(field_count: usize, partial_update: bool) -> String {
-        let mut src = String::from("type Wide = {\n");
-        for i in 0..field_count {
-            writeln!(src, "  f{i}: number,").unwrap();
-        }
-        src.push_str("}\ncomponent App:\n  state w = Wide(");
-        for (idx, i) in (0..field_count).rev().enumerate() {
-            if idx > 0 {
-                src.push_str(", ");
-            }
-            write!(src, "f{i}={i}").unwrap();
-        }
-        src.push_str(")\n  derive u = w with { ");
-        if partial_update {
-            write!(src, "f{}: 999, f0: 777", field_count - 1).unwrap();
-        } else {
-            for (idx, i) in (0..field_count).rev().enumerate() {
-                if idx > 0 {
-                    src.push_str(", ");
-                }
-                write!(src, "f{i}: {}", i + 1000).unwrap();
-            }
-        }
-        src.push_str(" }\n  view:\n    text `${u.f0}`\n");
-        src
-    }
-
-    fn seeded_quadratic_update_comparisons(field_count: usize) -> usize {
-        // Scanning all N overrides from the start once per declared field for
-        // one reverse-ordered constructor and one reverse-ordered full update.
-        field_count * (field_count + 1)
-    }
-
-    #[test]
-    fn wide_record_lowering_work_scales_linearly_and_emits_declaration_order() {
-        for field_count in [64usize, 128, 256, 512] {
-            let src = wide_record_program(field_count, false);
-            let file = contract_syntax::parse(&src).unwrap();
-            let checked = contract_types::check(&file, crate::tags::style).unwrap();
-            let analysis = contract_analyze::check(&checked).unwrap();
-
-            RECORD_FIELD_LOOKUPS.with(|count| count.set(0));
-            let plan = crate::lower(&checked, &analysis, None)
-                .unwrap_or_else(|e| panic!("field_count={field_count} lower failed: {e}"));
-            let lookups = RECORD_FIELD_LOOKUPS.with(|count| count.get());
-
-            // Constructor + full update: each visits N named args and N declared fields = 4N.
-            let linear_bound = 4 * field_count;
-            assert_eq!(
-                lookups, linear_bound,
-                "field_count={field_count}: expected exact linear work {linear_bound}, got {lookups}"
-            );
-            let seeded = seeded_quadratic_update_comparisons(field_count);
-            assert!(
-                seeded > linear_bound,
-                "field_count={field_count}: seeded quadratic count {seeded} must exceed {linear_bound}"
-            );
-
-            // Verify bytecode emits numeric constants strictly in declaration order
-            // (0..field_count for `w`, 1000..1000+field_count for `u`) despite reverse source order.
-            let decoded = exact_plan::Plan::decode(&plan.encode()).unwrap();
-            let extract_nums = |code: exact_plan::Code| -> Vec<f64> {
-                let mut reader = exact_plan::bytes::Reader::new(decoded.code(code));
-                let mut nums = Vec::new();
-                while !reader.is_empty() {
-                    let opcode = exact_plan::Opcode::from_wire(reader.u8().unwrap()).unwrap();
-                    match opcode {
-                        exact_plan::Opcode::Number => nums.push(reader.f64().unwrap()),
-                        exact_plan::Opcode::LoadSlot
-                        | exact_plan::Opcode::LoadDerive
-                        | exact_plan::Opcode::Record => {
-                            let _ = reader.u32().unwrap();
-                        }
-                        exact_plan::Opcode::LoadLocal | exact_plan::Opcode::Field => {
-                            let _ = reader.u16().unwrap();
-                        }
-                        exact_plan::Opcode::BindLocal
-                        | exact_plan::Opcode::DropLocal
-                        | exact_plan::Opcode::Return => {}
-                        other => panic!("unexpected opcode in wide record body: {other:?}"),
-                    }
-                }
-                nums
-            };
-            let ctor_nums = extract_nums(decoded.slots[0].init);
-            let expected_ctor: Vec<f64> = (0..field_count).map(|i| i as f64).collect();
-            assert_eq!(ctor_nums, expected_ctor);
-
-            let update_nums = extract_nums(decoded.derives[0].body);
-            let expected_update: Vec<f64> = (0..field_count).map(|i| (i + 1000) as f64).collect();
-            assert_eq!(update_nums, expected_update);
-        }
-
-        // Also verify partial `with` update preserves declaration order:
-        // field 0 gets override 777, middle fields read Field(i) from local, last gets 999.
-        let src = wide_record_program(64, true);
-        let file = contract_syntax::parse(&src).unwrap();
-        let checked = contract_types::check(&file, crate::tags::style).unwrap();
-        let analysis = contract_analyze::check(&checked).unwrap();
-        let plan = crate::lower(&checked, &analysis, None).unwrap();
-        let decoded = exact_plan::Plan::decode(&plan.encode()).unwrap();
-        let mut reader = exact_plan::bytes::Reader::new(decoded.code(decoded.derives[0].body));
-        let mut fields_read = Vec::new();
-        let mut nums = Vec::new();
-        while !reader.is_empty() {
-            let opcode = exact_plan::Opcode::from_wire(reader.u8().unwrap()).unwrap();
-            match opcode {
-                exact_plan::Opcode::Number => nums.push(reader.f64().unwrap()),
-                exact_plan::Opcode::Field => fields_read.push(reader.u16().unwrap()),
-                exact_plan::Opcode::LoadSlot
-                | exact_plan::Opcode::LoadDerive
-                | exact_plan::Opcode::Record => {
-                    let _ = reader.u32().unwrap();
-                }
-                exact_plan::Opcode::LoadLocal => {
-                    let _ = reader.u16().unwrap();
-                }
-                exact_plan::Opcode::BindLocal
-                | exact_plan::Opcode::DropLocal
-                | exact_plan::Opcode::Return => {}
-                other => panic!("unexpected opcode in partial wide record update: {other:?}"),
-            }
-        }
-        assert_eq!(nums, vec![777.0, 999.0]);
-        assert_eq!(fields_read, (1u16..63).collect::<Vec<_>>());
-    }
-}
-
-/// A record field's index as the `Field` operand, refused at `span` past the
-/// last index one instruction addresses.
-pub(crate) fn field_operand(index: usize, field: &str, span: Span) -> Result<u16, LowerError> {
-    crate::operand(index, span, |most| {
-        format!("field `{field}` is at index {index} of its record, past {most}, the last a field read addresses: move it and the fields after it into a nested shape")
-    })
 }
 
 /// A list's or a site's member count as its operand, refused at `span`.

@@ -77,6 +77,11 @@ pub(crate) fn classify(
         }
         Ty::Enum(values) => Ok(MatchKind::StringEnum(values)),
         Ty::String => Ok(MatchKind::String),
+        other @ Ty::Option(_) => err(
+            "type-match-subject",
+            format!("`match` on `{other}` needs `case some(x)` or `case none`"),
+            subject.span(),
+        ),
         other => err(
             "type-match-subject",
             format!(
@@ -771,7 +776,12 @@ pub(crate) fn check_view_each(
     };
     let mut inner = scope.clone();
     inner.push_each(var, index, item);
-    match infer(key, &inner, shapes) {
+    check_each_key(key, &inner, shapes, sink);
+    checks::check_view(body, &inner, shapes, sink);
+}
+
+pub(crate) fn check_each_key(key: &Expr, inner: &Scope, shapes: &Shapes, sink: &mut Sink) {
+    match infer(key, inner, shapes) {
         Ok(Ty::String | Ty::Enum(_) | Ty::Id(..) | Ty::Number | Ty::Bool) => {}
         Ok(kt) => sink.push(
             TypeError::new(
@@ -783,7 +793,6 @@ pub(crate) fn check_view_each(
         ),
         Err(e) => sink.push(e),
     }
-    checks::check_view(body, &inner, shapes, sink);
 }
 
 /// Prepare scopes for Option `Node::Match` (returns before recursing so the recursive frame stays small).

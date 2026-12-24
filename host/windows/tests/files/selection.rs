@@ -2,7 +2,7 @@ use super::*;
 use exact_windows::{Display, Held, Input};
 use std::{sync::mpsc, time::Duration};
 
-fn listing(
+pub(super) fn listing(
     names: &[String],
 ) -> (
     tempfile::TempDir,
@@ -29,7 +29,7 @@ fn listing(
     (temp, app, receive, wait)
 }
 
-fn settle(app: &mut Display<DirectoryCalls>, wait: &mpsc::Receiver<()>) {
+pub(super) fn settle(app: &mut Display<DirectoryCalls>, wait: &mpsc::Receiver<()>) {
     let show = |frame, _| Ok(frame);
     while app.host.unanswered() > 0 {
         wait.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -42,7 +42,7 @@ fn settle(app: &mut Display<DirectoryCalls>, wait: &mpsc::Receiver<()>) {
     assert!(app.host.deadline().is_none());
 }
 
-fn key(app: &mut Display<DirectoryCalls>, name: &'static str, held: Held) {
+pub(super) fn key(app: &mut Display<DirectoryCalls>, name: &'static str, held: Held) {
     app.dispatch(Input::Stroke(name, held, false), |frame, _| Ok(frame))
         .unwrap();
 }
@@ -134,7 +134,7 @@ fn seeded_return_to_the_same_photo_group_restores_pixels() {
 }
 
 #[test]
-fn seeded_large_local_photo_keeps_the_camera_orientation_and_the_embedded_limit() {
+fn hourly_seeded_large_local_photo_keeps_the_camera_orientation_and_the_embedded_limit() {
     use image::{codecs::jpeg::JpegEncoder, ExtendedColorType, ImageEncoder};
     let mut jpeg = Vec::new();
     let mut encoder = JpegEncoder::new(&mut jpeg);
@@ -214,7 +214,7 @@ fn seeded_expanded_photo_blends_neighbouring_columns() {
 }
 
 #[test]
-fn seeded_expanded_photo_keeps_the_snapshot_and_returns_to_the_right_view() {
+fn hourly_seeded_expanded_photo_keeps_the_snapshot_and_returns_to_the_right_view() {
     let names = [
         "1.png", "2.png", "3.png", "4.png", "5.png", "5.txt", "6.png",
     ]
@@ -668,7 +668,7 @@ fn seeded_newest_uses_the_displayed_times_until_refresh() {
 }
 
 #[test]
-fn seeded_largest_keeps_name_pages_and_copies_in_display_order() {
+fn hourly_seeded_largest_keeps_name_pages_and_copies_in_display_order() {
     let names: Vec<_> = (0..130).map(|n| format!("File {n:03}")).collect();
     let (root, mut app, receive, wait) = listing(&names);
     for (i, size) in [(127, 11), (3, 8), (5, 8), (128, 10), (129, 120)] {
@@ -1401,4 +1401,95 @@ fn seeded_filter_edit_cancels_the_crossing_selection_but_keeps_the_new_page_usab
     read(0, true, "")();
     app.dispatch(Input::Tick, show).unwrap();
     assert!(app.host.title().unwrap().contains("Tea 000"));
+}
+
+#[test]
+fn hourly_seeded_wide_previews_keep_controls_near_the_reader_and_leave_room_for_pictures() {
+    let (root, mut app, _, wait) = listing(&["Trip.md".into(), "Walk.png".into()]);
+    fs::write(root.path().join("Trip.md"), "# Travel").unwrap();
+    fs::write(root.path().join("Walk.png"), sample(160, 120)).unwrap();
+    let show = |frame, _| Ok(frame);
+    let small = app.input_face().unwrap().0.area;
+    app.dispatch(Input::Resize((1920, 900), 96), show).unwrap();
+    let filter = app.input_face().unwrap().0.area;
+    let plain = Held::default();
+    let ctrl = Held {
+        control: true,
+        ..plain
+    };
+    key(&mut app, "Home", plain);
+    key(&mut app, "Enter", plain);
+    settle(&mut app, &wait);
+    key(&mut app, "Enter", ctrl);
+    key(&mut app, "r", ctrl);
+    let reader = app.host.find("reader").unwrap();
+    let frame = app.host.presented().unwrap();
+    let port = frame
+        .scrollers
+        .iter()
+        .find(|s| s.node == reader)
+        .unwrap()
+        .port;
+    assert!(port.w <= 800 && port.w > 700, "reading width {}", port.w);
+    assert_eq!(port.x * 2 + port.w, 1920);
+    assert_eq!(app.host.focus(), Some(reader));
+    assert!(filter.x > 400 && filter.x < 560);
+    assert_eq!(app.input_face().unwrap().0.area, filter);
+    key(&mut app, "Escape", plain);
+    key(&mut app, "Escape", plain);
+    key(&mut app, "End", plain);
+    key(&mut app, "Enter", plain);
+    settle(&mut app, &wait);
+    key(&mut app, "Enter", ctrl);
+    let picture = app.host.find("photo").unwrap();
+    assert!(app.host.snapshot().item(picture).unwrap().node.width > 1800.);
+    assert!(point(&app, "collapse").0 > 400);
+    assert!(point(&app, "next-photo").0 < 1520);
+    assert_eq!(app.input_face().unwrap().0.area, filter);
+    app.dispatch(Input::Resize((640, 480), 96), show).unwrap();
+    assert_eq!(app.input_face().unwrap().0.area, small);
+    assert_eq!(app.host.text("dimensions").as_deref(), Some("160 × 120"));
+}
+
+#[test]
+fn seeded_text_arrows_skip_pictures_and_return_to_the_open_file() {
+    let names = ["A.md", "B.png", "C.TXT", "D.md"].map(String::from);
+    let (root, mut app, copied, wait) = listing(&names);
+    for name in names {
+        fs::write(root.path().join(&name), format!("**{name}**")).unwrap();
+    }
+    let plain = Held::default();
+    let ctrl = Held {
+        control: true,
+        ..plain
+    };
+    key(&mut app, "Home", plain);
+    key(&mut app, "Enter", plain);
+    settle(&mut app, &wait);
+    key(&mut app, "Enter", ctrl);
+    key(&mut app, "r", ctrl);
+    let reader = app.host.find("reader").unwrap();
+    assert!(app.host.snapshot().item(reader).unwrap().node.height >= 300.);
+    let (x, y) = point(&app, "next-text");
+    let held = app.targets().capture(Input::Down(x, y));
+    key(&mut app, "ArrowRight", plain);
+    settle(&mut app, &wait);
+    app.deliver(held, |f, _| Ok(f)).unwrap();
+    app.dispatch(Input::Up(x, y), |f, _| Ok(f)).unwrap();
+    assert_eq!(app.host.unanswered(), 0);
+    assert_eq!(app.host.text("content").as_deref(), Some("**C.TXT**"));
+    key(&mut app, "c", ctrl);
+    assert_eq!(copied.try_recv().unwrap(), "C.TXT");
+    fs::remove_file(root.path().join("D.md")).unwrap();
+    press(&mut app, "next-text");
+    settle(&mut app, &wait);
+    assert!(app.host.find("copy-text").is_none());
+    assert_eq!(app.host.focus(), Some(app.host.find("expand").unwrap()));
+    key(&mut app, "ArrowRight", plain);
+    assert_eq!(app.host.unanswered(), 0);
+    key(&mut app, "ArrowLeft", plain);
+    settle(&mut app, &wait);
+    key(&mut app, "Escape", plain);
+    assert_eq!(app.host.focus(), app.host.find("preview"));
+    assert_eq!(app.host.text("content").as_deref(), Some("**C.TXT**"));
 }

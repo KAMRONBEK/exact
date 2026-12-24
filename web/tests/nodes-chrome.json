@@ -10,10 +10,6 @@
    "reason": "a drawing surface needs its renderer and lifecycle"
   },
   {
-   "kind": "SvgFe",
-   "reason": "filter primitives need their fe tag and lighting child cases"
-  },
-  {
    "property": "safeAreaExtend",
    "reason": "the browser paints the image within its authored box"
   },
@@ -287,7 +283,7 @@
   },
   {
    "property": "scrollRestoration",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the session of a site with routes reads it"
   },
   {
    "property": "scrollStart",
@@ -407,195 +403,7 @@
   },
   {
    "property": "fe",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "in",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "in2",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "result",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "stdDeviation",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "feDx",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "feDy",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "operator",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "k1",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "k2",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "k3",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "k4",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "mode",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "values",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "edgeMode",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "feRadius",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "tableValues",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "slope",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "intercept",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "amplitude",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "exponent",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "baseFrequency",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "numOctaves",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "seed",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "stitchTiles",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "feScale",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "xChannelSelector",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "yChannelSelector",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "feOrder",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "kernelMatrix",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "divisor",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "bias",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "targetX",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "targetY",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "preserveAlpha",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "surfaceScale",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "diffuseConstant",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "specularConstant",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "specularExponent",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "azimuth",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "elevation",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "lightX",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "lightY",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "lightZ",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "pointsAtX",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "pointsAtY",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "pointsAtZ",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "limitingConeAngle",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the element table projects the semantic tag"
   },
   {
    "property": "glassGroup",
@@ -755,15 +563,15 @@
   },
   {
    "property": "atoms",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the editor projects atoms over source ranges"
   },
   {
    "property": "atomStyles",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the editor projects atoms over source ranges"
   },
   {
    "property": "atomFaces",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the editor projects atoms over source ranges"
   },
   {
    "property": "reachMargin",
@@ -844,6 +652,18 @@
   {
    "property": "navigationDetentRequest",
    "reason": "the browser has no native sheet detents or grabber"
+  },
+  {
+   "property": "progressiveBlurRadius",
+   "reason": "a rule sets the radius of the material's layer"
+  },
+  {
+   "property": "typeSelect",
+   "reason": "remove `-exact-type-select` and use visible search text outside macOS workspace tables"
+  },
+  {
+   "property": "audiovisualBackgroundPlaybackPolicy",
+   "reason": "platform video player hints have no HTML attribute equivalent on the web"
   }
  ],
  "View": {
@@ -1048,6 +868,12 @@
   "generated": "<svg id=\"target\"><filter title=\"sample\"></filter></svg>",
   "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'filter',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><filter title=\"sample\"></filter></svg>",
+  "same": true
+ },
+ "SvgFe": {
+  "generated": "<svg id=\"target\"><feFlood title=\"sample\"></feFlood></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feFlood',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{title:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feFlood title=\"sample\"></feFlood></svg>",
   "same": true
  },
  "decoding=\"sync\"": {
@@ -1501,9 +1327,9 @@
   "same": true
  },
  "closedby=\"any\"": {
-  "generated": "<div id=\"target\"><dialog closedby=\"any\" style=\"position:absolute;\"></dialog></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'dialog',key:'n1'+k,attrs:{closedby:\"any\",style:\"position:absolute;\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><dialog closedby=\"any\" style=\"position:absolute;\"></dialog></div>",
+  "generated": "<div id=\"target\"><dialog closedby=\"any\"></dialog></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'dialog',key:'n1'+k,attrs:{closedby:\"any\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><dialog closedby=\"any\"></dialog></div>",
   "same": true
  },
  "spellcheck=\"sample\"": {
@@ -2172,6 +1998,570 @@
   "reference": "<svg id=\"target\"><pattern patternTransform=\"a &amp; &lt; b\"></pattern></svg>",
   "same": true
  },
+ "in=\"sample\"": {
+  "generated": "<svg id=\"target\"><feBlend in=\"sample\"></feBlend></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feBlend',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{in:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feBlend in=\"sample\"></feBlend></svg>",
+  "same": true
+ },
+ "in=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feBlend in=\"a &amp; &lt; b\"></feBlend></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feBlend',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{in:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feBlend in=\"a &amp; &lt; b\"></feBlend></svg>",
+  "same": true
+ },
+ "in2=\"sample\"": {
+  "generated": "<svg id=\"target\"><feBlend in2=\"sample\"></feBlend></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feBlend',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{in2:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feBlend in2=\"sample\"></feBlend></svg>",
+  "same": true
+ },
+ "in2=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feBlend in2=\"a &amp; &lt; b\"></feBlend></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feBlend',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{in2:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feBlend in2=\"a &amp; &lt; b\"></feBlend></svg>",
+  "same": true
+ },
+ "result=\"sample\"": {
+  "generated": "<svg id=\"target\"><feBlend result=\"sample\"></feBlend></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feBlend',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{result:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feBlend result=\"sample\"></feBlend></svg>",
+  "same": true
+ },
+ "result=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feBlend result=\"a &amp; &lt; b\"></feBlend></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feBlend',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{result:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feBlend result=\"a &amp; &lt; b\"></feBlend></svg>",
+  "same": true
+ },
+ "stdDeviation=\"sample\"": {
+  "generated": "<svg id=\"target\"><feGaussianBlur stdDeviation=\"sample\"></feGaussianBlur></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feGaussianBlur',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{stdDeviation:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feGaussianBlur stdDeviation=\"sample\"></feGaussianBlur></svg>",
+  "same": true
+ },
+ "stdDeviation=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feGaussianBlur stdDeviation=\"a &amp; &lt; b\"></feGaussianBlur></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feGaussianBlur',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{stdDeviation:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feGaussianBlur stdDeviation=\"a &amp; &lt; b\"></feGaussianBlur></svg>",
+  "same": true
+ },
+ "feDx=\"sample\"": {
+  "generated": "<svg id=\"target\"><feOffset dx=\"sample\"></feOffset></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feOffset',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{dx:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feOffset dx=\"sample\"></feOffset></svg>",
+  "same": true
+ },
+ "feDx=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feOffset dx=\"a &amp; &lt; b\"></feOffset></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feOffset',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{dx:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feOffset dx=\"a &amp; &lt; b\"></feOffset></svg>",
+  "same": true
+ },
+ "feDy=\"sample\"": {
+  "generated": "<svg id=\"target\"><feOffset dy=\"sample\"></feOffset></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feOffset',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{dy:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feOffset dy=\"sample\"></feOffset></svg>",
+  "same": true
+ },
+ "feDy=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feOffset dy=\"a &amp; &lt; b\"></feOffset></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feOffset',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{dy:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feOffset dy=\"a &amp; &lt; b\"></feOffset></svg>",
+  "same": true
+ },
+ "operator=\"sample\"": {
+  "generated": "<svg id=\"target\"><feComposite operator=\"sample\"></feComposite></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feComposite',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{operator:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feComposite operator=\"sample\"></feComposite></svg>",
+  "same": true
+ },
+ "operator=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feComposite operator=\"a &amp; &lt; b\"></feComposite></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feComposite',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{operator:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feComposite operator=\"a &amp; &lt; b\"></feComposite></svg>",
+  "same": true
+ },
+ "k1=\"sample\"": {
+  "generated": "<svg id=\"target\"><feComposite k1=\"sample\"></feComposite></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feComposite',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{k1:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feComposite k1=\"sample\"></feComposite></svg>",
+  "same": true
+ },
+ "k1=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feComposite k1=\"a &amp; &lt; b\"></feComposite></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feComposite',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{k1:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feComposite k1=\"a &amp; &lt; b\"></feComposite></svg>",
+  "same": true
+ },
+ "k2=\"sample\"": {
+  "generated": "<svg id=\"target\"><feComposite k2=\"sample\"></feComposite></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feComposite',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{k2:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feComposite k2=\"sample\"></feComposite></svg>",
+  "same": true
+ },
+ "k2=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feComposite k2=\"a &amp; &lt; b\"></feComposite></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feComposite',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{k2:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feComposite k2=\"a &amp; &lt; b\"></feComposite></svg>",
+  "same": true
+ },
+ "k3=\"sample\"": {
+  "generated": "<svg id=\"target\"><feComposite k3=\"sample\"></feComposite></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feComposite',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{k3:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feComposite k3=\"sample\"></feComposite></svg>",
+  "same": true
+ },
+ "k3=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feComposite k3=\"a &amp; &lt; b\"></feComposite></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feComposite',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{k3:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feComposite k3=\"a &amp; &lt; b\"></feComposite></svg>",
+  "same": true
+ },
+ "k4=\"sample\"": {
+  "generated": "<svg id=\"target\"><feComposite k4=\"sample\"></feComposite></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feComposite',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{k4:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feComposite k4=\"sample\"></feComposite></svg>",
+  "same": true
+ },
+ "k4=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feComposite k4=\"a &amp; &lt; b\"></feComposite></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feComposite',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{k4:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feComposite k4=\"a &amp; &lt; b\"></feComposite></svg>",
+  "same": true
+ },
+ "mode=\"sample\"": {
+  "generated": "<svg id=\"target\"><feBlend mode=\"sample\"></feBlend></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feBlend',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{mode:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feBlend mode=\"sample\"></feBlend></svg>",
+  "same": true
+ },
+ "mode=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feBlend mode=\"a &amp; &lt; b\"></feBlend></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feBlend',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{mode:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feBlend mode=\"a &amp; &lt; b\"></feBlend></svg>",
+  "same": true
+ },
+ "values=\"sample\"": {
+  "generated": "<svg id=\"target\"><feColorMatrix values=\"sample\"></feColorMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feColorMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{values:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feColorMatrix values=\"sample\"></feColorMatrix></svg>",
+  "same": true
+ },
+ "values=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feColorMatrix values=\"a &amp; &lt; b\"></feColorMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feColorMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{values:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feColorMatrix values=\"a &amp; &lt; b\"></feColorMatrix></svg>",
+  "same": true
+ },
+ "edgeMode=\"sample\"": {
+  "generated": "<svg id=\"target\"><feGaussianBlur edgeMode=\"sample\"></feGaussianBlur></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feGaussianBlur',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{edgeMode:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feGaussianBlur edgeMode=\"sample\"></feGaussianBlur></svg>",
+  "same": true
+ },
+ "edgeMode=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feGaussianBlur edgeMode=\"a &amp; &lt; b\"></feGaussianBlur></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feGaussianBlur',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{edgeMode:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feGaussianBlur edgeMode=\"a &amp; &lt; b\"></feGaussianBlur></svg>",
+  "same": true
+ },
+ "feRadius=\"sample\"": {
+  "generated": "<svg id=\"target\"><feMorphology radius=\"sample\"></feMorphology></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feMorphology',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{radius:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feMorphology radius=\"sample\"></feMorphology></svg>",
+  "same": true
+ },
+ "feRadius=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feMorphology radius=\"a &amp; &lt; b\"></feMorphology></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feMorphology',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{radius:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feMorphology radius=\"a &amp; &lt; b\"></feMorphology></svg>",
+  "same": true
+ },
+ "tableValues=\"sample\"": {
+  "generated": "<svg id=\"target\"><feFuncR tableValues=\"sample\"></feFuncR></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feFuncR',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{tableValues:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feFuncR tableValues=\"sample\"></feFuncR></svg>",
+  "same": true
+ },
+ "tableValues=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feFuncR tableValues=\"a &amp; &lt; b\"></feFuncR></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feFuncR',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{tableValues:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feFuncR tableValues=\"a &amp; &lt; b\"></feFuncR></svg>",
+  "same": true
+ },
+ "slope=\"sample\"": {
+  "generated": "<svg id=\"target\"><feFuncR slope=\"sample\"></feFuncR></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feFuncR',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{slope:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feFuncR slope=\"sample\"></feFuncR></svg>",
+  "same": true
+ },
+ "slope=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feFuncR slope=\"a &amp; &lt; b\"></feFuncR></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feFuncR',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{slope:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feFuncR slope=\"a &amp; &lt; b\"></feFuncR></svg>",
+  "same": true
+ },
+ "intercept=\"sample\"": {
+  "generated": "<svg id=\"target\"><feFuncR intercept=\"sample\"></feFuncR></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feFuncR',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{intercept:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feFuncR intercept=\"sample\"></feFuncR></svg>",
+  "same": true
+ },
+ "intercept=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feFuncR intercept=\"a &amp; &lt; b\"></feFuncR></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feFuncR',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{intercept:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feFuncR intercept=\"a &amp; &lt; b\"></feFuncR></svg>",
+  "same": true
+ },
+ "amplitude=\"sample\"": {
+  "generated": "<svg id=\"target\"><feFuncR amplitude=\"sample\"></feFuncR></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feFuncR',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{amplitude:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feFuncR amplitude=\"sample\"></feFuncR></svg>",
+  "same": true
+ },
+ "amplitude=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feFuncR amplitude=\"a &amp; &lt; b\"></feFuncR></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feFuncR',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{amplitude:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feFuncR amplitude=\"a &amp; &lt; b\"></feFuncR></svg>",
+  "same": true
+ },
+ "exponent=\"sample\"": {
+  "generated": "<svg id=\"target\"><feFuncR exponent=\"sample\"></feFuncR></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feFuncR',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{exponent:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feFuncR exponent=\"sample\"></feFuncR></svg>",
+  "same": true
+ },
+ "exponent=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feFuncR exponent=\"a &amp; &lt; b\"></feFuncR></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feFuncR',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{exponent:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feFuncR exponent=\"a &amp; &lt; b\"></feFuncR></svg>",
+  "same": true
+ },
+ "baseFrequency=\"sample\"": {
+  "generated": "<svg id=\"target\"><feTurbulence baseFrequency=\"sample\"></feTurbulence></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feTurbulence',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{baseFrequency:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feTurbulence baseFrequency=\"sample\"></feTurbulence></svg>",
+  "same": true
+ },
+ "baseFrequency=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feTurbulence baseFrequency=\"a &amp; &lt; b\"></feTurbulence></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feTurbulence',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{baseFrequency:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feTurbulence baseFrequency=\"a &amp; &lt; b\"></feTurbulence></svg>",
+  "same": true
+ },
+ "numOctaves=\"sample\"": {
+  "generated": "<svg id=\"target\"><feTurbulence numOctaves=\"sample\"></feTurbulence></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feTurbulence',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{numOctaves:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feTurbulence numOctaves=\"sample\"></feTurbulence></svg>",
+  "same": true
+ },
+ "numOctaves=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feTurbulence numOctaves=\"a &amp; &lt; b\"></feTurbulence></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feTurbulence',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{numOctaves:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feTurbulence numOctaves=\"a &amp; &lt; b\"></feTurbulence></svg>",
+  "same": true
+ },
+ "seed=\"sample\"": {
+  "generated": "<svg id=\"target\"><feTurbulence seed=\"sample\"></feTurbulence></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feTurbulence',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{seed:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feTurbulence seed=\"sample\"></feTurbulence></svg>",
+  "same": true
+ },
+ "seed=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feTurbulence seed=\"a &amp; &lt; b\"></feTurbulence></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feTurbulence',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{seed:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feTurbulence seed=\"a &amp; &lt; b\"></feTurbulence></svg>",
+  "same": true
+ },
+ "stitchTiles=\"sample\"": {
+  "generated": "<svg id=\"target\"><feTurbulence stitchTiles=\"sample\"></feTurbulence></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feTurbulence',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{stitchTiles:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feTurbulence stitchTiles=\"sample\"></feTurbulence></svg>",
+  "same": true
+ },
+ "stitchTiles=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feTurbulence stitchTiles=\"a &amp; &lt; b\"></feTurbulence></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feTurbulence',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{stitchTiles:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feTurbulence stitchTiles=\"a &amp; &lt; b\"></feTurbulence></svg>",
+  "same": true
+ },
+ "feScale=\"sample\"": {
+  "generated": "<svg id=\"target\"><feDisplacementMap scale=\"sample\"></feDisplacementMap></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feDisplacementMap',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{scale:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feDisplacementMap scale=\"sample\"></feDisplacementMap></svg>",
+  "same": true
+ },
+ "feScale=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feDisplacementMap scale=\"a &amp; &lt; b\"></feDisplacementMap></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feDisplacementMap',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{scale:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feDisplacementMap scale=\"a &amp; &lt; b\"></feDisplacementMap></svg>",
+  "same": true
+ },
+ "xChannelSelector=\"sample\"": {
+  "generated": "<svg id=\"target\"><feDisplacementMap xChannelSelector=\"sample\"></feDisplacementMap></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feDisplacementMap',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{xChannelSelector:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feDisplacementMap xChannelSelector=\"sample\"></feDisplacementMap></svg>",
+  "same": true
+ },
+ "xChannelSelector=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feDisplacementMap xChannelSelector=\"a &amp; &lt; b\"></feDisplacementMap></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feDisplacementMap',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{xChannelSelector:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feDisplacementMap xChannelSelector=\"a &amp; &lt; b\"></feDisplacementMap></svg>",
+  "same": true
+ },
+ "yChannelSelector=\"sample\"": {
+  "generated": "<svg id=\"target\"><feDisplacementMap yChannelSelector=\"sample\"></feDisplacementMap></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feDisplacementMap',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{yChannelSelector:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feDisplacementMap yChannelSelector=\"sample\"></feDisplacementMap></svg>",
+  "same": true
+ },
+ "yChannelSelector=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feDisplacementMap yChannelSelector=\"a &amp; &lt; b\"></feDisplacementMap></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feDisplacementMap',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{yChannelSelector:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feDisplacementMap yChannelSelector=\"a &amp; &lt; b\"></feDisplacementMap></svg>",
+  "same": true
+ },
+ "feOrder=\"sample\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix order=\"sample\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{order:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix order=\"sample\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "feOrder=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix order=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{order:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix order=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "kernelMatrix=\"sample\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix kernelMatrix=\"sample\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{kernelMatrix:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix kernelMatrix=\"sample\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "kernelMatrix=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix kernelMatrix=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{kernelMatrix:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix kernelMatrix=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "divisor=\"sample\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix divisor=\"sample\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{divisor:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix divisor=\"sample\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "divisor=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix divisor=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{divisor:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix divisor=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "bias=\"sample\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix bias=\"sample\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{bias:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix bias=\"sample\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "bias=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix bias=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{bias:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix bias=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "targetX=\"sample\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix targetX=\"sample\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{targetX:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix targetX=\"sample\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "targetX=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix targetX=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{targetX:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix targetX=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "targetY=\"sample\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix targetY=\"sample\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{targetY:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix targetY=\"sample\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "targetY=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix targetY=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{targetY:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix targetY=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "preserveAlpha=\"sample\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix preserveAlpha=\"sample\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{preserveAlpha:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix preserveAlpha=\"sample\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "preserveAlpha=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix preserveAlpha=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{preserveAlpha:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix preserveAlpha=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "surfaceScale=\"sample\"": {
+  "generated": "<svg id=\"target\"><feDiffuseLighting surfaceScale=\"sample\"></feDiffuseLighting></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feDiffuseLighting',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{surfaceScale:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feDiffuseLighting surfaceScale=\"sample\"></feDiffuseLighting></svg>",
+  "same": true
+ },
+ "surfaceScale=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feDiffuseLighting surfaceScale=\"a &amp; &lt; b\"></feDiffuseLighting></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feDiffuseLighting',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{surfaceScale:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feDiffuseLighting surfaceScale=\"a &amp; &lt; b\"></feDiffuseLighting></svg>",
+  "same": true
+ },
+ "diffuseConstant=\"sample\"": {
+  "generated": "<svg id=\"target\"><feDiffuseLighting diffuseConstant=\"sample\"></feDiffuseLighting></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feDiffuseLighting',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{diffuseConstant:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feDiffuseLighting diffuseConstant=\"sample\"></feDiffuseLighting></svg>",
+  "same": true
+ },
+ "diffuseConstant=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feDiffuseLighting diffuseConstant=\"a &amp; &lt; b\"></feDiffuseLighting></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feDiffuseLighting',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{diffuseConstant:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feDiffuseLighting diffuseConstant=\"a &amp; &lt; b\"></feDiffuseLighting></svg>",
+  "same": true
+ },
+ "specularConstant=\"sample\"": {
+  "generated": "<svg id=\"target\"><feSpecularLighting specularConstant=\"sample\"></feSpecularLighting></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feSpecularLighting',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{specularConstant:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feSpecularLighting specularConstant=\"sample\"></feSpecularLighting></svg>",
+  "same": true
+ },
+ "specularConstant=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feSpecularLighting specularConstant=\"a &amp; &lt; b\"></feSpecularLighting></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feSpecularLighting',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{specularConstant:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feSpecularLighting specularConstant=\"a &amp; &lt; b\"></feSpecularLighting></svg>",
+  "same": true
+ },
+ "specularExponent=\"sample\"": {
+  "generated": "<svg id=\"target\"><feSpecularLighting specularExponent=\"sample\"></feSpecularLighting></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feSpecularLighting',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{specularExponent:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feSpecularLighting specularExponent=\"sample\"></feSpecularLighting></svg>",
+  "same": true
+ },
+ "specularExponent=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feSpecularLighting specularExponent=\"a &amp; &lt; b\"></feSpecularLighting></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feSpecularLighting',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{specularExponent:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feSpecularLighting specularExponent=\"a &amp; &lt; b\"></feSpecularLighting></svg>",
+  "same": true
+ },
+ "azimuth=\"sample\"": {
+  "generated": "<svg id=\"target\"><feDistantLight azimuth=\"sample\"></feDistantLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feDistantLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{azimuth:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feDistantLight azimuth=\"sample\"></feDistantLight></svg>",
+  "same": true
+ },
+ "azimuth=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feDistantLight azimuth=\"a &amp; &lt; b\"></feDistantLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feDistantLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{azimuth:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feDistantLight azimuth=\"a &amp; &lt; b\"></feDistantLight></svg>",
+  "same": true
+ },
+ "elevation=\"sample\"": {
+  "generated": "<svg id=\"target\"><feDistantLight elevation=\"sample\"></feDistantLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feDistantLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{elevation:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feDistantLight elevation=\"sample\"></feDistantLight></svg>",
+  "same": true
+ },
+ "elevation=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feDistantLight elevation=\"a &amp; &lt; b\"></feDistantLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feDistantLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{elevation:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feDistantLight elevation=\"a &amp; &lt; b\"></feDistantLight></svg>",
+  "same": true
+ },
+ "lightX=\"sample\"": {
+  "generated": "<svg id=\"target\"><fePointLight x=\"sample\"></fePointLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'fePointLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{x:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><fePointLight x=\"sample\"></fePointLight></svg>",
+  "same": true
+ },
+ "lightX=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><fePointLight x=\"a &amp; &lt; b\"></fePointLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'fePointLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{x:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><fePointLight x=\"a &amp; &lt; b\"></fePointLight></svg>",
+  "same": true
+ },
+ "lightY=\"sample\"": {
+  "generated": "<svg id=\"target\"><fePointLight y=\"sample\"></fePointLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'fePointLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{y:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><fePointLight y=\"sample\"></fePointLight></svg>",
+  "same": true
+ },
+ "lightY=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><fePointLight y=\"a &amp; &lt; b\"></fePointLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'fePointLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{y:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><fePointLight y=\"a &amp; &lt; b\"></fePointLight></svg>",
+  "same": true
+ },
+ "lightZ=\"sample\"": {
+  "generated": "<svg id=\"target\"><fePointLight z=\"sample\"></fePointLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'fePointLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{z:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><fePointLight z=\"sample\"></fePointLight></svg>",
+  "same": true
+ },
+ "lightZ=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><fePointLight z=\"a &amp; &lt; b\"></fePointLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'fePointLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{z:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><fePointLight z=\"a &amp; &lt; b\"></fePointLight></svg>",
+  "same": true
+ },
+ "pointsAtX=\"sample\"": {
+  "generated": "<svg id=\"target\"><feSpotLight pointsAtX=\"sample\"></feSpotLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feSpotLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{pointsAtX:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feSpotLight pointsAtX=\"sample\"></feSpotLight></svg>",
+  "same": true
+ },
+ "pointsAtX=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feSpotLight pointsAtX=\"a &amp; &lt; b\"></feSpotLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feSpotLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{pointsAtX:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feSpotLight pointsAtX=\"a &amp; &lt; b\"></feSpotLight></svg>",
+  "same": true
+ },
+ "pointsAtY=\"sample\"": {
+  "generated": "<svg id=\"target\"><feSpotLight pointsAtY=\"sample\"></feSpotLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feSpotLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{pointsAtY:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feSpotLight pointsAtY=\"sample\"></feSpotLight></svg>",
+  "same": true
+ },
+ "pointsAtY=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feSpotLight pointsAtY=\"a &amp; &lt; b\"></feSpotLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feSpotLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{pointsAtY:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feSpotLight pointsAtY=\"a &amp; &lt; b\"></feSpotLight></svg>",
+  "same": true
+ },
+ "pointsAtZ=\"sample\"": {
+  "generated": "<svg id=\"target\"><feSpotLight pointsAtZ=\"sample\"></feSpotLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feSpotLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{pointsAtZ:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feSpotLight pointsAtZ=\"sample\"></feSpotLight></svg>",
+  "same": true
+ },
+ "pointsAtZ=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feSpotLight pointsAtZ=\"a &amp; &lt; b\"></feSpotLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feSpotLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{pointsAtZ:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feSpotLight pointsAtZ=\"a &amp; &lt; b\"></feSpotLight></svg>",
+  "same": true
+ },
+ "limitingConeAngle=\"sample\"": {
+  "generated": "<svg id=\"target\"><feSpotLight limitingConeAngle=\"sample\"></feSpotLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feSpotLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{limitingConeAngle:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feSpotLight limitingConeAngle=\"sample\"></feSpotLight></svg>",
+  "same": true
+ },
+ "limitingConeAngle=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feSpotLight limitingConeAngle=\"a &amp; &lt; b\"></feSpotLight></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feSpotLight',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{limitingConeAngle:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feSpotLight limitingConeAngle=\"a &amp; &lt; b\"></feSpotLight></svg>",
+  "same": true
+ },
  "filterUnits=\"sample\"": {
   "generated": "<svg id=\"target\"><filter filterUnits=\"sample\"></filter></svg>",
   "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'filter',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{filterUnits:\"sample\"},children:[]}]}]",
@@ -2536,6 +2926,30 @@
   "generated": "<svg id=\"target\"><use rel=\"a &amp; &lt; b\"></use></svg>",
   "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'use',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{rel:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<svg id=\"target\"><use rel=\"a &amp; &lt; b\"></use></svg>",
+  "same": true
+ },
+ "kernelUnitLength=\"sample\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix kernelUnitLength=\"sample\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{kernelUnitLength:\"sample\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix kernelUnitLength=\"sample\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "kernelUnitLength=\"a & < b\"": {
+  "generated": "<svg id=\"target\"><feConvolveMatrix kernelUnitLength=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "live": "[{tag:'svg',ns:\"http://www.w3.org/2000/svg\",key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'feConvolveMatrix',ns:\"http://www.w3.org/2000/svg\",key:'n1'+k,attrs:{kernelUnitLength:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<svg id=\"target\"><feConvolveMatrix kernelUnitLength=\"a &amp; &lt; b\"></feConvolveMatrix></svg>",
+  "same": true
+ },
+ "interestfor=\"target\"": {
+  "generated": "<div id=\"target\"><div data-exact-interestfor=\"target\"></div></div><script>{\n  const root = document.currentScript.parentElement;\n  let current, timer;\n  const observer = new MutationObserver(() => {\n    if (current && !valid(current)) dismiss();\n  });\n  function tooltipFor(anchor) {\n    const id = anchor.getAttribute('data-exact-interestfor');\n    if (id) {\n      const tip = document.getElementById(id);\n      if (tip?.matches('[popover=hint],[role=tooltip][popover=manual]') && root.contains(tip)) return tip;\n      return;\n    }\n    for (const attribute of ['aria-controls', 'aria-describedby']) {\n      for (const id of anchor.getAttribute(attribute)?.split(/\\s+/) ?? []) {\n        const tip = document.getElementById(id);\n        if (tip?.matches('[role=tooltip][popover=manual]') && root.contains(tip)) return tip;\n      }\n    }\n  }\n  \n  function hasContent(tip) {\n    return tip.textContent.trim() || tip.querySelector('img,svg,math,canvas,video,audio[controls],[role=img]');\n  }\n  function valid({anchor, tip, dialog}) {\n    return root.contains(anchor) && tooltipFor(anchor) === tip && anchor.getClientRects().length &&\n      anchor.closest('dialog') === dialog && (!dialog || dialog.open && dialog.contains(tip)) && hasContent(tip);\n  }\n  function restoreLimits(entry) {\n    for (const [property, previous, limit] of entry?.limits ?? []) {\n      if (entry.tip.style[property] === limit) entry.tip.style[property] = previous;\n    }\n    if (entry) entry.limits = undefined;\n  }\n  function dismiss() {\n    clearTimeout(timer);\n    observer.disconnect();\n    if (current?.tip.matches(':popover-open')) current.tip.hidePopover();\n    \n    current?.tip.removeAttribute('data-exact-hint');\n    restoreLimits(current);\n    \n    current = undefined;\n  }\n  function position(entry) {\n    const {anchor, tip} = entry;\n    const rect = anchor.getBoundingClientRect();\n    \n    const viewport = window.visualViewport;\n    const width = viewport?.width ?? document.documentElement.clientWidth;\n    const height = viewport?.height ?? document.documentElement.clientHeight;\n    const inset = Math.min(0, width / 2, height / 2);\n    const left = (viewport?.offsetLeft ?? 0) + inset, top = (viewport?.offsetTop ?? 0) + inset;\n    const right = left + width - 2 * inset, bottom = top + height - 2 * inset;\n    let size = tip.getBoundingClientRect();\n    for (const [dimension, property, available] of [\n      ['width', 'maxWidth', right - left], ['height', 'maxHeight', bottom - top],\n    ]) {\n      if (size[dimension] <= available) continue;\n      const limit = available + 'px';\n      (entry.limits ??= []).push([property, tip.style[property], limit]);\n      tip.style[property] = limit;\n      size = tip.getBoundingClientRect();\n    }\n    const above = rect.top - size.height - 6, below = rect.bottom + 6;\n    const y = above >= top ? above : below;\n    tip.style.left = Math.max(left, Math.min(right - size.width, rect.left + (entry.fraction) * rect.width - size.width / 2)) + 'px';\n    tip.style.top = Math.max(top, Math.min(bottom - size.height, y)) + 'px';\n  }\n  \n  function arm(event, keyboard) {\n    const anchor = event.target.closest?.('[aria-controls],[aria-describedby],[data-exact-interestfor]');\n    \n    if (!anchor || keyboard && !anchor.matches(':focus-visible')) return;\n    if (current?.anchor === anchor && current.keyboard === keyboard) return;\n    if (!keyboard && !current && event.relatedTarget?.closest?.('[aria-controls],[aria-describedby],[data-exact-interestfor]') === anchor) return;\n    dismiss();\n    const tip = tooltipFor(anchor);\n    if (!tip || typeof tip.showPopover !== 'function' || tip.matches(':popover-open')) return;\n    const rect = anchor.getBoundingClientRect();\n    const fraction = keyboard || !rect.width ? 0.5 : Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));\n    const entry = {anchor, tip, keyboard, fraction, dialog: anchor.closest('dialog')};\n    current = entry;\n    timer = setTimeout(() => {\n      if (!valid(entry)) return dismiss();\n      \n      entry.showing = true;\n      if (tip.matches('[popover=hint]')) tip.setAttribute('data-exact-hint', '');\n      tip.showPopover();\n      position(entry);\n      \n      observer.observe(root, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-exact-interestfor','aria-controls','aria-describedby','id','open','popover','role','hidden']});\n    }, keyboard ? 180 : 380);\n  }\n  function leave(event, keyboard) {\n    if (current?.keyboard === keyboard && current.anchor.contains(event.target) &&\n        !current.anchor.contains(event.relatedTarget instanceof Node ? event.relatedTarget : null)) dismiss();\n  }\n  let pointerX, pointerY;\n  function hover(event) {\n    if (event.pointerType === 'touch') return;\n    const moved = event.clientX !== pointerX || event.clientY !== pointerY;\n    pointerX = event.clientX;\n    pointerY = event.clientY;\n    // Layout can fire pointerover under a still pointer. After dismissal, wait for a new entry.\n    \n    if (current?.keyboard ? moved && !event.buttons : event.type === 'pointerover') arm(event, false);\n  }\n  root.addEventListener('pointerover', hover);\n  root.addEventListener('pointermove', hover);\n  root.addEventListener('pointerout', event => leave(event, false));\n  root.addEventListener('focusin', event => arm(event, true));\n  root.addEventListener('focusout', event => leave(event, true));\n  for (const type of ['pointerdown', 'pointercancel', 'scroll', 'close'])\n    root.addEventListener(type, dismiss, true);\n  root.addEventListener('beforetoggle', event => {\n    // An explicit opening during the delay belongs to the press, even after the pointer leaves.\n    if (current && event.target === current.tip && !current.showing && event.newState === 'open') dismiss();\n    if (current && event.target === current.tip && event.newState === 'closed') {\n      queueMicrotask(() => { if (current?.tip === event.target && !event.target.matches(':popover-open')) dismiss(); });\n    }\n    if (current && event.newState === 'open' && event.target !== current.tip && event.target.popover === 'auto') dismiss();\n  }, true);\n  root.addEventListener('keydown', event => {\n    if (!current) return;\n    if ((event.key === 'Enter' || event.key === ' ') && current.anchor.contains(event.target)) return dismiss();\n    if (event.key !== 'Escape') return;\n    if (current.tip.matches(':popover-open')) event.preventDefault();\n    dismiss();\n  }, true);\n  for (const type of ['blur', 'pagehide', 'scroll']) window.addEventListener(type, dismiss);\n  window.addEventListener('resize', dismiss);\n  \n}\n</script>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-interestfor':\"target\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-interestfor=\"target\"></div></div>",
+  "same": true
+ },
+ "interestfor=\"\"": {
+  "generated": "<div id=\"target\"><div data-exact-interestfor=\"\"></div></div><script>{\n  const root = document.currentScript.parentElement;\n  let current, timer;\n  const observer = new MutationObserver(() => {\n    if (current && !valid(current)) dismiss();\n  });\n  function tooltipFor(anchor) {\n    const id = anchor.getAttribute('data-exact-interestfor');\n    if (id) {\n      const tip = document.getElementById(id);\n      if (tip?.matches('[popover=hint],[role=tooltip][popover=manual]') && root.contains(tip)) return tip;\n      return;\n    }\n    for (const attribute of ['aria-controls', 'aria-describedby']) {\n      for (const id of anchor.getAttribute(attribute)?.split(/\\s+/) ?? []) {\n        const tip = document.getElementById(id);\n        if (tip?.matches('[role=tooltip][popover=manual]') && root.contains(tip)) return tip;\n      }\n    }\n  }\n  \n  function hasContent(tip) {\n    return tip.textContent.trim() || tip.querySelector('img,svg,math,canvas,video,audio[controls],[role=img]');\n  }\n  function valid({anchor, tip, dialog}) {\n    return root.contains(anchor) && tooltipFor(anchor) === tip && anchor.getClientRects().length &&\n      anchor.closest('dialog') === dialog && (!dialog || dialog.open && dialog.contains(tip)) && hasContent(tip);\n  }\n  function restoreLimits(entry) {\n    for (const [property, previous, limit] of entry?.limits ?? []) {\n      if (entry.tip.style[property] === limit) entry.tip.style[property] = previous;\n    }\n    if (entry) entry.limits = undefined;\n  }\n  function dismiss() {\n    clearTimeout(timer);\n    observer.disconnect();\n    if (current?.tip.matches(':popover-open')) current.tip.hidePopover();\n    \n    current?.tip.removeAttribute('data-exact-hint');\n    restoreLimits(current);\n    \n    current = undefined;\n  }\n  function position(entry) {\n    const {anchor, tip} = entry;\n    const rect = anchor.getBoundingClientRect();\n    \n    const viewport = window.visualViewport;\n    const width = viewport?.width ?? document.documentElement.clientWidth;\n    const height = viewport?.height ?? document.documentElement.clientHeight;\n    const inset = Math.min(0, width / 2, height / 2);\n    const left = (viewport?.offsetLeft ?? 0) + inset, top = (viewport?.offsetTop ?? 0) + inset;\n    const right = left + width - 2 * inset, bottom = top + height - 2 * inset;\n    let size = tip.getBoundingClientRect();\n    for (const [dimension, property, available] of [\n      ['width', 'maxWidth', right - left], ['height', 'maxHeight', bottom - top],\n    ]) {\n      if (size[dimension] <= available) continue;\n      const limit = available + 'px';\n      (entry.limits ??= []).push([property, tip.style[property], limit]);\n      tip.style[property] = limit;\n      size = tip.getBoundingClientRect();\n    }\n    const above = rect.top - size.height - 6, below = rect.bottom + 6;\n    const y = above >= top ? above : below;\n    tip.style.left = Math.max(left, Math.min(right - size.width, rect.left + (entry.fraction) * rect.width - size.width / 2)) + 'px';\n    tip.style.top = Math.max(top, Math.min(bottom - size.height, y)) + 'px';\n  }\n  \n  function arm(event, keyboard) {\n    const anchor = event.target.closest?.('[aria-controls],[aria-describedby],[data-exact-interestfor]');\n    \n    if (!anchor || keyboard && !anchor.matches(':focus-visible')) return;\n    if (current?.anchor === anchor && current.keyboard === keyboard) return;\n    if (!keyboard && !current && event.relatedTarget?.closest?.('[aria-controls],[aria-describedby],[data-exact-interestfor]') === anchor) return;\n    dismiss();\n    const tip = tooltipFor(anchor);\n    if (!tip || typeof tip.showPopover !== 'function' || tip.matches(':popover-open')) return;\n    const rect = anchor.getBoundingClientRect();\n    const fraction = keyboard || !rect.width ? 0.5 : Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));\n    const entry = {anchor, tip, keyboard, fraction, dialog: anchor.closest('dialog')};\n    current = entry;\n    timer = setTimeout(() => {\n      if (!valid(entry)) return dismiss();\n      \n      entry.showing = true;\n      if (tip.matches('[popover=hint]')) tip.setAttribute('data-exact-hint', '');\n      tip.showPopover();\n      position(entry);\n      \n      observer.observe(root, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-exact-interestfor','aria-controls','aria-describedby','id','open','popover','role','hidden']});\n    }, keyboard ? 180 : 380);\n  }\n  function leave(event, keyboard) {\n    if (current?.keyboard === keyboard && current.anchor.contains(event.target) &&\n        !current.anchor.contains(event.relatedTarget instanceof Node ? event.relatedTarget : null)) dismiss();\n  }\n  let pointerX, pointerY;\n  function hover(event) {\n    if (event.pointerType === 'touch') return;\n    const moved = event.clientX !== pointerX || event.clientY !== pointerY;\n    pointerX = event.clientX;\n    pointerY = event.clientY;\n    // Layout can fire pointerover under a still pointer. After dismissal, wait for a new entry.\n    \n    if (current?.keyboard ? moved && !event.buttons : event.type === 'pointerover') arm(event, false);\n  }\n  root.addEventListener('pointerover', hover);\n  root.addEventListener('pointermove', hover);\n  root.addEventListener('pointerout', event => leave(event, false));\n  root.addEventListener('focusin', event => arm(event, true));\n  root.addEventListener('focusout', event => leave(event, true));\n  for (const type of ['pointerdown', 'pointercancel', 'scroll', 'close'])\n    root.addEventListener(type, dismiss, true);\n  root.addEventListener('beforetoggle', event => {\n    // An explicit opening during the delay belongs to the press, even after the pointer leaves.\n    if (current && event.target === current.tip && !current.showing && event.newState === 'open') dismiss();\n    if (current && event.target === current.tip && event.newState === 'closed') {\n      queueMicrotask(() => { if (current?.tip === event.target && !event.target.matches(':popover-open')) dismiss(); });\n    }\n    if (current && event.newState === 'open' && event.target !== current.tip && event.target.popover === 'auto') dismiss();\n  }, true);\n  root.addEventListener('keydown', event => {\n    if (!current) return;\n    if ((event.key === 'Enter' || event.key === ' ') && current.anchor.contains(event.target)) return dismiss();\n    if (event.key !== 'Escape') return;\n    if (current.tip.matches(':popover-open')) event.preventDefault();\n    dismiss();\n  }, true);\n  for (const type of ['blur', 'pagehide', 'scroll']) window.addEventListener(type, dismiss);\n  window.addEventListener('resize', dismiss);\n  \n}\n</script>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-interestfor':\"\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-interestfor=\"\"></div></div>",
   "same": true
  }
 }

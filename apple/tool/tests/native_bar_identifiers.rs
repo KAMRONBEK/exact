@@ -19,6 +19,44 @@ fn repo_root() -> PathBuf {
         .unwrap()
 }
 
+#[test]
+fn a_bound_back_can_select_its_own_replacement() {
+    let selects = |id: &str, attrs: &str| {
+        let plan = contract::compile(&format!(
+            r#"routes nav:
+  home "/"
+  book "/book"
+component App:
+  state named = false
+  action previous:
+    nav = back(nav)
+  view:
+    main navigationBack="back":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+          header:
+            button id="{id}" press=previous {attrs}:
+              text "Library"
+            h1 "Book"
+"#
+        ))
+        .unwrap();
+        exact_apple_tool::selection::navigation_chrome(&plan)
+    };
+    assert!(!selects("back", ""));
+    assert!(!selects("back", "disabled=false"));
+    assert!(!selects("back", r#"aria-label=" ""#));
+    for attrs in [
+        r#"aria-label="Return to Library""#,
+        r#"aria-label=(named ? "Return" : "")"#,
+        r#"testId="return""#,
+        "disabled=true",
+    ] {
+        assert!(selects("back", attrs), "{attrs}");
+        assert!(!selects("other", attrs), "{attrs}");
+    }
+}
+
 struct Mutation {
     file: &'static str,
     anchor: &'static str,
@@ -121,9 +159,7 @@ fn prepare(
     }
 }
 
-// A spawned process reports its exit status for the mutations, but only a
-// foreground scene drives UIKit's animated transition to completion.
-fn hosted_bar(device: &Simulator, program: &Path, case: &str) -> std::process::Output {
+fn install_bar(device: &Simulator, program: &Path, case: &str) -> &'static str {
     let identifier = "org.exact.native-bars";
     let bundle = program.with_extension(format!("{case}.app"));
     fs::create_dir(&bundle).unwrap();
@@ -135,6 +171,7 @@ fn hosted_bar(device: &Simulator, program: &Path, case: &str) -> std::process::O
 <key>CFBundleExecutable</key><string>Bars</string>
 <key>CFBundleIdentifier</key><string>{identifier}</string>
 <key>CFBundleName</key><string>Bars</string>
+<key>CFBundleLocalizations</key><array><string>en</string><string>ja</string><string>ar</string></array>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>
@@ -151,12 +188,14 @@ fn hosted_bar(device: &Simulator, program: &Path, case: &str) -> std::process::O
         &strings(&["--force", "--sign", "-", bundle.to_str().unwrap()]),
     )
     .unwrap();
-    let install = simctl_output(
-        &["install", &device.id, bundle.to_str().unwrap()],
-        Duration::from_secs(60),
-    )
-    .unwrap();
-    assert!(install.status.success(), "{install:?}");
+    observer::install(&device.id, &bundle).unwrap();
+    identifier
+}
+
+// A spawned process reports its exit status for the mutations, but only a
+// foreground scene drives UIKit's animated transition to completion.
+fn hosted_bar(device: &Simulator, program: &Path, case: &str) -> std::process::Output {
+    let identifier = install_bar(device, program, case);
     let output = simctl_output(
         &["launch", "--console", &device.id, identifier, case],
         Duration::from_secs(60),
@@ -172,6 +211,8 @@ fn hosted_bar(device: &Simulator, program: &Path, case: &str) -> std::process::O
 
 #[path = "support/automation.rs"]
 mod automation;
+#[path = "navigation_forms/observer.rs"]
+mod observer;
 
 fn exercise(probe: Probe) {
     automation::with_simulator(probe.name, |device| check_probe(device, probe));
@@ -259,7 +300,7 @@ fn search_font_survives_editor_changes_and_style_removal() {
 fn search_fonts() -> Probe {
     let root = repo_root();
     let probe = root.join("apple/tool/tests/navigation/SearchFontProbe.swift");
-    let source = root.join("apple/swift/SearchFont.swift");
+    let source = root.join("apple/search/SearchFont.swift");
     let mutations = [
         ("return true\n}", "return !$active\n}", "native default"),
         (
@@ -307,6 +348,15 @@ fn search_fonts() -> Probe {
 fn native_back_and_tab_bar_identifiers_bind_rename_clear_with_w1_seeds() {
     let (native, shared) = bar_identifiers();
     automation::with_simulator(native.name, |device| {
+        let dir = native.binaries.path();
+        install_bar(device, &dir.join(native.name), "localized");
+        observer::observe(
+            &device.id,
+            dir,
+            include_str!("navigation/BackLabel.swift"),
+            "Back label",
+        )
+        .unwrap();
         check_probe(device, native);
         check_probe(device, shared);
     });
@@ -316,7 +366,7 @@ fn bar_identifiers() -> (Probe, Probe) {
     let root = repo_root();
     let sources: &[&Path] = &[
         &root.join("apple/swift/Chrome.swift"),
-        &root.join("apple/swift/TestIdentifiers.swift"),
+        &root.join("apple/accessibility/TestIdentifiers.swift"),
         &root.join("apple/tabs/TabBarHost.swift"),
         &root.join("apple/tool/tests/navigation/BarIdentifiers.swift"),
     ];
@@ -359,6 +409,12 @@ fn bar_identifiers() -> (Probe, Probe) {
                 anchor: "backButton.accessibilityIdentifier = back.testId",
                 replacement: "if !$active { backButton.accessibilityIdentifier = back.testId }",
                 failure: "native Back item must bind authored-back; got nil",
+            },
+            Mutation {
+                file: "Chrome.swift",
+                anchor: "localizedString(forKey: \"Back\"",
+                replacement: "localizedString(forKey: $active ? \"Wrong key\" : \"Back\"",
+                failure: "native Back lost its localized name",
             },
             Mutation {
                 file: "Chrome.swift",
@@ -425,6 +481,12 @@ fn bar_identifiers() -> (Probe, Probe) {
                 anchor: "if !keep { ui.projectBackTestIdentifier(id, native: false) }",
                 replacement: "if !$active && !keep { ui.projectBackTestIdentifier(id, native: false) }",
                 failure: "root lost its former Back identifier",
+            },
+            Mutation {
+                file: "Chrome.swift",
+                anchor: "for node in touched where !gates.contains(node)",
+                replacement: "for node in touched where !$active && !gates.contains(node)",
+                failure: "Back missed the authored label",
             },
             Mutation {
                 file: "Chrome.swift",
@@ -606,12 +668,14 @@ func linkLiftParameters(_ scene: Snapshot, _ id: UInt32, _ view: UIView) -> UIDr
   return parameters
 }
 
-enum SceneTable { case invocation, authored, dialogpart, contextmenu }
-enum SceneRole { case menu, none }
+enum SceneTable { case invocation, authored, dialogpart, contextmenu, label }
+enum SceneRole { case menu, separator, none }
 final class SceneButton: UIButton {}
 enum SceneFlag { static let disabled: UInt32 = 1, authoredInert: UInt32 = 2 }
 enum SceneState { static let displayNone: UInt32 = 1, checked: UInt32 = 2 }
 enum Event { case activate, contextmenu }
+struct ExactSceneLabel {}
+struct ExactSceneImageStyle { var tint: UInt32 }
 struct ExactSceneAuthored { var state: UInt32 }
 struct ExactSceneInvocation {
   let target: UInt32
@@ -619,7 +683,8 @@ struct ExactSceneInvocation {
 }
 struct ExactSceneContextMenu { var target: UInt32 }
 struct ExactSceneDialogPart { var owner: UInt32, part: UInt32 = 4, style: UInt32 = 0 }
-struct ExactSceneNode { var node: UInt32, generation: UInt32 = 1, flags: UInt32 = 0 }
+enum SceneKind: UInt32 { case button, text, image }
+struct ExactSceneNode { var node: UInt32, generation: UInt32 = 1, flags: UInt32 = 0, kind: UInt32 = 0 }
 struct ExactSceneEntry { var visit: UInt64 }
 
 final class Snapshot {
@@ -636,19 +701,37 @@ final class Snapshot {
   var enabled = true
   var checked = false
   func hrefValue(_ id: UInt32) -> String { destination }
-  func role(_ id: UInt32) -> SceneRole { id == 2 || id == 4 ? .menu : .none }
+  var label = "Lake"
+  var authored: String? = "Trip"
+  var hidden: Set<UInt32> = []
+  var tint: UInt32 = 0
+  var detail: String?
+  var symbol = "star"
+  func role(_ id: UInt32) -> SceneRole {
+    if id == 11 { return .separator }
+    return id == 2 || id == 4 ? .menu : .none
+  }
   func node(_ id: UInt32) -> ExactSceneNode? {
     let flags: UInt32 = id == 2 && menuInert ? SceneFlag.authoredInert : 0
     return ExactSceneNode(node: id, generation: id == 3 ? generation : 1,
-      flags: id == 3 && !enabled ? SceneFlag.disabled : flags)
+      flags: id == 3 && !enabled ? SceneFlag.disabled : flags, kind: id == 14 ? 2 : id >= 12 ? 1 : 0)
   }
-  func children(_ id: UInt32) -> [UInt32] { id == 2 ? [3, 4] : [5] }
+  func children(_ id: UInt32) -> [UInt32] {
+    if id == 2 { return [3, 4] }
+    if id == 3 { return [12] }
+    if id == 4 { return detail == nil ? [5] : [11, 5, 11, 11, 6, 11] }
+    return id == 5 && detail != nil ? [14, 12, 13] : []
+  }
+  func text(_ id: UInt32) -> String { id == 12 ? label : id == 13 ? detail ?? "" : "" }
   func parent(_ id: UInt32) -> Int64 {
     if id == 2 { return menuParent }
     if id == 4 { return groupParent }
     return id == 5 ? 4 : 2
   }
-  func name(_ id: UInt32) -> String { id == 3 ? "Collections" : "Trip" }
+  func explicitLabel(_ id: UInt32) -> String? { id == 3 ? "Collections" : authored }
+  func name(_ id: UInt32) -> String {
+    explicitLabel(id) ?? children(id).map(text).filter { !$0.isEmpty }.joined(separator: " ")
+  }
   func inert(_ id: UInt32) -> Bool { covered }
   func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
     !inert(id) && node(id)?.generation == generation
@@ -662,7 +745,10 @@ final class Snapshot {
       return nil
     case .contextmenu: return ExactSceneContextMenu(target: 2) as? T
     case .dialogpart: return id == 4 ? nil : ExactSceneDialogPart(owner: id == 3 ? 2 : 4) as? T
-    case .authored: return ExactSceneAuthored(state: id == 5 && checked ? 2 : 0) as? T
+    case .label: return explicitLabel(id) == nil ? nil : ExactSceneLabel() as? T
+    case .authored:
+      let state = hidden.contains(id) ? SceneState.displayNone : id == 5 && checked ? SceneState.checked : 0
+      return ExactSceneAuthored(state: state) as? T
     }
   }
 }
@@ -696,7 +782,15 @@ final class SessionView: UIView {
   }
 }
 
-@MainActor func menuSymbol(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) -> UIImage? { nil }
+extension SessionView {
+  func buttonSymbolEntry(_ scene: Snapshot, _ ids: inout [UInt32]) -> (UInt32, String, ExactSceneImageStyle?)? {
+    guard ids.contains(14) else { return nil }
+    return (14, scene.symbol, ExactSceneImageStyle(tint: scene.tint))
+  }
+  func styledButtonSymbol(_ source: String, _ style: ExactSceneImageStyle?) -> UIImage? {
+    UIImage(systemName: source)
+  }
+}
 
 @main enum Test {
   @MainActor static func checkBarReturn(_ host: SessionView, _ scene: Snapshot) {
@@ -726,7 +820,14 @@ final class SessionView: UIView {
     scene.submenu = nil
     scene.covered = true
     host.entries = [home, detail, ExactSceneEntry(visit: 30)]
-    precondition(barChoice().attributes.contains(.disabled), "only the previous visit can return")
+    let history = barChoice()
+    precondition(!history.attributes.contains(.disabled), "history lost the returning visit")
+    choose(history)
+    precondition(host.presses.isEmpty, "history pressed through the cover")
+    finishPop()
+    precondition(host.presses == [3], "history lost the deferred selection")
+    host.presses = []
+    scene.covered = true
     host.entries = [home, detail]
     scene.enabled = false
     precondition(barChoice().attributes.contains(.disabled), "explicitly disabled choice")
@@ -807,6 +908,60 @@ final class SessionView: UIView {
     check(button.showsMenuAsPrimaryAction && button.menu?.children.first is UIDeferredMenuElement,
           "the page button has no deferred pull-down")
     func pageChoice() -> UIAction { buttonMenuElements(host, button).first as! UIAction }
+    scene.detail = "Day trip"
+    scene.label = "   "
+    scene.authored = ""
+    func firstAction() -> UIAction {
+      (buttonMenuElements(host, button).first as! UIMenu).children.first as! UIAction
+    }
+    let plain = firstAction()
+    check(plain.title == "Day trip" && plain.subtitle == nil, "blank text hid the menu title")
+    check(plain.accessibilityLabel == nil, "an empty label suppressed the accessible title")
+    scene.label = "Lake"
+    scene.authored = nil
+    let unlabeled = firstAction()
+    check(unlabeled.title == "Lake" && unlabeled.subtitle == "Day trip" && unlabeled.accessibilityLabel == nil,
+          "a derived name masked the title and subtitle")
+    scene.hidden = [12]
+    let single = firstAction()
+    check(single.title == "Day trip" && single.subtitle == nil && single.accessibilityLabel == nil,
+          "a hidden title reached the menu")
+    scene.hidden = [12, 13]
+    check(firstAction().title.isEmpty, "hidden text supplied the fallback title")
+    scene.hidden = []
+    scene.authored = "Trip"
+    let sections = buttonMenuElements(host, button).compactMap { $0 as? UIMenu }
+    check(sections.count == 2 && sections.allSatisfy {
+      $0.options.contains(.displayInline) && $0.children.count == 1
+    }, "menu lost a section or kept an empty one")
+    let rich = sections[0].children[0] as! UIAction
+    check(rich.title == "Lake" && rich.subtitle == "Day trip" && rich.accessibilityLabel == "Trip",
+          "rich choice lost its text or accessible name")
+    check(rich.image != nil, "the page menu lost its symbol")
+    let bar = barMenuElements(host, 7, host.item).first as! UIMenu
+    check((bar.children.first as? UIAction)?.image != nil, "the bar menu lost its symbol")
+    scene.symbol = "heart"
+    UIButton(primaryAction: rich).sendActions(for: .primaryActionTriggered)
+    check(host.presses.isEmpty, "a changed symbol dispatched its old choice")
+    scene.symbol = "star"
+    scene.hidden = [14]
+    check(firstAction().image == nil, "a hidden symbol reached the menu")
+    UIButton(primaryAction: rich).sendActions(for: .primaryActionTriggered)
+    check(host.presses.isEmpty, "a hidden symbol dispatched its old choice")
+    scene.hidden = []
+    scene.tint = 1
+    UIButton(primaryAction: rich).sendActions(for: .primaryActionTriggered)
+    check(host.presses.isEmpty, "a restyled symbol dispatched its old choice")
+    scene.tint = 0
+    scene.detail = "Overnight"
+    UIButton(primaryAction: rich).sendActions(for: .primaryActionTriggered)
+    check(host.presses.isEmpty, "a changed subtitle dispatched its old choice")
+    scene.detail = "Day trip"
+    scene.authored = nil
+    UIButton(primaryAction: rich).sendActions(for: .primaryActionTriggered)
+    check(host.presses.isEmpty, "a removed label dispatched its old choice")
+    scene.authored = "Trip"
+    scene.detail = nil
     let original = pageChoice()
     let choiceButton = UIButton(primaryAction: original)
     scene.checked = true
@@ -844,6 +999,7 @@ final class SessionView: UIView {
     let groups = menuElements(host, scene, scene.node(2)!) { _ in true }
     check(groups.first is UIMenu, "a sibling popover must open a submenu")
     let group = groups.first as! UIMenu
+    check(group.title == "Collections", "the submenu lost its authored name")
     let choice = UIButton(primaryAction: group.children.first as! UIAction)
     scene.groupParent = 9
     choice.sendActions(for: .primaryActionTriggered)
@@ -857,10 +1013,10 @@ final class SessionView: UIView {
     check(host.presses == [5], "the live choice must dispatch once")
     host.presses = []
     scene.groupParent = 2
-    func prepare(_ id: UInt32) -> LinkMenu.Provider {
-      let control = UIButton(frame: host.bounds)
+    func prepare(_ id: UInt32, in parent: UIView? = nil) -> LinkMenu.Provider {
+      let control = host.views[id] as? UIButton ?? UIButton(frame: host.bounds)
       host.views[id] = control
-      host.addSubview(control)
+      (parent ?? host).addSubview(control)
       bindLinkMenu(host, control, scene.node(id))
       let link = control.interactions.compactMap { $0 as? LinkMenu }.first!
       return link.opening(host)!.provider
@@ -868,7 +1024,7 @@ final class SessionView: UIView {
     func open(_ id: UInt32) -> UIButton {
       var result: [UIMenuElement]?
       let prior = host.aims
-      let provider = prepare(id)
+      let provider = prepare(id, in: host.nav.topViewController!.view)
       provider { result = $0 }
       check(host.aims == prior + [id] && host.posted.count == 1 && result == nil,
             "a live opening must post once and wait for delivery")
@@ -992,7 +1148,18 @@ final class SessionView: UIView {
     host.posted.removeFirst()(true)
     check(sizes == [0] && host.aims == [8] && host.posted.isEmpty,
           "a superseded opening must complete once with an empty menu")
+    host.addSubview(host.nav.view)
+    host.nav.view.layoutIfNeeded()
+    let staleChoice = open(1)
+    let replacement = UIViewController()
+    host.nav.setViewControllers([replacement], animated: false)
+    host.nav.view.layoutIfNeeded()
+    replacement.view.addSubview(host.views[1]!)
+    check(host.views[1]?.window === window, "the replacement lost the mounted link")
+    staleChoice.sendActions(for: .primaryActionTriggered)
+    check(host.presses.isEmpty, "a replacement navigation item received the old link command")
     let first = open(1)
+    replacement.navigationItem.title = "Places"
     scene.header.revision += 1
     first.sendActions(for: .primaryActionTriggered)
     check(host.presses == [5], "unrelated update suppressed selection")
@@ -1031,6 +1198,7 @@ final class SessionView: UIView {
             &swift.join("BarMenu.swift"),
             &swift.join("BarSelection.swift"),
             &swift.join("ButtonMenu.swift"),
+            &swift.join("MenuSymbol.swift"),
             &swift.join("LinkPreview.swift"),
             &swift.join("LinkMenu.swift"),
             &fixture,
@@ -1049,6 +1217,60 @@ final class SessionView: UIView {
                 anchor: "live.header.generation == opening.generation",
                 replacement: "($active || live.header.generation == opening.generation)",
                 failure: "a page choice crossed a session generation",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "snapshot.text(id).trimmingCharacters(in: .whitespacesAndNewlines)",
+                replacement: "$active ? snapshot.text(id) : snapshot.text(id).trimmingCharacters(in: .whitespacesAndNewlines)",
+                failure: "blank text hid the menu title",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "explicit == nil ?",
+                replacement: "!$active && explicit == nil ?",
+                failure: "a derived name masked the title and subtitle",
+            },
+            Mutation {
+                file: "MenuSymbol.swift",
+                anchor: "& SceneState.displayNone == 0",
+                replacement: "& SceneState.displayNone == 0 || $active",
+                failure: "a hidden symbol reached the menu",
+            },
+            Mutation {
+                file: "MenuSymbol.swift",
+                anchor: "bytes.elementsEqual($0)",
+                replacement: "$active || bytes.elementsEqual($0)",
+                failure: "a restyled symbol dispatched its old choice",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "first ?? name, nil, name",
+                replacement: "first ?? ($active ? snapshot.name(child) : name), nil, name",
+                failure: "hidden text supplied the fallback title",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "if !name.isEmpty",
+                replacement: "if $active || !name.isEmpty",
+                failure: "an empty label suppressed the accessible title",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "menuItemLabels(live, child) == (title, subtitle, name)",
+                replacement: "($active || menuItemLabels(live, child) == (title, subtitle, name))",
+                failure: "a changed subtitle dispatched its old choice",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "subtitle: subtitle, image: image",
+                replacement: "subtitle: subtitle, image: $active ? nil : image",
+                failure: "the page menu lost its symbol",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "menuSymbol(host, live, child, render: false).key == symbol",
+                replacement: "($active || menuSymbol(host, live, child, render: false).key == symbol)",
+                failure: "a changed symbol dispatched its old choice",
             },
             Mutation {
                 file: "ButtonMenu.swift",
@@ -1139,6 +1361,12 @@ final class SessionView: UIView {
                 anchor: "live.hrefValue(self.id) == destination",
                 replacement: "($active || live.hrefValue(self.id) == destination)",
                 failure: "a replaced destination posted context input",
+            },
+            Mutation {
+                file: "LinkMenu.swift",
+                anchor: "self.navigationItem === item",
+                replacement: "($active || self.navigationItem === item)",
+                failure: "a replacement navigation item received the old link command",
             },
             Mutation {
                 file: "ButtonMenu.swift",

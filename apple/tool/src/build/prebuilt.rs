@@ -122,20 +122,20 @@ impl ResidentKind {
 
 pub(super) struct Recipe {
     pub(super) kind: ResidentKind,
-    pub(super) live_transport: bool,
+    /// Sends HTTP requests, runs `app.ts` and keeps `persist` state itself. In a session, the
+    /// client answers requests and calls, and nothing outlives the launch.
+    pub(super) live: bool,
 }
 
 impl Recipe {
     pub(super) fn new(kind: ResidentKind) -> Self {
-        Self {
-            kind,
-            live_transport: false,
-        }
+        Self { kind, live: false }
     }
 
-    pub(super) const SIMULATOR_PACK: Self = Self {
+    /// The host a person runs (LLP 1199 D3).
+    pub(super) const LIVE: Self = Self {
         kind: ResidentKind::Core,
-        live_transport: true,
+        live: true,
     };
 
     pub(super) fn archive(&self) -> &'static str {
@@ -151,24 +151,30 @@ impl Recipe {
         &["exact-apple-development", "exact-apple-tool"]
     }
 
-    pub(super) fn cache_version(&self) -> &'static str {
+    pub(super) fn rust_features(&self) -> Option<&'static str> {
         match self.kind {
-            ResidentKind::Core if self.live_transport => "resident-simulator-pack-v1",
+            ResidentKind::Core if self.live => {
+                Some("exact-apple-session/gestures,exact-apple-session/ibex-carrier")
+            }
+            ResidentKind::Calls | ResidentKind::CanvasCalls => Some("app-calls"),
+            _ => None,
+        }
+    }
+
+    pub(super) fn cache_recipe(&self) -> String {
+        let version = match self.kind {
+            ResidentKind::Core if self.live => "resident-simulator-pack-v1",
             ResidentKind::Core => "resident-all-v1",
             ResidentKind::Calls => "resident-app-calls-v1",
             ResidentKind::Canvas => "resident-canvas-draw-v1",
             ResidentKind::CanvasCalls => "resident-canvas-calls-v1",
-        }
+        };
+        let features = self.rust_features().unwrap_or_default();
+        format!("{TRIPLE};{version};{features}")
     }
 
     fn key(&self, read: impl Fn(&Path) -> std::io::Result<Vec<u8>>) -> Result<Identity> {
-        input_key(
-            &root(),
-            self.packages(),
-            SDK,
-            &format!("{TRIPLE};{}", self.cache_version()),
-            read,
-        )
+        input_key(&root(), self.packages(), SDK, &self.cache_recipe(), read)
     }
 
     pub(super) fn rust_flags(&self, development: bool, app: Option<Configuration>) -> String {
@@ -179,21 +185,26 @@ impl Recipe {
             (true, "exact_typography"),
             (true, "exact_native"),
             (shared || app.button_hints, "exact_advisory"),
+            (shared || app.press_detail, "exact_press_detail"),
+            (shared || app.popover_side, "exact_popover_side"),
             (true, "exact_scene_admission"),
             (canvas, "exact_canvas_draw"),
             (canvas, "exact_apple_canvas"),
             (!canvas, "exact_vectors"),
             (!canvas, "exact_vector_images"),
             (!canvas, "exact_select_control"),
+            (!canvas, "exact_live_options"),
             (!canvas, "exact_switch_control"),
             (!canvas, "exact_grouped_rows"),
             (!canvas, "exact_key_routes"),
-            (!canvas, "exact_wall_clock"),
+            (!canvas || app.localized, "exact_wall_clock"),
+            (!canvas || app.localized, "exact_localized"),
             (self.kind.calls(), "exact_app_calls"),
             (shared || app.markdown, "exact_apple_markdown"),
             (development && canvas, "exact_canvas_measure"),
             (development, IOS_DEVELOPMENT),
-            (app.app_http, "exact_app_http"),
+            (app.app_http || self.live, "exact_app_http"),
+            (self.live, "exact_root_settings"),
             (app.images, "exact_canvas_images"),
             (app.field_events, "exact_canvas_field_events"),
             (app.field_keys, "exact_key_routes"),
@@ -207,7 +218,7 @@ impl Recipe {
         let ordinary = !self.kind.draws();
         swift_defines([
             (true, "RESIDENT"),
-            (self.live_transport, "TRANSPORT"),
+            (self.live, "TRANSPORT"),
             (true, "SCROLL"),
             (ordinary, "ACCESSIBILITY_HIDDEN"),
             (true, "REPORTS"),
@@ -280,12 +291,7 @@ impl Recipe {
             ("rust flag selection".into(), self.rust_flags(true, None)),
             (
                 "rust features".into(),
-                if self.kind.calls() {
-                    "app-calls"
-                } else {
-                    "default"
-                }
-                .into(),
+                self.rust_features().unwrap_or("default").into(),
             ),
             ("swift flag selection".into(), swift),
         ])
@@ -316,20 +322,10 @@ pub(super) fn input_key(
     read: impl Fn(&Path) -> std::io::Result<Vec<u8>>,
 ) -> Result<Identity> {
     let manifest = workspace.join("Cargo.toml");
-    let metadata: serde_json::Value = serde_json::from_str(&run(
-        "cargo",
-        &strings(&[
-            "metadata",
-            "--locked",
-            "--offline",
-            "--format-version",
-            "1",
-            "--manifest-path",
-            manifest
-                .to_str()
-                .ok_or("Cargo manifest path is not UTF-8")?,
-        ]),
-    )?)?;
+    let path = manifest.to_str().ok_or("Cargo.toml path is not UTF-8")?;
+    let args = catalogue::metadata_args(Some(path));
+    let output = run("cargo", &args).map_err(catalogue::metadata_failure)?;
+    let metadata: serde_json::Value = serde_json::from_str(&output)?;
     let packages = metadata["packages"]
         .as_array()
         .ok_or("cargo metadata lacks packages")?;
@@ -340,11 +336,9 @@ pub(super) fn input_key(
         .as_array()
         .ok_or("cargo metadata lacks workspace members")?
         .iter()
-        .map(|id| {
-            id.as_str()
-                .ok_or("cargo metadata has an invalid workspace member")
-        })
-        .collect::<std::result::Result<BTreeSet<_>, _>>()?;
+        .map(serde_json::Value::as_str)
+        .collect::<Option<BTreeSet<_>>>()
+        .ok_or("cargo metadata has an invalid workspace member")?;
     let mut pending = names
         .iter()
         .map(|name| {
@@ -367,12 +361,10 @@ pub(super) fn input_key(
             .find(|p| p["id"] == id)
             .ok_or("resolved package is missing")?;
         let identity = if package["source"].is_null() {
-            let manifest = Path::new(
-                package["manifest_path"]
-                    .as_str()
-                    .ok_or("package lacks manifest")?,
-            );
-            let relative = manifest
+            let manifest = package["manifest_path"]
+                .as_str()
+                .ok_or("package lacks manifest")?;
+            let relative = Path::new(manifest)
                 .strip_prefix(workspace)
                 .map_err(|e| e.to_string())?;
             roots.insert(relative.parent().ok_or("manifest lacks directory")?);
@@ -404,9 +396,6 @@ pub(super) fn input_key(
             }
         }
     }
-    workspace
-        .to_str()
-        .ok_or("Cargo workspace path is not UTF-8")?;
     let mut args = catalogue::source_args(workspace, roots);
     args.extend(strings(&[
         "Cargo.toml",
@@ -450,19 +439,6 @@ pub(super) fn input_key(
             .to_string_lossy()
             .into_owned(),
     })
-}
-
-fn cargo_home(
-    workspace: &Path,
-    env: &BTreeMap<std::ffi::OsString, std::ffi::OsString>,
-) -> Option<PathBuf> {
-    env.get(std::ffi::OsStr::new("CARGO_HOME"))
-        .map(PathBuf::from)
-        .or_else(|| {
-            env.get(std::ffi::OsStr::new("HOME"))
-                .map(|path| PathBuf::from(path).join(".cargo"))
-        })
-        .map(|path| workspace.join(path))
 }
 
 fn hash_build_inputs(
@@ -544,25 +520,20 @@ pub(super) struct Prepared {
     steps: [BuildStep; 2],
 }
 
-fn step(
-    name: &str,
-    status: BuildStatus,
-    reason: impl Into<String>,
-    elapsed_ms: Option<u64>,
-) -> BuildStep {
+fn step(name: &str, status: BuildStatus, reason: impl Into<String>, started: Instant) -> BuildStep {
     BuildStep {
         name: name.into(),
         status,
         inputs: vec![],
         reason: Some(reason.into()),
-        elapsed_ms,
+        elapsed_ms: Some(started.elapsed().as_millis() as u64),
     }
 }
 
 pub(super) fn stamp(session: &str, out: &Path, source: &Path) -> Result<Publication> {
     let data_app = source.parent().ok_or("app source needs a directory")?;
     let claim = || Output::claim(out);
-    stamp_with(session, claim, source, data_app, |_| Ok(()), None)
+    stamp_with(session, claim, source, data_app, false, |_| Ok(()), None)
 }
 
 pub(super) struct Edit<'a> {
@@ -576,13 +547,13 @@ pub(super) fn stamp_with<'a>(
     output: impl FnOnce() -> Result<Output<'a>>,
     source: &Path,
     data_app: &Path,
+    interactive: bool,
     mut stage: impl FnMut(&str) -> Result<()>,
     edit: Option<Edit<'_>>,
 ) -> Result<Publication> {
-    let (previous, compile_session, input) = match edit {
-        Some(edit) => (Some(edit.previous), edit.compiler, edit.input),
-        None => (None, None, None),
-    };
+    let (previous, compile_session, input) = edit
+        .map(|edit| (Some(edit.previous), edit.compiler, edit.input))
+        .unwrap_or_default();
     let app = source.parent().ok_or("app source needs a directory")?;
     if previous.is_none() {
         resident::Resident::validate(session, app)?;
@@ -593,16 +564,22 @@ pub(super) fn stamp_with<'a>(
     let plan_started = Instant::now();
     let editing = compile_session.is_some();
     let failure = |mut errors: Vec<contract::CompileError>| {
-        // The edit host needs the input path to give a relative name and a repair.
-        return_if!(editing && errors.len() == 1 && errors[0].id.ends_with("-unreadable") =>
-            Failure::Compile(Box::new(errors.remove(0))));
+        // A single diagnostic can name its input directly. For a group, require
+        // a related file for each error so an outside path cannot hide another error.
+        let unreadable = |e: &contract::CompileError| {
+            e.id.ends_with("-unreadable")
+                && (errors.len() == 1 || e.related.iter().any(|r| r.file.is_some()))
+        };
+        return_if!(editing && !errors.is_empty() && errors.iter().all(unreadable) =>
+            Failure::Compile(Box::new(errors.swap_remove(0))));
         let checks = errors
             .into_iter()
             .map(|e| crate::failure::check_failed(e.to_string(), &["exact", "build", "ios"]));
         Failure::Admission(checks.collect())
     };
-    let (plan, map) =
-        origin::compile_in(compile_session, source, origin::Target::Resident, failure)?;
+    let target = origin::Target::Resident;
+    let ((plan, map), _) =
+        origin::compile_for_build(compile_session, source, target, false, failure)?;
     if previous.is_some() {
         resident::Resident::validate(session, app)?;
     }
@@ -621,16 +598,22 @@ pub(super) fn stamp_with<'a>(
         } else {
             "compiled the app publication"
         },
-        Some(plan_started.elapsed().as_millis() as u64),
+        plan_started,
     );
     plan_step.inputs.extend(input);
-    let recipe = Recipe::new(kind);
+    let (mut recipe, mut app_code) = (Recipe::new(kind), None);
+    if interactive && !kind.draws() {
+        recipe = Recipe::LIVE;
+        // npm packages resolve from the app's own directory, not from the private copy.
+        app_code =
+            app_bytecode::resolve(data_app, &plan, &map, true, false).map_err(Failure::check)?;
+    }
     let prepared = if kind.draws() {
         stage("compile")?;
         let host = output.path.join("canvas-host");
         fs::create_dir_all(&host)?;
         let options = Options::development(true);
-        let canvas_archive_started = Instant::now();
+        let archive_started = Instant::now();
         let canvas = super::canvas::prepare(
             data_app,
             &host,
@@ -640,8 +623,13 @@ pub(super) fn stamp_with<'a>(
             surfaces.has_undrawn,
             &plan,
         )?;
-        let canvas_archive_ms = canvas_archive_started.elapsed().as_millis() as u64;
-        let canvas_link_started = Instant::now();
+        let archive_step = step(
+            ARCHIVE,
+            BuildStatus::Rebuilt,
+            "linked the selected data crate and Canvas 2D adapter",
+            archive_started,
+        );
+        let link_started = Instant::now();
         let mut swift_selection = String::new();
         app_product_at(
             options,
@@ -655,7 +643,12 @@ pub(super) fn stamp_with<'a>(
             },
             Some(&canvas),
         )?;
-        let canvas_link_ms = canvas_link_started.elapsed().as_millis() as u64;
+        let link_step = step(
+            LINK,
+            BuildStatus::Rebuilt,
+            "linked the app-specific Canvas 2D host",
+            link_started,
+        );
         let identity = recipe.key(|path| fs::read(path))?;
         let key = digest(&fs::read(host.join("Hello.app/Hello"))?);
         let mut selection = recipe.selection(identity.sdk, swift_selection);
@@ -667,26 +660,12 @@ pub(super) fn stamp_with<'a>(
             host,
             key,
             selection,
-            steps: [
-                step(
-                    ARCHIVE,
-                    BuildStatus::Rebuilt,
-                    "linked the selected data crate and Canvas 2D adapter",
-                    Some(canvas_archive_ms),
-                ),
-                step(
-                    LINK,
-                    BuildStatus::Rebuilt,
-                    "linked the app-specific Canvas 2D host",
-                    Some(canvas_link_ms),
-                ),
-            ],
+            steps: [archive_step, link_step],
         }
     } else {
         prepare_for(recipe, &mut stage)?
     };
-    let mut steps = Vec::with_capacity(5);
-    steps.push(plan_step);
+    let mut steps = vec![plan_step];
     steps.extend(prepared.steps);
     stage("bundle assembly")?;
     let assembly_started = Instant::now();
@@ -707,7 +686,6 @@ pub(super) fn stamp_with<'a>(
     let mut opts = publication::plist_options(
         &identifier,
         &manifest.name,
-        true,
         false,
         publication::supports_multiple_scenes(&plan),
         app_fonts,
@@ -715,6 +693,9 @@ pub(super) fn stamp_with<'a>(
     )?
     .with_protocol_routes(exact_module_schema::local::protocol_routes(app)?);
     opts.app_accent = exact_core_link::app_accent(&plan);
+    if exact_apple_stamp::icons::has_alternates(&manifest.json) {
+        module_pack::compile_icon(&manifest, app, "iphonesimulator", &bundle, &mut opts, false)?;
+    }
     let plist = exact_apple_stamp::plist::render_info_plist(&opts);
     fs::write(bundle.join("Info.plist"), &plist)?;
     fs::write(bundle.join("hello.plan"), &bytes)?;
@@ -726,6 +707,9 @@ pub(super) fn stamp_with<'a>(
         )?;
     }
     fs::write(bundle.join("vectors.bin"), vector_data)?;
+    if let Some(code) = app_code {
+        fs::write(bundle.join("app.ibc"), code)?;
+    }
     let sites = map.development_table(&bytes, app)?;
     // XST carries the plan digest in its header.
     let key = format!(
@@ -746,7 +730,7 @@ pub(super) fn stamp_with<'a>(
         "bundle assembly",
         BuildStatus::Rebuilt,
         "stamped the app into the resident bundle",
-        Some(assembly_started.elapsed().as_millis() as u64),
+        assembly_started,
     ));
     let signing_started = Instant::now();
     publication::sign_simulator(&bundle)?;
@@ -754,7 +738,7 @@ pub(super) fn stamp_with<'a>(
         "signing",
         BuildStatus::Rebuilt,
         "signed the assembled bundle ad hoc",
-        Some(signing_started.elapsed().as_millis() as u64),
+        signing_started,
     ));
     let executable = bundle.join("Hello");
     let product = publication::measure_product(&out, bundle, executable, identifier)?;

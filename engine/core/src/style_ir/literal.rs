@@ -30,6 +30,10 @@ pub fn clears(text: &str) -> bool {
 
 /// The selected product's additional typed constants, shared by its mounted rows.
 pub trait Baked {
+    fn contains_fixed(&self, _declaration: u32) -> bool {
+        false
+    }
+
     fn get(
         &self,
         declaration: Option<u32>,
@@ -198,8 +202,7 @@ pub fn value_in(
         };
         return (n >= 0. && (n as f32).is_finite()).then_some(V::Factor((n as f32).to_bits()));
     }
-    let signed = property.margin_side().is_some()
-        || matches!(property, P::LEFT | P::RIGHT | P::TOP | P::BOTTOM);
+    let signed = property.margin_side().is_some() || property.offset();
     let intrinsic = matches!(property, P::WIDTH | P::HEIGHT | P::FLEX_BASIS);
     let sizing = intrinsic || property.limit().is_some();
     let padding = property == P::PADDING || property.padding_side().is_some();
@@ -239,12 +242,11 @@ pub fn value_in(
         }
         (P::POSITION, Literal::Str("absolute")) => Some(V::Keyword(2)),
         (P::POSITION, Literal::Str("sticky")) => Some(V::Keyword(3)),
+        (P::POSITION, Literal::Str("fixed")) => Some(V::Keyword(4)),
         (P::LINE_CLAMP, Literal::Number(n)) if n == f64::from(n as u32) => {
             Some(V::Integer(n as u32))
         }
-        (P::SHRINK | P::FLEX_GROW, Literal::Number(n))
-            if n == 0. || (1. / 1048576. ..=1048576.).contains(&n) =>
-        {
+        (P::SHRINK | P::FLEX_GROW, Literal::Number(n)) if n >= 0. && (n as f32).is_finite() => {
             Some(V::Factor((n as f32).to_bits()))
         }
         (P::LINE_HEIGHT, Literal::Str(s)) => (names?.rem_line_height)(s.strip_suffix("rem")?),

@@ -1,3 +1,5 @@
+#[path = "../../../plan/tests/support/digests.rs"]
+mod digests;
 #[path = "attr_cuts/legacy.rs"]
 mod legacy;
 #[path = "attr_cuts/press.rs"]
@@ -85,7 +87,10 @@ fn digest(view: &str, mapped: bool) -> String {
 }
 
 fn sha(plan: &Plan) -> String {
-    format!("{:x}", Sha256::digest(plan.encode()))
+    format!(
+        "{:x}",
+        Sha256::digest(digests::without_digests(plan.encode()))
+    )
 }
 
 fn refused(view: &str, hint: &str, mapped: bool) {
@@ -100,18 +105,18 @@ fn refused(view: &str, hint: &str, mapped: bool) {
 
 // Plans emitted by the legacy spellings in their matching SVG contexts.
 const SVG_DIGESTS: &[&str] = &[
-    "734a3279dd3919f7c44401ae4d39fd52276f18ff28fb1cb99d3f855c765b8660",
-    "f27fde2c79c695a36a088b44be0de650f666494f7314b69a04bb2cd9c3e9efba",
-    "e2c3b93cb90a90c7710304b74862370232374d67fcdbfbbafbbd9198424560d2",
-    "d09be7deed10e6e5182618b98e7bd446d3d20a66ce216def73dbf0a853b4c270",
-    "6108ffee75a06117e64ad0dde639bd48548a4b9b836ddb0554a9bed180d699fc",
-    "467ce606fd4e7dccfca35aee248f65dd0c8cd9fe350af13544a0a911a2cb5753",
-    "523b58ca9faf5e1d5c2659d755b687230d2d798035338a098ef7ea81a8ce0bd8",
-    "c7f0120158097fee5ff0771f45326a0724a464253d6c6360d4ad7e4c62899ffb",
-    "4a5d0dd20e8dd10b366f467277bf8c3b1d5754eb6192370e85aac33baf1eb3ed",
-    "9f528f5f899e78015384c5401ea4af20014d4811023cc258cbe9302a6f4d6afc",
-    "3ca2e72eb54de057d1c07a1e9b2aad8da5e00a8eb1c3d4c45ccb7a95b10d537b",
-    "7818df4d749649fe9e58ae81c68242f824065a3a2aa86a5d1a8e9119b92dca20",
+    "277fac6382a6bdb200046e77064cfef8d7116f68553bd284acd0a47de0704fac",
+    "7a3534cac544f7ca35df1c8705c42d7fa7d7ad3f7c1861d01f3f68ed2d6fe7bb",
+    "441c79700ac5aaf4cadf22cba259fcf02bfc9e50dc78edc20a8fd356e826b14d",
+    "0c916724d7c11184b0e42b35b11ca0d1fe8a85a99bb9423f95221c4b0dab6172",
+    "c3d3b6a13f811d4fde84c6e43b99e335f935d4b6a9621d96af9993b1769a82e8",
+    "9edefc50e4c57b118f43aa90fe108c3704702d069769ccb879cacf34dcd4edb7",
+    "90a11cb468e1915f77bf3292393c0a35422865bed5af922f851748d6fe85fdb0",
+    "b8c43b8006ffe476afe4a0a6afa3e3637505dad1b2125efd51cf7d408787f7a6",
+    "fa7517e9e9a6d42f996d270a0adfe86aa800dad18e78c81cbbfa4ab11947fc03",
+    "5e4fe1c9322db88d16a57ae6c4309b23df3f747c1e6dc8824e5c9cb7e2bc4334",
+    "ecb370fe3c617ae588b54abcbc981db126d15ea655b0a889497ae5abb5258365",
+    "39f4b0ba9122f15e98134e2cd1e45061a7577fe991163bc7f5ec33ff5223b252",
 ];
 
 #[test]
@@ -144,7 +149,7 @@ component App
         let (plan, sites) = compile_with_sites(source, mapped).unwrap();
         assert_eq!(
             sha(&plan),
-            "5cb58c5325c8f458a41d1a16b465c391cab6127cea210bfa494653f567fbc847",
+            "6a0b7adec9089a097eaf77bdf75f77d57199c753b08815664034ae7dd66395c5",
         );
         if mapped {
             let sites = sites.unwrap();
@@ -378,7 +383,7 @@ fn authatt2_retired_spellings_are_refused_with_replacements() {
 
 /// The plan `list appearance="none"` lowered to before `listStyle` held the
 /// projection choice (the base control's build of the same view).
-const OWN_ROWS_DIGEST: &str = "8d9022dc5081a5fe30360bb5c6e95fa36d4ef798662faa93f89a0eec297b2ddb";
+const OWN_ROWS_DIGEST: &str = "c6307f0f12992dff2a104b59554b34d89f52dbd33c459236043804c13d9226ba";
 
 #[test]
 fn a_lists_projection_is_its_list_style() {
@@ -436,6 +441,40 @@ fn a_lists_projection_is_its_list_style() {
 }
 
 #[test]
+fn grouped_reorder_has_one_keyed_card_and_one_matching_grip() {
+    let source = include_str!("../../tests/fixtures/section-reorder.contract");
+    let start = source.find("        section:\n          header:").unwrap();
+    let end = source.rfind("        section:").unwrap();
+    let section = &source[start..end];
+    for mapped in [true, false] {
+        compile(source, mapped).unwrap();
+        for bad in [
+            format!("{source}{section}"),
+            source.replace("key=name", "key=i"),
+            source.replace("reorderFor=\"items\"", "reorderFor=\"elsewhere\""),
+            source
+                .replace("height=60", "height=60 delete=remove")
+                .replace(
+                    "  view:",
+                    "  action remove:\n    result = \"gone\"\n  view:",
+                ),
+            source.replace("touch-action=\"none\"", ""),
+            source.replace("reorderdrop=drop", "reorderdrop=drop reorderGroup=\"all\""),
+            source.replace("inset-grouped", "plain"),
+            source.replace("width=44", "width=0"),
+            source.replace("height=60", "height=24"),
+            source.replace(
+                "          header:",
+                "          row:\n            text \"Fixed\"\n          header:",
+            ),
+        ] {
+            let error = compile(&bad, mapped).unwrap_err();
+            assert_eq!(error[0].id, "lower-reorder-collection", "{bad}");
+        }
+    }
+}
+
+#[test]
 fn grouped_reorder_advice_offers_two_forms_that_compile() {
     let source = r#"component App
   state rows = ["a", "b"]
@@ -477,22 +516,22 @@ const PRESS_FIXTURES: &[(&str, &str, &str)] = &[
     (
         "press",
         include_str!("fixtures/press.contract"),
-        "a74675fbbbc6b41d3074ef3a325f5adb724b0c82a78b8e68152beb12a527a515",
+        "87482ca6484e2e75818d09783da767367e8ffa717b784b2c42d59314922f4340",
     ),
     (
         "press-paint",
         include_str!("fixtures/press-paint.contract"),
-        "bceeca530709b8e6e4a97b338e4edc423a1563f4ebc7ee285544e7ae3ba9c671",
+        "0fb5c31cdf1201a0f7cddc88299c4d16e26b511d23c292ec33fca9fb331ecd5c",
     ),
     (
         "rowsmore",
         include_str!("fixtures/rowsmore.contract"),
-        "e87e69a8a1a5ea3b5573044ef061b681d90afd165452d47800d17589f9892196",
+        "cf02e3c41b94fc0a26cac635068755cccdcfcef123bd535d14e3a20cc9bd6270",
     ),
     (
         "motion-feel",
         include_str!("../../corpus/motion-feel.contract"),
-        "72da45017b8d0db79a20b57e1cbd744a6530d9b5374eff40393efeacf72ccc4c",
+        "9fe6a0dbcae919c9f0831cee400c936be0a29ad90883671803e2ee4d784f1999",
     ),
 ];
 
@@ -617,5 +656,29 @@ fn spring_loading_belongs_to_a_link_with_a_destination() {
                 "{errors:?}"
             );
         }
+    }
+}
+
+#[test]
+fn a_preview_selection_needs_web_admission() {
+    let source = r#"component App:
+  state quote = ""
+  action pick(s: Selection):
+    quote = s.text
+  view:
+    column data-markdown-source="Hello" selectionchange=pick:
+      text "Hello"
+"#;
+    let file = contract_syntax::parse(source).unwrap();
+    let checked =
+        contract_types::check_all(&file, false, contract_lower::tags::style, None).unwrap();
+    let analysis = contract_analyze::check(&checked).unwrap();
+    for profile in [Profile::Web, Profile::Terminal] {
+        let errors = contract_lower::lower_all(&checked, &analysis, None, false, profile, None)
+            .err()
+            .expect("a host-independent plan accepted a web-only event");
+        assert!(errors
+            .iter()
+            .any(|e| e.message.contains("data-markdown-source")));
     }
 }

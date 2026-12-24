@@ -1,8 +1,8 @@
 # Interactions across hosts
 
-Text fields, buttons, dialogs and long lists work on the web, iOS, Android, macOS and Linux. Run `exact check <host> app.contract` to check your controls and events. Some hosts accept an event without sending it yet. This guide points out those cases.
+Text fields, buttons, dialogs and long lists work on the web, iOS, Android, macOS, Linux and Windows. Run `exact check <host> app.contract` to check your controls and events. Some hosts accept an event without sending it yet. This guide points out those cases.
 
-[Browser interactions](../../@main/web/INTERACTIONS.md) covers what only the web does, such as input made before the page's script runs, keyboard shortcuts on buttons and tooltips.
+[Browser interactions](../../@main/web/INTERACTIONS.md) covers what only the web does, such as input made before the page's script runs, keyboard shortcuts on buttons and tooltips. [Accessibility and screen readers](accessibility.md) covers what each host reads out.
 
 ## Forms and controlled inputs
 
@@ -40,8 +40,9 @@ component Signup:
 
 - A text field or a `select` passes a `string`, a range a `number`, and a checkbox or switch a `bool`. An optional last parameter of type `InputEvent` adds the selection and the kind of edit. [Events](contract-grammar.md#events) lists every event and the fields of its record.
 - `textarea` takes the same `value`, `input` and `change` as a text field.
-- iOS refuses a plain checkbox. Use `input type="checkbox" switch` for a switch. Android accepts the switch and `select` above but does not draw native widgets for them yet, and refuses the range (`input.range`). See [Controls on each host](controls.md).
+- iOS refuses a plain checkbox. Use `input type="checkbox" switch` for a switch. Android accepts the switch but does not draw a native widget for it yet, and refuses the range (`input.range`). See [Controls on each host](controls.md).
 - The web, iOS and Linux refuse `input type="radio"`. Use a `select` for one choice among several.
+- On macOS and iOS, a `readonly` date or time input shows a disabled picker.
 - Linux supports `input type="date"` and `input type="time"`. You can type a value or use the picker.
 
 ## Focus and selection
@@ -68,8 +69,9 @@ component Search:
       text (typing ? "Typing" : "Not typing")
 ```
 
-- Every host sends `focus` and `blur`. The web, iOS, macOS and Linux carry out `focus("id")` and `blur()`. Android accepts them, but does not move focus yet.
-- `selectText("id")` selects a field's text on the web and macOS. `setSelectionRange` and `setRangeText`, and the `select` and `selectionchange` events, are web only.
+- Every host sends `focus` and `blur`, and carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches only a text field.
+- The web, iOS, macOS and Linux accept [commands to select or replace text](contract-grammar.md#focus-and-selection). A field can report `selectionchange` on the web, iOS and macOS. The `select` event is web only.
+- Set `user-select="text"` on a standalone `text` to let readers select and copy words on iOS, macOS and the web. On macOS and the web you can also [open a menu on that paragraph](#a-menu-on-selectable-text).
 
 ## Keyboard
 
@@ -114,6 +116,44 @@ component Notes:
         text "Deleted" role="status"
 ```
 
+On iOS and macOS, add one input to turn the alert into a rename prompt. Call `selectText("name")` when the field first gets focus. At that point the native editor is ready. Typing replaces the name, and placing the caret between letters lets you edit it.
+
+```contract
+component Rename:
+  state saved = "Practice"
+  state draft = "Practice"
+  state selected = false
+
+  action selectOnce:
+    if !selected:
+      selected = true
+      selectText("name")
+
+  action save:
+    saved = draft
+
+  action reset:
+    draft = saved
+    selected = false
+
+  view:
+    column:
+      text saved
+      button "Rename" command="show-modal" commandfor="rename"
+      dialog id="rename" role="alertdialog" aria-label="Rename deck" close=reset:
+        input id="name" bind=draft focus=selectOnce aria-label="Deck name"
+        button "Save" press=save command="close" commandfor="rename"
+        button "Cancel" command="close" commandfor="rename"
+```
+
+The `selected` flag keeps a later focus in the same prompt from selecting the name again. Save copies the draft before `close` runs. Both Save and Cancel reset the flag and restore the draft from the saved name, ready for the next opening.
+
+On macOS and the web, put one `input type="checkbox" bind=suppress aria-label="Do not ask again"` directly inside the alert before its buttons. Keep it outside `if`, `match` and `for`. For conditional controls or other hosts, remove `role="alertdialog"` to use a plain `dialog`. On iOS, also add `switch` to the checkbox.
+
+Bind the checkbox to a draft boolean. On macOS the native suppression checkbox updates the draft when the user responds, including Cancel or Escape. The confirmation action sees the final value even if the user checks the box and immediately presses Return. On the web an ordinary checkbox updates the draft as the user toggles it.
+
+Save the preference in the confirmation action. Restore the draft from the saved value in the dialog's `close` handler so Cancel and Escape discard the edit.
+
 A menu is a `column popover="auto" role="menu"` of buttons, which a button's `popovertarget` opens. Each item closes it with `popovertarget` and `popovertargetaction="hide"`.
 
 ```contract
@@ -157,7 +197,89 @@ component App:
 - A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS and Android draw it on elements, and iOS draws it on routed `link` elements.
 - A route with `navigationPresentation="modal"` is a sheet. The web, iOS, macOS and Android present it, and Linux refuses it. `contract vocab modal` shows one.
 
+### A menu on selectable text
+
+On macOS and the web, let the reader select one character and save the whole sentence. Pass the sentence ID to `contextmenu` and name the menu in `contextPopover`.
+
+```contract
+component App:
+  state target = ""
+  state saved = ""
+  action aim(id: string):
+    target = id
+  action save:
+    saved = target
+  view:
+    column:
+      text "今日も本を読む。" user-select="text" contextmenu=aim("first") contextPopover="actions"
+      column id="actions" popover="auto" role="menu":
+        button "Save sentence" press=save popovertarget="actions" popovertargetaction="hide"
+      text saved
+```
+
+Select 本 and right-click it. **Save sentence** saves `"first"`. On macOS, a right-click or Control-click anywhere in the paragraph keeps 本 selected while the menu is open and after it closes. Press ⌘C or choose **Edit ▸ Copy** to copy 本.
+
+If a paragraph has a `contextmenu` action and a surrounding row provides the menu, macOS runs the row's handler if it has one. Otherwise it runs the paragraph's action.
+
+Without a bound menu, macOS runs the `contextmenu` action and offers the system text menu with Look Up and Translate. To suppress that menu, call `preventDefault()` before any branch in the action. AppKit needs the decision before the action can run, even when you name a popover that might be absent.
+
+On iOS, a long press opens the text selection menu. Keep `user-select="text"` and put **Save sentence** on a separate button.
+
+### Popovers
+
+A popover is a small panel that opens over the page and closes when the person presses outside it. Any element can be one: give it an `id` and `popover="auto"`, and name it in a button's `popovertarget`.
+
+```contract
+type Mail = { id: string, from: string, subject: string, sent: string }
+
+component App:
+  state inbox: Mail[50] = [
+    Mail(id="1", from="Garden club", subject="Lunch", sent="09:12"),
+    Mail(id="2", from="Travel desk", subject="Tickets", sent="08:40"),
+  ]
+  state openId = ""
+  derive openMail = inbox.filter(m => m.id == openId)
+  action inspect(id: string):
+    openId = id
+  action archive:
+    inbox = inbox.filter(m => m.id != openId)
+  view:
+    column padding=16 gap=8:
+      for m in inbox key=m.id:
+        row gap=8 align-items="center":
+          text m.subject flex=1
+          button "Details" press=inspect(m.id) popovertarget="details" testId=`details-${m.id}`
+      column id="details" popover="auto" position-area="bottom span-left" padding=16 gap=8 testId="details":
+        for m in openMail key=m.id:
+          text `From ${m.from}, ${m.sent}` testId="from"
+        button "Archive" press=archive popovertarget="details" popovertargetaction="hide" testId="archive"
+```
+
+This app passes `exact check` on the web, iOS, macOS and Android. Linux refuses every popover that is not a `role="menu"`.
+
+The rows share one panel, which sits outside the loop. The button's `press` action runs as the panel opens, so it can choose what the panel shows. iOS needs this shape: it refuses a panel inside a `for` or an `if`, one with a computed `id`, and `popover="hint"`.
+
+| `popover` | A press outside | Use it for |
+| --- | --- | --- |
+| `auto` | Closes it | Details, pickers and menus |
+| `manual` | Leaves it open | A message that stays until you close it |
+
+An action opens and closes one too. `showPopover("details", source="details-button")` opens it beside the element with that `id`, and `hidePopover("details")` closes it. They work on the web, iOS and macOS. On iOS, the `source` also needs a constant `id` outside any `for` or `if`. `togglePopover` works only on the web.
+
+**Appearance.** Without a `background`, `border` or `box-shadow` of its own, the panel gets the platform's look: the browser's default, a bubble with an arrow on iOS, an `NSPopover` on macOS, and a rounded panel on Android. Set your own to replace it. On iOS, a `manual` popover with a background stays where the layout puts it, which suits a banner.
+
+**Position.** Use `position-area="right"` to open a definition beside a word on the web, iPad and Mac. An Apple popover reads the [preferred side](contract-grammar.md#popover-position-area) each time it opens, so you can switch sides with `position-area=(right ? "right" : "left")`. If the panel won’t fit there, it tries the opposite side, then lets the system choose. On Mac the panel can extend beyond the window to the edge of the screen. A panel that adapts to a sheet in a compact window keeps its sheet placement. Android centers the panel on the screen.
+
+On the web, use `position-try-fallbacks="flip-block, flip-inline"` to allow both flips. Native hosts refuse `position-try-fallbacks`. Apple popovers already try the opposite side automatically.
+
+`exact test` keeps a popover's content in the page while it is closed, so a test cannot check that one closed.
+
 ## Scrolling
+
+On iOS, `scroll-behavior="smooth"` on a `scroll` animates changes to
+`scrollLeft` and `scrollTop`. The initial position, `"auto"` and Reduce
+Motion apply the offset immediately. To reveal a mounted date by its id,
+call `scrollIntoView("week-2", block="nearest", inline="start", behavior="smooth")`.
 
 A `scroll` element scrolls its content. Its `scroll` event calls an action with the horizontal and vertical offsets, and `scrollend` fires when scrolling stops. `scrollIntoView("id")` scrolls an element into view.
 
@@ -193,7 +315,7 @@ Android has no pull-to-refresh control. Both `exact check android` and `exact bu
 
 ## Long and grouped lists
 
-A `list virtualized=true` draws only the rows on screen. It needs one direct `for` with a `key`, a `height` and an `estimated-item-height`. `reachend` calls an action as the person nears the end, which suits loading the next page.
+A `list virtualized=true` draws only the rows on screen. It needs one direct `for` with a `key`, a `height` and an `estimated-item-height`. `reachend` calls an action as the person nears the end, which suits [loading the next page](contract.md#load-more-pages).
 
 ```contract
 type Item = {
@@ -231,6 +353,22 @@ component Groceries:
 - Every host draws a virtualized list and sends `reachstart` and `reachend`.
 - iOS, macOS and Android draw swipe to delete. The web and Linux refuse it.
 - The web refuses a `list` with a `for` that is not virtualized.
+- A web list can use a `link`, `image` or `button` as the whole row. Each starts a new line by default. Give images a width and height to reserve their space while they load. If every image fails and the rows collapse, they stay mounted. You can retry with new image addresses and keep the same row keys.
+- The web keeps every row mounted if the list snaps or the row starts with a field, a video or an absolutely positioned element. A negative or computed `margin-block` also keeps every row mounted.
+- To window rows with `min-height` or `max-height`, use literal pixel values. For a height cap, set `overflow="hidden"` if clipping is acceptable. Images can use a cap on their own. If you set `height`, use literal pixels too. A plain view or text row can also vary in height when it has no vertical margins or height limits and the list has no vertical border. Avoid percentage heights because a windowed row cannot size itself against the list.
+
+To keep a title and a source line above the card, put a column of text
+labels in the section header. Each label can have its own font and colour.
+
+```contract
+section:
+  header:
+    column:
+      text "Title"
+      text "Source" font-weight=400 font-size="0.875rem"
+  row:
+    text "Amount"
+```
 
 ### Confirm before removing a row
 
@@ -297,6 +435,48 @@ To reorder rows in a virtualized list, use a stable string key for each row. Giv
 
 The web, iOS, Android, Linux and macOS support reordering within a list. On macOS, leave `reorderGroup` unset. Drag a grip toward either edge to scroll. Escape cancels the drag. With the grip focused, press Command+Option+Up or Command+Option+Down to move one row. VoiceOver offers Move up and Move down where those moves are available.
 
+On iOS and the web, a `grouped` or `inset-grouped` settings list can reorder one section. Give that section a loop over distinct strings. Use the string itself as the key. Other sections can have fixed text rows. Each section can start with a text header.
+
+```contract
+list id="choices" height=360 listStyle="inset-grouped" reorderdrop=drop:
+  section:
+    header:
+      text "Agents"
+    for name in rows key=name:
+      row height=60:
+        box reorderFor="choices" width=44 height=44 touch-action="none" aria-label=`Reorder ${name}`:
+          image "symbol:reorder" width=18 height=18
+        text name
+```
+
+Set the list and row heights to at least 44. Put the 44 by 44 grip first and the text second. You can omit the icon. If the label is missing or blank, the grip’s name is “Reorder” followed by the key. Set `aria-disabled=true` to prevent dragging that row.
+
+The action receives `none` at the end of the section, even when another section follows. Both `from` and `to` are `"choices"`. Leave `virtualized` and `reorderGroup` unset.
+
+### Reorder a grid of tiles on the web
+
+For a small grid, leave all the tiles mounted. Give the `list` one direct `for` with a unique string key per tile. Each iteration draws one element in normal flow. Give the tiles the same numeric width and height, inline or in a shared style. Put any padding or borders that vary by tile on a child. Leave `virtualized` and `reorderGroup` unset.
+
+```contract
+component App:
+  state tiles = ["a", "b", "c", "d", "e", "f"]
+  action move(item: string, before: string?):
+    let rest = tiles.filter(k => k != item)
+    let i = match before { case some(b) => rest.indexOf(b), case none => rest.length }
+    tiles = rest.slice(0, i).concat([item]).concat(rest.slice(i, rest.length))
+
+  view:
+    list id="tiles" width=316 display="flex" flex-wrap="wrap" gap=8 reorderdrop=move:
+      for tile in tiles key=tile:
+        column width=100 height=100:
+          button reorderFor="tiles" touch-action="none" aria-label=`Move ${tile}`:
+            text tile
+```
+
+For three fixed columns, replace `display="flex" flex-wrap="wrap"` with `display="grid" grid-template-columns="100px 100px 100px"`. Drag **b** to the first position in the second row. **c** moves left and **d** moves up to the end of the first row. Releasing calls `move("b", some("e"))` once.
+
+With a handle focused, press Space to lift, use the arrows to move, then press Enter to drop or Escape to cancel.
+
 ## Gestures and pointer events
 
 | Event | Calls its action | Web | iOS | macOS | Android | Linux |
@@ -351,6 +531,10 @@ component Talk:
 
 Call `haptic(kind)` in an action to request feedback after the action commits. Use `"selection"`, an impact such as `"impact-light"`, or an outcome such as `"success"`, `"warning"` or `"error"`.
 
-On iOS the command plays a haptic. On the web it uses `navigator.vibrate` when available. Selection and impacts request one pulse, success and warning request two, and error requests three. The browser and device decide whether to vibrate.
+On iOS the command plays a haptic.
+
+On Android the active view requests [touch feedback](https://developer.android.com/develop/ui/views/haptics/haptic-feedback) without the `VIBRATE` permission. The device and the user's touch feedback settings determine what plays.
+
+On the web the command uses `navigator.vibrate` when available. Selection and impacts request one pulse, success and warning request two, and error requests three. The browser and device decide whether to vibrate.
 
 To replace an iOS cue with your own pattern, see [Core Haptics patterns on iOS](ios-haptics.md).

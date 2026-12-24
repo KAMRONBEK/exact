@@ -69,10 +69,14 @@ pub fn export_declaration_json(schema: &ModuleSchema) -> Result<String, String> 
             TypeRef::Unit => Value::Null,
             other => Value::String(type_string(other, &enums)?),
         };
-        operations.push(json!({
+        let mut entry = json!({
             "name": op.name, "slice": op.slice, "options": fields(&op.args)?,
             "answers": answers, "result": op.result, "grants": op.grants,
-        }));
+        });
+        if op.read_only {
+            entry["readOnly"] = true.into();
+        }
+        operations.push(entry);
     }
     let mut refusals = BTreeMap::new();
     let support = schema.providers.iter().flat_map(|p| &p.targets);
@@ -194,6 +198,7 @@ pub fn type_string(ty: &TypeRef, enums: &BTreeMap<&str, &[String]>) -> Result<St
     Ok(match ty {
         TypeRef::Bool => "bool".into(),
         TypeRef::Int { .. } | TypeRef::Float { .. } => "number".into(),
+        TypeRef::Id { entity } => format!("Id<{entity}>"),
         TypeRef::String { .. } => "string".into(),
         TypeRef::Bytes { .. } => "bytes".into(),
         TypeRef::Handle { handle_kind, .. } => format!("handle<{handle_kind}>"),
@@ -271,6 +276,7 @@ mod tests {
                     callbacks: vec![],
                     durable: None,
                     grants: vec![],
+                    read_only: false,
                     requires_user_activation: false,
                     requires_foreground: false,
                     doc: String::new(),
@@ -295,6 +301,7 @@ mod tests {
                     callbacks: vec![],
                     durable: None,
                     grants: vec![],
+                    read_only: false,
                     requires_user_activation: false,
                     requires_foreground: false,
                     doc: String::new(),

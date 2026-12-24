@@ -15,7 +15,9 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
         HostCommand::RevealInsets(7, [1, 2, 3, 4]),
         HostCommand::ScrollBy(u32::MAX, [x, y]),
         HostCommand::SetPageZoom(1.1_f64.to_bits()),
+        HostCommand::SeekAudio(8, 1.1_f64.to_bits()),
         HostCommand::Blur,
+        HostCommand::BlurBeforeModal(14),
     ];
     assert!(commands.into_iter().flat_map(host_command_wire).eq([
         (2, 9),
@@ -32,7 +34,11 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
         (56, y),
         (74, 0x9999_999a),
         (75, 0x3ff1_9999),
+        (80, 8),
+        (81, 0x9999_999a),
+        (82, 0x3ff1_9999),
         (3, 0),
+        (3, 14),
     ]));
 }
 

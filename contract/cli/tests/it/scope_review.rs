@@ -29,6 +29,36 @@ fn plan(root: &std::path::Path) -> String {
 }
 
 #[test]
+fn route_errors_name_the_declared_component_and_all_required_slots() {
+    let dir = Dir::new("route-slots");
+    dir.write(
+        "page.contract",
+        "component Home(@head: view, @footer: view):\n  view:\n    column:\n      @head\n      @footer\n",
+    );
+    let root = dir.write(
+        "app.contract",
+        r#"use Home as Page from "./page.contract"
+routes nav:
+  home "/" Page
+  notfound Home
+component App:
+  view:
+    column:
+      outlet
+component Home:
+  view:
+    text "404"
+"#,
+    );
+    let err = contract::compile_path(&root).err().unwrap();
+    assert_eq!(err.id, "type-missing-slot");
+    assert_eq!(
+        err.message,
+        "`Home` needs `@head`, `@footer`. Routes cannot fill named slots. Declare `@head?: view`, `@footer?: view`"
+    );
+}
+
+#[test]
 fn animation_keywords_are_never_keyframes_names() {
     let dir = Dir::new("keywords");
     dir.write(
@@ -421,6 +451,41 @@ fn computed_easings_times_tabs_and_infinities_are_read_as_motion_reads_them() {
 }
 
 #[test]
+fn keyframes_are_renamed_after_any_white_space_in_an_animation() {
+    let dir = Dir::new("rename-white-space");
+    // Each Contract literal and its decoded value in the plan.
+    let cases = [
+        (r"spin\t2s", "spin__ui\t2s"),
+        (r"3s\nspin", "3s\nspin__ui"),
+        (r"3s\u{d}\nspin", "3s\r\nspin__ui"),
+        (r"spin\u{c}2s", "spin__ui\u{c}2s"),
+        (r"spin 1s,\tfade\t2s", "spin__ui 1s,\tfade__ui\t2s"),
+        (r"1s\t'spin'", "1s\t'spin__ui'"),
+        (r"steps(2,\tend)\u{d}spin 1s", "steps(2,\tend)\rspin__ui 1s"),
+    ];
+    let views: String = cases
+        .iter()
+        .map(|(value, _)| format!("      view animation=\"{value}\"\n"))
+        .collect();
+    dir.write(
+        "ui.contract",
+        &format!("keyframes spin\n  to opacity=0\nkeyframes fade\n  to opacity=0\ncomponent Card\n  view\n    column\n{views}"),
+    );
+    let root = dir.write(
+        "app.contract",
+        "use Card from \"./ui.contract\"\nkeyframes spin\n  to opacity=1\nkeyframes fade\n  to opacity=1\ncomponent App\n  view\n    Card()\n",
+    );
+    let plan = contract::compile_path(&root).unwrap();
+    for (value, renamed) in cases {
+        assert!(
+            plan.strings.iter().any(|s| s == renamed),
+            "{value} should become {renamed:?} in {:?}",
+            plan.strings
+        );
+    }
+}
+
+#[test]
 fn a_fn_t_in_scope_is_called_as_the_checker_calls_it() {
     // The checker calls a program's `fn t` before the strings intrinsic
     // (types/src/lib.rs); a `fn t` this file names is that `fn`, renamed or not.
@@ -439,6 +504,34 @@ fn a_fn_t_in_scope_is_called_as_the_checker_calls_it() {
     assert!(p.locale.is_none() && p.locales.is_empty());
     dir.write("strings/ar.json", r#"{"hi":"مرحبا"}"#);
     assert!(contract::compile_path(&root).unwrap().locale.is_some());
+}
+
+#[test]
+fn previews_check_and_render_translated_prop_defaults() {
+    let dir = Dir::new("preview-default");
+    dir.write("strings/en.json", r#"{"greeting":"Hello"}"#);
+    let root = dir.write(
+        "app.contract",
+        r#"component App
+  view
+    Row(label="App")
+component Row(label: string = t("greeting"))
+  view
+    text label
+preview "Override":
+  Row(label="Custom")
+preview "Default":
+  Row()
+"#,
+    );
+    let report = contract::verify_previews_path_json(&root, None, None).unwrap();
+    assert_eq!(report["ok"], true, "{report}");
+    for (i, label) in ["Custom", "Hello"].iter().enumerate() {
+        assert_eq!(
+            report["previews"][i]["a11y_tree"][0]["label"], *label,
+            "{report}"
+        );
+    }
 }
 
 #[test]
@@ -1166,6 +1259,25 @@ fn a_fn_t_stays_a_fn_beside_any_import() {
 }
 
 #[test]
+fn field_defaults_leave_a_handler_named_like_an_imported_shape() {
+    let dir = Dir::new("alias-handler");
+    dir.write("shape.contract", "type Item = { n: number = 7 }\n");
+    let root = dir.write(
+        "app.contract",
+        r#"use Item as Pick from "./shape.contract"
+component App:
+  state n = 0
+  action Pick:
+    n = n + 1
+  view:
+    button press=Pick() testId="pick":
+      text n.toString() testId="result"
+"#,
+    );
+    contract::compile_path(&root).unwrap();
+}
+
+#[test]
 fn an_aliased_shape_spelled_path_is_still_its_constructor() {
     let dir = Dir::new("alias-path");
     dir.write("ui.contract", "type path = {\n  n: number,\n}\n");
@@ -1257,4 +1369,30 @@ fn resource_gate_respects_file_scope_aliases_and_isolation() {
     );
     let e = contract::compile_path(&root).unwrap_err();
     assert_eq!(e.id, "contract-use-missing", "{e}");
+}
+
+#[test]
+fn narrow_weekdays_extend_only_the_plans_that_use_them() {
+    let dir = Dir::new("weekday-data");
+    dir.write("strings/en.json", r#"{"hello":"Hello"}"#);
+    dir.write("strings/ja.json", r#"{"hello":"こんにちは"}"#);
+    let data = |style| {
+        let root = dir.write(
+            "app.contract",
+            &format!(
+                r#"component App:
+  view:
+    text formatDate("2026-09-03", 0, "{style}")
+"#
+            ),
+        );
+        let plan = contract::compile_path(&root).unwrap();
+        plan.format_data("ja").unwrap().0.to_owned()
+    };
+    let medium = data("medium");
+    assert_eq!(data("weekday"), medium);
+    assert_eq!(
+        data("weekday-narrow"),
+        format!("{medium}\u{1e}日\u{1f}月\u{1f}火\u{1f}水\u{1f}木\u{1f}金\u{1f}土")
+    );
 }

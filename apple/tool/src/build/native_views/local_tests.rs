@@ -2,8 +2,13 @@
 mod cache;
 #[path = "device_provider_tests.rs"]
 mod device;
+#[path = "grant_tests.rs"]
+mod grants;
 #[path = "name_tests.rs"]
 mod names;
+mod rebuild_tests;
+#[path = "recording_tests.rs"]
+mod recording;
 use super::*;
 use names::meter_bindings;
 
@@ -75,6 +80,11 @@ component App:
     manifest["apple"]["permissions"]["NSPhotoLibraryUsageDescription"] = "Read a test album".into();
     fs::write(root.join("app.json"), manifest.to_string()).unwrap();
     crate::admit_ios_plan(&plan, root, false).unwrap();
+}
+
+#[test]
+fn the_shared_module_header_omits_ios_presentation_retirement() {
+    assert!(!super::super::calls::HEADER.contains("exact_app_modules_retire"));
 }
 
 #[test]
@@ -154,7 +164,9 @@ component App:
     .unwrap();
     let plan = contract::compile_path(&entry).unwrap();
     let local = ios(&plan, root).unwrap();
-    assert!(local.providers[0].bindings.contains("AsyncStream<String>"));
+    let bindings = &local.providers[0].bindings;
+    assert!(bindings.contains("AsyncStream<String>"));
+    assert!(!bindings.contains("ExactLatestSamples"));
     assert_eq!(
         local.provider_archives(root),
         [root.join("libLocalFirst.a")]
@@ -170,6 +182,12 @@ fn background_calls_selects_only_eligible_local_operations() {
             "stream-only",
             "module:\n  stream samples: string lossless(10)\n",
             "use samples from \"local/pkg\"\ncomponent App:\n  resource latest = samples() as shape string\n  view:\n    text latest\n",
+            false,
+        ),
+        (
+            "read",
+            "module:\n  read lookup(key: string) -> string\n",
+            "use lookup from \"local/pkg\"\ncomponent App:\n  resource item = lookup(key=\"a\") as shape string\n  view:\n    text item\n",
             false,
         ),
         (
@@ -206,92 +224,21 @@ fn background_calls_selects_only_eligible_local_operations() {
             pkg.background_calls, expect_bg,
             "{label}: unexpected background_calls selection"
         );
+        if label == "read" {
+            let bindings = &pkg.providers[0].bindings;
+            assert!(bindings.contains("provider.lookup(context:args:)"));
+            assert!(!bindings.contains("AsyncStream"));
+            fs::write(
+                dir.join("module.contract"),
+                module_src.replace("read ", "async "),
+            )
+            .unwrap();
+            let error = ios(&plan, root)
+                .err()
+                .expect("a stale read cannot restart a send");
+            assert!(error.contains("lookup"), "{error}");
+        }
     }
-}
-
-#[test]
-fn permission_requires_an_app_declared_purpose_for_the_selected_grant() {
-    let app = tempfile::tempdir().unwrap();
-    let root = app.path();
-    let dir = root.join("modules/camera");
-    fs::create_dir_all(dir.join("ios")).unwrap();
-    fs::write(dir.join("ios/Provider.swift"), "").unwrap();
-    let entry = root.join("app.contract");
-    fs::write(
-        &entry,
-        r#"use scan from "local/camera"
-component App:
-  mutation answer as shape string
-  action capture:
-    send answer = scan()
-  view:
-    button "Scan" press=capture
-"#,
-    )
-    .unwrap();
-    let mut manifest =
-        serde_json::json!({"app":{"name":"Scan","id":"test.scan"},"packages":["local/camera"]});
-    for (grant, key, capture) in [
-        ("media.camera", "NSCameraUsageDescription", true),
-        ("media.microphone", "NSMicrophoneUsageDescription", true),
-        ("geolocation", "NSLocationWhenInUseUsageDescription", false),
-    ] {
-        fs::write(
-            dir.join("module.contract"),
-            format!("module:\n  requires {grant}\n  present scan() -> string\n"),
-        )
-        .unwrap();
-        manifest["grants"] = serde_json::json!([grant]);
-        fs::write(root.join("app.json"), manifest.to_string()).unwrap();
-        let plan = contract::compile_path(&entry).unwrap();
-        let errors = crate::admit::admit_ios_plan(&plan, root, false).unwrap_err();
-        let [refused] = errors.as_slice() else {
-            panic!("expected a missing purpose for {grant}, got {errors:?}");
-        };
-        let field = format!("apple.permissions.{key}");
-        assert_eq!(refused.key.as_deref(), Some(field.as_str()));
-        assert!(refused.message.contains(grant), "{refused:?}");
-        let hint = refused.guidance.as_deref().unwrap();
-        assert!(hint.contains("app.json") && hint.contains(&field), "{hint}");
-        manifest["apple"]["permissions"][key] = "Find an item.".into();
-        fs::write(root.join("app.json"), manifest.to_string()).unwrap();
-        let package = ios(&plan, root).unwrap();
-        assert_eq!(package.purposes.len(), 1);
-        assert_eq!(package.purposes[key], "Find an item.");
-        assert_eq!(package.needs_capture_permission(), capture);
-    }
-    fs::write(
-        dir.join("module.contract"),
-        "module:\n  requires auth.redirect\n  present scan() -> string\n",
-    )
-    .unwrap();
-    manifest["grants"] = serde_json::json!(["auth.redirect"]);
-    fs::write(root.join("app.json"), manifest.to_string()).unwrap();
-    let plan = contract::compile_path(&entry).unwrap();
-    let refused = resolve(&plan, root, Target::Ios).err().unwrap();
-    assert!(refused.contains("urlSchemes"), "{refused}");
-    manifest["host"] = serde_json::json!({"ios":{"urlSchemes":["appauth"]}});
-    fs::write(root.join("app.json"), manifest.to_string()).unwrap();
-    let package = resolve(&plan, root, Target::Ios).unwrap();
-    assert!(package.callbacks.contains("appauth") && package.purposes.is_empty());
-    manifest["protocol_handlers"] = serde_json::json!([
-        {"protocol":"sample","url":"/p/%s"},
-        {"protocol":"appauth","url":"/unexpected/%s"}
-    ]);
-    fs::create_dir_all(dir.join("macos")).unwrap();
-    fs::write(dir.join("macos/Provider.swift"), "").unwrap();
-    fs::write(root.join("app.json"), manifest.to_string()).unwrap();
-    let ios = resolve(&plan, root, Target::Ios).unwrap();
-    assert_eq!(ios.url_schemes(), ["sample", "appauth"]);
-    assert!(!ios.routes.contains_key("appauth"));
-    let fallback = resolve(&plan, root, Target::Macos).unwrap();
-    assert_eq!(fallback.callbacks.len(), 2);
-    assert!(fallback.routes.is_empty());
-    manifest["host"]["macos"] = serde_json::json!({"urlSchemes":["appauth"]});
-    fs::write(root.join("app.json"), manifest.to_string()).unwrap();
-    let mac = resolve(&plan, root, Target::Macos).unwrap();
-    assert_eq!(mac.url_schemes(), ios.url_schemes());
-    assert_eq!(mac.routes, ios.routes);
 }
 
 #[test]
@@ -418,6 +365,8 @@ let package = Package(name:"TwoReader", products:[.library(name:"TwoReader",targ
             format!(
                 "{READING_TYPES}type Task = {{ title: string }}
 type Row = {{ id: int, exactCheckedIntegers: boolean }}
+type Deadline = {{ due: number?, day: string }}
+type WordPage = {{ rows: Row[], payload: bytes }}
 type exactCheckedIntegers = {{ encoder: int, fields: int, checked: int }}
 module:
   requires media.camera
@@ -427,9 +376,11 @@ module:
   async reading(self: number?) -> default
   async report(input: Report) -> Report
   async latest() -> Row
+  async deadline(present: bool) -> Deadline
   async exactCheckedIntegers(exactCheckedIntegers: exactCheckedIntegers) -> int
   value self: string
   stream init: Task latest-value
+  stream words: WordPage latest-value
   view tap-view:
     prop class: string
     event import(value: string)
@@ -463,6 +414,7 @@ module:
         .unwrap();
     assert!(app.join("ExactModules.json").is_file());
     assert!(app.join("Shared_Shared.bundle").is_dir());
+    rebuild_tests::rebuild_provider(app);
     let main = app.join("Exercise.swift");
     fs::write(&main,r##"import AppKit
 import LocalOne
@@ -470,27 +422,6 @@ import LocalTwo
 import enum ExactModules.ModuleCallError
 import struct ExactModules.CallContext
 typealias SceneNativeEvent = ExactNativeAction
-@MainActor final class SessionView: NSView {
-    let session = UnsafeMutableRawPointer(bitPattern: 1)
-    func take() { fatalError("reply after retirement") }
-}
-func exact_app_modules_take(
-    _ session: UnsafeMutableRawPointer, _ owner: UnsafeMutableRawPointer,
-    _ activated: Bool,
-    _ issue: (UnsafeMutableRawPointer?, UInt64, UInt64, UInt64, UInt64, Bool,
-              UnsafePointer<UInt8>?, Int, UnsafePointer<UInt8>?, Int) -> Void,
-    _ cancel: (UnsafeMutableRawPointer?, UInt64) -> Void
-) {
-    let name: StaticString = "local/one.read"
-    let args: StaticString = #"{"default":"retired"}"#
-    issue(owner, 42, 1, 1, 1, false, name.utf8Start, name.utf8CodeUnitCount,
-          args.utf8Start, args.utf8CodeUnitCount)
-}
-func exact_app_modules_live(_ session: UnsafeMutableRawPointer, _ id: UInt64) -> Bool { false }
-func exact_app_modules_publish(_ session: UnsafeMutableRawPointer, _ id: UInt64,
-    _ data: UnsafePointer<UInt8>?, _ size: Int) -> Bool { fatalError("late sample") }
-func exact_app_modules_reply(_ session: UnsafeMutableRawPointer, _ id: UInt64, _ ok: Bool,
-    _ data: UnsafePointer<UInt8>?, _ size: Int) -> Bool { fatalError("late reply") }
 @main struct Exercise {
   @MainActor static func main() async throws {
     let host = NSView()
@@ -503,6 +434,11 @@ func exact_app_modules_reply(_ session: UnsafeMutableRawPointer, _ id: UInt64, _
       let actual = try JSONSerialization.jsonObject(with: reply) as! NSDictionary
       let record = try JSONSerialization.jsonObject(with: expected) as! NSDictionary
       precondition(actual == record)
+    }
+    for (present, due) in [(true, "978307200000"), (false, "null")] {
+      let request = Data(#"{"present":\#(present)}"#.utf8)
+      let reply = try await LocalOneInvoke(module, "deadline", context, request)
+      try checkRecord(reply, Data(#"{"due":\#(due),"day":"2024-02-29"}"#.utf8))
     }
     let row = try await LocalOneInvoke(module, "latest", context, Data("{}".utf8))
     try checkRecord(row, Data(#"{"id":1,"exactCheckedIntegers":true}"#.utf8))
@@ -602,22 +538,7 @@ func exact_app_modules_reply(_ session: UnsafeMutableRawPointer, _ id: UInt64, _
       fatalError("error resumed after retirement")
     } catch ModuleCallError.cancelled(let id) { precondition(id == 3) }
     sdk.close()
-    var samples = [String]()
-    let latest=ExactLatestSamples<String>(module.context) { samples.append($0) }
-    latest.offer("first")
-    latest.offer("second")
-    precondition(samples.isEmpty)
-    latest.flush()
-    latest.offer("third")
-    latest.finish(flushing:true)
-    latest.offer("late")
-    latest.flush()
-    precondition(samples == ["second","third"])
-    let stopped=ExactLatestSamples<String>(module.context) { samples.append($0) }
-    stopped.offer("cancelled")
-    stopped.finish(flushing:false)
-    stopped.flush()
-    precondition(samples == ["second","third"])
+    try await verifyLatestDelivery()
     let status = try await LocalOneInvoke(module, "self", context, Data())
     precondition(status == Data(#""status""#.utf8))
     var published: Data?
@@ -627,6 +548,17 @@ func exact_app_modules_reply(_ session: UnsafeMutableRawPointer, _ id: UInt64, _
     }
     let expected = Data(#"{"title":"last"}"#.utf8)
     precondition(published == expected && terminal == expected)
+    let page = try await LocalOneInvoke(module, "words", context, Data()) { _ in true }
+    try checkRecord(page, Data(#"{"rows":[{"id":1,"exactCheckedIntegers":true}],"payload":"AAEC"}"#.utf8))
+    (module as! OneModule).rowID = .max
+    do {
+      _ = try await LocalOneInvoke(module, "words", context, Data()) { _ in
+        fatalError("published an unsafe integer")
+      }
+      fatalError("accepted an unsafe integer")
+    } catch let refusal as _ExactUnsafeInteger {
+      precondition(refusal.message.contains("rows[].id"))
+    }
     let mount = NativeMount()
     var received = [String]()
     func show(_ name: String, _ generation: UInt32) {
@@ -661,12 +593,7 @@ func exact_app_modules_reply(_ session: UnsafeMutableRawPointer, _ id: UInt64, _
     precondition(event["exact:event"] as? String == "import" && event["args"] as? [String] == ["focus"])
     precondition(received.dropFirst() == ["fresh"] && host.subviews.isEmpty)
     precondition(manager.module(LocalTwoProvider()) == nil)
-    let retired = SessionView()
-    retired.pumpAppModules()
-    let late = AppModuleHost.attached(to: retired)!
-    await late.requests[42]!.value
-    precondition(late.requests.isEmpty)
-    AppModuleHost.detach(from: retired)
+    await verifyRequestRetirement()
 
     let first = NSView(), second = NSView()
     let a = NativeMount(), b = NativeMount()
@@ -712,6 +639,8 @@ func exact_app_modules_reply(_ session: UnsafeMutableRawPointer, _ id: UInt64, _
         &bin.display().to_string(),
     ]);
     sources.push(root().join("apple/native-views/LatestSamples.swift"));
+    sources.push(root().join("apple/tool/tests/native_views/LatestDelivery.swift"));
+    sources.push(root().join("apple/tool/tests/native_views/NativeRequests.swift"));
     sources.push(main);
     command.extend(sources.iter().map(|p| p.display().to_string()));
     command.extend(links);
@@ -1162,81 +1091,62 @@ fn mixed_local_view_and_legacy_hatch_emits_and_typechecks_sdk_imports() {
     );
 }
 
+#[cfg(target_os = "macos")]
 #[test]
-fn recording_alone_selects_only_foreground_calls() {
-    use local::media::{PACKAGE_ID, START};
-    let app = tempfile::tempdir().unwrap();
-    let entry = app.path().join("app.contract");
-    fs::write(
-        &entry,
-        format!(
-            r#"use {START} from "{PACKAGE_ID}"
-component App:
-  action record:
-    {START}()
-  view:
-    button "Record" press=record
-"#
-        ),
-    )
-    .unwrap();
-    let manifest = app.path().join("app.json");
-    let mut app_json = serde_json::json!({
-        "app":{"name":"Voice","id":"dev.exact.voice"},"packages":[PACKAGE_ID],
-        "grants":["media.microphone"],
-        "apple":{"permissions":{"NSMicrophoneUsageDescription":"Record a voice note."}}
-    });
-    fs::write(&manifest, app_json.to_string()).unwrap();
+#[ignore = "builds the macOS voice meter with Xcode and delays the recorder reply"]
+fn macos_recording_level_rejects_a_late_start() {
+    let media = root().join("modules/packages/media");
+    let app = media.join("tests/meter");
     let contract::PortCompiled::Ordinary(plan, _) =
-        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+        contract::compile_path_ported_for_target(&app.join("app.contract"), "macos").unwrap()
     else {
         panic!("expected an ordinary app")
     };
-    let pkg = ios(&plan, app.path()).unwrap();
-    assert!(pkg.calls && pkg.temporary_files);
-    assert!(!pkg.background_calls);
-
-    app_json["apple"]["permissions"] = serde_json::json!({});
-    fs::write(manifest, app_json.to_string()).unwrap();
-    let issues = crate::admit_ios_plan(&plan, app.path(), false).unwrap_err();
-    assert_eq!(issues.len(), 1);
-    assert_eq!(
-        issues[0].key.as_deref(),
-        Some("apple.permissions.NSMicrophoneUsageDescription")
-    );
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore = "encodes a voice note and retries it in an installed iOS simulator app"]
-fn local_provider_retries_a_recording() -> crate::Result<()> {
-    use crate::{
-        build,
-        simulator::{simctl, Simulator},
+    let packages = macos(&plan, &app).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path();
+    let sdk = crate::run("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"])).unwrap();
+    let ctx = Build {
+        out,
+        cache: out,
+        resources: out,
+        sdk: &sdk,
+        sdk_name: "macosx",
+        triple: "arm64-apple-macos14",
+        has_exact_modules: false,
     };
-    let fixture = root().join("modules/packages/media/tests/ios");
-    let product = build::build_simulator_app("recording", &fixture.join("app.contract"))?;
-    let mut device = Simulator::fresh_named("w-recording-ios")?;
-    let result = (|| -> crate::Result<_> {
-        device.install(&product)?;
-        simctl(&[
-            "privacy",
-            &device.id,
-            "grant",
-            "microphone",
-            &product.identifier,
-        ])?;
-        let pid = device.start(&product, &[])?;
-        device.tree(&product, "recording.json", pid)
-    })();
-    device.delete()?;
-    let report = result?;
-    assert_eq!(report["status"], "Recognized", "{report}");
-    eprintln!(
-        "Both reads matched all {} bytes of the finalized recording.",
-        report["bytes"]
+    packages.attach(&ctx, &mut Vec::new()).unwrap();
+    let bin = out.join("recording");
+    let mut args = strings(&[
+        "swiftc",
+        "-swift-version",
+        "6",
+        "-sdk",
+        ctx.sdk,
+        "-target",
+        ctx.triple,
+        "-I",
+        out.to_str().unwrap(),
+        "-L",
+        out.to_str().unwrap(),
+        "-lExactAppModules",
+        "-lExactModules",
+        "-o",
+        bin.to_str().unwrap(),
+    ]);
+    args.extend(
+        [
+            out.join("ExactMediaBindings.swift"),
+            media.join("swift/ExactMedia.swift"),
+            media.join("swift/Voice.swift"),
+            media.join("swift/RecordingLevel.swift"),
+            media.join("tests/ios/AudioInput.swift"),
+            media.join("tests/macos/RecordingTest.swift"),
+        ]
+        .map(|p| p.display().to_string()),
     );
-    Ok(())
+    run_swift(&args, out).unwrap();
+    crate::run(bin.to_str().unwrap(), &[]).unwrap();
 }
 
 #[test]

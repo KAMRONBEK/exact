@@ -4,13 +4,12 @@ use crate::{
     document::{default_display, metadata, AhemLoad, Child, Document},
     input::Files,
     model_names::{
-        align_name, atomic, bidi_name, blockify, browser_css, clear_name, display_from, flex,
-        float_name, font_face, grid, heading, inline, intrinsic_keyword, overflow_name,
-        size_keyword, Family,
+        atomic, bidi_name, blockify, browser_css, clear_name, display_from, flex, float_name,
+        font_face, grid, heading, inline, intrinsic_keyword, overflow_name, size_keyword, Family,
     },
     parity,
     replaced::{self, ReplacedInfo},
-    values::{self, LineHeight, Units},
+    values::{self, LineHeight, TextAlign, Units},
     VIEWPORT,
 };
 pub(crate) use controls::{field_metrics, select_size};
@@ -34,6 +33,7 @@ mod flow;
 mod grid_labels;
 mod grid_tracks;
 mod inline_spacing;
+mod positioned;
 mod replaced_flow;
 mod subgrid;
 mod tables;
@@ -100,11 +100,12 @@ struct Resolved {
     grid_placement_raw: [[String; 2]; 2],
     track_lists: [Option<String>; 4],
     subgrid: Option<subgrid::SharedTracks>,
-    abspos_align_self: Option<String>,
-    abspos_justify_self: Option<String>,
+    abspos_align_self: Option<GridAlignment>,
+    abspos_justify_self: Option<GridAlignment>,
     replaced: Option<ReplacedInfo>,
     authored_aspect_ratio: Option<String>,
-    svg_child: bool,
+    unboxed: bool,
+    intrinsic_box: Option<containment::Contents>,
 }
 
 mod trim;
@@ -139,7 +140,7 @@ fn compute(
         let parent = element.parent.map(|id| &styles[id]);
         if element
             .parent
-            .is_some_and(|p| styles[p].svg_child || doc.elements[p].name == "svg")
+            .is_some_and(|p| styles[p].unboxed || doc.elements[p].name == "svg")
         {
             if name == "svg"
                 || !doc.actions.is_empty()
@@ -147,46 +148,19 @@ fn compute(
             {
                 return Err("SVG content".into());
             }
-            styles.push(Resolved {
-                css: String::new(),
-                reading: String::new(),
-                unstyled: false,
-                only_margins: false,
-                normal_flow_path: false,
-                nested_grid_box: None,
-                font: parent.map_or(FontStyle::default(), |p| p.font),
-                display: Display::None,
-                table: tables::TableStyle::default(),
-                writing: parent.map_or(Writing::default(), |p| p.writing),
-                float: FloatSide::None,
-                clear: ClearSide::None,
-                text_align: TextAlign::Start,
-                vertical_align: VerticalAlign::Baseline,
-                bidi: UnicodeBidi::Normal,
-                hidden: true,
-                positioned: false,
-                hypothetical_inline: false,
-                margin_trim: None,
-                size_containment: None,
-                flex_item_keywords: FlexItemKeywords::default(),
-                basis_keyword: None,
-                size_keywords: [None; 2],
-                min_size_keywords: [None; 2],
-                max_size_keywords: [None; 2],
-                grid_areas: None,
-                grid_lines: Default::default(),
-                grid_placement_raw: [
-                    ["auto".to_owned(), "auto".to_owned()],
-                    ["auto".to_owned(), "auto".to_owned()],
-                ],
-                track_lists: [None, None, None, None],
-                subgrid: None,
-                abspos_align_self: None,
-                abspos_justify_self: None,
-                replaced: None,
-                authored_aspect_ratio: None,
-                svg_child: true,
-            });
+            styles.push(Resolved::unboxed(parent));
+            continue;
+        }
+        if name == "option" {
+            if !element.parent.is_some_and(|p| {
+                doc.elements[p].name == "select" && styles[p].intrinsic_box.is_some()
+            }) || !element.attrs.is_empty()
+                || !element.children.iter().all(|c| matches!(c, Child::Text(_)))
+                || !cascade?.physical(Writing::default()).is_empty()
+            {
+                return Err("select option".into());
+            }
+            styles.push(Resolved::unboxed(parent));
             continue;
         }
         let cascade = cascade?;
@@ -211,7 +185,8 @@ fn compute(
             .parent
             .is_some_and(|i| doc.elements[i].name == "button");
         let native_font = crate::document::form_control(name) || button_item;
-        if native_font {
+        let intrinsic_box = containment::intrinsic_box(element, &rules)?;
+        if native_font && intrinsic_box.is_none() {
             // Inline-block controls require authored edges before defaults fill any gaps.
             controls::declarations(name, button_item, parent, &rules, nested_grid_box)?;
         }
@@ -346,15 +321,11 @@ fn compute(
             }
             _ => UnicodeBidi::Normal,
         };
-        let text_align = match get("text-align") {
-            Some("start") => TextAlign::Start,
-            Some("end") => TextAlign::End,
-            Some("left") => TextAlign::Left,
-            Some("right") => TextAlign::Right,
-            Some("center") => TextAlign::Center,
-            Some("justify") => TextAlign::Justify,
-            _ => parent.map_or(TextAlign::Start, |style| style.text_align),
-        };
+        let text_align = get("text-align")
+            .and_then(TextAlign::parse)
+            .or_else(|| parent.map(|style| style.text_align))
+            .filter(|align| name != "table" || !align.legacy())
+            .unwrap_or(TextAlign::Start);
         let hidden = display == Display::None || parent.is_some_and(|p| p.hidden);
         let mut css = String::new();
         let mut emit = |name: &str, value: &str| {
@@ -404,12 +375,7 @@ fn compute(
             emit("white-space", "pre");
         }
         let replaced = if replaced::is_replaced_tag(name) && display != Display::None {
-            Some(replaced::resolve_replaced(
-                name,
-                &element.attrs,
-                doc_path,
-                files,
-            )?)
+            Some(replaced::resolve_replaced(doc, index, doc_path, files)?)
         } else {
             None
         };
@@ -446,8 +412,8 @@ fn compute(
             ["auto".to_owned(), "auto".to_owned()],
         ];
         let mut track_lists: [Option<String>; 4] = [None, None, None, None];
-        let mut abspos_align_self: Option<String> = None;
-        let mut abspos_justify_self: Option<String> = None;
+        let mut abspos_align_self = None;
+        let mut abspos_justify_self = None;
         let mut reading_extras = table.reading(display, &rules);
         let mut vertical_align = VerticalAlign::Baseline;
         let viewport =
@@ -466,7 +432,8 @@ fn compute(
             Display::Block | Display::FlowRoot | Display::InlineBlock
         );
         let in_flow_flex_item = flex_parent && !positioned && display != Display::None;
-        let size_containment = containment::resolve(&rules, display, in_flow_flex_item)?;
+        let size_containment =
+            containment::resolve(&rules, display, in_flow_flex_item, intrinsic_box)?;
         let flex_column = matches!(get("flex-direction"), Some("column" | "column-reverse"));
         for (name, value) in &rules {
             match name.as_str() {
@@ -475,6 +442,7 @@ fn compute(
                 | "text-align" | "background" | "background-color" | "color" | "outline"
                 | "outline-offset" | "unicode-bidi" | "z-index" => continue,
                 "visibility"
+                | "content-visibility"
                 | "contain"
                 | "contain-intrinsic-width"
                 | "contain-intrinsic-height" => {
@@ -599,19 +567,21 @@ fn compute(
                     reading_extras.push_str(&format!("{name}:{canonical};"));
                     continue;
                 }
-                // The flex adapter drops justify-self because it assumes an in-flow item.
-                "align-self" | "justify-self"
-                    if positioned && !grid_parent && (name == "justify-self" || !flex_parent) =>
-                {
-                    let canonical = value
-                        .strip_prefix("first ")
-                        .filter(|v| *v == "baseline")
-                        .unwrap_or(value)
-                        .to_owned();
+                "align-self" | "justify-self" if positioned => {
+                    let canonical = values::alignment_keyword(value);
+                    let alignment = positioned::alignment(canonical)?;
+                    let flex_align = flex_parent
+                        && name == "align-self"
+                        && (matches!(alignment, GridAlignment::Standard(_))
+                            || matches!(canonical, "self-start" | "self-end"));
+                    if grid_parent || flex_align {
+                        emit(name, canonical);
+                        continue;
+                    }
                     if name == "align-self" {
-                        abspos_align_self = Some(canonical.clone());
+                        abspos_align_self = Some(alignment);
                     } else {
-                        abspos_justify_self = Some(canonical.clone());
+                        abspos_justify_self = Some(alignment);
                     }
                     reading_extras.push_str(&format!("{name}:{canonical};"));
                     continue;
@@ -622,7 +592,7 @@ fn compute(
                 continue;
             }
             let grid_alignment = (matches!(name.as_str(), "justify-self" | "align-self")
-                && (grid_parent || block_parent || positioned))
+                && (grid_parent || block_parent))
                 || (matches!(name.as_str(), "justify-items" | "align-items")
                     && (grid(display) || (name == "justify-items" && block_self)));
             let canonical = match name.as_str() {
@@ -640,18 +610,11 @@ fn compute(
                 | "justify-self" | "justify-items"
                     if grid_alignment =>
                 {
-                    value
-                        .strip_prefix("first ")
-                        .filter(|v| *v == "baseline")
-                        .unwrap_or(value)
-                        .to_owned()
+                    values::alignment_keyword(value).to_owned()
                 }
                 "justify-content" | "align-content" | "align-items" | "align-self"
                 | "justify-items" | "justify-self" => {
-                    let value = value
-                        .strip_prefix("first ")
-                        .filter(|v| *v == "baseline")
-                        .unwrap_or(value);
+                    let value = values::alignment_keyword(value);
                     let position = value.strip_prefix("unsafe ").unwrap_or(value);
                     if position.starts_with("safe ") {
                         return Err(format!("value {name}"));
@@ -789,7 +752,7 @@ fn compute(
                 font.weight,
                 float_name(float),
                 clear_name(clear),
-                align_name(text_align),
+                text_align.name(),
                 bidi_name(bidi),
             ));
         }
@@ -828,7 +791,8 @@ fn compute(
             abspos_justify_self,
             replaced,
             authored_aspect_ratio,
-            svg_child: false,
+            unboxed: false,
+            intrinsic_box,
         });
     }
     Ok(styles)
@@ -864,7 +828,7 @@ pub fn convert_with_overrides(
     let mut computed: Vec<parity::Computed> = Vec::new();
     let mut leaves: Vec<Option<Rc<dyn MeasureLeaf>>> = vec![None; styles.len()];
     for index in 0..styles.len() {
-        if styles[index].svg_child {
+        if styles[index].unboxed {
             computed.push(parity::compute("display:none;", None, &mut tree.calc).unwrap());
             continue;
         }
@@ -915,17 +879,7 @@ pub fn convert_with_overrides(
                 style.style.max_size[a] = LengthValue::Keyword(kw);
             }
         }
-        if let Some(ref raw) = styles[index].abspos_align_self {
-            let align = values::parse_grid_alignment(raw)?;
-            style.style.grid_item.align_self = align;
-            if let GridAlignment::Standard(a) | GridAlignment::Safe(a) = align {
-                style.style.align_self = a;
-            }
-        }
-        if let Some(ref raw) = styles[index].abspos_justify_self {
-            let align = values::parse_grid_alignment(raw)?;
-            style.style.grid_item.justify_self = align;
-        }
+        styles[index].apply_positioned_alignment(&mut style.style, parent)?;
         let font = styles[index].font;
         style.text.font.weight = font.weight;
         style.text.font.font = match (font.family, font.weight, styles[index].writing.mode) {
@@ -933,7 +887,9 @@ pub fn convert_with_overrides(
             _ if font.ready(doc) => faces.record(font.size)?,
             _ => FontId(index.try_into().unwrap()),
         };
-        style.text.text_align = styles[index].text_align;
+        let align = styles[index].text_align;
+        style.text.text_align = align.line();
+        style.style.grid_container.legacy_text_align = align.legacy();
         style.text.vertical_align = styles[index].vertical_align;
         style.text.unicode_bidi = styles[index].bidi;
 
@@ -982,7 +938,10 @@ pub fn convert_with_overrides(
     fieldset::prepare(doc, &styles, &mut computed)?;
     let generated = before_boxes.iter().any(Option::is_some);
     let formatted = first_line::prepare(doc, &styles, &computed, generated, &tree.calc)?;
-    let mut independent_text = if doc.elements.iter().any(|node| node.name == "select") {
+    let intrinsic_boxes = styles.iter().any(|s| s.intrinsic_box.is_some());
+    let mut independent_text = if intrinsic_boxes {
+        containment::intrinsic_boxes(doc, &styles, &mut computed, &before_boxes)?
+    } else if doc.elements.iter().any(|node| node.name == "select") {
         controls::selects(doc, &styles, &mut computed, &mut leaves, generated)?
     } else {
         let mut labels = controls::prepare(
@@ -1026,7 +985,8 @@ pub fn convert_with_overrides(
         computed: &computed,
         before_boxes: &before_boxes,
         split_sizes_only: !generated && boxes::split_sizes_only(doc, &styles, &computed),
-        group_sizes_only: !generated && inline_spacing::group_sizes_only(doc, &styles, &computed),
+        group_sizes_only: intrinsic_boxes
+            || !generated && inline_spacing::group_sizes_only(doc, &styles, &computed),
         table_widths_only: !generated && tables::independent_widths(doc, &computed),
         leaves: &leaves,
         font,
@@ -1127,7 +1087,13 @@ impl Build<'_, '_, '_> {
         let node = &self.doc.elements[index];
         let style = &self.styles[index];
         let computed = &self.computed[index];
-        let key = self.tree.insert(parent, computed.style.clone());
+        let fieldset = node.name == "fieldset" && style.intrinsic_box.is_none();
+        let flex_fieldset = fieldset && style.display == Display::Flex;
+        let mut outer = computed.style.clone();
+        if flex_fieldset {
+            outer.display = Display::FlowRoot;
+        }
+        let key = self.tree.insert(parent, outer);
         if computed.style.leaf_sizing == LeafSizing::Button {
             let parent = parent.map(|p| self.tree.style(p).display);
             self.buttons.insert(
@@ -1150,7 +1116,7 @@ impl Build<'_, '_, '_> {
             // measured leaf must have no layout children.
             for child in &node.children {
                 if let Child::Element(id) = child {
-                    if !self.styles[*id].svg_child {
+                    if !self.styles[*id].unboxed {
                         return Err("replaced content".into());
                     }
                     self.node(*id, None, false)?;
@@ -1161,7 +1127,14 @@ impl Build<'_, '_, '_> {
         if style.display == Display::Inline && self.has_in_flow_block(index) {
             return self.split_inline(index, key, parent);
         }
-        self.insert_before_box(index, key);
+        let key = if flex_fieldset {
+            self.flex_content(index, key)
+        } else {
+            key
+        };
+        if style.intrinsic_box != Some(containment::Contents::Skipped) {
+            self.insert_before_box(index, key);
+        }
         let maintained_space = matches!(
             computed.text.white_space,
             WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::PreLine | WhiteSpace::BreakSpaces
@@ -1271,7 +1244,7 @@ impl Build<'_, '_, '_> {
             }
         }
         self.check_image_line(index, &children)?;
-        if node.name == "fieldset" {
+        if fieldset && !flex_fieldset {
             self.fieldset(index, &mut children, key)?;
         }
         self.break_text(index, &mut children, key)?;
@@ -1374,29 +1347,17 @@ impl Build<'_, '_, '_> {
                         // Only collapsible whitespace needs an inline owner to
                         // survive the contents walk. An extra box edge changes
                         // where a preserved space or a positioned child wraps.
-                        let anon = self.tree.insert(
-                            Some(key),
-                            BoxStyle {
-                                display: if atomic(style.display) {
-                                    Display::Block
-                                } else if collapsible
-                                    || computed.text.white_space == WhiteSpace::PreLine
-                                        && css_whitespace(text)
-                                {
-                                    Display::Inline
-                                } else {
-                                    Display::Contents
-                                },
-                                writing: computed.style.writing,
-                                text_orientation: computed.style.text_orientation,
-                                ..Default::default()
-                            },
-                        );
-                        let mut text = computed.text.clone();
-                        text.vertical_align = VerticalAlign::Baseline;
-                        text.unicode_bidi = UnicodeBidi::Normal;
-                        self.tree.set_text_style(anon, text);
-                        anon
+                        let display = if atomic(style.display) {
+                            Display::Block
+                        } else if collapsible
+                            || computed.text.white_space == WhiteSpace::PreLine
+                                && css_whitespace(text)
+                        {
+                            Display::Inline
+                        } else {
+                            Display::Contents
+                        };
+                        boxes::insert_anonymous(self.tree, key, display)
                     } else {
                         key
                     };
@@ -1423,15 +1384,24 @@ impl Case {
     }
 
     pub fn run(self) -> Result<LaidOut, LayoutRefusal> {
-        let mut registry = SolverRegistry::new(exact_layout_block::block_factory);
-        registry.register_measured_leaves();
-        exact_layout_columns::register_columns(&mut registry);
-        exact_layout_flex::register_flex(&mut registry);
+        let solvers = || {
+            let mut registry = SolverRegistry::new(exact_layout_block::block_factory);
+            registry.register_measured_leaves();
+            exact_layout_columns::register_columns(&mut registry);
+            registry.flex = exact_layout_flex::balanced_flex_factory;
+            exact_layout_grid::register_grid(&mut registry);
+            registry.table = registry.grid;
+            registry
+        };
+        let root = self.nodes[0];
+        let question = [root_question(&self.tree, root)];
+        let tree = crate::fast_path::check(self.tree, &question, solvers, || {
+            Some(Box::new(self.shaper.clone()))
+        });
+        let mut registry = solvers();
         if self.quirks_percentage_heights {
             registry.flex = exact_layout_flex::quirks_flex_factory;
         }
-        exact_layout_grid::register_grid(&mut registry);
-        registry.table = registry.grid;
         let (flex, grid) = (registry.flex, registry.grid);
         let metrics = self.shaper.clone();
         let registry = registry.with_configured_factory(move |question| match question.solver {
@@ -1445,10 +1415,9 @@ impl Case {
             Solver::Grid => controls::frame(&self.buttons, question, grid),
             _ => None,
         });
-        let root = self.nodes[0];
         let mut shaper = self.shaper;
         let releases = LayoutReleases::default();
-        let mut job = releases.into_job(1, 1, self.tree, registry);
+        let mut job = releases.into_job(1, 1, tree, registry);
         job.set_shaper(Some(Box::new(shaper.clone())));
         let root_frag = relayout_session(&mut job, root, &mut shaper)?;
         Ok(LaidOut {
@@ -1459,12 +1428,9 @@ impl Case {
     }
 }
 
-pub fn relayout_session(
-    job: &mut LayoutSession,
-    root: NodeKey,
-    shaper: &mut Ahem,
-) -> Result<FragmentId, LayoutRefusal> {
-    let writing = job.tree().style(root).writing;
+fn root_question(tree: &SimpleTree, root: NodeKey) -> (NodeKey, ConstraintSpace, Solver) {
+    let style = tree.style(root);
+    let writing = style.writing;
     let vp = if writing.mode.is_vertical() {
         [VIEWPORT[1], VIEWPORT[0]]
     } else {
@@ -1475,11 +1441,20 @@ pub fn relayout_session(
         EnvRevision(1),
     );
     space.writing = writing;
-    let solver = match job.tree().style(root).display {
+    let solver = match style.display {
         Display::Flex => Solver::Flex,
         Display::Grid => Solver::Grid,
         _ => Solver::Block,
     };
+    (root, space, solver)
+}
+
+pub fn relayout_session(
+    job: &mut LayoutSession,
+    root: NodeKey,
+    shaper: &mut Ahem,
+) -> Result<FragmentId, LayoutRefusal> {
+    let (root, space, solver) = root_question(job.tree(), root);
     job.start(root, space, solver)?;
     for _ in 0..100_000 {
         match job.step(&mut Budget::new(4096)) {

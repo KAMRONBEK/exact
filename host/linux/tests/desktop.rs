@@ -60,6 +60,23 @@ fn seeded_script_packages_verify_the_export_on_every_load() {
             .bytes
     };
     let code = module(include_str!("../../../apps/web-fixture/data/app.ts"));
+    let split = |before: &str, after: &str| {
+        let source = include_str!("split.contract").replace(before, after);
+        let mut split = contract::compile(&source).unwrap();
+        split.app_id = plan.app_id.clone();
+        split
+    };
+    let scripted = split(
+        "component App:",
+        "component App:\n  resource answer = countLetters(\"aaa\") as shape number",
+    );
+    let app = script::describe(&dir, &scripted, false, code.clone()).unwrap();
+    script::decode(&encode(&app, &scripted).unwrap()).unwrap();
+    #[cfg(feature = "providers")]
+    {
+        let linked = split("nav = push", "copyText(\"open\")\n    nav = push");
+        exact_linux_api::providers::describe(&dir, &linked, false, [0; 32]).unwrap();
+    }
     let product = script::describe(&dir, &plan, false, code).unwrap();
     assert_eq!(product.provider(&plan), Provider::Script);
     let package = encode(&product, &plan).unwrap();
@@ -1094,9 +1111,11 @@ fn seeded_photo_has_one_transform_release_and_a_separate_double_tap() {
         "Transform: 21, -9, 1.5, speed: 14"
     );
     assert_eq!(host.text("status").unwrap(), "Releases: 1, resets: 0");
-    host.gesture(node, generation, DoubleTap).unwrap();
+    host.gesture(node, generation, DoubleTap { x: 12., y: 18. })
+        .unwrap();
     host.frame().unwrap();
     assert_eq!(host.text("status").unwrap(), "Releases: 1, resets: 1");
+    assert_eq!(host.text("point").unwrap(), "Tap: 12, 18");
     assert_eq!(host.companion().nodes[&node].translation, Some([0., 0.]));
 }
 
@@ -1270,8 +1289,19 @@ fn seeded_game_hud_edits_preserve_the_provider_contract() {
 #[test]
 fn seeded_desktop_commands_keep_their_window_owner() {
     let root = tempfile::tempdir().unwrap();
-    let commands = include_str!("../../macos/tests/menus/app.contract");
-    let plan = contract::compile(commands).unwrap();
+    let command = |binding: &str| {
+        contract::compile(&format!(
+            r#"component App:
+  state n = 0
+  action add:
+    n = n + 1
+  view:
+    button "Add" {binding} press=add
+"#
+        ))
+        .unwrap()
+    };
+    let plan = command(r#"-exact-menu="edit""#);
     let app = describe(root.path(), &plan, false).unwrap();
     let runner = app.provider(&plan);
     assert_eq!(runner.runner(), "exact-linux-commands");
@@ -1279,21 +1309,11 @@ fn seeded_desktop_commands_keep_their_window_owner() {
     let package = encode(&app, &plan).unwrap();
     let (decoded, restored) = decode(&package).unwrap();
     assert_eq!(decoded.provider(&restored), runner);
-    let status = commands.replacen("-exact-menu=\"edit\"", "-exact-menu=\"status\"", 1);
-    let plan = contract::compile(&status).unwrap();
+    let plan = command(r#"-exact-menu="status""#);
     assert!(describe(root.path(), &plan, false)
         .unwrap_err()
         .contains("status"));
-    let plan = contract::compile(
-        r#"component App:
-  state n = 0
-  action add:
-    n = n + 1
-  view:
-    button "Add" press=add aria-keyshortcuts="Meta+I"
-"#,
-    )
-    .unwrap();
+    let plan = command(r#"aria-keyshortcuts="Meta+I""#);
     let shortcut = describe(root.path(), &plan, false).unwrap();
     assert_eq!(shortcut.provider(&plan), runner);
     let (_, hello) = self::app("hello");
@@ -1376,10 +1396,13 @@ fn seeded_shortcut_only_edit_updates_a_stationary_button() {
 
 #[test]
 fn seeded_submission_selects_a_separate_presenter() {
-    for name in ["navigation-forms", "studio"] {
+    for (name, runner) in [
+        ("navigation-forms", "exact-linux-sends-commands"),
+        ("studio", "exact-linux-sends"),
+    ] {
         let (root, plan) = app(name);
         let info = describe(&root, &plan, false).unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert_eq!(info.provider(&plan).runner(), "exact-linux-sends");
+        assert_eq!(info.provider(&plan).runner(), runner, "{name}");
         let (copy, restored) = decode(&encode(&info, &plan).unwrap()).unwrap();
         assert_eq!(copy.provider(&restored), info.provider(&plan));
     }

@@ -203,6 +203,31 @@ fn web_admits_a_cookie_session_and_carries_the_account_runtime() {
     }
 }
 
+#[test]
+fn account_settings_wait_for_a_confirmed_login_before_restoring() {
+    let source = r#"type Account = { state: string, subject: string, error: string }
+component App:
+  state ready = false persist
+  resource account = exactAccount() as shape Account
+  view:
+    column:
+      text account.state
+      for i in [1] key=i:
+        Badge(ready=ready)
+component Badge:
+  props:
+    ready: bool
+  state initial = ready
+  view:
+    text (initial ? "Yes" : "No")
+"#;
+    for page in publish(source, COOKIE_MANIFEST) {
+        let page = page.unwrap();
+        assert!(page.contains("function persistOpen("));
+        assert!(!page.contains("publishedView"));
+    }
+}
+
 /// Every other page keeps its bytes: no account runtime, and requests without credentials.
 #[test]
 fn a_page_without_web_sign_in_carries_no_account_runtime() {

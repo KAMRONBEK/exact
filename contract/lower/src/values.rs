@@ -14,7 +14,8 @@ mod style_syntax;
 pub(crate) use prop_syntax::{prop_syntax, PropSyntax};
 use style_syntax::row_syntax;
 pub(crate) use style_syntax::{
-    enum_argument, grid_tokens, style_binding, style_input, style_syntax, StyleSyntax,
+    additional, enum_argument, grid_tokens, safe_area_padding, style_binding, style_input,
+    style_syntax, StyleSyntax,
 };
 
 /// A literal, as an author wrote it, for a message.
@@ -401,6 +402,12 @@ pub(crate) fn check_style_value(
     scope: &Scope,
     shapes: &Shapes,
 ) -> Result<(), LowerError> {
+    if a.name == "-exact-additional-safe-area" {
+        return additional(&a.value, None, false).map(|_| ());
+    }
+    if a.name == "-exact-safe-area-padding" {
+        return safe_area_padding(&a.value).map(|_| ());
+    }
     if a.name == "-exact-safe-area-ignore" {
         return safe_area_ignore(&a.value).map(|_| ());
     }
@@ -778,18 +785,7 @@ fn style_value(
                         if let Some(edit) = edits::value_edit(&a.name, value, rows, &e) {
                             return err("lower-attr-value", edit, span);
                         }
-                        // A viewport-pinned box. A pixel row
-                        // takes `14px` as CSS does (LLP 1102 §3.10), and a maximum takes
-                        // `none` (§3.11), so neither needs a hint here.
-                        let hint = (a.name == "position"
-                            && matches!(value, Expr::Str(t, _) if t.trim() == "fixed"))
-                        .then(|| {
-                            "; `fixed` is not a row (LLP 1001): pin a box to the viewport \
-                             with `absolute`, directly inside a viewport-sized root that \
-                             does not scroll (its content scrolls in a `scroll` beside it)"
-                                .to_string()
-                        })
-                        .or_else(|| match value {
+                        let hint = match value {
                             // A notification haptic reports a task's outcome, which a
                             // press has not had at touch-down.
                             Expr::Str(t, _) if rows == [StyleId::PressHaptic] && matches!(t.as_str(), "success" | "warning" | "error") => {
@@ -799,7 +795,7 @@ fn style_value(
                                 edits::role_hint(t, false).map(|e| format!("; {}", e.clause()))
                             }
                             _ => None,
-                        });
+                        };
                         return err(
                             "lower-attr-value",
                             format!(
@@ -1288,11 +1284,12 @@ pub(crate) fn check_prop_value(
                     tags::PropTy::Float => "a number",
                 },
                 ty,
-                // A number or bool shown as text is interpolated.
-                if want == tags::PropTy::Str && matches!(ty, Ty::Number | Ty::Bool) {
-                    ": interpolate it in a template, `${…}`, or write `x.toString()`"
-                } else {
-                    ""
+                match (want, ty) {
+                    (tags::PropTy::Str, Ty::Id(..)) => ". Use `formatId(...)` to display the ID",
+                    (tags::PropTy::Str, Ty::Number | Ty::Bool) => {
+                        ": interpolate it in a template, `${…}`, or write `x.toString()`"
+                    }
+                    _ => "",
                 }
             ),
             span,
@@ -1301,7 +1298,7 @@ pub(crate) fn check_prop_value(
     Ok(())
 }
 /// The string literals `e` can be: itself, or the arms of a `?:`, `match` or `let`.
-fn string_leaves<'e>(e: &'e Expr, out: &mut Vec<(&'e str, Span)>) {
+pub(crate) fn string_leaves<'e>(e: &'e Expr, out: &mut Vec<(&'e str, Span)>) {
     match e {
         Expr::Str(s, span) => out.push((s, *span)),
         Expr::Ternary(_, a, b, _)

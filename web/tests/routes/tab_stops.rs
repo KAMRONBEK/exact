@@ -1,5 +1,4 @@
 const _: &str = include_str!("../../ratchets/tab_focus.toml");
-use super::generate::root;
 use std::{fmt::Write, path::Path};
 
 #[test]
@@ -9,20 +8,18 @@ fn tab_stop_publications() {
         std::env::var_os("EXACT_TAB_STOPS").expect("Set EXACT_TAB_STOPS to the output directory");
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path();
-    std::fs::copy(
-        root().join("web/tests/routes/history-app.json"),
-        app.join("app.json"),
-    )
-    .unwrap();
     for (kind, source) in [
         ("routed", ROUTED.into()),
         ("routed-history", include_str!("history.contract").into()),
         ("local-live", LIVE.into()),
+        ("local-panels", PANELS.into()),
+        ("local-mounted-panels", MOUNTED_PANELS.into()),
         (
             "local-recovery",
             include_str!("focus-recovery.contract").into(),
         ),
         ("local-late", LATE.into()),
+        ("local-menus", MENUS.into()),
         ("local-static", standalone(8)),
         ("local-static-large", standalone(64)),
         ("local-plain", PLAIN.into()),
@@ -31,6 +28,7 @@ fn tab_stop_publications() {
         ("local-fixed-roles", FIXED_ROLES.into()),
         ("routed-tab-elsewhere", ELSEWHERE.into()),
         ("routed-tab-elsewhere-deferred", ELSEWHERE.into()),
+        ("routed-menu-keys", menu_keys()),
         ("local-authored", authored(false)),
         ("local-mixed-keys", authored(true)),
         ("local-fragment", standalone(8)),
@@ -38,6 +36,12 @@ fn tab_stop_publications() {
         ("local-fragment-recovery", REMOVABLE.into()),
         ("local-fragment-second", standalone(8)),
     ] {
+        let manifest = if kind == "local-mounted-panels" {
+            r#"{"app":{"id":"dev.exact.tabs","name":"Tabs"},"web_mounted_references":true}"#
+        } else {
+            include_str!("history-app.json")
+        };
+        std::fs::write(app.join("app.json"), manifest).unwrap();
         std::fs::write(app.join("app.contract"), source).unwrap();
         for (mode, development) in [("release", false), ("dev", true)] {
             let cold_entries = match kind {
@@ -83,6 +87,47 @@ component App
         text "After"
 "#;
 
+const PANELS: &str = r##"component App:
+  state first = false
+  action choose:
+    first = true
+  view:
+    main:
+      button "Before" testId="before"
+      row role="tablist" aria-label="Views":
+        link "One" href="#one" role="tab" aria-controls="one" aria-selected=first testId="one"
+        button "Two" role="tab" aria-controls="two" aria-selected=(!first) testId="two"
+      column role="tabpanel" id="one" display=(first ? "flex" : "none")
+      column role="tabpanel" id="two" display=(first ? "none" : "flex")
+      button "Choose one" press=choose testId="choose"
+      row role="tablist" aria-label="Other":
+        button "Three" role="tab" testId="three"
+        button "Four" role="tab" testId="four"
+      row role="tablist" aria-label="Hints":
+        button "Five" role="tab" aria-controls="hint" testId="five"
+        button "Six" role="tab" aria-controls="" testId="six"
+      text "Help" role="tooltip" id="hint"
+"##;
+
+const MOUNTED_PANELS: &str = r#"component App:
+  state shown = false
+  state panel = true
+  action toggle:
+    shown = !shown
+  action change:
+    panel = !panel
+  view:
+    main:
+      button "Toggle" press=toggle testId="toggle"
+      button "Change role" press=change testId="change"
+      row role="tablist":
+        button "One" role="tab" aria-controls="pane" testId="one"
+        button "Two" role="tab" aria-selected=true testId="two"
+      if shown:
+        column role=(panel ? "tabpanel" : "region") id="pane"
+      button "After" testId="after"
+"#;
+
 const LIVE: &str = r#"component App
   state removed = false
   state lastKey = ""
@@ -119,6 +164,39 @@ const REMOVABLE: &str = r#"component App:
       if visible:
         button "First" role="tab" press=remove testId="first"
       button "Last" role="tab" testId="last"
+"#;
+
+const MENUS: &str = r#"component App:
+  state seen = 0
+  action remember(value: string):
+    seen = seen + 1
+  action left:
+    seen = seen + 1
+  view:
+    main:
+      button "Menu" popovertarget="menu" testId="menu-button"
+      column id="menu" popover="auto" role="menu" position="absolute":
+        button "Cut" testId="cut"
+        button "More" popovertarget="more" testId="more-button"
+        button "Find" popovertarget="find" testId="find-button"
+        button "Note" popovertarget="note" testId="note-button"
+      column id="more" popover="auto" role="menu" position="absolute":
+        button "Paste" testId="paste"
+        button "Clear" testId="clear"
+      column id="find" popover="auto" position="absolute":
+        button "Next" testId="next"
+      column id="note" popover="manual" position="absolute":
+        button "Write" testId="write"
+      button "Single" popovertarget="single" testId="single-button"
+      column id="single" popover="auto" role="menu" position="absolute" focusout=left:
+        button "Only" testId="only"
+      button "Pinned" popovertarget="pinned" testId="pinned-button"
+      column id="pinned" popover="manual" role="menu" position="absolute":
+        button "Kept" testId="kept"
+      button "Own" popovertarget="own" testId="own-button"
+      column id="own" popover="auto" role="menu" position="absolute" keyup=remember:
+        button "Held" testId="held"
+      button "After" testId="after"
 "#;
 
 const PLAIN: &str = r#"component App
@@ -239,6 +317,54 @@ component App
       else
         text "Home"
 "#;
+
+/// One route handles its menu's keys. The other needs the roving script. The text makes a release
+/// publish each route as its own template.
+fn menu_keys() -> String {
+    let filler: String = (0..35)
+        .map(|i| {
+            format!("          text \"Paragraph {i} describes one part of the page at length\"\n")
+        })
+        .collect();
+    format!(
+        r#"routes nav
+  tab home "/" render=build
+  tab other "/other" render=build
+component App
+  state seen = ""
+  state large = false
+  action remember(k: string)
+    seen = k
+  action grow
+    large = true
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey=`${{top(nav).id}}` navigate=follow
+      link href="/" testId="home-link"
+        text "Home"
+      link href="/other" testId="other-link"
+        text "Other"
+      if top(nav).name == "home"
+        column
+          button "Menu" popovertarget="menu" testId="menu-button"
+          column id="menu" popover="auto" role="menu" position="absolute" keydown=remember
+            button "Cut" testId="cut"
+            button "Copy" testId="copy"
+          button "After" testId="after"
+          text seen testId="seen"
+{filler}
+      if top(nav).name == "other"
+        column
+          row role="radiogroup" aria-label="Size"
+            button role="radio" aria-checked=(!large) testId="small"
+              text "Small"
+            button role="radio" aria-checked=large press=grow testId="large"
+              text "Large"
+{filler}
+"#
+    )
+}
 
 fn authored(mixed: bool) -> String {
     let mut source = String::from(

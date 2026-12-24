@@ -194,9 +194,10 @@ impl Listener {
             Record::Build => {
                 return Err("the development host has no build record; ask its carrier".into())
             }
+            Record::OpenLive(url) => Answered::Opened(s.engine()?.open(&url).map_err(Into::into)),
             Record::Open(url) => {
                 let loaded = s.engine()?;
-                // Socket drives start at the Unix epoch in UTC, independent of device settings.
+                // Replay starts at the Unix epoch in UTC, independent of device settings.
                 #[cfg(not(exact_apple_canvas))]
                 loaded.engine.set_wall_clock(|_| Ok((0., 0.)));
                 Answered::Opened(loaded.open(&url).map_err(Into::into))
@@ -358,6 +359,11 @@ impl Listener {
                 Answered::Located(located)
             }
             Record::Mounted(sites) => Answered::Mounted(s.engine()?.engine.mounted(&sites)),
+            Record::Screenshot { .. } | Record::Enter(_) | Record::Has(_) => {
+                return Err(
+                    "Run screenshot, tree and Enter browser steps with `exact test web`".into(),
+                )
+            }
             Record::Revisions => Answered::Revisions,
             Record::ReplayDrafts => {
                 Answered::ReplayDrafts(serde_json::from_value(shown).map_err(|e| e.to_string())?)
@@ -378,7 +384,6 @@ impl Listener {
                 position: serde_json::from_value(shown).map_err(|e| e.to_string())?,
                 through: Through::Platform,
             },
-            // The development host's session clock is a seek clock: only this input moves it.
             Record::Clock { by_ms } => {
                 let e = s.engine()?;
                 if e.post(Event::Clock { by_ms }) != Verdict::Queued || e.run() != Verdict::Accepted
@@ -454,6 +459,7 @@ unsafe fn host_begin<const SKIP_DRAIN: bool>(
         }
         let s = &mut *s;
         let action = match &record {
+            Record::OpenLive(_) => json!({"liveOpen":true}),
             Record::Press(id) => json!({"press":Listener::node(s,id.clone())?, "inputTarget":id}),
             Record::Type { test_id, text } => {
                 json!({"type":Listener::node(s,test_id.clone())?,"text":text,"inputTarget":test_id})

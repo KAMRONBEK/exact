@@ -85,7 +85,7 @@ The view reads `summary.words` and `summary.longest` from the record that `summa
 
 ### Run the example
 
-After [building the CLI](start.md), run these commands from the checkout. Replace `words` with the folder's path. The build needs a new output directory.
+After [building the CLI](start.md), run these commands from the checkout. Replace `words` with the folder's path.
 
 ```sh
 mkdir -p target/site
@@ -146,6 +146,8 @@ With the TypeScript tools installed (see [Check your code](#check-your-code)), a
 A function fails by throwing, or by rejecting its promise. The failure's `code` is the error's own `code` property when that is a string of 1 to 64 printable ASCII characters without spaces, as `"E_EMPTY"` is above. Otherwise the code is `"error"`. A `code` that a getter returns does not count.
 
 Read the code with `failure(saved).code`, inside a `match` as in the example.
+
+An answer that does not have the declared type fails the call too. In ibex the code is `"error"`, and the `message` names the place, the declared type and the type found there, as in `rows[1].price: expected a number, got a string`. For a string outside its enum or a list over its length, the `message` contains the answer instead. On the web the code is `"shape"`.
 
 ## Wait for a promise
 
@@ -321,9 +323,37 @@ The web and ibex give `app.ts` different sets of globals. This table lists what 
 
 The web refuses each "No" when it builds the app, with `web.static-required`. The native build refuses `Math.random()`, `setTimeout`, and `Date` and `crypto` without their grants, with `contract-ts-admission`, and `window`, `document`, `navigator` and `self` as forbidden globals. ibex has no global `fetch` or `Intl`. In an ordinary app a call that uses either fails. If the app declares `dataActor`, the build rejects both global `fetch` and the `exact:http` import.
 
-For HTTP reads, use a Contract source with a `url`. In a standalone iOS or macOS app with neither a collection nor `dataActor`, you can use `import { fetch } from "exact:http"` for a mutation. Android rejects this import at check time.
+For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, or a standalone iOS or macOS app, with neither a collection nor `dataActor`, you can use `import { fetch } from "exact:http"` for a mutation. Android rejects this import at check time.
 
-On a native host that installs a transport, `fetch(url, method?, body?)` returns response text. The URL must match a `net.fetch` grant in `app.ts`. Only a non-durable mutation issued by a Contract action with `send` can make a request. Module initialization and resource reads cannot send requests, even when the resource calls the same function as the mutation.
+`exact:http` is the only `exact:` import that `app.ts` can use. The build refuses every other one, including `exact:env`, `exact:fs` and `exact:mod/*`, with `Cannot find module`. On Android, run the build to catch unsupported imports because `exact check android` skips TypeScript compilation.
+
+| To | Use |
+| --- | --- |
+| Read a setting | [`import.meta.env`](#read-a-public-setting) |
+| Keep data on the device | [`persist` or a `collection`](data.md) in Contract |
+| Read a file, or use a device feature such as haptics | [A standard package](../../@main/modules/PACKAGES.md) called from Contract, or [a module of your own](../../@main/modules/AUTHORING.md) |
+| Show an empty state | [`use EmptyState from "exact:content"`](controls.md#content-helpers) in a Contract file |
+| Animate a loading indicator | [Contract keyframes](motion.md#play-a-sequence-with-keyframes). No host plays the shared clock from `exact:motion` yet. |
+
+The `fetch` URL must match a `net.fetch` grant in `app.ts`. Only a non-durable mutation issued by a Contract action with `send` can make a request. Module initialization and resource reads cannot send requests, even when the resource calls the same function as the mutation.
+
+Use `fetch(url, method?, body?)` to send text and read the response as text. To set headers, send bytes or read the status, pass an options object.
+
+```ts
+const response = fetch(url, {
+  method: "PUT",
+  headers: { "Content-Type": "application/octet-stream" },
+  body: bytes,
+});
+const type = response.headers["content-type"];
+const received = new Uint8Array(response.body);
+```
+
+Omit any fields you don't need. The method defaults to `GET`. Use string header values. A string body sends UTF-8 text. An `ArrayBuffer` sends all its bytes. A typed array or `DataView` sends only the bytes in the view. A detached buffer or a view outside the current buffer throws a `TypeError` before the request starts.
+
+The options form returns a frozen object with a numeric `status`, frozen `headers` and the whole `body` in one `ArrayBuffer`. Look up a header by lowercase name. A missing header gives `undefined`. URLSession can combine repeated fields, including `Set-Cookie`. If it reports multiple values for the same name, Exact joins them with `, `. You cannot recover individual cookie lines from this object.
+
+Leave `host`, `content-length`, `transfer-encoding`, `connection`, `keep-alive`, `te`, `trailer`, `upgrade` and `expect` to the transport. The worker refuses those names, invalid header names and values containing ASCII control characters other than a horizontal tab. See [RFC 9110 §5.5](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.5). On a redirect to another origin it removes `authorization`, `cookie` and `proxy-authorization`.
 
 The app worker checks the original URL and every redirect before connecting. Grant each origin, including its scheme and port. For a name such as `localhost`, the worker also checks every resolved address. Each non-public address needs its own matching IP grant or a matching `net.fetch local-network` grant. The latter covers private and link-local addresses and includes loopback only with `development`. Cloud metadata addresses are always denied.
 
@@ -331,7 +361,7 @@ A 301 or 302 redirect changes POST to GET. A 303 changes every method to GET, in
 
 Use HTTPS. URLSession applies system certificate checks and App Transport Security. Only a granted loopback address can use plain HTTP, and only when the platform allows it. For local HTTPS on macOS, grant and use a loopback IP with a matching certificate. The worker refuses `https://localhost` there because the system can bypass the selected address.
 
-The request body must fit in the VM's remaining heap budget. The response has one limit for the status, headers and body together. The worker counts three bytes for the status code and the UTF-8 bytes of every header name and value reported by URLSession, including `Location`. Only the remaining bytes can go to the body. The worker cancels the transfer if it exceeds the available heap or the grant’s response limit. Replacing the mutation or closing the session cancels its pending request.
+The request headers you supply and the body must fit together in the VM's remaining heap budget. The response has one limit for the status, headers and body together. The worker counts three bytes for the status code and the UTF-8 bytes of every header name and value reported by URLSession, including `Location`. Only the remaining bytes can go to the body. The worker cancels the transfer if it exceeds the available heap or the grant’s response limit. Replacing the mutation or closing the session cancels its pending request.
 
 On iOS and macOS, Exact opens at most one upstream connection per admitted hop. Each allowed redirect starts a new hop. If the connection is lost or times out, Exact never reconnects or resends the request. The app receives the error.
 
@@ -364,9 +394,13 @@ ibex gives a call two seconds to run, with a [fresh deadline after a local opera
 
 ## Check your code
 
-`exact check web`, `exact check macos` and `exact check linux` compile `app.ts`. With `dataActor`, `exact check ios` also compiles `app.ts`. For ordinary named sources, `exact check ios`, `exact check android` and `exact check --strict` check the form of the `grants` export and flag `sqlite.open` without compiling TypeScript. Run the target build to check the full module.
+`exact check ios` compiles `app.ts` for named sources with the same compiler as a standalone iOS build. If the compiler refuses a dynamic index such as `rows[i]`, use `rows.at(i)` for a nonnegative integer index. Negative indices count from the end with `.at()`. Plain `exact check` includes the iOS check when `app.json` declares `host.ios`.
+
+`exact check web`, `exact check macos` and `exact check linux` also compile `app.ts`. `exact check android` and the preview check in `exact check --strict` validate the `grants` export and flag `sqlite.open` without compiling TypeScript.
 
 [Install the TypeScript tools](start.md#typescript-tools) in the cache. Exact looks for `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` under `$XDG_CACHE_HOME` and then `$HOME/.cache`. If you set `EXACT_TS_TOOLS_DIR`, Exact looks only there for esbuild and TypeScript. Android then needs `bin/exact-ts-build` in the same directory.
+
+Without the tools, `exact check ios` still checks the Contract and grants. It warns that it skipped `app.ts` and exits 0 if there are no errors. `exact check ios --strict` fails on that warning. An app with `dataActor` requires the tools even without `--strict`.
 
 Without the tools, the web still builds the Words example and reports `web.ts-check-skipped`. Both `exact check macos` and `exact check linux` fail with `contract-ts-tools-missing` for any `app.ts`. The `exact test` command needs the tools for imports and for public settings. It runs a single-file `app.ts` inline when the app uses neither.
 
@@ -383,4 +417,4 @@ The build uses the first value it finds in the process environment, `.env.local`
 - A request to a server: a `source` in Contract.
 - A platform feature, such as the camera or a file: a standard package or an [app-owned module](../../@main/modules/AUTHORING.md).
 
-A data source written in Rust works on one host at a time today (`rust.module.package` on the web, a `logic/` crate on Linux, `store.rs` on macOS), so put logic that every host runs in `app.ts`.
+Put logic that every host runs in `app.ts`. [Data answered in Rust](rust-data.md) reaches only some hosts: fixed answers run on the web, iOS and Linux, and live queries on Linux. macOS reads live data from `store.rs`.

@@ -19,7 +19,7 @@ pub struct AndroidApp {
 
 impl AndroidApp {
     pub fn from_bytes(plan_bytes: &[u8]) -> Result<Self, String> {
-        let plan = exact_plan::Plan::decode(plan_bytes).map_err(|e| e.to_string())?;
+        let plan = crate::core_engine::decode(plan_bytes)?;
         Ok(Self {
             app: exact_core_engine::ExactApp::new(plan),
             #[cfg(any(test, exact_root_settings))]
@@ -118,6 +118,26 @@ macro_rules! window_constructor {
 }
 
 impl Session {
+    /// Report a changed motion preference. The engine keeps the old one when it refuses the turn,
+    /// so the next report tries again. Returns whether the owner must drain.
+    #[cfg(any(test, exact_reduced_motion))]
+    pub(crate) fn set_reduced_motion(&mut self, reduced: bool, now_ms: u64) -> bool {
+        let preferences = self.engine.viewport_sample().preferences;
+        if (preferences & 1 != 0) == reduced {
+            return false;
+        }
+        self.update_preferences(preferences ^ 1, "reduced motion", now_ms);
+        true
+    }
+
+    // A reused task can receive its URL while the activity is still stopped.
+    #[cfg(any(test, exact_reduced_motion))]
+    pub(crate) fn open_with_motion(&mut self, url: &str, reduced: bool, now_ms: u64) -> bool {
+        self.set_reduced_motion(reduced, now_ms);
+        (self.engine.viewport_sample().preferences & 1 != 0) == reduced
+            && self.open_url_at(url, now_ms)
+    }
+
     /// Apply one window sample and return the padding used by the native view.
     /// The IME and system bars overlap at the bottom rather than stacking.
     pub(crate) fn resize_window(
@@ -204,7 +224,7 @@ impl Session {
         rooted: bool,
         initial_url: &str,
         saved_nav: Option<&[u8]>,
-        inputs: crate::BootInputs<'_>,
+        mut inputs: crate::BootInputs<'_>,
         viewport: Viewport,
         insets: SafeAreaInsets,
         measure: M,
@@ -221,60 +241,20 @@ impl Session {
             wake,
         )
         .map_err(|r| format!("the session refused the plan: {r}"))?;
-        let crate::BootInputs { kept, ibc, .. } = inputs;
-        #[cfg(any(exact_wall_clock, not(exact_core_product)))]
-        let wall_clock = crate::wall_clock::launch_facts(&mut engine, inputs.wall_clock);
         #[cfg(any(test, exact_root_settings))]
         if let Some(settings) = &app.settings {
             engine.set_root_settings(settings.clone());
         }
-        #[cfg(exact_material_type)]
-        engine.stage_window_font(inputs.material);
         before_open(&mut engine)?;
-        #[cfg(feature = "ibex-carrier")]
-        let carrier = crate::core_engine::open_ibc_carrier(&engine, ibc)?;
-        #[cfg(not(feature = "ibex-carrier"))]
-        crate::core_engine::refuse_unlinked_ibc(&engine, ibc)?;
+        if !is_primary || rooted {
+            inputs.kept = None;
+        }
         let url = if initial_url.is_empty() {
             "/"
         } else {
             initial_url
         };
-        #[cfg(exact_native)]
-        if insets != SafeAreaInsets::default() {
-            let _ =
-                exact_engine_api::InsetViewport::resize_with_insets(&mut engine, viewport, insets);
-        }
-        #[cfg(not(exact_native))]
-        let _ = insets;
-        let open_res = match kept.filter(|b| is_primary && !rooted && !b.is_empty()) {
-            Some(bytes) => exact_engine_api::KeptAnswers::open_kept(&mut engine, url, bytes),
-            None => engine.open(url),
-        };
-        open_res.map_err(|r| {
-            #[cfg(exact_android_diagnostics)]
-            crate::log_warning(crate::style_warning("launch", &r.detail));
-            format!(
-                "the window refused to open {}: {:?} ({})",
-                url_named(url),
-                r.reason,
-                r.fix
-            )
-        })?;
-        if let Some(bytes) = saved_nav.filter(|b| !b.is_empty()) {
-            let _ = engine.restore_nav_snapshot(bytes);
-        }
-        let mut session = Self::from_engine(
-            engine,
-            #[cfg(any(exact_wall_clock, not(exact_core_product)))]
-            wall_clock,
-        );
-        #[cfg(feature = "ibex-carrier")]
-        {
-            session.ibex = carrier;
-        }
-        session.pump_loader(0);
-        Ok(session)
+        Self::open_window(engine, viewport, insets, inputs, url, saved_nav)
     }
 
     /// Drain the owner for changed subscriptions and report any refusal.

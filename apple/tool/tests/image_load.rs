@@ -336,6 +336,100 @@ struct ImageLoadMain {
     RunLoop.main.run(until: Date().addingTimeInterval(0.05))
   }
 
+  static func checkAbandonedDownloads() {
+    final class Download: URLSessionDataTask, @unchecked Sendable {
+      var finished = false
+      override var state: URLSessionTask.State { finished ? .completed : .running }
+      override func cancel() {}
+    }
+    let loader = ImageLoader()
+    let connections = loader.session.configuration.httpMaximumConnectionsPerHost
+    func canStart(_ priority: ImagePriority, _ active: Int) -> Bool {
+      priority.canFetch(active: active, limit: loader.maxConcurrentNetworkFetches,
+        lookahead: loader.maxConcurrentLookaheadFetches)
+    }
+    check(canStart(.lookahead, connections - 4), "next offscreen row stalled")
+    check(!canStart(.nearby, connections - 3), "no headroom for visible rows")
+    check(canStart(.visible, connections - 3), "visible photo stalled")
+    func waitFor(_ condition: () -> Bool) {
+      let deadline = Date().addingTimeInterval(2)
+      while !condition() && Date() < deadline {
+        RunLoop.main.run(mode: .default, before: deadline)
+      }
+      check(condition(), "flight did not settle")
+    }
+    func abandon(_ first: ImagePriority, _ second: ImagePriority? = nil,
+      handoff: Bool = false, separateTurns: Bool = false) {
+      let url = URL(string: "https://example.org/\(UUID())")!
+      let flight = ImageLoader.Flight()
+      flight.task = Download()
+      loader.flights[url] = flight
+      func join(_ rank: ImagePriority) -> UUID {
+        let side = rank == .visible ? 32 : 16
+        return loader.load(url, pixels: CGSize(width: side, height: side), fit: 2, priority: rank) {
+          _ in check(false, "cancelled ticket delivered")
+        }
+      }
+      let ticket = join(first)
+      let other = handoff ? nil : second.map(join)
+      loader.cancel(url, ticket)
+      check(loader.flights[url] === flight, "lost same-turn reuse")
+      if other != nil { check(!flight.cancellationPosted, "cancelled with a waiter") }
+      if separateTurns { waitFor { flight.visibleDeparture == nil } }
+      if let second { loader.cancel(url, other ?? join(second)) }
+      waitFor { !flight.cancellationPosted }
+      if second == .visible || (first == .visible && !separateTurns) {
+        check(loader.flights[url]?.detachedDemand?.pixels.width == 32, "lost visible demand")
+      } else {
+        check(loader.flights[url] == nil, "kept offscreen download")
+      }
+    }
+    let size = CGSize(width: 8, height: 8)
+    let data = UIGraphicsImageRenderer(size: size).pngData { $0.fill(CGRect(origin: .zero, size: size)) }
+    func finish(_ rank: ImagePriority, queued: Bool) {
+      let url = URL(string: "https://example.org/\(UUID())")!
+      let flight = ImageLoader.Flight()
+      let task = Download()
+      task.finished = true
+      flight.task = task
+      loader.flights[url] = flight
+      let ticket = loader.load(url, pixels: size, fit: 2, priority: rank) { _ in
+        check(false, "delivered after cancellation")
+      }
+      loader.cancel(url, ticket)
+      if queued {
+        waitFor { !flight.cancellationPosted }
+        check(loader.flights[url] === flight, "lost queued completion")
+      } else {
+        flight.clearTask()
+      }
+      loader.finishFetch(url, flight, data: data, response: nil, error: nil)
+      waitFor { loader.flights[url] == nil }
+      check(loader.diskCache.lookup(url)?.data == data, "discarded completed download")
+      let seen = rank == .visible
+      check((loader.delivered?.contains(url as NSURL) == true) == seen, "wrong delivery record")
+      let key = loader.remoteCacheKey(url, size, 2, 1)
+      check((loader.lookupDecoded(key) != nil) == seen, "wrong decoded cache entry")
+    }
+    let privateURL = URL(string: "https://example.org/\(UUID())")!
+    let decoding = ImageLoader.Flight()
+    decoding.noStore = true
+    decoding.decoding = true
+    loader.flights[privateURL] = decoding
+    let last = loader.load(privateURL, pixels: size, fit: 2) { _ in check(false, "private image delivered") }
+    loader.cancel(privateURL, last)
+    waitFor { !decoding.cancellationPosted }
+    check(loader.flights[privateURL] == nil, "private decode available after the handoff")
+    finish(.visible, queued: false)
+    finish(.lookahead, queued: true)
+    for rank in [ImagePriority.visible, .lookahead, .behind, .nearby] { abandon(rank) }
+    abandon(.visible, .lookahead)
+    abandon(.lookahead, .visible)
+    abandon(.lookahead, .visible, handoff: true)
+    abandon(.visible, .lookahead, handoff: true)
+    abandon(.visible, .nearby, separateTurns: true)
+  }
+
   static func checkImageJump() {
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 600))
     let host = SessionView(frame: window.bounds)
@@ -685,6 +779,38 @@ struct ImageLoadMain {
     check(result.count == 1 && result.first?.3 == .imageerror, "missing asset must deliver an error")
     check(host.sizeReports.count == sizeCount, "failed asset published a size")
 
+    let cached = URL(string: "https://cards.example/\(UUID())")!
+    let sample = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData {
+      $0.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+    }
+    let response = HTTPURLResponse(url: cached, statusCode: 200, httpVersion: nil,
+      headerFields: ["Cache-Control": "max-age=300"])
+    host.imageLoader.diskCache.store(cached, response: response, data: sample)
+    host.views[18] = SceneImageView()
+    snap.nodes[18] = ExactSceneNode(node: 18, generation: 1)
+    for (url, event) in [
+      (cached, SceneNativeEvent.load), (cached, .imageerror),
+      (cached.appendingPathComponent("miss"), .imageerror),
+    ] {
+      if url == cached && event == .imageerror {
+        host.imageLoader.diskCache.remove(cached)
+        check(host.imageLoader.diskCache.lookup(cached) == nil, "disk eviction failed")
+        snap.nodes[18]!.frame.size = CGSize(width: 80, height: 80)
+      }
+      snap.setSource(18, kind: 3, source: url.absoluteString)
+      let before = host.eventLog.count
+      host.imageFace(18)
+      let limit = Date().addingTimeInterval(5)
+      while host.eventLog.count == before && Date() < limit {
+        _ = RunLoop.main.run(mode: .default, before: limit)
+      }
+      check(
+        host.eventLog.count == before + 1 && host.eventLog.last?.0 == 18
+          && host.eventLog.last?.3 == event, "wrong cache-only event after resize or source change")
+      check(((host.views[18] as? SceneImageView)?.image != nil) == (event == .load),
+        "cache-only miss kept a thumbnail")
+    }
+
     // A queued failure cannot follow the slot to a replacement view.
     host.views[16] = SceneImageView()
     snap.nodes[16] = ExactSceneNode(node: 16, generation: 1)
@@ -878,14 +1004,18 @@ struct ImageLoadMain {
         check(hero.frame == box && sharp.image === bitmap && hero.convert(sharp.bounds, from: sharp) == hero.bounds, "moved subtree changed crop")
         check(insetScroll.safeAreaInsets.top == host.safeAreaInsets.top - 22 && edge.frame.minY == -insetScroll.safeAreaInsets.top, "reparented subtree kept old band")
       }
+      let mounted = hero.edgeBindings
+      check(!mounted.isEmpty && mounted.allSatisfy { $0.isActive }, "incomplete edge constraints")
       snap.styles[12] = nil
       host.imageFace(12)
+      check(hero.edgeBindings.isEmpty && mounted.allSatisfy { !$0.isActive }, "stale edge constraints")
       check(hero.subviews.isEmpty && hero.image === bitmap, "removing extension lost image")
       hero.imageEdges = 2
       hero.resetRecycledImage()
       check(hero.image == nil && hero.imageEdges == 0 && hero.subviews.isEmpty, "recycled edge")
     }
     checkImageJump()
+    checkAbandonedDownloads()
     print("IMAGE_LOAD_RUNTIME_PASSED")
     exit(0)
   }
@@ -904,15 +1034,25 @@ fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused(
     let image_loader = root.join("apple/swift/ImageLoader.swift");
     let decode_sched = root.join("apple/image-pipeline/ImageDecodeScheduler.swift");
     let disk_cache = root.join("apple/image-pipeline/ImageDiskCache.swift");
+    let app_files = root.join("apple/image-pipeline/ExactAppFiles.swift");
     let image_pixels = root.join("apple/image-pipeline/ImagePixels.swift");
 
     let tmp = tempfile::tempdir().unwrap();
     let stubs_path = tmp.path().join("Stubs.swift");
-    let unused = exact_apple_tool::build::image_data_swift(false);
+    let unused = exact_apple_tool::build::image_loader_swift(false, false);
     let raster = include_str!("../../row-raster/RowRasterImages.swift");
+    // Keep the scroll callback reachable when the product only uses ordinary images.
+    let scroll = r#"
+@_cdecl("scrollBundledImage")
+func scrollBundledImage(_ raw: UnsafeRawPointer, _ key: UnsafeRawPointer) {
+  let loader = Unmanaged<ImageLoader>.fromOpaque(raw).takeUnretainedValue()
+  let asset = Unmanaged<NSString>.fromOpaque(key).takeUnretainedValue()
+  loader.updateRemotePriorityForRaster(asset, UUID(), to: .visible)
+}
+"#;
     fs::write(
         &stubs_path,
-        format!("{COMMON_STUBS_SWIFT}\n{unused}\n{raster}"),
+        format!("{COMMON_STUBS_SWIFT}\n{unused}\n{raster}\n{scroll}"),
     )
     .unwrap();
 
@@ -942,6 +1082,7 @@ fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused(
             image_loader.to_str().unwrap(),
             decode_sched.to_str().unwrap(),
             disk_cache.to_str().unwrap(),
+            app_files.to_str().unwrap(),
             image_pixels.to_str().unwrap(),
         ])
         .output()
@@ -965,6 +1106,8 @@ fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused(
         String::from_utf8_lossy(&nm_all.stdout)
     );
     for forbidden in [
+        "updateAssetPriority",
+        "loadCachedRemote",
         "ImageLoadHost",
         "notifyImageLoadedHook",
         "notifyImageFailedHook",
@@ -977,6 +1120,12 @@ fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused(
         );
     }
 
+    let enabled = exact_apple_tool::build::image_loader_swift(false, true);
+    fs::write(
+        &stubs_path,
+        format!("{COMMON_STUBS_SWIFT}\n{enabled}\n{raster}"),
+    )
+    .unwrap();
     let runtime_view = tmp.path().join("ImageView.swift");
     let view = fs::read_to_string(&image_view).unwrap();
     let hooks = include_str!("../../swift/ImageLookahead.swift")
@@ -1024,6 +1173,7 @@ fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused(
                 image_loader.to_str().unwrap(),
                 decode_sched.to_str().unwrap(),
                 disk_cache.to_str().unwrap(),
+                app_files.to_str().unwrap(),
                 image_pixels.to_str().unwrap(),
                 root.join("apple/swift/Share.swift").to_str().unwrap(),
                 root.join("apple/swift/ShareRequest.swift")

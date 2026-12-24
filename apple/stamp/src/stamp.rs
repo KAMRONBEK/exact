@@ -128,6 +128,8 @@ pub type PrepareSigner<'a> =
 pub struct SigningInputs {
     pub entitlements: crate::plist::Entitlements,
     pub nested_code: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extensions: BTreeMap<PathBuf, crate::plist::Entitlements>,
 }
 
 /// The module linker admits only sibling frameworks. Sign each before the app.
@@ -172,6 +174,14 @@ pub type ArchiveBundle<'a> = dyn Fn(&Path, &Path) -> Result<(), StampError> + 'a
 #[derive(Default)]
 pub struct Tools<'a> {
     pub link: Option<&'a LinkModules<'a>>,
+    pub icons: Option<
+        fn(
+            &StampRequest,
+            &contract::Manifest,
+            &Path,
+            &mut crate::plist::PlistOptions,
+        ) -> Result<(), StampError>,
+    >,
     pub prepare_signer: Option<&'a PrepareSigner<'a>>,
     pub archive: Option<&'a ArchiveBundle<'a>>,
 }
@@ -251,8 +261,8 @@ pub fn assemble(
         finish(BuildStatus::Rebuilt, "baked SVG vectors.bin".into());
         bytes
     } else {
-        // The interim template and the module host read the record count even with no drawings.
-        let bytes = if interim || link.is_some() {
+        // The reader opens the catalogue before applying the first frame.
+        let bytes = if verified.template.has_vector_reader() || link.is_some() {
             0u32.to_le_bytes().to_vec()
         } else {
             Vec::new()
@@ -306,7 +316,15 @@ pub fn assemble(
         write_file_mode(&executable, &verified.executable, true)?;
     }
     drop(verified.executable);
-    if plist_opts.asset_icon.is_none() {
+    if crate::icons::has_alternates(&compiled.manifest.json) {
+        let compile = tools.icons.ok_or_else(|| {
+            StampError::new(
+                "stamp.not-stampable",
+                "Build alternate_icons on macOS with Xcode or remove alternate_icons.",
+            )
+        })?;
+        compile(req, &compiled.manifest, &bundle_path, &mut plist_opts)?;
+    } else if plist_opts.asset_icon.is_none() {
         plist_opts.icon_files = copy_dev_png_icons(req.app_dir, &compiled.manifest, &bundle_path)?;
     }
     plist_opts.app_fonts = crate::plist::collect_bundled_fonts(req.app_dir, &compiled.plan);
@@ -410,6 +428,7 @@ pub fn assemble(
         Some(SigningInputs {
             entitlements: compiled.entitlements,
             nested_code: nested_code(&bundle_path)?,
+            extensions: BTreeMap::new(),
         })
     } else {
         None

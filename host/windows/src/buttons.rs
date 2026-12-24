@@ -1,6 +1,10 @@
 //! Visible commands for a window's assistive technology client.
 use super::*;
 use display::{frame::Grid, paint::Control, Rect};
+#[cfg(feature = "global-shortcuts")]
+use exact_core_plan::{node_bindings, vocab::PropId, BindingKey, Mounts};
+#[cfg(feature = "global-shortcuts")]
+use exact_plan::{NodesId, NodesRow};
 use exact_scene::{flag, state, Authored, Role};
 use std::sync::{Mutex, Weak};
 
@@ -66,8 +70,10 @@ impl Items {
 struct Shown {
     version: u64,
     focus: Option<u32>,
-    #[cfg(windows)]
+    #[cfg(any(windows, test))]
     window: usize,
+    #[cfg(any(windows, test))]
+    reader: u64,
     items: Items,
     #[cfg(feature = "slider")]
     buttons: std::sync::OnceLock<Arc<[Button]>>,
@@ -92,6 +98,107 @@ impl Slot {
     pub(super) fn media(&self) -> Option<&win32::playback::Admission> {
         self.0.get().map(|r| &r.media)
     }
+}
+
+/// Whether this window lets another process or a global shortcut reach its commands.
+pub(super) const fn exposed<C: Sources>() -> bool {
+    #[cfg(feature = "fields")]
+    if C::INPUTS > 1 {
+        return false;
+    }
+    C::COMMAND_BUTTONS
+}
+
+/// Require a candidate button in the plan before the window reserves the shortcut.
+#[cfg(feature = "global-shortcuts")]
+pub(super) fn check_shortcut<C: Sources>(
+    plan: &exact_plan::Plan,
+    manifest: Option<&str>,
+) -> Result<(), String> {
+    let Some(key) = C::GLOBAL_SHORTCUT else {
+        return Ok(());
+    };
+    if !matches!(key, "PrintScreen" | "Control+Shift+PrintScreen") {
+        return Err("Set GLOBAL_SHORTCUT to PrintScreen or Control+Shift+PrintScreen".into());
+    }
+    let manifest = serde_json::from_str(manifest.unwrap_or("{}"));
+    let manifest = manifest.map_err(|e| format!("app.json: {e}"))?;
+    require_grant(&manifest, "device.global-shortcuts")?;
+    if !exposed::<C>() {
+        return Err("GLOBAL_SHORTCUT requires COMMAND_BUTTONS and at most one input".into());
+    }
+    let mut cache = Default::default();
+    let mounts: Mounts = Mounts::new(plan, &mut cache);
+    let allowed = |node: NodesRow| {
+        let flags = NodeType::from_wire(node.node_type)
+            .and_then(|ty| exact_scene::kind_of_schema(ty, None))
+            .map_or(0, |kind| kind.flags());
+        let hidden = prop(plan, &node, PropId::AccessibilityElementsHidden)
+            .and_then(|b| exact_core_plan::literal_value(plan, &b));
+        eligible::<C>(flags, hidden == Some(exact_plan::Value::Bool(true)))
+    };
+    if !plan.nodes.iter().enumerate().any(|(i, node)| {
+        can_answer(plan, &node, key) && mounts.can_mount_through(NodesId(i as u32), allowed)
+    }) {
+        return Err(format!(
+            "Name {key} in aria-keyshortcuts on a visible button with a press action"
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "global-shortcuts")]
+fn prop(plan: &Plan, node: &NodesRow, id: PropId) -> Option<exact_plan::BindingsRow> {
+    node_bindings(plan, node).filter(|b| b.is_prop(id)).last()
+}
+
+// An open binding can still name the command after the window opens.
+#[cfg(feature = "global-shortcuts")]
+fn can_answer(plan: &Plan, node: &NodesRow, key: &str) -> bool {
+    use exact_core_plan::{closed_words, handles, literal_value};
+    let get = |id| prop(plan, node, id);
+    let Some(shortcuts) = get(PropId::AccessibilityKeyShortcuts) else {
+        return false;
+    };
+    let mut named = false;
+    if closed_words(plan, &shortcuts, |s| named |= names(s, key)) && !named {
+        return false;
+    }
+    let Some(ty) = NodeType::from_wire(node.node_type) else {
+        return false;
+    };
+    let control = get(PropId::Type).and_then(|b| b.direct_text(plan));
+    let control = exact_schema::ControlKind::from_parts(ty, control, None, false);
+    // The engine publishes an image as a box when the scene has no image kind.
+    let Some(kind) = exact_scene::kind_of_schema(ty, control)
+        .or_else(|| (ty == NodeType::Image).then_some(exact_scene::Kind::Box))
+    else {
+        return false;
+    };
+    let mut flags = kind.flags();
+    match get(PropId::Focusable) {
+        Some(b) if literal_value(plan, &b) == Some(exact_plan::Value::Bool(false)) => {
+            flags &= !flag::FOCUSABLE
+        }
+        Some(_) => flags |= flag::FOCUSABLE,
+        None if get(PropId::TabIndex).is_some() => flags |= flag::FOCUSABLE,
+        None => {}
+    }
+    let press = handles(plan, node, exact_plan::EventKind::Press);
+    let button = |role| command(role, press, flags);
+    let Some(role) = get(PropId::AccessibilityRole) else {
+        return button(kind.role());
+    };
+    let mut found = false;
+    let closed = closed_words(plan, &role, |s| {
+        found |= Role::authored(s).is_ok_and(|r| button(r.unwrap_or(kind.role())));
+    });
+    found || (!closed && button(Role::Button))
+}
+
+#[cfg(feature = "global-shortcuts")]
+pub(super) fn names(shortcuts: &str, key: &str) -> bool {
+    shortcuts.split_ascii_whitespace().any(|k| k == key)
 }
 
 #[derive(Clone)]
@@ -119,15 +226,59 @@ impl Targets {
     }
 }
 
+#[cfg(any(windows, test))]
+pub(super) struct Reader {
+    pub(super) watch: Watch,
+    pub(super) previous: std::cell::RefCell<Items>,
+    id: u64,
+}
+
+#[cfg(any(windows, test))]
+impl Reader {
+    pub(super) fn disconnect(&self) {
+        let mut shown = self.watch.shown.lock().unwrap();
+        if shown.reader == self.id {
+            shown.window = 0;
+        }
+    }
+}
+
+#[cfg(any(windows, test))]
+impl Drop for Reader {
+    fn drop(&mut self) {
+        self.disconnect();
+    }
+}
+
 impl Watch {
-    #[cfg(windows)]
-    pub(super) fn notify(&self, window: usize) {
-        self.shown.lock().unwrap().window = window;
+    #[cfg(any(windows, test))]
+    pub(super) fn listen(self, window: usize) -> Reader {
+        let mut shown = self.shown.lock().unwrap();
+        shown.window = window;
+        // A replacement provider can listen on the same window before the old one drops.
+        shown.reader = shown.reader.wrapping_add(1);
+        let id = shown.reader;
+        // The title bar or a shortcut may already be watching these controls.
+        let previous = shown.items.clone();
+        drop(shown);
+        Reader {
+            id,
+            watch: self,
+            previous: previous.into(),
+        }
     }
 
     #[cfg(windows)]
     pub(super) fn items(&self) -> Items {
         self.shown.lock().unwrap().items.clone()
+    }
+
+    /// Whether a displayed control is at this window pixel. A window with DirectWrite maps a
+    /// click to the same pixels at any scale.
+    #[cfg(all(windows, feature = "titlebar", not(feature = "warp")))]
+    pub(super) fn covers(&self, x: i32, y: i32) -> bool {
+        let shown = self.shown.lock().unwrap();
+        shown.items.controls.iter().any(|b| b.bounds.contains(x, y))
     }
 
     pub fn current(&self) -> Arc<[Button]> {
@@ -185,18 +336,37 @@ impl Watch {
         self.request(id, Action::Focus).ok()
     }
 
+    /// Run the one presented button that names `key`.
+    #[cfg(feature = "global-shortcuts")]
+    pub fn shortcut(&self, key: &str) -> Option<Message> {
+        let only = |items: &Items| {
+            let named = items.controls.iter().filter(|b| names(&b.shortcuts, key));
+            #[cfg(feature = "slider")]
+            let named = named.filter(|b| items.range(b.id).is_none());
+            let mut named = named.map(|b| b.id);
+            named.next().filter(|_| named.next().is_none())
+        };
+        self.submit(only, Action::Invoke).ok()
+    }
+
     pub(super) fn request(&self, id: Id, action: Action) -> Result<Message, Denied> {
+        self.submit(|_| Some(id), action)
+    }
+
+    /// Choose the button in the same presentation the message carries.
+    fn submit(
+        &self,
+        choose: impl FnOnce(&Items) -> Option<Id>,
+        action: Action,
+    ) -> Result<Message, Denied> {
         let shown = self.shown.lock().unwrap();
         let mut message = self.targets.capture(Input::Tick);
         if message.version != shown.version {
             return Err(Denied::Retired);
         }
-        let item = shown
-            .items
-            .controls
-            .iter()
-            .find(|b| b.id == id)
-            .ok_or(Denied::Retired)?;
+        let id = choose(&shown.items).ok_or(Denied::Retired)?;
+        let mut items = shown.items.controls.iter();
+        let item = items.find(|b| b.id == id).ok_or(Denied::Retired)?;
         if !item.enabled {
             return Err(Denied::Disabled);
         }
@@ -271,30 +441,30 @@ impl Request {
     }
 }
 
-fn eligible<C: Sources>(scene: &exact_scene::Snapshot, node: u32) -> bool {
-    let mut at = Some(node);
-    while let Some(id) = at {
-        if scene
+fn command(role: Role, press: bool, flags: u32) -> bool {
+    role == Role::Button
+        && press
+        && flags & (flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE) != 0
+}
+
+fn eligible<C: Sources>(flags: u32, hidden: bool) -> bool {
+    !hidden && (C::SCROLL_BUTTONS || flags & flag::SCROLLS == 0)
+}
+
+fn visible<C: Sources>(scene: &exact_scene::Snapshot, node: u32) -> bool {
+    std::iter::successors(Some(node), |&id| scene.parent(id)).all(|id| {
+        let hidden = scene
             .row::<Authored>(id)
-            .is_some_and(|(r, _)| r.state & state::HIDDEN != 0)
-            || scene
-                .item(id)
-                .is_none_or(|row| !C::SCROLL_BUTTONS && row.node.flags & flag::SCROLLS != 0)
-        {
-            return false;
-        }
-        at = scene.parent(id);
-    }
-    true
+            .is_some_and(|(r, _)| r.state & state::HIDDEN != 0);
+        scene
+            .item(id)
+            .is_some_and(|row| eligible::<C>(row.node.flags, hidden))
+    })
 }
 
 impl Viewport {
     pub(super) fn publish_buttons<C: Sources>(&self, host: &Host<C>, controls: &[Control]) {
-        if !C::COMMAND_BUTTONS || self.shown.0 == 0 || self.shown.1 == 0 {
-            return;
-        }
-        #[cfg(feature = "fields")]
-        if C::INPUTS > 1 {
+        if !exposed::<C>() || self.shown.0 == 0 || self.shown.1 == 0 {
             return;
         }
         let Some(slot) = self
@@ -338,16 +508,16 @@ impl Viewport {
                 }
                 let role = scene.role(node)?;
                 let meta = host.companion().nodes.get(&node);
+                let item = scene.item(node)?.node;
                 match role {
-                    Role::Button if meta.is_some_and(|m| m.has_press) => {}
+                    _ if command(role, meta.is_some_and(|m| m.has_press), item.flags) => {}
                     #[cfg(feature = "slider")]
                     Role::Slider if C::RANGE_CONTROLS => {}
                     _ => return None,
                 }
-                if !eligible::<C>(scene, node) {
+                if !visible::<C>(scene, node) {
                     return None;
                 }
-                let item = scene.item(node)?.node;
                 let session = scene.header.session;
                 let generation = item.generation;
                 let id = mounted
@@ -399,3 +569,7 @@ impl Viewport {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/window/reader.rs"]
+mod tests;

@@ -151,7 +151,7 @@ if(!observed?.aborted||calls.length!==1)throw Error("retired resource called a p
     );
     let wrong = source.replace("\"begin\"", "123");
     fs::write(&app, &wrong).unwrap();
-    let Err(why) = prepare(
+    let Err(Refused::App(why)) = prepare(
         &root,
         &app,
         wrong.into_bytes(),

@@ -1,4 +1,5 @@
 use super::*;
+use crate::diagnostic::Refused;
 use exact_engine_api::{Calls as _, Engine as _, Reply};
 use std::{cell::Cell, rc::Rc, time::Instant};
 
@@ -494,7 +495,9 @@ fn an_import_without_ts_resolves_a_file_or_a_directory_index_inside_the_app() {
         ("./absent.js", "expected a .ts module"),
         ("./lib.ts", "missing TypeScript module"),
     ] {
-        let error = prepare(name).unwrap_err();
+        let Err(Refused::App(error)) = prepare(name) else {
+            panic!("expected {name} to be refused")
+        };
         assert!(error.contains(reason), "{name}: {error}");
     }
     fs::write(app.join("lib.ts"), "export const v = 4").unwrap();

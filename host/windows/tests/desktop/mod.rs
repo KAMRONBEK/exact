@@ -15,18 +15,87 @@ use windows_sys::{
     },
 };
 
+#[cfg(all(feature = "reads", feature = "fields"))]
+mod feed;
 #[cfg(feature = "files")]
 mod files;
-#[cfg(any(feature = "player", feature = "files"))]
+#[cfg(feature = "global-shortcuts")]
+mod hotkey;
+#[cfg(any(
+    feature = "player",
+    feature = "files",
+    feature = "global-shortcuts",
+    all(feature = "reads", feature = "fields")
+))]
 mod isolated;
 #[cfg(feature = "player")]
 mod player;
-#[cfg(any(feature = "player", feature = "files"))]
+#[cfg(any(
+    feature = "player",
+    feature = "files",
+    all(feature = "reads", feature = "fields")
+))]
 mod process;
 
 #[cfg(feature = "shortcut-menu")]
 #[path = "../../src/win32/menu.rs"]
 mod menu;
+
+#[test]
+fn seeded_rejected_window_releases_its_class_for_the_next_tally() {
+    unsafe extern "system" fn refuse(_: HWND, _: u32, _: usize, _: isize) -> isize {
+        0 // Reject WM_NCCREATE.
+    }
+
+    let plan = contract::compile(include_str!("../tally.contract")).unwrap();
+    let name = w!("TallyWindow");
+    let title = w!("Visitors");
+    let size = (512, 384);
+    unsafe {
+        // Choose a different context from the preview's per-monitor v2.
+        let dpi = DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE;
+        let previous = SetThreadDpiAwarenessContext(dpi);
+        assert!(!previous.is_null());
+        let rejected = exact_windows::with_window_class(Some(refuse), name, title, 0, size, |_| {
+            panic!("refused window entered the pump")
+        });
+        let error = rejected.unwrap_err();
+        assert!(error.contains("CreateWindowExW"), "{error}");
+        assert!(!error.contains("(os error 0)"), "{error}");
+        let mut window = null_mut();
+        let show = |hwnd| {
+            window = hwnd;
+            assert_ne!(
+                AreDpiAwarenessContextsEqual(dpi, GetWindowDpiAwarenessContext(hwnd)),
+                0
+            );
+            let mut text = [0; 32];
+            let len = GetClassNameW(hwnd, text.as_mut_ptr(), text.len() as i32);
+            assert_eq!(
+                String::from_utf16_lossy(&text[..len as usize]),
+                "TallyWindow"
+            );
+            let len = GetWindowTextW(hwnd, text.as_mut_ptr(), text.len() as i32);
+            assert_eq!(String::from_utf16_lossy(&text[..len as usize]), "Visitors");
+            let mut rect = RECT::default();
+            assert_ne!(GetWindowRect(hwnd, &mut rect), 0);
+            assert_eq!((rect.right - rect.left, rect.bottom - rect.top), size);
+            assert_ne!(GetClientRect(hwnd, &mut rect), 0);
+            let pixels = exact_windows::client_size(hwnd).unwrap();
+            assert_eq!(pixels, (rect.right as u32, rect.bottom as u32));
+            let display = reference(&plan.encode(), "/", pixels, GetDpiForWindow(hwnd));
+            assert_eq!(display.host.text("total").as_deref(), Some("Total: 0"));
+            Err("pump stopped".to_owned())
+        };
+        let result =
+            exact_windows::with_window_class(Some(DefWindowProcW), name, title, 0, size, show);
+        assert!(!SetThreadDpiAwarenessContext(previous).is_null());
+        assert_eq!(result.unwrap_err(), "pump stopped");
+        assert_eq!(IsWindow(window), 0);
+        exact_windows::with_window_class(Some(DefWindowProcW), name, title, 0, size, |_| Ok(()))
+            .expect("the class must be reusable after a pump error");
+    }
+}
 
 #[cfg(feature = "file-picker")]
 #[test]
@@ -109,6 +178,62 @@ unsafe fn find_window(pid: u32) -> Option<HWND> {
             return Some(hwnd);
         }
     }
+}
+
+#[cfg(any(feature = "player", feature = "files"))]
+fn check_full_screen(exe: &str, argument: &std::path::Path) -> windows_core::Result<()> {
+    use windows::Win32::{Foundation::WAIT_OBJECT_0, System::Threading::WaitForSingleObject};
+    let desktop = isolated::enter()?;
+    unsafe {
+        let (process, pid) = process::start(
+            desktop.as_ref(),
+            exe,
+            &format!(r#""{}""#, argument.display()),
+        )?;
+        let window = until("visible app window", || find_window(pid));
+        let bounds = |r: RECT| [r.left, r.top, r.right, r.bottom];
+        let frame = || {
+            let mut rect = RECT::default();
+            assert_ne!(GetWindowRect(window, &mut rect), 0);
+            let style = GetWindowLongW(window, GWL_STYLE) as u32;
+            (bounds(rect), style & WS_OVERLAPPEDWINDOW, IsZoomed(window))
+        };
+        let mut monitor = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let screen = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+        assert_ne!(GetMonitorInfoW(screen, &mut monitor), 0);
+        let send = |msg, key, data| {
+            let mut answer = 0;
+            assert_ne!(
+                SendMessageTimeoutW(window, msg, key, data, SMTO_ABORTIFHUNG, 5000, &mut answer),
+                0
+            );
+        };
+        let normal = frame();
+        for exit in [VK_ESCAPE, VK_F11] {
+            let before = frame();
+            assert_eq!(before.1, WS_OVERLAPPEDWINDOW);
+            send(WM_KEYDOWN, VK_F11 as usize, 1);
+            let full = frame();
+            assert_eq!(full.1, 0);
+            assert_eq!(full.0, bounds(monitor.rcMonitor));
+            send(WM_KEYDOWN, VK_F11 as usize, 1 | (1 << 30));
+            assert_eq!(frame(), full);
+            send(WM_KEYDOWN, exit as usize, 1);
+            assert_eq!(frame(), before);
+            if exit == VK_ESCAPE {
+                send(WM_SYSCOMMAND, SC_MAXIMIZE as usize, 0);
+                assert_ne!(IsZoomed(window), 0);
+            }
+        }
+        send(WM_SYSCOMMAND, SC_RESTORE as usize, 0);
+        assert_eq!(frame(), normal);
+        assert_ne!(PostMessageW(window, WM_CLOSE, 0, 0), 0);
+        assert_eq!(WaitForSingleObject(*process.0, 8000), WAIT_OBJECT_0);
+    }
+    Ok(())
 }
 
 // Sample near the centre of the source pixel in the stretched bitmap.

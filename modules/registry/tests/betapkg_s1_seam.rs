@@ -142,11 +142,22 @@ fn reported_archive(messages: &str, name: &str) -> Option<PathBuf> {
 
 /// Emits the `ExactModules` runtime as a static library and module into `out`.
 fn runtime_module(out: &Path) -> PathBuf {
+    runtime_for(out, "macosx", MAC_TARGET)
+}
+
+fn runtime_for(out: &Path, sdk: &str, target: &str) -> PathBuf {
     let lib = out.join("libExactModules.a");
     run(Command::new("xcrun")
-        .args(["swiftc", "-emit-library", "-static", "-emit-module"])
+        .args([
+            "--sdk",
+            sdk,
+            "swiftc",
+            "-emit-library",
+            "-static",
+            "-emit-module",
+        ])
         .args(["-parse-as-library", "-module-name", "ExactModules"])
-        .args(["-swift-version", "6", "-target", MAC_TARGET, "-o"])
+        .args(["-swift-version", "6", "-target", target, "-o"])
         .arg(&lib)
         .arg("-emit-module-path")
         .arg(out.join("ExactModules.swiftmodule"))
@@ -343,4 +354,79 @@ fn authentication_accepts_background_completions() {
         .arg("-o")
         .arg(&executable));
     run(&mut Command::new(executable));
+}
+
+#[test]
+#[ignore = "needs the macOS and iOS simulator SDKs with Translation"]
+fn translation_checks_the_sdk_and_requires_a_press_for_setup() {
+    use exact_module_schema::Target;
+    for (host, sdk_name, triple) in [
+        (
+            Target::Ios,
+            "iphonesimulator",
+            "arm64-apple-ios17.0-simulator",
+        ),
+        (Target::Macos, "macosx", MAC_TARGET),
+    ] {
+        let out = scratch().join("translation").join(sdk_name);
+        std::fs::create_dir_all(&out).unwrap();
+        let runtime = runtime_for(&out, sdk_name, triple);
+        let swift = || {
+            let mut command = Command::new("xcrun");
+            command
+                .args([
+                    "--sdk",
+                    sdk_name,
+                    "swiftc",
+                    "-swift-version",
+                    "6",
+                    "-target",
+                    triple,
+                    "-I",
+                ])
+                .arg(&out);
+            command
+        };
+        let sdk = modules_root().join("apple-runtime");
+        let app = out.join("libExactAppModules.a");
+        run(swift()
+            .args([
+                "-parse-as-library",
+                "-emit-library",
+                "-static",
+                "-emit-module",
+            ])
+            .args(["-module-name", "ExactAppModules", "-emit-module-path"])
+            .arg(out.join("ExactAppModules.swiftmodule"))
+            .arg(sdk.join("ExactAppModules.swift"))
+            .arg(sdk.join("ExactSDK.swift"))
+            .arg("-o")
+            .arg(&app));
+        let schema = exact_module_schema::local::translation::schema();
+        let package = modules_root().join("packages/translation");
+        let mut sources = std::collections::BTreeSet::new();
+        for slice in &schema.slices {
+            let file = out.join(format!("{}Bindings.swift", slice.name));
+            let stub = generate_swift6(&schema, &slice.name, "ExactModules").unwrap();
+            std::fs::write(&file, stub.content).unwrap();
+            sources.insert(file);
+            for source in slice.adapter_sources(host).unwrap() {
+                sources.insert(package.join(source));
+            }
+        }
+        // Check the Apple signatures before the offline probe supplies its own language assets.
+        run(swift().arg("-typecheck").args(&sources));
+        if host == Target::Ios {
+            continue;
+        }
+        let probe = out.join("offline");
+        run(swift()
+            .args(sources)
+            .arg(package.join("tests/Offline.swift"))
+            .arg(app)
+            .arg(runtime)
+            .arg("-o")
+            .arg(&probe));
+        run(&mut Command::new(probe));
+    }
 }

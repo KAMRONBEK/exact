@@ -96,6 +96,8 @@ The native realm follows the [URL Standard](https://url.spec.whatwg.org/#dom-url
 
 For a fixed TypeScript program, the carrier selects the native URL binding when its compiled module names `URL` or `URLSearchParams` or reads the global object. A computed lookup can reach either constructor through an alias. Hosts that accept replacement code keep the binding. A fixed program with no such reference omits the binding through its generated core links.
 
+With the `crypto.random` grant, `crypto.subtle.digest` accepts the [Web Crypto SHA names](https://www.w3.org/TR/webcrypto/#sha) in any ASCII case, as a string or the `name` of an object. The algorithm can vary at runtime. A fixed program links the four hashes together only when it has the grant and its bytecode names `digest` or reads the global object. Admission requires a static method name (LLP 1192 D3). Hosts that accept replacement code keep all four hashes. Each call still checks the grant (LLP 1209.001 D2).
+
 The native realm exposes `btoa` and `atob` as functions with one required argument. Both convert their input to a string. `btoa` encodes one byte per code unit and raises `InvalidCharacterError` for a value above 255. `atob` uses [forgiving-base64 decode](https://infra.spec.whatwg.org/#forgiving-base64-decode) and returns one code unit per byte. Invalid input raises `InvalidCharacterError`.
 
 Before admission, compare the native bundle with the compiler’s source byte limit. Allow for the whitespace removed from the export list. Check the final source again because rewriting a dependency read into a trap can increase its size. A refusal reports the byte count, the limit and the three largest contributing modules by emitted bytes. For a refused read in a mapped dependency, name the package and the source location (LLP 1192 D3).
@@ -103,6 +105,8 @@ Before admission, compare the native bundle with the compiler’s source byte li
 For hostless app calls, the CLI supplies a build function to the test file. The session and device libraries have no dependency on the build driver. Ibex resolves the entry in memory. A static dependency request after type erasure selects the same application build as native development. Use the plan’s declarations and expected sources, the application package search, grant checks, type checker and admitted bundle. Only the app build reads the imported files. For a standalone or type-only entry, `exact test` checks the source with the app grant parser and admission rules. It needs no external tools. A parse error or forbidden global remains a diagnostic. See LLP 1172.025.000 §1.2 for test isolation.
 
 Named sources receive only their declared arguments. No app links SQLite (LLP 1207 D4), so native and hostless builds refuse a `sqlite.open` grant in `app.ts` before running the source. Mobile and strict preview checks use the same parser to locate the grant declaration without invoking the TypeScript tools.
+
+For ordinary named sources with `app.ts`, `exact check ios` checks grants first, then compiles the module with the standalone iOS build’s compiler. If the TypeScript tools are missing, the Contract and grant checks still run. A warning identifies the skipped compilation so `--strict` can require it. An app with `dataActor` always requires the tools. The Android and strict preview checks do not compile these modules.
 
 Both builds carry the stateless grants in the app artifact covered by its digest. Two optional sections follow the last Ibex section, in order.
 

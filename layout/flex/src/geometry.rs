@@ -22,9 +22,54 @@ pub(crate) fn physical(axis: usize, w: Writing) -> usize {
     axis ^ usize::from(vertical(w))
 }
 
+/// A percentage of an indefinite size counts as zero in a gap, also inside `calc()` (CSS
+/// Align 3 §8.3).
+pub(crate) fn used_gap(
+    gap: LengthValue,
+    basis: Option<U>,
+    calc: &CalcTable,
+) -> Result<U, UnitDiagnostic> {
+    if gap.is_zero_px() {
+        return Ok(ZERO);
+    }
+    let gap = resolve_length(gap, Some(basis.unwrap_or(ZERO)), calc)?;
+    Ok(gap.unwrap_or(ZERO).max(ZERO))
+}
+
 #[inline]
 pub(crate) fn side_array(s: LayoutSides) -> [U; 4] {
     [s.top, s.right, s.bottom, s.left]
+}
+
+/// A keyword needs the general solver. An unresolved percentage has no definite size.
+/// Most values are automatic: only the others take a call.
+#[inline(always)]
+pub(crate) fn resolve_border_axis(
+    value: LengthValue,
+    basis: Option<U>,
+    box_sizing: BoxSizing,
+    edge: U,
+    calc: &CalcTable,
+) -> Option<Option<U>> {
+    if value == LengthValue::Auto {
+        return Some(None);
+    }
+    resolve_border_length(value, basis, box_sizing, edge, calc)
+}
+
+#[inline(never)]
+fn resolve_border_length(
+    value: LengthValue,
+    basis: Option<U>,
+    box_sizing: BoxSizing,
+    edge: U,
+    calc: &CalcTable,
+) -> Option<Option<U>> {
+    if matches!(value, LengthValue::Keyword(_)) {
+        return None;
+    }
+    let resolved = resolve_length(value, basis, calc).ok()?;
+    Some(resolved.map(|n| box_sizing.border_size(n, edge)))
 }
 
 #[derive(Clone, Copy)]
@@ -49,18 +94,21 @@ impl BoxMetrics {
         container: Option<&ConstraintSpace>,
     ) -> Result<Self, UnitDiagnostic> {
         let include_gutter = container.is_some();
-        let padding = if s.padding.iter().all(|v| v.is_zero_px()) {
-            [ZERO; 4]
-        } else {
-            resolve_nonneg_edges(&s.padding, inline_basis, calc)?
-        };
         let padding_edge = if include_gutter {
             s.padding_edge_inset()
         } else {
             s.border
         };
-        let edges = edge_extents(s.writing, padding, padding_edge);
-        let authored_edges = if include_gutter {
+        let mut padding = [ZERO; 4];
+        let mut edges = [ZERO; 2];
+        let padded = !all_zero_edges(&s.padding);
+        if padded {
+            padding = resolve_nonneg_edges(&s.padding, inline_basis, calc)?;
+        }
+        if padded || padding_edge != LayoutSides::default() {
+            edges = edge_extents(s.writing, padding, padding_edge);
+        }
+        let authored_edges = if include_gutter && s.is_scroll_container() {
             [0, 1].map(|a| edges[a] - s.gutter_extent(a))
         } else {
             edges
@@ -69,27 +117,29 @@ impl BoxMetrics {
         let mut size = [None; 2];
         let mut max = [None; 2];
         for a in 0..2 {
-            let resolve = |value: LengthValue| {
+            let resolve = |value: LengthValue, basis: Option<U>| {
                 if value.is_stretch() {
                     if let Some(space) = container {
                         return space.border_size(s, a, value, edges[a], calc);
                     }
-                    return resolve_stretch(s, a, basis[a], inline_basis, edges[a], calc);
+                    return resolve_stretch(s, a, basis, inline_basis, edges[a], calc);
                 }
-                Ok(resolve_length(value, basis[a], calc)?
+                Ok(resolve_length(value, basis, calc)?
                     .map(|n| s.box_sizing.border_size(n, authored_edges[a]).max(edges[a])))
             };
             if s.min_size[a] != LengthValue::Auto && !s.min_size[a].is_zero_px() {
-                min[a] = resolve(s.min_size[a])?.unwrap_or(edges[a]);
+                let value = s.min_size[a];
+                let basis = basis[a].or_else(|| (!value.is_stretch()).then_some(ZERO));
+                min[a] = resolve(value, basis)?.unwrap_or(edges[a]);
             }
             if s.size[a] != LengthValue::Auto {
-                size[a] = resolve(s.size[a])?;
+                size[a] = resolve(s.size[a], basis[a])?;
             }
             if s.max_size[a] != LengthValue::Auto {
-                max[a] = resolve(s.max_size[a])?;
+                max[a] = resolve(s.max_size[a], basis[a])?;
             }
         }
-        let ratio = AspectRatio::preferred(s.aspect_ratio)?;
+        let ratio = s.preferred_ratio()?;
         let ratio_edges = if ratio.is_some() && s.ratio_box_sizing() == BoxSizing::ContentBox {
             authored_edges
         } else {
@@ -134,9 +184,7 @@ impl BoxMetrics {
         Some(self.ratio?.transfer(from - edges[1 - to], width) + edges[to])
     }
     pub fn ratio_inline_limits(&self, style: &BoxStyle) -> [U; 2] {
-        let min = (self.min[1] > self.edges[1])
-            .then(|| self.ratio(style, 0, self.min[1]))
-            .flatten();
+        let min = self.ratio(style, 0, self.min[1]);
         let max = self.max[1].and_then(|v| self.ratio(style, 0, v.max(self.min[1])));
         [min.unwrap_or(U::MIN), max.unwrap_or(U::MAX)]
     }
@@ -153,6 +201,10 @@ pub(crate) struct Container {
     pub inner: [Option<U>; 2],
     block_basis: Option<U>,
     pub definite: [bool; 2],
+    /// The border-box height at which a column breaks its lines: its own height, the one that
+    /// its ratio gives its width, or else its maximum. It holds even while the column is
+    /// measured for its content height, without them.
+    pub break_height: Option<U>,
     pub ratio_axis: Option<usize>,
     pub main: usize,
     pub reverse: [bool; 2], // physical reversal by logical axis
@@ -160,6 +212,22 @@ pub(crate) struct Container {
     pub gap: [U; 2],
     pub writing: Writing,
     pub text_orientation: TextOrientation,
+}
+
+// Each gap is indexed by the logical axis along which it adds space.
+#[inline(always)]
+pub(crate) fn gaps(
+    style: &BoxStyle,
+    basis: [Option<U>; 2],
+    calc: &CalcTable,
+) -> Result<[U; 2], UnitDiagnostic> {
+    if style.gap[0].is_zero_px() && style.gap[1].is_zero_px() {
+        return Ok([ZERO; 2]);
+    }
+    Ok([
+        used_gap(style.gap[0], basis[0], calc)?,
+        used_gap(style.gap[1], basis[1], calc)?,
+    ])
 }
 
 impl Container {
@@ -176,6 +244,10 @@ impl Container {
             calc,
             Some(space),
         )?;
+        // A percentage does not resolve while the content is measured.
+        let measuring = space.ignore_own_size[1] || space.ignore_own_bounds[1];
+        let resolves = |v: LengthValue| !measuring || !v.reads_basis(calc);
+        let bounded = metrics;
         for a in 0..2 {
             if space.ignore_own_bounds[a] {
                 metrics.min[a] = metrics.edges[a];
@@ -202,7 +274,9 @@ impl Container {
                     inner[1 - a].and_then(|v| metrics.ratio(s, a, v + metrics.edges[1 - a]))
                 {
                     inner[a] = Some(metrics.clamp(a, v) - metrics.edges[a]);
-                    definite[a] = definite[1 - a];
+                    // A parent can fit the inline size without making the flex
+                    // basis definite. The ratio still gives items a block basis.
+                    definite[a] = a == 1 || definite[1 - a];
                     ratio_axis = Some(a);
                 } else if a == 0 && s.display == Display::Flex && !space.orthogonal_flow {
                     if let Available::Definite(offer) = space.available[a] {
@@ -217,14 +291,16 @@ impl Container {
                 }
             }
         }
+        let break_height = metrics.size[1]
+            .filter(|_| resolves(s.size[1]))
+            .or_else(|| metrics.ratio(s, 1, inner[0]? + metrics.edges[0]))
+            .or(bounded.max[1].filter(|_| resolves(s.max_size[1])))
+            .map(|v| bounded.clamp(1, v));
         if let Some(block) = metrics.fit_inner_block(s, space, inner) {
             inner[1] = Some(block);
             definite[1] |= definite[0];
         }
-        let main = usize::from(matches!(
-            s.flex_direction,
-            FlexDirection::Column | FlexDirection::ColumnReverse
-        ));
+        let main = usize::from(s.flex_direction.is_column());
         let mut content_limits = space.content_block_limits(s);
         // Descendants resolve percentages against the offer even when
         // the flex container contributes the extent of its wrapped lines.
@@ -247,28 +323,33 @@ impl Container {
             s.flex_direction,
             FlexDirection::RowReverse | FlexDirection::ColumnReverse
         );
-        flex_reverse[1 - main] = s.flex_wrap == FlexWrap::WrapReverse;
+        flex_reverse[1 - main] = s.flex_wrap.is_reverse();
         let reverse = [
             flex_reverse[0] ^ (s.writing.direction == Direction::Rtl),
             flex_reverse[1] ^ (s.writing.mode == WritingMode::VerticalRl),
         ];
-        // The style table indexes gaps by the logical axis in which space is inserted.
-        let gap = resolve_lengths(s.gap, [inner[0].filter(|_| definite[0]), block_basis], calc)?
-            .map(|v| v.unwrap_or(ZERO).max(ZERO));
         Ok(Self {
             metrics,
             content_limits,
             block_basis,
             inner,
             definite,
+            break_height,
             ratio_axis,
             main,
             reverse,
             flex_reverse,
-            gap,
+            // A fitted width resolves a column gap even when the flex basis is indefinite.
+            gap: gaps(s, [inner[0], block_basis], calc)?,
             writing: s.writing,
             text_orientation: s.text_orientation,
         })
+    }
+    /// Whether an item stretched along `axis` has a definite size there. A line's height is
+    /// definite for its items even where the container's is not (CSS Flexbox 1 §9.4,
+    /// step 11).
+    pub fn stretches_definitely(&self, axis: usize) -> bool {
+        axis == 1 || self.definite[0]
     }
     /// Whether this is a column as wide as its widest item, whose width its items' heights
     /// can depend on. A wrapping column finds its intrinsic width by a layout, which cannot
@@ -334,10 +415,8 @@ impl Container {
             self.inner[1] = Some(block);
             self.block_basis = Some(block);
             self.definite[1] = true;
-            self.gap[1] = resolve_length(style.gap[1], Some(block), calc)?
-                .unwrap_or(ZERO)
-                .max(ZERO);
         }
+        self.gap = gaps(style, self.item_basis(), calc)?;
         Ok(())
     }
     pub fn basis(&self) -> [Option<U>; 2] {

@@ -38,9 +38,7 @@ impl StyleValue {
 // SIR1, rule count, body length; each declaration has a u16 byte length.
 // All operands are packed little-endian values and are read without casts.
 fn take<'a>(input: &mut &'a [u8], len: usize) -> Result<&'a [u8], CoreFault> {
-    let (value, rest) = input.split_at_checked(len).ok_or(MalformedStyle)?;
-    *input = rest;
-    Ok(value)
+    input.split_off(..len).ok_or(MalformedStyle)
 }
 fn bytes<const N: usize>(input: &mut &[u8]) -> Result<[u8; N], CoreFault> {
     take(input, N)?.try_into().map_err(|_| MalformedStyle)
@@ -65,6 +63,9 @@ fn read_value(tag: u8, input: &mut &[u8]) -> Result<StyleValue, CoreFault> {
             .get(byte(input)? as usize)
             .copied()
             .ok_or(MalformedStyle)
+    }
+    fn edges(input: &mut &[u8]) -> Result<[u16; 4], CoreFault> {
+        Ok([short(input)?, short(input)?, short(input)?, short(input)?])
     }
     Ok(match tag {
         1 => V::Length(i32_le(input)?),
@@ -101,6 +102,9 @@ fn read_value(tag: u8, input: &mut &[u8]) -> Result<StyleValue, CoreFault> {
         27 => V::GridPlacement([u32_le(input)?, u32_le(input)?]),
         13 => V::Factor(u32_le(input)?),
         34 => V::OverlayWidth(u32_le(input)?),
+        35 => V::SafePadding(edges(input)?),
+        36 => V::SafeAdjustment(short(input)?, edges(input)?.map(|e| e as i16)),
+        37 => V::ControllerAdjustment(short(input)?, edges(input)?.map(|e| e as i16)),
         9 if byte(input)? == 1 => V::Calc(CalcExpr {
             length: i32_le(input)?,
             basis_points: i32_le(input)?,
@@ -200,6 +204,15 @@ fn write_value(out: &mut Vec<u8>, value: StyleValue) {
         V::Integer(id) => word(out, 21, id),
         V::Factor(bits) => word(out, 13, bits),
         V::OverlayWidth(x) => word(out, 34, x),
+        V::SafePadding(edges) => {
+            out.push(35);
+            out.extend(edges.into_iter().flat_map(u16::to_le_bytes));
+        }
+        V::SafeAdjustment(bits, edges) | V::ControllerAdjustment(bits, edges) => {
+            let controller = matches!(value, V::ControllerAdjustment(..));
+            short_value(out, 36 + u8::from(controller), bits);
+            out.extend(edges.into_iter().flat_map(i16::to_le_bytes));
+        }
         V::Calc(c) => {
             out.extend_from_slice(&[9, 1]);
             out.extend_from_slice(&c.length.to_le_bytes());
@@ -454,25 +467,24 @@ fn style_preflight_and_decode_agree_on_each_changed_bit() {
 }
 
 #[test]
-fn linked_lengths_round_trip_only_on_sizes_and_positions_with_a_finite_term() {
+fn linked_lengths_round_trip_only_on_sizes_positions_and_padding_with_a_finite_term() {
     let size = |id, px: f64| StyleValue::MathPx(id, px.to_le_bytes());
     let value = size(7, -17.375);
     let mut encoded = Vec::new();
     write_value(&mut encoded, value);
     assert_eq!(read_value(encoded[0], &mut &encoded[1..]), Ok(value));
     assert!(read_value(encoded[0], &mut &encoded[1..10]).is_err());
-    for property in [
-        StylePropId::HEIGHT,
-        StylePropId::WIDTH,
-        StylePropId::TOP,
-        StylePropId::RIGHT,
-        StylePropId::BOTTOM,
-        StylePropId::LEFT,
-        StylePropId::FONT_SIZE,
-    ] {
+    use StylePropId as P;
+    let offsets = P::TOP.0..=P::LEFT.0;
+    let limits = P::MIN_WIDTH.0..=P::MAX_HEIGHT.0;
+    let padding = P::PAD_TOP.0..=P::PAD_LEFT.0;
+    for property in [P::HEIGHT, P::WIDTH, P::FONT_SIZE]
+        .into_iter()
+        .chain(offsets.chain(limits).chain(padding).map(P))
+    {
         assert!(property.accepts(value));
     }
-    assert!(!StylePropId::PAD_TOP.accepts(value));
+    assert!(!StylePropId::MARGIN_TOP.accepts(value));
     assert!(!StylePropId::WIDTH.accepts(size(0, 1.)));
     assert!(!StylePropId::WIDTH.accepts(size(1, f64::INFINITY)));
     assert!(core::mem::size_of::<StyleValue>() <= 12);

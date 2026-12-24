@@ -1,7 +1,7 @@
 /*tabs{*/function routeShape(value){return Object.defineProperties(value,{stack:{get(){return routeTab(this.tabs,this.tab)?.[1]||[];},set(v){routeTab(this.tabs,this.tab)[1]=v;},enumerable:true},0:{get(){return this.tab;}},1:{get(){return this.tabs;}},2:{get(){return this.next;}}});}
 const routeTabIndex=Object.create(null);for(let i=0,n=0;i<routeRows.length;i++)if(!routeRows[i].notfound&&routeRows[i].parent===null)routeTabIndex[routeRows[i].name]=n++;
 const routeTab=(t,k)=>{const i=routeTabIndex[k];return i!==undefined&&t[i]?.[0]===k?t[i]:t.find(x=>x[0]===k);};
-/*}else{*/const routeRoot=/*fallback.root*/;/*}tabs*/
+/*}else{*//*}tabs*/
 /*shell-travel{*/const routeSources=new WeakMap();
 r.addEventListener('beforetoggle',({target,source,newState})=>{
   if(newState==='open'&&target.popover&&source&&r.contains(source))routeSources.set(target,source);
@@ -25,12 +25,12 @@ function routeOpener(node,event){
   }
   return node;
 }
-const routeOpened=new WeakSet();/*}else{*//*}shell-travel*/const routeTop=()=>nav.stack.at(-1);/*split-push{*/let routeSplitPush=false;/*}else{*//*}split-push*//*id-queries{*/const routeQ=(u,k)=>{const q=u.indexOf('?');if(q<0)return null;for(const p of u.slice(q+1).split('&')){const i=p.indexOf('=');if(i>=0&&urlDecode(p.slice(0,i))===k)return urlDecode(p.slice(i+1));}return null;};/*}else{*//*}id-queries*/
+const routeOpened=new WeakSet();/*}else{*//*}shell-travel*/const routeTop=()=>nav.stack.at(-1);/*split-push{*/let routeSplitPush=false;/*}else{*//*}split-push*//*id-queries{*/const routeQ=(u,k)=>{const q=u.indexOf('?');if(q<0)return null;for(const p of u.slice(q+1).split('&')){const i=p.indexOf('=');if(i>=0&&decodeURIComponent(p.slice(0,i))===k)return decodeURIComponent(p.slice(i+1));}return null;};/*}else{*//*}id-queries*/
 function routeMove(op,live,raw,d,arrival){
   /*split-push{*/routeSplitPush=false;/*}else{*//*}split-push*//*continuation{*//*}else{*//*route-scroll{*/d||(fresh=0);/*}else{*//*}route-scroll*//*}continuation*/routeCapture();
-  const out=/*tabs{*/routeShape({tabs:live.tabs.map(t=>[...t]),tab:live.tab,next:live.next})/*}else{*/{...live}/*}tabs*/;
+  const out=/*tabs{*/routeShape({tabs:live.tabs.map(t=>[...t]),tab:live.tab,next:live.next})/*}else{*/{...live},routeRoot=/*fallback.root*//*}tabs*/;
   /*saved-router{*/out.next=Math.max(live.next,nav.next);/*}else{*//*}saved-router*/
-  const mint=(row,url/*visit-params{*/,params/*}else{*//*}visit-params*//*tabs{*/,tab=out.tab/*}else{*//*}tabs*/,frag=''/*redo{*/,id=out.next++/*}else{*//*}redo*/)=>[/*redo{*/id/*}else{*/out.next++/*}redo*/,row.name,url,/*tabs{*/tab/*}else{*/routeRoot.name/*}tabs*/,/*path-params{*/paramNames.map(n=>params?.[n]||'')/*}else{*/[]/*}path-params*/,frag];
+  const mint=(row,url/*visit-params{*/,params/*}else{*//*}visit-params*//*tabs{*/,tab=out.tab/*}else{*//*}tabs*/,frag/*mint-id{*/,id=out.next++/*}else{*//*}mint-id*/)=>[/*mint-id{*/id/*}else{*/out.next++/*}mint-id*/,row.name,url,/*tabs{*/tab/*}else{*/routeRoot.name/*}tabs*/,/*path-params{*/paramNames.map(n=>params?.[n]||'')/*}else{*/[]/*}path-params*/,frag];
   /*redo{*/if(arrival){
     /*other-tabs{*/const tab=routeTab(out.tabs,arrival.tab);if(tab)out.tab=tab[0];/*}else{*//*}other-tabs*/
     const saved=arrival.stack,stack=out.stack,top=saved.at(-1),id=top?.[0],index=stack.findLastIndex(e=>e[0]===id);
@@ -71,9 +71,9 @@ function routeMove(op,live,raw,d,arrival){
   /*replace{*/else if(op==='replace'){
     const last=stack.length-1,old=stack[last];
     if(last===0&&old[1]!==d.row.name)throw Error('replace cannot change the root route');
-    const np=/*path-params{*/paramNames.map(n=>d.params[n]||'')/*}else{*/[]/*}path-params*/;
-    const same=old[1]===d.row.name&&np.every((v,i)=>v===old[4][i])/*id-queries{*/&&(!d.row.idQ||d.row.idQ.every(([k,def])=>(routeQ(old[2],k)??def)===(routeQ(d.url,k)??def)))/*}else{*//*}id-queries*/;
-    out.stack=stack.slice();out.stack[last]=[same?old[0]:out.next++,d.row.name,d.url,old[3],np,d.fragment||''];
+    const next=mint(d.row,d.url/*visit-params{*/,d.params/*}else{*//*}visit-params*//*tabs{*/,old[3]/*}else{*//*}tabs*/,d.fragment||'',old[0]);
+    if(old[1]!==next[1]/*path-params{*/||next[4].some((v,i)=>v!==old[4][i])/*}else{*//*}path-params*//*id-queries{*/||d.row.idQ?.some(([k,def])=>(routeQ(old[2],k)??def)!==(routeQ(d.url,k)??def))/*}else{*//*}id-queries*/)next[0]=out.next++;
+    out.stack=stack.slice();out.stack[last]=next;
   }/*}else{*//*}replace*/
   else if(found>=0){out.stack=stack.slice(0,found+1);const f=d.fragment||'';if((found===stack.length-1||f)&&out.stack[found][5]!==f)out.stack[found]=[...out.stack[found].slice(0,5),f];}
   else if(stack.at(-1)[2]!==d.url)/*owner-kept{*/{
@@ -232,4 +232,4 @@ while(node&&node.dataset.k!==key){
 }
 /*}else{*/node=node?.firstElementChild;while(node&&node.dataset.k!==key)node=node.nextElementSibling;/*}wide-lookup*/}/*split-scroll-reader{*/if(skipHidden&&node&&(node===skipHidden||(!routeSplitShown||node!==routeSplitPane/*split-decl{*/&&!routeSplitPanes.includes(node)/*}else{*//*}split-decl*/)&&node.dataset.routeTop==='false'))return false;/*}else{*//*}split-scroll-reader*/}return path?.length?node:null;}
 /*visit-frame{*/function routeOwner(node){for(;node&&node!==r;node=node.parentElement){const frame=node.getAttribute('data-route-frame');if(frame)return JSON.parse(frame).at(-1)?.[0]??null;}return null;}/*}else{*//*frame-record{*/const routeOwner=()=>null;/*}else{*//*}frame-record*//*}visit-frame*/
-const /*route-scroll{*/routeShown=node=>node&&!node.closest('[inert],[hidden]')/*}else{*/routeVisible=node=>node&&!node.disabled&&!node.closest('[inert],[hidden],[aria-hidden=true]')/*}route-scroll*/&&node.getClientRects().length&&getComputedStyle(node).visibility==='visible'/*route-scroll{*/,routeVisible=node=>routeShown(node)&&!node.disabled&&!node.closest('[aria-hidden=true]')/*}else{*//*}route-scroll*/;
+const /*route-scroll{*/routeShown=node=>node&&!node.closest('[inert],[hidden]')/*}else{*/routeVisible=node=>node&&!node.disabled&&!node.closest('[inert],[hidden],[aria-hidden=true]')/*}route-scroll*/&&node.checkVisibility({visibilityProperty:true})/*route-scroll{*/,routeVisible=node=>routeShown(node)&&!node.disabled&&!node.closest('[aria-hidden=true]')/*}else{*//*}route-scroll*/;

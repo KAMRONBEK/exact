@@ -20,10 +20,14 @@ impl Strings {
     }
 }
 
-/// Whether the call `name(…)` is the strings call: `t`, unless a scoped
-/// action or action prop of that name is being called.
-pub fn is_text_call(name: &str, scope: &Scope) -> bool {
-    name == "t" && !matches!(scope.lookup(name), Some((Ref::Action(_) | Ref::Prop(_), _)))
+/// A `fn` or a component binding in the call's scope can shadow the strings call.
+pub fn is_text_call(name: &str, span: Span, scope: &Scope, shapes: &Shapes) -> bool {
+    name == "t"
+        && !shapes.fns.contains_key(name)
+        && !matches!(
+            scope.call_binding(name, span, shapes),
+            Some((Ref::Action(_) | Ref::Prop(_), _))
+        )
 }
 
 /// `setLocale(tag)`: one string, the BCP 47 tag of the language the strings
@@ -44,12 +48,7 @@ pub(crate) fn set_locale_args(
         return err("type-set-locale", USAGE, arg.span());
     }
     if let Expr::Str(tag, at) = arg {
-        let fits = tag.is_empty()
-            || (tag.len() <= 64
-                && tag.split('-').all(|part| {
-                    !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric())
-                }));
-        if !fits {
+        if !exact_plan::strings::valid_preference(tag) {
             return err(
                 "type-set-locale",
                 format!("\"{tag}\" is not a BCP 47 tag; {USAGE}"),

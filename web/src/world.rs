@@ -122,11 +122,7 @@ impl Worlds {
     }
 
     pub(crate) fn admits(&self, plan: &Plan, node: &NodesRow) -> bool {
-        node.node_type == NodeType::Canvas as u8
-            && node.surface.is_some_and(|id| {
-                let surface = &plan.surfaces[id.0 as usize];
-                self.names.contains(plan.str(surface.name))
-            })
+        self.surface_name(plan, node).is_some()
     }
 
     pub(crate) fn has_live_scale(&self) -> bool {
@@ -143,11 +139,25 @@ impl Worlds {
     }
 
     pub(crate) fn surface_name<'a>(&self, plan: &'a Plan, node: &NodesRow) -> Option<&'a str> {
-        if !self.admits(plan, node) {
-            return None;
-        }
-        let surface = &plan.surfaces[node.surface?.0 as usize];
-        Some(plan.str(surface.name))
+        (node.node_type == NodeType::Canvas as u8).then_some(())?;
+        let name = plan.str(plan.surface(node.surface?).name);
+        self.contains(name).then_some(name)
+    }
+
+    fn canvas_attrs(
+        &self,
+        name: &str,
+        site: usize,
+        tabindex: &str,
+        options: impl FnOnce(&str) -> String,
+    ) -> String {
+        optional(self.bundles.contains_key(name), || {
+            let mut attrs = tabindex.to_owned();
+            if let Some(value) = self.options.get(&site) {
+                attrs.push_str(&options(value));
+            }
+            attrs
+        })
     }
 }
 
@@ -181,26 +191,14 @@ fn press_cursor(plan: &Plan, node: &NodesRow) -> bool {
 
 /// Cold HTML canvas element emitted as the first child of a world canvas wrapper.
 pub(crate) fn cold_canvas_html(plan: &Plan, node: &NodesRow, site: usize, live: bool) -> String {
-    let Some(name) = plan.facts.worlds.surface_name(plan, node) else {
+    let worlds = &plan.facts.worlds;
+    let Some(name) = worlds.surface_name(plan, node) else {
         return String::new();
     };
     let key = optional(live, || format!(" data-k=\"w{site}\""));
-    let attrs = plan
-        .facts
-        .worlds
-        .bundles
-        .contains_key(name)
-        .then(|| {
-            let options = plan
-                .facts
-                .worlds
-                .options
-                .get(&site)
-                .map(|s| format!(" data-world-options=\"{}\"", crate::projection::escape(s)))
-                .unwrap_or_default();
-            format!(" tabindex=\"0\"{options}")
-        })
-        .unwrap_or_default();
+    let attrs = worlds.canvas_attrs(name, site, " tabindex=\"0\"", |s| {
+        format!(" data-world-options=\"{}\"", crate::projection::escape(s))
+    });
     let cursor = pick(press_cursor(plan, node), " data-world-cursor");
     format!(
         "<canvas{key}{attrs}{cursor} data-exact-world=\"{}\" style=\"{CANVAS_STYLE}\"></canvas>",
@@ -217,25 +215,18 @@ pub(crate) fn children(
     census: &mut crate::census::Census,
     children: String,
 ) -> String {
-    let Some(name) = plan.facts.worlds.surface_name(plan, node) else {
+    let worlds = &plan.facts.worlds;
+    let Some(name) = worlds.surface_name(plan, node) else {
         return children;
     };
-    let attrs = optional(plan.facts.worlds.bundles.contains_key(name), || {
-        let options = plan
-            .facts
-            .worlds
-            .options
-            .get(&site)
-            .map(|s| format!(",'data-world-options':{}", quote(s)))
-            .unwrap_or_default();
-        format!(",tabindex:'0'{options}")
+    let attrs = worlds.canvas_attrs(name, site, ",tabindex:'0'", |s| {
+        format!(",'data-world-options':{}", quote(s))
     });
     let cursor = pick(press_cursor(plan, node), ",'data-world-cursor':''");
-    let scale = plan
-        .facts
-        .worlds
-        .scale(plan, node)
-        .map(|code| {
+    let scale = worlds
+        .scales
+        .get(name)
+        .map(|&code| {
             let value = census.expression(plan, code, scope, &format!("node:{site}"));
             format!(",worldScale:{value}")
         })
@@ -248,96 +239,76 @@ pub(crate) fn children(
     )
 }
 
-/// Default positional value for a surface-record type (matches `exact_plan_analysis::surface_record`).
-fn zero_value(plan: &Plan, ty: TypesId, depth: usize) -> Result<String, String> {
-    reject_if(depth > 32, "exactSurface shape exceeds depth 32")?;
-    let row = plan.type_(ty);
-    Ok(match row.kind {
-        TypeKind::Number => "0".into(),
-        TypeKind::Bool => "false".into(),
-        TypeKind::String => {
-            let default = row
-                .fields
-                .iter()
-                .next()
-                .map_or("", |f| plan.str(plan.field(f).name));
-            quote(default)
-        }
-        TypeKind::Unit | TypeKind::Option => "null".into(),
-        TypeKind::List => "[]".into(),
-        TypeKind::Record => {
-            let fields = row
-                .fields
-                .iter()
-                .map(|id| zero_value(plan, plan.field(id).ty, depth + 1))
-                .collect::<Result<Vec<_>, _>>()?
-                .join(",");
-            format!("[{fields}]")
-        }
-    })
-}
-
-/// Zero-defaulting JSON decoder matching `exact_plan_analysis::surface_record::decode`.
+/// Emit the missing value and its decoder together so each record's
+/// defaults follow the same field order as `exact_plan_analysis::surface_record::decode`.
 fn surface_decode(
     plan: &Plan,
     ty: TypesId,
     value: &str,
     path: &str,
     depth: usize,
-) -> Result<String, String> {
+) -> Result<(String, String), String> {
     reject_if(depth > 32, "exactSurface shape exceeds depth 32")?;
     let row = plan.type_(ty);
+    let scalar = |zero: String, kind: &str, check: &str| {
+        let error = if kind == "boolean" { "bool" } else { kind };
+        let decode = format!("({value}===undefined?{zero}:typeof {value}==='{kind}'{check}?{value}:(()=>{{throw Error('expected {error}')}})())");
+        (zero, decode)
+    };
     Ok(match row.kind {
-        TypeKind::Number => format!(
-            "({value}===undefined?0:typeof {value}==='number'&&Number.isFinite({value})?{value}:(()=>{{throw Error('expected number')}})())"
-        ),
-        TypeKind::Bool => format!(
-            "({value}===undefined?false:typeof {value}==='boolean'?{value}:(()=>{{throw Error('expected bool')}})())"
-        ),
+        TypeKind::Number => scalar("0".into(), "number", &format!("&&Number.isFinite({value})")),
+        TypeKind::Bool => scalar("false".into(), "boolean", ""),
         TypeKind::String => {
             let default = row
                 .fields
                 .iter()
                 .next()
                 .map_or("", |f| plan.str(plan.field(f).name));
-            format!(
-                "({value}===undefined?{}:typeof {value}==='string'?{value}:(()=>{{throw Error('expected string')}})())",
-                quote(default)
+            scalar(quote(default), "string", "")
+        }
+        TypeKind::Unit | TypeKind::Option => {
+            let inner = if row.kind == TypeKind::Unit {
+                "(()=>{throw Error('expected unit')})()".into()
+            } else {
+                let elem = row.elem.ok_or("exactSurface option element")?;
+                surface_decode(plan, elem, value, path, depth + 1)?.1
+            };
+            (
+                "null".into(),
+                format!("({value}===undefined||{value}===null?null:{inner})"),
             )
-        }
-        TypeKind::Unit => {
-            format!("({value}===undefined||{value}===null?null:(()=>{{throw Error('expected unit')}})())")
-        }
-        TypeKind::Option => {
-            let elem = row.elem.ok_or("exactSurface option element")?;
-            let inner = surface_decode(plan, elem, value, path, depth + 1)?;
-            format!("({value}===undefined||{value}===null?null:{inner})")
         }
         TypeKind::List => {
             let elem = row.elem.ok_or("exactSurface list element")?;
-            let elem_path = format!("{path}[]");
-            let inner = surface_decode(plan, elem, "v", &elem_path, depth + 1)?;
-            let checked = format!("(Array.isArray({value})?{value}:(()=>{{throw Error('expected list')}})())");
+            let (_, inner) = surface_decode(plan, elem, "v", &format!("{path}[]"), depth + 1)?;
+            let checked = format!(
+                "(Array.isArray({value})?{value}:(()=>{{throw Error('expected list')}})())"
+            );
             let bounded = crate::list_maximum::limit(plan, ty, &checked, Some(path));
-            format!("({value}===undefined?[]:{bounded}.map(v=>{inner}))")
+            (
+                "[]".into(),
+                format!("({value}===undefined?[]:{bounded}.map(v=>{inner}))"),
+            )
         }
         TypeKind::Record => {
-            let fields = row
-                .fields
-                .iter()
-                .map(|id| {
-                    let field = plan.field(id);
-                    let name = plan.str(field.name);
-                    let field_path = format!("{path}.{name}");
-                    let read = format!("(Object.hasOwn(o,{})?o[{}]:undefined)", quote(name), quote(name));
-                    surface_decode(plan, field.ty, &read, &field_path, depth + 1)
-                })
-                .collect::<Result<Vec<_>, _>>()?
-                .join(",");
-            format!(
-                "(o=>{{if(o===undefined)return {};if(!o||typeof o!=='object'||Array.isArray(o))throw Error('expected object');return [{fields}]}})({value})",
-                zero_value(plan, ty, depth)?
-            )
+            let mut defaults = Vec::new();
+            let mut fields = Vec::new();
+            for id in row.fields.iter() {
+                let field = plan.field(id);
+                let name = plan.str(field.name);
+                let key = quote(name);
+                let read = format!("(Object.hasOwn(o,{key})?o[{key}]:undefined)");
+                let (zero, decode) =
+                    surface_decode(plan, field.ty, &read, &format!("{path}.{name}"), depth + 1)?;
+                defaults.push(zero);
+                fields.push(decode);
+            }
+            let zero = format!("[{}]", defaults.join(","));
+            let fields = fields.join(",");
+            let decode = format!(
+                "(o=>{{if(o===undefined)return {zero};if(!o||typeof o!=='object'||Array.isArray(o))throw Error('expected object');return [{fields}]}})({value})"
+            );
+            (zero, decode)
         }
     })
 }
@@ -360,8 +331,7 @@ pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, St
     } else {
         "world"
     };
-    let zero = zero_value(plan, row.ty, 0)?;
-    let decode = surface_decode(plan, row.ty, "v", plan.str(row.name), 0)?;
+    let (zero, decode) = surface_decode(plan, row.ty, "v", plan.str(row.name), 0)?;
     Ok(format!(
         "{{{key}:{},value:{zero},zero:()=>{zero},decode:v=>{decode},pending:false,failed:false,failure:null,active:null,gate:()=>false}}",
         quote(name),

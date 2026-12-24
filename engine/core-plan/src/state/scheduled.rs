@@ -6,13 +6,7 @@ use exact_core_data::{Capability, Due};
 fn book<const DATA: bool, const SELECT: u32>(
     session: &mut Session<DATA, SELECT>,
 ) -> &mut dyn exact_core_data::Book {
-    session
-        .state
-        .as_mut()
-        .unwrap()
-        .data
-        .as_deref_mut()
-        .expect("armed mutation")
+    session.data_mut().expect("armed mutation")
 }
 
 #[inline(never)]
@@ -25,13 +19,30 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
         Due::Then(index) | Due::Completion(index, _) => {
             let id = due.action(&session.plan).expect("armed continuation");
             let now = session.now_ms;
+            let owned = const { DATA && SELECT & crate::MUTATION_OWNERS != 0 }
+                && session
+                    .plan
+                    .slot(session.plan.mutations[index].slot)
+                    .owner
+                    .is_some();
+            let context = if owned {
+                session
+                    .state
+                    .as_ref()
+                    .and_then(|s| s.mutation_context(index))
+                    .ok_or(ActionError::Core(CoreVerdict::Refused(
+                        exact_core::RefusalCause::Fault(CoreFault::StaleScope),
+                    )))?
+            } else {
+                Context::default()
+            };
             let data = book(session);
             let arg = match due {
                 Due::Completion(..) => data.next_failure(index).cloned(),
                 _ => None,
             };
             data.set_follow(index, false, now);
-            let result = session.invoke(id, arg.as_slice(), Context::default(), |_, _| Ok(()));
+            let result = session.invoke(id, arg.as_slice(), context, |_, _| Ok(()));
             if matches!(
                 result,
                 Err(ActionError::Core(
@@ -39,7 +50,7 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
                 ))
             ) {
                 book(session).set_follow(index, true, at);
-            } else if matches!(due, Due::Completion(..)) {
+            } else if matches!(due, Due::Completion(..)) || owned {
                 let now = session.now_ms;
                 book(session).finish_follow(index, now);
             }
@@ -56,6 +67,8 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
             |_, _| Ok(()),
         ),
         crate::Due::Timer(index) => timers::step(session, index, false, at),
+        #[cfg(exact_live_reads)]
+        crate::Due::Feed(index) => session.ask_feed(index),
         crate::Due::Poll(_) => Ok(Vec::new()),
         crate::Due::LiveTime => session.tick_live_times(),
     }
@@ -102,7 +115,11 @@ pub(super) fn deliver<const SELECT: u32>(
                     .or_insert_with(|| session.slot(slot).cloned());
             }
         }
-        match session.run_due() {
+        // The engine projects the reply, its continuation and the next queue head together.
+        let reset = session.take_did_reset();
+        let result = session.run_due();
+        session.state.as_mut().unwrap().last_turn_reset |= reset;
+        match result {
             Ok(more) if !more.is_empty() => {
                 writes.extend(more);
                 writes.sort_unstable();

@@ -87,6 +87,150 @@ fn local_contract_calls_and_views_bind_to_their_own_packages() {
 }
 
 #[test]
+fn local_ids_keep_their_entity_in_calls_records_and_views() {
+    let app = meters();
+    let module = r#"type Moved = { card: Id<Card>, deck: Id<Deck> }
+module:
+  async move(card: Id<Card>, destination: Id<Deck, string>) -> Moved
+  view card-panel:
+    prop card: Id<Card>
+    event picked(deck: Id<Deck>)
+"#;
+    app.write("modules/one/module.contract", module);
+    let source = r#"use move, Moved, card-panel from "local/one"
+component App:
+  state selected: Id<Card> = parseId<Card>("01")
+  mutation answer as shape Moved
+  action pick(deck: Id<Deck>):
+    send answer = move(card=selected, destination=deck)
+  view:
+    card-panel card=selected picked=pick height=60
+"#;
+    let path = app.0.join("app.contract");
+    let compile = |src: &str| contract::compile_path_source(&path, src);
+    compile(source).unwrap();
+    for (from, to, id) in [
+        ("move(card=selected", "move(card=deck", "type-argument"),
+        ("destination=deck", "destination=\"01\"", "type-argument"),
+        (
+            "panel card=selected",
+            "panel card=parseId<Deck>(\"01\")",
+            "contract-view-prop",
+        ),
+    ] {
+        let wrong = source.replace(from, to);
+        assert_eq!(compile(&wrong).err().unwrap().id, id, "{wrong}");
+    }
+    app.write(
+        "modules/one/module.contract",
+        &module.replace("picked(deck: Id<Deck>", "picked(deck: Id<Card>"),
+    );
+    assert_eq!(compile(source).err().unwrap().id, "lower-handler-type");
+}
+
+#[test]
+fn local_id_answers_match_the_entity_and_carrier_inside_containers() {
+    let app = meters();
+    app.write(
+        "modules/one/module.contract",
+        "module:
+  async read() -> Id<Card>
+  value selected: option<Id<Card>>
+  stream picks: Id<Card>[] latest-value
+",
+    );
+    let source = r#"use read, selected, picks from "local/one"
+component App:
+  mutation answer as shape Id<Card, string>
+  resource currentCard = selected() as shape option<Id<Card>>
+  resource cards = picks() as shape Id<Card>[]
+  action sample:
+    send answer = read()
+  view:
+    button "Read" press=sample
+"#;
+    let path = app.0.join("app.contract");
+    let compile = |src: &str| contract::compile_path_source(&path, src);
+    compile(source).unwrap();
+    for (from, to) in [
+        ("Card, string", "Card, number"),
+        ("option<Id<Card>>", "option<Id<Deck>>"),
+        ("Id<Card>[]", "string[]"),
+    ] {
+        let wrong = source.replace(from, to);
+        assert_eq!(
+            compile(&wrong).err().unwrap().id,
+            "contract-module-answers",
+            "{wrong}"
+        );
+    }
+}
+
+#[test]
+fn local_view_ids_follow_the_imported_shape() {
+    let app = meters();
+    app.write(
+        "modules/one/module.contract",
+        "type Card = { title: string }
+module:
+  view card-panel:
+    prop card: Id<Card>
+    event picked(card: Id<Card>)
+",
+    );
+    let source = r#"use card-panel, Card as PanelCard from "local/one"
+type Card = { title: string }
+component App:
+  state title = ""
+  action pick(card: Id<PanelCard>):
+    title = formatId(card)
+  view:
+    card-panel card=parseId<PanelCard>("01") picked=pick height=60
+"#;
+    let path = app.0.join("app.contract");
+    let compile = |src: &str| contract::compile_path_source(&path, src);
+    compile(source).unwrap();
+    for (from, to, id) in [
+        ("parseId<PanelCard>", "parseId<Card>", "contract-view-prop"),
+        (
+            "card: Id<PanelCard>",
+            "card: Id<Card>",
+            "lower-handler-type",
+        ),
+    ] {
+        let wrong = source.replace(from, to);
+        assert_eq!(compile(&wrong).err().unwrap().id, id, "{wrong}");
+    }
+}
+
+#[test]
+fn local_view_id_defaults_keep_their_spelling_and_require_typed_overrides() {
+    let app = meters();
+    let module = "module:\n  view card-panel:\n    prop card: Id<Card> = \"01\"\n";
+    app.write("modules/one/module.contract", module);
+    let source = r#"use card-panel from "local/one"
+component App:
+  view:
+    card-panel height=60
+"#;
+    let path = app.0.join("app.contract");
+    let compile = |src: &str| contract::compile_path_source(&path, src);
+    let plan = compile(source).unwrap();
+    assert!(plan.strings.iter().any(|s| s == "01"));
+    let supplied = source.replace("height=60", r#"card=parseId<Card>("02") height=60"#);
+    let plan = compile(&supplied).unwrap();
+    assert!(plan.strings.iter().any(|s| s == "02"));
+    assert!(!plan.strings.iter().any(|s| s == "01"));
+    let plain = source.replace("height=60", r#"card="01" height=60"#);
+    assert_eq!(compile(&plain).err().unwrap().id, "contract-view-prop");
+    app.write(
+        "modules/one/module.contract",
+        &module.replace("\"01\"", "1"),
+    );
+    assert_eq!(compile(source).err().unwrap().id, "contract-use-local");
+}
+
+#[test]
 fn local_typescript_imports_select_both_calls_and_refuse_unknown_names() {
     let app = meters();
     app.write(
@@ -376,22 +520,43 @@ component App:
       scanner-view id="camera" height=90
       button "Aim" press=aim
 "#;
-    app.write("app.contract", source);
-    app.run(BUILD, 0);
-    let plan = exact_plan::Plan::decode(&std::fs::read(app.0.join("app.plan")).unwrap()).unwrap();
+    let build = |src: &str| {
+        app.write("app.contract", src);
+        app.run(BUILD, 0);
+        let plan =
+            exact_plan::Plan::decode(&std::fs::read(app.0.join("app.plan")).unwrap()).unwrap();
+        assert!(plan.strings.iter().any(|s| s == "@exact:id"));
+        plan
+    };
+    let plan = build(source);
     let [module] = plan.modules.as_slice() else {
         panic!("expected one command")
     };
     assert_eq!(plan.str(module.declared), "camera-view.focus");
     assert_eq!(plan.str(module.package), "local/one");
-    assert!(plan.strings.iter().any(|s| s == "@exact:id"));
     let sub: Value = serde_json::from_str(plan.str(module.substitute)).unwrap();
     assert_eq!(
         sub["viewCommand"],
         json!({"tag":"local-s3-one-camera-view","command":"focus","replay":"once"})
     );
     assert_eq!(sub["compiledEffect"], true);
+    let camera = r#"scanner-view id="camera" height=90"#;
+    let keyed = format!(
+        "{}\ncomponent Card:\n  view:\n    column:\n      {camera}\n",
+        source.replace(camera, "Card() key=1")
+    );
+    let via_prop = format!(
+        "{}\ncomponent Card(target: string):\n  view:\n    scanner-view id=target height=90\n",
+        source.replace(camera, r#"Card(target="camera") key=1"#)
+    );
+    build(&keyed);
+    build(&via_prop);
     for wrong in [
+        keyed.replace("Card() key=1", "Card() key=1\n      Card() key=2"),
+        keyed.replace(
+            "Card() key=1",
+            "for i in [1, 2] key=i:\n        Card() key=i",
+        ),
         source.replace("scale=2", "scale=\"two\""),
         source.replace("target=\"camera\"", "target=\"absent\""),
         source.replace("scanner-view.focus", "scanner-view.missing"),
@@ -556,4 +721,47 @@ fn a_package_imports_a_local_provider_the_app_lists() {
     app.manifest(&json!({"app":{"id":"example.meters","name":"Meters"},"packages":["local/two"]}));
     let errors = app.run(PREFLIGHT, 1);
     assert_eq!(errors[0]["id"], "contract-use-local", "{errors:?}");
+}
+
+#[test]
+fn local_effects_keep_list_action_slots_aligned() {
+    let app = meters();
+    let source = TWO
+        .replace(
+            "  view:",
+            r#"  mutation saved as shape string
+  mutation marked as shape string
+  action archive(e: ListActionEvent):
+    send saved = archiveCards(e.keys)
+  action flag(e: ListActionEvent):
+    send marked = archiveCards(e.keys)
+  view:"#,
+        )
+        .replace(
+            "      button \"Sample\" press=sample",
+            r#"      list:
+        for card in ["A"] key=card:
+          row:
+            button "Archive" press=archive
+            button "Flag" press=flag"#,
+        );
+    app.write("app.contract", &source);
+    let path = app.0.join("app.contract");
+    let (plan, map) = contract::compile_path_mapped(&path).unwrap();
+    assert_eq!(
+        plan.types
+            .iter()
+            .filter(|t| plan.str(t.name) == "@list")
+            .count(),
+        1
+    );
+    for slot in &plan.slots {
+        let name = plan.str(slot.name);
+        assert!(map.declared(name).is_some(), "{name}");
+    }
+    let extra = source.replace("    send saved", "    sample()\n    send saved");
+    assert!(contract::compile_path_source(&path, &extra)
+        .unwrap_err()
+        .message
+        .contains("one terminal"));
 }

@@ -225,6 +225,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
     let start = plain.find("struct MacHeaderFace").unwrap();
     let end = plain.find("func applyMacSectionHeaders(").unwrap();
     let headers = &plain[start..end + plain[end..].find('\n').unwrap()];
+    let swipe = &plain[plain.find("struct MacSwipe").unwrap()..];
     let scroll_links = plain
         .lines()
         .filter(|line| {
@@ -237,9 +238,8 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
         .join("\n");
     let host = include_str!("../swift/SessionView.swift");
     let focus = &host[host.find("  func acceptsMacEditor(").unwrap()
-        ..host.find("  func deliverMacNodeFocus(").unwrap()];
+        ..host.find("  func responderChanged(").unwrap()];
     let text = include_str!("../swift/Text.swift");
-    let zoom = include_str!("../swift/PageZoom.swift");
     let appearance = &text[text.find("func macViewAppearance(").unwrap()..];
     let links = include_str!("../src/links_optional.rs");
     let alias = "typealias MacKeyListeners = MacProjectionIndex<UInt32>";
@@ -274,12 +274,13 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
     std::fs::write(
         &source,
         [
-            &zoom[zoom.find("@MainActor func macRasterScale(").unwrap()..],
+            include_str!("../swift/PageZoom.swift"),
             include_str!("../swift/IdentifiedView.swift"),
             include_str!("../swift/Borders.swift"),
             include_str!("../swift/Controls.swift"),
             include_str!("../swift/TabStrip.swift"),
             include_str!("../swift/WorkspaceRules.swift"),
+            &swipe[..swipe.find("\n}").unwrap() + 2],
             &scroll_links,
             include_str!("../swift/Scroll.swift"),
             include_str!("../swift/ScrollReports.swift"),
@@ -291,6 +292,8 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             include_str!("../swift/GroupedLines.swift"),
             include_str!("../swift/DocumentMotion.swift"),
             include_str!("../swift/Applier.swift"),
+            include_str!("../swift/Placement.swift"),
+            include_str!("../swift/ViewRecycling.swift"),
             appearance,
             key_sync,
             "extension SessionView {",
@@ -312,6 +315,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             ),
             include_str!("HiddenViews.swift"),
             include_str!("HotPathReuse.swift"),
+            include_str!("PaintFixture.swift"),
             include_str!("HotPathParity.swift"),
         ]
         .join("\n"),
@@ -373,10 +377,10 @@ fn seeded_workspace_table_requires_a_rectangular_keyed_page() {
     for (old, new) in [
         (" id=\"caf\u{e9}\"", ""),
         ("id=\"cafe\u{301}\"", "id=\"reads\""),
-        ("thead:", "thead:\n              tr:\n                th id=\"extra\":\n                  text \"Second\""),
-        ("                  td:\n                    text w.last\n", ""),
-        ("text \"Meaning\"", "button press=sort(\"reads\"):\n                    text \"A\"\n                  button press=sort(\"last\"):\n                    text \"B\""),
-        ("text w.meaning", "button press=select(w.id, w.meaning):\n                      text w.meaning"),
+        ("thead:", "thead:\n                  tr:\n                    th id=\"extra\":\n                      text \"Second\""),
+        ("                      td:\n                        text w.last\n", ""),
+        ("text \"Meaning\"", "button press=sort(\"reads\"):\n                        text \"A\"\n                      button press=sort(\"last\"):\n                        text \"B\""),
+        ("text w.meaning", "button press=select(w.id, w.meaning):\n                          text w.meaning"),
         ("button press=select(w.id, w.meaning)", "column"),
     ] {
         let bad = source.replacen(old, new, 1);
@@ -385,24 +389,127 @@ fn seeded_workspace_table_requires_a_rectangular_keyed_page() {
         let error = config.validate_workspace(&mutated).unwrap_err();
         assert!(error.contains("workspace.rows"), "{error}");
     }
+    let without_reading =
+        contract::compile(&source.replace(" -exact-type-select=w.reading", "")).unwrap();
     for root in [Some("vocabulary"), Some("words"), None] {
         if let Some(id) = root {
             config.workspace.as_mut().unwrap().rows = id.into();
         } else {
             config.workspace = None;
         }
-        config.validate_workspace(&plan).unwrap();
+        let plan = if root == Some("vocabulary") {
+            &plan
+        } else {
+            assert!(config
+                .validate_workspace(&plan)
+                .unwrap_err()
+                .contains("-exact-type-select"));
+            &without_reading
+        };
+        config.validate_workspace(plan).unwrap();
         for release in [true, false] {
-            let (selected, args) = preview_recipe_args(&plan, &config, release).unwrap();
+            let (selected, args) = preview_recipe_args(plan, &config, release).unwrap();
             let (_, swift) = emit_links(&selected);
             let explicit = root == Some("vocabulary");
             assert_eq!(selected.workspace, root.is_some());
             assert_eq!(args.iter().any(|s| s.contains("exact_mac_table")), explicit);
             assert_eq!(swift.contains("macAscending"), explicit);
+            assert_eq!(selected.workspace_activation, explicit);
+            assert_eq!(
+                args.iter().any(|s| s.contains("exact_mac_type_select")),
+                explicit
+            );
             assert_eq!(
                 swift.contains("[\"caf\u{e9}\",\"cafe\u{301}\",\"reads\",\"last\"]"),
                 explicit
             );
         }
     }
+}
+
+#[test]
+fn workspace_row_features_require_a_button_without_href() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/words");
+    let words = include_str!("words/app.contract");
+    for (tag, omit, feature) in [
+        (
+            "link href=\"/\"",
+            " -exact-type-select=w.reading",
+            "dblclick",
+        ),
+        (
+            "button href=w.id",
+            " dblclick=edit(w.id)",
+            "-exact-type-select",
+        ),
+    ] {
+        let source = words
+            .replace("button press=select", &format!("{tag} press=select"))
+            .replace(omit, "");
+        let plan = contract::compile(&source).unwrap();
+        let errors = exact_macos::admit_plan(&plan, &dir, false).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.message.contains(feature)
+                && e.guidance
+                    .as_deref()
+                    .is_some_and(|fix| fix.contains("without `href`"))),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn seeded_workspace_activation_requires_the_selection_button() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/words");
+    let source = include_str!("words/app.contract").replace(" -exact-type-select=w.reading", "");
+    let plan = contract::compile(&source).unwrap();
+    exact_macos::admit_plan(&plan, &dir, false).unwrap();
+    let bare = tempfile::tempdir().unwrap();
+    let header =
+        contract::compile(&source.replace("button press=sort", "button dblclick=lock press=sort"))
+            .unwrap();
+    exact_macos::admit_plan(&header, bare.path(), false).unwrap();
+    let errors = exact_macos::admit_plan(&header, &dir, false).unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.message.contains("dblclick")
+            && e.guidance
+                .as_deref()
+                .is_some_and(|fix| fix.contains("Open"))
+            && !e.sites.is_empty()),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn seeded_workspace_type_selection_belongs_to_the_appkit_row() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/words");
+    let words = include_str!("words/app.contract").replace(" dblclick=edit(w.id)", "");
+    let plan = contract::compile(&words).unwrap();
+    exact_macos::admit_plan(&plan, &dir, false).unwrap();
+    let misplaced = words.replace(
+        "button press=sort",
+        r#"button -exact-type-select="bad" press=sort"#,
+    );
+    let header = contract::compile(&misplaced).unwrap();
+    let errors = exact_macos::admit_plan(&header, &dir, false).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("-exact-type-select")
+                && e.guidance.is_some()
+                && !e.sites.is_empty()),
+        "{errors:?}"
+    );
+
+    let source = "component App:\n  view:\n    button \"Word\" -exact-type-select=\"kyou\"\n";
+    let simple = contract::compile(source).unwrap();
+    for error in [
+        exact_core_link::admit_ios(&simple, false).err().unwrap(),
+        exact_core_link::emit_android(&simple).unwrap_err(),
+    ] {
+        assert!(error.contains("Remove `-exact-type-select`"), "{error}");
+    }
+    let retired = source.replace("-exact-type-select", "swipeIndicator");
+    let error = contract::compile(&retired).err().unwrap().to_string();
+    assert!(error.contains("Remove `swipeIndicator`"), "{error}");
 }

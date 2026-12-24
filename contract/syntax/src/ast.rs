@@ -6,7 +6,6 @@ pub use crate::test_steps::{
 };
 use crate::Span;
 use std::collections::{BTreeMap, HashMap};
-use std::num::NonZeroU32;
 
 pub mod vnext;
 pub use vnext::*;
@@ -18,10 +17,16 @@ pub use collections::{
     CollectionDecl, CollectionFieldPath, CollectionForm, CollectionOp, CollectionPartition,
     CollectionWrite, ServedFrom, SourceForm, SourceProfile, SourceWord, COMPOSITE_KEY,
 };
+mod expr;
 #[cfg(test)]
 mod extent_tests;
+pub use expr::{BinOp, Expr, TemplatePart, UnOp};
 mod spelling;
 pub use spelling::{edit_distance, one_spelling_edit, suggestion};
+/// Internal call encoding one row key as a segment of a private target path.
+pub const LOCAL_ID_KEY: &str = "local id key";
+/// Implicit component argument carrying the path to a private focus target.
+pub const LOCAL_ID_PATH: &str = "@mount";
 /// Authored source ranges beside the AST's diagnostic spans.
 /// Compiler tooling consumes these; they never enter an executable plan.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -241,8 +246,8 @@ impl File {
 }
 /// `routes <slot>` with rows in declaration order. @ref LLP 1038 D2.
 pub use crate::ast_routes::{
-    RouteDecl, RouteGuardDecl, RouteParamKindAst, RoutePathParamDecl, RouteQueryParamDecl,
-    RouteRedirectDecl, RoutesDecl,
+    RouteDecl, RouteGuardDecl, RouteParam, RouteParamKindAst, RoutePathParamDecl,
+    RouteQueryParamDecl, RouteRedirectDecl, RoutesDecl,
 };
 /// A declared font family: its faces, each one file at a weight or a weight
 /// range, and a style.
@@ -506,6 +511,8 @@ pub struct Component {
     pub name: String,
     /// `props` (empty for the root).
     pub props: Vec<Param>,
+    /// The optional value and action props supplied by one `bind=` argument.
+    pub binding: Option<Box<BindingPair>>,
     /// `inject` declarations: typed names a use site does not pass — the
     /// nearest enclosing component's `provide` section fills them (LLP 1017
     /// P4a, LLP 1035.005.000 D9).
@@ -515,9 +522,12 @@ pub struct Component {
     /// unless a nearer component's section provides it too. A bare name is
     /// `name = name`; the span is the name's.
     pub provides: Vec<Binding>,
-    /// Whether the component declares `slot`: the nodes indented under a use
-    /// of it fill its `children` node (LLP 1017 P4b).
+    /// Whether the component accepts any slot content.
     pub slot: bool,
+    /// Whether `slot` declares unnamed children, with or without bindings (LLP 1017 P4b).
+    pub unnamed_slot: bool,
+    /// Bindings for matching injects in the caller's default fill only.
+    pub exposes: Vec<Binding>,
     /// `state` declarations.
     pub states: Vec<Binding>,
     /// The states that say `persist` (LLP 1116 D5), in declaration order.
@@ -552,6 +562,19 @@ pub struct Component {
     pub span: Span,
 }
 impl Component {
+    /// Expressions in both sections resolve in the declaring component.
+    pub fn provider_bindings(&self) -> impl Iterator<Item = &Binding> {
+        self.provides.iter().chain(&self.exposes)
+    }
+
+    /// State initializers, derives and bindings supplied to descendants.
+    pub fn bindings(&self) -> impl Iterator<Item = &Binding> {
+        self.states
+            .iter()
+            .chain(&self.derives)
+            .chain(self.provider_bindings())
+    }
+
     /// A component identity keeps the declaration spelling even if the loader
     /// renamed the component to distinguish two files.
     pub fn declared_name(&self) -> &str {
@@ -631,6 +654,8 @@ pub struct ResourceDecl {
     pub keep: bool,
     /// `when cond` (LLP 1161.002): asked only while `cond` holds.
     pub gate: Option<Expr>,
+    /// Normalizing `is Idle` erases the resource name before placement is known.
+    pub tests_idle: bool,
     /// Where.
     pub span: Span,
 }
@@ -1158,6 +1183,15 @@ pub enum Node {
 }
 
 impl Node {
+    /// A singleton keyed region has no author-visible row variable. Expansion
+    /// can append a fresh suffix to the binder when it renames a child's view.
+    pub(crate) const USE_BINDER: &str = "@componentKey";
+
+    /// Whether this region gives one component call an explicit identity.
+    pub fn is_keyed_use(&self) -> bool {
+        matches!(self, Self::Each { var, .. } if var.starts_with(Self::USE_BINDER))
+    }
+
     /// Where.
     pub fn span(&self) -> Span {
         match self {
@@ -1192,259 +1226,4 @@ pub struct Attr {
     /// Whether the author wrote it (LLP 1115.000 D2): the parser's are; a
     /// row the compiler adds to an element (a sheet's, an implied one) is not.
     pub written: bool,
-}
-
-/// A binary operator.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BinOp {
-    /// `+`
-    Add,
-    /// `-`
-    Sub,
-    /// `*`
-    Mul,
-    /// `/`
-    Div,
-    /// `%`
-    Rem,
-    /// `==`
-    Eq,
-    /// `!=`
-    Ne,
-    /// `<`
-    Lt,
-    /// `<=`
-    Le,
-    /// `>`
-    Gt,
-    /// `>=`
-    Ge,
-    /// `and` / `&&`
-    And,
-    /// `or` / `||`
-    Or,
-}
-
-/// A unary operator.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnOp {
-    /// `-`
-    Neg,
-    /// `not` / `!`
-    Not,
-}
-
-/// An expression.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Expr {
-    /// A number literal.
-    Number(f64, Span),
-    /// A string literal.
-    Str(String, Span),
-    /// A template string: literal and expression parts in order.
-    Template(Vec<TemplatePart>, Span),
-    /// `true` / `false`.
-    Bool(bool, Span),
-    /// `none`.
-    None(Span),
-    /// `[a, b, c]`: a list of its items, which unify as the arms of `?:`
-    /// do (LLP 1088 §9.1). `[]`'s element type comes from where it is
-    /// written (the other arm of a `match` or `?:`, a declared `T[]`,
-    /// a write into the state it initializes).
-    List(Vec<Expr>, Span),
-    /// `some(expr)`.
-    Some(Box<Expr>, Span),
-    /// A name.
-    Ident(String, Span),
-    /// `expr.field`.
-    Member(Box<Expr>, String, Span),
-    /// `base with { field: expr, ... }`: immutable nominal record update (`LLP 1249` D1).
-    RecordUpdate {
-        /// Base record expression (inferred as `Ty::Record(shape)`).
-        base: Box<Expr>,
-        /// Updated fields stored as `Expr::NamedArg(field, value, field_span)` in source order.
-        fields: Vec<Expr>,
-        /// Span anchored at `with`.
-        span: Span,
-    },
-    /// `name(args)`.
-    Call(String, Vec<Expr>, Span),
-    /// An authored named surface argument.
-    NamedArg(String, Box<Expr>, Span),
-    /// A unary operation.
-    Unary(UnOp, Box<Expr>, Span),
-    /// A binary operation.
-    Binary(BinOp, Box<Expr>, Box<Expr>, Span),
-    /// `cond ? a : b`.
-    Ternary(Box<Expr>, Box<Expr>, Box<Expr>, Span),
-    /// `match subject { case some(x) => a, case none => b }`.
-    Match {
-        /// Subject.
-        subject: Box<Expr>,
-        /// Bound name in the `some` arm.
-        var: String,
-        /// `some` arm.
-        some: Box<Expr>,
-        /// `none` arm.
-        none: Box<Expr>,
-        /// Where.
-        span: Span,
-    },
-    /// Explicit ingress cast `parseId<Entity[, string|number]>(expr)` (LLP 1196 D2a).
-    ParseId {
-        /// Entity tag name.
-        entity: String,
-        /// Wire carrier.
-        carrier: IdCarrier,
-        /// Underlying raw value expression.
-        expr: Box<Expr>,
-        /// Where.
-        span: Span,
-    },
-    /// Tagged enum constructor `Enum.Variant` or `Enum.Variant(args…)` (LLP 1196 D2b).
-    EnumVariant {
-        /// Enum type name.
-        enum_name: String,
-        /// Variant name.
-        variant: String,
-        /// Positional payload arguments (empty for a unit variant).
-        args: Vec<Expr>,
-        /// Where.
-        span: Span,
-    },
-    /// Exhaustive `match subject { case Variant(a, b) => expr, … }` over a payload enum,
-    /// string-vocab enum, or `Outcome` (LLP 1196 D2b, LLP 1223.001 D6).
-    EnumMatch {
-        /// Subject expression.
-        subject: Box<Expr>,
-        /// Populated during normalization when matching an unshadowed `resource` or `mutation`.
-        outcome: Option<Box<OutcomeSubject>>,
-        /// Match arms in source order.
-        arms: Vec<EnumMatchArm>,
-        /// Where.
-        span: Span,
-    },
-    /// Dev-only typed hole `?` (`LLP 1223.001` D1).
-    Hole(Span),
-    /// First-class `expr is Ok|Pending|Failed|Idle` predicate (`LLP 1223.001` D1/D6).
-    OutcomeIs {
-        /// Subject expression.
-        subject: Box<Expr>,
-        /// Variant tested.
-        variant: OutcomeVariant,
-        /// Where.
-        span: Span,
-    },
-    /// `(item, index) => body`: a callback, only ever the second argument
-    /// of `map`, `filter` or `sortBy` (LLP 1017.003 D1, LLP 1116.016 §5). Its
-    /// zero to two parameters are the item and its index.
-    Arrow {
-        /// Parameter names, in order.
-        params: Vec<String>,
-        /// The one expression it returns.
-        body: Box<Expr>,
-        /// Where.
-        span: Span,
-    },
-    /// `value` evaluated once and bound to `name` in `body`. Compiler-only:
-    /// no surface syntax spells it. Expansion introduces it so a child's
-    /// derive read twice, or a `fn` call repeated, is computed and emitted
-    /// once rather than copied into every place it is read.
-    Let {
-        /// The bound name.
-        name: String,
-        /// Evaluated first, once.
-        value: Box<Expr>,
-        /// Where `name` is in scope.
-        body: Box<Expr>,
-        /// Where.
-        span: Span,
-    },
-    /// `value` as the declared type it fills. Compiler-only: no surface
-    /// syntax spells it. Expansion wraps a use's argument that holds a
-    /// `none` or a `[]` in the prop's declared type, so `C(o=none)` for
-    /// `o: option<number>` is an `option<number>` wherever the child reads it.
-    Typed(Box<Expr>, TypeExpr, Span),
-}
-
-/// One part of a template string.
-#[derive(Debug, Clone, PartialEq)]
-pub enum TemplatePart {
-    /// Literal text.
-    Text(String),
-    /// `${expr}`.
-    Expr(Expr),
-}
-
-impl Expr {
-    pub(crate) fn expression_id(&self) -> Option<NonZeroU32> {
-        match self {
-            Self::Let { .. } | Self::Typed(..) => None,
-            _ => self.site().expression,
-        }
-    }
-
-    /// The existing token range used by diagnostics and source identities.
-    pub fn span(&self) -> Span {
-        self.site().token()
-    }
-
-    pub(crate) fn mark_expression(&mut self, id: NonZeroU32) {
-        match self {
-            Expr::Number(_, s)
-            | Expr::Str(_, s)
-            | Expr::Template(_, s)
-            | Expr::Bool(_, s)
-            | Expr::None(s)
-            | Expr::List(_, s)
-            | Expr::Some(_, s)
-            | Expr::Ident(_, s)
-            | Expr::Member(_, _, s)
-            | Expr::RecordUpdate { span: s, .. }
-            | Expr::Call(_, _, s)
-            | Expr::NamedArg(_, _, s)
-            | Expr::Unary(_, _, s)
-            | Expr::Binary(_, _, _, s)
-            | Expr::Ternary(_, _, _, s)
-            | Expr::Match { span: s, .. }
-            | Expr::ParseId { span: s, .. }
-            | Expr::EnumVariant { span: s, .. }
-            | Expr::EnumMatch { span: s, .. }
-            | Expr::Hole(s)
-            | Expr::OutcomeIs { span: s, .. }
-            | Expr::Arrow { span: s, .. } => s.expression = Some(id),
-            Expr::Let { .. } | Expr::Typed(..) => {
-                unreachable!("the parser emits authored expressions")
-            }
-        }
-    }
-
-    fn site(&self) -> &Span {
-        match self {
-            Expr::Number(_, s)
-            | Expr::Str(_, s)
-            | Expr::Template(_, s)
-            | Expr::Bool(_, s)
-            | Expr::None(s)
-            | Expr::List(_, s)
-            | Expr::Some(_, s)
-            | Expr::Ident(_, s)
-            | Expr::Member(_, _, s)
-            | Expr::RecordUpdate { span: s, .. }
-            | Expr::Call(_, _, s)
-            | Expr::NamedArg(_, _, s)
-            | Expr::Unary(_, _, s)
-            | Expr::Binary(_, _, _, s)
-            | Expr::Ternary(_, _, _, s)
-            | Expr::Match { span: s, .. }
-            | Expr::ParseId { span: s, .. }
-            | Expr::EnumVariant { span: s, .. }
-            | Expr::EnumMatch { span: s, .. }
-            | Expr::Hole(s)
-            | Expr::OutcomeIs { span: s, .. }
-            | Expr::Arrow { span: s, .. }
-            | Expr::Let { span: s, .. }
-            | Expr::Typed(_, _, s) => s,
-        }
-    }
 }

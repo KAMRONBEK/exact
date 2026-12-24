@@ -956,18 +956,32 @@ fn source(
                 let args =
                     args(p.component, file, shapes, compiler, inert, &c.values).unwrap_or_default();
                 let _ = writeln!(s, "          {}({})", c.component, args.join(", "));
-                // A slot's sample: a tinted block that says so, so a component whose slot is its
-                // whole content (a menu's group) shows something inside its frame.
-                if p.component.slot {
+                // Give each slot visible content even when it fills the entire component.
+                let mut sample = |slot: Option<&str>| {
+                    let (pad, sample_id) = match slot {
+                        Some(name) => {
+                            let _ = writeln!(s, "            @{name}:");
+                            ("              ", format!("{id}-slot-{name}"))
+                        }
+                        None => ("            ", format!("{id}-slot")),
+                    };
+                    let name = slot.unwrap_or("slot");
                     let _ = writeln!(
                         s,
-                        "            column testId={} min-width=24 min-height=24 background-color=\"-exact-fill\" align-items=\"center\" justify-content=\"center\"",
-                        literal(&format!("{id}-slot"))
+                        "{pad}column testId={} min-width=24 min-height=24 background-color=\"-exact-fill\" align-items=\"center\" justify-content=\"center\"",
+                        literal(&sample_id)
                     );
                     let _ = writeln!(
                         s,
-                        "              text \"slot\" font=\"-exact-caption2\" color=\"-exact-secondary-label\""
+                        "{pad}  text {} font=\"-exact-caption2\" color=\"-exact-secondary-label\"",
+                        literal(name)
                     );
+                };
+                if p.component.unnamed_slot {
+                    sample(None);
+                }
+                for slot in file.named_slots(&p.component.name) {
+                    sample(Some(&slot.name));
                 }
             }
         }
@@ -1052,7 +1066,11 @@ fn args(
     let mut taken: Vec<u8> = Vec::new();
     let mut colours = Vec::new();
     let mut out = Vec::new();
-    for p in &c.props {
+    for p in c
+        .props
+        .iter()
+        .filter(|p| p.name != contract_syntax::LOCAL_ID_PATH)
+    {
         let value = match values.iter().find(|(q, _)| *q == p.name) {
             Some((_, v)) if matches!(&p.ty, Some(TypeExpr::Named(t, _)) if t == "bool") => {
                 v.clone()
@@ -1209,7 +1227,7 @@ fn needed(c: &Component, file: &File) -> Vec<String> {
 }
 
 /// `s` as a Contract string literal.
-fn literal(s: &str) -> String {
+pub(crate) fn literal(s: &str) -> String {
     let mut out = String::from('"');
     for c in s.chars() {
         match c {

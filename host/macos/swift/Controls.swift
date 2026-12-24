@@ -141,10 +141,26 @@ class SceneBoxView: SceneLayerNode {
         ? fillLayer! : MacBoxBorder.suppress(CALayer()), in: layer, scale: scale)
   }
 
-  private func resizeUniformLayer(_ radius: CGFloat) -> Bool {
-    guard radius >= 0, borderLayers.isEmpty,
-      min(radius, min(bounds.width, bounds.height) * 0.5)
-        == min(radius, min(paintedBounds.width, paintedBounds.height) * 0.5)
+  private func uniformWidth(_ p: ExactScenePaint, _ dark: Bool, _ scale: CGFloat, in rect: CGRect)
+    -> CGFloat
+  {
+    let width = max(0, CGFloat(p.top))
+    guard width > 0, scale > 0, (dark ? p.top_dark : p.top_light) & 255 != 0 else { return width }
+    // A stroke as wide as a one-pixel rounded box can disappear entirely.
+    return max(width, min(1 / scale, min(rect.width, rect.height) * 0.5))
+  }
+
+  private func widthChanges(_ prev: BoxPaint, at scale: CGFloat, in rect: CGRect) -> Bool {
+    guard let p = prev.paint, p.top > 0 else { return false }
+    return uniformWidth(p, prev.dark, scale, in: rect)
+      != uniformWidth(p, prev.dark, prev.scale, in: paintedBounds)
+  }
+
+  private func resizeUniformLayer(_ prev: BoxPaint) -> Bool {
+    guard prev.radius >= 0, borderLayers.isEmpty,
+      min(prev.radius, min(bounds.width, bounds.height) * 0.5)
+        == min(prev.radius, min(paintedBounds.width, paintedBounds.height) * 0.5),
+      !widthChanges(prev, at: prev.scale, in: bounds)
     else { return false }
     if let fill = fillLayer {
       guard !(fill is CAShapeLayer) else { return false }
@@ -161,10 +177,8 @@ class SceneBoxView: SceneLayerNode {
       self, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0)
     let clips = layer.masksToBounds || clipMaskLayer != nil
     if !hasLayerExtras, let prev = painted, prev.dark == dark, prev.clips == clips,
-      prev.header == headerFace, macPaintMatches(prev.paint, paint),
-      (paintedBounds == bounds
-        && (prev.scale == scale || (fillLayer == nil && borderLayers.isEmpty)))
-        || ((prev.scale == scale || fillLayer == nil) && resizeUniformLayer(prev.radius))
+      prev.scale == scale, prev.header == headerFace, macPaintMatches(prev.paint, paint),
+      paintedBounds == bounds || resizeUniformLayer(prev)
     {
       return
     }
@@ -188,20 +202,19 @@ class SceneBoxView: SceneLayerNode {
     let bg = dark ? p.background_dark : p.background_light
     let bgColor: CGColor? = (bg & 255) == 0 ? nil : packedCGColor(bg)
     let border = MacBoxBorder(p: p, dark: dark)
-    let t = border.top
     if border.uniform {
       MacBoxBorder.clear(&borderLayers)
       let clampedR = min(border.maxRadius, min(bounds.width, bounds.height) * 0.5)
-      let bColor = t > 0 ? packedCGColor(border.colors[0]) : nil
+      let width = uniformWidth(p, dark, scale, in: bounds)
+      let bColor = width > 0 ? packedCGColor(border.colors[0]) : nil
       if clampedR > 0 && !clips && (bgColor != nil || bColor != nil || hasLayerExtras) {
         MacBoxBorder.paintUniform(layer)
-        MacBoxBorder.paintUniform(
-          plainFill(in: layer, scale: scale), bg: bgColor, radius: clampedR, width: t,
-          border: bColor)
+        _ = plainFill(in: layer, scale: scale)
       } else {
         fillLayer = nil
-        MacBoxBorder.paintUniform(layer, bg: bgColor, radius: clampedR, width: t, border: bColor)
       }
+      MacBoxBorder.paintUniform(
+        fillLayer ?? layer, bg: bgColor, radius: clampedR, width: width, border: bColor)
       painted = (dark, scale, clips, border.maxRadius, p, headerFace)
       return
     }
@@ -213,7 +226,7 @@ class SceneBoxView: SceneLayerNode {
         let shape = attachFill(
           (fillLayer as? CAShapeLayer) ?? MacBoxBorder.suppress(CAShapeLayer()), in: layer,
           scale: scale)
-        shape.path = border.outerPath(bounds.size)
+        shape.path = border.path(in: CGRect(origin: .zero, size: bounds.size))
         shape.fillColor = bgColor
         shape.strokeColor = nil
       } else {
@@ -237,6 +250,13 @@ class SceneBoxView: SceneLayerNode {
     super.viewDidChangeBackingProperties()
     if let window {
       let scale = macRasterScale(self, window.backingScaleFactor)
+      if let prev = painted, prev.scale != scale, prev.radius >= 0 {
+        if widthChanges(prev, at: scale, in: paintedBounds) {
+          needsDisplay = true
+        } else {
+          painted?.scale = scale
+        }
+      }
       layer?.contentsScale = scale
       fillLayer?.contentsScale = scale
       for sub in borderLayers { sub.contentsScale = scale }
@@ -250,7 +270,7 @@ class SceneBoxView: SceneLayerNode {
     guard let p = paint,
       p.top_left_x > 0 || p.top_right_x > 0 || p.bottom_right_x > 0 || p.bottom_left_x > 0
     else { return CGPath(rect: rect, transform: nil) }
-    return MacBoxBorder(p: p, dark: false).innerPath(rect)
+    return MacBoxBorder(p: p, dark: false).path(in: rect, inner: true)
   }
 
   func applyClip(_ clip: ExactSceneClipRect?) {
@@ -332,7 +352,7 @@ class SceneBoxView: SceneLayerNode {
     super.layout()
     if let mask = clipMaskLayer, mask.frame != bounds { mask.frame = bounds }
     guard paintedBounds != bounds else { return }
-    if !hasLayerExtras, let prev = painted, resizeUniformLayer(prev.radius) { return }
+    if !hasLayerExtras, let prev = painted, resizeUniformLayer(prev) { return }
     if hasAuthoredPaint || NativeGradient.current(self) != nil { needsDisplay = true }
   }
 
@@ -397,7 +417,9 @@ final class MacButtonBezels {
 }
 
 struct MacButtonFaceSpec: Equatable {
+  enum Bezel { case push, borderless, accent }
   var style: UInt32 = 0
+  var bezel: Bezel { macButtonBezel(style) }
   var controlSize: UInt32 = 0
   var imagePlacement: UInt32 = 0
   var textAlign: UInt32 = 0
@@ -423,6 +445,22 @@ final class MacButtonFace: SceneBitmapView {
   var faceSpec = MacButtonFaceSpec()
   var isRtl = false
   override var isFlipped: Bool { false }
+
+  func applyAccent(_ accent: Bool, disabled: Bool) {
+    let wasAccented = faceSpec.bezel == .accent && cell.isBordered
+    guard accent || wasAccented else { return }
+    let enabled = !accent || !disabled
+    guard accent != wasAccented || cell.isEnabled != enabled else { return }
+    if accent != wasAccented {
+      // Only NSButton exposes bezelColor. Configure the cell off the view tree
+      // so the owning control keeps its action, focus and key equivalents.
+      let button = NSButton()
+      button.cell = cell
+      button.bezelColor = accent ? .controlAccentColor : nil
+    }
+    cell.isEnabled = enabled
+    invalidateDisplay()
+  }
 
   // The push bezel has a fixed height even when the button has ample space.
   // Use the cell's own metrics so a later smaller caption can restore it.
@@ -463,7 +501,7 @@ func macCaptionColor(_ light: UInt32, _ dark: UInt32) -> NSColor {
 
 /// Interactive pressable control (`Kind::Pressable` / `Kind::Button`). Never installs per-node
 /// tracking areas or cursor rects; hover/cursor come from `SessionView`'s single root tracker.
-class SceneControlView: MacChoiceBox {
+class SceneControlView: MacInterestControl {
   var onPress: ((NSEvent?) -> Void)?
   private var pressed = false
   private var face: MacButtonFace?
@@ -485,16 +523,33 @@ class SceneControlView: MacChoiceBox {
   override var focusRingMaskBounds: NSRect { bounds }
 
   override func drawFocusRingMask() {
-    NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+    let border = paint.map { MacBoxBorder(p: $0, dark: macViewIsDark(self)) }
+    let glass = macBackdropRadius(self)
+    // Fill the shape the way updateLayer paints it, so the corners have the same curve.
+    let shape = CAShapeLayer()
+    shape.frame = bounds
+    if glass == nil, let border, !border.uniform {
+      shape.path = border.path(in: CGRect(origin: .zero, size: bounds.size))
+    } else {
+      let styled = glass ?? border?.maxRadius
+      let radius = min(styled ?? 5, min(bounds.width, bounds.height) * 0.5)
+      let curve: CALayerCornerCurve = styled == nil ? .circular : .continuous
+      MacBoxBorder.paintUniform(shape, bg: .black, radius: radius, curve: curve)
+    }
+    if let context = NSGraphicsContext.current?.cgContext { shape.render(in: context) }
   }
 
   func applyNativeButton(
     title: String, font: NSFont, ink: ExactSceneTextColour?, drawBezel: Bool,
-    bezels: MacButtonBezels, spec: MacButtonFaceSpec? = nil, isRtl: Bool = false
+    bezels: MacButtonBezels, spec: MacButtonFaceSpec? = nil, isRtl: Bool = false,
+    disabled: Bool = false
   ) -> MacButtonFace {
-    let selected = drawBezel && choiceSelected
-    let bordered = drawBezel && !selected
+    let view = face ?? MacButtonFace(frame: bounds)
     let resolvedSpec = spec ?? MacButtonFaceSpec()
+    let accent = drawBezel && resolvedSpec.bezel == .accent
+    macApplyButtonAccent(view, accent, disabled)
+    let selected = drawBezel && choiceSelected
+    let bordered = drawBezel && (!selected || accent)
     if let face, face.selectedBezel == selected, face.cell.isBordered == bordered,
       face.cell.isHighlighted == pressed, face.cell.font == font,
       face.cell.title?.utf8.elementsEqual(title.utf8) == true,
@@ -503,7 +558,6 @@ class SceneControlView: MacChoiceBox {
     {
       return face
     }
-    let view = face ?? MacButtonFace(frame: bounds)
     if face == nil {
       addSubview(view)
       face = view

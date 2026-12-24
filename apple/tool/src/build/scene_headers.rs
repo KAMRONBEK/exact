@@ -12,14 +12,23 @@ impl super::core_product::Selected {
     ) -> (&'static str, &'static str) {
         use exact_scene::OptionalHeaders::{Native, Standalone};
         let tier2 = self.is_tier2();
-        let hatches = self.packages.has_hatches();
-        let audio = self.config.audio;
+        let hatches = self.config.hatches;
+        let audio = self.config.playback.audio;
         let keys = self.config.shortcut_rows;
         let hints = self.config.button_hints;
         if !native && !admission && (keys || hints) {
             Standalone(keys, hints, typography, vectors, images, tier2).headers()
-        } else if audio || hatches {
-            Native(audio, hatches, admission, vectors, images, tier2).headers()
+        } else if audio || hatches || self.config.field_decorations {
+            Native(
+                audio,
+                hatches,
+                self.config.field_decorations,
+                admission,
+                vectors,
+                images,
+                tier2,
+            )
+            .headers()
         } else {
             scene_headers(admission, vectors, native, typography, images, tier2)
         }
@@ -41,6 +50,20 @@ pub fn scene_headers(
         exact_scene::scene_headers
     };
     select(admission, vectors, native, typography, tier2)
+}
+
+#[cfg(test)]
+pub(super) fn panel(area: &str) -> exact_plan::Plan {
+    contract::compile(&format!(
+        r#"component App:
+  view:
+    column:
+      button "Word" popovertarget="definition"
+      column id="definition" popover="auto" {area}:
+        text "Definition"
+"#
+    ))
+    .unwrap()
 }
 
 #[cfg(test)]

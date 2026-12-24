@@ -1,12 +1,12 @@
 directory	selected	matched	differs	unsupported	refused	trapped	matched-sha256
 css/CSS2	18	17	0	1	0	0	fcf2bf4bfacb652b3a2ea391f497c954e2944f05ab62c40bf4b3e27a8f697f7b
-css/css-align	107	70	0	37	0	0	8bfa9cd472d1c60a12fd2b28fe734de3c1389d468b85d84c9ad17d2129ffeb1e
+css/css-align	107	71	0	36	0	0	939c320bde47691c1f831b45f69a897ed54a5f3926afa5c254d4c08ce5461e9b
 css/css-box	8	8	0	0	0	0	29ee2e2d1c95a7bd161c8574e92f4e9275ac41e4fbafb335b16f3d9c4f33ffff
 css/css-display	0	0	0	0	0	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-css/css-flexbox	235	167	0	68	0	0	87247654391215fb9e2eaab4b8012cee87da66f9bc1ff8f6447cee1f99851781
+css/css-flexbox	235	171	0	64	0	0	b7bbadbca21e0d7d3901e83938b6379bacb4f206146ba7ba97d919cea574ea5e
 css/css-grid	574	286	0	288	0	0	40eb895038084fa4a3caf6f8dfab104a8335190a56d99aef902cfc021f7207d1
 css/css-position	4	2	0	2	0	0	5e9eec89eb8762d17e74a38feecf97d82c31a01c9591a5c12cbdeecd328aeb3c
-css/css-sizing	100	70	0	30	0	0	50a843e046c9b439dad3db1ee39168b45be91de7e1d0497b84a7d59bbb89b8ea
+css/css-sizing	100	72	0	28	0	0	c9afe774436aa9f58ee11727d7e777add01a67ed3ce6c73121428dbd85b285e0
 css/css-values	10	10	0	0	0	0	b23db708af6f80c59de0914dd23f4820a591c038caf3e9546cabbf1a2af2d9b8
 # matched files
 css/CSS2/floats/zero-space-between-floats-001.html
@@ -80,6 +80,7 @@ css/css-align/blocks/justify-self-htb-ltr-vrl.html
 css/css-align/blocks/justify-self-htb-rtl-htb.html
 css/css-align/blocks/justify-self-htb-rtl-vlr.html
 css/css-align/blocks/justify-self-htb-rtl-vrl.html
+css/css-align/blocks/justify-self-text-align-2.html
 css/css-align/blocks/justify-self-vlr-ltr-htb.html
 css/css-align/blocks/justify-self-vlr-ltr-vlr.html
 css/css-align/blocks/justify-self-vlr-ltr-vrl.html
@@ -174,12 +175,14 @@ css/css-flexbox/alignment/flex-align-baseline-table-001.html
 css/css-flexbox/alignment/flex-align-baseline-table-002.html
 css/css-flexbox/alignment/flex-align-baseline-table-003.html
 css/css-flexbox/alignment/flex-content-alignment-with-abspos-001.html
+css/css-flexbox/balance/balance-negative-margin-002.html
 css/css-flexbox/box-sizing-min-max-sizes-001.html
 css/css-flexbox/change-column-flex-width.html
 css/css-flexbox/column-flex-child-with-overflow-scroll.html
 css/css-flexbox/column-reverse-gap.html
 css/css-flexbox/columns-height-set-via-top-bottom.html
 css/css-flexbox/dynamic-grid-flex-abspos.html
+css/css-flexbox/fieldset-as-container-justify-center.tentative.html
 css/css-flexbox/flex-aspect-ratio-img-column-011.html
 css/css-flexbox/flex-base-size-ignores-min-max-width-001.html
 css/css-flexbox/flex-base-size-ignores-min-max-width-002.html
@@ -201,6 +204,7 @@ css/css-flexbox/flex-minimum-size-001.html
 css/css-flexbox/flex-minimum-size-002.html
 css/css-flexbox/flex-minimum-size-single-axis-scroll-container.html
 css/css-flexbox/flex-minimum-width-flex-items-014.html
+css/css-flexbox/flex-outer-flexbox-column-recalculate-height-on-resize-001.html
 css/css-flexbox/flex-shorthand-flex-basis-middle.html
 css/css-flexbox/flexbox-ignores-first-letter.html
 css/css-flexbox/flexbox-justify-content-wmvert-002.html
@@ -262,6 +266,7 @@ css/css-flexbox/percentage-size.html
 css/css-flexbox/position-relative-percentage-top-001.html
 css/css-flexbox/quirks-auto-block-size-with-percentage-item.html
 css/css-flexbox/relayout-align-items.html
+css/css-flexbox/relayout-image-load.html
 css/css-flexbox/relayout-input.html
 css/css-flexbox/stretch-after-sibling-size-change.html
 css/css-flexbox/stretched-child-shrink-on-relayout.html
@@ -572,11 +577,13 @@ css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-029.html
 css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-030.html
 css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-031.html
 css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-032.html
+css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-033.html
 css/css-sizing/intrinsic-percent-replaced-028.html
 css/css-sizing/intrinsic-size-fallback-video.html
 css/css-sizing/keyword-min-max-width-with-fixed-width-contribution.html
 css/css-sizing/keyword-sizes-for-intrinsic-contributions-002.html
 css/css-sizing/min-max-width-contribution-box-sizing.html
+css/css-sizing/percentage-height-replaced-content-in-auto-cb.html
 css/css-sizing/percentage-min-width.html
 css/css-sizing/replaced-keyword-max-width-contribution.html
 css/css-sizing/replaced-min-width-greater-than-max-width.html

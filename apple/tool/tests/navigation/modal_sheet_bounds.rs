@@ -36,12 +36,13 @@ const MODAL_BOUNDS_HARNESS: &str = concat!(
     "\n",
     include_str!("../../../swift/AutomationList.swift"),
     "\nfunc isSceneContentPublisher(_ view: UIView) -> Bool { view is SceneContent }\n",
-    include_str!("../../../swift/SplitHost.swift"),
+    include_str!("../../../panes/SplitHost.swift"),
     "\n",
     include_str!("InspectorPaintHarness.swift"),
     "\n",
     include_str!("InspectorTransfer.swift"),
     "\n",
+    include_str!("ModalStack.swift"),
     include_str!("ModalBoundsHarness.swift"),
     "\n",
     include_str!("ModalBoundsAnimator.swift"),
@@ -362,7 +363,8 @@ fn modal_page_sheet_reports_container_bounds_across_presentation_and_detent_resi
 ) -> exact_apple_tool::Result<()> {
     let swift_dir = repo_root().join("apple/swift");
     let applier_src = fs::read_to_string(swift_dir.join("Applier.swift")).unwrap();
-    let nav_src = fs::read_to_string(swift_dir.join("Navigation.swift")).unwrap();
+    let nav_src = fs::read_to_string(swift_dir.join("Navigation.swift")).unwrap()
+        + &fs::read_to_string(swift_dir.join("HistoryPop.swift")).unwrap();
     let modal_src = fs::read_to_string(swift_dir.join("ModalPresent.swift")).unwrap();
     let app_src = fs::read_to_string(swift_dir.join("App.swift")).unwrap();
     let anim_helpers_src = super::applier_helpers::extract_applier_animation_helpers(&applier_src);
@@ -383,7 +385,8 @@ fn modal_page_sheet_reports_container_bounds_across_presentation_and_detent_resi
     fs::write(&nav_path, &nav_src).unwrap();
     fs::write(&modal_path, &modal_src).unwrap();
     fs::write(&content_path, &scene_content_src).unwrap();
-    let identifiers = fs::read_to_string(swift_dir.join("TestIdentifiers.swift")).unwrap();
+    let identifiers =
+        fs::read_to_string(swift_dir.join("../accessibility/TestIdentifiers.swift")).unwrap();
     let start = identifiers
         .find("func accessibilityContainerView(")
         .unwrap();
@@ -393,8 +396,8 @@ fn modal_page_sheet_reports_container_bounds_across_presentation_and_detent_resi
         .find("@MainActor func opaqueGroundColor(")
         .unwrap();
     let ground_helper = style_src[ground_start..].split_once("\n}").unwrap().0;
-    let inspector = fs::read_to_string(swift_dir.join("Inspector.swift")).unwrap();
-    let paint = fs::read_to_string(swift_dir.join("InspectorPaint.swift")).unwrap();
+    let inspector = fs::read_to_string(swift_dir.join("../panes/Inspector.swift")).unwrap();
+    let paint = fs::read_to_string(swift_dir.join("../panes/InspectorPaint.swift")).unwrap();
     let inspector = format!("@MainActor\n{lookup}\n}}\n{ground_helper}\n}}\n{inspector}\n{paint}");
     fs::write(
         &harness_path,
@@ -441,8 +444,8 @@ fn modal_page_sheet_reports_container_bounds_across_presentation_and_detent_resi
     )?;
     let sidebar_seed = collapse_seed(
         "sidebar-seed",
-        "sidebar = primary\n      primary.willMove(toParent: nil)",
-        "primary.willMove(toParent: nil)\n      sidebar = primary",
+        "sidebar = primary\n      detachStack(primary)",
+        "detachStack(primary)\n      sidebar = primary",
     )?;
     let teardown_seed = collapse_seed(
         "teardown-seed",

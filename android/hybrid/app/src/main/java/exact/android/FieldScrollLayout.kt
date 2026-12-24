@@ -18,6 +18,8 @@ import kotlin.math.roundToInt
 internal class FieldPlacement {
     var x = 0f
     var y = 0f
+    var scale = 1f
+    var portScale = 1f
     var port = 0
     var portX = 0f
     var portY = 0f
@@ -26,7 +28,11 @@ internal class FieldPlacement {
     var right = 0f
     var bottom = 0f
 
-    fun resolve(scene: SceneState, field: SceneNode, root: Int, density: Float): Boolean {
+    inline fun resolve(
+        scene: SceneState, field: SceneNode, root: Int, density: Float,
+        transformFor: (Int) -> GestureController.TransformState? = { null },
+    ): Boolean {
+        scale = 1f
         x = 0f
         y = 0f
         port = 0
@@ -38,8 +44,16 @@ internal class FieldPlacement {
         for (depth in 0 until scene.nodes.size) {
             if (node.id == root) return true
             if (node.isDialogRoot) return false
-            x += node.x + scene.transforms.dx(node) + (scene.columnOf(node.id)?.colX ?: 0f)
-            y += node.y + scene.transforms.dy(node)
+            val sample = if (GESTURE_TRANSFORMS) transformFor(node.id) else null
+            if (sample != null) {
+                val factor = sample.scale
+                if (factor <= 0f) return false
+                x = x * factor + node.shownWidth * 0.5f * (1f - factor) + sample.tx
+                y = y * factor + sample.heightOr(node.shownHeight) * 0.5f * (1f - factor) + sample.ty
+                scale *= factor
+            }
+            x += node.shownX + scene.transforms.dx(node) + (scene.columnOf(node.id)?.colX ?: 0f)
+            y += node.shownY + scene.transforms.dy(node)
             if (node.parentId == 0) return root == 0
             node = scene.nodes[node.parentId] ?: return false
             if (node.isCovered || node.opacity <= 0f) return false
@@ -48,6 +62,7 @@ internal class FieldPlacement {
                     port = node.id
                     portX = x
                     portY = y
+                    portScale = scale
                 }
                 x -= (node.scrollX * density).roundToInt() / density
                 y -= (scene.shownScrollY(node) * density).roundToInt() / density
@@ -60,10 +75,10 @@ internal class FieldPlacement {
     }
 
     private fun intersect(l: Float, t: Float, w: Float, h: Float) {
-        left = maxOf(left, l - x)
-        top = maxOf(top, t - y)
-        right = minOf(right, l + w - x)
-        bottom = minOf(bottom, t + h - y)
+        left = maxOf(left, (l - x) / scale)
+        top = maxOf(top, (t - y) / scale)
+        right = minOf(right, (l + w - x) / scale)
+        bottom = minOf(bottom, (t + h - y) / scale)
     }
 }
 
@@ -71,21 +86,27 @@ internal class FieldPlacement {
 // same geometry must leave the user's offset alone.
 internal class FieldFocus(private val id: Int, private val generation: Int) {
     private var revision = -1L
+    private var fieldHeight = 0f
     private var marginTop = 0f
     private var marginBottom = 0f
     private val heights = HashMap<Int, Pair<Int, Float>>(2)
 
-    inline fun reveal(scene: SceneState, root: Int, scroll: (SceneNode, Float) -> Unit): Boolean {
+    inline fun reveal(scene: SceneState, root: Int, crossinline scroll: (SceneNode, Float) -> Unit): Boolean {
         if (revision == scene.revision) return false
         revision = scene.revision
+        return scene.keyboardMotion.settled { fit(scene, root) { node, y -> scroll(node, y) } }
+    }
+
+    private inline fun fit(scene: SceneState, root: Int, scroll: (SceneNode, Float) -> Unit): Boolean {
         val field = scene.nodes[id] ?: return false
         if (!field.isEditable || field.isDisabled || field.width <= 0f || field.height <= 0f ||
             !isCanvasTargetLive(scene, id, generation, root)
         ) return false
         val above = (field.fieldHints?.scrollMarginTop ?: 0f).coerceAtLeast(0f)
         val below = (field.fieldHints?.scrollMarginBottom ?: 0f).coerceAtLeast(0f)
-        if (above != marginTop || below != marginBottom) {
+        if (field.height != fieldHeight || above != marginTop || below != marginBottom) {
             heights.clear()
+            fieldHeight = field.height
             marginTop = above
             marginBottom = below
         }
@@ -116,9 +137,38 @@ internal class FieldFocus(private val id: Int, private val generation: Int) {
     }
 }
 
+// A policy change on a wrapper can invalidate the original DOWN even
+// when the wrapper is neither a scroller nor a pan target.
+internal class HandoffTarget(node: SceneNode) {
+    val id = node.id
+    val generation = node.generation
+    private val parent = node.parentId
+    private val token = node.inputIdentity()
+    private val mountedAt = node.mountedAt
+    private val inert = node.inert
+    private val gesture = node.gestureSpec
+    private val policy = node.motion?.policy ?: 0
+    private val disabled = node.isDisabled
+    private val pointerNone = node.isPointerNone
+    private val kind = node.motion?.kind ?: 0
+    private val depth = node.motion?.depth ?: 0
+    private val reorder = node.isReorderHandle
+    private val handleDisabled = node.reorderHandleDisabled
+    private val row = node.reorderRowNode
+    private val list = node.reorderListNode
+
+    fun matches(node: SceneNode?) = node != null && node.id == id && node.generation == generation &&
+        node.inputToken === token && node.mountedAt == mountedAt && node.parentId == parent &&
+        node.inert == inert && node.gestureSpec == gesture && (node.motion?.policy ?: 0) == policy &&
+        node.isDisabled == disabled && node.isPointerNone == pointerNone &&
+        (node.motion?.kind ?: 0) == kind && (node.motion?.depth ?: 0) == depth &&
+        node.isReorderHandle == reorder && node.reorderHandleDisabled == handleDisabled &&
+        node.reorderRowNode == row && node.reorderListNode == list
+}
+
 // Keep the stream on the common parent once the canvas takes it. Scrolling can
 // move the original editor under a footer and remove it before the finger lifts.
-internal open class FieldScrollLayout(context: Context) : FrameLayout(context) {
+internal open class FieldScrollLayout(context: Context) : ControlLayout(context) {
     private var fields: SparseArray<ArrayList<ExactEditText>>? = null
 
     fun assignPort(edit: ExactEditText, port: Int) {
@@ -154,6 +204,11 @@ internal open class FieldScrollLayout(context: Context) : FrameLayout(context) {
             val edit = group[i]
             if (!edit.drawInPort || edit.visibility != VISIBLE || edit.viewportClip?.isEmpty == true) continue
             val save = canvas.save()
+            // The canvas already includes the viewport's scale and that of its ancestors.
+            if (GESTURE_TRANSFORMS && edit.portScale != edit.scaleX) {
+                val correction = edit.portScale / edit.scaleX
+                canvas.scale(correction, correction, edit.portX, edit.portY)
+            }
             canvas.translate(edit.portX - edit.left, edit.portY - edit.top)
             super.drawChild(canvas, edit, drawingTime)
             canvas.restoreToCount(save)
@@ -164,43 +219,65 @@ internal open class FieldScrollLayout(context: Context) : FrameLayout(context) {
         val edit: EditText,
         val scene: SceneState,
         val canvas: ExactCanvasView,
-        val id: Int,
-        val generation: Int,
+        private val path: List<HandoffTarget>,
         val hit: CanvasHitResult,
-        val x: Float,
-        val y: Float,
+        event: MotionEvent,
     ) {
+        val root = canvas.renderRootOverride
+        private val document = scene.generation
+        private val editor = path.first()
+        // Capture the original pointer and screen sample before the sheet moves.
+        val down = MotionEvent.obtain(event).apply {
+            if (GESTURE_TRANSFORMS) setLocation(x * edit.scaleX, y * edit.scaleY)
+            offsetLocation((edit.left - canvas.left).toFloat(), (edit.top - canvas.top).toFloat())
+        }
         var scrolling = false
 
-        fun canHandOff(dx: Float, dy: Float): Boolean {
-            if (dx >= abs(dy) || edit.canScrollVertically(if (dy < 0) 1 else -1)) return false
-            if (!isCanvasTargetLive(scene, id, generation, canvas.renderRootOverride)) return false
+        fun current() = root == canvas.renderRootOverride && document == scene.generation &&
+            path.all { it.matches(scene.nodes[it.id]) } &&
+            isCanvasTargetLive(scene, editor.id, editor.generation, root)
+
+        fun canHandOff(dx: Float, dy: Float, pan: Boolean): Boolean {
+            if (edit.canScrollVertically(if (dy < 0) 1 else -1) || !current()) return false
+            if (pan) return true
             val lock = hit.choose(scene, dx, abs(dy))
             return lock.axis == ExactCanvasView.SCROLL_AXIS_Y && scene.nodes[lock.nodeId]?.canScrollY == true
         }
     }
 
     private var contact: Contact? = null
-
-    fun watch(edit: EditText, id: Int, scene: SceneState, canvas: ExactCanvasView) {
-        edit.setOnTouchListener { _, event ->
-            if (event.actionMasked == MotionEvent.ACTION_DOWN && event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) &&
-                scene.scrollableIds.isNotEmpty()
-            ) {
-                val field = scene.nodes[id] ?: return@setOnTouchListener false
-                val hit = CanvasHitResult()
-                var node = field
-                for (depth in 0 until scene.nodes.size) {
-                    hit.include(node)
-                    if (node.id == canvas.renderRootOverride) break
-                    node = scene.nodes[node.parentId] ?: break
-                }
-                if (hit.scrollId != 0) {
-                    contact = Contact(edit, scene, canvas, id, field.generation, hit, event.x + edit.left, event.y + edit.top)
-                }
-            }
-            false
+        set(value) {
+            field?.down?.recycle()
+            field = value
         }
+
+    // While the editor owns the stream, the canvas cannot refresh its saved DOWN.
+    fun refreshPendingContact() {
+        val c = contact ?: return
+        if (c.scrolling) return
+        if (c.edit.parent !== this || !c.current() || !c.hit.refreshScrollers(c.scene)) {
+            contact = null
+        } else if (LAYOUT_PANS) {
+            c.hit.refreshPans(c.scene, c.root)
+        }
+    }
+
+    fun captureDown(edit: EditText, scene: SceneState, canvas: ExactCanvasView, event: MotionEvent, hit: CanvasHitResult) {
+        if (hit.scrollId == 0 && !(LAYOUT_PANS && hit.hasPan)) return
+        if (!event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) return
+        var node = scene.nodes[hit.fieldId] ?: return
+        val path = ArrayList<HandoffTarget>(4)
+        for (depth in 0 until scene.nodes.size) {
+            path.add(HandoffTarget(node))
+            if (node.id == canvas.renderRootOverride || node.isDialogRoot) break
+            node = scene.nodes[node.parentId] ?: break
+        }
+        contact = Contact(edit, scene, canvas, path, hit, event)
+    }
+
+    override fun onDetachedFromWindow() {
+        contact = null
+        super.onDetachedFromWindow()
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -211,15 +288,19 @@ internal open class FieldScrollLayout(context: Context) : FrameLayout(context) {
         val canvas = c.canvas
         if (!c.scrolling) {
             if (action != MotionEvent.ACTION_MOVE || event.pointerCount != 1 || c.edit.parent !== this ||
-                event.eventTime - event.downTime >= ViewConfiguration.getLongPressTimeout()
+                event.eventTime - c.down.eventTime >= ViewConfiguration.getLongPressTimeout()
             ) {
                 contact = null
                 return super.dispatchTouchEvent(event)
             }
-            val dx = abs(event.x - c.x)
-            val dy = event.y - c.y
-            if (maxOf(dx, abs(dy)) <= canvas.touchSlop) return super.dispatchTouchEvent(event)
-            if (!c.canHandOff(dx, dy)) {
+            val dx = abs(event.rawX - c.down.rawX)
+            val dy = event.rawY - c.down.rawY
+            if (!ExactCanvasView.exceededTouchSlop(dx, dy, canvas.touchSlop.toFloat())) return super.dispatchTouchEvent(event)
+            // A vertical pan can claim a diagonal before a list crosses axis slop.
+            val horizontal = horizontalDrag(dx, dy)
+            val pan = LAYOUT_PANS && !horizontal && c.hit.choosePan(c.scene, c.root, dx, dy) != null
+            if (!pan && maxOf(dx, abs(dy)) <= canvas.touchSlop) return super.dispatchTouchEvent(event)
+            if (horizontal || !c.canHandOff(dx, dy, pan)) {
                 contact = null
                 return super.dispatchTouchEvent(event)
             }
@@ -230,17 +311,9 @@ internal open class FieldScrollLayout(context: Context) : FrameLayout(context) {
             } finally {
                 cancel.recycle()
             }
+            if (contact !== c) return true
             c.scrolling = true
-            val down = MotionEvent.obtain(
-                event.downTime, event.downTime, MotionEvent.ACTION_DOWN,
-                c.x - canvas.left, c.y - canvas.top, event.metaState,
-            )
-            try {
-                down.source = event.source
-                canvas.handleTouch(down, c.hit)
-            } finally {
-                down.recycle()
-            }
+            canvas.handleTouch(c.down, c.hit)
         }
         val mapped = MotionEvent.obtain(event)
         try {
@@ -250,4 +323,56 @@ internal open class FieldScrollLayout(context: Context) : FrameLayout(context) {
             mapped.recycle()
         }
     }
+}
+
+internal fun ExactFieldHost.collectPromptFieldsInOrder(nodeId: Int, out: MutableList<Int>, depth: Int) {
+    if (depth >= MAX_SCENE_DEPTH) return
+    val node = scene.nodes[nodeId] ?: return
+    if (depth > 0 && node.isDialogRoot) return
+    if (node.isEditable) {
+        out.add(nodeId)
+        return
+    }
+    for (cid in if (PAINT_ORDER) node.readingChildren else node.children) {
+        collectPromptFieldsInOrder(cid, out, depth + 1)
+    }
+}
+
+internal fun syncPromptGeometry(
+    binding: ExactFieldHost.FieldBinding,
+    topDp: Float,
+    heightDp: Float,
+    density: Float,
+) {
+    val hPx = (heightDp * density).roundToInt().coerceAtLeast(1)
+    val tPx = (topDp * density).roundToInt()
+    if (binding.leftPx != 0 || binding.topPx != tPx || binding.widthPx != FrameLayout.LayoutParams.MATCH_PARENT || binding.heightPx != hPx) {
+        binding.leftPx = 0
+        binding.topPx = tPx
+        binding.widthPx = FrameLayout.LayoutParams.MATCH_PARENT
+        binding.heightPx = hPx
+        val lp = (binding.view.layoutParams as? FrameLayout.LayoutParams)
+            ?: FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, hPx)
+        lp.width = FrameLayout.LayoutParams.MATCH_PARENT
+        lp.height = hPx
+        lp.leftMargin = 0
+        lp.topMargin = tPx
+        binding.view.layoutParams = lp
+    }
+}
+
+/** Compute total container height (in dp) needed for stacked prompt fields inside [dialogNodeId]. */
+internal fun ExactFieldHost.promptStackHeightDp(dialogNodeId: Int): Float {
+    val found = ArrayList<Int>(4)
+    collectPromptFieldsInOrder(dialogNodeId, found, 0)
+    var total = 0f
+    var count = 0
+    for (id in found) {
+        val node = scene.nodes[id] ?: continue
+        if (node.inert || node.isCovered || node.opacity <= 0f || node.width <= 0f || node.height <= 0f) continue
+        if (count > 0) total += 8f
+        total += node.height.coerceAtLeast(44f)
+        count++
+    }
+    return total.coerceAtLeast(48f)
 }

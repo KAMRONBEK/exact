@@ -102,6 +102,64 @@ fn standalone_search_input_selects_native_hints_without_other_hints() {
 }
 
 #[test]
+#[ignore = "reorders a composing editor and presents UIKit sheets and alerts"]
+fn field_focus_during_stacking_and_sheet_presentation() -> Result<()> {
+    let mut device = Simulator::named("field-focus")?;
+    for (development, fixture) in [
+        (true, "apps/apple-fields/focus.contract"),
+        (false, "apple/tool/tests/fields/focus.contract"),
+    ] {
+        let product = build::build_app_core_from(
+            Options {
+                simulator: true,
+                development,
+                reference: false,
+            },
+            "apple-fields",
+            &root().join(fixture),
+        )?;
+        let map = exact_apple_tool::ledger::product_link_map(&product)?;
+        assert_eq!(
+            String::from_utf8_lossy(&map).contains("FieldChecks"),
+            development
+        );
+        if !development {
+            continue;
+        }
+        device.install(&product)?;
+        for (mode, comparisons, mutation, failure) in [
+            ("--stack", 7, "detach-wrapper", "lost edit"),
+            ("--sheet", 4, "late-blur", "blur after presenting Pick"),
+        ] {
+            for seed in ["", mutation] {
+                let report = device.documents(&product)?.join("fields.json");
+                if report.exists() {
+                    fs::remove_file(report)?;
+                }
+                let pid =
+                    device.start(&product, &["--fields-suite", mode, "--applier-seed", seed])?;
+                let row = device.tree(&product, "fields.json", pid);
+                device.stop(pid)?;
+                let row = row?;
+                let failures = row["failures"].as_array().ok_or("missing failures")?;
+                if seed.is_empty() {
+                    assert!(failures.is_empty(), "{mode}: {row}");
+                    assert_eq!(row["comparisons"], comparisons, "{mode}: {row}");
+                } else {
+                    assert!(
+                        failures
+                            .iter()
+                            .any(|f| f.as_str().is_some_and(|s| s.starts_with(failure))),
+                        "{seed}: {row}"
+                    );
+                }
+            }
+        }
+    }
+    device.delete()
+}
+
+#[test]
 #[ignore = "presents fields and independent UIKit controls on an owned simulator"]
 fn fields_match_uikit_and_refuse_trait_mutations() -> Result<()> {
     hourly::catalogue(true)?;
@@ -181,9 +239,7 @@ fn the_queue_question_immediately_follows_the_take_entry() {
     let field = include_str!("../../swift/Field.swift");
     let guard = concat!(
         "guard acknowledgement == nil, let session = session else {\n",
-        "      drainHapticCommands(self)\n",
-        "      drainDeliveryChecks(self)\n",
-        "      drainClipboardWrites(self)\n",
+        "      drainImmediateCommands()\n",
         "      rearmWakeIfClock()\n",
         "      return\n",
         "    }"
@@ -199,7 +255,7 @@ fn the_queue_question_immediately_follows_the_take_entry() {
                 "    #if FIELD\n",
                 "      let queuedEdits = fieldEditsQueued(session)\n",
                 "    #endif\n",
-                "    drainHapticCommands(self)\n"
+                "    let error = taken == nil ? sessionError() : \"\"\n"
             ))
             && field.split_once(helper).is_some_and(|(_, body)| {
                 body.starts_with(concat!(
@@ -352,5 +408,42 @@ fn markdown_editor_links_its_commands_in_a_core_product() -> Result<()> {
     for name in ["exact_mac_markdown(", "exact_mac_markdown_free("] {
         assert_eq!(header.matches(name).count(), 1, "{name}");
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "runs the generated field editor on the iOS simulator"]
+fn decorations_follow_live_edits_and_assignments() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("app.contract");
+    fs::write(&path, include_str!("fields/decorations.contract"))?;
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.decorations","name":"Mentions"}}"#,
+    )?;
+    let app = build::build_app_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "field-decorations",
+        &path,
+    )?;
+    let mut device = Simulator::named("field-decorations")?;
+    device.install(&app)?;
+    let file = "decorations.json";
+    let report = device.documents(&app)?.join(file);
+    if report.exists() {
+        fs::remove_file(report)?;
+    }
+    let pid = device.start(&app, &["--decorations-suite"])?;
+    let result = device.tree(&app, file, pid);
+    device.stop(pid)?;
+    device.delete()?;
+    let result = result?;
+    eprintln!("{result}");
+    assert_eq!(result["failures"], serde_json::json!([]));
+    assert_eq!(result["steps"], 19);
     Ok(())
 }

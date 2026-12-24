@@ -86,23 +86,162 @@ MainActor.assumeIsolated {
   picker.resetForRecycle(newId: 3)
   edit(day(3, 10).timeIntervalSince1970)
   scene.kind = SceneKind.time.rawValue
-  scene.value = "02:30"
   scene.limits = nil
-  apply(3)
-  precondition(picker.datePickerElements == .hourMinute && picker.timeZone == .gmt)
-  precondition(picker.isEnabled && picker.minDate == nil && picker.maxDate == nil)
-  precondition(picker.dateValue.timeIntervalSince1970 == 9_000)
+  let window = NSWindow(
+    contentRect: NSRect(x: 100, y: 300, width: 300, height: 130), styleMask: [.titled],
+    backing: .buffered, defer: false)
+  let time = MacTimePicker(frame: NSRect(x: 40, y: 40, width: 150, height: 32))
+  window.contentView!.addSubview(time)
+  window.makeKeyAndOrderFront(nil)
+  defer { window.orderOut(nil) }
+  @MainActor func update(_ value: String, disabled: Bool = false) {
+    scene.value = value
+    host.views[3] = time
+    host.snapshot = scene
+    time.configure(host, 3, scene, disabled, "Reminder", "reminder")
+    window.displayIfNeeded()
+  }
+  @MainActor func empty() {
+    precondition(time.title == "" && time.image != nil && time.imagePosition == .imageOnly)
+    precondition(
+      time.cell?.accessibilityLabel() == "Reminder" && time.cell?.accessibilityValue() == nil)
+    precondition(host.events.isEmpty)
+  }
+  @MainActor func wait(line: UInt = #line, _ ready: () -> Bool) {
+    let deadline = Date().addingTimeInterval(5)
+    while !ready() && Date() < deadline {
+      _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+    }
+    precondition(ready(), line: line)
+  }
+  @MainActor final class Observer: NSObject {
+    var panel: NSPopover?
+    // An animated popover finishes neither opening nor closing while the display sleeps.
+    @objc func opens(_ note: Notification) {
+      panel = note.object as? NSPopover
+      panel?.animates = false
+    }
+  }
+  let shown = Observer()
+  NotificationCenter.default.addObserver(
+    shown, selector: #selector(Observer.opens),
+    name: NSPopover.willShowNotification, object: nil)
+  defer { NotificationCenter.default.removeObserver(shown) }
+  @MainActor func open(button title: String = String(localized: "Done")) -> (NSDatePicker, NSButton)
+  {
+    shown.panel = nil
+    tap(time)
+    precondition(shown.panel?.isShown == true)
+    func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+    let all = views(shown.panel!.contentViewController!.view)
+    let field = all.compactMap { $0 as? NSDatePicker }.first!
+    let button = all.compactMap { $0 as? NSButton }.first { $0.title == title }!
+    precondition(field.datePickerElements == .hourMinute && field.timeZone == .gmt)
+    return (field, button)
+  }
+  @MainActor func tap(_ button: NSButton) {
+    button.sendAction(button.action, to: button.target)
+  }
+  update("")
+  empty()
+  let (edited, cancel) = open(button: String(localized: "Cancel"))
+  let editor = edited.window!
+  precondition(editor.firstResponder === edited)
+  edited.dateValue = Date(timeIntervalSince1970: 3660)
+  tap(cancel)
+  wait { !editor.isVisible }
+  empty()
+  for anchor in [time as NSView, window.contentView!] {
+    let (field, hidden) = open()
+    let popover = field.window!
+    anchor.isHidden = true
+    tap(hidden)
+    empty()
+    wait { !popover.isVisible }
+    anchor.isHidden = false
+  }
+  let (draft, cancelled) = open()
+  let panel = draft.window!
+  draft.dateValue = Date(timeIntervalSince1970: 3660)
+  update("")
+  precondition(draft.dateValue.timeIntervalSince1970 == 3660)
+  let escape = NSEvent.keyEvent(
+    with: .keyDown, location: .zero, modifierFlags: [],
+    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+    context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false,
+    keyCode: 53)!
+  NSApp.sendEvent(escape)
+  wait { !panel.isVisible }
+  empty()
+  let (outside, _) = open()
+  let popover = outside.window!
+  // Transient popovers observe clicks as AppKit dequeues them.
+  for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+    NSApp.postEvent(
+      NSEvent.mouseEvent(
+        with: kind, location: NSPoint(x: 8, y: 8), modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!,
+      atStart: true)
+    if let e = NSApp.nextEvent(
+      matching: [.leftMouseDown, .leftMouseUp], until: .distantPast, inMode: .default, dequeue: true
+    ) {
+      NSApp.sendEvent(e)
+    }
+  }
+  wait { !popover.isVisible }
+  empty()
+  let (suggested, done) = open()
+  precondition(suggested.minDate == nil && suggested.maxDate == nil)
+  let minute = PickerValue.display(suggested.dateValue, isTime: true)!
+  tap(cancelled)
+  empty()
+  tap(done)
+  tap(done)
+  precondition(host.events == ["input 3 " + minute, "change 3 " + minute])
+  host.events.removeAll()
+  empty()
+  update(minute)
+  precondition(!time.title.isEmpty && time.cell?.accessibilityValue() as? String == time.title)
+  update("13:30")
+  let title = Date(timeIntervalSince1970: 48600).formatted(
+    Date.FormatStyle(date: .omitted, time: .shortened, timeZone: .gmt))
+  precondition(time.image == nil && time.title == title)
+  precondition(time.cell?.accessibilityValue() as? String == title)
+  let (_, saved) = open()
+  update("")
+  empty()
+  let (_, stale) = open()
+  scene.generation += 1
+  update("")
+  let (_, unbounded) = open()
   scene.limits = ExactSceneFormControl(flags: 24, min: 60, max: 90)
-  apply(3)
-  precondition(picker.dateValue.timeIntervalSince1970 == 5400)
-  precondition(host.events.isEmpty)
-  edit(3660)
-  host.snapshot?.blocked = true
-  edit(3720)
-  host.snapshot?.blocked = false
-  host.snapshot?.generation += 1
-  edit(3780)
-  host.views.removeAll()
-  edit(3840)
+  update("")
+  let (limited, accept) = open()
+  precondition(limited.minDate?.timeIntervalSince1970 == 3600)
+  precondition(limited.maxDate?.timeIntervalSince1970 == 5400)
+  for old in [saved, stale, unbounded] { tap(old) }
+  empty()
+  limited.dateValue = Date(timeIntervalSince1970: 3660)
+  tap(accept)
   precondition(host.events == ["input 3 01:01", "change 3 01:01"])
+  host.events.removeAll()
+  update("02:30")
+  let (bounded, blocked) = open()
+  precondition(bounded.dateValue.timeIntervalSince1970 == 5400)
+  host.snapshot?.generation += 1
+  tap(blocked)
+  host.snapshot?.generation = scene.generation
+  host.snapshot?.blocked = true
+  tap(blocked)
+  host.views.removeAll()
+  host.snapshot?.blocked = false
+  tap(blocked)
+  update("", disabled: true)
+  precondition(!time.isEnabled)
+  update("")
+  let (_, recycled) = open()
+  time.resetForRecycle(newId: 4)
+  tap(recycled)
+  empty()
 }

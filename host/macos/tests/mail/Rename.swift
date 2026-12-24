@@ -29,18 +29,40 @@ extension ExactMacAppDelegate {
         sheet.firstResponder === editor, editor.string == expected,
         field.accessibilityLabel() == "Deck name"
       else { fatalError("expected focus on \(expected)") }
+      if fieldID == "name" {
+        // AppKit can select the name before the worker delivers selectText.
+        until("first focus selected \(expected)") {
+          host.snapshot?.text(find("focus")!) == "1|true" && macEditsSettled(host)
+            && editor.selectedRange() == NSRange(location: 0, length: expected.utf16.count)
+        }
+      }
       return editor
     }
-    func click(_ label: String, fieldID: String = "name") {
-      func button(_ view: NSView) -> NSButton? {
+    func key(_ value: String, _ code: UInt16) {
+      let sheet = dialogs.inputWindow!
+      NSApp.sendEvent(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: sheet.windowNumber,
+          context: nil, characters: value, charactersIgnoringModifiers: value, isARepeat: false,
+          keyCode: code)!)
+    }
+    func button(_ label: String) -> NSButton {
+      func search(_ view: NSView) -> NSButton? {
         if let button = view as? NSButton, button.title == label { return button }
-        return view.subviews.lazy.compactMap(button).first
+        return view.subviews.lazy.compactMap(search).first
       }
-      guard let action = button(dialogs.inputWindow!.contentView!) else {
+      guard let action = search(dialogs.inputWindow!.contentView!) else {
         fatalError("missing \(label)")
       }
-      action.performClick(nil)
+      return action
+    }
+    func click(_ label: String, fieldID: String = "name") {
+      button(label).performClick(nil)
       until("dismissal") { window.attachedSheet == nil && dialogs.openDialogCount == 0 }
+      if fieldID == "name" {
+        until("reset selection on close") { host.snapshot?.text(find("focus")!) == "0|false" }
+      }
       guard let field = host.views[find(fieldID)!], field.window === window,
         field.isHiddenOrHasHiddenAncestor
       else { fatalError("prompt field left outside the closed dialog") }
@@ -48,36 +70,159 @@ extension ExactMacAppDelegate {
     let parent = host.views[find("name")!]!.superview!
     let order = parent.subviews
     let editor = open("Practice")
-    editor.selectAll(nil)
     editor.insertText("Lesson", replacementRange: editor.selectedRange())
     editor.insertText("s", replacementRange: editor.selectedRange())
-    click("Save")
+    precondition(
+      dialogs.inputWindow?.defaultButtonCell === button("Save").cell, "Save must be the default")
+    key("\r", 36)
+    until("Return saves the name") { window.attachedSheet == nil && dialogs.openDialogCount == 0 }
     precondition(parent.subviews == order, "Save changed the field’s sibling order")
     until("saved last character") { host.snapshot?.text(find("saved")!) == "Lessons" }
+    for escape in [false, true] {
+      precondition(host.performAccessiblePress(find("discard")!))
+      until("discard alert") { dialogs.inputWindow?.sheetParent === window }
+      let sheet = dialogs.inputWindow!
+      let keep = button("Weiter bearbeiten")
+      let delete = button("Delete")
+      guard sheet.defaultButtonCell === keep.cell, keep.keyEquivalent == "\r",
+        delete.keyEquivalent != "\r", delete.hasDestructiveAction
+      else { fatalError("Return must keep editing even when Delete comes first") }
+      if !escape {
+        precondition(host.performAccessiblePress(find("toggle")!))
+        until("disabled default") { !keep.isEnabled }
+        key("\r", 36)
+        precondition(host.performAccessiblePress(find("toggle")!))
+        until("enabled default") { keep.isEnabled }
+        precondition(sheet.sheetParent === window && delete.isEnabled)
+      }
+      if escape { key("\u{1b}", 53) } else { key("\r", 36) }
+      until("keep editing") { window.attachedSheet == nil && dialogs.openDialogCount == 0 }
+      precondition(host.snapshot?.text(find("saved")!) == "Lessons")
+    }
     let next = open("Lessons")
-    next.selectAll(nil)
-    next.insertText("discard", replacementRange: next.selectedRange())
-    until("draft edit") { host.snapshot?.text(find("draft")!) == "discard" }
+    let sheet = next.window!
+    let name = host.views[find("name")!] as! NSTextField
+    // Programmatic focus selects the whole field in AppKit. Click between letters instead.
+    let caret = NSRange(location: 3, length: 0)
+    let rect = next.firstRect(forCharacterRange: caret, actualRange: nil)
+    let point = sheet.convertPoint(fromScreen: NSPoint(x: rect.midX, y: rect.midY))
+    func mouse(_ type: NSEvent.EventType) -> NSEvent {
+      NSEvent.mouseEvent(
+        with: type, location: point, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: sheet.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+    }
+    precondition(sheet.makeFirstResponder(nil))
+    NSApp.postEvent(mouse(.leftMouseUp), atStart: true)
+    sheet.sendEvent(mouse(.leftMouseDown))
+    until("refocus") { host.snapshot?.text(find("focus")!) == "2|true" && macEditsSettled(host) }
+    let refocused = name.currentEditor() as! NSTextView
+    precondition(refocused.selectedRange() == caret)
+    refocused.insertText("!", replacementRange: refocused.selectedRange())
+    until("edit at caret") { host.snapshot?.text(find("draft")!) == "Les!sons" }
     click("Cancel")
     _ = open("Lessons")
     click("Cancel")
 
-    let pending = open("Lessons", button: "commit", fieldID: "pending")
-    pending.selectAll(nil)
-    pending.insertText("Review", replacementRange: pending.selectedRange())
-    precondition(host.snapshot?.text(find("draft")!) == "Lessons")
+    let checkEditor = open("Lessons")
+    func replace(_ value: String) {
+      checkEditor.selectAll(nil)
+      checkEditor.insertText(value, replacementRange: checkEditor.selectedRange())
+      until("draft \(value)") { host.snapshot?.text(find("draft")!) == value }
+    }
+    let remember = button("Remember")
+    remember.performClick(nil)
+    replace("Personal")
+    precondition(remember.isEnabled && remember.state == .on)
+    replace("Read only")
+    precondition(!remember.isEnabled && remember.state == .off)
+    replace("Personal")
+    precondition(remember.isEnabled)
+    remember.performClick(nil)
+    replace("Locked")
+    precondition(!remember.isEnabled && remember.state == .off)
+    click("Save")
+    until("enabled Save") { host.snapshot?.text(find("saved")!) == "Locked" }
+
+    let pending = open("Locked", button: "commit", fieldID: "pending")
+    pending.insertText(
+      "Review", replacementRange: NSRange(location: 0, length: pending.string.utf16.count))
+    precondition(host.snapshot?.text(find("draft")!) == "Locked")
     click("Save", fieldID: "pending")
     until("change before Save") { host.snapshot?.text(find("saved")!) == "Review" }
+    precondition(host.snapshot?.text(find("remember")!) == "Yes")
 
-    let retiring = open("Review")
+    let deferred = open("Review", button: "commit", fieldID: "pending")
+    let save = button("Save")
+    precondition(host.performAccessiblePress(find("toggle")!))
+    key("\r", 36)
+    until("disabling turn before Return") {
+      !save.isEnabled || window.attachedSheet == nil
+    }
+    guard dialogs.openDialogCount == 1, !save.isEnabled else {
+      fatalError("Return dismissed the prompt during a pending disable")
+    }
+    precondition(host.performAccessiblePress(find("toggle")!))
+    until("re-enabled Save") { save.isEnabled }
+    deferred.selectAll(nil)
+    deferred.deleteBackward(nil)
+    precondition(button("Save").isEnabled)
+    key("\r", 36)
+    until("Return commits empty name") { host.snapshot?.text(find("draft")!) == "" }
+    guard dialogs.openDialogCount == 1, !button("Save").isEnabled else {
+      fatalError("Return closed the prompt after clearing the name")
+    }
+    deferred.insertText("Changed", replacementRange: deferred.selectedRange())
+    precondition(!button("Save").isEnabled)
+    key("\r", 36)
+    until("Return saves the committed name") {
+      window.attachedSheet == nil && host.snapshot?.text(find("saved")!) == "Changed"
+    }
+
+    let retiring = open("Changed")
     let opening = dialogs.openAlerts.values.first!
-    retiring.selectAll(nil)
     retiring.deleteBackward(nil)
     until("removed field") { find("name") == nil }
     until("retired prompt") { window.attachedSheet == nil && dialogs.openDialogCount == 0 }
     dialogs.finishAlert(opening, .alertFirstButtonReturn)
-    precondition(host.snapshot?.text(find("saved")!) == "Review")
+    precondition(host.snapshot?.text(find("saved")!) == "Changed")
     precondition(host.snapshot?.text(find("draft")!) == "")
+
+    func ask(_ initial: NSControl.StateValue) -> NSButton {
+      precondition(host.performAccessiblePress(find("ask")!))
+      until("archive alert") { dialogs.inputWindow?.sheetParent === window }
+      // A background sheet needs the key-window notification to install Return.
+      dialogs.inputWindow!.becomeKey()
+      let box = button("Do not ask again")
+      precondition(box.state == initial && !box.isHiddenOrHasHiddenAncestor)
+      return box
+    }
+    func respond(_ key: String, _ code: UInt16, _ expected: String) {
+      let sheet = dialogs.inputWindow!
+      let event = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: sheet.windowNumber,
+        context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false,
+        keyCode: code)!
+      precondition(sheet.performKeyEquivalent(with: event))
+      until("archive result \(expected)") {
+        window.attachedSheet == nil && dialogs.openDialogCount == 0
+          && host.snapshot?.text(find("result")!) == expected
+      }
+    }
+    let target = host.snapshot!.dialogTarget(find("box")!)!
+    ask(.off).performClick(nil)
+    respond("\r", 36, "1/1/true/true/true")
+    precondition(host.snapshot?.node(target.node)?.generation == target.generation)
+    let cancel = ask(.on)
+    let retired = dialogs.openAlerts.values.first!
+    cancel.performClick(nil)
+    respond("\u{1b}", 53, "1/2/true/false/true")
+    let again = ask(.on)
+    dialogs.finishAlert(retired, .alertFirstButtonReturn)
+    precondition(dialogs.openDialogCount == 1)
+    again.performClick(nil)
+    respond("\r", 36, "2/3/false/false/false")
 
     _ = open("", button: "commit", fieldID: "pending")
     let id = find("pending")!

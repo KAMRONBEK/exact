@@ -61,11 +61,20 @@ Omit credentials, query strings and fragments from the URL.
   fragment. The generated page stages updates and displays the embedded build.
 - Linux reads `delivery.json` only when `host.linux.updates` is set in
   `app.json`. See [Linux signed updates](../../docs/site/pages/platforms/linux.md#signed-updates).
-- The Android hybrid builder (`exact build android` and
-  `toolchain/mobile_worker.py`) does not bundle `delivery.json` yet.
-  If the file is present, `exact build android` warns that the app cannot
-  receive signed updates. The warning also appears with `--plan`. Add
-  `--strict` to stop before packaging.
+- On Android, build from a source checkout. The builder adds the host
+  features it linked to the bundled file's `linked_capabilities`, under
+  `host.android.v1` (see [Sign an Android update](#sign-an-android-update)).
+  Do not declare these names yourself. An app has one
+  `delivery.json`: the builder leaves out a file for another target and
+  warns, so put the file for `android-arm64` in place before an Android
+  build. It refuses the file for an app with
+  a world, `openURL` or requests that start at launch. An installed
+  toolchain has no update library: `exact build android` leaves the file
+  out and warns, also with `--plan`. Add `--strict` to stop before
+  packaging. A bundle for Google Play takes updates like an APK. Google's
+  rules on what an app may download still apply. The APK grows by about
+  6 MB (3 MB compressed), because it holds the update library and an
+  engine for any plan instead of only its own.
 
 ### Create a trust root
 
@@ -77,7 +86,7 @@ those of the app. Include any installed `grants` and `linked_capabilities`.
 {
   "domain": "com.example.notes",
   "channel": "stable",
-  "origin": "https://updates.example.com/notes",
+  "origin": "https://updates.example.com/notes/update.json",
   "target": "ios-arm64",
   "runtime_abi": 1,
   "plan_format": 7,
@@ -158,6 +167,56 @@ that the build writes into the app, such as route sheet heights. A Mac
 app built before the build recorded its features refuses every update
 that lists them; give it a new executable.
 
+### Sign an Android update
+
+An APK runs only the host features its build linked. Build the candidate
+from source with the same `delivery.json`, and take the manifest's parts
+from its APK, which is a ZIP archive:
+
+- Copy `target`, `runtime_abi`, `plan_format`, `grants` and
+  `linked_capabilities` from `assets/delivery.json` unchanged. The last one
+  names the features the candidate's plan selected, its bundled images,
+  fonts and videos with their digests, and the digests of the files in
+  the next step.
+- Copy `assets/delivery-assets.json` as the manifest's `assets`. It names
+  `app.plan`, and `app.ibc` and `vectors.bin` if the app has them. Publish
+  all of them: the installed app takes none of these files from its APK
+  once an update runs.
+- Set `schema` to the versions of the app's saved data that the update
+  reads and writes. For the `schema_version` 1 in `delivery.json` it is
+  `{"min_read": 1, "max_read": 1, "writes": 1}`.
+
+Add `evolution.json` to the assets if you [check the update against the last
+one](#check-one-pair-of-updates). Use the SHA-256 of the manifest's bytes as
+`approved_sha256`, and pass the installed APK's `assets/delivery.json` to
+`exact sign`. Publish the resulting `update.json` at the `origin` URL and
+each blob at `blobs/<sha256>` in the directory that contains it.
+
+The signer and the installed app refuse a manifest without the list, and
+one that names something the installed APK lacks, for example `capability
+host.android.v1.video`. The app keeps its current release. Ship a new APK
+instead, or remove the feature from the update. If the name starts with
+`host.android.v1.schema`, the compiler changed: build the update with the
+Exact version of the APK. An app that has TypeScript in its APK also needs a
+new APK to remove the last of it.
+
+The app checks the origin once in each launch, after its first frame, and
+runs an update from the next launch. It returns to the last release that
+ran for 30 seconds, or to the one in the APK, at once if it cannot open
+the update, and after two launches in a row that crash before their first
+frame or within 30 seconds after it. Android 11 and later tell the app how
+it ended, so memory pressure, a swipe from recents and a reinstall do not
+count. On Android 10, a launch that ends before its first frame counts
+whatever ended it.
+
+A new APK starts with the release inside it and drops the updates that the
+device took for the APK before. It then takes the published update like a
+new install, unless the device had dropped it. A dropped update needs a
+higher sequence to run again, also after a new APK. Before you build an
+APK that is newer than the published update, set `targets_seq_floor` in
+`delivery.json` to that update's sequence. The APK then refuses it and
+every earlier one, and waits for a higher sequence.
+
 ## Check one pair of updates
 
 Use this workflow when a release operator has supplied all of the following.
@@ -191,7 +250,7 @@ and the file receipts. The local result contains `stage/candidate.json` and
 verified blobs. Neither command changes a live origin, verifies that a device
 runs the named predecessor or tests recovery on hardware.
 
-### Check expressions for an iOS build
+### Check expressions and style values for an iOS build
 
 Keep the unsigned `.app`, its sibling `linked-expressions.json` and a
 trusted copy of the release build receipt. Signing changes the executable
@@ -202,7 +261,7 @@ Set `record_sha256` to the 64 hex digits in the build receipt's artifact
 revision for `linked-expressions.json` (omit the `sha256:` prefix). For
 a worker build, use `files["linked-expressions.json"].sha256` from the
 verified `input.json`. Calculating the digest from the record you are
-checking would let edits to the body list pass undetected.
+checking would let edits to the link record pass undetected.
 
 Use the bundled bootstrap, which can differ from the source file.
 
@@ -212,26 +271,42 @@ exact push --check --ios-build "$record_sha256:App.app/App" \
   --candidate next/manifest.json --json
 ```
 
-Require `result.ios_expressions.status` to be `checked` for each compatible
-installed build before signing. Each invocation checks one build. The signer
-runs independently. Pass the same option and bootstrap to `--stage`. For
-a local set, supply the option to both `--check` and `--publish`. Coverage
-must pass before any route stages. Changing or dropping the record invalidates
-approval. An unchanged publication retry acknowledges the earlier check.
+Run the check for each installed build. When the recorded keys match,
+`result.ios_expressions.status` reads `checked` and `result.ios_styles.status`
+reads `partial`. The check covers generated style cases and selected readers.
+Other readers, including display scope and paint options, can still prevent
+the app from opening the plan. Test the signed update on each build through
+an isolated feed before rollout.
 
-A missing or mismatched record stops the command with `not checked`.
+Pass the same option and bootstrap to `--stage`. For a local set, supply
+the option to both `--check` and `--publish`. A missing key stops the
+command before any route stages. Changing or dropping the record
+invalidates approval. An unchanged publication retry acknowledges the
+earlier check.
+
+Use a version 2 record. A missing, mismatched or expression-only record
+stops the command with `not checked`.
 Dynamic world products and separate Canvas archives have no fixed record.
 Omitting the option skips the check and leaves the receipt unchanged.
 
-The check counts missing expression uses in `hello.plan`. If it reports
-`evaluator.body-unlinked`, ship a new binary or revert the edit. Coverage
-cannot establish update safety. It excludes styles and CSS keyframes,
-native providers, imported modules, `app.ibc` execution, origin collection
-writes, other builds and Android. Full `plan_decoding` stays `pending`.
+The check counts missing expression uses and style bindings that need
+a value or reader key absent from the record. Changing `padding-top` from
+`env(safe-area-inset-top)` to `env(safe-area-inset-bottom)` can keep the
+same expression bytes and still need a new style value. Reusing a text
+expression for padding can require a computed length reader. The check also
+catches a first `letter-spacing` without typography support, a computed
+border width on an unlinked edge and changes to linked keyframe stops.
+If the check reports `evaluator.body-unlinked` or `style.value-unlinked`,
+ship a new binary or revert the edit.
+
+Coverage excludes animation playback, runtime results of open style
+expressions, layout admission, native providers, imported modules,
+`app.ibc` execution, origin collection writes, other builds and Android.
+Full `plan_decoding` stays `pending`.
 
 ## Show the release in the app
 
-On iOS and macOS, a build that bundles `delivery.json` checks for
+On iOS, macOS and Android, a build that bundles `delivery.json` checks for
 updates after the first frame and applies a staged release on the next
 launch without an app command.
 

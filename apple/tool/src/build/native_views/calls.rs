@@ -11,7 +11,7 @@ void exact_ibex_local_bridge_free(void *);\n\
 bool exact_ibex_carrier_call_local(void *, void *, const uint8_t *, size_t, const uint8_t *, size_t, void *, void (*)(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t), const uint8_t **, size_t *);\n";
 
 pub const HEADER: &str = "\
-void exact_app_modules_take(void *, void *, bool, void (*)(void *, uint64_t, uint64_t, uint64_t, uint64_t, bool, const uint8_t *, size_t, const uint8_t *, size_t), void (*)(void *, uint64_t));\n\
+void exact_app_modules_take(void *, void *, bool, void (*)(void *, uint64_t, uint64_t, uint64_t, uint64_t, bool, uint32_t, uint32_t, const uint8_t *, size_t, const uint8_t *, size_t), void (*)(void *, uint64_t));\n\
 bool exact_app_modules_live(void *, uint64_t);\n\
 bool exact_app_modules_publish(void *, uint64_t, const uint8_t *, size_t);\n\
 bool exact_app_modules_reply(void *, uint64_t, bool, const uint8_t *, size_t);\n";
@@ -172,15 +172,22 @@ pub(super) fn adapter(schema: &ModuleSchema, module: &str, provider_type: &str, 
         let name = &stream.name;
         let member = codegen::swift_member(name);
         let output = encode(schema, &stream.item);
-        let source = if matches!(stream.contract, StreamContract::LatestValue { .. }) {
-            format!("let (stream, producer) = ExactLatestSamples<{item}>.observe(provider.{member}(context: context), provider.context)\n    defer {{ producer.cancel() }}")
-        } else {
-            format!("let stream: AsyncStream<{item}> = provider.{member}(context: context)")
-        };
+        if matches!(stream.contract, StreamContract::LatestValue { .. }) {
+            writeln!(
+                out,
+                r#"  case {name:?}:
+    let latest = ExactLatestSamples<{item}>(provider.context)
+    return try await latest.observe(provider.{member}(context: context), publish) {{ result in
+      try {output}
+    }}"#
+            )
+            .unwrap();
+            continue;
+        }
         writeln!(
             out,
             r#"  case {name:?}:
-    {source}
+    let stream: AsyncStream<{item}> = provider.{member}(context: context)
     var last: Data?
     for await result in stream {{
       try Swift.Task.checkCancellation()

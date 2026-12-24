@@ -2,38 +2,22 @@
 // superseding, immutable generation directories, live O8/O14 whole-instance transactions,
 // post-commit O9 witness diffing, `restart`/`back`/`quit`, and loopback web+tune server
 // (LLP 1183.009 O6–O17, LLP 1229 D4 Slice 4).
-import { existsSync, mkdirSync, readFileSync, rmdirSync, watch as fsWatch, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmdirSync, watch as fsWatch, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
-import { basename, join, resolve } from 'node:path';
+import { basename, join, posix, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { scanPaths } from '../scripts/determinism.mjs';
 import * as builds from './build-cache.mjs';
-import { Refusal } from './line.mjs';
+import { parseDevArgs, Refusal } from './line.mjs';
 import { pageHeaders } from './place.mjs';
-import { captureSnapshot, copyGenerationArtifacts } from './snapshot.mjs';
+import { captureSnapshot, copyGenerationArtifacts, engineHead, ignoredPreview } from './snapshot.mjs';
 
-const IGNORE_WATCH = /(?:^|\/)(?:target|dist|dist-kept|node_modules|\.git|engine)(?:\/|$)|\.DS_Store$/;
-const DEV_USAGE = 'game dev [--window] [--port N] [--once]';
-
-/** Parses `game dev` CLI arguments; refuses unknown flags with usage. */
-export function parseDevArgs(args = []) {
-  const opts = { window: false, port: 8000, once: false };
-  for (let i = 0; i < args.length; i += 1) {
-    const flag = args[i];
-    if (flag === '--window') opts.window = true;
-    else if (flag === '--once') opts.once = true;
-    else if (flag === '--port') {
-      const next = Number(args[++i]);
-      if (!Number.isInteger(next) || next < 0 || next > 65535) {
-        throw new Refusal(`--port requires an integer 0..65535`, DEV_USAGE);
-      }
-      opts.port = next;
-    } else {
-      throw new Refusal(`game dev has no option "${flag}"`, DEV_USAGE);
-    }
-  }
-  return opts;
+function watchGame(game, snapshotDir, edit) {
+  return fsWatch(game.dir, { recursive: true }, (_, filename) => {
+    if (!filename || !ignoredPreview(String(filename).replace(/\\/g, '/'), game.dir, snapshotDir)) edit();
+  });
 }
+export { parseDevArgs };
 
 /**
  * Spawns a compiled desktop binary with `--reload-stdio` and exposes an async JSONL `O14` client.
@@ -181,55 +165,57 @@ export function createLoopController({
     return rec;
   };
 
+  const transaction = fields => emit({ type: 'transaction', ...fields });
+
+  function discardIfRetired(instance, detached = false) {
+    if (!closed && !detached) return false;
+    instance.kill();
+    return true;
+  }
+
+  function adopt(instance, carried, { allowRestart }) {
+    return instance.call(
+      'adopt',
+      {
+        save_hex: carried.save_hex,
+        allow_restart: allowRestart,
+        held: carried.held ?? '',
+      },
+      { timeoutMs: holdBudgetMs },
+    );
+  }
+
   async function runWitness({ prevGen, carried, candidateForkHash, candidateInstance, tx }) {
+    const witness = (status, details) => emit({
+      type: 'witness',
+      tx,
+      gen: active?.gen,
+      status,
+      ...details,
+    });
     let witnessInst = null;
     try {
       witnessInst = await spawnInstance(prevGen);
       await witnessInst.call('warm', { surface: false }, { timeoutMs: warmBudgetMs });
-      const oldAdopt = await witnessInst.call(
-        'adopt',
-        {
-          save_hex: carried.save_hex,
-          allow_restart: false,
-          held: carried.held ?? '',
-        },
-        { timeoutMs: holdBudgetMs },
-      );
+      const oldAdopt = await adopt(witnessInst, carried, { allowRestart: false });
       if (oldAdopt.paused || oldAdopt.ticks_run === 0) {
-        return emit({
-          type: 'witness',
-          tx,
-          gen: active?.gen,
-          status: 'paused: no tick ran',
-        });
+        return witness('paused: no tick ran');
       }
       if (oldAdopt.fork_hash === candidateForkHash) {
-        return emit({
-          type: 'witness',
-          tx,
-          gen: active?.gen,
-          status: 'no difference in one tick',
+        return witness('no difference in one tick', {
           covers: 'simulation state and emissions (not presentation or setup)',
           forkHash: candidateForkHash,
         });
       }
       const oldFork = await witnessInst.call('forked', {}, { timeoutMs: holdBudgetMs }).catch(() => null);
       const newFork = await candidateInstance.call('forked', {}, { timeoutMs: holdBudgetMs }).catch(() => null);
-      return emit({
-        type: 'witness',
-        tx,
-        gen: active?.gen,
-        status: 'difference in one tick',
+      return witness('difference in one tick', {
         oldForkHash: oldAdopt.fork_hash,
         newForkHash: candidateForkHash,
         hasSaves: Boolean(oldFork?.save_hex && newFork?.save_hex),
       });
     } catch (err) {
-      return emit({
-        type: 'witness',
-        tx,
-        gen: active?.gen,
-        status: 'old program gave no witness',
+      return witness('old program gave no witness', {
         error: err?.message ?? String(err),
       });
     } finally {
@@ -249,8 +235,7 @@ export function createLoopController({
       const built = await build({ snapshotDir, gen, genDir, snap });
       if (closed) return null;
       if (!built?.ok) {
-        return emit({
-          type: 'transaction',
+        return transaction({
           tx: ++txNumber,
           gen,
           ok: false,
@@ -261,26 +246,16 @@ export function createLoopController({
         });
       }
       const inst = await spawnInstance({ gen, genDir, artifact: built.artifact });
-      if (closed) {
-        inst.kill();
-        return null;
-      }
+      if (discardIfRetired(inst)) return null;
       const tWarm = performance.now();
       try {
         await inst.call('warm', { surface }, { timeoutMs: warmBudgetMs });
         const warmMs = Math.round((performance.now() - tWarm) * 100) / 100;
-        if (closed) {
-          inst.kill();
-          return null;
-        }
+        if (discardIfRetired(inst)) return null;
         const started = await inst.call('start', {}, { timeoutMs: holdBudgetMs });
-        if (closed) {
-          inst.kill();
-          return null;
-        }
+        if (discardIfRetired(inst)) return null;
         active = { gen, genDir, artifact: built.artifact, instance: inst };
-        return emit({
-          type: 'transaction',
+        return transaction({
           tx: ++txNumber,
           gen,
           ok: true,
@@ -313,8 +288,7 @@ export function createLoopController({
         const det = await scanPaths([srcDir]);
         if (closed || !active) return null;
         if (!det.ok) {
-          return emit({
-            type: 'transaction',
+          return transaction({
             tx,
             ok: false,
             outcome: 'abandoned',
@@ -368,10 +342,7 @@ export function createLoopController({
     const tWarm = performance.now();
     try {
       cand = await spawnInstance({ gen, genDir, artifact: built.artifact });
-      if (closed || !active) {
-        cand.kill();
-        return null;
-      }
+      if (discardIfRetired(cand, !active)) return null;
       await cand.call('warm', { surface }, { timeoutMs: warmBudgetMs });
     } catch (err) {
       cand?.kill?.();
@@ -387,10 +358,7 @@ export function createLoopController({
     }
     const warmMs = Math.round((performance.now() - tWarm) * 100) / 100;
 
-    if (closed || !active) {
-      cand.kill();
-      return null;
-    }
+    if (discardIfRetired(cand, !active)) return null;
 
     if (superseded) {
       cand.kill();
@@ -404,24 +372,13 @@ export function createLoopController({
     try {
       await old.instance.call('hold', {}, { timeoutMs: holdBudgetMs });
       carried = await old.instance.call('carry', {}, { timeoutMs: holdBudgetMs });
-      const adopted = await cand.call(
-        'adopt',
-        {
-          save_hex: carried.save_hex,
-          allow_restart: true,
-          held: carried.held ?? '',
-        },
-        { timeoutMs: holdBudgetMs },
-      );
+      const adopted = await adopt(cand, carried, { allowRestart: true });
       await cand.call('draw', {}, { timeoutMs: holdBudgetMs });
       const holdMs = Math.round((performance.now() - tHold) * 100) / 100;
       if (holdMs > holdBudgetMs) {
         throw new Error(`hold exceeded ${holdBudgetMs} ms budget (${holdMs} ms)`);
       }
-      if (closed || active !== old) {
-        cand.kill();
-        return null;
-      }
+      if (discardIfRetired(cand, active !== old)) return null;
       await cand.call('show', {}, { timeoutMs: holdBudgetMs });
       await old.instance.end();
 
@@ -504,27 +461,17 @@ export function createLoopController({
       let cand = null;
       try {
         cand = await spawnInstance({ gen: old.gen, genDir: old.genDir, artifact: old.artifact });
-        if (closed) {
-          cand.kill();
-          return null;
-        }
+        if (discardIfRetired(cand)) return null;
         await cand.call('warm', { surface }, { timeoutMs: warmBudgetMs });
-        if (closed) {
-          cand.kill();
-          return null;
-        }
+        if (discardIfRetired(cand)) return null;
         await old.instance.call('hold', {}, { timeoutMs: holdBudgetMs });
         const carried = await old.instance.call('carry', {}, { timeoutMs: holdBudgetMs });
         const started = await cand.call('start', {}, { timeoutMs: holdBudgetMs });
-        if (closed) {
-          cand.kill();
-          return null;
-        }
+        if (discardIfRetired(cand)) return null;
         await old.instance.end();
         kept = { gen: old.gen, genDir: old.genDir, artifact: old.artifact, carried };
         active = { ...old, instance: cand };
-        return emit({
-          type: 'transaction',
+        return transaction({
           tx,
           gen: old.gen,
           ok: true,
@@ -540,8 +487,7 @@ export function createLoopController({
           await old.instance.call('resume', {}, { timeoutMs: holdBudgetMs }).catch(() => {});
         }
         if (closed) return null;
-        return emit({
-          type: 'transaction',
+        return transaction({
           tx,
           gen: old.gen,
           ok: false,
@@ -558,8 +504,7 @@ export function createLoopController({
     return enqueueOp(async () => {
       if (closed) return null;
       if (!kept) {
-        return emit({
-          type: 'transaction',
+        return transaction({
           tx: ++txNumber,
           ok: false,
           outcome: 'refused',
@@ -567,49 +512,22 @@ export function createLoopController({
         });
       }
       const tx = ++txNumber;
-      const target = kept;
+      const { carried, ...target } = kept;
       const old = active;
       const t0 = performance.now();
       let restored = null;
       try {
-        restored = await spawnInstance({
-          gen: target.gen,
-          genDir: target.genDir,
-          artifact: target.artifact,
-        });
-        if (closed) {
-          restored.kill();
-          return null;
-        }
+        restored = await spawnInstance({ ...target });
+        if (discardIfRetired(restored)) return null;
         await restored.call('warm', { surface }, { timeoutMs: warmBudgetMs });
-        if (closed) {
-          restored.kill();
-          return null;
-        }
-        const adopted = await restored.call(
-          'adopt',
-          {
-            save_hex: target.carried.save_hex,
-            allow_restart: false,
-            held: target.carried.held ?? '',
-          },
-          { timeoutMs: holdBudgetMs },
-        );
+        if (discardIfRetired(restored)) return null;
+        const adopted = await adopt(restored, carried, { allowRestart: false });
         await restored.call('draw', {}, { timeoutMs: holdBudgetMs });
-        if (closed) {
-          restored.kill();
-          return null;
-        }
+        if (discardIfRetired(restored)) return null;
         await restored.call('show', {}, { timeoutMs: holdBudgetMs });
         await old?.instance?.end?.().catch(() => {});
-        active = {
-          gen: target.gen,
-          genDir: target.genDir,
-          artifact: target.artifact,
-          instance: restored,
-        };
-        return emit({
-          type: 'transaction',
+        active = { ...target, instance: restored };
+        return transaction({
           tx,
           gen: target.gen,
           ok: true,
@@ -621,8 +539,7 @@ export function createLoopController({
       } catch (err) {
         restored?.kill?.();
         if (closed) return null;
-        return emit({
-          type: 'transaction',
+        return transaction({
           tx,
           gen: target.gen,
           ok: false,
@@ -636,13 +553,7 @@ export function createLoopController({
 
   /** Event-driven filesystem watch (zero polling, Law 10). */
   function startWatching() {
-    if (watcher || closed) return watcher;
-    watcher = fsWatch(game.dir, { recursive: true }, (_event, filename) => {
-      if (!filename || closed) return;
-      const rel = String(filename).replace(/\\/g, '/');
-      if (IGNORE_WATCH.test(rel)) return;
-      notifyChange().catch(() => {});
-    });
+    if (!closed) watcher ??= watchGame(game, snapshotDir, () => notifyChange().catch(() => {}));
     return watcher;
   }
 
@@ -683,22 +594,20 @@ export function createLoopController({
   };
 }
 
-/**
- * Loopback HTTP + SSE server for web `game dev` (`LLP 1183.009` O6–O15; `LLP 1229` D4 Slice 4).
- * Serves immutable `/gen/<n>/*` artifacts, `/dev/web-shell.mjs`, `/dev/web-worker.mjs`,
- * `/dev/reload/stream` SSE, and mounts `tuneHandler` (`/tune/*`) when `looks` are declared.
- */
+// Serve immutable web generations and stream updates on loopback (LLP 1183.009 O7).
 export function startWebReloadServer({
-  game,
+  descriptor,
   cacheRoot,
   port = 0,
   tuneHandler = null,
   keyMap = {},
   defaultArgs,
   files,
+  htmlFile,
 }) {
+  const resources = new Set(files);
   const streams = new Set();
-  let page;
+  let page, pageDigest;
   const gensRoot = join(cacheRoot, 'gen');
   const devRoot = import.meta.dir;
   const webRoot = resolve(import.meta.dir, '../web');
@@ -715,29 +624,47 @@ export function startWebReloadServer({
   // Use the same page input seam as a delivery. The author still owns the module
   // that calls open, and only the reload shell transfers a presentation canvas.
   const host = readFileSync(join(webRoot, 'host.mjs'), 'utf8');
-  const keys = host.match(/\/\* PAGE_KEYS \*\/([\s\S]*?)\/\* PAGE_KEYS_END \*\//);
-  if (!keys) throw new Error('missing page input binding; fix: restore PAGE_KEYS in game/web/host.mjs');
+  const section = (start, end) => {
+    const parts = host.split(start);
+    const body = parts[1]?.split(end);
+    if (parts.length !== 2 || body?.length !== 2) {
+      throw new Error(`expected one section from ${start} to ${end}; fix: check game/web/host.mjs`);
+    }
+    return start + body[0];
+  };
   // Importing the host reserves startup for the author, even if play waits
   // for a button. The default for a bare canvas imports it only as needed.
   const pageHost = `import { mountReloadShell } from '/dev/web-shell.mjs';
+import { decode } from '/dev/bridge-read.mjs';
 const mounted = Promise.withResolvers();
 window.__exactReloadReady = mounted.promise;
 export async function open(canvas, options = {}) {
   if (window.__exactReload?.canvas === canvas) return window.__exactReload.ready;
-  const shell = mountReloadShell(canvas, options, ${JSON.stringify({ keyMap, defaultArgs })}, bind);
+  const shell = mountReloadShell(canvas, options, ${JSON.stringify({ keyMap, defaultArgs })}, bind, publish);
   window.__exactReload = shell;
   mounted.resolve(shell);
   window.__exactReloadReady = Promise.resolve(shell);
   return shell.ready;
 }
 function bind({ canvas, options, keys, BRIDGE, held, contacts, buttons, listen, request, failure }) {
-  ${keys[1]}
+  ${section('const editing =', 'PAGE_KEYS_SETUP')}
+  ${section('/* PAGE_KEYS */', '/* PAGE_KEYS_END */')}
   listen(document, 'visibilitychange', e => { if (document.hidden) release(e); });
+}
+function publish({ bridgeWire, publications, messagesOut }, options, data, report) {
+  const EMBED = false;
+  ${section('const packet =', 'if (EMBED && options.onPacket) return')}
 }`;
+  const generated = new Map([
+    ['/host.mjs', pageHost],
+    ['/dev/bridge-read.mjs', 'const BRIDGE = true;\n' + readFileSync(join(webRoot, 'wire.mjs'), 'utf8')],
+  ]);
   let generation;
   let diagnostic;
 
+  const session = crypto.randomUUID();
   const broadcast = (eventName, payload) => {
+    if (eventName === 'generation') payload = { ...payload, session };
     let chunk = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
     if (eventName === 'generation') {
       chunk = `id: ${crypto.randomUUID()}\n${chunk}`;
@@ -781,8 +708,8 @@ function bind({ canvas, options, keys, BRIDGE, held, contacts, buttons, listen, 
           headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' },
         });
       }
-      if (pathname === '/host.mjs') {
-        return new Response(pageHost, { headers: pageHeaders(Bun.file('host.mjs')) });
+      if (generated.has(pathname)) {
+        return new Response(generated.get(pathname), { headers: pageHeaders(Bun.file('host.mjs')) });
       }
       let file = modules.get(pathname);
       if (pathname.startsWith('/gen/')) {
@@ -794,11 +721,11 @@ function bind({ canvas, options, keys, BRIDGE, held, contacts, buttons, listen, 
         if (await body.exists()) return new Response(body, { headers: pageHeaders(body) });
       }
       if (pathname === '/' || pathname === '/index.html') {
-        const htmlPath = join(game.dir, 'web/index.html');
-        const rawHtml = existsSync(htmlPath)
-          ? readFileSync(htmlPath, 'utf8')
-          : '<!doctype html><meta charset="utf-8"><canvas id="game" width="640" height="360"></canvas>';
+        const entry = page?.get(htmlFile ?? 'web/index.html')?.toString('utf8');
+        const rawHtml = entry?.trim() ? entry :
+          '<!doctype html><meta charset="utf-8"><canvas id="game" width="640" height="360"></canvas>';
         const html = rawHtml + `
+<meta name="exact-page" content="${pageDigest ?? ''}">
 <script type="module">
 window.addEventListener('load', async () => {
   const canvas = document.querySelector('canvas');
@@ -806,6 +733,13 @@ window.addEventListener('load', async () => {
     const { open } = await import('./host.mjs');
     window.game = open(canvas);
   }
+  if (window.__exactReload) return;
+  // The shell follows page changes once it is mounted. Until then a corrected page reloads here.
+  const stream = new EventSource('/dev/reload/stream');
+  stream.addEventListener('generation', event => {
+    if (window.__exactReload) stream.close();
+    else if ((JSON.parse(event.data).pageDigest ?? '') !== '${pageDigest ?? ''}') location.reload();
+  });
 }, { once: true });
 </script>`;
         return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
@@ -814,7 +748,7 @@ window.addEventListener('load', async () => {
         let name;
         try { name = decodeURIComponent(pathname.slice(1)); }
         catch { return new Response('Bad URL', { status: 400 }); }
-        if (page.has(name)) {
+        if (resources.has(name) && page.has(name)) {
           const headers = { ...pageHeaders(Bun.file(name)), 'Cache-Control': 'no-store' };
           return new Response(page.get(name), { headers });
         }
@@ -827,8 +761,11 @@ window.addEventListener('load', async () => {
   return {
     url: `http://127.0.0.1:${server.port}`,
     port: server.port,
-    pageFiles: new Set(files),
-    setPage(next) { page = next; },
+    pageInputs: { descriptor, pageFiles: resources, htmlFile, keyMap, defaultArgs },
+    setPage(next, digest) {
+      page = next;
+      pageDigest = digest;
+    },
     broadcast,
     stop() {
       for (const c of streams) {
@@ -842,23 +779,20 @@ window.addEventListener('load', async () => {
   };
 }
 
-/** The development page uses the game's controls, initial arguments and declared files. */
 export async function loadPageShellOptions(gameDir) {
   const pageFile = join(gameDir, 'page.mjs');
-  if (!existsSync(pageFile)) return { keyMap: {}, defaultArgs: undefined };
-  const mod = await import(`${pathToFileURL(resolve(pageFile)).href}?t=${Date.now()}`);
-  const desc = mod?.default ?? {};
+  const info = lstatSync(pageFile, { throwIfNoEntry: false });
+  if (!info) return { descriptor: null };
+  if (!info.isFile()) throw new Refusal('cannot snapshot page.mjs', 'replace page.mjs with an ordinary file');
+  const descriptor = readFileSync(pageFile, 'utf8');
+  const desc = (await import(`${pathToFileURL(pageFile).href}?t=${Date.now()}`)).default ?? {};
   const keyMap = desc.keys && typeof desc.keys === 'object' ? desc.keys : {};
   const defaultArgs =
     typeof desc.start === 'function' ? desc.start({}) : desc.defaultArgs;
-  return { keyMap, defaultArgs, files: desc.files };
+  return { descriptor, keyMap, defaultArgs, files: desc.files, htmlFile: desc.html && posix.normalize(desc.html) };
 }
 
-/**
- * Serialized, coalescing web build + generation broadcaster used by default `game dev`.
- * Ensures only one generation uses `snapshotDir` at a time, writes both `fixture.wasm` and
- * `schema.mjs` into each immutable `/gen/<id>/`, and broadcasts generations strictly in order.
- */
+// Coalesce edits while the compilers share one snapshot. Publish the Wasm and schema together.
 export function createWebBuildLoop({
   game,
   cacheRoot,
@@ -870,13 +804,15 @@ export function createWebBuildLoop({
   generateSchema,
   signal,
   singleBuild = false,
+  manual = false,
+  output = console,
   env = process.env,
 }) {
   const jobs = Number(env.CARGO_BUILD_JOBS ?? builds.DEFAULT_BUILD_JOBS);
   let currentRun = null;
   let pending = false;
   let published = null;
-  let starting = !singleBuild;
+  let starting = !singleBuild && !manual;
 
   async function runOnce() {
     let stage = 'snapshot';
@@ -898,11 +834,12 @@ export function createWebBuildLoop({
     }
     try {
       const { digest, snapshotMs, page, pageDigest, sourceChanged } = captureSnapshot(game, snapshotDir, {
-        engineCommit, env, pageFiles: webServer.pageFiles, verifySource: starting,
+        engineCommit, env, ...webServer.pageInputs, verifySource: starting,
       });
       starting = false;
-      if (page && !published) webServer.setPage(page);
+      if (page && !published) webServer.setPage(page, pageDigest);
       if (digest === published?.digest) {
+        if (manual) output.log(`game dev: gen ${published.result.gen} unchanged`);
         webServer.broadcast('retry');
         if (published.failedEdit) webServer.broadcast('diagnostic', { message: null });
         published.failedEdit = false;
@@ -945,15 +882,16 @@ export function createWebBuildLoop({
         gen: id,
         digest,
         pageDigest,
+        defaultArgs: webServer.pageInputs?.defaultArgs,
         wasmUrl: `/gen/${id}/fixture.wasm`,
         schemaUrl: `/gen/${id}/schema.mjs`,
         snapshotMs,
         ...timings,
       };
-      if (page) webServer.setPage(page);
+      if (page) webServer.setPage(page, pageDigest);
       webServer.broadcast('generation', info);
       published = { digest, result: { ok: true, ...info } };
-      console.log(`game dev: gen ${id} ready (snapshot ${snapshotMs} ms, compile ${timings.compileMs} ms, schema ${timings.schemaMs} ms)`);
+      output.log(`game dev: gen ${id} ready (snapshot ${snapshotMs} ms, compile ${timings.compileMs} ms, schema ${timings.schemaMs} ms)`);
       return published.result;
     } catch (error) {
       if (pending || signal?.aborted) return;
@@ -962,8 +900,8 @@ export function createWebBuildLoop({
       const ms = stage === 'build' ? timings.compileMs : stage === 'schema' ? timings.schemaMs : undefined;
       const problem = `${stage} failed${ms == null ? '' : ` (${ms} ms)`}: ${detail}`;
       if (singleBuild) throw new Refusal(problem, 'correct the error and run ./game dev --once again');
-      const message = `${problem}\nfix: correct the error and save again to retry`;
-      console.error(`game dev: ${message}`);
+      const message = `${problem}\nfix: correct the error and ${manual ? 'send reload' : 'save again'} to retry`;
+      output.error(`game dev: ${message}`);
       webServer.broadcast('diagnostic', { stage, message, ...timings });
       return { ok: false, stage, message, ...timings };
     }
@@ -1026,13 +964,29 @@ export async function dev(game, args = [], seams = {}) {
   }
 }
 
-async function runDev(game, opts, seams, env, cacheRoot, buildRoot, signal) {
-  const commit =
-    game.line ??
-    Bun.spawnSync(['git', '-C', game.engine, 'rev-parse', 'HEAD'], { stdout: 'pipe' })
-      .stdout.toString()
-      .trim();
+// Keep a chunk's complete commands together so adjacent reloads share one snapshot.
+async function* commandBatches(signal, input = Bun.stdin.stream()) {
+  const reader = input.getReader();
+  const cancel = () => reader.cancel();
+  signal.addEventListener('abort', cancel);
+  const decoder = new TextDecoder();
+  let pending = '';
+  try {
+    while (!signal.aborted) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      const lines = (pending + decoder.decode(value, { stream: true })).split('\n');
+      pending = lines.pop();
+      if (lines.length) yield lines.map(line => line.trim());
+    }
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    reader.releaseLock();
+  }
+}
 
+async function runDev(game, opts, seams, env, cacheRoot, buildRoot, signal) {
+  const commit = game.line ?? engineHead(game.engine);
   const shared = { game, cacheRoot, snapshotDir: join(buildRoot, 'snapshot'), engineCommit: commit, env };
   const forTarget = (target, compile) => {
     const key = builds.buildCacheKey({ engineCommit: commit, target });
@@ -1041,7 +995,7 @@ async function runDev(game, opts, seams, env, cacheRoot, buildRoot, signal) {
   };
 
   if (opts.window) {
-    const compile = forTarget('host', builds.compileNativeCandidate);
+    const compile = seams.compileNative ?? forTarget('host', builds.compileNativeCandidate);
     const loop = createLoopController({
       ...shared,
       build: async ({ snapshotDir, genDir }) => {
@@ -1050,10 +1004,9 @@ async function runDev(game, opts, seams, env, cacheRoot, buildRoot, signal) {
         const copied = copyGenerationArtifacts([{ from: res.artifactPath, to: basename(res.artifactPath) }], genDir);
         return { ok: true, compileMs: res.compileMs, artifact: copied.files[0] };
       },
-      spawnInstance: ({ artifact }) => spawnNativeInstance(artifact, { env }),
+      spawnInstance: seams.spawnInstance ?? (({ artifact }) => spawnNativeInstance(artifact, { env })),
       onRecord: rec => console.log(JSON.stringify(rec)),
     });
-    let input;
     signal.addEventListener('abort', () => loop.close());
     try {
       const first = await loop.start();
@@ -1062,13 +1015,8 @@ async function runDev(game, opts, seams, env, cacheRoot, buildRoot, signal) {
       if (opts.once) return first;
       loop.startWatching();
       console.log('game dev: watching (commands: restart | back | quit)');
-      const decoder = new TextDecoder();
-      input = Bun.stdin.stream().getReader();
-      signal.addEventListener('abort', () => input.cancel());
-      while (!signal.aborted) {
-        const { value, done } = await input.read();
-        if (done) return;
-        for (const word of decoder.decode(value).split('\n').map(s => s.trim())) {
+      for await (const batch of commandBatches(signal, seams.input)) {
+        for (const word of batch) {
           if (word === 'quit' || signal.aborted) return;
           if (word === 'restart') await loop.restart();
           else if (word === 'back') await loop.back();
@@ -1076,18 +1024,20 @@ async function runDev(game, opts, seams, env, cacheRoot, buildRoot, signal) {
       }
     } finally {
       await loop.close();
-      input?.releaseLock();
     }
     return;
   }
 
   const page = await loadPageShellOptions(game.dir);
-  const webServer = startWebReloadServer({ game, cacheRoot, port: opts.port, ...page });
+  const webServer = startWebReloadServer({ cacheRoot, port: opts.port, ...page });
+  const output = seams.output ?? console;
   const buildLoop = createWebBuildLoop({
     ...shared,
     signal,
     webServer,
+    output,
     singleBuild: opts.once,
+    manual: opts.stdin,
     compileWasm: seams.compileWasm ?? forTarget('wasm32', builds.compileWasmCandidate),
     compileSchema: seams.compileSchema ?? forTarget('host', builds.compileSchemaCandidate),
     generateSchema: seams.generateSchema ?? forTarget('host', builds.generateSchemaSource),
@@ -1095,13 +1045,21 @@ async function runDev(game, opts, seams, env, cacheRoot, buildRoot, signal) {
 
   let watcher;
   try {
-    if (opts.once) return await buildLoop.trigger();
-    watcher = fsWatch(game.dir, { recursive: true }, (_ev, filename) => {
-      if (!filename || !IGNORE_WATCH.test(String(filename).replace(/\\/g, '/'))) buildLoop.trigger();
-    });
-    console.log(`game dev: serving ${webServer.url}`);
-    await buildLoop.trigger();
-    if (!signal.aborted) await (seams.stopped ?? once(signal, 'abort'));
+    if (opts.once || signal.aborted) return await buildLoop.trigger();
+    if (!opts.stdin) watcher = watchGame(game, shared.snapshotDir, buildLoop.trigger);
+    output.log(`game dev: serving ${webServer.url}`);
+    const first = buildLoop.trigger();
+    if (opts.stdin) {
+      for await (const batch of commandBatches(signal, seams.input)) {
+        for (const word of batch) {
+          if (word === 'reload') buildLoop.trigger();
+          else if (word) output.error('game dev: send reload on its own line');
+        }
+      }
+    } else {
+      await first;
+      if (!signal.aborted) await (seams.stopped ?? once(signal, 'abort'));
+    }
   } finally {
     watcher?.close();
     webServer.stop();

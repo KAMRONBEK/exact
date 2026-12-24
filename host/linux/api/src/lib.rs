@@ -9,6 +9,7 @@ pub mod delivery;
 #[cfg(feature = "script")]
 pub mod documents;
 mod images;
+mod local;
 mod metadata;
 #[cfg(feature = "bundled-page")]
 pub mod page;
@@ -33,7 +34,11 @@ pub mod origin;
 pub use artwork::illustration;
 use exact_plan::{BindingKind, Plan};
 use exact_schema::{NodeType, PropId, StyleId};
-pub use images::{open_window, origin as http_origin, png, png_pixels, raster, Images, Raster};
+pub use images::{
+    open_window, origin as http_origin, png, png_pixels, raster, sources as image_sources, Images,
+    Raster,
+};
+pub use local::{Binding, Row};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
@@ -60,20 +65,6 @@ pub struct App {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub vectors: std::collections::BTreeMap<u32, Vec<u8>>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Binding {
-    pub version: u32,
-    pub url: String,
-    pub rows: Vec<Row>,
-}
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Row {
-    pub id: u32,
-    pub title: String,
-}
-
 #[derive(Clone, Debug)]
 pub enum Payload {
     #[cfg(feature = "providers")]
@@ -153,14 +144,6 @@ pub fn reads_page(plan: &Plan) -> bool {
     plan.sources.iter().any(|s| plan.str(s.name) == "exactPage")
 }
 
-fn viewport_only(plan: &Plan) -> bool {
-    plan.fetches.is_empty()
-        && plan
-            .sources
-            .iter()
-            .all(|s| plan.str(s.name) == "exactViewport")
-}
-
 #[derive(Default, PartialEq)]
 struct Interactions {
     motion: bool,
@@ -176,6 +159,7 @@ fn command_control(name: &str) -> bool {
 }
 
 fn interactions(plan: &Plan, drawing: bool) -> Interactions {
+    use exact_core_plan::BindingKey;
     use PropId::*;
     let mut motion = false;
     let commands = presenter::commands(plan);
@@ -187,14 +171,8 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
             Some(ReorderFor | ReorderGroup | HeightDragFor) => motion = true,
             Some(AccessibilityKeyShortcuts) => collection_commands |= !drawing,
             Some(MenuPlacement | MenuRemove | MenuKeys | Title) => collection_commands = true,
-            Some(Type) => {
-                if let Some(id) =
-                    exact_core_plan::direct(plan.code(b.expr), exact_plan::Opcode::Str)
-                {
-                    let name = plan.str(exact_plan::StrId(id));
-                    collection_commands |= command_control(name);
-                }
-            }
+            Some(SemanticTag) => collection_commands |= b.direct_text(plan) == Some("label"),
+            Some(Type) => collection_commands |= b.direct_text(plan).is_some_and(command_control),
             _ => {}
         }
     }
@@ -212,17 +190,9 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     }
 }
 
-use presenter::package_protocol;
-pub use presenter::{field_groups, DataWindow, MotionWindow};
+pub use presenter::{field_groups, DataWindow, MotionWindow, VIDEO_REFUSAL};
+use presenter::{package_protocol, viewport_only};
 mod presenter;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Source {
-    version: u32,
-    url: String,
-    seed: String,
-}
 
 pub fn describe(root: &Path, plan: &Plan, dev: bool) -> Result<App, String> {
     describe_inner(root, plan, dev, None)
@@ -277,18 +247,7 @@ fn describe_inner(
         if app["id"].as_str().is_none() {
             return Err("local storage requires an explicit app id".into());
         }
-        let Source { version, url, seed } = serde_json::from_value(binding.clone())
-            .map_err(|e| format!("Linux data binding: {e}"))?;
-        let file = root
-            .join(seed)
-            .canonicalize()
-            .map_err(|e| format!("local seed: {e}"))?;
-        if !file.starts_with(root.canonicalize().map_err(|e| e.to_string())?) || !file.is_file() {
-            return Err("local seed must be an app file".into());
-        }
-        let rows = serde_json::from_slice(&fs::read(file).map_err(|e| e.to_string())?)
-            .map_err(|e| format!("local seed: {e}"))?;
-        local = Some(Binding { version, url, rows });
+        local = Some(Binding::read(root, binding)?);
     }
     let mut vectors = std::collections::BTreeMap::new();
     if exact_core_link::plan_uses_vectors(plan) {
@@ -389,7 +348,7 @@ fn window_sources(
             return Err("duplicate Linux data source".into());
         }
         if matches!(name, "exactPage" | "exactViewport") {
-            if !provider.data_commands() {
+            if !provider.data_commands() && !plan.split_source(source.name) {
                 return Err("Linux window facts require a window presenter".into());
             }
             ids.insert(id);
@@ -460,7 +419,7 @@ fn network(app: &App, plan: &Plan) -> Result<(), String> {
 pub fn desktop_links() -> exact_core_plan::Links {
     exact_core_plan::Links {
         native: Some(&exact_core_plan::native_tables::NativeTables::GTK),
-        ..exact_core_link::dynamic_images(exact_core_plan::StyleColumn::Neutral)
+        ..exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true)
     }
 }
 
@@ -657,15 +616,12 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         }
     }
     if let Some(world) = app.world {
+        let images = &app.images.files;
         if app.payload.is_some()
             || app.binding.is_some()
             || motion
             || app.images.remote()
-            || app
-                .images
-                .files
-                .keys()
-                .any(|key| !key.starts_with("symbol:"))
+            || images.keys().any(|key| !key.starts_with("symbol:"))
             || !app.vectors.is_empty()
             || p.sources.len() != 1
             || p.str(p.sources[0].name) != "exactSurface"
@@ -701,12 +657,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         Some(Payload::Providers(_)) => providers::links(p),
         _ => desktop_links(),
     };
-    let admission = links.admit(p)?;
-    if !admission.missing.is_empty() {
-        return Err(format!(
-            "Linux engine does not admit {:?}",
-            admission.missing
-        ));
+    let missing = links.admit(p)?.missing;
+    if !missing.is_empty() {
+        return Err(presenter::unsupported(p, missing));
     }
     if !p.modules.is_empty() && !linked {
         return Err("Linux needs native implementations of the app-owned modules. Use an entry without those packages on this host.".into());
@@ -909,6 +862,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         ) && !(linked && kind == NodeType::NativeView)
             && !((app.world.is_some() || drawing) && kind == NodeType::Canvas)
         {
+            if kind == NodeType::Video && !exact_core_plan::native_tables::is_audio(p, &n) {
+                return Err(VIDEO_REFUSAL.into());
+            }
             return Err(format!("Linux alpha does not support {}", kind.name()));
         }
     }
@@ -1107,6 +1063,13 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 if timed && matches!(prop, Datetime | TimeFormat) {
                     continue;
                 }
+                if prop == NavigationSplit
+                    && !p.route_splits.is_empty()
+                    && exact_core_plan::literal_value(p, &b)
+                        .is_some_and(|v| v.as_str() == Some("placeholder"))
+                {
+                    continue;
+                }
                 if linked && matches!(prop, NativeViewModuleName | NativeViewProps) {
                     continue;
                 }
@@ -1285,74 +1248,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             Ok(())
         }
         None => network(app, p),
-        Some(local) => {
-            let mut slots = window_sources(p, presenter)?;
-            let url = local.url.as_str();
-            let item = format!("{url}/{{id}}");
-            let mut expected = vec![
-                ("GET", url, ""),
-                ("GET", item.as_str(), ""),
-                ("PATCH", item.as_str(), "json"),
-            ];
-            let mut ids = std::collections::BTreeSet::new();
-            if local.version != 1
-                || !url.starts_with("https://")
-                || url.ends_with('/')
-                || p.sources.len() != slots.len() + 3
-                || local.rows.is_empty()
-                || local
-                    .rows
-                    .iter()
-                    .any(|r| r.id == 0 || r.title.contains(['\0', '\n', '\r']) || !ids.insert(r.id))
-            {
-                return Err("local v1 requires a nonempty list with distinct positive ids and three sources".into());
-            }
-            for f in p.fetches.iter() {
-                if f.source.0 as usize >= p.sources.len() || !slots.insert(f.source.0 as usize) {
-                    return Err("unbound local source".into());
-                }
-                let op = (p.str(f.method), p.str(f.url), p.str(f.body));
-                let index = expected
-                    .iter()
-                    .position(|r| *r == op)
-                    .ok_or("unbound local request")?;
-                let parameters: Vec<_> = f
-                    .params
-                    .iter()
-                    .map(|id| p.str(p.fetch_part(id).name))
-                    .collect();
-                let names: &[&str] = if op.0 == "PATCH" {
-                    &["id", "title"]
-                } else if op.1 == url {
-                    &[]
-                } else {
-                    &["id"]
-                };
-                if !f.headers.is_empty() || parameters != names {
-                    return Err("unexpected local request options".into());
-                }
-                expected.remove(index);
-            }
-            if !expected.is_empty() {
-                return Err("missing local request".into());
-            }
-            Ok(())
-        }
+        Some(local) => local.covers(p, window_sources(p, presenter)?),
     }
 }
 
-impl Binding {
-    pub fn fingerprint(&self) -> String {
-        let ids = self.rows.iter().map(|r| r.id).collect::<Vec<_>>();
-        format!(
-            "{:x}",
-            Sha256::digest(format!(
-                "v{}/id:u32/title:string/{}/{ids:?}",
-                self.version, self.url
-            ))
-        )
-    }
-}
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Header<A = App> {

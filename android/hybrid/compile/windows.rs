@@ -13,17 +13,32 @@ pub(crate) const KOTLIN: &str = "android/hybrid/app/src/main/java/exact/android"
 
 #[derive(Default)]
 pub(crate) struct Features {
+    localized: bool,
     stub_inputs: bool,
+    field_length: bool,
+    field_scheme: bool,
+    caret: bool,
+    keyboard: bool,
+    tap_positions: bool,
     images: bool,
     image_sizes: bool,
     paragraphs: bool,
     inline_controls: bool,
+    link_role: bool,
+    progress: bool,
     decoration: bool,
+    overflow: bool,
+    scroll_snap: bool,
     rounded_clips: bool,
     gradients: bool,
+    backdrop_blur: bool,
+    material_backdrop: bool,
     child_order: bool,
+    select: bool,
     tier2: bool,
     colours: bool,
+    viewport_scheme: bool,
+    set_scheme: bool,
     material: Option<String>,
     pub link_flags: Vec<&'static str>,
 }
@@ -44,43 +59,59 @@ impl Features {
         let images = link::plan_uses_images(plan);
         let image_sizes = exact_core_plan::native_tables::uses_image_sizes(plan);
         let tier2 = link::plan_needs_tier2_text(plan);
-        let colours = link::plan_uses_colour_roles(plan);
+        let colours = link::plan_uses_android_palette(plan);
         let material = link::material_sp(plan);
         let decoration = link::plan_uses_text_decoration(plan);
+        let typography =
+            tier2 || images || material.is_some() || link::plan_uses_android_typography(plan);
+        let keyboard = crate::uses_ime(plan);
+        let scheme = link::plan_uses_color_scheme(plan);
+        let caret = link::binds_style(plan, &[exact_core_plan::vocab::StyleId::CaretColor]);
+        let admission = caret || scheme || link::plan_uses_accent_color(plan);
         let mut flags = vec!["--cfg=exact_android_canvas", "--cfg=exact_native"];
-        if !colours {
-            flags.push("--cfg=exact_no_scene_colours");
+        flags.extend(
+            plan.takes_mouse_record()
+                .then_some("--cfg=exact_press_detail"),
+        );
+        let localized = plan.locale.is_some();
+        if localized {
+            flags.extend(["--cfg=exact_localized", "--cfg=exact_wall_clock"]);
         }
-        if tier2 || images || material.is_some() || link::plan_uses_android_typography(plan) {
-            flags.push("--cfg=exact_typography");
-        }
-        if decoration {
-            flags.push("--cfg=exact_text_decoration");
-        }
-        if tier2 {
-            flags.push("--cfg=exact_tier2_text");
-        }
-        if images {
-            flags.push("--cfg=exact_canvas_images");
-        }
-        if image_sizes {
-            flags.push("--cfg=exact_android_image_sizes");
-        }
-        if link::plan_uses_color_scheme(plan) || link::plan_uses_accent_color(plan) {
-            flags.push("--cfg=exact_scene_admission");
-        }
+        flags.extend((!colours).then_some("--cfg=exact_no_scene_colours"));
+        flags.extend(typography.then_some("--cfg=exact_typography"));
+        flags.extend(decoration.then_some("--cfg=exact_text_decoration"));
+        flags.extend(tier2.then_some("--cfg=exact_tier2_text"));
+        flags.extend(images.then_some("--cfg=exact_canvas_images"));
+        flags.extend(image_sizes.then_some("--cfg=exact_android_image_sizes"));
+        flags.extend(admission.then_some("--cfg=exact_scene_admission"));
+        flags.extend(caret.then_some("--cfg=exact_caret_color"));
         Self {
+            localized,
             stub_inputs: !crate::uses_single_line_inputs(plan),
+            field_length: exact_core_plan::native_tables::uses_field_length(plan),
+            keyboard,
+            field_scheme: scheme && keyboard,
+            caret,
+            tap_positions: plan.uses_tap_positions(),
             images,
             image_sizes,
             tier2,
             gradients: link::plan_uses_gradient(plan),
+            backdrop_blur: link::plan_uses_progressive_blur(plan),
+            material_backdrop: crate::needs_material_backdrop(plan),
+            overflow: link::plan_uses_android_overflow(plan),
+            scroll_snap: exact_core_plan::native_tables::uses_scroll_snap(plan),
             rounded_clips: link::plan_uses_android_rounded_clips(plan),
             child_order: crate::needs_child_order(plan),
+            select: link::plan_uses_select(plan),
             paragraphs: link::plan_uses_paragraphs(plan),
             inline_controls: link::plan_uses_inline_controls(plan),
+            link_role: link::plan_uses_link_role(plan),
+            progress: link::plan_uses_android_progress(plan),
             decoration,
             colours,
+            viewport_scheme: crate::reads_viewport_scheme(plan),
+            set_scheme: link::plan_uses_set_scheme(plan),
             material,
             link_flags: flags,
         }
@@ -88,6 +119,15 @@ impl Features {
 
     pub(crate) fn jni_map(&self) -> String {
         let mut map = String::from("{ global: Java_exact_android_Native_*;");
+        if self.localized {
+            map.push_str(" Java_exact_android_WallClockNative_*;");
+        }
+        if self.viewport_scheme {
+            map.push_str(" Java_exact_android_WindowScheme_setDark;");
+        }
+        if self.set_scheme {
+            map.push_str(" Java_exact_android_SchemeNative_take;");
+        }
         if self.colours {
             map.push_str(" Java_exact_android_DynamicPaletteNative_*;");
         }
@@ -100,6 +140,10 @@ impl Features {
 
     pub(crate) fn kotlin_sources(&self, src: &Path, dir: &Path) -> Result<Vec<PathBuf>> {
         let mut sources = kotlin_files(src)?;
+        if self.link_flags.contains(&"--cfg=exact_press_detail") {
+            sources.retain(|p| !p.ends_with("PressDetailStub.kt"));
+            sources.push(src.join("press/PressDetail.kt"));
+        }
         if self.stub_inputs {
             sources.retain(|p| !p.ends_with("InputEditText.kt"));
             sources.push(src.join("fields/InputEditTextStub.kt"));
@@ -110,37 +154,44 @@ impl Features {
         } else if src.join("Tier2HostStub.kt").is_file() {
             sources.retain(|p| !p.ends_with("Tier2Shaper.kt"));
         }
-        if self.rounded_clips {
-            sources.retain(|p| !p.ends_with("RoundedClipsStub.kt"));
-            sources.push(src.join("scroll/RoundedClips.kt"));
+        if self.localized {
+            sources.push(src.join("clock/OffsetWakeStub.kt"));
+            sources.push(src.join("clock/InstalledVersionStub.kt"));
+            sources.push(src.join("clock/PreferredLanguages.kt"));
         }
-        if self.child_order {
-            sources.retain(|p| !p.ends_with("ChildOrderStub.kt"));
-            sources.push(src.join("order/ChildOrder.kt"));
-        }
-        if self.gradients {
-            sources.retain(|p| !p.ends_with("ExactGradientsStub.kt"));
-            sources.push(src.join("gradients/ExactGradients.kt"));
-        }
-        if self.colours {
-            sources.retain(|p| !p.ends_with("ExactDynamicPaletteStub.kt"));
-            sources.push(src.join("colours/ExactDynamicPalette.kt"));
-        }
-        if self.paragraphs {
-            sources.retain(|p| !p.ends_with("ParagraphStub.kt"));
-            sources.push(src.join("paragraph/Paragraph.kt"));
-        }
-        if self.inline_controls {
-            sources.retain(|p| !p.ends_with("InlineControlsStub.kt"));
-            sources.push(src.join("paragraph/InlineControls.kt"));
-        }
-        if self.inline_controls || self.rounded_clips {
-            sources.retain(|p| !p.ends_with("VirtualHitTestStub.kt"));
-            sources.push(src.join("geometry/VirtualHitTest.kt"));
-        }
-        if self.decoration {
-            sources.retain(|p| !p.ends_with("TextDecorationStub.kt"));
-            sources.push(src.join("text/TextDecoration.kt"));
+        let hit_test = self.inline_controls || self.rounded_clips;
+        for (selected, directory, name) in [
+            (self.localized, "clock", "ExactWallClock"),
+            (self.overflow, "scroll", "WheelScroll"),
+            (self.overflow, "scroll", "SceneOverflow"),
+            (self.scroll_snap, "scroll", "ScrollSnap"),
+            (self.rounded_clips, "scroll", "RoundedClips"),
+            (self.child_order, "order", "ChildOrder"),
+            (self.select, "pickers", "SelectMenu"),
+            (self.gradients, "gradients", "ExactGradients"),
+            (self.material_backdrop, "glass", "MaterialBackdrop"),
+            (self.progress, "controls", "Progress"),
+            (self.backdrop_blur, "backdrop", "ExactBackdropBlur"),
+            (self.colours, "colours", "ExactDynamicPalette"),
+            (self.viewport_scheme, "scheme", "WindowScheme"),
+            (self.set_scheme, "scheme", "AppScheme"),
+            (self.paragraphs, "paragraph", "Paragraph"),
+            (self.inline_controls, "paragraph", "InlineControls"),
+            (self.link_role, "links", "LinkRole"),
+            (self.images && self.image_sizes, "images", "ImageSizes"),
+            (hit_test, "geometry", "VirtualHitTest"),
+            (self.decoration, "text", "TextDecoration"),
+            (self.keyboard, "keyboard", "KeyboardMotion"),
+            (self.tap_positions, "gestures", "TapPositions"),
+            (self.field_length, "fields", "FieldLength"),
+            (self.field_scheme, "fields", "FieldScheme"),
+            (self.caret, "fields", "Caret"),
+        ] {
+            if selected {
+                let stub = format!("{name}Stub.kt");
+                sources.retain(|p| !p.ends_with(&stub));
+                sources.push(src.join(directory).join(format!("{name}.kt")));
+            }
         }
         if let Some(samples) = &self.material {
             sources.retain(|p| !p.ends_with("WindowFont.kt"));
@@ -154,12 +205,13 @@ impl Features {
             sources.retain(|p| {
                 !p.ends_with("ExactSymbolStub.kt") && !p.ends_with("ImageStoreStub.kt")
             });
-            if self.image_sizes {
-                sources.retain(|p| !p.ends_with("ImageSizesStub.kt"));
-                sources.push(src.join("images/ImageSizes.kt"));
-            }
             sources.push(src.join("symbols/ExactSymbolRenderer.kt"));
-            for name in ["AppFiles.kt", "ImageDiskCache.kt", "ImageStore.kt"] {
+            for name in [
+                "AppFiles.kt",
+                "AppImages.kt",
+                "ImageDiskCache.kt",
+                "ImageStore.kt",
+            ] {
                 sources.push(src.join("images").join(name));
             }
             let hybrid = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hybrid");
@@ -178,6 +230,7 @@ pub(crate) fn check_host_api<'a>(
 ) -> Result<()> {
     use crate::hybrid_verify::{dex_entry_index, order_dex, HYBRID_LIB};
     let mut library = None;
+    let mut plan = None;
     let mut dex = Vec::new();
     for item in entries {
         let item = item?;
@@ -185,6 +238,8 @@ pub(crate) fn check_host_api<'a>(
             if library.replace(item.data).is_some() {
                 return Err(format!("Duplicate {HYBRID_LIB}. Restage the Android host."));
             }
+        } else if item.name == crate::hybrid_verify::HYBRID_PLAN {
+            plan = Some(Plan::decode(item.data).map_err(|e| format!("Invalid Android plan: {e}"))?);
         } else if let Some(index) = dex_entry_index(item.name) {
             dex.push((index, item.data));
         }
@@ -196,7 +251,8 @@ pub(crate) fn check_host_api<'a>(
     for &(_, bytes) in &dex {
         crate::game::collect_dex_classes(bytes, &mut classes)?;
     }
-    crate::plan::check_child_order(&classes, exports)?;
+    let plan = plan.ok_or("Missing app.plan. Restage the Android host.")?;
+    crate::plan::check_scene_wire(&plan, &classes, exports)?;
     check_host_dex(&classes, &dex, min_sdk, from_jars)
 }
 
@@ -338,20 +394,23 @@ pub(crate) fn compile_rust(
             .args(features.tier2.then_some("--tier2")),
         "generate Android core links",
     )?;
-    if !features.stub_inputs {
-        flags.push("--cfg=exact_single_line_inputs");
-    }
-    if features.colours {
-        flags.push("--cfg=exact_dynamic_colours");
-    }
-    if features.child_order {
-        flags.push("--cfg=exact_android_child_order");
-    }
-    if features.gradients {
-        flags.push("--cfg=exact_gradients");
-    }
-    if features.material.is_some() {
-        flags.push("--cfg=exact_material_type");
+    for (selected, flag) in [
+        (features.field_length, "--cfg=exact_field_length"),
+        (features.field_scheme, "--cfg=exact_field_scheme"),
+        (!features.stub_inputs, "--cfg=exact_single_line_inputs"),
+        (features.colours, "--cfg=exact_dynamic_colours"),
+        (features.viewport_scheme, "--cfg=exact_viewport_scheme"),
+        (features.set_scheme, "--cfg=exact_app_scheme"),
+        (features.child_order, "--cfg=exact_android_child_order"),
+        (features.select, "--cfg=exact_select_control"),
+        (features.gradients, "--cfg=exact_gradients"),
+        (features.material_backdrop, "--cfg=exact_material_backdrop"),
+        (features.backdrop_blur, "--cfg=exact_backdrop_blur"),
+        (features.material.is_some(), "--cfg=exact_material_type"),
+    ] {
+        if selected {
+            flags.push(flag);
+        }
     }
     let script = format!("-Clink-arg=--version-script={}", map.display());
     flags.extend([
@@ -368,6 +427,7 @@ pub(crate) fn compile_rust(
         command("build", "exact-android")
             .args(features.paragraphs.then_some("--features=inline-text"))
             .args(features.tier2.then_some("--features=tier2-text"))
+            .args(features.select.then_some("--features=select"))
             .args(["--target", RUST_TARGET])
             .args(["--config", "profile.host-dev.strip=false"])
             .env("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", clang)
@@ -411,15 +471,18 @@ fn compile_for(
     installed: bool,
 ) -> Result<(Plan, Option<PathBuf>)> {
     let source = app.join("app.contract");
-    let Ok(contract::PortCompiled::Ordinary(plan, _)) =
+    let Ok(contract::PortCompiled::Ordinary(mut plan, map)) =
         contract::compile_path_ported_for_target(&source, "android")
     else {
         return Err("The Windows Android builder requires a plain Contract app.".into());
     };
+    map.select_native_scroll_views(&mut plan, "android", |_, _| ());
     let pack = pack.map(|root| {
         // The directory selects a candidate. Compatibility still requires the full plan check.
         if installed && link::plan_uses_images(&plan) {
             root.join("card")
+        } else if installed && crate::uses_single_line_inputs(&plan) {
+            root.join("editor")
         } else if installed && !plan.handlers.is_empty() {
             root.join("counter")
         } else {
@@ -491,7 +554,11 @@ pub fn stage(app: &Path, dir: &Path, plan: &Plan) -> Result<PathBuf> {
     let payload = dir.join("resources");
     let assets = payload.join("assets");
     fs::create_dir_all(&assets).map_err(|e| e.to_string())?;
-    fs::write(assets.join("app.plan"), plan.encode()).map_err(|e| e.to_string())?;
+    let bytes = plan.encode();
+    fs::write(assets.join("app.plan"), &bytes).map_err(|e| e.to_string())?;
+    if let Some(manifest) = exact_loader::exls::encode_for_plan(&bytes) {
+        fs::write(assets.join("launch.exls"), manifest).map_err(|e| e.to_string())?;
+    }
     images(app, plan, Some(&assets.join("app_assets")))?;
     Ok(payload)
 }

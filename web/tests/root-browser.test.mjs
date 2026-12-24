@@ -3,6 +3,7 @@ import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {cdpBrowser, suiteBrowser} from '../../tools/browser/launch.mjs';
+import {decodePng} from '../../tools/browser/png.mjs';
 import {fixtureReady} from './support/browser.mjs';
 import {countDoors, seedChunk} from './route-loading/literal-browser.mjs';
 
@@ -171,7 +172,69 @@ test('document head follows runner depth, order, navigation and removal in Chrom
         title:'Host',description:'Host description',image:null,canonical:null,robots:null
       });
     });
-    console.info('head: 6 runner checkpoints, 4 cold documents; embedded mounts own no head');
+    embedding = false;
+    async function comparePresses({name, html, presses}, removeTags = false) {
+      mutate = () => html;
+      await page(async p => {
+        await p.call('Page.navigate', {url: server.url.href});
+        await fixtureReady(p, name, "document.readyState==='complete'&&!!document.querySelector('[data-testid=change]')");
+        for (const [i, frame] of presses.entries()) {
+          if (removeTags && i === 1) {
+            await p.evaluate("document.head.querySelectorAll('title,meta[name=description],meta[name=robots]').forEach(n => n.remove())");
+          }
+          if (i) await p.evaluate("document.querySelector('[data-testid=change]').click()");
+          expect(await readHead(p), `${name} press ${i}`).toEqual(expectedHead(frame));
+        }
+      });
+    }
+    for (const example of data.standalone) await comparePresses(example);
+    for (const [name, write, press = 1] of [
+      ['release', 'if(parent===r)documentHead();'],
+      ['formatted', 'document.title=v'],
+      ['counter', 'document.title=v'],
+      ['derived', 'n.content=v'],
+      ['derived', 'n.content=v', 2],
+    ]) {
+      const example = data.standalone.find(entry => entry.name === name);
+      const at = press === 1 ? example.html.indexOf(write) : example.html.lastIndexOf(write);
+      expect(at).toBeGreaterThan(-1);
+      const html = example.html.slice(0, at) + 'void 0' + example.html.slice(at + write.length);
+      await expect(comparePresses({...example, html})).rejects.toThrow(`${name} press ${press}`);
+    }
+    async function compareEdits(html, accepted, next) {
+      mutate = () => html;
+      await page(async p => {
+        await p.call('Page.navigate', {url: server.url.href});
+        await fixtureReady(p, 'title editor', "document.readyState==='complete'&&!!document.querySelector('input')");
+        const edits = await p.evaluate(`(() => {
+          const field = document.querySelector('input'), errors = [];
+          window.addEventListener('error', event => errors.push(event.message));
+          return ['&', '&&', 'a'].map(value => {
+            field.value = value;
+            field.dispatchEvent(new Event('input', {bubbles: true}));
+            return [field.value, document.title, document.querySelector('[data-testid=previous]').textContent, errors.slice()];
+          });
+        })()`);
+        const first = ['&', accepted, 'ok', []];
+        expect(edits, 'title edit rollback').toEqual([first, first, ['a', next, '&', []]]);
+      });
+    }
+    // One ampersand fits and two exceed the reduced UTF-8 limit.
+    for (const [html, limit, title, next, guard] of [
+      [data.editors[0], 5, '&amp;', 'a', 'if(bytes>$htmlLimit)'],
+      [data.editors[1], 3, '&&', 'aa'],
+      [data.editors[2], 5, '%26', 'a'],
+    ]) {
+      const reduced = html.replace('67108864', String(limit));
+      expect(reduced !== html, title + ' byte limit').toBe(true);
+      await compareEdits(reduced, title, next);
+      const unchecked = guard ? reduced.replace(guard, 'if(false)') : reduced.replace('if(!$fits(', 'if(false&&!$fits(');
+      expect(unchecked).not.toBe(reduced);
+      await expect(compareEdits(unchecked, title, next)).rejects.toThrow('title edit rollback');
+    }
+    const derived = data.standalone.find(entry => entry.name === 'derived');
+    await comparePresses(derived, true);
+    console.info('head: 6 navigation checkpoints, 4 cold documents, 18 standalone checkpoints, 3 tag recovery checkpoints, 9 edits and an embedded mount');
   }finally{await browser?.close();server?.stop(true);rmSync(dir,{recursive:true,force:true});}
 },120000);
 
@@ -232,10 +295,13 @@ test('constant Markdown rows match the existing browser reader without a parser 
           return [read(actual),read(ref)];
         })()`);
         if(checkStructure){
-          const capture=async()=>(await call('Page.captureScreenshot',{clip:{x:0,y:0,width:400,height:pair[0][1],scale:1}})).data;
+          const capture=async()=>decodePng(Buffer.from((await call('Page.captureScreenshot',{clip:{x:0,y:0,width:400,height:pair[0][1],scale:1}})).data,'base64'));
           const rendered=await capture();
           await evaluate("document.querySelector('[data-testid=markup]').remove()");
-          expect(rendered===await capture(),'reader pixels match the reference').toBe(true);
+          const reference=await capture();
+          expect([rendered.width,rendered.height]).toEqual([reference.width,reference.height]);
+          // The reference dims a list marker with opacity and the page with an alpha color. The two round one level apart.
+          expect(rendered.data.reduce((most,v,i)=>Math.max(most,Math.abs(v-reference.data[i])),0),'reader pixels match the reference').toBeLessThanOrEqual(1);
         }
         return pair;
       }finally{await browser.cdp.send('Target.closeTarget',{targetId});}
@@ -243,6 +309,9 @@ test('constant Markdown rows match the existing browser reader without a parser 
     expect(data.pieces.length).toBeGreaterThanOrEqual(12);
     for(const mode of ['static','live']){
       const pair=await compare(data[mode],true);expect(pair[0],mode).toEqual(pair[1]);
+      const undimmed=data[mode].replace('currentColor 62%','currentColor 100%');
+      expect(undimmed).not.toBe(data[mode]);
+      await expect(compare(undimmed,true),`${mode} undimmed markers`).rejects.toThrow('reader pixels match the reference');
       for(const [name,mutate]of [
         ['mono',s=>s.replaceAll('font-family:ui-monospace,monospace;','font-family:serif;')],
         ['line break',s=>s.replace(/<br[^>]*>/g,'').replaceAll('tag:"br"','tag:"wbr"')],
@@ -442,7 +511,7 @@ test('routed href fragments retain native anchor scrolling in the same document'
       const click=async id=>{const point=await evaluate(`(()=>{const n=document.querySelector('[data-testid=${id}]');n.scrollIntoView({block:'center'});const b=n.getBoundingClientRect();return{x:b.x+b.width/2,y:b.y+b.height/2}})()`);for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});};
       await click('nav-docs');await fixtureReady({evaluate},'documentation route',"location.pathname==='/docs'&&!!document.querySelector('[data-testid=article-repeat-link]')");expect(await evaluate('fragmentDocument')).toBe('retained');expect(await evaluate("document.querySelector('[data-testid=article-repeat-link]').getAttribute('href')")).toBe('/docs#repeat');await click('article-repeat-link');await fixtureReady({evaluate},'native fragment',"location.hash==='#repeat'");await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');expect(await evaluate('scrollY')).toBeGreaterThan(1000);expect(await evaluate('failures')).toEqual([]);
     }finally{await browser.cdp.send('Target.closeTarget',{targetId});}}
-    await compare();const seed=s=>s.replace("return routeHrefBase(r.slice(0,i))+r.slice(i);","return routeHrefBase(r.slice(0,i));");const counter=dataSources(site);expect(seed(counter)).not.toBe(counter);await expect(compare(seed)).rejects.toThrow();console.info('fragment seed refused: lost fragment');
+    await compare();const seed=s=>s.replaceAll('href:"/docs#repeat"','href:"/docs"');const counter=dataSources(site);expect(seed(counter)).not.toBe(counter);await expect(compare(seed)).rejects.toThrow();console.info('fragment seed refused: lost fragment');
   }finally{await browser?.close();server?.stop(true);rmSync(dir,{recursive:true,force:true});}
 },120000);
 

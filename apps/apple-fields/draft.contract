@@ -1,0 +1,21 @@
+routes nav:
+  home "/" render=build
+  notfound render=build
+
+type Draft = { front: string, back: string }
+component App:
+  state draft = Draft(front="cat", back="猫")
+  action flip:
+    draft = draft with { back: "犬" }
+  view:
+    column:
+      button "Flip" press=flip testId="flip"
+      input bind=draft.front aria-label="Front" testId="front"
+      WordField(bind=draft.front)
+      input bind=draft.back aria-label="Back" testId="back"
+      text `${draft.front} ${draft.back}` testId="result"
+
+component WordField(value: string, edit: action(string)):
+  bind value = edit
+  view:
+    input value=value input=edit aria-label="Word" testId="word"

@@ -288,8 +288,14 @@ fn gesture_refusal(tag: &str, a: &Attr) -> Option<LowerError> {
     None
 }
 
-/// Reserved dataset keys carry literal part paint without adding layout nodes.
+/// CSS sizing of an embedded document (LLP 1241).
+pub const FRAME_SIZING: &str = "frame-sizing";
+/// Reserved dataset key for frames that request the document's height.
+pub const FRAME_SIZING_KEY: &str = "exact-frame-sizing";
+
+/// Reserved dataset keys carry literal browser declarations without adding layout nodes.
 pub const PAINT_PARTS: &[(&str, &str, &str)] = &[
+    (FRAME_SIZING, FRAME_SIZING_KEY, FRAME_SIZING),
     (
         "::slider-track height",
         "exact-slider-track-height",
@@ -360,6 +366,7 @@ pub(crate) fn part_key(name: &str) -> Option<&'static str> {
 /// Check the literal before using it in both a CSS attribute selector and a declaration.
 pub fn part_value(property: &str, value: &str) -> bool {
     match property {
+        FRAME_SIZING => matches!(value, "auto" | "content-height"),
         "transition" => {
             use exact_motion::{Property, TimingFunction, TransitionProperty, Transitions};
             !value.contains(['"', '\\', '<', '>'])
@@ -396,7 +403,7 @@ pub fn part_value(property: &str, value: &str) -> bool {
 
 pub(crate) fn paint_part(name: &str) -> bool {
     name.starts_with("::selection ")
-        || name == "scrollbar-color"
+        || matches!(name, "scrollbar-color" | FRAME_SIZING)
         || name.starts_with("::backdrop ")
         || name.starts_with("::color-swatch ")
         || name.starts_with("::slider-")
@@ -432,8 +439,46 @@ impl Lowerer<'_> {
                 gesture_ok = true;
             }
         }
+        if !gesture_attr.is_some_and(|g| matches!(g.value, Expr::Str(..))) {
+            if let Some(a) = attrs.iter().find(|a| {
+                a.name == "dblclick"
+                    && self
+                        .handler_target(a)
+                        .is_ok_and(|(_, args, _, params)| params.len() > args.len())
+            }) {
+                self.errors.push(LowerError {
+                    id: "lower-gesture-handler",
+                    message: r#"`dblclick` with a `TapEvent` needs a literal tap declaration. Use `gesture="tap(taps=2)"` on this element."#.into(),
+                    span: a.span,
+                });
+            }
+        }
         let mut words: Vec<&Attr> = attrs.iter().filter(|a| word(&a.name).is_some()).collect();
         for a in attrs.iter().filter(|a| paint_part(&a.name)) {
+            if a.name == FRAME_SIZING {
+                match (tag, &a.value) {
+                    ("iframe", Expr::Str(value, _)) if part_value(FRAME_SIZING, value) => {
+                        if let Some(sites) = &mut self.sites {
+                            sites.frame_sizing.insert(a.span);
+                        }
+                        if value != "auto" {
+                            words.push(a);
+                        }
+                    }
+                    ("iframe", _) => self.errors.push(LowerError {
+                        id: "lower-attr-value",
+                        message: "Set `frame-sizing` to the literal `auto` or `content-height`."
+                            .into(),
+                        span: a.span,
+                    }),
+                    _ => self.errors.push(LowerError {
+                        id: "lower-attr-tag",
+                        message: "Use `frame-sizing` only on an `iframe`.".into(),
+                        span: a.span,
+                    }),
+                }
+                continue;
+            }
             if a.name.starts_with("::backdrop ") {
                 if tag != "dialog" {
                     self.errors.push(LowerError {
@@ -692,6 +737,42 @@ mod tests {
     }
 
     #[test]
+    fn tap_event_only_belongs_to_a_position_handler() {
+        let own = r#"type TapEvent = { x: number, y: number }
+component App:
+  state point = TapEvent(x=3, y=7)
+  action zoom:
+    point = TapEvent(x=4, y=9)
+  view:
+    column gesture="tap(taps=2)" dblclick=zoom:
+      text point.x.toString()
+"#;
+        let check = |src: &str| {
+            let file = contract_syntax::parse(src).unwrap();
+            contract_types::check(&file, crate::tags::style).map(|_| ())
+        };
+        check(own).unwrap();
+        check(
+            r#"component App:
+  action zoom(e: TapEvent):
+    let x = e.offsetX
+  view:
+    Photo(onZoom=zoom)
+component Photo(onZoom: action(TapEvent)):
+  view:
+    box gesture="tap(taps=2)" dblclick=onZoom
+"#,
+        )
+        .unwrap();
+        let conflict = own.replace("action zoom:", "action zoom(e: TapEvent):");
+        let error = check(&conflict).unwrap_err();
+        assert_eq!(error.id, "type-handler-payload");
+        assert!(error.message.contains("rename") && error.message.contains("TapEvent"));
+        let unrelated = "component App:\n  state point: TapEvent = 3\n  view:\n    text \"Hi\"\n";
+        assert_eq!(check(unrelated).unwrap_err().id, "type-unknown");
+    }
+
+    #[test]
     fn gesture_commit_pairing_and_refusals() {
         let lower_src = |src: &str| {
             let file = contract_syntax::parse(src).expect("parse");
@@ -717,8 +798,12 @@ mod tests {
     h = height
   action onTransform(x: number, y: number, s: number, vx: number, vy: number, vs: number)
     scale = s
+  action zoom(e: TapEvent)
+    scale = e.offsetX + e.offsetY
   view
     column
+      column gesture="tap(taps=2)" dblclick=zoom
+        text "Zoom"
       column gesture="swipe(both, knee=64, commit=110)" swiperight=onRight swipeleft=onLeft
         text "Swipe"
       column gesture="detents(translate, -220, -110, 0)" detentrelease=onDetent
@@ -728,6 +813,13 @@ mod tests {
       column gesture="photo-transform(min-scale=0.6, max-scale=3.0)" transformrelease=onTransform
         text "Photo"
 "#;
+        for gesture in [
+            "",
+            r#"gesture=(count == 0 ? "tap(taps=2)" : "swipe(left)")"#,
+        ] {
+            let bad = ok.replace(r#"gesture="tap(taps=2)""#, gesture);
+            assert_eq!(lower_src(&bad).unwrap_err().id, "lower-gesture-handler");
+        }
         let plan = lower_src(ok).expect("valid gesture commit pairings must lower");
         assert!(plan
             .handlers

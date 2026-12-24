@@ -107,6 +107,7 @@ fn build_tx_split_browser_fixtures() {
     std::fs::create_dir_all(&base).unwrap();
 
     // 1. Mixed render=build (control-free Home) + render=request (PDP + live resource + controlled input + mutation).
+    // Every page is under Home here. The storefront has several roots.
     let shop_app = base.join("_src_shop");
     std::fs::create_dir_all(&shop_app).unwrap();
     let mut shop_items = String::new();
@@ -133,8 +134,8 @@ fn build_tx_split_browser_fixtures() {
                 "]\n",
                 "routes nav:\n",
                 "  home \"/\" render=build\n",
-                "  catalog \"/catalog\" render=build\n",
-                "  product \"/products/:handle\" render=request\n",
+                "    catalog \"/catalog\" render=build\n",
+                "    product \"/products/:handle\" render=request\n",
                 "  notfound render=build\n",
                 "source fetchCart() -> Cart:\n",
                 "  url \"https://shop.example/api/cart\"\n",
@@ -175,9 +176,19 @@ fn build_tx_split_browser_fixtures() {
                 "        link href=\"/\" testId=\"nav-home\":\n          text \"Home\"\n",
                 "        link href=\"/catalog\" testId=\"nav-catalog\":\n          text \"Catalog\"\n",
                 "        text `Bag (${{badgeQty}})` testId=\"cart-badge\"\n",
+                "      for note in [\"ships\", \"returns\"] key=note:\n",
+                "        text \"*Free* for members\" markup=\"markdown\"\n",
+                "      Listed(names=[\"gift\", \"rush\"]):\n",
+                "        text \"*Ask* us\" markup=\"markdown\"\n",
+                "      Listed(names=[\"other\"]):\n",
+                "        text \"Nothing\"\n",
                 "      if top(nav).name == \"home\":\n",
                 "        column:\n",
                 "          h1 \"Storefront Home\" testId=\"home-heading\"\n",
+                "          scroll height=120 testId=\"home-box\":\n",
+                "            column:\n",
+                "              for i in range(80) key=i:\n",
+                "                text `Row ${{i}}`\n",
                 "          for p in featured key=p.handle:\n",
                 "            link href=path(\"product\", p.handle) testId=`go-${{p.handle}}`:\n",
                 "              text p.title\n",
@@ -208,6 +219,14 @@ fn build_tx_split_browser_fixtures() {
                 "            text \"Missing Product\"\n",
                 "      else:\n",
                 "        text \"404\"\n",
+                "component Listed(names: string[]):\n",
+                "  slot\n",
+                "  view:\n",
+                "    column:\n",
+                "      for name in names key=name:\n",
+                "        text name\n",
+                "        children\n",
+                "        children\n",
             ),
             items = shop_items,
         ),
@@ -312,6 +331,367 @@ fn build_tx_split_browser_fixtures() {
         fragment: None,
     });
     assert_eq!(r3.exit_code, 0, "imgs build failed: {:?}", r3.findings);
+
+    // A single box and two private rows inside static wrappers on sleeping pages.
+    let boxes_app = base.join("_src_boxes");
+    std::fs::create_dir_all(&boxes_app).unwrap();
+    let pad: String = (0..45)
+        .map(|i| format!("        text \"Paragraph {i}, long enough for a file of its own.\"\n"))
+        .collect();
+    std::fs::write(
+        boxes_app.join("app.json"),
+        r#"{"name":"Boxes","app":{"id":"test.boxestx","name":"Boxes"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        boxes_app.join("app.contract"),
+        [
+            "routes nav:\n",
+            "  home \"/\"\n",
+            "  secret \"/secret\"\n",
+            "  other \"/other\"\n",
+            "component App:\n",
+            "  state total = 0\n",
+            "  action count:\n",
+            "    total = total + 1\n",
+            "  action follow(url: string):\n",
+            "    nav = go(nav, url)\n",
+            "  view:\n",
+            "    column navigationKey=`${top(nav).id}` navigate=follow:\n",
+            "      if top(nav).name == \"home\":\n",
+            "        link \"Secret\" href=\"/secret\"\n",
+            "        link \"Other\" href=\"/other\"\n",
+            "        column:\n",
+            "          scroll height=200 testId=\"home\":\n",
+            "            column:\n",
+            "              for i in range(80) key=i:\n",
+            "                text `Row ${i}`\n",
+            // A component used twice is compiled once. Its text changes inside a static block.
+            "        button \"Count\" press=count testId=\"count\"\n",
+            "        column:\n",
+            "          Pane(id=\"pane-a\", total=total)\n",
+            "          Pane(id=\"pane-b\", total=total)\n",
+            &pad,
+            "      if top(nav).name == \"secret\":\n",
+            "        link \"Home\" href=\"/\"\n",
+            "        link \"Other\" href=\"/other\"\n",
+            "        input type=\"password\" autocomplete=\"new-password\" aria-label=\"Secret\"\n",
+            "        column:\n",
+            "          column:\n",
+            "            for name in [\"a\", \"b\"] key=name:\n",
+            "              scroll height=200 testId=name:\n",
+            "                column:\n",
+            "                  for i in range(80) key=i:\n",
+            "                    text `Row ${i}`\n",
+            &pad,
+            "      if top(nav).name == \"other\":\n",
+            "        text#other \"Other\"\n",
+            &pad,
+            "component Pane:\n",
+            "  props:\n",
+            "    id: string\n",
+            "    total: number\n",
+            "  view:\n",
+            "    column height=100 overflow-y=\"auto\" testId=id:\n",
+            "      text `Total ${total}`\n",
+            "      for i in range(40) key=i:\n",
+            "        text `Line ${i}`\n",
+        ]
+        .concat(),
+    )
+    .unwrap();
+    let r4 = build(&Build {
+        app: boxes_app,
+        out: base.join("boxes"),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(r4.exit_code, 0, "boxes build failed: {:?}", r4.findings);
+
+    let lists = base.join("_src_lists");
+    std::fs::create_dir_all(&lists).unwrap();
+    std::fs::write(
+        lists.join("app.json"),
+        r#"{"app":{"id":"test.lists","name":"Lists"}}"#,
+    )
+    .unwrap();
+    let source = format!(
+        r#"routes nav:
+  tab home "/"
+  tab second "/second"
+component App:
+  state reverse = false
+  action swap:
+    reverse = !reverse
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=`${{top(nav).id}}` navigate=follow:
+      if top(nav).name == "home":
+        button "Reverse" press=swap
+        for n in (reverse ? [2, 1, 1] : [1, 1, 2]) key=n:
+          column:
+            text `Item ${{n}}`
+            input aria-label=`Entry ${{n}}`
+{pad}      if top(nav).name == "second":
+        link "Home" href="/"
+        column:
+          for i in range(5) key=i:
+            text `row ${{i}}`
+{pad}"#
+    );
+    std::fs::write(lists.join("app.contract"), source).unwrap();
+    let built = build(&Build {
+        app: lists,
+        out: base.join("lists"),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    assert_eq!(built.result["regions"]["single_session"], true);
+
+    let visits = base.join("_src_visits");
+    std::fs::create_dir_all(&visits).unwrap();
+    std::fs::write(
+        visits.join("app.json"),
+        r#"{"name":"Visits","app":{"id":"test.visits","name":"Visits"}}"#,
+    )
+    .unwrap();
+    let source = r#"routes nav:
+  tab home "/":
+    a "/a"
+    b "/b"
+  tab away "/away"
+  notfound render=build
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      link "Home" href="/"
+      link "B" href="/b"
+      for visit in stack(nav) key=visit.id:
+        column navigationKey=`${visit.id}`:
+          scroll height=180 testId=`box-${visit.name}`:
+            column:
+              for i in range(80) key=i:
+                text `Row ${i}`
+"#;
+    let pages: String = ["home", "a", "b"]
+        .map(|name| {
+            format!("      if top(nav).name == \"{name}\":\n        h1#{name} \"{name}\"\n{pad}")
+        })
+        .concat();
+    std::fs::write(visits.join("app.contract"), source.to_owned() + &pages).unwrap();
+    let built = build(&Build {
+        app: visits,
+        out: base.join("visits"),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+
+    // Without a scroll box, the browser alone places the window of the next page.
+    let pages = base.join("_src_pages");
+    std::fs::create_dir_all(&pages).unwrap();
+    std::fs::write(
+        pages.join("app.json"),
+        r#"{"name":"Pages","app":{"id":"test.pages","name":"Pages"}}"#,
+    )
+    .unwrap();
+    let source = r#"routes nav:
+  home "/"
+  second "/second"
+component App:
+  state added = false
+  action add():
+    added = true
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=`${top(nav).id}` navigate=follow:
+      if added:
+        link "Cart" href="/second#cart"
+      column:
+        column:
+          link "Second" href="/second"
+          link "End" href="/second#end"
+      column testId="shared":
+        text "One"
+        text "Two"
+"#;
+    let views = format!(
+        "      if top(nav).name == \"home\":\n        text#home \"Home\"\n{pad}      \
+         if top(nav).name == \"second\":\n        text#second \"Second\"\n        \
+         button \"Add\" press=add testId=\"add\"\n        \
+         for item in (added ? [\"In cart\"] : []) key=item:\n          text item\n        \
+         column:\n          for label in [\"Home\", \"Start over\"] key=label:\n            \
+         link label href=\"/\"\n{pad}        \
+         text#end \"End\"\n{pad}"
+    );
+    std::fs::write(pages.join("app.contract"), source.to_owned() + &views).unwrap();
+    let built = build(&Build {
+        app: pages,
+        out: base.join("pages"),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+
+    // Without a `for`, only the use tells the boxes of a component compiled once apart.
+    let panes = base.join("_src_panes");
+    std::fs::create_dir_all(&panes).unwrap();
+    std::fs::write(
+        panes.join("app.json"),
+        r#"{"name":"Panes","app":{"id":"test.panes","name":"Panes"}}"#,
+    )
+    .unwrap();
+    let source = r#"routes nav:
+  home "/"
+  other "/other"
+component App:
+  state total = 0
+  action count(key: string):
+    total = total + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=`${top(nav).id}` navigate=follow keycapture=count:
+      if top(nav).name == "other":
+        text#other "Other"
+"#;
+    let lines: String = (0..40)
+        .map(|i| format!("      text \"Line {i}\"\n"))
+        .collect();
+    let views = format!(
+        "{pad}      if top(nav).name == \"home\":\n        link \"Other\" href=\"/other\"\n        \
+         Pane(id=\"pane-a\", total=total)\n        Pane(id=\"pane-b\", total=total)\n{pad}\
+         component Pane:\n  props:\n    id: string\n    total: number\n  view:\n    \
+         column height=100 overflow-y=\"auto\" testId=id:\n      text `Total ${{total}}`\n{lines}"
+    );
+    std::fs::write(panes.join("app.contract"), source.to_owned() + &views).unwrap();
+    let built = build(&Build {
+        app: panes,
+        out: base.join("panes"),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    // No visit has a frame here, so no file reads one.
+    for file in std::fs::read_dir(base.join("panes/regions")).unwrap() {
+        let js = std::fs::read_to_string(file.unwrap().path()).unwrap();
+        assert!(!js.contains("row.attrs?.['data-route-frame']"));
+    }
+
+    // 4. One page has the keyed list that needs leaf updates. The other shows the same string
+    // without one: in alike columns beside a component, below a list whose role changes, and in a
+    // text that both pages show. `paired` has the list and the columns on one page.
+    let list = concat!(
+        "        for w in [\"x\", \"y\"] key=w:\n",
+        "          text word testId=\"listed\"\n",
+    );
+    let columns = concat!(
+        "        row:\n",
+        "          column:\n",
+        "            Badge(label=word)\n",
+        "            button word press=next testId=\"next\"\n",
+        "          column:\n",
+        "            Badge(label=word)\n",
+        "            button word press=next testId=\"next\"\n",
+    );
+    let paired = format!("{list}{columns}");
+    let pages = [
+        ("columns", list, columns, ""),
+        ("paired", "", paired.as_str(), ""),
+        (
+            "grouped",
+            list,
+            concat!(
+                "        button \"Next\" press=next testId=\"next\"\n",
+                "        button \"Turn\" press=turn testId=\"turn\"\n",
+                "        list listStyle=\"plain\" role=(on ? \"list\" : \"group\"):\n",
+                "          section:\n",
+                "            text word testId=\"word\"\n",
+                "            text \"Other\"\n",
+            ),
+            "",
+        ),
+        (
+            "shared",
+            "",
+            list,
+            concat!(
+                "      button \"Next\" press=next testId=\"next\"\n",
+                "      text word testId=\"word\"\n",
+            ),
+        ),
+    ];
+    for (name, home, view, both) in pages {
+        let app = base.join(format!("_src_{name}"));
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(
+            app.join("app.json"),
+            format!(r#"{{"name":"Words","app":{{"id":"test.{name}tx","name":"Words"}}}}"#),
+        )
+        .unwrap();
+        std::fs::write(
+            app.join("app.contract"),
+            format!(
+                concat!(
+                    "routes nav:\n",
+                    "  tab home \"/\"\n",
+                    "  tab second \"/second\"\n\n",
+                    "component App:\n",
+                    "  state word = \"a\"\n",
+                    "  state on = false\n",
+                    "  action next:\n",
+                    "    word = `${{word}}b`\n",
+                    "  action turn:\n",
+                    "    on = !on\n",
+                    "  action follow(url: string):\n",
+                    "    nav = go(nav, url)\n",
+                    "  view:\n",
+                    "    column navigationKey=`${{top(nav).id}}` navigate=follow:\n",
+                    "      link \"Second\" href=\"/second\" testId=\"second\"\n",
+                    "      if top(nav).name == \"home\":\n",
+                    "{home}",
+                    "{pad}",
+                    "      if top(nav).name == \"second\":\n",
+                    "        text \"Second page\" testId=\"opened\"\n",
+                    "{view}",
+                    "{pad}",
+                    "{both}",
+                    "component Badge(label: string):\n",
+                    "  view:\n",
+                    "    text label testId=\"word\"\n",
+                ),
+                pad = pad,
+                home = home,
+                view = view,
+                both = both,
+            ),
+        )
+        .unwrap();
+        let built = build(&Build {
+            app,
+            out: base.join(name),
+            development: false,
+            fragment: None,
+        });
+        assert_eq!(
+            built.exit_code, 0,
+            "{name} build failed: {:?}",
+            built.findings
+        );
+        assert!(
+            base.join(name).join("regions").exists(),
+            "{name} must be split"
+        );
+        // No row of `shared` updates a leaf, so its pages can wait to load their script.
+        let home = std::fs::read_to_string(base.join(name).join("index.html")).unwrap();
+        assert_eq!(home.contains("leafInputs"), name != "shared", "{name}");
+        assert_eq!(home.contains("wake()"), name == "shared", "{name}");
+    }
 
     if std::env::var_os("EXACT_TX_BROWSER_OUT").is_none() {
         let _ = std::fs::remove_dir_all(&base);

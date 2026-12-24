@@ -2,6 +2,7 @@
 
 use super::*;
 pub(crate) use contract_syntax::inline::routes::is_stack_list;
+use contract_types::routes::ANDROID_DETENTS;
 
 /// Metadata from a declarative `routes` block used to synthesize `NavigationKey`,
 /// `NavigationBack`, and `NavigationScroll` when not authored explicitly (LLP 1212 D2/D3).
@@ -156,6 +157,18 @@ pub(crate) fn route_arm_match(cond: &Expr) -> Option<String> {
     }
 }
 
+pub(super) fn detents(row: &contract_syntax::RouteDecl, android: bool) -> Option<(&str, Span)> {
+    let mut fallback = None;
+    for field in &row.fields {
+        match (field.name.as_str(), &field.value) {
+            (ANDROID_DETENTS, Expr::Str(stops, _)) if android => return Some((stops, field.span)),
+            ("detents", Expr::Str(stops, _)) => fallback = Some((stops.as_str(), field.span)),
+            _ => {}
+        }
+    }
+    fallback
+}
+
 impl Lowerer<'_> {
     pub(super) fn declare_routes(&mut self, file: &File) {
         let Some(routes) = &file.routes else { return };
@@ -198,26 +211,18 @@ impl Lowerer<'_> {
                 Some("modal-on-compact") => exact_plan::RoutePresentation::ModalOnCompact,
                 _ => exact_plan::RoutePresentation::Push,
             };
-            if let Some(size) = row.fields.iter().find(|f| f.name == "sizing") {
-                self.b
-                    .route_sheet_size(id, matches!(&size.value, Expr::Str(s, _) if s == "form"));
-            }
-            let detents = row
-                .fields
-                .iter()
-                .find(|f| f.name == "detents")
-                .and_then(|f| match &f.value {
-                    Expr::Str(s, _) => Some(s.as_str()),
-                    _ => None,
-                })
-                .unwrap_or("");
-            self.b.set_route_presentation(id, presentation, detents);
+            let stops = detents(row, self.cx.android_target).map_or("", |(stops, _)| stops);
+            self.b.set_route_presentation(id, presentation, stops);
             let mut undimmed = "";
             let mut edge_attached = false;
             let mut scroll_expands = None;
             let mut width_follows = None;
+            let mut form = None;
+            let mut width = None;
             for field in &row.fields {
                 match (field.name.as_str(), &field.value) {
+                    ("sizing", Expr::Str(size, _)) => form = Some(size == "form"),
+                    ("width", Expr::Number(n, _)) => width = Some((*n, field.span)),
                     ("undimmed", Expr::Str(stop, _)) => undimmed = stop,
                     ("edgeAttached", Expr::Bool(edge, _)) => edge_attached = *edge,
                     ("scrollExpands", Expr::Bool(expand, _)) => scroll_expands = Some(*expand),
@@ -229,16 +234,14 @@ impl Lowerer<'_> {
             }
             self.b
                 .route_sheet_options(id, undimmed, edge_attached, scroll_expands, width_follows);
+            if let Some(form) = form {
+                if let (Some(sites), Some((_, span))) = (&mut self.sites, width) {
+                    sites.form_width.get_or_insert(span);
+                }
+                self.b.route_sheet_size(id, form, width.map(|(n, _)| n));
+            }
             if row.split {
-                let width = row
-                    .fields
-                    .iter()
-                    .find(|f| f.name == "width")
-                    .and_then(|f| match f.value {
-                        Expr::Number(n, _) => Some(n as u32),
-                        _ => None,
-                    })
-                    .unwrap_or(320);
+                let width = width.map_or(320, |(n, _)| n as u32);
                 let min_width = row
                     .fields
                     .iter()
@@ -670,9 +673,9 @@ fn route_policy(
                 continue;
             }
             // Checked by types (`pages=`, `width=`, `minWidth=`, `minPane=`, `maxPane=`,
-            // `empty=`, `pending=`, `window=`, `detents=`) or `scroll=`.
+            // `empty=`, `pending=`, `window=`, `detents=`, `android.detents=`) or `scroll=`.
             (
-                "pages" | "scroll" | "detents" | "sizing" | "undimmed" | "edgeAttached" | "scrollExpands" | "widthFollowsPreferredContentSize" | "width" | "minWidth" | "minPane" | "maxPane"
+                "pages" | "scroll" | "detents" | ANDROID_DETENTS | "sizing" | "undimmed" | "edgeAttached" | "scrollExpands" | "widthFollowsPreferredContentSize" | "width" | "minWidth" | "minPane" | "maxPane"
                 | "empty" | "pending" | "window",
                 _,
             ) => {
@@ -682,7 +685,7 @@ fn route_policy(
             ("activate", _) => "`activate` is a word: idle, never or interaction".to_owned(),
             ("paint", _) => "`paint` is a word: settled or boot".to_owned(),
             (other, _) => format!(
-                "a route has no field `{other}`: it takes `render=`, `activate=`, `paint=`, `pages=`, `scroll=`, `detents=`, `sizing=`, `undimmed=`, `edgeAttached=`, `scrollExpands=`, `widthFollowsPreferredContentSize=`, `width=`, `minWidth=`, `minPane=`, `maxPane=`, `empty=`, `pending=`, or `window=`"
+                "a route has no field `{other}`: it takes `render=`, `activate=`, `paint=`, `pages=`, `scroll=`, `detents=`, `{ANDROID_DETENTS}=`, `sizing=`, `undimmed=`, `edgeAttached=`, `scrollExpands=`, `widthFollowsPreferredContentSize=`, `width=`, `minWidth=`, `minPane=`, `maxPane=`, `empty=`, `pending=`, or `window=`"
             ),
         };
         return err(

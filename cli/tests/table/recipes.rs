@@ -1,10 +1,7 @@
 //! Compile the same examples as the guide tests through each named target's
 //! presenter or web publisher. A syntax check alone accepts a sequence clock.
-#[path = "../../../contract/cli/tests/it/docs/examples.rs"]
-mod examples;
-
+use super::examples::{self, Block};
 use super::Scratch;
-use examples::Block;
 use std::fs;
 use std::path::Path;
 
@@ -149,4 +146,47 @@ fn recipe_app(blocks: &[Block], block: &Block, source: &str) -> Scratch {
     }
     fs::write(dir.0.join("app.json"), manifest.to_string()).unwrap();
     dir
+}
+
+#[test]
+fn translated_text_guide_distinguishes_launch_from_switching() {
+    let guide = include_str!("../../../docs/site/pages/contract.md");
+    let (_, section) = guide.split_once("### Translated text\n").unwrap();
+    let block = |text: &'static str, tag: &str| {
+        let (_, code) = text.split_once(&format!("```{tag}\n")).expect(tag);
+        code.split_once("\n```").unwrap().0.as_bytes()
+    };
+    let app = Scratch::new(&[
+        ("app.json", block(guide, "json app.json")),
+        ("app.contract", block(section, "contract")),
+        ("strings/en.json", block(section, "json strings/en.json")),
+        ("strings/de.json", block(section, "json strings/de.json")),
+    ]);
+    let check = |host: &str| exact_cli::run(&["check".into(), host.into()], &app.0);
+    let hosts = [
+        "ios", "android", "macos", "linux", "windows", "web", "--strict",
+    ];
+    for host in hosts {
+        let out = check(host);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+
+    let switch = block(section, "contract app.contract");
+    std::fs::write(app.0.join("app.contract"), switch).unwrap();
+    for host in hosts {
+        let out = check(host);
+        if matches!(host, "web" | "macos" | "--strict") {
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+            continue;
+        }
+        assert_eq!(out.exit_code, 1, "{host}");
+        assert!(
+            out.findings
+                .iter()
+                .any(|d| d.message.contains("setLocale")
+                    && d.message.contains("let the host choose")),
+            "{host}: {:?}",
+            out.findings
+        );
+    }
 }

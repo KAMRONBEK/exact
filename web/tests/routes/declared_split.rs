@@ -1,6 +1,7 @@
 use std::{fs, path::Path};
 
 const CONTRACT: &str = include_str!("declared-split.contract");
+const READER: &str = include_str!("split-reader.contract");
 fn app_at(dir: &Path, source: &str) {
     super::generate::write_app(dir, include_str!("history-app.json"), source);
 }
@@ -129,6 +130,22 @@ fn moved_deltas(measured: &serde_json::Value, recorded: &serde_json::Value) -> V
 }
 
 #[test]
+fn split_reader_requires_an_outlet() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    app_at(app, READER);
+    let mut build = super::publication(app, app.join("fragment"), false);
+    build.fragment = Some("library".into());
+    let result = exact_static_web::build(&build);
+    assert_eq!(result.exit_code, 1);
+    let message = &result.findings[0].message;
+    assert!(
+        message.contains("splitCollapsed") && message.contains("--embed"),
+        "{message}"
+    );
+}
+
+#[test]
 #[ignore = "the browser checks publish named split fixtures"]
 fn declared_split_regression_publication() {
     let Ok(directory) = std::env::var("EXACT_DECLARED_SPLIT_SITE") else {
@@ -165,6 +182,95 @@ fn declared_split_regression_publication() {
             .replacen("            button press=second testId=\"more\":", "            button press=growList testId=\"grow-list\":\n              text \"Grow list\"\n            button press=second testId=\"more\":", 1)
             .replacen("testId=\"detail-scroll\"", "tabindex=0 testId=\"detail-scroll\"", 1),
         "modal-tabs" => MODAL_TABS.to_owned(),
+        "empty-tabs" => EMPTY_TABS.to_owned(),
+        "split-reader" => READER.to_owned(),
+        "split-embed" => {
+            let app = Path::new(&directory).join(&name);
+            app_at(&app, READER);
+            for (profile, dev) in [("dev", true), ("release", false)] {
+                let build = super::publication(&app, app.join(profile), dev);
+                let result = exact_static_web::build_embed(&build, &Default::default());
+                assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+            }
+            return;
+        }
+        "split-covered" => EMPTY_TABS
+            .replace("main position=", "main width=\"80%\" position=")
+            .replace("\"/item\" Item", "\"/item\" Item\n    sheet \"/sheet\" modal Item")
+            .replace("\"/item\" :", "\"/sheet\" :")
+            .replace("  notfound", "  other \"/other\" Thing\n  notfound")
+            .replace("  action close:", "  action other:\n    nav = push(nav, \"/other\")\n  action close:")
+            .replace("          button \"Back\"", "          button \"Other\" press=other\n          button \"Back\"")
+            .replace("button `${count}`", "button `${splitCollapsed(nav, \"one\")}`"),
+        "split-widths" => include_str!("split-widths.contract").to_owned(),
+        "shared-root" => EMPTY_TABS.replacen("split Two ", "split One ", 1),
+        // Share every arm, including the fallback, so no inline visit supplies a navigation key.
+        "shared-stack" => EMPTY_TABS
+            .replace(" empty=Nothing", "")
+            .replace("split Two ", "split One ")
+            .replace("\"/thing\" Thing", "\"/thing\" Item")
+            .replace("        outlet", "          NotFound(url=\"\")\n        outlet")
+            .replace("      button `${count}`", "      Card():\n        button `${count}`")
+            + "\ncomponent Card:\n  slot\n  view:\n    column:\n      children\n",
+        tabs @ ("authored-tabs" | "flat-tabs") => {
+            let visits = r#"for visit in tab.stack key=visit.id:
+            column navigationKey=`${visit.id}` position="absolute" inset=0:
+              if visit.name == "one":
+                One()
+              if visit.name == "two":
+                Two()
+              if visit.name == "item":
+                Item()
+              if visit.name == "thing":
+                Thing()
+"#;
+            let (panel, visits) = if tabs == "flat-tabs" {
+                ("", visits.to_owned())
+            } else {
+                (
+                    "column role=\"tabpanel\" id=`panel-${tab.name}` position=\"absolute\" inset=0 inert=(tab.name != nav.tab):\n            ",
+                    visits.replace("\n", "\n  "),
+                )
+            };
+            EMPTY_TABS
+                .replace(" empty=Nothing", "")
+                .replace("height=400", "width=640 height=400")
+                .replacen(
+                    "  state count = 0\n",
+                    "  state count = 0\n  state level = 0\n  action keep(value: number):\n    level = value\n",
+                    1,
+                )
+                .replacen(
+                    "      button `${count}` testId=\"press\" press=more\n",
+                    "      button `${count}` testId=\"press\" press=more\n      input type=\"range\" min=0 max=100 width=200 height=20 value=level change=keep aria-label=\"Level\"\n",
+                    1,
+                )
+                .replacen(
+                    "        outlet\n",
+                    &format!("        for tab in nav.tabs key=tab.name:\n          {panel}{}\n", visits.trim_end()),
+                    1,
+                )
+        }
+        "shared-detail" => EMPTY_TABS.replacen("\"/thing\" Thing", "\"/thing\" Item", 1),
+        "field-tab" | "shared-field" => {
+            let (first, second) = EMPTY_TABS.split_once("component Two:\n").unwrap();
+            let second = second
+                .replacen("  action more:", "  state draft = \"\"\n  state name = \"style\"\n  action edit(value: string):\n    draft = value\n  action more:", 1)
+                .replacen("column width=\"100%\" height=\"100%\" padding-top=40:\n      button `${count}` testId=\"press\" press=more", "input value=draft input=edit submit=more aria-label=\"Search\" id=name margin-top=40 testId=\"press\"", 1);
+            let source = format!("{first}component Two:\n{second}");
+            if name == "shared-field" {
+                source.replace("split One ", "split Two ")
+            } else {
+                source
+            }
+        }
+        "guarded-tab" => format!(
+            "type Auth = {{ ok: bool }}\nsource check() -> Auth:\n  url \"https://session.example/check\"\n{}",
+            EMPTY_TABS
+                .replacen("routes nav:", "routes nav pending=Nothing:", 1)
+                .replacen("empty=Nothing:\n    item", "empty=Nothing:\n    when auth.ok else redirect two\n    item", 1)
+                .replacen("component App:\n", "component App:\n  resource auth = check() as shape Auth else empty()\n", 1)
+        ),
         "root-replace" => CONTRACT
             .replacen("  action rename:", "  action replaceRoot:\n    nav = replace(nav, \"/?q=new\")\n  action rename:", 1)
             .replacen("            scroll height=170", "            button press=replaceRoot testId=\"replace-root\":\n              text \"Replace root\"\n            text searchParam(top(nav), \"q\") testId=\"root-query\"\n            scroll height=170", 1),
@@ -241,6 +347,63 @@ component App:
               text "Detail"
       if top(nav).name == "notfound":
         text "Missing"
+"#;
+
+const EMPTY_TABS: &str = r#"routes nav:
+  tab one "/" split One width=240 minWidth=600 minPane=200 maxPane=400 empty=Nothing:
+    item "/item" Item
+  tab two "/two" split Two width=240 minWidth=600 minPane=200 maxPane=400 empty=Nothing:
+    thing "/thing" Thing
+  notfound NotFound
+component App:
+  action one:
+    nav = select(nav, "one")
+  action two:
+    nav = select(nav, "two")
+  action renew:
+    nav = reset(nav, "/")
+  action open:
+    nav = push(nav, nav.tab == "one" ? "/item" : "/thing")
+  action close:
+    nav = back(nav)
+  view:
+    row:
+      main position="relative" height=400 testId="main":
+        row width=640 height=30 position="relative" z-index=3:
+          button "One" press=one
+          button "Two" press=two
+          button "Renew" press=renew
+          button "Open" press=open
+          button "Back" press=close
+        outlet
+component One:
+  state count = 0
+  action more:
+    count = count + 1
+  view:
+    column width="100%" height="100%" padding-top=40:
+      button `${count}` testId="press" press=more
+component Two:
+  state count = 0
+  action more:
+    count = count + 1
+  view:
+    column width="100%" height="100%" padding-top=40:
+      button `${count}` testId="press" press=more
+component Nothing:
+  view:
+    text "Nothing selected"
+component Item:
+  view:
+    text "Item"
+component Thing:
+  view:
+    text "Thing"
+component NotFound:
+  props:
+    url: string
+  view:
+    text url
 "#;
 
 fn retained_tab(rows: usize) -> String {
@@ -428,6 +591,28 @@ fn published_pushing_list_requires_a_declared_split() {
             let split = !declaration.is_empty();
             assert_eq!(has_published_split(&html), (split, split), "{name}");
         }
+    }
+}
+
+#[test]
+fn cold_form_uses_the_visited_routes_width_and_first_detent() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = CONTRACT.replace(
+        r#"sheet "/sheet""#,
+        r#"extra "/extra" modal sizing="form" width=640 render=build
+    sheet "/sheet" modal sizing="form" width=640 detents="fit-content""#,
+    );
+    app_at(temp.path(), &source);
+    for dev in [false, true] {
+        let html = fs::read_to_string(publish(temp.path(), dev).join("sheet/index.html")).unwrap();
+        let sheet = pane(&html, "sheet");
+        assert!(sheet.contains(r#"data-sheet-width="640""#), "{sheet}");
+        assert!(
+            sheet.contains(r#"navigationdetent="fit-content""#),
+            "{sheet}"
+        );
+        assert!(!pane(&html, "list").contains("data-sheet-width"));
+        assert_eq!(html.matches("--sheet-width:640px").count(), 1);
     }
 }
 

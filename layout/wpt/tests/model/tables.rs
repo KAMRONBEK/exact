@@ -20,7 +20,7 @@ pub(super) fn validate_positioned(
     let local_offset = |i: usize| {
         let item = &computed[i].style;
         stable
-            && super::flow::local_absolute(doc, styles, computed, i)
+            && super::flow::local_absolute(doc, computed, i)
             && (item.display != Display::Table || item.margin == [LengthValue::Auto; 4])
     };
     if !crate::compare::only_border_boxes(doc, local_offset) {
@@ -346,7 +346,7 @@ impl Build<'_, '_, '_> {
         let columns = if element.name == "table" {
             self.native_rows(index, key, lines)?
         } else {
-            self.anonymous_cell(index, key, style.writing)?
+            self.anonymous_cell(index, key)?
         };
         if columns > 0 {
             style.grid.columns = vec![GridTrackSize::Auto; columns];
@@ -367,24 +367,11 @@ impl Build<'_, '_, '_> {
         Ok(())
     }
 
-    fn anonymous_cell(
-        &mut self,
-        index: usize,
-        key: NodeKey,
-        writing: Writing,
-    ) -> Result<usize, String> {
+    fn anonymous_cell(&mut self, index: usize, key: NodeKey) -> Result<usize, String> {
         // Consecutive non-table children share one anonymous row and cell
         // (CSS Tables 3 §2.2.1). Floats interact inside that cell.
-        let make_cell = |tree: &mut SimpleTree| {
-            tree.insert(
-                Some(key),
-                BoxStyle {
-                    display: Display::Block,
-                    writing,
-                    ..Default::default()
-                },
-            )
-        };
+        let make_cell =
+            |tree: &mut SimpleTree| super::boxes::insert_anonymous(tree, key, Display::Block);
         let mut cell = self.before_boxes[index].is_some().then(|| {
             let cell = make_cell(self.tree);
             self.insert_before_box(index, cell);

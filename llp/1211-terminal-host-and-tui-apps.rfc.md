@@ -84,6 +84,13 @@ When building a companion, resolve each host number and read its metadata from t
 
 Both the complete and sparse companions resolve each repeated declaration and its fallback test name with one keyed row read. The virtualized list test counts reads per collection, compares identity with separate lookups and checks all five labels. A fixed site keeps its direct lookup.
 
+The companion maps each node number to an `Arc<TerminalNodeMeta>`.
+Repeated occurrences of a declaration share their metadata only when all
+its fields agree. A height owner takes a private copy before its flag changes.
+Check sharing, unequal opacity and height ownership with
+`repeated_display_labels_share_equal_metadata_only` and
+`only_the_height_owner_detaches_from_shared_metadata`.
+
 After resolving a live companion handler, refresh the frames its action can read from the current scene. Use the same geometry read as native action dispatch. Skip frame collection for plans without geometry reads. A drag that spans a viewport change must compare the release point to the newly displayed frame (LLP 1263.003 D1).
 
 ### D4. Rich text without an inline-layout engine rewrite

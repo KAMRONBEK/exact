@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { modules } from '../src/modules.js';
 import { engine } from '../src/motion-runtime.js';
+import { implementation as pageBrowser } from '../../modules/packages/in-app-browser/web/in-app-browser.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 const hoverJs = readFileSync(resolve(root, 'web/src/hover.js'), 'utf8');
@@ -224,6 +225,42 @@ test('modules.js serializes concurrent calls in order and retries transient load
   expect([r1, r2]).toEqual(['a', 'b']);
   expect(order).toEqual(['start:a', 'end:a', 'start:b', 'end:b']);
   host.destroy();
+});
+
+function readerPage() {
+  const tab = {
+    location: { replace(url) { tab.url = url; } },
+    close() { tab.closed = true; },
+  };
+  const defaultView = {
+    document: {},
+    navigator: {},
+    open: () => tab,
+    setInterval(callback) { tab.poll = callback; },
+    clearInterval() {},
+  };
+  const reader = pageBrowser({ root: { ownerDocument: { defaultView } } });
+  const open = () => reader.openBrowser({ url: 'https://example.org/' });
+  return { reader, open, tab };
+}
+
+test('the inline reader opens the tab inside the first press', async () => {
+  const { reader, open, tab } = readerPage();
+  const pending = open();
+  expect(tab.url).toBe('https://example.org/');
+  tab.close();
+  tab.poll();
+  expect(await pending).toEqual({ dismissed: true });
+  reader.destroy();
+});
+
+test('destroying the page reader cancels pending and later calls', async () => {
+  const { reader, open, tab } = readerPage();
+  const pending = open();
+  reader.destroy();
+  expect(tab.closed).toBe(true);
+  await expect(pending).rejects.toThrow('Cancelled');
+  await expect(open()).rejects.toThrow('Cancelled');
 });
 
 test('modules.js command does not leak unhandled rejection when loader rejects permanently (REQ-L3-14.1)', async () => {
@@ -511,13 +548,29 @@ test('route-session.js routeAncestor skips ancestor URL shadowed by an earlier l
 
 function localFixture(loader) {
   const host = modules({}, { 'local/meter': loader }, { 'meter-view': ['local/meter', 'meter'] });
-  const node = { isConnected: true, closest: () => null, getClientRects: () => [1], children: [] };
+  const node = { isConnected: true, closest: () => null, getClientRects: () => [1], checkVisibility: () => true, children: [] };
   return { host, node };
 }
 const meterApi = {
   props: { meter: {} }, commands: { meter: { focus: {} } }, events: { meter: { frame: { kind: 'bytes' } } },
   ops: {}, values: {}, streams: { samples: [{kind: 'string'}, {kind: 'lossless', capacity: 1}] },
 };
+
+test('local string props keep leading zeros and calls reject numeric arguments and results', async () => {
+  const id = {kind: 'string'};
+  const { host, node } = localFixture(() => ({
+    __exact: {...meterApi, props: {meter: {key: id}}, ops: {read: [{key: id}, id]}},
+    roster: {meter: {view: class { constructor({props}) { this.key = props.key; } }}},
+    read: ({key}) => key === 'invalid' ? 1 : key,
+  }));
+  const view = await host.mountView(node, 'meter-view', {key: '01'});
+  expect(view?.key).toBe('01');
+  const read = key => host.call('local/meter', 'read', [{key}]);
+  await expect(read('01')).resolves.toBe('01');
+  await expect(read(1)).rejects.toThrow('expected string');
+  await expect(read('invalid')).rejects.toThrow('expected string');
+  host.destroy();
+});
 
 test('a queued command cannot follow a reused view across a prop revision', async () => {
   let calls = 0;

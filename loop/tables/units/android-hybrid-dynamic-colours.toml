@@ -7,6 +7,7 @@ paths = [
     "android/hybrid/Cargo.toml",
     "android/hybrid/src/core_engine.rs",
     "android/hybrid/src/delta.rs",
+    "android/hybrid/src/delta/motion.rs",
     "android/hybrid/src/dynamic_colours.rs",
     "android/hybrid/src/dynamic_colours_tests.rs",
     "android/hybrid/src/flight.rs",

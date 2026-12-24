@@ -100,11 +100,12 @@ extension ExactMacAppDelegate {
     func checkFit(_ height: CGFloat, top: CGFloat, bottom: CGFloat) {
       until("content height \(height) plus \(top) and \(bottom)") {
         let frame = view("fit")!.frame
-        let safe = surface.safeAreaRect
+        let safe = surface.safeAreaRect.intersection(surface.bounds)
         let button = view("finish")!
         let end = button.convert(button.bounds, to: surface).maxY
         let content = find("article").flatMap { host.snapshot?.node($0)?.height }
-        return surface.bounds.height == height + top + bottom && safe.minY == top
+        return surface.safeAreaInsets.top == top && surface.safeAreaInsets.bottom == bottom
+          && surface.bounds.height == height + max(0, top) + max(0, bottom)
           && safe.height == height && frame == safe && end == safe.maxY && content == Float(height)
       }
     }
@@ -127,12 +128,18 @@ extension ExactMacAppDelegate {
     surface.additionalSafeAreaInsets.bottom = 12
     checkFit(180, top: 0, bottom: 12)
     checkChild(96)
+    precondition(child is NSPanel && child.makeFirstResponder(view("inspect")))
+    until("glass focus") { host.snapshot?.text(find("events")!) == "I" }
+    precondition(child.makeFirstResponder(view("accept")))
+    until("glass blur") { host.snapshot?.text(find("events")!) == "IO" }
     press("accept")
     until("close options") { child.sheetParent == nil && dialogs.inputWindow === sheet }
     surface.additionalSafeAreaInsets.bottom = 24
     checkFit(180, top: 0, bottom: 24)
     press("grow")
     checkFit(268, top: 0, bottom: 24)
+    surface.additionalSafeAreaInsets = .init(top: -13, left: 0, bottom: 7, right: 0)
+    checkFit(268, top: -13, bottom: 7)
     surface.additionalSafeAreaInsets = .init(top: 17, left: 0, bottom: 7, right: 0)
     checkFit(268, top: 17, bottom: 7)
     press("grow")
@@ -157,6 +164,14 @@ extension ExactMacAppDelegate {
     until("standard cleared") {
       container.bounds.height == initial && standard.frame == container.bounds
     }
+    precondition(host.focusMacNodeById(find("pick")!, notifyEngine: true))
+    precondition(standard.window?.firstResponder === view("pick"))
+    until("sheet focus") { host.snapshot?.text(find("events")!) == "IOI" }
+    precondition(standard.window!.makeFirstResponder(view("dismiss")))
+    until("sheet blur") { host.snapshot?.text(find("events")!) == "IOIO" }
+    precondition(host.focusMacNodeById(find("pick")!, notifyEngine: true))
+    precondition(host.blurMacNode(host.activeFocusedMacNodeId()))
+    until("sheet refocus") { host.snapshot?.text(find("events")!) == "IOIOIO" }
     press("dismiss")
     until("standard closed") { window.attachedSheet == nil }
   }

@@ -243,9 +243,8 @@ pub(crate) fn images(
         let (_, finding) = images
             .entry((map.node(site), issue.message.clone()))
             .or_insert((site, issue));
-        for (file, span) in map.node_calls(plan, site) {
-            let at = [span.line, span.col, span.line, span.end_col];
-            let Ok(range) = provenance::location(map, file, at, app) else {
+        for call in map.node_calls(plan, site) {
+            let Ok(range) = provenance::span(map, call, app) else {
                 continue;
             };
             if !finding.related.iter().any(|r| r.range == range) {
@@ -268,11 +267,27 @@ fn authored_nodes(
     app: &Path,
     census: &mut crate::census::Census,
 ) {
+    use crate::plan::{first_prop, scalar_literal};
     use crate::projection::props;
+    use exact_kernel_style::{NodeType, PropId};
     let mut unnamed = std::collections::BTreeSet::new();
     for (site, node) in plan.view_nodes() {
         if node.node_type == exact_kernel_style::NodeType::Image as u8 {
             census.image_sites.push(site);
+        }
+        if node.node_type == NodeType::List as u8
+            && first_prop(plan, &node, PropId::Virtualized)
+                .and_then(|b| scalar_literal(plan, b.expr))
+                == Some(exact_plan::Value::Bool(true))
+            && crate::css_sheet::fixed_ancestors(plan).contains(&exact_plan::NodesId(site as u32))
+        {
+            let mut diagnostic = refusal(
+                crate::diagnostic::INPUT,
+                "A virtualized row moves with its window. Put the fixed box outside the `list`.",
+                "Move the box beside the virtualized list",
+            );
+            diagnostic.range = provenance::range(map, site, app).ok();
+            census.record_refusal(format!("node:{site}"), diagnostic);
         }
         if props::dialog(plan, &node)
             && !props::dialog_named(plan, site)
@@ -327,9 +342,25 @@ pub(crate) fn admit(
     map: &contract::SourceMap,
     app: &Path,
     snapshot: bool,
-    style_candidate: bool,
+    turn_candidate: bool,
     census: &mut crate::census::Census,
 ) -> Result<(), Box<Diagnostic>> {
+    if let Some(input) = plan
+        .visit_inputs
+        .iter()
+        .find(|input| !input.initial_only)
+        .or_else(|| plan.visit_inputs.first())
+    {
+        let name = plan.str(plan.resource(input.resource).name);
+        let shown = |n: &str| n.split('#').next().unwrap().to_owned();
+        let mut d = unsupported(
+            format!("The web cannot read visit state `{}` in route resource `{}`.", shown(plan.str(plan.slot(input.slot).name)), shown(name)),
+            "For server-side search, pass a query parameter on submit. For loaded rows, use a local `filter`.",
+        );
+        d.range = provenance::declared(map, name, app)
+            .map_err(input_error("Check the resource declaration"))?;
+        return Err(d);
+    }
     authored_nodes(plan, manifest, map, app, census);
     crate::projection::styles::control_paint(plan, census)
         .map_err(|(site, why)| reject(&why, Some(Source::Node(site)), map, app))?;
@@ -341,7 +372,7 @@ pub(crate) fn admit(
         return Err(diagnostic.into());
     }
     let live = crate::resource::live(plan, snapshot);
-    if !live && (snapshot || !style_candidate) {
+    if !live && (snapshot || !turn_candidate) {
         admit_static(plan, map, app, census)?;
     }
     let unsupported_surface = plan.view_nodes().find_map(|(id, n)| {
@@ -351,15 +382,21 @@ pub(crate) fn admit(
         .then_some(id)
     });
     let standalone = !snapshot && census.fragment.is_none() && census.embed.is_none();
+    if !standalone && crate::commands::selected(plan).locale {
+        return Err(refusal(
+            STATIC,
+            "setLocale needs a live standalone document",
+            "Remove setLocale or publish a standalone page without snapshots",
+        )
+        .into());
+    }
     let mut missing_resource = None;
     let mut delivery = None;
     if live {
         for row in &plan.resources {
             let source = plan.str(row.source);
-            if crate::resource::sources::platform(plan, row)
-                || crate::world::resource(plan, row)
+            if crate::resource::sources::bypasses_request(plan, row)
                 || crate::modules::resource(plan, row)
-                || crate::app_data::esm::resource(plan, row)
                 || plan.fetch_named(source).is_some()
             {
                 continue;
@@ -440,9 +477,14 @@ pub(crate) fn admit(
     }
 }
 
-/// A clock tick, login or language change can update a route without navigation.
+/// These features can update a route without navigation.
 pub(crate) fn live(plan: &Plan) -> bool {
-    clock::enabled(plan) || auth::declared(plan) || crate::texts::enabled(plan)
+    clock::enabled(plan)
+        || crate::live_reads::enabled(plan)
+        || !plan.conditional_mutations().is_empty()
+        || auth::declared(plan)
+        || crate::texts::enabled(plan)
+        || crate::commands::selected(plan).locale
 }
 
 pub(crate) fn account_sources(
@@ -509,14 +551,15 @@ pub(crate) fn admit_static(
 ) -> Result<(), Box<Diagnostic>> {
     let routed = plan.router.map(|_| plan.unselected());
     for (site, node) in plan.view_nodes() {
+        if plan.facts.route_arms.is_some() && !crate::regions::emitted_node(plan, &node) {
+            continue;
+        }
         if let Some(probe) = &routed {
             crate::bindings::styles::static_route_lengths(probe, &node, census);
         }
         let active = !node.handlers.is_empty()
             || crate::plan::bindings(plan, &node).any(|b| {
-                !crate::projection::props::inert_binding(&b)
-                    && !crate::projection::props::dataset(&b)
-                    && !crate::bindings::fixed_style(plan, &b)
+                !crate::projection::props::fixed_markup(plan, &node, &b)
                     && crate::active::reads_state(plan, b.expr)
             });
         if active && plan.repeated(node.arm) && !crate::bindings::dead_length_site(plan, &node) {

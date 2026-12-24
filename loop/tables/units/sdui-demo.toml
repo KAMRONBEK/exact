@@ -9,9 +9,13 @@ package = "exact-sdui-server"
 
 paths = [
     "apps/sdui-demo",
+    "layout/api/tests/support/allocations.rs",
     "sdui/server/src/demo.rs",
     "sdui/server/examples/sdui_demo_server.rs",
     "sdui/server/tests/sdui_demo_e2e.rs",
+    "web/sdui",
+    "web/src/sdui",
+    "web/src/sdui.rs",
 ]
 
 reason = "Cross-platform SDUI showcase app builds cleanly via exact-static-web, exercises native C-ABI bridges, and runs all three routes live in headless Chromium with zero host CSP errors."

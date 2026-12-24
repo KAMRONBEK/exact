@@ -5,6 +5,16 @@ use exact_plan::{BindingKind, BindingsId, BindingsRow, NodesId, TypeKind};
 use exact_schema::{NodeType, PropId, StyleId};
 
 #[test]
+fn the_uikit_viewport_follows_the_presenter_even_with_shared_web_metrics() {
+    let web = Some(StyleColumn::Web);
+    let ios = Some(StyleColumn::Ios);
+    assert!(AdmissionHost::UIKit.uikit_viewport(web));
+    assert!(AdmissionHost::Portable.uikit_viewport(ios));
+    assert!(!AdmissionHost::Portable.uikit_viewport(web));
+    assert!(!AdmissionHost::AppKit.uikit_viewport(ios));
+}
+
+#[test]
 fn tier2_and_progress_scan_only_the_binding_body() {
     let mut plan = contract::compile(
         r#"component App:
@@ -309,9 +319,9 @@ component App:
         .find(|b| b.is_style(StyleId::Width))
         .unwrap();
     const STYLES: StyleUnit = StyleUnit {
-        bind: Some(|p, b, parse| {
+        bind: Some(|p, b, parse, at| {
             BINDS.set(BINDS.get() + 1);
-            bind_painted_style(p, b, parse)
+            bind_painted_style(p, b, parse, at)
         }),
         ..*DYNAMIC.styles.unwrap()
     };
@@ -480,6 +490,50 @@ component App:
 }
 
 #[test]
+fn adaptive_panel_reserves_detents_for_the_uikit_sheet() {
+    let plan = |mode: &str, heights: &str, role: &str| {
+        contract::compile(&format!(
+            r#"component App:
+  view:
+    column:
+      button "Open" popovertarget="panel"
+      column id="panel" popover="{mode}" {role} {heights} navigationGrabber="visible":
+        button "Close" popovertarget="panel" popovertargetaction="hide"
+"#
+        ))
+        .unwrap()
+    };
+    let supports = |p: &Plan, host| {
+        let gaps = DYNAMIC.admit_on(host, p, |_, _| {}).unwrap().missing;
+        !gaps
+            .keys()
+            .any(|k| k.contains("navigationDetent") || k.contains("navigationGrabber"))
+    };
+    use AdmissionHost::*;
+    for mode in ["manual", "auto"] {
+        let p = plan(mode, r#"navigationDetent="medium large""#, "");
+        assert!(supports(&p, UIKit));
+        assert_eq!(supports(&p, Portable), !cfg!(exact_native));
+        for host in [AppKit, Gtk, AndroidCanvas] {
+            assert!(!supports(&p, host));
+        }
+        for invalid in [
+            "",
+            r#"navigationDetent="""#,
+            r#"navigationDetent="fit-content""#,
+        ] {
+            for host in [UIKit, Portable] {
+                assert!(!supports(&plan(mode, invalid, ""), host));
+            }
+        }
+        assert!(!supports(
+            &plan(mode, r#"navigationDetent="large""#, r#"role="menu""#),
+            UIKit
+        ));
+    }
+}
+
+#[test]
 fn native_dialog_sheets_admit_closed_heights_and_grabbers() {
     let compile = |node: &str, attrs: &str| {
         contract::compile(&format!(
@@ -609,6 +663,18 @@ fn native_dialog_sheets_admit_closed_heights_and_grabbers() {
         reject("medium large", bad, "value.prop.navigationDetent");
     }
     reject("hidden", "shown", "value.prop.navigationGrabber");
+}
+
+#[test]
+fn an_action_that_nothing_calls_links_no_haptics() {
+    for (press, required) in [(" press=go", true), ("", false)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  action go:\n    haptic(\"success\")\n  view:\n    button \"Go\"{press}\n"
+        ))
+        .unwrap();
+        assert!(any_command(&plan, |name, _| name == "haptic"));
+        assert_eq!(haptic_commands_required(&plan), required);
+    }
 }
 
 #[test]
@@ -820,4 +886,347 @@ fn seeded_desktop_audio_requires_its_own_presenter() {
     ] {
         assert!(!admits(links, leaf), "{leaf}");
     }
+}
+
+#[test]
+fn android_pan_needs_one_drag_owner() {
+    let source = r#"component App:
+  state x = 0
+  action shift(dx: number, dy: number):
+    x = x + dx
+  view:
+    view pan=shift
+"#;
+    for extra in [
+        "",
+        r#" gesture="swipe(both, knee=28, commit=56)""#,
+        r#" reorderFor="items""#,
+        r#" heightDragFor="sheet""#,
+        r#" transformDragFor="photo""#,
+    ] {
+        let plan =
+            contract::compile(&source.replace("pan=shift", &format!("pan=shift{extra}"))).unwrap();
+        let check = DYNAMIC
+            .admit_on(AdmissionHost::AndroidCanvas, &plan, |_, _| {})
+            .unwrap();
+        if extra.is_empty() {
+            assert!(check.missing.is_empty(), "{:?}", check.missing);
+            assert_eq!(presentation::resolve(&plan)[0].1.touch, 4);
+        } else {
+            assert_eq!(
+                check.missing.get("handlers.pan-target"),
+                Some(&1),
+                "{extra}"
+            );
+        }
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn viewport_fit_can_follow_the_top_route_only_with_valid_results() {
+    let missing = |yes: &str, no: &str| {
+        let plan = contract::compile(&format!(
+            r#"routes nav
+  contained "/"
+  covered "/covered"
+component App
+  view
+    main viewport-fit=(top(nav).name == "covered" ? "{yes}" : "{no}")
+      text "Reading"
+"#
+        ))
+        .unwrap();
+        DYNAMIC
+            .admit_on(AdmissionHost::UIKit, &plan, |_, _| {})
+            .unwrap()
+            .missing
+    };
+    for fallback in ["auto", "contain"] {
+        let gaps = missing("cover", fallback);
+        assert!(gaps.is_empty(), "{gaps:?}");
+    }
+    for (yes, no) in [("unknown", "auto"), ("cover", "unknown")] {
+        assert_eq!(missing(yes, no).get("value.prop.viewportFit"), Some(&1));
+    }
+}
+
+/// A size can matter to the host when no layout box moves. The node it is mounted at decides
+/// that. Each bind gets a plan whose nodes name no binding, so a search of them for a
+/// rectangle panics. The plan is searched for datasets once in a mount and never in admission.
+#[test]
+fn a_mounted_node_decides_whether_its_width_and_height_are_tracked() {
+    use crate::native_tables::DATASET_SCANS;
+    const STYLES: StyleUnit = StyleUnit {
+        bind: Some(|p, b, parse, at| {
+            let mut p = p.clone();
+            let past_the_end = p.bindings.len() as u32;
+            for node in p.nodes.to_mut() {
+                node.node_type = NodeType::SvgRect as u8;
+                node.bindings.start = past_the_end;
+                node.bindings.len = 1;
+            }
+            bind_painted_style(&p, b, parse, at)
+        }),
+        ..*DYNAMIC.styles.unwrap()
+    };
+    let links = Links {
+        styles: Some(&STYLES),
+        ..DYNAMIC
+    };
+    let compile = |handle: &str, tall: u32| {
+        contract::compile(&format!(
+            r#"theme:
+  short = "5px"
+  tall = "{tall}px"
+
+component App:
+  state wide = 10
+  action grow:
+    wide = 20
+  view:
+    column testId="root":
+      button "Grow" testId="grow" press=grow
+      view testId="handle" height=20 {handle}
+      svg width=40 height=40 viewBox="0 0 40 40":
+        rect testId="rectangle" width=(wide + 1) height=(wide == 10 ? "short" : "tall") fill="red"
+      view testId="first" width=(wide + 1) height=(wide + 2)
+      view testId="second" width=(wide == 10 ? 3 : 4) height=(wide == 10 ? "short" : "tall")
+"#
+        ))
+        .unwrap()
+    };
+    let tracked = |session: &Session| {
+        ["rectangle", "first", "second"].map(|name| {
+            let slot = session.target(name).unwrap();
+            let node = session.reader().get(slot).unwrap();
+            [StyleId::Width, StyleId::Height].map(|id| {
+                node.properties
+                    .style_choice(id as u16)
+                    .map(|units| units / 64)
+            })
+        })
+    };
+    let gesture = "gesture=\"height-drag(min=0,max=300,detents=0 180)\"";
+    for (handle, any_height) in [("", false), (gesture, true)] {
+        let plan = compile(handle, 6);
+        let height = |points| any_height.then_some(points);
+        DATASET_SCANS.set(0);
+        let admitted = Admitted::<true, { u32::MAX }>::new(&plan, links).unwrap();
+        assert_eq!(DATASET_SCANS.get(), 0, "admission");
+        let mut session = admitted
+            .boot(1, Constraints::new(20480, 40960), "/", 0.)
+            .unwrap();
+        assert_eq!(DATASET_SCANS.get(), 1, "boot");
+        let sizes = |wide: u32, token: u32| {
+            [
+                [Some(wide + 1), Some(token)],
+                [None, height(wide + 2)],
+                [None, height(token)],
+            ]
+        };
+        assert_eq!(tracked(&session), sizes(10, 5), "boot, {handle:?}");
+        let grow = session.target("grow").unwrap();
+        session
+            .dispatch(grow, exact_plan::EventKind::Press, None)
+            .unwrap();
+        assert_eq!(tracked(&session), sizes(20, 6), "turn, {handle:?}");
+        let root = session.target("root").unwrap();
+        session
+            .replace_design_plan(PlanRef::new(compile(handle, 9)), links, &[root])
+            .unwrap();
+        assert_eq!(tracked(&session), sizes(20, 9), "edit, {handle:?}");
+        assert_eq!(DATASET_SCANS.get(), 2, "edit");
+    }
+}
+
+/// The host draws a rectangle at its size whatever the plan's datasets are, and a product whose
+/// sizes all move a layout box binds them without the tracking.
+#[test]
+fn a_boot_searches_for_datasets_only_with_a_style_that_tracks_a_height() {
+    use crate::native_tables::DATASET_SCANS;
+    const STYLES: StyleUnit = StyleUnit {
+        bind: Some(bind_style),
+        ..*DYNAMIC.styles.unwrap()
+    };
+    let links = Links {
+        styles: Some(&STYLES),
+        ..DYNAMIC
+    };
+    let view = "view width=(wide ? 1 : 2) height=(wide ? 3 : 4)";
+    let rectangle = "svg width=40 height=40 viewBox=\"0 0 40 40\":
+        rect width=(wide ? 1 : 2) height=(wide ? 3 : 4)";
+    for (content, links, scans) in [
+        (view, DYNAMIC, 1),
+        (view, links, 0),
+        (rectangle, DYNAMIC, 0),
+    ] {
+        let compile = |color: &str| {
+            contract::compile(&format!(
+                r#"theme:
+  ink = "{color}"
+
+component App:
+  state wide = true
+  view:
+    column testId="root" color="ink":
+      {content}
+"#
+            ))
+            .unwrap()
+        };
+        let plan = compile("#111111");
+        let admitted = Admitted::<true, { u32::MAX }>::new(&plan, links).unwrap();
+        DATASET_SCANS.set(0);
+        let mut session = admitted
+            .boot(1, Constraints::new(20480, 40960), "/", 0.)
+            .unwrap();
+        assert_eq!(DATASET_SCANS.get(), scans, "boot, {content}");
+        let root = session.target("root").unwrap();
+        session
+            .replace_design_plan(PlanRef::new(compile("#222222")), links, &[root])
+            .unwrap();
+        assert_eq!(DATASET_SCANS.get(), 2 * scans, "edit, {content}");
+    }
+}
+
+#[test]
+fn appkit_wheel_events_require_native_rows_in_products() {
+    let lookup = DYNAMIC.target_lookup::<UNREAD_ROWS>(AdmissionHost::AppKit);
+    for key in APPKIT_WHEEL_KEYS.split_whitespace() {
+        assert_eq!(
+            lookup(key).is_some(),
+            cfg!(any(not(exact_core_product), exact_native)),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn android_controls_cannot_present_motion_on_an_overlay() {
+    for (node, leaf) in [("view", true), (r#"input aria-label="Title""#, false)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    {node} rotate=\"30deg\" -exact-layout-transition=\"1s linear\"\n"
+        ))
+        .unwrap();
+        for controls in [0, CONTROLS] {
+            let mut links = DYNAMIC;
+            links.property_mask |= controls;
+            let report = links
+                .admit_on(AdmissionHost::AndroidCanvas, &plan, |_, _| {})
+                .unwrap();
+            for key in [
+                "value.style.rotate",
+                "value.style.rotate_axis",
+                "value.style.layout_transition",
+            ] {
+                assert_eq!(
+                    report.missing.contains_key(key),
+                    !leaf,
+                    "{node} {controls} {key}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(any(not(exact_core_product), exact_vectors))]
+#[test]
+fn android_bakes_only_literal_transforms_inside_an_svg() {
+    let plan = contract::compile(
+        r#"component App:
+  state matrix = "scale(2)"
+  view:
+    svg width=24 height=24 transform="scale(2)":
+      g transform="scale(2)":
+        path transform="skewX(20)" d="M0 0L4 4"
+        rect width=2 height=2 transform=matrix
+"#,
+    )
+    .unwrap();
+    for controls in [0, CONTROLS] {
+        let mut sites = Vec::new();
+        let mut links = DYNAMIC;
+        links.property_mask |= controls;
+        let report = links
+            .admit_on(AdmissionHost::AndroidCanvas, &plan, |site, key| {
+                if let (AdmissionSite::NodeBinding(node, _), "value.style.transform") = (site, key)
+                {
+                    sites.push(node.0);
+                }
+            })
+            .unwrap();
+        assert_eq!(report.used["style.transform"], 4);
+        assert!(!report.missing.contains_key("style.transform"));
+        assert_eq!(report.missing["value.style.transform"], 2);
+        assert_eq!(sites, [0, 3]);
+    }
+}
+
+#[test]
+fn page_target_needs_a_declared_platform_and_a_matching_provider() {
+    let source = r#"type Facts = { platform: string }
+component App:
+  resource page = exactPage() as shape Facts
+  view:
+    text "Ready"
+"#;
+    let mut plan = contract::compile(source).unwrap();
+    plan.bind_page_target(exact_plan::page::HOST_PLATFORM)
+        .unwrap();
+    let plan = Plan::decode(&plan.encode()).unwrap();
+    assert_eq!(plan.page_platform(), Some(std::env::consts::OS));
+    assert_eq!(DYNAMIC.admit(&plan).unwrap().used["table.page_targets"], 1);
+    let mut foreign = contract::compile(source).unwrap();
+    let target = if cfg!(target_os = "android") {
+        "ios"
+    } else {
+        "android"
+    };
+    foreign.bind_page_target(target).unwrap();
+    assert_eq!(DYNAMIC.admit(&foreign).is_err(), cfg!(exact_core_product));
+    let links = Links {
+        data: Some(SOURCES),
+        ..DYNAMIC
+    };
+    assert_eq!(links.admit(&plan).unwrap().missing["table.page_targets"], 1);
+
+    let mut builder = PlanBuilder::from_plan(
+        contract::compile(&source.replace("platform: string", "onLine: bool")).unwrap(),
+    );
+    let platform = builder.str("android");
+    let mut stray = builder.finish().unwrap();
+    stray
+        .page_targets
+        .push(exact_plan::PageTargetsRow { platform });
+    assert!(matches!(
+        Plan::decode(&stray.encode()),
+        Err(exact_plan::PlanError::BadReference {
+            table: "page_targets",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn a_portable_page_refuses_an_incompatible_target_before_binding() {
+    let mut plan = contract::compile(
+        r#"enum Browser = *"web" | "ios"
+type Facts = { platform: Browser }
+component App:
+  resource page = exactPage() as shape Facts
+  view:
+    text page.platform
+"#,
+    )
+    .unwrap();
+    let bytes = plan.encode();
+    assert!(plan.bind_page_target("android").is_err());
+    assert_eq!(bytes, plan.encode());
+    assert!(
+        PlanInput::decode::<{ exact_plan::table_id::BASE_MASK }>(&bytes)
+            .unwrap()
+            .for_page_target("android")
+            .is_err()
+    );
 }

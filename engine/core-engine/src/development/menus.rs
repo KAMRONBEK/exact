@@ -118,14 +118,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
+    fn top_modal(&self) -> Option<&str> {
+        self.session
+            .as_ref()?
+            .open_modals()?
+            .last()
+            .map(String::as_str)
+    }
+
     fn surface<'a>(&'a self, reader: &'a ReaderProjection, id: SlotId) -> Surface<'a> {
-        let modal = self
-            .session
-            .as_ref()
-            .and_then(|session| session.open_modals())
-            .and_then(|stack| stack.last())
-            .map(String::as_str);
-        Surface::at(reader, id, modal)
+        Surface::at(reader, id, self.top_modal())
     }
 
     /// Names and focus both require a displayed node on the open dialog or page.
@@ -157,6 +159,60 @@ where
             return None;
         }
         self.visible_mount(id)
+    }
+
+    pub(crate) fn authored_back(&mut self, writes: &mut Vec<Write>) -> Option<Verdict> {
+        if !self.authored_test() {
+            return None;
+        }
+        let reader = self.session.as_ref()?.reader();
+        while let Some(name) = self.top_modal().map(str::to_owned) {
+            let dialog = self
+                .mounted_slots(&reader)
+                .filter_map(|slot| reader.get(slot))
+                .find(|row| {
+                    row.properties
+                        .string(StringProperty::Id)
+                        .is_some_and(|id| id == name.as_str())
+                        && self.dialog_target(&row.properties, true)
+                        && !self.view.slot_inert(&reader, row.id)
+                        && self.visible_mount(row.id).is_some()
+                });
+            let Some(dialog) = dialog else {
+                // An action can remove the open dialog without issuing close.
+                self.close_terminal_modal_silently(&name);
+                continue;
+            };
+            if dialog.properties.carried().is_some_and(|set| {
+                nonempty(set.get(PropId::Closedby as u16)).is_some_and(|v| *v == "none")
+            }) {
+                return Some(Verdict::Accepted);
+            }
+            return self.authored_dialog(&dialog, &dialog, name, None, writes);
+        }
+        None
+    }
+
+    fn authored_dialog(
+        &mut self,
+        invoker: &TextNode,
+        dialog: &TextNode,
+        name: String,
+        command: Option<String>,
+        writes: &mut Vec<Write>,
+    ) -> Option<Verdict> {
+        let input = exact_engine_api::DialogInput {
+            command,
+            name,
+            dialog: dialog.number,
+            generation: self.slot_generation(dialog.id)?,
+            top: self.top_modal().map(str::to_owned),
+        };
+        // Earlier showModal and close calls have already updated the live stack.
+        self.take_terminal_dialog_change();
+        Some(self.dispatch_dialog(invoker.id, &input, writes, |engine| {
+            engine.covers(invoker.id, invoker.number)
+        }))
     }
 
     pub(crate) fn authored_activation(
@@ -237,18 +293,13 @@ where
                     from.named(name)
                         .find(|row| !self.covers(row.id, row.number))
                 })?;
-            let input = exact_engine_api::DialogInput {
-                command: Some(command.try_string().ok()?),
-                name: name.try_string().ok()?,
-                dialog: dialog.number,
-                generation: dialog.mount_generation,
-                top: from.modal.map(str::to_owned),
-            };
-            // Earlier showModal and close calls have already updated the live stack.
-            self.take_terminal_dialog_change();
-            return Some(self.dispatch_dialog(id, &input, writes, |engine| {
-                engine.covers(id, button.number)
-            }));
+            return self.authored_dialog(
+                &button,
+                &dialog,
+                name.try_string().ok()?,
+                Some(command.try_string().ok()?),
+                writes,
+            );
         }
         let name = nonempty(set.get(PropId::Popovertarget as u16))?;
         let root = from.target(name)?;

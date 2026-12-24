@@ -97,6 +97,33 @@ fn includes_keeps_border_colour_choices_closed_on_every_side() {
 }
 
 #[test]
+fn apple_popovers_use_the_first_word_of_each_closed_choice() {
+    for (first, second, sides) in [
+        ("right span-bottom", "left", &[4, 3][..]),
+        ("top right", "bottom", &[1, 2]),
+        ("center", "none", &[0]),
+    ] {
+        let source = format!(
+            r#"component App:
+  state wide = true
+  view:
+    column:
+      button "Word" popovertarget="definition"
+      column id="definition" popover="auto" position-area=(wide ? "{first}" : "{second}"):
+        text "Definition"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        for emit in [exact_core_link::emit_uikit, exact_core_link::emit_appkit] {
+            let links = emit(&plan, false, false, true, false).unwrap();
+            for side in sides {
+                assert!(links.contains(&format!("PaintOp::popover_side({side})")));
+            }
+        }
+    }
+}
+
+#[test]
 fn uikit_links_the_press_cue_behind_each_supported_guard_call() {
     for guard in [
         "query.isEmpty()",

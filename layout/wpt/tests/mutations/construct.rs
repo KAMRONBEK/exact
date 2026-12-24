@@ -1,4 +1,7 @@
 //! Expand bounded DOM construction before a single class check.
+mod measured;
+pub(crate) use measured::Measurements;
+
 use super::{columns, css_name, skip_comments, Input, Rule, Selectors, MAX_ACTIONS};
 use scraper::{ElementRef, Html};
 use std::{collections::BTreeSet, fmt::Write, ops::Range};
@@ -155,6 +158,7 @@ pub(crate) fn expand(
 ) -> Option<(Html, Selectors, Construction)> {
     let mut input = Input(source);
     let (wrapper, class, output) = match Input(source).word()? {
+        "addEventListener" => return measured::expand(input, html, rules),
         "for" if rules.is_empty() => {
             let (class, output) = columns::parse(&mut input)?;
             (None, class, output)
@@ -241,17 +245,18 @@ pub(crate) fn expand(
         selectors,
         Construction {
             range: start..start + len,
-            template: String::new(),
+            ..Construction::default()
         },
     ))
 }
 
-// Both groups get positional style rules. The reading starts with a
-// single template so the original script makes the copy and both writes.
+/// Elements in `range` receive positional style rules. In their place the
+/// reading starts with `template`, empty when the script creates every box.
 #[derive(Default)]
 pub struct Construction {
     pub range: Range<usize>,
     pub template: String,
+    pub measurements: Option<Box<Measurements>>,
 }
 
 fn final_check(input: &mut Input<'_>, class: &str) -> Option<Selectors> {
@@ -440,12 +445,7 @@ fn copy_groups(
     tree.tree.get_mut(root.id())?.insert_id_after(clone);
     for (id, added, value) in [(root.id(), classes[0], original), (clone, classes[1], copy)] {
         let mut node = tree.tree.get_mut(id)?;
-        let scraper::Node::Element(element) = node.value() else {
-            return None;
-        };
-        // Changing a class also invalidates scraper's memoized class list.
-        let mut updated = scraper::node::Element::new(element.name.clone(), vec![]);
-        updated.attrs = std::mem::take(&mut element.attrs);
+        let updated = crate::document::element_for_class_edit(node.value())?;
         let (class_attribute, names) = updated
             .attrs
             .iter_mut()
@@ -453,7 +453,6 @@ fn copy_groups(
         *names = format!("{group} {added}").into();
         let mut height_attribute = class_attribute.clone();
         height_attribute.local = "data-expected-height".into();
-        *element = updated;
         let selected: Vec<_> = tree
             .tree
             .get(id)?
@@ -471,5 +470,13 @@ fn copy_groups(
             target.attrs.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         }
     }
-    Some((tree, selectors, Construction { range, template }))
+    Some((
+        tree,
+        selectors,
+        Construction {
+            range,
+            template,
+            measurements: None,
+        },
+    ))
 }

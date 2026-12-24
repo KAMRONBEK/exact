@@ -24,10 +24,10 @@ pub(super) fn has_credential_events(plan: &exact_plan::Plan) -> bool {
             events::disposition(handler.event),
             Disposition::Lowered(events::Lowered {
                 carried: Carried::Text
+                    | Carried::Composition
                     | Carried::Control
                     | Carried::Key
-                    | Carried::Selection
-                    | Carried::Select,
+                    | Carried::Selection,
                 ..
             })
         ) && parameter(plan, handler, 0).is_some()
@@ -68,6 +68,7 @@ pub(super) fn seeds(plan: &Plan, fields: Vec<usize>) -> Vec<(usize, Vec<Paramete
                 Change,
                 Select,
                 Selectionchange,
+                Compositionend,
                 Key,
                 Keyup,
                 Keycapture,
@@ -76,7 +77,7 @@ pub(super) fn seeds(plan: &Plan, fields: Vec<usize>) -> Vec<(usize, Vec<Paramete
         // The second record can carry the key or the full field value.
         .flat_map(|(_, handler)| {
             let detail = (events::keyboard(handler.event)
-                || matches!(handler.event, Input | Change))
+                || matches!(handler.event, Input | Change | Compositionend))
             .then(|| parameter(plan, &handler, 1))
             .flatten();
             parameter(plan, &handler, 0).into_iter().chain(detail)
@@ -94,7 +95,7 @@ fn shown_properties(carried: Carried, kind: Option<&str>) -> &'static [PropId] {
     match (carried, kind) {
         (Carried::Checked, _) | (Carried::Control, Some("checkbox" | "switch")) => &[Checked],
         (Carried::Number, _) | (_, Some("range")) => &[Value, Min, Max, Step],
-        (Carried::Text | Carried::Control, _) => &[Value],
+        (Carried::Text | Carried::Composition | Carried::Control, _) => &[Value],
         _ => &[],
     }
 }
@@ -107,7 +108,11 @@ fn shown(
     options: &[NodesId],
 ) -> Result<(), String> {
     let kind = props::direct(plan, target.0 as usize, PropId::Type);
-    for event in [EventKind::Input, EventKind::Change] {
+    for event in [
+        EventKind::Input,
+        EventKind::Change,
+        EventKind::Compositionend,
+    ] {
         let Disposition::Lowered(row) = events::disposition(event) else {
             continue;
         };
@@ -174,18 +179,20 @@ pub(super) fn attach(graph: &mut Graph, plan: &Plan) -> Result<(), String> {
                 options.entry(select).or_default().push(site);
             }
         }
-        let handlers = || node.handlers.iter().map(|id| plan.handler(id));
-        if let Some(handler) = handlers().find(|h| h.event == EventKind::Navigate) {
-            navigation.extend(parameter(plan, &handler, 0));
-        }
-        for handler in handlers() {
+        for handler in node.handlers.iter().map(|id| plan.handler(id)) {
             let Disposition::Lowered(row) = events::disposition(handler.event) else {
                 continue;
             };
             match row.carried {
-                Carried::Selection | Carried::Select => {
+                Carried::Location => navigation.extend(parameter(plan, &handler, 0)),
+                Carried::Selection => {
                     if let Some(p) = parameter(plan, &handler, 0) {
-                        for property in [PropId::Text, PropId::Value] {
+                        let properties: &[PropId] = if events::source_selection(plan, &node) {
+                            &[PropId::Dataset]
+                        } else {
+                            &[PropId::Text, PropId::Value]
+                        };
+                        for &property in properties {
                             if let Some(b) = props::binding(plan, site.0 as usize, property) {
                                 connect(graph, plan, site, b.expr, p)?;
                             }
@@ -193,34 +200,17 @@ pub(super) fn attach(graph: &mut Graph, plan: &Plan) -> Result<(), String> {
                     }
                 }
                 Carried::Scroll => scroll_key(graph, plan, site, &node, &handler)?,
-                Carried::None
+                Carried::Fixed(_)
+                | Carried::Focus
+                | Carried::None
                 | Carried::Text
+                | Carried::Composition
                 | Carried::Control
                 | Carried::Checked
                 | Carried::Files
                 | Carried::Number
                 | Carried::Key
-                | Carried::Pointer
-                | Carried::Wheel
-                | Carried::Resize
-                | Carried::Hover
-                | Carried::Intersection
-                | Carried::Location
-                | Carried::HeightRelease
-                | Carried::DetentRelease
-                | Carried::TransformRelease
-                | Carried::TransformGeometry
-                | Carried::PanRelease
-                | Carried::ReorderDrop
-                | Carried::MediaTime
-                | Carried::MediaDuration
                 | Carried::ImageError
-                | Carried::MediaError
-                | Carried::MediaFullscreen
-                | Carried::Mouse
-                | Carried::Focus
-                | Carried::Toggle
-                | Carried::Message
                 | Carried::Drag => {}
             }
         }

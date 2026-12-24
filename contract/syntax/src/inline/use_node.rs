@@ -33,6 +33,41 @@ fn constant(cond: &Expr) -> Option<bool> {
     }
 }
 
+#[derive(Clone)]
+pub(super) struct Provided {
+    name: String,
+    value: Expr,
+    origin: Origin,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Origin {
+    View,
+    Slot(usize),
+    Fallback,
+}
+
+impl Provided {
+    fn new(b: &Binding, subst: &mut Subst<'_, Expr>, origin: Origin) -> Self {
+        Self {
+            name: b.name.clone(),
+            value: subst_expr(&b.expr, subst),
+            origin,
+        }
+    }
+}
+
+pub(super) fn root_providers(ctx: &mut Ctx<'_>, subst: &mut Subst<'_, Expr>, app_root: bool) {
+    for b in &ctx.file.components[0].provides {
+        let origin = if app_root && ctx.file.is_preview_fallback(b) {
+            Origin::Fallback
+        } else {
+            Origin::View
+        };
+        ctx.provides.push(Provided::new(b, subst, origin));
+    }
+}
+
 /// Inline uses substitute these values. Shared uses pass them as arguments.
 pub(super) fn bind_injects<'a>(
     c: &'a Component,
@@ -43,21 +78,40 @@ pub(super) fn bind_injects<'a>(
 ) {
     let mut missing = Vec::new();
     for (index, p) in c.injects.iter().enumerate() {
-        let Some((_, e)) = ctx.provides.iter().rev().find(|(n, _)| n == &p.name) else {
-            missing.push(index);
-            bind(p.name.clone(), absent(span));
-            continue;
+        let action = p.ty.as_ref().is_some_and(is_action);
+        let provided = ctx
+            .provides
+            .iter()
+            .rev()
+            .find(|b| b.name == p.name && (action || b.origin != Origin::Fallback));
+        let value = match provided {
+            // Outside the type check, a type would make a name a computed argument.
+            Some(b) if action || !typed => b.value.clone(),
+            Some(b) => ascribe_input(p, b.value.clone(), typed),
+            None => match ctx.file.filled_default(&c.name, &p.name) {
+                Some(default) => ascribe_input(p, default, typed),
+                None => {
+                    missing.push(index);
+                    absent(span)
+                }
+            },
         };
-        let e = match &p.ty {
-            Some(ty) if typed && !is_action(ty) => {
-                Expr::Typed(Box::new(e.clone()), ty.clone(), e.span())
-            }
-            _ => e.clone(),
-        };
-        bind(p.name.clone(), e);
+        bind(p.name.clone(), value);
     }
     if !missing.is_empty() {
         refuse_missing_injects(c, span, ctx, missing);
+    }
+}
+
+/// Give `none`, empty lists and enum literals their declared type even when
+/// substitution erases the component boundary.
+fn ascribe_input(p: &Param, value: Expr, typed: bool) -> Expr {
+    match &p.ty {
+        Some(ty) if untyped_leaf(&value) || ty.contains_enum() || typed && !is_action(ty) => {
+            let span = value.span();
+            Expr::Typed(Box::new(value), ty.clone(), span)
+        }
+        _ => value,
     }
 }
 
@@ -103,6 +157,14 @@ fn refuse_missing_injects<'a>(
         return;
     }
     let them = if absent.len() == 1 { "it" } else { "them" };
+    if std::ptr::eq(c, &ctx.file.components[0]) {
+        ctx.errors[*at].message = format!(
+            "`{0}` injects {names}, and no component is above the app's root: \
+             write a default after the type, or use `{0}` in a component that provides {them}",
+            c.name
+        );
+        return;
+    }
     ctx.errors[*at].message = format!(
         "`{}` injects {names}, and no component above this use provides {them}: \
          in this component or one that uses it, write a `provide` section with \
@@ -157,13 +219,12 @@ struct Prepared<'a> {
     view: Cow<'a, [Node]>,
     /// What the callee's names read at this use.
     subst: BTreeMap<String, Expr>,
-    /// Lifted route-component resource identifiers for `pending`/`failed`/`refresh`.
-    resources: BTreeMap<String, String>,
+    resources: subst::Resources,
     value_only: BTreeSet<String>,
     fill: Option<Rc<Fill>>,
     instance: u32,
     /// The callee's `provide` bindings, in this use's scope.
-    provides: Vec<(String, Expr)>,
+    provides: Vec<Provided>,
 }
 
 /// Inline a component use. The stack holds this frame once for each use
@@ -201,6 +262,18 @@ pub(super) fn inline_use(
     ctx.fill = outer_fill;
     ctx.instance = outer_instance;
     let mut body = body?;
+    if let Some(resource) = prepared
+        .resources
+        .row_operation
+        .as_ref()
+        .and_then(|op| op.get())
+    {
+        ctx.refuse(
+            "syntax-child-request-place",
+            format!("Status and refresh for `{resource}` would cover every row. Read its value in `{name}`, or declare a list resource in the root for shared status and refresh."),
+            node.span(),
+        );
+    }
     if let Some(visit) = ctx
         .route_entry
         .as_ref()
@@ -245,10 +318,10 @@ pub(super) fn fill_prop_defaults(file: &File, c: &Component, args: &mut Vec<Attr
         if args.iter().any(|a| a.name == p.name) {
             continue;
         }
-        if let Some(def) = file.prop_default(&c.name, &p.name) {
+        if let Some(value) = file.filled_default(&c.name, &p.name) {
             args.push(Attr {
                 name: p.name.clone(),
-                value: def.clone(),
+                value,
                 span: p.span,
                 written: false,
             });
@@ -324,15 +397,35 @@ fn prepare_use<'a>(
         );
         return None;
     }
-    let Some(c) = ctx
-        .component_index
-        .get(name.as_str())
-        .map(|&idx| &ctx.file.components[idx])
-    else {
+    let Some(&index) = ctx.component_index.get(name.as_str()) else {
         let message = ctx.file.unknown_component_message(name);
         ctx.refuse("syntax-unknown-component", message, *span);
         return None;
     };
+    let c = &ctx.file.components[index];
+    if !c.exposes.is_empty() {
+        let taken: Vec<_> = c
+            .exposes
+            .iter()
+            .filter(|b| {
+                ctx.provides
+                    .iter()
+                    .rev()
+                    .find(|p| p.name == b.name)
+                    .is_some_and(|p| {
+                        p.origin != Origin::Slot(index) && p.origin != Origin::Fallback
+                    })
+            })
+            .map(|b| format!("`{}`", b.name))
+            .collect();
+        if !taken.is_empty() {
+            ctx.refuse(
+                "syntax-slot-name-taken",
+                format!("`{}` exposes {} already supplied here. Rename the slot bindings and their matching injects.", c.declared_name(), taken.join(", ")),
+                *span,
+            );
+        }
+    }
     // A use of a component already being inlined above it never ends; with
     // two such uses, expansion doubled for 32 levels before the depth bound.
     if let Some(at) = ctx.path.iter().position(|c| c == name) {
@@ -366,26 +459,13 @@ fn prepare_use<'a>(
         let value = if let Some(a) = args.iter().find(|a| a.name == p.name) {
             // The argument is an expression in the parent's scope: substitute the parent's own substitutions first.
             subst_expr(&a.value, subst)
-        } else if let Some(def) = ctx.file.prop_default(&c.name, &p.name) {
-            def.clone()
+        } else if let Some(def) = ctx.file.filled_default(&c.name, &p.name) {
+            def
         } else {
             child_subst.insert(p.name.clone(), absent(*span));
             continue;
         };
-        // A `none` or `[]` in it is typed by the prop's declaration,
-        // not left `?` for the child's reads to trip on.
-        let value = match &p.ty {
-            Some(ty)
-                if untyped_leaf(&value)
-                    || ty.contains_enum()
-                    || (typed_props && !is_action(ty)) =>
-            {
-                let span = value.span();
-                Expr::Typed(Box::new(value), ty.clone(), span)
-            }
-            _ => value,
-        };
-        child_subst.insert(p.name.clone(), value);
+        child_subst.insert(p.name.clone(), ascribe_input(p, value, typed_props));
     }
     bind_injects(c, *span, ctx, typed_props, |name, value| {
         child_subst.insert(name, value);
@@ -557,7 +637,7 @@ fn prepare_use<'a>(
     // each non-device resource into a root `each` resource keyed by `@rv.id`
     // over the route's active visits, so concurrent visits own independent
     // request lifecycles and cross-entity `replace`/Back retire them cleanly.
-    let mut lifted_resources: BTreeMap<String, String> = BTreeMap::new();
+    let mut lifted_resources = subst::Resources::default();
     let mut action_resource_lookups: Vec<(String, Expr)> = Vec::new();
     let data_resources: Vec<&ResourceDecl> = c
         .resources
@@ -590,9 +670,10 @@ fn prepare_use<'a>(
         if c.mutations.iter().any(|m| &m.name == child) {
             names.insert(child.clone(), root.clone());
         } else {
-            lifted_resources.insert(child.clone(), root.clone());
+            lifted_resources.names.insert(child.clone(), root.clone());
         }
     }
+    let file = ctx.file;
     if let Some((routes_decl, visit)) = route.filter(|_| !data_resources.is_empty()) {
         let entry_var = visit.entry.clone();
         let visits_expr =
@@ -628,12 +709,6 @@ fn prepare_use<'a>(
             ),
             String::new(),
         ));
-        let local: BTreeSet<_> = c
-            .states
-            .iter()
-            .map(|s| lifted(&s.name, n))
-            .chain(data_resources.iter().map(|r| lifted(&r.name, n)))
-            .collect();
         for r in &data_resources {
             if r.pages.is_some() {
                 ctx.refuse(
@@ -653,25 +728,8 @@ fn prepare_use<'a>(
                 ), r.span);
                 continue;
             }
-            let mut reads = BTreeSet::new();
-            for e in r_args.iter().chain(&r_gate) {
-                subst::SubstitutionValue::free_names(e, &mut reads);
-            }
-            if let Some(name) = reads.iter().find(|name| {
-                local.contains(*name)
-                    || (name.contains('#')
-                        && ctx.extra_states.iter().any(|(s, owner, _)| {
-                            matches!(owner, Owner::Arm { .. }) && &s.name == *name
-                        }))
-            }) {
-                let authored = name.split('#').next().unwrap_or(name);
-                ctx.refuse(
-                    "syntax-child-request-state",
-                    format!("route resource `{}` reads visit-local `{authored}`: pass a route parameter or a value available at the root", r.name),
-                    r.span,
-                );
-                continue;
-            }
+            ctx.visits
+                .insert(lifted_name.clone(), (owner, entry_var.clone()));
             ctx.extra_resources.push(ResourceDecl {
                 name: lifted_name.clone(),
                 source: r.source.clone(),
@@ -689,6 +747,7 @@ fn prepare_use<'a>(
                     span: r.span,
                 }),
                 gate: r_gate,
+                tests_idle: r.tests_idle,
                 shape: r.shape.clone(),
                 placeholder: None,
                 transient: r.transient,
@@ -726,9 +785,25 @@ fn prepare_use<'a>(
                 instance,
                 span: r.span,
             });
-            lifted_resources.insert(r.name.clone(), lifted_name);
+            lifted_resources.names.insert(r.name.clone(), lifted_name);
             child_subst.insert(r.name.clone(), view_lookup);
             action_resource_lookups.push((r.name.clone(), action_lookup));
+        }
+    } else if let Some(row) = ctx.request_row(c).filter(|_| !data_resources.is_empty()) {
+        lifted_resources.row_operation = Some(Default::default());
+        for r in &data_resources {
+            let fallback = super::routes::zero_expr_for_type(&r.shape, None, file, r.span);
+            let answer = row.answer(&owned[&r.name], fallback, r.span);
+            child_subst.insert(r.name.clone(), answer.clone());
+            captures.push((
+                Param {
+                    name: format!("@answer:{n}:{}", r.name),
+                    ty: Some(r.shape.clone()),
+                    span: r.span,
+                },
+                answer,
+                r.name.clone(),
+            ));
         }
     }
     let resolve = |map: &BTreeMap<String, Expr>| {
@@ -762,7 +837,9 @@ fn prepare_use<'a>(
         }
         scope.extend(action_resource_lookups);
         for (name, root) in &owned {
-            scope.insert(name.clone(), Expr::Ident(root.clone(), *span));
+            scope
+                .entry(name.clone())
+                .or_insert_with(|| Expr::Ident(root.clone(), *span));
         }
         for (d, expr) in resolve(&scope) {
             scope.insert(d.name.clone(), expr);
@@ -840,13 +917,17 @@ fn prepare_use<'a>(
         });
         child_subst.insert(derive.name.clone(), expr);
     }
-    // A timer runs outside every arm's frame. Resource arguments and
-    // state initializers must agree on which slots it can reach.
-    let state_owner = if c.tasks.is_empty() {
-        owner
-    } else {
-        Owner::Instance
-    };
+    // A keyed mount runs its tasks in the frame that owns this state.
+    // Only lifted timers need slots that the root can reach.
+    let row_task = !c.tasks.is_empty()
+        && ctx.gates.iter().any(|g| matches!(g, Gate::Row))
+        && !ctx.gates.iter().any(|g| matches!(g, Gate::Local))
+        && c.supports_frame_tasks();
+    if row_task {
+        ctx.task_frames.entry(c.name.clone()).or_insert(*span);
+    }
+    let lift_tasks = !c.tasks.is_empty() && !row_task && !owned::keyed_mount(ctx);
+    let state_owner = if lift_tasks { Owner::Instance } else { owner };
     if !owned.is_empty() {
         let thens = super::owned::lift(
             c,
@@ -867,10 +948,20 @@ fn prepare_use<'a>(
     let mut child = Subst::new(&child_subst, records)
         .with_value_only(&value_names)
         .with_resources(&lifted_resources);
-    if !c.tasks.is_empty() {
+    if lift_tasks {
         let wrappers = super::owned::lift_tasks(c, n, &mut child, *span, routed, ctx)?;
         ctx.extra_actions
             .extend(wrappers.into_iter().map(|a| (a, instance)));
+    } else {
+        for t in &c.tasks {
+            if t.gate.is_some() || t.key.is_some() {
+                let mut task = t.clone();
+                task.gate = t.gate.as_ref().map(|e| subst_expr(e, &mut child));
+                task.key = t.key.as_ref().map(|e| subst_expr(e, &mut child));
+                task.timer.0 = subst_expr(&t.timer.0, &mut child);
+                ctx.framed_tasks.push(task);
+            }
+        }
     }
     for st in &c.states {
         let expr = subst_expr(&st.expr, &mut child);
@@ -890,22 +981,30 @@ fn prepare_use<'a>(
     ctx.extra_actions
         .extend(actions.into_iter().map(|a| (a, instance)));
     if !children.is_empty() && !c.slot {
-        ctx.refuse(
-            "syntax-no-slot",
-            format!("`{name}` declares no `slot`, so nothing can be indented under it"),
-            children[0].span(),
-        );
+        ctx.refuse("syntax-no-slot", c.no_slot_message(), children[0].span());
     }
     // The fill is the use site's: inlined in this scope, at each
     // `children` node (or named `@slot` placeholder) of the child's view.
     let fill = (c.slot && !ctx.discarded_slots.contains(name)).then(|| {
         let (default_nodes, named) = split_slot_children(children);
         Rc::new(Fill {
+            local_ids: Node::has_local_id_calls(children)
+                || ctx.fill.as_ref().is_some_and(|f| f.local_ids),
             nodes: default_nodes,
             named,
             subst: subst.map().clone(),
+            resources: subst
+                .resources
+                .filter(|r| r.row_operation.is_some())
+                .cloned()
+                .unwrap_or_default(),
             value_only: subst.value_only.clone(),
             provider_depth: ctx.provides.len(),
+            exposes: c
+                .exposes
+                .iter()
+                .map(|b| Provided::new(b, &mut child, Origin::Slot(index)))
+                .collect(),
             outer: ctx.fill.clone(),
             instance: ctx.instance,
             path: ctx.path.clone(),
@@ -930,7 +1029,7 @@ fn prepare_use<'a>(
     let provides = c
         .provides
         .iter()
-        .map(|b| (b.name.clone(), subst_expr(&b.expr, &mut child)))
+        .map(|b| Provided::new(b, &mut child, Origin::View))
         .collect();
     Some(Prepared {
         view,
@@ -1170,59 +1269,116 @@ fn share_view_props(
     Ok(())
 }
 
-// The least fixed point matters for cycles: a slot reached again through a
-// recursive component only renders a fill if another path reaches `children`.
-// Each component is scanned once per newly proven renderer, so empty fills
-// cannot cause an unbounded recursive search during the depth preflight.
-pub(super) fn discarded_slots(file: &crate::File) -> BTreeSet<String> {
-    let mut rendered = BTreeSet::new();
-    loop {
-        let mut changed = false;
-        for component in &file.components {
-            if component.slot
-                && !rendered.contains(&component.name)
-                && renders_fill(&component.view, &rendered)
-            {
-                rendered.insert(component.name.clone());
-                changed = true;
-            }
+impl Component {
+    pub(crate) fn binding_pair(
+        &self,
+        value: &str,
+        edit: &str,
+        span: crate::Span,
+    ) -> Result<crate::BindingPair, SyntaxError> {
+        if self.props.iter().any(|p| p.name == "bind") {
+            return err(
+                "syntax-expected",
+                "A prop named `bind` already receives `bind=`. Rename that prop or remove the binding declaration",
+                span,
+            );
         }
-        if !changed {
-            break;
+        let index = |name: &str| {
+            self.props
+                .iter()
+                .position(|p| p.name == name)
+                .ok_or_else(|| SyntaxError {
+                    id: "syntax-expected",
+                    message: format!(
+                        "`bind {value} = {edit}` needs a prop named `{name}`. Declare it on `{}`",
+                        self.name
+                    ),
+                    span,
+                })
+        };
+        let value = index(value)?;
+        let edit = index(edit)?;
+        if matches!(self.props[value].ty, None | Some(TypeExpr::Action(..))) {
+            return err(
+                "syntax-expected",
+                "Write `bind value = edit` with a value prop on the left and an action prop on the right",
+                span,
+            );
         }
+        Ok(crate::BindingPair { value, edit, span })
     }
+
+    /// Shared by expansion and the checks on uses that expansion skips.
+    pub fn no_slot_message(&self) -> String {
+        format!(
+            "`{}` declares no `slot`, so nothing can be indented under it",
+            self.declared_name()
+        )
+    }
+}
+
+pub(super) fn discarded_slots(file: &File) -> BTreeSet<String> {
+    let rendered = renderers(file, false);
     file.components
         .iter()
-        // A slotless component renders no fill either: its children are an
-        // error (`syntax-no-slot`), refused before they are copied.
-        .filter(|component| !component.slot || !rendered.contains(&component.name))
+        .filter(|component| !rendered.contains(component.name.as_str()))
         .map(|component| component.name.clone())
         .collect()
 }
 
-fn renders_fill(nodes: &[Node], rendered: &BTreeSet<String>) -> bool {
+impl File {
+    /// Components that draw their unnamed children, including through other uses.
+    pub fn child_renderers(&self) -> BTreeSet<&str> {
+        renderers(self, true)
+    }
+}
+
+fn renderers(file: &File, children_only: bool) -> BTreeSet<&str> {
+    slot_components(file, |view, rendered| {
+        renders_fill(view, rendered, children_only)
+    })
+}
+
+/// The slot components whose views pass `includes`, which reads the set found so far.
+///
+/// A cycle of components passing children to each other passes only if another path does.
+/// Start from the components that pass directly, then follow forwarding through uses.
+pub(super) fn slot_components(
+    file: &File,
+    includes: impl Fn(&[Node], &BTreeSet<&str>) -> bool,
+) -> BTreeSet<&str> {
+    let mut found = BTreeSet::new();
+    loop {
+        let before = found.len();
+        for c in file.components.iter().filter(|c| c.slot) {
+            if !found.contains(c.name.as_str()) && includes(&c.view, &found) {
+                found.insert(c.name.as_str());
+            }
+        }
+        if found.len() == before {
+            return found;
+        }
+    }
+}
+
+fn renders_fill(nodes: &[Node], rendered: &BTreeSet<&str>, children_only: bool) -> bool {
     let mut pending: Vec<_> = nodes.iter().collect();
     while let Some(node) = pending.pop() {
         match node {
-            Node::Children { .. } | Node::Slot { .. } => return true,
-            Node::Element { children, .. }
-            | Node::Let { body: children, .. }
-            | Node::WithStyle { body: children, .. }
-            | Node::Section { body: children, .. } => pending.extend(children),
-            Node::When {
-                then, otherwise, ..
-            } => pending.extend(then.iter().chain(otherwise)),
-            Node::Each { body, .. } => pending.extend(body),
-            Node::Match { some, none, .. } => pending.extend(some.1.iter().chain(none)),
-            Node::MatchArms { arms, .. } => {
-                pending.extend(arms.iter().flat_map(|arm| arm.body.iter()))
-            }
-            Node::Use { name, children, .. } => {
-                if !children.is_empty() && rendered.contains(name) {
-                    pending.extend(children);
+            Node::Children { .. } => return true,
+            Node::Slot { .. } if !children_only => return true,
+            Node::Use { name, children, .. } if !rendered.contains(name.as_str()) => {
+                // A named fill can draw the caller's `children` even when the
+                // callee has no unnamed slot. Its own placeholder is checked separately.
+                if children_only {
+                    pending.extend(
+                        children
+                            .iter()
+                            .filter(|n| matches!(n, Node::Section { .. })),
+                    );
                 }
             }
-            Node::Empty(_) | Node::Hole(_) => {}
+            _ => pending.extend(node.child_lists().flatten()),
         }
     }
     false

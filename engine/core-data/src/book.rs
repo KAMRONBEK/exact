@@ -1,6 +1,29 @@
 use super::*;
+use alloc::rc::Weak;
 use core::any::Any;
 use exact_plan::SlotsId;
+
+// Only a plan with conditional mutations links the observer index.
+// Reserve one entry per declaration before the first turn.
+pub(super) struct Observers<const N: usize>([Vec<(usize, Weak<str>)>; N]);
+
+impl<const N: usize> Observers<N> {
+    pub(super) fn remove(&mut self, index: usize) {
+        self.0[0].retain(|(i, _)| *i != index);
+    }
+
+    pub(super) fn new(rows: impl Iterator + Clone) -> Self {
+        Self(core::array::from_fn(|_| {
+            Vec::with_capacity(rows.clone().count())
+        }))
+    }
+}
+
+impl<const N: usize> Default for Observers<N> {
+    fn default() -> Self {
+        Self::new(core::iter::empty::<()>())
+    }
+}
 
 pub struct MutationEffects {
     pub flags: Vec<(usize, bool, Option<Failure>)>,
@@ -9,10 +32,12 @@ pub struct MutationEffects {
     prepared: Box<dyn Any>,
 }
 
-impl<const F: usize> From<MutationChanges<F>> for MutationEffects {
-    fn from(mut changes: MutationChanges<F>) -> Self {
+impl MutationEffects {
+    pub(crate) fn from_changes<const OWNERS: usize, const F: usize>(
+        mut changes: MutationChanges<F>,
+    ) -> Self {
         Self {
-            flags: changes.flags().collect(),
+            flags: changes.flags::<OWNERS>().collect(),
             value: changes.value.take(),
             // Preparation needs every occurrence after demand combines equal targets.
             refresh: changes.refresh.clone(),
@@ -22,13 +47,17 @@ impl<const F: usize> From<MutationChanges<F>> for MutationEffects {
 }
 
 type Project =
-    fn(&dyn Book, usize, usize, usize, Option<&BTreeMap<usize, Question>>) -> Option<Value>;
+    fn(&[Resource], usize, usize, usize, Option<&BTreeMap<usize, Question>>) -> Option<Value>;
 
-/// A borrowed view keeps optional page operations out of the book's vtable.
-/// Only a paginated product supplies a projection reader.
+struct OwnerLinks {
+    entries: fn(&dyn Book) -> &[(usize, Weak<str>)],
+    update: fn(&mut dyn Book, usize, Option<Weak<str>>, f64),
+}
+
+/// The borrowed view keeps optional operations out of the book's vtable.
 pub struct ResourceRows<'a> {
     pub(crate) rows: &'a [Resource],
-    slots: usize,
+    owners: Option<&'static OwnerLinks>,
     project: Option<Project>,
 }
 
@@ -39,6 +68,18 @@ impl<'a> ResourceRows<'a> {
 }
 
 impl dyn Book {
+    pub fn observers(&self) -> Option<&[(usize, Weak<str>)]> {
+        Some((self.resources().owners?.entries)(self))
+    }
+
+    pub fn observe(&mut self, index: usize, address: Weak<str>) {
+        (self.resources().owners.unwrap().update)(self, index, Some(address), 0.);
+    }
+
+    pub fn detach(&mut self, index: usize, now: f64) {
+        (self.resources().owners.unwrap().update)(self, index, None, now);
+    }
+
     /// Newly committed compiled answers, in declaration order.
     pub fn take_baked(&self) -> impl Iterator<Item = (usize, &[Value])> {
         self.resources()
@@ -98,7 +139,13 @@ impl dyn Book {
         questions: Option<&BTreeMap<usize, Question>>,
     ) -> Option<Value> {
         let rows = self.resources();
-        (rows.project?)(self, rows.slots, cell, derive, questions)
+        (rows.project?)(
+            rows.rows,
+            self.cell(0, ResourcePart::Value),
+            cell,
+            derive,
+            questions,
+        )
     }
 }
 
@@ -135,6 +182,8 @@ book! {
     const MEMBERS: bool,
     const PAGINATED: bool,
     const F: usize,
+    const W: usize,
+    const OWNERS: usize,
 
     #[cfg(debug_assertions)]
     fn retained_work(&self) -> String {
@@ -159,7 +208,32 @@ book! {
     fn resources(&self) -> ResourceRows<'_> {
         ResourceRows {
             rows: &self.resources,
-            slots: self.local_slots,
+            owners: if OWNERS == 0 {
+                None
+            } else {
+                Some(&OwnerLinks {
+                    entries: |book| {
+                        let data = (book as &dyn Any).downcast_ref::<Self>().unwrap();
+                        &data.observers.0[0]
+                    },
+                    update: |book, index, address, now| {
+                        let data = (book as &mut dyn Any).downcast_mut::<Self>().unwrap();
+                        if let Some(address) = address {
+                            let entries = &mut data.observers.0[0];
+                            if data.mutations[index].needs_observer()
+                                && !entries.iter().any(|(i, _)| *i == index)
+                            {
+                                entries.push((index, address));
+                            }
+                        } else {
+                            data.observers.remove(index);
+                            let mut row = core::mem::take(&mut data.mutations[index]);
+                            row.detach();
+                            data.install_row(index, row, now);
+                        }
+                    },
+                })
+            },
             project: if PAGINATED {
                 Some(projection::read)
             } else {
@@ -206,11 +280,30 @@ book! {
         self.host_facts.as_ref().map(|h| &h.sample)
     }
 
+    #[cfg(any(not(exact_core_product), exact_localized))]
+    fn replace_resolved_locale(&mut self, tag: String) -> Option<String> {
+        let sample = &mut self.host_facts.as_mut()?.sample;
+        Some(core::mem::replace(&mut sample.resolved_locale, tag))
+    }
+
     fn replace_host_facts(
         &mut self,
         facts: host_facts::HostFacts,
     ) -> Option<host_facts::HostFacts> {
         let host = self.host_facts.as_mut()?;
+        // Preferences have already selected resolvedLocale. Keep the latest list
+        // for the next host update without refreshing resources for it alone.
+        #[cfg(any(not(exact_core_product), exact_localized))]
+        if host.sample.preferred_languages != facts.preferred_languages {
+            let mut next = facts;
+            let before = core::mem::take(&mut host.sample.preferred_languages);
+            let after = core::mem::take(&mut next.preferred_languages);
+            let changed = host.sample != next;
+            host.sample.preferred_languages = before;
+            next.preferred_languages = after;
+            let old = core::mem::replace(&mut host.sample, next);
+            return changed.then_some(old);
+        }
         (host.sample != facts).then(|| core::mem::replace(&mut host.sample, facts))
     }
 
@@ -245,7 +338,11 @@ book! {
             .then(|| self.due.first().map(|(at, due)| (f64::from_bits(at), due)))
             .flatten();
         let poll = self.polls.as_ref().and_then(|p| p.due());
-        [mutation, poll]
+        #[cfg(exact_live_reads)]
+        let feed = self.feeds.due();
+        #[cfg(not(exact_live_reads))]
+        let feed = None;
+        [mutation, poll, feed]
             .into_iter()
             .flatten()
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
@@ -269,6 +366,75 @@ book! {
         if let Some(polls) = self.polls.as_mut() {
             polls.reschedule_live(index, nominal, done, cutoff);
         }
+    }
+
+    /// The request that asks feed `index` again, with the arguments its answer has.
+    #[cfg(exact_live_reads)]
+    fn feed_work(&self, plan: &Plan, index: usize) -> Option<Work> {
+        let row = &self.resources[index];
+        #[cfg(not(exact_core_no_std))]
+        let seal = self.account.as_deref().map(|a| a.seal.as_str());
+        #[cfg(exact_core_no_std)]
+        let seal: Option<&str> = None;
+        match row.request(plan, row.held.asked.clone()?, None, true, seal) {
+            Question::Ask { work, .. } => Some(work),
+            _ => None,
+        }
+    }
+
+    /// Send `work` for feed `index` without touching what the screen shows. `turn` cancels
+    /// the ask this one replaces, if any, and issues the new one.
+    #[cfg(exact_live_reads)]
+    fn ask_feed(
+        &mut self,
+        index: usize,
+        work: Work,
+        turn: &mut dyn FnMut(Option<CapabilityRecord>) -> Result<CapabilityRecord, CoreVerdict>,
+    ) -> Result<(), CoreVerdict> {
+        let next = self.next.checked_add(1).ok_or(CoreVerdict::ResourceExhausted)?;
+        let old = self.resources[index].held.active;
+        if let Some(old) = old {
+            (self.retired.reserve_for(old.ticket)).map_err(|_| CoreVerdict::ResourceExhausted)?;
+        }
+        let record = turn(old.map(|cap| cap.record))?;
+        if let Some(Capability { ticket, .. }) = old {
+            self.live.remove(&ticket);
+            self.retired.insert(ticket);
+            self.cancelled.push(ticket);
+            self.events.cancelled.push(ticket);
+        }
+        let cap = Capability { ticket: self.next, record };
+        self.next = next;
+        self.resources[index].held.active = Some(cap);
+        self.live.insert(cap.ticket, (cap, Target::Resource(index)));
+        self.push_work(cap, work);
+        self.feeds.asked(index);
+        Ok(())
+    }
+
+    #[cfg(exact_live_reads)]
+    fn feed_hearing(&self, index: usize, body: Option<&[u8]>) -> Option<feeds::Hearing> {
+        self.feeds.hearing(index, body)
+    }
+
+    #[cfg(exact_live_reads)]
+    fn feed_hides(&self, index: usize, same: bool) -> bool {
+        self.feeds.hides(index, same)
+    }
+
+    #[cfg(exact_live_reads)]
+    fn feed_heard(&mut self, index: usize, heard: feeds::Heard<'_>, now: f64) {
+        // Settling the reply can close the resource or ask it something else.
+        let held = &self.resources[index].held;
+        if held.asked.is_some() && held.active.is_none() {
+            self.feeds.heard(index, heard, now);
+        }
+    }
+
+    #[cfg(exact_live_reads)]
+    fn hide_feeds(&mut self, hidden: bool, now: f64) -> bool {
+        let rows = &self.resources;
+        self.feeds.set_hidden(hidden, |i| rows[i].held.active.is_some(), now)
     }
 
     fn set_follow(&mut self, index: usize, armed: bool, now: f64) {
@@ -527,11 +693,11 @@ book! {
         })
     }
 
-    fn failed_family(&self, index: usize) -> bool {
-        MEMBERS
+    fn member_call_write(&mut self, index: usize, out: &mut String) -> bool {
+        W != 0
             && self.resources[index]
                 .family()
-                .is_some_and(|f| f.live.failed())
+                .is_some_and(|family| self.writes.call_write(index, &family.live, out))
     }
 
     fn member_value(&self, family: usize, id: usize) -> Option<&Value> {
@@ -658,7 +824,7 @@ book! {
             return Ok(None);
         }
         let changes = Data::mutations(self, plan, sends, assigned, writes, head, landed)?;
-        Ok(Some(changes.into()))
+        Ok(Some(MutationEffects::from_changes::<OWNERS, F>(changes)))
     }
 
     fn prepare<'a>(
@@ -717,7 +883,7 @@ book! {
         }
         out.extend_from_slice(&(self.mutations.len() as u64).to_le_bytes());
         for mutation in &self.mutations {
-            mutation.canonical_encode(&mut ticket_map, out);
+            mutation.canonical_encode::<OWNERS>(&mut ticket_map, out);
         }
         let mut live_keys: Vec<_> = self.live.keys().copied().collect();
         live_keys.sort_unstable();
@@ -737,7 +903,7 @@ book! {
             if let Some(b) = b {
                 out.extend_from_slice(&b.to_le_bytes());
             }
-            push_bytes(out, &failure.report().to_bytes());
+            push_bytes(out, &failure.report().unwrap_or(&Value::NONE).to_bytes());
         }
         let due = self.due();
         out.push(u8::from(due.is_some()));
@@ -750,6 +916,8 @@ book! {
                 Due::Timer(i) => (3, i as u64),
                 Due::Poll(i) => (4, i as u64),
                 Due::LiveTime => (5, 0),
+                #[cfg(exact_live_reads)]
+                Due::Feed(i) => (7, i as u64),
             };
             out.push(tag);
             out.extend_from_slice(&idx.to_le_bytes());

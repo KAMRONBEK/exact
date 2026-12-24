@@ -1,6 +1,37 @@
 use super::*;
 
 #[test]
+fn an_invalid_window_url_refuses_the_link_or_the_whole_command_turn() {
+    let plan = contract::compile(
+        r#"routes nav:
+  home "/"
+  item "/item/:id" window=reuse
+component App:
+  state url = "/item/1?a=1&a=2"
+  action visit:
+    nav = push(nav, "/item/2")
+    openWindow(url)
+  view:
+    column:
+      link "Link" href=url window="auto" testId="link"
+      button "Command" press=visit testId="command"
+"#,
+    )
+    .unwrap();
+    let (mut h, _) = host(&plan);
+    for (id, verdict) in [
+        ("link", Verdict::AppRefused),
+        ("command", Verdict::CommitRefused),
+    ] {
+        let node = h.node(id);
+        assert_eq!(h.engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(h.engine.run(), verdict, "{id}");
+        assert_eq!(h.engine.url(), "/");
+        assert!(h.engine.take_window_intents().is_empty());
+    }
+}
+
+#[test]
 fn pressing_an_internal_link_uses_the_nearest_navigate_handler_or_the_router() {
     let open = |target_id: Option<&str>, reuse| {
         Some(WindowIntent::Open {
@@ -54,6 +85,87 @@ component App:
         assert_eq!(h.engine.run(), Verdict::Accepted, "{case}");
         assert_eq!(h.engine.url(), expected, "{case}");
         assert_eq!(h.engine.take_window_intents(), window.as_slice(), "{case}");
+    }
+}
+
+/// A link has no destination while its `href` is empty, whatever its target. A press is
+/// dropped, as on a disabled control, unless the control also runs something else.
+#[test]
+fn pressing_a_link_with_an_empty_href_is_dropped_and_opens_no_window() {
+    for navigate in ["", "navigate=follow"] {
+        for target in [
+            "",
+            r#"target="_blank""#,
+            r#"target="editor""#,
+            r#"window="auto""#,
+            r#"window="reuse""#,
+            r#"window="new""#,
+        ] {
+            let plan = contract::compile(&format!(
+                r#"routes nav:
+  home "/"
+  item "/item/:id"
+component App:
+  state place = ""
+  state on = false
+  action flip(checked: bool):
+    on = checked
+  action fill:
+    place = "/item/1"
+  action follow(url: string):
+    nav = push(nav, "/item/2")
+  view:
+    main navigationKey=`${{top(nav).id}}` {navigate}:
+      link "Literal" href="" testId="literal" {target}
+      link "Bound" href=place testId="bound" {target}
+      button "Ask" href="" commandfor="ask" command="show-modal" target="_blank" testId="ask"
+      dialog id="ask" aria-label="Ask":
+        text "Sure?"
+      input type="checkbox" aria-label="On" href="" checked=on change=flip target="_blank" testId="toggle"
+      if on:
+        text "On" testId="on"
+      button "Fill" press=fill testId="fill"
+"#
+            ))
+            .unwrap();
+            let (mut h, _) = host(&plan);
+            let press = |h: &mut Host, id| {
+                let node = h.node(id);
+                assert_eq!(h.engine.post(Event::Press { node }), Verdict::Queued);
+                let verdict = h.engine.run();
+                let windows = h.engine.take_window_intents().len();
+                (verdict, h.engine.url().to_owned(), windows)
+            };
+            let case = format!("{navigate} {target}");
+            let dropped = (Verdict::Dropped, "/".to_owned(), 0);
+            assert_eq!(press(&mut h, "literal"), dropped, "literal {case}");
+            assert_eq!(press(&mut h, "bound"), dropped, "bound {case}");
+            let node = h.node("literal");
+            let click = Event::MousePress {
+                node,
+                x: 0.,
+                y: 0.,
+                modifiers: 0,
+            };
+            assert_eq!(h.engine.post(click), Verdict::Queued);
+            assert_eq!(h.engine.run(), Verdict::Dropped, "click {case}");
+            assert!(h.engine.take_window_intents().is_empty(), "click {case}");
+            #[cfg(not(exact_native))]
+            {
+                let toggled = (Verdict::Accepted, "/".to_owned(), 0);
+                assert_eq!(press(&mut h, "toggle"), toggled, "toggle {case}");
+                h.node("on");
+            }
+            assert_eq!(press(&mut h, "fill").0, Verdict::Accepted, "fill {case}");
+            let (verdict, url, windows) = press(&mut h, "bound");
+            assert_eq!(verdict, Verdict::Accepted, "filled {case}");
+            assert_eq!(windows, usize::from(url == "/"), "filled {case}");
+            assert_eq!(
+                press(&mut h, "ask"),
+                (Verdict::Accepted, url, 0),
+                "ask {case}"
+            );
+        }
     }
 }
 

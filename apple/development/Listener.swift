@@ -2,21 +2,9 @@ import CryptoKit
 import Darwin
 import UIKit
 
-final class OpenPresentation {
-  enum End {
-    case presented
-    case refused(String)
-  }
-  private(set) var end: End?
-  var attempts = 0
-  func finish(_ result: End) {
-    if end == nil { end = result }
-  }
-}
-
-/// Sizes the opening scene before `exact_session_open`: routed plans probe a navigation controller's
-/// safe area so the first layout matches the mounted navigation bar, while flat plans use bounds.
+// A covered root uses its mounted view directly, including on routed launches.
 func sizeOpeningScene(_ host: SessionView) throws {
+  guard !host.viewportCover else { return }
   var size = host.bounds.size
   if try loadBundledPlan().withUnsafeBytes({
     exact_host_routes($0.bindMemory(to: UInt8.self).baseAddress, $0.count)
@@ -41,25 +29,15 @@ func sizeOpeningScene(_ host: SessionView) throws {
 }
 
 extension SessionView {
-  /// Interactive human launch on the prebuilt resident host (LLP 1199 D3): sizes the opening
-  /// scene, opens the location, enables host presentation, lends the live wall clock after open,
-  /// and presents the first frame.
   func openInteractive(_ location: String) {
-    guard let session = session else { return }
-    do { try sizeOpeningScene(self) } catch {
-      refuse(String(describing: error))
-      return
-    }
-    let bytes = Array(location.utf8)
-    guard bytes.withUnsafeBufferPointer({ exact_session_open(session, $0.baseAddress, $0.count) })
-    else {
-      refuse(sessionError())
-      return
-    }
-    if let error = prepareOpeningViewport() {
-      refuse(error)
-      return
-    }
+    guard let session else { return }
+    do { try sizeOpeningScene(self) } catch { return refuse(String(describing: error)) }
+    let covered = viewportCover
+    if covered, let error = prepareOpeningViewport() { return refuse(error) }
+    var url = location
+    guard url.withUTF8({ exact_session_open(session, $0.baseAddress, $0.count) })
+    else { return refuse(sessionError()) }
+    if !covered, let error = prepareOpeningViewport() { return refuse(error) }
     hostStarted = true
     if !wake.live {
       guard exact_session_live_clock(session, { hostNow() }) else { return refuse(sessionError()) }
@@ -209,7 +187,8 @@ final class HostListener {
       let action = try JSONSerialization.jsonObject(with: Data(actionText.utf8)) as! [String: Any]
       if let error = action["error"] as? String { throw NSError(domain: error, code: 1) }
       let request = try? JSONSerialization.jsonObject(with: record) as? [String: Any]
-      let opening = request?["open"] != nil
+      let liveOpen = action["liveOpen"] as? Bool == true
+      let opening = liveOpen || request?["open"] != nil
       let wasStarted = host.hostStarted
       let startingRevision = host.snapshot?.header.revision ?? 0
       let startingRefusals = host.refusedChanges
@@ -226,6 +205,20 @@ final class HostListener {
           if let scroll = scrolled {
             let at = mainAxis(scroll)
             shown = ["offset": at.offset, "maximum": at.maximum]
+          }
+          func refuseOpening(_ error: String) {
+            exact_host_abort(state)
+            host.refuse(error)
+            reply(["frameRefusal": error, "editWork": ["open-publication-attempts": 0]])
+          }
+          let covered = opening && !wasStarted && host.viewportCover
+          if covered, let error = host.prepareOpeningViewport() { return refuseOpening(error) }
+          // Mount timers need their first deadline in the same time base as the wake.
+          if liveOpen && !host.wake.live {
+            guard exact_session_live_clock(host.session!, { hostNow() }) else {
+              return refuseOpening(host.sessionError())
+            }
+            host.wake.live = true
           }
           let data = try! JSONSerialization.data(
             withJSONObject: shown, options: [.fragmentsAllowed])
@@ -248,13 +241,7 @@ final class HostListener {
           let opened = ok?["opened"] as? [String: Any]
           let attempt = opening && opened?["Ok"] != nil ? OpenPresentation() : nil
           if let attempt {
-            if let error = host.prepareOpeningViewport() {
-              host.refuse(error)
-              reply([
-                "frameRefusal": error, "editWork": ["open-publication-attempts": attempt.attempts],
-              ])
-              return
-            }
+            if !covered, let error = host.prepareOpeningViewport() { return refuseOpening(error) }
             host.hostStarted = true
             // Seeded: the development host runs on the machine's clock and arms its wake.
             if seed == "live-clock" {

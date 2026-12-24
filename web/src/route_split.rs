@@ -13,6 +13,74 @@ pub(crate) fn pane(plan: &Plan, site: usize) -> bool {
         && !props::has_prop(plan, site, PropId::NavigationBack)
 }
 
+// A shared component body has no binding for the caller's visit. Only a use
+// directly in the stack supplies a pane. An intervening element owns it instead.
+pub(crate) fn visit_depth(plan: &Plan, site: &exact_plan::ComponentUsesRow) -> Option<u64> {
+    if plan.route_splits.is_empty() || site.parent.is_some() {
+        return None;
+    }
+    for (depth, (_, id)) in plan.arm_path(site.arm).enumerate() {
+        let region = plan.region(id);
+        if region.kind == exact_plan::RegionKind::Each {
+            return crate::route_scroll::entries(plan, id, false).map(|_| depth as u64);
+        }
+        if region.parent.is_some() {
+            break;
+        }
+    }
+    None
+}
+
+pub(crate) fn cold_component_key(
+    plan: &Plan,
+    runner: &DevStyleSnapshot,
+    node: &SsrNode<'_>,
+    site: exact_plan::NodesId,
+) -> Option<exact_kernel_style::PropValue> {
+    use exact_core_engine::style_snapshot::SsrOccurrence::{Component, Fill, Row};
+    if plan.route_splits.is_empty()
+        || node.props.str(PropId::NavigationKey).is_some()
+        || crate::mode::parent(plan, &plan.node(site)).is_some()
+    {
+        return None;
+    }
+    let mut visit = false;
+    for step in runner.view_occurrences(node.id).rev() {
+        match step {
+            Component(id) => visit = visit_depth(plan, plan.component_use(id)).is_some(),
+            Row(region, Value::Number(id), _) if visit => {
+                // A slot fill has its caller's frames but a different DOM parent.
+                let stack = plan.region(region);
+                let host = crate::mode::dom_parent(plan, stack.parent, stack.arm);
+                return (node.parent.and_then(|id| runner.view_site(id)) == host)
+                    .then(|| id.to_string().into());
+            }
+            Row(..) => return None,
+            Fill(..) => {}
+        }
+    }
+    None
+}
+
+pub(crate) fn cold_shell_top(
+    plan: &Plan,
+    runner: &DevStyleSnapshot,
+    node: &SsrNode<'_>,
+    covered: impl Fn(exact_plan::NodesId, Option<&str>) -> bool,
+) -> bool {
+    node.child_nodes().any(|child| {
+        let Some(site) = runner.view_site(child.id) else {
+            return false;
+        };
+        let shared = cold_component_key(plan, runner, &child, site);
+        let key = child
+            .props
+            .str(PropId::NavigationKey)
+            .or_else(|| shared.as_ref()?.as_str());
+        key.is_some() && !covered(site, key)
+    })
+}
+
 pub(crate) fn default_binding(
     plan: &exact_plan::Plan,
     prop: PropId,
@@ -111,6 +179,31 @@ pub(crate) fn has_resizable(plan: &Plan) -> bool {
     plan.route_splits.iter().any(|s| s.max_pane > s.min_pane)
 }
 
+/// Keep the dividers, which are no rows, when the row patch reads its children.
+pub(crate) fn keep_rails(dom: &mut String, viewport_lists: bool) -> Result<(), String> {
+    // A style write clears the measured widths. A layout read before the
+    // commit would then clamp a strip against the default divider position.
+    dom.before("if(row.text!==undefined){", "routeSplitRestore(node);")?;
+    // The viewport list cursor and key map already skip unkeyed children.
+    if viewport_lists {
+        return Ok(());
+    }
+    let record = "old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);";
+    if dom.contains(record) {
+        dom.before(record, "if(n.dataset.routeSplitRail===undefined)")?;
+    } else {
+        dom.patch(
+            "const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));",
+            "const old=new Map(Array.from(parent.children).filter(n=>n.dataset.routeSplitRail===undefined).map(n=>[n.dataset.k,n]));",
+        )?;
+    }
+    dom.after(
+        "for(const row of rows){",
+        "while(cursor&&cursor.dataset.routeSplitRail!==undefined)cursor=cursor.nextElementSibling;",
+    )?;
+    Ok(())
+}
+
 fn has_declaration(plan: &Plan) -> bool {
     crate::plan::has_prop(plan.bindings.iter(), PropId::NavigationSplit)
 }
@@ -167,27 +260,136 @@ pub(crate) fn has_route_modal(plan: &Plan) -> bool {
     plan.router.is_some() && (0..plan.nodes.len()).any(|site| owns_modal_presentation(plan, site))
 }
 
-pub(crate) fn sheet_style(plan: &Plan) -> &'static str {
-    if plan.router.is_some()
-        && crate::plan::has_prop(plan.view_bindings(), PropId::NavigationDetent)
-    {
-        include_str!("route-sheet.css")
+pub(crate) fn has_form_width(plan: &Plan) -> bool {
+    !plan.route_form_widths.is_empty()
+}
+
+// The sheet stylesheet applies to siblings too. Keep a fitted first stop
+// independent of whether that route requests a width.
+fn sheet_rows<'a>(plan: &'a Plan<'a>, site: usize) -> impl Iterator<Item = (&'a str, f64, bool)> {
+    let mut sizes = plan.route_form_widths.iter().peekable();
+    let infer = !props::has_prop(plan, site, PropId::NavigationDetent);
+    plan.routes
+        .iter()
+        .enumerate()
+        .filter_map(move |(i, route)| {
+            let width = sizes
+                .next_if(|s| s.route.0 as usize == i)
+                .map_or(0., |s| s.width);
+            let fit = infer && plan.sheet_stops(route).next() == Some("fit-content");
+            (width > 0. || fit).then(|| (plan.str(route.name), width, fit))
+        })
+}
+
+const MODAL: &str = "[navigationpresentation=modal]";
+
+pub(crate) fn sheet_selector(plan: &Plan) -> Option<&'static str> {
+    plan.router?;
+    if crate::plan::has_prop(plan.view_bindings(), PropId::NavigationDetent) {
+        Some(MODAL)
     } else {
-        ""
+        // A width alone must not turn unrelated modal pages into cards.
+        has_form_width(plan).then_some(
+            "[navigationpresentation=modal]:where([data-sheet-width],[navigationdetent])",
+        )
     }
 }
 
-pub(crate) fn modal_attrs(value: &str, key: &str, role: bool) -> String {
+pub(crate) fn sheet_style(plan: &Plan, selector: &str) -> String {
+    use std::fmt::Write;
+    let css = include_str!("route-sheet.css");
+    if !has_form_width(plan) {
+        return css.replace("var(--sheet-width,35rem)", "35rem");
+    }
+    let mut out = css.replace(MODAL, selector);
+    let mut seen = std::collections::BTreeSet::new();
+    for size in &plan.route_form_widths {
+        let width = size.width;
+        if !seen.insert(width.to_bits()) {
+            continue;
+        }
+        let _ = writeln!(
+            out,
+            r#"[data-sheet-width="{width}"]{{--sheet-width:{width}px}}"#
+        );
+    }
+    out
+}
+
+pub(crate) fn form_attrs(
+    plan: &Plan,
+    site: usize,
+    code: exact_plan::Code,
+    scope: &crate::expr::Scope,
+    key: &str,
+) -> String {
+    if !has_form_width(plan) || !owns_modal_presentation(plan, site) {
+        return String::new();
+    }
+    let mut rows = serde_json::Map::new();
+    for (name, width, fitted) in sheet_rows(plan, site) {
+        let mut row = serde_json::json!({});
+        if width > 0. {
+            row["data-sheet-width"] = width.to_string().into();
+        }
+        if fitted {
+            row["navigationdetent"] = "fit-content".into();
+        }
+        rows.insert(name.to_owned(), row);
+    }
+    let forms = serde_json::Value::Object(rows);
+    let entry = crate::route_scroll::entry_depth(plan, code).and_then(|depth| {
+        crate::route_scroll::entries(plan, scope.frame_region(depth)?, false)?;
+        scope.row_item(plan, depth)
+    });
+    let name = match entry {
+        Some(item) => format!("{item}[1]"),
+        None if top_only(plan) => {
+            format!("(id=>String(routeTop()[0])===id?routeTop()[1]:null)({key})")
+        }
+        None if super::expanded(plan) => format!(
+            "(id=>{{for(const [,s] of nav[1])for(const v of s)\
+             if(String(v[0])===id)return v[1]}})({key})"
+        ),
+        None => format!("(id=>nav.stack.find(v=>String(v[0])===id)?.[1])({key})"),
+    };
+    let clear = pick(
+        !props::has_prop(plan, site, PropId::NavigationDetent),
+        ",navigationdetent:null",
+    );
+    format!(",'data-sheet-width':null{clear},...$p==='modal'&&({forms})[{name}]")
+}
+
+// Cold regions and stateless URL readers expose just one visit. A fixed
+// document that reads only the top visit needs no serialized stack either.
+pub(crate) fn top_only(plan: &Plan) -> bool {
+    if plan.facts.cold_region.is_some() {
+        return true;
+    }
+    if super::activated(plan, plan.facts.development) {
+        return !plan.facts.development && !super::stateful(plan);
+    }
+    let ops = crate::active::reached(plan);
+    ops.top && !ops.stack && !ops.record
+}
+
+pub(crate) fn modal_attrs(value: &str, key: &str, role: bool, sizing: &str) -> String {
     let dialog = pick(!role, ",role:m?'dialog':null,'aria-modal':m?'true':null");
-    format!("...((v,m=v==='modal'||v==='sheet'||v==='fullscreen')=>({{navigationpresentation:v,'data-route-modal':m?{key}:null{dialog}}}))({value})")
+    // A stack row can already bind v in the size expression.
+    let mode = if sizing.is_empty() { "v" } else { "$p" };
+    format!("...(({mode},m={mode}==='modal'||{mode}==='sheet'||{mode}==='fullscreen')=>({{navigationpresentation:{mode},'data-route-modal':m?{key}:null{dialog}{sizing}}}))({value})")
 }
 
 /// Compact Escape-key dismissal runtime for modal route panes (`LLP 1245`, P9: 0 B when unused).
-pub(crate) const MODAL_ESCAPE_JS: &str = "addEventListener('keydown',e=>{if(e.key!=='Escape'||e.defaultPrevented||r.querySelector('dialog:modal,:popover-open'))return;if(r.querySelector('[data-route-modal]:not([inert])')){e.preventDefault();turn(()=>{nav=routeMove('back',nav);});}});";
+pub(crate) fn modal_escape_js(plan: &Plan) -> String {
+    let modal = pick(crate::events::modal_keys(plan), "e._keyModal||");
+    format!("addEventListener('keydown',e=>{{if(e.key!=='Escape'||e.defaultPrevented||{modal}r.querySelector('dialog:modal,:popover-open'))return;if(r.querySelector('[data-route-modal]:not([inert])')){{e.preventDefault();turn(()=>{{nav=routeMove('back',nav);}});}}}});")
+}
 
 /// Append cold HTML attributes for a modal route pane (`data-route-modal`, `role="dialog"`, `aria-modal="true"`).
 pub(crate) fn append_cold_modal_attrs(
     plan: &Plan,
+    runner: &DevStyleSnapshot,
     site: usize,
     node: &exact_core_engine::SsrNode<'_>,
     attrs: &mut String,
@@ -199,6 +401,23 @@ pub(crate) fn append_cold_modal_attrs(
             .is_some_and(|v| matches!(v, "modal" | "sheet" | "fullscreen"))
     {
         attrs.push_str(" data-route-modal=\"\"");
+        if let Some(key) = node.props.str(PropId::NavigationKey).filter(|_| {
+            node.props.str(PropId::NavigationPresentation) == Some("modal") && has_form_width(plan)
+        }) {
+            let name = tabs(plan, runner).and_then(|tabs| {
+                tabs.flat_map(|tab| tab.stack.iter())
+                    .find(|visit| visit_key(visit).as_deref() == Some(key))
+                    .and_then(visit_route_name)
+            });
+            if let Some((_, width, fit)) =
+                sheet_rows(plan, site).find(|(route, _, _)| Some(*route) == name)
+            {
+                if width > 0. {
+                    attrs.push_str(&format!(r#" data-sheet-width="{width}""#));
+                }
+                attrs.push_if(fit, " navigationdetent=\"fit-content\"");
+            }
+        }
         attrs.push_if(
             node.props.str(PropId::AccessibilityRole).is_none(),
             " role=\"dialog\" aria-modal=\"true\"",
@@ -213,6 +432,19 @@ fn threshold(split: &exact_plan::RouteSplitsRow) -> u32 {
     }
 }
 
+pub(crate) fn read_route(
+    plan: &Plan,
+    row: &exact_plan::ResourcesRow,
+) -> Option<exact_plan::RoutesId> {
+    let shape = plan.type_(row.ty);
+    if plan.str(shape.name) != exact_plan::Plan::SPLIT_READ {
+        return None;
+    }
+    let field = plan.field(shape.fields.iter().next()?);
+    let index = plan.str(field.name).parse::<usize>().ok()?;
+    Some(plan.route_splits.get(index)?.route)
+}
+
 fn min_query(plan: &Plan) -> String {
     let min_px = plan
         .route_splits
@@ -221,17 +453,6 @@ fn min_query(plan: &Plan) -> String {
         .min()
         .unwrap_or(u32::from(SPLIT_MINIMUM_PX));
     format!("(min-width:{min_px}px)")
-}
-
-fn is_ancestor_route(plan: &Plan, anc: usize, mut cur: usize) -> bool {
-    while let Some(parent) = plan.routes.get(cur).and_then(|r| r.parent) {
-        let p = parent.0 as usize;
-        if p == anc {
-            return true;
-        }
-        cur = p;
-    }
-    false
 }
 
 // A cold list cannot carry HTML inert because it may open wide. Where CSS
@@ -249,11 +470,8 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
         plan.facts.container_units.get(),
         "container-type:inline-size;",
     );
-    let sheet = !embed && !sheet_style(plan).is_empty();
-    let sheet_ex = pick(
-        sheet,
-        ",:has(+[data-route-top=true][navigationpresentation=modal])",
-    );
+    let sheet = sheet_selector(plan).filter(|_| !embed);
+    let sheet_ex = sheet.map_or_else(String::new, |s| format!(",:has(+[data-route-top=true]{s})"));
     if !plan.route_splits.is_empty() {
         #[derive(Default)]
         struct Layout {
@@ -267,10 +485,9 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
                 layout.widths.push(split.width);
             }
         }
-        let sheet_not = pick(
-            sheet,
-            ":not(:has(+[data-route-top=true][navigationpresentation=modal]))",
-        );
+        let sheet_not = sheet.map_or_else(String::new, |s| {
+            format!(":not(:has(+[data-route-top=true]{s}))")
+        });
         let mut style = format!(
             "@layer{{[data-route-top]{{transition-behavior:normal!important}}\
 [data-route-top=false]:not([data-route-list]{sheet_ex}){{clip-path:polygon(0 0)!important;interactivity:inert!important}}"
@@ -291,7 +508,7 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
         style.push_str(
             "}[data-route-top=false]{visibility:hidden;pointer-events:none}\
 [data-route-split-empty]{display:none}\
-[data-route-split-host],:has(>[data-route-top]){container:exact-split/inline-size;min-inline-size:0}",
+[data-route-split-host],:has(>[data-exact-visit]){container:exact-split/inline-size;min-inline-size:0}",
         );
         let resizable = has_resizable(plan);
         if resizable {
@@ -305,7 +522,8 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
         for parent in &plan.route_splits {
             for child in &plan.route_splits {
                 if parent.route != child.route
-                    && is_ancestor_route(plan, parent.route.0 as usize, child.route.0 as usize)
+                    && super::declared_ancestors(plan, child.route.0 as usize)
+                        .any(|i| i == parent.route.0 as usize)
                 {
                     let entry = &mut by_min.entry(threshold(child)).or_default().nested;
                     let tuple = (parent.width, threshold(parent), child.width);
@@ -407,17 +625,22 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
     style
 }
 
-pub(crate) struct SelectedTab<'a> {
+pub(crate) struct RouteTab<'a> {
+    selected: bool,
     pub router: &'a Value,
     pub name: &'a Value,
     pub index: usize,
     pub stack: &'a Items,
 }
 
-pub(crate) fn selected_tab<'a>(
+pub(crate) fn selected_tab<'a>(plan: &Plan, runner: &'a DevStyleSnapshot) -> Option<RouteTab<'a>> {
+    tabs(plan, runner)?.find(|tab| tab.selected)
+}
+
+fn tabs<'a>(
     plan: &Plan,
     runner: &'a DevStyleSnapshot,
-) -> Option<SelectedTab<'a>> {
+) -> Option<impl Iterator<Item = RouteTab<'a>>> {
     let slot = plan.slot(plan.router?);
     let router = runner.slot(plan.str(slot.name))?;
     let Value::Record(fields) = router else {
@@ -426,20 +649,21 @@ pub(crate) fn selected_tab<'a>(
     let [tab, Value::List(tabs), ..] = &fields[..] else {
         return None;
     };
-    tabs.iter().enumerate().find_map(|(index, value)| {
+    Some(tabs.iter().enumerate().filter_map(move |(index, value)| {
         let Value::Record(row) = value else {
             return None;
         };
         let [name, Value::List(stack)] = &row[..] else {
             return None;
         };
-        (name == tab).then_some(SelectedTab {
+        Some(RouteTab {
+            selected: name == tab,
             router,
             name,
             index,
             stack,
         })
-    })
+    }))
 }
 
 pub(crate) fn selected_stack<'a>(plan: &Plan, runner: &'a DevStyleSnapshot) -> Option<&'a Items> {
@@ -465,70 +689,83 @@ fn visit_route_name(value: &Value) -> Option<&str> {
 
 /// Cold SSR column assignment for declarative `plan.route_splits` (`LLP 1212.002` D2).
 /// Returns `(Some((width, min_width)) if this visit is a split list column, col_index, fold_hide)`.
-pub(crate) fn cold_decl_split_info(
+fn cold_decl_split_info(
     plan: &Plan,
     runner: &DevStyleSnapshot,
     key: &str,
     embed: bool,
 ) -> Option<(Option<(u32, u32)>, usize, bool)> {
-    if plan.route_splits.is_empty() {
-        return None;
-    }
     let stack = selected_stack(plan, runner)?;
     let split_for = |r_idx: usize| {
         plan.route_splits
             .iter()
             .find(|s| s.route.0 as usize == r_idx)
+            // Opening a compact snapshot with CSS alone can show its list twice.
+            // Activation changes the primary content and the pane attributes together.
+            .filter(|s| {
+                !plan.resources.iter().any(|row| {
+                    read_route(plan, row) == Some(s.route)
+                        && matches!(runner.resource(plan.str(row.name)), Some(Value::Record(fields))
+                        if fields.first() == Some(&Value::Bool(true)))
+                })
+            })
     };
     let route_idx = |name: &str| plan.routes.iter().position(|r| plan.str(r.name) == name);
-    let mut cols = vec![0usize; stack.len()];
-    let mut col = 0usize;
-    let mut prev_base: Option<usize> = None;
-    let mut col_owner: [Option<usize>; 3] = [None; 3];
+    let mut column = 0;
+    let mut owner = None;
+    let mut previous = None;
+    let mut found = None;
     for (i, entry) in stack.iter().enumerate() {
-        let Some(r_idx) = visit_route_name(entry).and_then(route_idx) else {
-            continue;
-        };
-        if i > 0 && col < 2 {
-            if let Some(prev) = prev_base {
-                if split_for(prev).is_some()
-                    && is_ancestor_route(plan, prev, r_idx)
-                    && col_owner[col] == Some(prev)
-                {
-                    col += 1;
-                }
+        let route = visit_route_name(entry).and_then(route_idx);
+        if let Some(index) = route {
+            // Only a column's first route can open the next column.
+            if column < 2
+                && previous == owner
+                && previous.is_some_and(|prev| {
+                    split_for(prev).is_some()
+                        && super::declared_ancestors(plan, index).any(|i| i == prev)
+                })
+            {
+                column += 1;
+                owner = None;
             }
+            owner.get_or_insert(index);
+            previous = route;
         }
-        cols[i] = col;
-        if col_owner[col].is_none() {
-            col_owner[col] = Some(r_idx);
-        }
-        prev_base = Some(r_idx);
-    }
-    let max_col = cols.iter().copied().max().unwrap_or(0);
-    for (i, entry) in stack.iter().enumerate() {
-        if visit_key(entry).as_deref() == Some(key) {
-            let is_top = i + 1 == stack.len();
-            let c = cols[i];
-            let spec = visit_route_name(entry)
-                .and_then(route_idx)
-                .and_then(split_for)
-                .filter(|_| is_top || c < max_col)
-                .map(|s| (s.width, threshold(s)));
-            let fold_hide = !embed && !is_top && spec.is_some() && c == 0 && max_col >= 2;
-            return Some((spec, c, fold_hide));
+        if found.is_none() && visit_key(entry).as_deref() == Some(key) {
+            found = Some((i + 1 == stack.len(), route.map_or(0, |_| column), route));
         }
     }
-    None
+    let (top, selected, route) = found?;
+    let spec = route
+        .filter(|_| top || selected < column)
+        .and_then(split_for)
+        .map(|s| (s.width, threshold(s)));
+    let fold_hide = !embed && !top && spec.is_some() && selected == 0 && column >= 2;
+    Some((spec, selected, fold_hide))
 }
 
+/// A covered list can still paint beside its detail at the wide breakpoint.
 pub(crate) fn append_cold_split_attrs(
+    plan: &Plan,
+    runner: &DevStyleSnapshot,
+    key: Option<&str>,
+    embed: bool,
     covered: bool,
-    decl_info: Option<(Option<(u32, u32)>, usize, bool)>,
     list: Option<f64>,
     attrs: &mut String,
-) {
+) -> bool {
     use std::fmt::Write;
+    let decl_info = key
+        .filter(|_| !plan.route_splits.is_empty())
+        .and_then(|key| {
+            let _ = write!(
+                attrs,
+                r#" data-exact-visit="{}""#,
+                crate::projection::escape(key)
+            );
+            cold_decl_split_info(plan, runner, key, embed)
+        });
     let _ = write!(attrs, " data-route-top=\"{}\"", !covered);
     if let Some((spec, col, fold_hide)) = decl_info {
         if let Some((w, min_w)) = spec {
@@ -536,9 +773,12 @@ pub(crate) fn append_cold_split_attrs(
         }
         let _ = write!(attrs, " data-route-col=\"{col}\"");
         attrs.push_if(fold_hide, " data-route-split-fold-hide=\"\"");
-    } else if let Some(width) = list {
+        return spec.is_some();
+    }
+    if let Some(width) = list {
         let _ = write!(attrs, " data-route-list=\"{width}\"");
     }
+    list.is_some()
 }
 
 pub(crate) fn cold_root(plan: &Plan, runner: &DevStyleSnapshot) -> Option<String> {
@@ -643,16 +883,29 @@ pub(crate) fn runtime_for(
             .iter()
             .any(|r| r.presentation != exact_plan::RoutePresentation::Push);
     js.push_str(&crate::output::split_input_js(plan));
+    // Tabs keep their visits mounted. The split's host is the parent of the current stack's first
+    // one, and `split-tabs` releases the lists of the other stacks.
     let mut source = include_str!("route-split.js").to_owned();
-    // Inner markers (`split-fold`, `split-resize`) MUST expand before enclosing `split-decl`.
+    // Inner markers (`split-tabs`, `split-fold`, `split-resize`) MUST expand before enclosing `split-decl`.
     for (choice, selected) in [
+        // A field named style shadows its form's CSS declaration.
+        (
+            "split-form",
+            decl_split
+                && plan
+                    .view_nodes()
+                    .any(|(_, node)| crate::active::events::form(plan, &node)),
+        ),
+        ("split-tabs", super::tab_contexts(plan)),
         ("split-bound", bound(plan)),
         ("split-fold", fold_enabled),
+        ("split-reader", plan.reads_split()),
+        ("split-listen-fold", fold_enabled),
         ("split-resize", resizable),
         ("split-decl", decl_split),
         ("split-modal", has_modal),
         ("split-scopes", crate::bindings::scoped(plan)),
-        ("split-inert", crate::output::plan_has_inert(plan)),
+        ("split-inert", crate::output::covered_inert(plan)),
         ("split-embed", embed),
         ("split-control", controls),
         (

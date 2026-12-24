@@ -1,10 +1,14 @@
 //! Device qualification stays outside the host gate. One command runs every named case.
+#[path = "simulator/audio.rs"]
+mod audio;
 #[path = "simulator/core.rs"]
 mod core_hello;
 #[path = "simulator/geometry.rs"]
 mod geometry;
 #[path = "hourly/mod.rs"]
 mod hourly;
+#[path = "simulator/share.rs"]
+mod share;
 #[path = "simulator/url.rs"]
 mod url;
 use exact_apple_tool::{

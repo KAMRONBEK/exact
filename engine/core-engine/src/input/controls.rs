@@ -3,7 +3,7 @@ use exact_core::{scene_delta::Properties, SlotId};
 use exact_core_plan::vocab::PropId;
 
 fn control_event(value: &Value, checked: bool) -> Value {
-    exact_core_plan::input_record(value, checked, [0, 0], "none", "", None)
+    exact_core_plan::input_record(value, checked, [0, 0], "none", "", None, false)
 }
 
 #[cfg(any(not(exact_core_product), exact_native, feature = "form-controls"))]
@@ -102,10 +102,7 @@ fn picked_files(wire: &str, multiple: bool) -> Option<exact_plan::Value> {
         let name = fields.next()?;
         let mime = fields.next()?;
         let size = fields.next()?.parse::<u64>().ok()?;
-        let relative = path.strip_prefix("app:/tmp/picked/")?;
-        if relative
-            .split('/')
-            .any(|part| matches!(part, "" | "." | ".."))
+        if !picked_path(path)
             || name.is_empty()
             || name.contains('/')
             || mime.is_empty()
@@ -125,6 +122,34 @@ fn picked_files(wire: &str, multiple: bool) -> Option<exact_plan::Value> {
         ]));
     }
     Some(Value::list(files))
+}
+
+#[cfg(any(
+    all(
+        not(exact_core_product),
+        any(test, exact_native, feature = "development")
+    ),
+    exact_file_input,
+    feature = "form-controls",
+    all(exact_native, exact_mac_paste)
+))]
+fn picked_path(path: &str) -> bool {
+    path.strip_prefix("app:/tmp/picked/")
+        .is_some_and(|tail| !tail.split('/').any(|part| matches!(part, "" | "." | "..")))
+}
+
+/// A host sends the copied files, one path a line, then a NUL and the pasted text.
+#[cfg(any(test, all(exact_native, exact_mac_paste)))]
+pub(super) fn clipboard_event(wire: &str) -> Option<exact_plan::Value> {
+    use exact_plan::Value;
+    let (paths, text) = wire.split_once('\0')?;
+    let paths: Vec<_> = paths.lines().collect();
+    paths.iter().all(|path| picked_path(path)).then(|| {
+        Value::record(vec![
+            Value::str(text),
+            Value::list(paths.into_iter().map(Value::str).collect()),
+        ])
+    })
 }
 
 #[cfg(any(not(exact_core_product), exact_date_input))]
@@ -205,10 +230,7 @@ where
         if !has_input && has_change {
             return self.deliver_action_args(id, Change, &args, writes);
         }
-        #[cfg(all(
-            feature = "form-controls",
-            not(any(exact_core_no_std, exact_native, exact_core_product))
-        ))]
+        #[cfg(all(feature = "form-controls", exact_dynamic_host, not(exact_native)))]
         let modal = self
             .session
             .as_ref()
@@ -221,10 +243,7 @@ where
         let change = self.session.as_ref().and_then(|session| {
             let reader = session.reader();
             let row = reader.get(id)?;
-            #[cfg(all(
-                feature = "form-controls",
-                not(any(exact_core_no_std, exact_native, exact_core_product))
-            ))]
+            #[cfg(all(feature = "form-controls", exact_dynamic_host, not(exact_native)))]
             if self.view.status.routed()
                 || modal.as_ref() != session.open_modals().and_then(|m| m.last())
             {
@@ -252,7 +271,7 @@ where
         Verdict::Accepted
     }
 
-    #[cfg(not(any(exact_core_no_std, exact_native, exact_core_product)))]
+    #[cfg(all(exact_dynamic_host, not(exact_native)))]
     pub(super) fn dispatch_field(
         &mut self,
         node: u32,
@@ -300,7 +319,8 @@ where
             return self.dispatch_focus(id, matches!(action, Focus), writes, Verdict::Dropped);
         }
         let kind = super::field_kind(action);
-        if session.handler(id, kind).is_none() {
+        let late = matches!(action, Change(_)) && self.locked_field(id);
+        if session.handler(id, kind).is_none() || late {
             return Verdict::Dropped;
         }
         let value = match action {
@@ -310,12 +330,30 @@ where
         self.deliver_action(id, kind, value, writes)
     }
 
-    #[cfg(all(
-        any(
-            feature = "development",
-            all(feature = "form-controls", not(exact_native))
-        ),
-        not(any(exact_core_no_std, exact_core_product))
+    #[cfg(any(
+        exact_engine_development,
+        all(feature = "form-controls", exact_dynamic_host, not(exact_native))
+    ))]
+    pub(crate) fn dialog_target(&self, props: &Properties, dismissal: bool) -> bool {
+        use exact_core::scene_delta::StringProperty::{RoleTokens, SemanticTag};
+        let dialog = props.string(SemanticTag).is_some_and(|v| v == "dialog");
+        if dialog || !dismissal || !self.authored_test() {
+            return dialog;
+        }
+        exact_core::DialogTarget::Modal.accepts(
+            dialog,
+            props
+                .string(RoleTokens)
+                .is_some_and(|v| v.with_str(exact_core_plan::native_tables::is_alertdialog_role)),
+            props
+                .carried()
+                .is_some_and(|set| set.get(PropId::Popover as u16).is_some()),
+        )
+    }
+
+    #[cfg(any(
+        exact_engine_development,
+        all(feature = "form-controls", exact_dynamic_host, not(exact_native))
     ))]
     pub(crate) fn dispatch_dialog(
         &mut self,
@@ -324,7 +362,7 @@ where
         writes: &mut Vec<Write>,
         stale: impl Fn(&Self) -> bool,
     ) -> Verdict {
-        use exact_core::scene_delta::StringProperty::{Id, SemanticTag};
+        use exact_core::scene_delta::StringProperty::Id;
         use EventKind::{Cancel, Close, Press};
         use Verdict::{Accepted, Dropped};
         let command = input.command.as_deref().unwrap_or("request-close");
@@ -347,14 +385,17 @@ where
                 || s.commands()
                     .iter()
                     .any(|(k, _)| matches!(k.as_str(), "close" | "showModal"))
-                || !props.string(SemanticTag).is_some_and(|v| v == "dialog")
+                || !engine.dialog_target(&props, input.command.is_none())
                 || !props.string(Id).is_some_and(|v| v == input.name.as_str())
                 || engine.view.slot_inert(&reader, invoker)
-                || engine.view.slot_disabled(&reader, invoker)
             {
                 return None;
             }
             if let Some(expected) = &input.command {
+                // `disabled` applies to the button. It has no meaning on a dialog.
+                if engine.view.slot_disabled(&reader, invoker) {
+                    return None;
+                }
                 let (action, name) = crate::carried::dialog_command_of(s, invoker)?;
                 if &action != expected || name != input.name {
                     return None;
@@ -531,10 +572,7 @@ where
         )
     }
 
-    #[cfg(all(
-        feature = "form-controls",
-        not(any(exact_core_no_std, exact_native, exact_core_product))
-    ))]
+    #[cfg(all(feature = "form-controls", exact_dynamic_host, not(exact_native)))]
     pub(super) fn dispatch_shown_control(
         &mut self,
         node: u32,
@@ -780,4 +818,29 @@ fn file_picker_rejects_incomplete_or_unexpected_selections() {
         assert!(picked_files(wire, true).is_none());
     }
     assert!(picked_files(&format!("{file}\0{file}"), false).is_none());
+}
+
+#[test]
+fn a_paste_carries_its_text_and_only_the_files_the_host_copied() {
+    use exact_plan::Value;
+    let event = |text: &str, files: &[&str]| {
+        Some(Value::record(vec![
+            Value::str(text),
+            Value::list(files.iter().copied().map(Value::str).collect()),
+        ]))
+    };
+    let (a, b) = (
+        "app:/tmp/picked/key/0/a b.txt",
+        "app:/tmp/picked/key/1/c.png",
+    );
+    assert_eq!(clipboard_event("\0one\ntwo"), event("one\ntwo", &[]));
+    assert_eq!(clipboard_event(&format!("{a}\n{b}\0")), event("", &[a, b]));
+    for refused in [
+        "text",
+        "app:/tmp/other\0",
+        "app:/tmp/picked/../a\0",
+        "/etc/passwd\0",
+    ] {
+        assert_eq!(clipboard_event(refused), None, "{refused}");
+    }
 }

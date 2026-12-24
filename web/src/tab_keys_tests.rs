@@ -2,26 +2,46 @@ use super::*;
 
 #[test]
 fn select_detects_unauthored_and_authored_tablists() {
-    let compiled = contract::compile(
-        r#"component App:
+    for (target, handler, keys) in [
+        (r#""pane""#, "keyup=remember", Keys::Guarded),
+        (r#""pane""#, "", Keys::Panels),
+        (r#""hint""#, "", Keys::Tabs),
+        (r#""""#, "", Keys::Tabs),
+        (r#"(key == "a" ? "hint" : "tip")"#, "", Keys::Tabs),
+        (r#"(key == "a" ? "pane" : "tip")"#, "", Keys::Panels),
+    ] {
+        let compiled = contract::compile(&format!(
+            r#"component App:
   state key = ""
   action remember(value: string):
     key = value
   view:
     column:
       row role="tablist":
-        button role="tab" keyup=remember:
+        button role="tab" aria-controls={target} {handler}:
           text key
       row role="tablist":
         button role="tab":
           text "Two"
-"#,
-    )
-    .unwrap();
-    let plan = Plan::new(&compiled);
-    let selection = select(&plan);
-    assert!(selection.script.is_some());
-    assert_eq!(selection.authored, BTreeSet::from([1]));
+      column role="tabpanel" id="pane"
+      text "Help" role="tooltip" id="hint"
+      text "Tip" role="tooltip" id="tip"
+"#
+        ))
+        .unwrap();
+        let selection = select(&Plan::new(&compiled));
+        assert_eq!(
+            selection.script.and_then(|s| s.keys),
+            Some(keys),
+            "{target}"
+        );
+        let authored = if handler.is_empty() {
+            BTreeSet::new()
+        } else {
+            BTreeSet::from([1])
+        };
+        assert_eq!(selection.authored, authored);
+    }
 }
 
 #[test]
@@ -30,28 +50,28 @@ fn recovery_is_selected_by_the_group_that_can_lose_its_stop() {
         (
             "tablist",
             r#"button "One" role="tab" disabled=gone"#,
-            Some(Script::Roving),
+            Some(Keys::Roving),
         ),
         (
             "tablist",
             "if !gone:\n        button \"One\" role=\"tab\"",
-            Some(Script::Roving),
+            Some(Keys::Roving),
         ),
         (
             "toolbar",
             r#"button "One" tabindex=(gone ? -1 : 0)"#,
-            Some(Script::Roving),
+            Some(Keys::Roving),
         ),
         ("toolbar", r#"button "One""#, None),
         (
             "radiogroup",
             r#"button "One" role="radio""#,
-            Some(Script::Roving),
+            Some(Keys::Roving),
         ),
         (
             "menu",
             "button \"Open\"\n      button \"Save\"",
-            Some(Script::Roving),
+            Some(Keys::Roving),
         ),
         ("group", r#"button "One" disabled=gone tabindex=0"#, None),
     ];
@@ -69,7 +89,7 @@ fn recovery_is_selected_by_the_group_that_can_lose_its_stop() {
         ))
         .unwrap();
         assert_eq!(
-            select(&Plan::new(&compiled)).script,
+            select(&Plan::new(&compiled)).script.and_then(|s| s.keys),
             expected,
             "{role} {children}"
         );
@@ -92,6 +112,150 @@ fn a_selected_arm_takes_precedence_without_changing_the_cached_guard() {
     let plan = Plan::new(&compiled);
     assert_eq!(select_arms(&plan, BTreeMap::new()).script, None);
     let selected = BTreeMap::from([(0, 0)]);
-    assert_eq!(select_arms(&plan, selected).script, Some(Script::Tabs));
+    let script = select_arms(&plan, selected).script;
+    assert_eq!(script.and_then(|s| s.keys), Some(Keys::Tabs));
     assert_eq!(select_arms(&plan, BTreeMap::new()).script, None);
+}
+
+#[test]
+fn only_an_automatic_menu_popover_selects_the_menu_exit() {
+    for (child, expected) in [
+        (r#"text "Docs""#, None),
+        (
+            "text:\n        text \"Docs\" href=\"/docs\"",
+            Some((None, true)),
+        ),
+        (r#"input aria-label="Find""#, Some((None, true))),
+        (
+            "row role=\"toolbar\":\n        button \"Bold\"",
+            Some((None, true)),
+        ),
+    ] {
+        let text = format!(
+            "component App:\n  view:\n    column role=\"menu\" id=\"menu\" popover=\"auto\":\n      {child}\n"
+        );
+        let script = select(&Plan::new(&contract::compile(&text).unwrap())).script;
+        assert_eq!(script.map(|s| (s.keys, s.menu)), expected, "{child}");
+    }
+    for (menu, expected) in [
+        (r#"popover="auto""#, Some((None, true))),
+        (r#"popover="manual""#, None),
+        (r#"popover="hint""#, None),
+        (r#"popover="auto" keydown=key"#, Some((None, true))),
+        ("", None),
+    ] {
+        let compiled = contract::compile(&format!(
+            r#"component App:
+  state last = ""
+  action key(value: string):
+    last = value
+  view:
+    column role="menu" id="menu" {menu}:
+      button "Save"
+      text last
+"#
+        ))
+        .unwrap();
+        let script = select(&Plan::new(&compiled)).script;
+        assert_eq!(script.map(|s| (s.keys, s.menu)), expected, "{menu}");
+    }
+}
+
+#[test]
+fn a_menu_of_a_shared_component_selects_the_menu_exit() {
+    let source = r#"component App:
+  view:
+    column role="menu" id="menu" popover="auto":
+      Item(name="Cut")
+      Item(name="Copy")
+component Item:
+  props:
+    name: string
+  view:
+    button name
+"#;
+    let compiled = contract::compile(source).unwrap();
+    assert!(!compiled.component_uses.is_empty(), "the item is shared");
+    let script = select(&Plan::new(&compiled)).script;
+    assert!(script.is_some_and(|s| s.menu));
+}
+
+#[test]
+fn only_changing_slot_members_need_focus_recovery() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    let button = r#"button "One" role="tab""#;
+    let link = r#"link "One" role="tab" href="https://example.com/""#;
+    for (place, first, outlet, expected) in [
+        ("legend", button, "children", Keys::Tabs),
+        ("column", button, "children", Keys::Roving),
+        ("column", link, "children", Keys::Tabs),
+        (
+            "legend",
+            "if show:\n              button \"One\" role=\"tab\"",
+            "children",
+            Keys::Roving,
+        ),
+        ("legend", button, "if open:\n        children", Keys::Roving),
+    ] {
+        let source = format!(
+            r#"component App:
+  state show = true
+  view:
+    fieldset disabled=true:
+      {place}:
+        row role="tablist":
+          Panel(open=show):
+            {first}
+          Panel(open=true):
+            link "Two" role="tab" href="https://example.com/"
+component Panel:
+  props:
+    open: bool
+  slot
+  view:
+    column:
+      {outlet}
+"#
+        );
+        std::fs::write(&path, source).unwrap();
+        let (raw, _) = contract::compile_path_mapped_with_omissions(&path, false).unwrap();
+        assert_eq!(raw.component_uses.len(), 2);
+        let script = select(&Plan::new(&raw)).script.unwrap();
+        assert_eq!(script.keys, Some(expected), "{place} {first} {outlet}");
+    }
+}
+
+#[test]
+fn nested_menu_calls_count_both_items_in_the_first_legend() {
+    let source = r#"component App:
+  view:
+    column:
+      fieldset disabled=true:
+        legend:
+          column role="menu":
+            Pair(a="First", b="Second")
+      Pair(a="Other", b="Last")
+component Pair:
+  props:
+    a: string
+    b: string
+  view:
+    column:
+      Item(label=a)
+      Item(label=b)
+component Item:
+  props:
+    label: string
+  view:
+    button label
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    std::fs::write(&path, source).unwrap();
+    let (raw, _) = contract::compile_path_mapped_with_omissions(&path, false).unwrap();
+    assert_eq!(raw.component_defs.len(), 2);
+    let script = select(&Plan::new(&raw)).script.expect("menu arrow keys");
+    assert_eq!(script.keys, Some(Keys::Roving));
+    assert!(script.fieldset);
 }

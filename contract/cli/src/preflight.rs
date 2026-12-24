@@ -294,20 +294,24 @@ impl PackageRequirements {
     }
 }
 
+pub(crate) fn admits_source(package: &str, group: &str, name: &str) -> bool {
+    package.starts_with("local/")
+        || group == "streams"
+            && matches!(
+                (package, name),
+                (local::media::PACKAGE_ID, local::media::LEVEL)
+                    | (local::NOTIFICATIONS, local::PUSH_EVENTS)
+            )
+}
+
 impl ModuleRequirements {
     pub(crate) fn read(value: &Value) -> Result<Self, String> {
         let refuse = |error| format!("repair the module-schema admission metadata: {error}");
         let mut metadata = Self::deserialize(value).map_err(refuse)?;
-        if value["name"]
-            .as_str()
-            .is_some_and(|n| n.starts_with("local/"))
-        {
-            for field in ["streams", "publishedValues", "views"] {
-                for row in value[field]
-                    .as_object()
-                    .into_iter()
-                    .flat_map(|rows| rows.values())
-                {
+        let package = value["name"].as_str().unwrap_or_default();
+        for field in ["streams", "publishedValues", "views"] {
+            for (name, row) in value[field].as_object().into_iter().flatten() {
+                if admits_source(package, field, name) {
                     metadata
                         .operations
                         .push(ModuleOperation::deserialize(row).map_err(refuse)?);
@@ -696,14 +700,20 @@ impl ModuleRequirements {
         }
         for target in targets {
             if let Some(reason) = self.target_refusals.get(*target) {
-                issues.named(
-                    "contract-module-target-unsupported",
-                    pointer,
-                    name,
+                let remedy = if name == local::media::PACKAGE_ID
+                    && package.operations.contains_key(local::media::LEVEL)
+                {
                     format!(
-                        "Remove `{name}` for `{target}` or choose a supported target. {reason}"
-                    ),
-                );
+                        "`audioLevel` is unavailable on `{target}`. Remove `{name}` and its imports for this target or use iOS, macOS, Android or the web."
+                    )
+                } else {
+                    let usage = crate::module_targets::package_usage(
+                        name,
+                        package.operations.keys().copied(),
+                    );
+                    format!("Remove {usage} for `{target}` or choose a supported target. {reason}")
+                };
+                issues.named("contract-module-target-unsupported", pointer, name, remedy);
             }
         }
         let mut reached = BTreeSet::new();
@@ -759,6 +769,27 @@ impl ModuleRequirements {
             }
         }
         let config_path = format!("/config/{}", segment(name));
+        if name == local::NOTIFICATIONS {
+            let key = local::WEB_VAPID;
+            let required =
+                targets.contains(&"web") && self.web_config_keys(&reached).any(|k| k == key);
+            let error = match manifest["config"][name].get(key) {
+                Some(v) if !v.as_str().is_some_and(local::vapid_encoding) => Some("manifest-value"),
+                None if required => Some("manifest-config-missing"),
+                _ => None,
+            };
+            if let Some(code) = error {
+                issues.named(
+                    code,
+                    format!("{config_path}/{}", segment(key)),
+                    key,
+                    format!(
+                        r#"Set config["{name}"]["{key}"] to {}."#,
+                        local::VAPID_FORMAT
+                    ),
+                );
+            }
+        }
         if let Some(config) = manifest["config"][name].as_object() {
             let known: BTreeSet<_> = self
                 .slices
@@ -788,6 +819,9 @@ impl ModuleRequirements {
         let android = targets.is_empty() || targets.contains(&"android");
         for row in self.rows(active_reached.into_iter(), targets) {
             for key in &row.required_config_keys {
+                if name == local::NOTIFICATIONS && key == local::WEB_VAPID {
+                    continue;
+                }
                 if nonempty(&manifest["config"][name][key]).is_none() {
                     issues.named(
                         "manifest-config-missing",

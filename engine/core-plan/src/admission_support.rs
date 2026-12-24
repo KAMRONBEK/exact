@@ -63,21 +63,29 @@ pub fn require_supported<const SELECT: u32>(admission: &Admission) -> Result<(),
     })
 }
 
-pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32>(
+pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32, const DOCUMENT: bool>(
     input: exact_plan::input::PlanView<'_>,
     lookup: impl Fn(&str) -> Option<Lower>,
     host: AdmissionHost,
     scan: &mut code::Scan,
     links: Links,
-    site: impl FnMut(AdmissionSite, &str),
+    mut site: impl FnMut(AdmissionSite, &str),
 ) -> Result<Admission, String> {
     let p = (links.decoder.validate)(input, links.admits_pages::<SELECT>())
         .map_err(|e| format!("invalid format-7 plan: {e}"))?;
+    #[cfg(exact_core_product)]
+    p.check_page_target(exact_plan::page::HOST_PLATFORM)?;
     if p.kernel_schema_digest != catalog::KERNEL_DIGEST {
         return Err("kernel schema digest differs; recompile the plan".into());
     }
     theme::in_batch(&links, p, || {
-        inspection::inspect_rows::<DATA, SELECT>(p, lookup, host, scan, links, site)
+        let mut admission = inspection::inspect_rows::<DATA, SELECT, DOCUMENT>(
+            p, lookup, host, scan, links, &mut site,
+        )?;
+        if !DOCUMENT && regions::LIVE_OPTIONS {
+            regions::check_options(p, host, &mut admission, &mut site);
+        }
+        Ok(admission)
     })
 }
 
@@ -87,7 +95,7 @@ pub(super) fn inspect(
     scan: &mut code::Scan,
     links: Links,
 ) -> Result<Admission, String> {
-    inspect_selected::<true, { u32::MAX }>(
+    inspect_selected::<true, { u32::MAX }, false>(
         p.into(),
         lookup,
         links.admission_host(),
@@ -107,4 +115,38 @@ pub enum AdmissionSite {
     Binding(exact_plan::BindingsId),
     NodeBinding(exact_plan::NodesId, exact_plan::BindingsId),
     Resource(exact_plan::ResourcesId),
+}
+
+#[cfg(not(exact_core_no_std))]
+impl AdmissionSite {
+    pub fn binding(self, plan: &Plan) -> Option<exact_plan::BindingsRow> {
+        match self {
+            Self::Binding(id) | Self::NodeBinding(_, id) => Some(plan.binding(id)),
+            _ => None,
+        }
+    }
+}
+
+pub(super) fn check_derives<'a>(
+    p: &Plan,
+    scan: &mut code::Scan,
+    code_at: &impl Fn(exact_plan::Code) -> exact_plan::CodeSlice<'a>,
+    record: &mut impl FnMut(&str, usize),
+) {
+    for row in &p.derives {
+        let body = code_at(row.body);
+        let alias = state::direct(&body, Opcode::LoadSlot).map(SlotsId);
+        if row.unsettled && row.owner.is_none() {
+            scan.walk(&body, |i| {
+                if matches!(
+                    i.op,
+                    Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound
+                ) {
+                    record("derives.computed-or-scoped", 1);
+                }
+            });
+        } else if !row.unsettled && alias.is_some_and(|slot| p.slot(slot).ty != row.ty) {
+            record("derives.alias-type", 1);
+        }
+    }
 }

@@ -24,26 +24,44 @@ fn wake_needs_both_sides_of_the_reader_only_when_selected() {
 }
 
 #[test]
-fn only_date_apps_ship_the_native_picker() {
-    for (control, required) in [
-        ("text \"Hello\"", false),
-        ("input type=\"text\" aria-label=\"Name\"", false),
-        ("input type=\"date\" aria-label=\"Date\"", true),
-        ("input type=\"time\" aria-label=\"Time\"", false),
+fn only_progress_apps_ship_the_canvas_indicator() {
+    for (control, required) in [("progress", true), ("text \"Hello\"", false)] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {control}\n")).unwrap();
+        for present in [false, true] {
+            let mut dex = std::collections::HashSet::new();
+            if present {
+                dex.insert("exact.android.ProgressKt".to_string());
+            }
+            assert_eq!(verify(&plan, false, &dex, "").is_ok(), required == present);
+            dex.insert("exact.android.ProgressStubKt".to_string());
+            assert!(verify(&plan, false, &dex, "").is_err());
+        }
+    }
+}
+
+#[test]
+fn only_apps_with_a_date_or_a_select_ship_its_picker() {
+    let select = "select aria-label=\"Size\":\n      option \"Small\" value=\"s\"";
+    let (date, menu) = (Some("ExactPickerHost"), Some("SelectHost"));
+    for (control, picker) in [
+        ("text \"Hello\"", None),
+        ("input type=\"text\" aria-label=\"Name\"", None),
+        ("input type=\"date\" aria-label=\"Date\"", date),
+        ("input type=\"time\" aria-label=\"Time\"", None),
+        (select, menu),
     ] {
         let plan = contract::compile(&format!("component App:\n  view:\n    {control}\n")).unwrap();
-        let stub = ["exact.android.ExactPickerHostStubKt".to_owned()].into();
-        assert!(verify(&plan, false, &stub, "").is_err());
-        for present in [false, true] {
-            let classes = present
-                .then(|| "exact.android.ExactPickerHost".to_owned())
-                .into_iter()
-                .collect();
-            assert_eq!(
-                verify(&plan, false, &classes, "").is_ok(),
-                required == present,
-                "{control}, present={present}"
-            );
+        let ships = |classes: &[&str]| {
+            let dex = classes.iter().map(|c| format!("exact.android.{c}"));
+            verify(&plan, false, &dex.collect(), "").is_ok()
+        };
+        for present in [None, date, menu] {
+            let classes = present.as_slice();
+            assert_eq!(ships(classes), picker == present, "{control}, {present:?}");
+        }
+        for stub in ["ExactPickerHostStubKt", "SelectMenuStubKt"] {
+            let classes: Vec<_> = picker.into_iter().chain([stub]).collect();
+            assert!(!ships(&classes), "{control}, {stub}");
         }
     }
 }
@@ -117,30 +135,34 @@ fn launch_facts_need_both_sides_for_time_or_installed_version() {
 }
 
 #[test]
-fn open_url_requires_both_sides_of_the_bridge_and_hello_links_neither() {
-    let open = contract::compile(
-        "component App:\n  action go:\n    openURL(\"app-settings:\")\n  view:\n    button press=go:\n      text \"Settings\"\n",
-    ).unwrap();
+fn action_bridges_require_both_the_dex_class_and_jni_export_only_when_used() {
     let hello = contract::compile_path(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello/app.contract"),
     )
     .unwrap();
-    for (plan, required) in [(&open, true), (&hello, false)] {
-        for class in [false, true] {
-            let classes = class
-                .then(|| "exact.android.OpenUrlNative".to_owned())
-                .into_iter()
-                .collect();
-            for exported in [false, true] {
-                let symbol = if exported {
-                    "00000100 T Java_exact_android_OpenUrlNative_take"
-                } else {
-                    ""
-                };
-                assert_eq!(
-                    verify(plan, false, &classes, symbol).is_ok(),
-                    required == class && required == exported
-                );
+    for (command, bridge) in [
+        (r#"haptic("impact-heavy")"#, "HapticNative"),
+        (r#"openURL("app-settings:")"#, "OpenUrlNative"),
+    ] {
+        let action = contract::compile(&format!(
+            "component App:\n  action go:\n    {command}\n  view:\n    button \"Go\" press=go\n"
+        ))
+        .unwrap();
+        for (plan, required) in [(&action, true), (&hello, false)] {
+            for class in [false, true] {
+                let classes = class
+                    .then(|| format!("exact.android.{bridge}"))
+                    .into_iter()
+                    .collect();
+                for exported in [false, true] {
+                    let kind = if exported { "T" } else { "U" };
+                    let symbol = format!("00000100 {kind} Java_exact_android_{bridge}_take");
+                    assert_eq!(
+                        verify(plan, false, &classes, &symbol).is_ok(),
+                        required == class && required == exported,
+                        "{bridge} required={required} class={class} exported={exported}"
+                    );
+                }
             }
         }
     }
@@ -193,6 +215,63 @@ fn seeded_page_bridge_must_match_the_fields_android_publishes() {
                     verify(&plan, false, &dex, &symbol).is_ok(),
                     required == class && required == (kind == "T"),
                     "{field}, class={class}, symbol={kind}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn seeded_motion_bridge_matches_the_viewport_fields() {
+    let dex = ["exact.android.MotionNative".to_owned()].into();
+    let symbol = "00000100 T Java_exact_android_MotionNative_set";
+    for (field, required) in [
+        ("width: number", false),
+        ("prefersReducedMotion: bool", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "type Media = {{ {field} }}\ncomponent App:\n  resource media = exactViewport() as shape Media\n  view:\n    text \"Hello\"\n"
+        ))
+        .unwrap();
+        let empty = Default::default();
+        assert_eq!(verify(&plan, false, &empty, "").is_ok(), !required);
+        assert_eq!(verify(&plan, false, &dex, symbol).is_ok(), required);
+        assert!(verify(&plan, false, &dex, "").is_err());
+        assert!(verify(&plan, false, &empty, symbol).is_err());
+    }
+}
+
+#[test]
+fn app_scheme_bridge_must_match_the_set_scheme_command() {
+    // Other host commands link their own bridge and none of this one.
+    for (body, required, own) in [
+        ("setScheme(\"dark\")", true, None),
+        ("focus(\"note\")", false, None),
+        (
+            "openURL(\"https://example.com\")",
+            false,
+            Some("OpenUrlNative"),
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  action go:\n    {body}\n  view:\n    button press=go:\n      text \"Go\"\n"
+        ))
+        .unwrap();
+        for class in [false, true] {
+            let dex = own
+                .into_iter()
+                .chain(class.then_some("SchemeNative"))
+                .map(|name| format!("exact.android.{name}"))
+                .collect();
+            for kind in ["T", "U"] {
+                let mut symbols = format!("00000100 {kind} Java_exact_android_SchemeNative_take\n");
+                if let Some(own) = own {
+                    symbols += &format!("00000200 T Java_exact_android_{own}_take\n");
+                }
+                assert_eq!(
+                    verify(&plan, false, &dex, &symbols).is_ok(),
+                    required == class && required == (kind == "T"),
+                    "{body}, class={class}, symbol={kind}"
                 );
             }
         }

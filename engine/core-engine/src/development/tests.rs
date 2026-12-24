@@ -566,3 +566,108 @@ fn native_toggle_records_the_popover_handler() {
     assert_eq!(detail.handler.as_deref(), Some("changed"));
     assert_eq!(engine.state(&["visible".into()]).unwrap(), ["true"]);
 }
+
+#[cfg(exact_native)]
+#[test]
+fn a_design_edit_keeps_what_it_knows_about_a_password() {
+    use crate::input::fields::tests::{Fields, SIGN_IN};
+    let mut fields = Fields::open(SIGN_IN);
+    assert_eq!(fields.edit("field", "sample secret"), Verdict::Accepted);
+    let plan = fields.engine.plan().encode();
+    fields.engine.replace_design_plan(&plan).unwrap();
+    fields.present();
+    fields.press("send");
+    let turn = fields.engine.latest_turn().unwrap();
+    let old = &fields.engine.detail(turn.index).unwrap().old;
+    let record = format!("{turn:?} {old:?}");
+    assert!(!record.contains("secret"), "{record}");
+}
+
+#[cfg(exact_native)]
+#[test]
+fn a_password_replaced_by_autofocus_stays_out_of_the_first_record() {
+    let source = r#"component App:
+  state draft = "stored secret"
+  action edit(value: string):
+    draft = value
+  action replace:
+    draft = "next secret"
+  view:
+    column:
+      input type="password" value=draft input=edit focus=replace autofocus=true aria-label="Password" testId="field"
+"#;
+    let app = compile(&tempfile::tempdir().unwrap(), source);
+    let mut engine = CoreEngine::compiled_for_test(&app, 7, false).unwrap();
+    engine.open("/").unwrap();
+    assert_eq!(
+        engine.state(&["draft".into()]).unwrap(),
+        ["\"next secret\""]
+    );
+    let record = format!("{:?}", engine.turns(0));
+    assert!(!record.contains("secret"), "{record}");
+}
+
+#[test]
+fn a_live_scroll_arms_new_rows_at_the_turn_sample() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    list virtualized=true width=160 height=96 estimated-item-height=24 testId="port":
+      for id in range(100) key=id:
+        Avatar(id=id)
+component Avatar(id: number):
+  state late = false
+  task fallback mount:
+    after(600, show)
+  action show:
+    late = true
+  view:
+    text (late ? "late" : "early") height=24 testId=`row-${id}`
+"#,
+    )
+    .unwrap();
+    let mut h = Host::new(&plan);
+    h.engine.open("/").unwrap();
+    assert!(h.apply(&Op::Present).starts_with("taken"));
+    assert_eq!(h.engine.deadline().unwrap().at_ms, 600.);
+    h.engine.live_clock(Box::new(|| 300.));
+    assert_eq!(h.apply(&Op::Scroll("port")), "(Queued, Accepted)");
+    h.node("row-99");
+    assert_eq!(h.engine.deadline().unwrap().at_ms, 900.);
+}
+
+#[test]
+fn row_timer_limit_names_the_task_and_its_instances() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = compile(
+        &dir,
+        r#"component App:
+  view:
+    column:
+      for id in range(1) key=id:
+        Avatar()
+      view id="tip" popover="manual":
+        for id in range(5000) key=id:
+          Avatar()
+component Avatar:
+  state late = false
+  task fallback mount:
+    after(600, show)
+  action show:
+    late = true
+  view:
+    text "row"
+"#,
+    );
+    let mut engine = CoreEngine::compiled(&app, 1).unwrap();
+    engine.open("/").unwrap();
+    assert_eq!(engine.session.as_ref().unwrap().armed_timers().len(), 5001);
+    let error = engine.test_clock(TestClock::Advance(600.)).unwrap_err();
+    assert!(
+        error.contains("4096")
+            && error.contains("Avatar.fallback")
+            && error.contains("5001 mounted instances"),
+        "{error}"
+    );
+}

@@ -16,19 +16,20 @@ mod snapshot_tests;
 use super::*;
 use builder::{Builder, SharedFrames, SharedToken};
 use exact_core_eval::{ResourcePart, Scope, Scratch, Step, Trap};
+use exact_core_plan::WorkFailure;
 use exact_core_route::Routes;
 use exact_kernel_style::style_tree::{StyleNodeRef, StyleOp as Op, StyleTree};
 use exact_kernel_style::{NodeType, StyleId, StyleProps};
 type ViewId = u32;
 use exact_plan::{
-    ArmsId, BindingKind, Code, ComponentUsesId, NodesId, Opcode, Plan, RegionKind, RegionsId,
-    SlotsId, Value,
+    ArmsId, BindingKind, Code, ComponentSlotsId, ComponentUsesId, NodesId, Opcode, Plan,
+    RegionKind, RegionsId, SlotsId, Value,
 };
 use exact_plan_kernel_helpers::bridge;
 pub(crate) use helpers::row_keys_for;
 use helpers::{parse_core_row_keys, static_resources, with_row_address};
 pub use index::{IndexTables, PlanIndex};
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -51,6 +52,8 @@ pub enum SsrInstanceStep {
 pub enum SsrOccurrence<'a> {
     Component(ComponentUsesId),
     Row(RegionsId, &'a Value, usize),
+    /// The outlet that shows the children and the path to it, starting with the call.
+    Fill(ComponentSlotsId, Vec<SsrOccurrence<'a>>),
 }
 
 /// One row of a virtualized `List` node projected for SSR.
@@ -105,6 +108,12 @@ pub(super) enum FrameKind {
         carrier_region: u32,
         props: Box<[(u32, Code, Option<Value>)]>,
     },
+    /// A call's children run with the caller's frames. `shown` leads from the caller to the
+    /// place in the component that shows them.
+    Fill {
+        slot: ComponentSlotsId,
+        shown: SharedFrames,
+    },
 }
 
 impl DevFrame {
@@ -150,6 +159,33 @@ fn row_or_bound_frame_at(frames: &[Rc<DevFrame>], depth: u16) -> Option<&FrameKi
         .nth(depth as usize)
 }
 
+// A branch condition or component argument is evaluated before its nodes
+// exist. Attribute its reads to the roots it emits, then check navigation
+// selection on the completed tree.
+#[derive(Default)]
+struct FailureReads {
+    pending: RefCell<Vec<usize>>,
+    readers: RefCell<BTreeSet<(ViewId, usize)>>,
+    scope: Cell<usize>,
+    derive_scopes: Vec<Cell<usize>>,
+}
+
+impl FailureReads {
+    fn begin(&self) -> usize {
+        self.scope.set(self.scope.get() + 1);
+        self.pending.borrow().len()
+    }
+
+    fn finish(&self, start: usize, roots: &[ViewId]) {
+        for resource in self.pending.borrow_mut().drain(start..) {
+            self.readers
+                .borrow_mut()
+                .extend(roots.iter().map(|&id| (id, resource)));
+        }
+        self.scope.set(self.scope.get() + 1);
+    }
+}
+
 /// Snapshot of committed session values used by [`DevScope`] during projection and `eval_at`.
 pub(super) struct EvalState {
     pub(super) slots: Vec<Value>,
@@ -158,7 +194,8 @@ pub(super) struct EvalState {
     tail: HashMap<usize, [Value; 5]>,
     pub(super) pending_resources: Vec<bool>,
     pub(super) current_resources: Vec<bool>,
-    pub(super) failed_resources: Vec<Option<String>>,
+    pub(super) failed_resources: Vec<Option<Value>>,
+    failure_reads: Option<Box<FailureReads>>,
     pub(super) pending_mutations: Vec<bool>,
     pub(super) mutation_failures: Vec<Value>,
     pub(super) routes: Option<Rc<Routes>>,
@@ -180,6 +217,7 @@ impl EvalState {
             current_resources: vec![false; n],
             tail: HashMap::new(),
             failed_resources: vec![None; n],
+            failure_reads: None,
             pending_mutations: vec![false; plan.mutations.len()],
             mutation_failures: vec![Value::NONE; plan.mutations.len()],
             routes,
@@ -224,6 +262,14 @@ impl EvalState {
             .get(i)?
             .get_or_init(|| Value::from_bytes(plan.bytes(plan.resources[i].initial)).ok())
             .as_ref()
+    }
+
+    fn failure(&self, i: usize) -> Option<&Value> {
+        let failure = self.failed_resources.get(i)?.as_ref()?;
+        if let Some(reads) = &self.failure_reads {
+            reads.pending.borrow_mut().push(i);
+        }
+        Some(failure)
     }
 
     pub(super) fn eval_in(
@@ -374,6 +420,13 @@ impl Scope for DevScope<'_> {
         let cache = if same_plan && self.state.index.is_const_derive.get(idx) == Some(&true) {
             Some(&self.state.index.const_derives)
         } else if same_plan && d_row.owner.is_none() {
+            // A covered view can cache a derive before its visible reader.
+            if let Some(reads) = &self.state.failure_reads {
+                let scope = reads.scope.get();
+                if reads.derive_scopes[idx].replace(scope) != scope {
+                    self.state.cached_derives.borrow_mut()[idx] = None;
+                }
+            }
             Some(&self.state.cached_derives)
         } else {
             None
@@ -424,12 +477,7 @@ impl Scope for DevScope<'_> {
             ResourcePart::Value => Ok(self.state.resource(i).cloned().unwrap_or(Value::Unit)),
             ResourcePart::Current => flag(&self.state.current_resources),
             ResourcePart::Pending => flag(&self.state.pending_resources),
-            ResourcePart::Failed => Ok(Value::Bool(
-                self.state
-                    .failed_resources
-                    .get(i)
-                    .is_some_and(Option::is_some),
-            )),
+            ResourcePart::Failed => Ok(Value::Bool(self.state.failure(i).is_some())),
             _ => {
                 let cell = part as usize - ResourcePart::HasMore as usize;
                 let default = matches!(part, ResourcePart::FailureMore)
@@ -441,21 +489,7 @@ impl Scope for DevScope<'_> {
     }
 
     fn resource_failure(&mut self, index: usize, _pc: usize) -> Result<Value, Trap> {
-        Ok(
-            match self
-                .state
-                .failed_resources
-                .get(index)
-                .and_then(|v| v.as_deref())
-            {
-                Some(msg) => Value::some(Value::Record(exact_plan::Items::from([
-                    Value::str("error"),
-                    Value::str(msg),
-                    Value::str(""),
-                ]))),
-                None => Value::NONE,
-            },
-        )
+        Ok(self.state.failure(index).cloned().unwrap_or(Value::NONE))
     }
 
     fn mutation(&mut self, index: usize, failed: bool, _pc: usize) -> Result<Value, Trap> {
@@ -515,6 +549,7 @@ impl Scope for DevScope<'_> {
                     }
                     depth = depth.checked_add(1)?;
                 }
+                FrameKind::Fill { .. } => {}
             }
         }
         region.is_none().then_some(depth)
@@ -577,6 +612,10 @@ pub struct DevStyleSnapshot {
     /// Dense table indexed by `(view - 1) as usize`.
     sites: Vec<(NodesId, SharedFrames)>,
     tokens: HashMap<(ViewId, StyleId), SharedToken>,
+    /// Safe-area padding in layout units by mounted view, separate from waiver bits.
+    pub safe_padding: HashMap<ViewId, [u16; 4]>,
+    /// Signed adjustments in layout units. The ordinary style byte carries the waiver.
+    pub additional: HashMap<ViewId, [i16; 4]>,
     /// Sparse non-zero mode tuples (`view_tuple_at` defaults to 0).
     tuples: HashMap<ViewId, u32>,
     collections: HashMap<ViewId, SsrCollection>,
@@ -584,6 +623,25 @@ pub struct DevStyleSnapshot {
     viewport_dark: bool,
     journal: Vec<String>,
     eval: EvalState,
+}
+
+fn frames_to_occurrences(
+    frames: &[Rc<DevFrame>],
+) -> impl DoubleEndedIterator<Item = SsrOccurrence<'_>> {
+    frames.iter().filter_map(|frame| match &frame.kind {
+        FrameKind::Row {
+            region,
+            key_value,
+            ordinal,
+            ..
+        } => Some(SsrOccurrence::Row(RegionsId(*region), key_value, *ordinal)),
+        FrameKind::ComponentUse { id, .. } => Some(SsrOccurrence::Component(*id)),
+        FrameKind::Fill { slot, shown } => Some(SsrOccurrence::Fill(
+            *slot,
+            frames_to_occurrences(shown).collect(),
+        )),
+        _ => None,
+    })
 }
 
 fn frames_to_steps(frames: &[Rc<DevFrame>]) -> Vec<SsrInstanceStep> {
@@ -602,7 +660,7 @@ fn frames_to_steps(frames: &[Rc<DevFrame>]) -> Vec<SsrInstanceStep> {
                 region: RegionsId(*region),
                 key: key_value.clone(),
             }),
-            FrameKind::ComponentUse { .. } => None,
+            FrameKind::ComponentUse { .. } | FrameKind::Fill { .. } => None,
         })
         .collect()
 }
@@ -714,18 +772,9 @@ impl DevStyleSnapshot {
         &self,
         view: ViewId,
     ) -> impl DoubleEndedIterator<Item = SsrOccurrence<'_>> {
-        self.site_entry(view).into_iter().flat_map(|(_, frames)| {
-            frames.iter().filter_map(|frame| match &frame.kind {
-                FrameKind::Row {
-                    region,
-                    key_value,
-                    ordinal,
-                    ..
-                } => Some(SsrOccurrence::Row(RegionsId(*region), key_value, *ordinal)),
-                FrameKind::ComponentUse { id, .. } => Some(SsrOccurrence::Component(*id)),
-                _ => None,
-            })
-        })
+        self.site_entry(view)
+            .into_iter()
+            .flat_map(|(_, frames)| frames_to_occurrences(frames))
     }
 
     /// Authored plan `NodesId` and lexical [`SsrInstanceStep`] path for a snapshot `ViewId`.
@@ -1000,9 +1049,11 @@ fn build_snapshot(
     eval: EvalState,
     journal: &[String],
     root_font: Option<f32>,
+    auto_padding: f32,
     row_ordinals: bool,
 ) -> Result<DevStyleSnapshot, String> {
     let mut builder = Builder::new(&plan, index, &eval);
+    builder.auto_padding = auto_padding;
     builder.row_ordinals = row_ordinals;
     builder.journal.extend_from_slice(journal);
     builder.build_roots();
@@ -1017,6 +1068,8 @@ fn build_snapshot(
     let Builder {
         sites,
         tokens,
+        safe_padding,
+        additional,
         tuples,
         collections,
         active_regions,
@@ -1030,6 +1083,8 @@ fn build_snapshot(
         mapping: NodeMapping::Identity(max_view),
         sites,
         tokens,
+        safe_padding,
+        additional,
         tuples,
         collections,
         active_regions,
@@ -1044,13 +1099,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
-    /// Build a runner-free [`DevStyleSnapshot`] synced to this engine's committed state.
-    pub fn style_snapshot(&self) -> Result<DevStyleSnapshot, String> {
+    fn project_session(
+        &self,
+        index: Rc<PlanIndex>,
+        request: bool,
+    ) -> Result<DevStyleSnapshot, String> {
         let session = self
             .session
             .as_ref()
             .ok_or("open a URL before reading development facts")?;
-        let authored_arc = Arc::clone(&self.plan);
+        let authored_arc = Arc::clone(&index.plan);
         let authored: &Plan = &authored_arc;
 
         let routes = authored
@@ -1058,7 +1116,6 @@ where
             .is_some()
             .then(|| Routes::for_window(authored, self.window.rooted).map(Rc::new))
             .transpose()?;
-        let index = Rc::new(PlanIndex::new(Arc::clone(&authored_arc)));
         let mut eval = EvalState::new(&index, routes, session.now());
         for (i, slot) in eval.slots.iter_mut().enumerate() {
             *slot = session.slot(SlotsId(i as u32)).cloned().unwrap_or_default();
@@ -1074,7 +1131,13 @@ where
             eval.resource_is_placeholder[i] = placeholder;
             eval.pending_resources[i] = pending;
             eval.current_resources[i] = current;
-            eval.failed_resources[i] = failure;
+            eval.failed_resources[i] = failure.map(|message| match session.resource_failure(i) {
+                // A plan without a failure reader keeps only the message.
+                Value::Option(None) => {
+                    WorkFailure::option(Some(&WorkFailure::new("error", &message, "")))
+                }
+                record => record,
+            });
         }
         for (i, m) in authored.mutations.iter().enumerate() {
             if let Some((pending, failure)) = session.mutation_snapshot(authored.str(m.name)) {
@@ -1092,14 +1155,37 @@ where
         // inside mounted regions/component uses evaluate against real values.
         eval.init_slots(|_, s| s.owner.is_some());
 
-        let mut snap = build_snapshot(
+        if request {
+            if eval.pending_resources.contains(&true) || eval.pending_mutations.contains(&true) {
+                return Err("The request still has pending work".into());
+            }
+            if eval.failed_resources.iter().any(Option::is_some) {
+                eval.cached_derives.get_mut().fill(None);
+                eval.failure_reads = Some(Box::new(FailureReads {
+                    derive_scopes: vec![Cell::new(0); authored.derives.len()],
+                    ..FailureReads::default()
+                }));
+            }
+        }
+        build_snapshot(
             authored_arc,
             &index,
             eval,
             session.journal(),
             Some(session.core().body_font().points()),
+            self.links
+                .style_column
+                .map_or(0., exact_core_plan::vocab::safe_area_padding),
             false,
-        )?;
+        )
+    }
+
+    /// Build a runner-free [`DevStyleSnapshot`] synced to this engine's committed state.
+    pub fn style_snapshot(&self) -> Result<DevStyleSnapshot, String> {
+        let index = Rc::new(PlanIndex::new(Arc::clone(&self.plan)));
+        let mut snap = self.project_session(index, false)?;
+        let session = self.session.as_ref().unwrap();
+
         let view_count = snap.sites.len();
 
         let empty_keys: Rc<[String]> = Rc::from([]);
@@ -1228,6 +1314,59 @@ where
     }
 }
 
+/// A request needs the root graph for settlement and the authored view for HTML.
+/// Both share the validated plan. Only the HTML projection instantiates the view.
+pub struct RequestPlan {
+    graph: Admitted<true, { u32::MAX }>,
+    view: Arc<IndexTables>,
+}
+
+impl RequestPlan {
+    /// The publisher must validate the view before handing it to the request engine.
+    pub fn new(
+        view: Arc<IndexTables>,
+        column: exact_core_plan::StyleColumn,
+    ) -> Result<Self, String> {
+        let mut links = exact_core_link::development(&view.plan, column, false);
+        routing::link::<true>(&mut links);
+        Ok(Self {
+            graph: Admitted::document_graph(&view.plan, links)?,
+            view,
+        })
+    }
+
+    pub fn engine(&self, host: HostInputs) -> Result<CoreEngine, String> {
+        CoreEngine::with_admission(|| Ok(self.graph.clone()), 1, host)
+    }
+
+    /// An unhandled upstream failure yields no document.
+    pub fn project(&self, engine: &CoreEngine) -> Result<Option<DevStyleSnapshot>, String> {
+        if !std::ptr::eq(self.graph.plan(), engine.plan()) {
+            return Err("Project the engine opened for this request plan".into());
+        }
+        let index = Rc::new(PlanIndex::sharing(self.view.clone()));
+        let mut snapshot = engine.project_session(index, true)?;
+        if let Some(reads) = snapshot.eval.failure_reads.take() {
+            let mut unhandled: BTreeSet<_> = snapshot
+                .eval
+                .failed_resources
+                .iter()
+                .enumerate()
+                .filter_map(|(i, failure)| failure.as_ref().map(|_| i))
+                .collect();
+            for (view, resource) in reads.readers.into_inner() {
+                if unhandled.contains(&resource) && !snapshot.inactive(view) {
+                    unhandled.remove(&resource);
+                }
+            }
+            if !unhandled.is_empty() {
+                return Ok(None);
+            }
+        }
+        Ok(Some(snapshot))
+    }
+}
+
 /// Project a static [`Plan`] at `url` (reusing a cached [`Routes`] when supplied) with optional
 /// root slot overrides into a [`DevStyleSnapshot`] without booting `CoreEngine`.
 pub fn project_static_snapshot_at(
@@ -1306,7 +1445,7 @@ pub fn project_document(
             row.late && !slot_overrides.iter().any(|(name, _)| overrides(row, name))
         });
     }
-    build_snapshot(Arc::clone(plan), index, eval, &[], None, row_ordinals)
+    build_snapshot(Arc::clone(plan), index, eval, &[], None, 0., row_ordinals)
 }
 
 /// Project a static [`Plan`] (at its initial state, or with explicit root slot overrides) into a

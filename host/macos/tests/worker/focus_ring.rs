@@ -4,6 +4,7 @@ use super::{emit_links, select_for_plan, MacosAppConfig};
 fn only_authored_mac_focus_rings_select_the_override() {
     let config = MacosAppConfig::defaults_for("Focus");
     for (node, expected) in [
+        (r#"button "Send""#, false),
         (r#"text "Hello""#, false),
         (r#"text "Hello" outline="none""#, false),
         (r#"view outline="none""#, true),
@@ -21,12 +22,64 @@ fn only_authored_mac_focus_rings_select_the_override() {
         assert_eq!(selected.focus_ring_override, expected, "{node}");
         let (_, swift) = emit_links(&selected);
         assert_eq!(
-            swift.contains("SceneFlag.suppressFocusRing"),
+            [
+                swift.as_str(),
+                include_str!("../../swift/Applier.swift"),
+                include_str!("../../swift/Placement.swift"),
+                include_str!("../../swift/ViewRecycling.swift"),
+            ]
+            .iter()
+            .any(|source| source.contains("SceneFlag.suppressFocusRing")),
             expected,
             "{node}"
         );
         exact_core_link::emit_appkit(&plan, false, false, selected.native_hints, false)
             .unwrap_or_else(|error| panic!("{node}: {error}"));
+    }
+}
+
+#[test]
+fn only_a_bare_field_or_a_password_links_its_editor_repair() {
+    let mut config = MacosAppConfig::defaults_for("Focus");
+    // A store links the ring override without a field that needs it.
+    config.store = true;
+    for (node, bare, password) in [
+        (r#"input aria-label="Query""#, false, false),
+        (r#"button "Send" outline="none""#, false, false),
+        (r#"input aria-label="Query" outline="none""#, false, false),
+        (
+            r#"input aria-label="Query" outline="none" appearance="none""#,
+            true,
+            false,
+        ),
+        (
+            r##"input aria-label="Query" outline="none" background-color="#eee""##,
+            true,
+            false,
+        ),
+        (
+            r#"textarea aria-label="Query" outline="none" appearance="none""#,
+            false,
+            false,
+        ),
+        (
+            r#"input aria-label="Query" type=(hidden ? "search" : "text")"#,
+            false,
+            false,
+        ),
+        (r#"input aria-label="Query" type="search""#, false, false),
+        (r#"input aria-label="Query" type="password""#, false, true),
+        (
+            r#"input aria-label="Query" type=(hidden ? "password" : "text")"#,
+            false,
+            true,
+        ),
+    ] {
+        let source = format!("component App:\n  state hidden = true\n  view:\n    {node}\n");
+        let plan = contract::compile(&source).unwrap();
+        let (_, swift) = emit_links(&select_for_plan(&plan, &config, true));
+        assert_eq!(swift.contains("clip.contentInsets"), bare, "{node}");
+        assert_eq!(swift.contains("cell?.wraps"), password, "{node}");
     }
 }
 

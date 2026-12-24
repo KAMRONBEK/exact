@@ -290,6 +290,25 @@ test "é test":
 }
 
 #[test]
+fn formatting_and_migration_report_reserved_screenshot_names_as_written() {
+    for name in ["or", "and", "not"] {
+        let source = format!(
+            r#"fn check() -> bool = true && true
+test "read":
+  remember screenshot "stage" at 0 0 size 1 1 as {name} // original
+"#
+        );
+        let error = format_canonical(&source).unwrap_err();
+        assert!(error.message.contains(&format!("`{name}` is reserved")));
+        let legacy = source.replace("&&", "and");
+        assert_eq!(
+            contract_syntax::migrate::migrate(&legacy).unwrap_err(),
+            [error]
+        );
+    }
+}
+
+#[test]
 fn numeric_path_indices_stay_tight() {
     let src = "test \"indexed path\"\n  expect state nav.tabs.0.stack.3.name == \"home\"\n  expect state matrix.0.1 == \"x\"\n  expect state rows.1.0 == 3\n  clock until state rows.0.ready == true within 1000\n";
     assert_eq!(preserved(src), src);
@@ -495,6 +514,18 @@ preview "Wallet":
 }
 
 #[test]
+fn slot_bindings_shorten_in_both_modes_and_gain_a_colon_in_canonical_mode() {
+    let src =
+        "component Wallet:\n  state coins = 3\n  slot\n    coins = coins\n  view:\n    children\n";
+    let short = src.replace("coins = coins", "coins");
+    assert_eq!(format(src).unwrap(), short);
+    assert_eq!(
+        format_canonical(src).unwrap(),
+        short.replace("slot", "slot:")
+    );
+}
+
+#[test]
 fn provides_shorten_in_one_pass_when_the_root_is_declared_last() {
     let src = r#"app Root uses []
 
@@ -580,6 +611,44 @@ fn midi_hex_bytes_stay_whole() {
 fn separated_negations_stay_separate() {
     let src = "component A\n  derive x = - -3\n  view\n    text x\n";
     assert!(preserved(src).contains("- -3"));
+}
+
+#[test]
+fn route_detents_wrap_at_the_platform_name() {
+    use contract_syntax::fmt::format_canonical;
+    let src = r#"routes nav:
+  collection "/projects/recently-opened/applications/settings" modal android.detents="48%,large" detents="370,large"
+"#;
+    let formatted = preserved(src);
+    assert!(
+        formatted.contains("\n    android.detents=\"48%,large\"\n    detents=\"370,large\""),
+        "{formatted}"
+    );
+    assert_eq!(format_canonical(src).unwrap(), formatted);
+    assert_eq!(format_canonical(&formatted).unwrap(), formatted);
+}
+
+#[test]
+fn route_detents_keep_the_block_colon_on_the_header() {
+    let src = r#"routes nav:
+  chooser "/projects/recently-opened/applications/settings" modal detents="370,large" android.detents="48%,large":
+    ?edit: bool = false
+"#;
+    assert_eq!(preserved(src), src);
+}
+
+#[test]
+fn route_detents_wrap_only_fields_after_the_screen_component() {
+    let src = r#"routes nav:
+  chooser "/projects/recently-opened/applications/settings" modal detents="370,large" Chooser android.detents="48%,large"
+"#;
+    assert_eq!(
+        preserved(src),
+        r#"routes nav:
+  chooser "/projects/recently-opened/applications/settings" modal detents="370,large" Chooser
+    android.detents="48%,large"
+"#
+    );
 }
 
 #[test]
@@ -944,4 +1013,31 @@ fn platform_attribute_keeps_its_full_name() {
         "apple.mapType".len() as u32
     );
     assert_eq!(formatted, source);
+}
+
+#[test]
+fn an_optional_header_slot_keeps_its_mark_on_its_name() {
+    // `@footer?: view`, as docs/site/pages/contract-grammar.md and LLP 1218.000 write it.
+    let body = ":\n  slot\n  view:\n    column:\n      children\n      @footer\n";
+    for header in [
+        "component Card(title: string, @footer?: view)",
+        "component Card(@footer?: view, title: string)",
+        "component Card(title: string, @footer?)",
+        "component Card(@footer?, title: string)",
+        "component Card(title: string, @head?: view, @footer?: view)",
+    ] {
+        let src = format!("{header}{body}");
+        assert_eq!(format(&src).unwrap(), src, "fmt");
+        assert_eq!(format_canonical(&src).unwrap(), src, "fmt --canonical");
+        let spaced = src.replace("?", " ?");
+        assert_eq!(format(&spaced).unwrap(), src, "fmt tightens {spaced:?}");
+    }
+    // A header written over several lines keeps the mark on the name there too.
+    let lines =
+        format!("component Card(\n  title: string,\n  @header?: view,\n  @footer?: view\n){body}");
+    assert_eq!(format(&lines).unwrap(), lines);
+    assert_eq!(format(&lines.replace("?", " ?")).unwrap(), lines);
+    // An optional type keeps its own `?` as before.
+    let typed = format!("component Card(title: string?, @footer?: view){body}");
+    assert_eq!(format(&typed).unwrap(), typed);
 }

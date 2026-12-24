@@ -7,6 +7,14 @@
 mod wire;
 
 #[cfg(all(exact_native, exact_dialogs))]
+#[path = "dialogs/route_sheets.rs"]
+mod route_sheets;
+
+#[cfg(not(exact_dialogs))]
+#[path = "dialogs/unlinked.rs"]
+mod unlinked;
+
+#[cfg(all(exact_native, exact_dialogs))]
 mod dialog_tests {
     use super::wire::{Mirror, DIALOG_ROOT};
     use exact_android::dialogs::DIALOG_TAIL_MAGIC;
@@ -262,17 +270,17 @@ mod dialog_tests {
     #[test]
     fn sheet_footer_follows_the_canvas_and_releases_its_height_on_close() {
         let bytes = compile_plan(
-            r#"component App:
+            r##"component App:
   view:
     column(height="100%", testId="page"):
       button("Open", commandfor="sheet", command="show-modal", testId="open")
-      dialog(id="sheet", width="100%", height="100%", navigationDetent="95%", navigationGrabber="hidden"):
+      dialog(id="sheet", background-color="#203040", width="100%", height="100%", navigationDetent="95%", navigationGrabber="hidden"):
         column(height="100%", width="100%"):
           text("Fixed header", padding=16)
           scroll(flex=1, min-height=0, overflow-y="auto", testId="list"):
             column(height=1400)
           button("Close footer", commandfor="sheet", command="close", height=60, testId="close")
-"#,
+"##,
         );
         let mut session = Session::boot(
             &bytes,
@@ -297,6 +305,7 @@ mod dialog_tests {
             pump_all(&mut session, &mut scene);
             let [_, top, _, h] = scene.nodes[&close].frame;
             let [_, y, _, visible] = scene.nodes[&list].frame;
+            assert_eq!(scene.nodes[&sheet].background, 0xff203040);
             assert_eq!(top + h, height);
             assert_eq!(h, 60.);
             assert_eq!(y + visible, top);
@@ -1284,37 +1293,6 @@ component App
     }
 }
 
-#[cfg(not(exact_dialogs))]
-#[test]
-fn unlinked_dialog_plan_fails_closed_without_exact_dialogs_cfg() {
-    let plan = contract::compile(
-        r#"component App
-  view
-    column width="100%" height="100%"
-      button commandfor="d" command="show-modal"
-        text "Open"
-      dialog id="d" closedby="any"
-        text "Sheet"
-"#,
-    )
-    .unwrap();
-    assert!(exact_core_link::plan_uses_dialogs(&plan));
-    let err = exact_android::Session::boot(
-        &plan.encode(),
-        1,
-        exact_engine_api::Viewport {
-            width: 390.0,
-            height: 844.0,
-            font: 16.0,
-        },
-        exact_engine_api::SafeAreaInsets::default(),
-        exact_android::FixedMeasure,
-    )
-    .err()
-    .expect("dialog plan must fail closed without --cfg exact_dialogs (P13)");
-    assert!(err.contains("exact_dialogs"), "{err}");
-}
-
 #[test]
 fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -1354,7 +1332,7 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
         "onCreateSheetFieldHost",
         "installOutsideTouchInterceptor",
         "hasEditableDescendant",
-        "resolveSheetAvailableHeightPx",
+        "resolveSheetAvailSize",
         "addOnLayoutChangeListener",
         "cancelHeightAnimator",
     ] {
@@ -1365,10 +1343,37 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
     }
     assert!(build_sh.contains("--has-dialogs"));
     assert!(build_sh.contains("--has-popovers"));
+    assert!(build_sh.contains("--has-route-sheets"));
+    assert!(build_sh.contains("--cfg exact_route_sheets"));
     assert!(build_sh.contains("--cfg exact_popovers"));
     assert!(build_sh.contains("--cfg exact_dialogs"));
     assert!(build_sh.contains("Java_exact_android_DialogNative_*;"));
-    assert!(build_sh.contains("jni-dialogs.map"));
+    #[cfg(not(unix))]
+    assert!(build_sh.contains("$has_dialogs:dialogs"));
+    #[cfg(unix)]
+    {
+        let start = build_sh.find("jni_map_file=").unwrap();
+        let (select, _) = build_sh[start..].split_once("\nif ! cmp").unwrap();
+        let stage = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+        for (dialogs, name) in [("0", "jni.map"), ("1", "jni-dialogs.map")] {
+            let result = std::process::Command::new("/bin/sh")
+                .args(["-ec", &format!("{select}\necho \"$jni_map_file\"")])
+                .env_clear()
+                .env("storage", "maps")
+                .env("stage", stage)
+                .env("has_dialogs", dialogs)
+                .output()
+                .unwrap();
+            assert!(result.status.success());
+            assert_eq!(
+                String::from_utf8(result.stdout).unwrap(),
+                format!("maps/{name}\n")
+            );
+            let map = std::fs::read_to_string(stage.join("jni.map")).unwrap();
+            assert!(map.contains("Java_exact_android_Native_*;"));
+            assert_eq!(map.contains("DialogNative_*;"), dialogs == "1", "{map}");
+        }
+    }
     assert!(build_sh.contains("ExactDialogHostStub.kt"));
     assert!(build_sh.contains("dialogs/ExactDialogHost.kt"));
     assert!(build_sh.contains("dialogs/SheetDetentState.kt"));
@@ -1379,8 +1384,32 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
     assert!(real.contains("builder.setPositiveButton(act.title, null)"));
     assert!(real.contains("builder.setNeutralButton(act.title, null)"));
     assert!(real.contains("btn.setOnClickListener {"));
-    // 2. Prompt AlertDialogs host only prompt fields via syncPromptDialogFields (no duplicate alert canvas).
-    assert!(real.contains("syncPromptDialogFields"));
+    // Android decides whether the alert can use the IME when it installs its content.
+    let body = |name: &str| {
+        let after = real.split_once(name).unwrap().1;
+        after.split_once("\n    }\n").unwrap().0
+    };
+    let alert = body("private fun presentAlert(");
+    let (before_show, after_show) = alert.split_once("dialog.show()").unwrap();
+    assert!(before_show.contains("syncPromptDialogFields("));
+    assert!(before_show
+        .contains("chooseAlertAction(record, record.spec.actions.firstOrNull { it.style == 0 })"));
+    // The buttons do not exist until the content is installed.
+    assert!(!before_show.contains("bindAlertButtons("));
+    assert!(after_show.contains("bindAlertButtons("));
+    // A press blurs the editor before the engine runs the action.
+    let listener = body("btn.setOnClickListener {");
+    assert!(listener.trim_start().starts_with("chooseAlertAction("));
+    let choose = body("private fun chooseAlertAction(");
+    let (before_action, _) = choose.split_once("activateDialogAction(").unwrap();
+    let (before_blur, before_action) = before_action.split_once("clearFocus()").unwrap();
+    assert!(before_action.contains("flushChangeDraft("));
+    assert!(!before_blur.contains("act.enabled") && !before_action.contains("act.enabled"));
+    let submit = field_kt.split_once("setOnEditorActionListener").unwrap().1;
+    assert!(submit.contains("prompt()"));
+    assert!(submit.contains("(prompt == null && !binding.acceptsSubmit)"));
+    // A draft a service set before focus is still a draft after it.
+    assert!(field_kt.contains("if (!binding.changeDraftDirty) binding.changeDraftOriginal ="));
     assert!(field_kt.contains("fun syncPromptDialogFields("));
     // 3. Disabled destructive buttons use ColorStateList + alpha dimming.
     assert!(real.contains("destructiveButtonColorStateList()"));
@@ -1390,6 +1419,7 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
     let (before_redraw, _) = theme.split_once("for (").unwrap();
     assert!(before_redraw.contains("lastDarkMode = darkMode"));
     assert!(before_redraw.contains("pendingThemeRebuild = true"));
+    assert!(before_redraw.contains("if (syncingDialogs) return"));
     // 4. presentSheet constructs PresentedDialog before attaching OnApplyWindowInsetsListener (no lateinit race).
     let sheet_fn = &real[real.find("private fun presentSheet(").unwrap()..];
     assert!(
@@ -1404,6 +1434,9 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
         rec_pos < insets_pos,
         "presentSheet must initialize record before setOnApplyWindowInsetsListener"
     );
+    let (_, modal) = sheet_fn.split_once("return@let").unwrap();
+    assert!(modal.contains("configureSheet(Build.VERSION.SDK_INT)"));
+    assert!(modal.contains("applyEdgeToEdge(Color.TRANSPARENT)"));
     assert!(scene_kt.contains("FLAG_DIALOG_ROOT"));
     assert!(scene_kt.contains("gesturesVersion"));
     assert!(canvas_kt.contains("renderRootOverride"));

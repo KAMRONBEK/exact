@@ -179,6 +179,7 @@ fn hybrid_verify_accepts_plain_and_asset_backed_world_apks() {
         ..Default::default()
     };
     let exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.hello".into(),
         world: None,
         min_sdk: 29,
@@ -308,14 +309,18 @@ fn hybrid_verify_package_override_preserves_the_declared_world_and_minimum() {
             .contains("host.android.minSdkVersion"));
     }
 
-    for bad in [
-        serde_json::json!({"id":"org.bad"}),
-        serde_json::json!({"applicationId":"org.bad-id"}),
+    for (bad, remedy) in [
+        (
+            serde_json::json!({"id":"org.bad"}),
+            "host.android.applicationId",
+        ),
+        (
+            serde_json::json!({"applicationId":"org.bad-id"}),
+            "/host/android/applicationId",
+        ),
     ] {
         manifest["host"]["android"] = bad;
-        assert!(resolve(&manifest, None)
-            .unwrap_err()
-            .contains("host.android.applicationId"));
+        assert!(resolve(&manifest, None).unwrap_err().contains(remedy));
     }
 }
 
@@ -330,6 +335,7 @@ fn seeded_hybrid_verify_refuses_every_packaging_p9_and_release_violation() {
     let bundle = valid_shader_bundle();
 
     let plain_exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.hello".into(),
         world: None,
         min_sdk: 29,
@@ -750,6 +756,7 @@ fn hybrid_verify_admits_allowlisted_bundled_images_including_deflated_and_upperc
     let so = elf(PAGE);
     let dex_plain = minimal_dex("Lexact/android/ExactActivity;");
     let plain_exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.hello".into(),
         world: None,
         min_sdk: 29,
@@ -802,6 +809,7 @@ fn seeded_hybrid_verify_refuses_bad_bundled_assets_empty_deflated_and_entry_over
     let so = elf(PAGE);
     let dex_plain = minimal_dex("Lexact/android/ExactActivity;");
     let plain_exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.hello".into(),
         world: None,
         min_sdk: 29,
@@ -858,6 +866,12 @@ fn seeded_hybrid_verify_refuses_bad_bundled_assets_empty_deflated_and_entry_over
             &b"avif"[..],
             0,
             "unexpected hybrid APK entry",
+        ),
+        (
+            "assets/ExactNotices.txt",
+            &b"Terms"[..],
+            0,
+            "ExactNotices.txt without Android providers",
         ),
         (
             "assets/images/photo.jpg",
@@ -977,6 +991,7 @@ fn seeded_hybrid_verify_admits_uncompressed_videos_and_refuses_compressed_or_ove
     let so = elf(PAGE);
     let dex = minimal_dex("Lexact/android/ExactActivity;");
     let exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.video".into(),
         world: None,
         min_sdk: 29,
@@ -1127,137 +1142,80 @@ fn seeded_hybrid_verify_admits_uncompressed_videos_and_refuses_compressed_or_ove
 fn seeded_hybrid_verify_validates_launch_exls_and_enforces_p9_1240_002() {
     let so = elf(PAGE);
     let dex = minimal_dex("Lexact/android/ExactActivity;");
-    let plan = minimal_plan_bytes();
+    let plan = compile_android_plan_bytes(
+        r#"type Item = { id: string }
+source list() -> Item[]:
+  url "https://example.test/items"
+source saved() -> Item[]:
+  url "https://example.test/saved"
+component App:
+  resource items = list() as shape Item[] else empty()
+  resource favorites = saved() as shape Item[] else empty()
+  view:
+    text "ok"
+"#,
+    );
     let exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.shop".into(),
         world: None,
         min_sdk: 29,
         allow_cleartext: false,
     };
-    let valid_exls = exact_loader::exls::encode(&exact_loader::exls::ExlsManifest {
-        flags: 0,
-        plan_sha256_prefix: exact_loader::exls::sha256_prefix_8(plan),
-        pre_url_rows: vec![exact_loader::exls::ExlsRow {
-            method: "POST".into(),
-            url: "https://shop.example/api".into(),
-            headers: vec![("Content-Type".into(), "application/json".into())],
-            body: br#"{"query":"query Home{id}"}"#.to_vec(),
-        }],
-    })
-    .unwrap();
-    let ok_apk = build_zip(
-        &[
-            ("AndroidManifest.xml", b"manifest", 0),
+    let verify = |plan: &[u8], method, asset: Option<(&[u8], u16)>| {
+        let mut entries = vec![
+            ("AndroidManifest.xml", &b"manifest"[..], 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex, 0),
-            ("assets/app.plan", plan, 0),
-            ("assets/launch.exls", &valid_exls, 0),
+            ("assets/app.plan", plan, method),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
-        ],
-        true,
+        ];
+        if let Some((bytes, compression)) = asset {
+            entries.push(("assets/launch.exls", bytes, compression));
+        }
+        verify_hybrid_with(
+            &build_zip(&entries, true),
+            &HybridVerifyOptions::default(),
+            &exp,
+            &MockTools::plain(&exp.package, false),
+        )
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let decoded = exact_plan::Plan::decode(&plan).unwrap();
+    let stage = crate::windows_host::stage(dir.path(), dir.path(), &decoded).unwrap();
+    let valid = std::fs::read(stage.join("assets/launch.exls")).unwrap();
+    assert_eq!(
+        Some(&valid),
+        exact_loader::exls::encode_for_plan(&plan).as_ref()
     );
-    verify_hybrid_with(
-        &ok_apk,
-        &HybridVerifyOptions::default(),
-        &exp,
-        &MockTools::plain("com.exact.shop", false),
-    )
-    .expect("valid uncompressed EXLS matching app.plan must pass");
+    let mut manifest = exact_loader::exls::decode(&valid, Some(&plan), false).unwrap();
+    assert_eq!(manifest.pre_url_rows.len(), 2);
+    verify(&plan, 0, Some((&valid, 0))).unwrap();
+    verify(minimal_plan_bytes(), 0, None).unwrap();
 
-    // Seed 1: mismatched plan digest (stale EXLS) refused!
-    let other_plan =
-        compile_android_plan_bytes("component App:\n  view:\n    main:\n      text(\"Other\")\n");
-    let stale_apk = build_zip(
-        &[
-            ("AndroidManifest.xml", b"manifest", 0),
-            ("resources.arsc", b"res", 0),
-            ("classes.dex", &dex, 0),
-            ("assets/app.plan", &other_plan, 0),
-            ("assets/launch.exls", &valid_exls, 0),
-            ("lib/arm64-v8a/libexact_android.so", &so, 0),
-        ],
-        true,
-    );
-    let err = verify_hybrid_with(
-        &stale_apk,
-        &HybridVerifyOptions::default(),
-        &exp,
-        &MockTools::plain("com.exact.shop", false),
-    )
-    .unwrap_err();
+    let err = verify(minimal_plan_bytes(), 0, Some((&valid, 0))).unwrap_err();
     assert!(err.contains("exls.plan-digest"), "{err}");
-
-    // Seed 2: empty EXLS (zero rows, P9 violation) refused!
-    let empty_exls = exact_loader::exls::encode(&exact_loader::exls::ExlsManifest {
-        flags: 0,
-        plan_sha256_prefix: exact_loader::exls::sha256_prefix_8(plan),
-        pre_url_rows: vec![],
-    })
-    .unwrap();
-    let empty_apk = build_zip(
-        &[
-            ("AndroidManifest.xml", b"manifest", 0),
-            ("resources.arsc", b"res", 0),
-            ("classes.dex", &dex, 0),
-            ("assets/app.plan", plan, 0),
-            ("assets/launch.exls", &empty_exls, 0),
-            ("lib/arm64-v8a/libexact_android.so", &so, 0),
-        ],
-        true,
-    );
-    let err = verify_hybrid_with(
-        &empty_apk,
-        &HybridVerifyOptions::default(),
-        &exp,
-        &MockTools::plain("com.exact.shop", false),
-    )
-    .unwrap_err();
-    assert!(err.contains("zero launch rows"), "{err}");
-
-    // Seed 3: compressed EXLS (method != 0) refused!
-    let comp_apk = build_zip(
-        &[
-            ("AndroidManifest.xml", b"manifest", 0),
-            ("resources.arsc", b"res", 0),
-            ("classes.dex", &dex, 0),
-            ("assets/app.plan", plan, 0),
-            ("assets/launch.exls", &valid_exls, 8),
-            ("lib/arm64-v8a/libexact_android.so", &so, 0),
-        ],
-        true,
-    );
-    let err = verify_hybrid_with(
-        &comp_apk,
-        &HybridVerifyOptions::default(),
-        &exp,
-        &MockTools::plain("com.exact.shop", false),
-    )
-    .unwrap_err();
+    let err = verify(&plan, 0, Some((&valid, 8))).unwrap_err();
     assert!(err.contains("uncompressed"), "{err}");
-
-    // Seed 4: compressed app.plan (method != 0) must be refused instead of bypassing exls.plan-digest!
-    let comp_plan_apk = build_zip(
-        &[
-            ("AndroidManifest.xml", b"manifest", 0),
-            ("resources.arsc", b"res", 0),
-            ("classes.dex", &dex, 0),
-            ("assets/app.plan", b"TAMPERED-PLAN", 8),
-            ("assets/launch.exls", &valid_exls, 0),
-            ("lib/arm64-v8a/libexact_android.so", &so, 0),
-        ],
-        true,
-    );
-    let err = verify_hybrid_with(
-        &comp_plan_apk,
-        &HybridVerifyOptions::default(),
-        &exp,
-        &MockTools::plain("com.exact.shop", false),
-    )
-    .unwrap_err();
+    let err = verify(b"TAMPERED-PLAN", 8, Some((&valid, 0))).unwrap_err();
     assert!(
         err.contains("assets/app.plan") && err.contains("uncompressed"),
         "{err}"
     );
+
+    manifest.pre_url_rows.pop();
+    let partial = exact_loader::exls::encode(&manifest).unwrap();
+    let err = verify(&plan, 0, Some((&partial, 0))).unwrap_err();
+    assert!(err.contains("missing launch rows"), "{err}");
+    manifest.pre_url_rows.clear();
+    let empty = exact_loader::exls::encode(&manifest).unwrap();
+    let err = verify(&plan, 0, Some((&empty, 0))).unwrap_err();
+    assert!(err.contains("zero launch rows"), "{err}");
+    manifest.flags |= exact_loader::exls::EXLS_FLAG_HAS_ROUTE_DEPENDENT;
+    let marker = exact_loader::exls::encode(&manifest).unwrap();
+    verify(&plan, 0, Some((&marker, 0))).unwrap();
+    let err = verify(&plan, 0, None).unwrap_err();
+    assert!(err.contains("missing assets/launch.exls"), "{err}");
 }
 
 #[test]
@@ -1265,6 +1223,7 @@ fn seeded_hybrid_verify_admits_uncompressed_fonts_and_refuses_compressed_or_empt
     let so = elf(PAGE);
     let dex = minimal_dex("Lexact/android/ExactActivity;");
     let exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.fonts".into(),
         world: None,
         min_sdk: 29,

@@ -20,7 +20,7 @@ use exact_apple_tool::{
 use std::fs;
 #[cfg(target_os = "macos")]
 #[test]
-fn navigation_observers_visit_only_loaded_modules_of_the_live_session() {
+fn navigation_modules_use_the_live_session_and_original_mount() {
     use std::{path::Path, process::Command};
 
     let apple = root().join("apple");
@@ -57,6 +57,7 @@ fn navigation_observers_visit_only_loaded_modules_of_the_live_session() {
         .arg(links)
         .arg(root().join("modules/apple-runtime/ExactAppModules.swift"))
         .arg(apple.join("native-views/NativeProviders.swift"))
+        .arg(apple.join("native-views/PresentationOwner.swift"))
         .arg(apple.join("tool/tests/navigation/Observers.swift"))
         .arg("-o")
         .arg(&probe)
@@ -1131,4 +1132,50 @@ fn check_scroll_clearance(
     let deleted = device.delete();
     result?;
     deleted
+}
+
+#[test]
+#[ignore = "presents a UIKit picker from a nested route and retires the draft"]
+fn sheet_picker_respects_the_originating_action() -> Result<()> {
+    let dir = tempfile::tempdir_in(root().join("target")).unwrap();
+    let app = dir.path();
+    let module = app.join("modules/cropper");
+    fs::create_dir_all(module.join("ios")).unwrap();
+    let badge = root().join("apps/badge");
+    fs::copy(badge.join("app.json"), app.join("app.json")).unwrap();
+    fs::copy(
+        badge.join("modules/cropper/module.contract"),
+        module.join("module.contract"),
+    )
+    .unwrap();
+    fs::copy(
+        root().join("apple/tool/tests/navigation/Cropper.swift"),
+        module.join("ios/Cropper.swift"),
+    )
+    .unwrap();
+    let source = include_str!("navigation/picker.contract");
+    let path = app.join("app.contract");
+    fs::write(&path, source).unwrap();
+    let product = build::build_path(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        "apple-navigation",
+        &path,
+        true,
+    )?;
+    let mut device = Simulator::named("sheet-picker")?;
+    let result = (|| -> Result<_> {
+        device.install(&product)?;
+        read_navigation(&mut device, &product, &["--nested-sheet", "picker"])
+    })();
+    let deleted = device.delete();
+    let row = result?;
+    deleted?;
+    eprintln!("{row}");
+    assert_eq!(row["failures"], serde_json::json!([]), "{row}");
+    assert_eq!(row["geometry"].as_array().unwrap().len(), 2, "{row}");
+    Ok(())
 }

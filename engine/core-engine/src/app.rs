@@ -175,6 +175,48 @@ impl ExactApp {
         })
     }
 
+    /// Choose from live windows in presentation order. Before the first scene
+    /// the host reserves the launch URL, even if the worker has yet to register.
+    /// A valid destination without a recipient needs a new rooted window.
+    pub fn inbound_window<'a>(
+        &self,
+        url: &str,
+        candidates: impl IntoIterator<Item = (u64, Option<&'a str>)>,
+    ) -> Result<Option<u64>, String> {
+        use exact_location::WindowPolicy;
+        let routes = exact_core_route::Routes::new(self.plan())?;
+        let (policy, target) = routes.window_target(url)?;
+        if policy == WindowPolicy::New {
+            return Ok(None);
+        }
+        // Resolve the reservations outside the registry lock. Take one
+        // snapshot of live targets even if another worker is navigating.
+        let current = policy == WindowPolicy::Current;
+        let ordered: Vec<_> = candidates
+            .into_iter()
+            .map(|(id, opening)| {
+                let reserved = opening.map(|start| {
+                    current
+                        || routes
+                            .entity_key(start, None, None)
+                            .is_ok_and(|key| key == target)
+                });
+                (id, reserved)
+            })
+            .collect();
+        let windows = self.windows.lock().expect("ExactApp windows lock poisoned");
+        Ok(ordered.into_iter().find_map(|(id, reserved)| {
+            let registered = windows.get(&id);
+            if registered.is_some_and(|reg| reg.waker.is_closed()) {
+                return None;
+            }
+            let matches = reserved.unwrap_or_else(|| {
+                registered.is_some_and(|reg| current || reg.target_id == target)
+            });
+            matches.then_some(id)
+        }))
+    }
+
     /// Number of currently registered windows.
     pub fn window_count(&self) -> usize {
         self.windows
@@ -558,11 +600,8 @@ where
     /// Pop the next commit-scoped outbound [`exact_engine_api::WindowIntent`] in FIFO order.
     pub fn pop_window_intent(&mut self) -> Option<exact_engine_api::WindowIntent> {
         self.sync_auth_fence();
-        if self.window.intents.is_empty() {
-            None
-        } else {
-            Some(self.window.intents.remove(0))
-        }
+        let intents = &mut self.window.intents;
+        (!intents.is_empty()).then(|| intents.remove(0))
     }
 
     /// Compute canonical `targetContentIdentifier` for the currently committed URL
@@ -571,8 +610,7 @@ where
         if !ROUTES || self.url.is_empty() {
             return None;
         }
-        let session = self.session.as_ref()?;
-        let (routes, _) = session.route()?;
+        let (routes, _) = self.session.as_ref()?.route()?;
         routes
             .entity_key(&self.url, None, self.window.webpage_origin.as_deref())
             .ok()
@@ -585,26 +623,30 @@ where
         }
     }
 
-    // A window can cross the fence before collection, behind an older
-    // publication or while the host applies this one. Keep other commands.
-    pub(super) fn discard_android_urls(
-        session: Option<&mut exact_core_plan::Session<DATA, SELECT>>,
-        window: &mut crate::WindowState,
-    ) {
-        fn kept<Id, Target>(command: &crate::HostCommand<Id, Target>) -> bool {
-            !matches!(command, crate::HostCommand::OpenUrl(_))
+    /// Keep the acknowledged batch here until JNI takes it. A dialog handler
+    /// can sign out after acknowledgement even in a window without an app.
+    #[cfg(exact_android_open_url)]
+    pub fn android_launches(&mut self) -> &mut Vec<String> {
+        &mut self.window.android_launches
+    }
+
+    pub(super) fn discard_window_launches(&mut self) {
+        use exact_core_plan::{host_facts::NATIVE_SHARE, ANDROID_URL_BRIDGE, HOST_COMMANDS};
+        fn keep<I, T>(command: &crate::HostCommand<I, T>) -> bool {
+            use crate::HostCommand::{OpenUrl, Share};
+            !matches!(command, OpenUrl(_)) && !(NATIVE_SHARE && matches!(command, Share(_)))
         }
-        if const { !exact_core_plan::ANDROID_URL_BRIDGE } {
+        if const { SELECT & HOST_COMMANDS == 0 || !(ANDROID_URL_BRIDGE || NATIVE_SHARE) } {
             return;
         }
-        if let Some(session) = session {
-            session.drain_command_overloads(|name, n| name == "openURL" && n == 1);
-        }
-        window.pending_host_commands.retain(kept);
-        window.resolved_host_commands.retain(kept);
+        let window = &mut self.window;
+        window.pending_host_commands.retain(keep);
+        window.resolved_host_commands.retain(keep);
         if let Some((_, commands)) = &mut window.in_flight_host_commands {
-            commands.retain(kept);
+            commands.retain(keep);
         }
+        #[cfg(exact_android_open_url)]
+        window.android_launches.clear();
     }
 
     pub(crate) fn broadcast_auth_fence_if_attached(&mut self) {
@@ -636,15 +678,23 @@ where
             return false;
         }
         self.window.seen_auth_epoch = epoch;
-        Self::discard_android_urls(self.session.as_mut(), &mut self.window);
+        self.discard_window_launches();
+        if let Some(session) = &mut self.session {
+            session.discard_launches();
+        }
         // Drop all pre-fence queued inputs and rotate async reply authority (`P14`).
         // `self.view.generation` stays bound to `self.view.scene`'s immutable consumer generation;
         // `apply_local_fence_reset` mints disjoint VisitIds and fresh mounted node ids.
         self.queue.clear();
-        #[cfg(exact_back_fence_active)]
+        #[cfg(all(exact_native, exact_canvas_pans))]
         {
-            self.back_fences.1.clear();
-            self.back_fences.2 = exact_engine_api::Verdict::Idle;
+            self.receiver.pan = None;
+        }
+        #[cfg(exact_back_fence_active)]
+        self.back_fences.1.clear();
+        #[cfg(exact_dispatch_receipt)]
+        {
+            self.receiver.dispatched = exact_engine_api::Verdict::Idle;
         }
         if let Some(reply_epoch) = self.reply_epoch.as_mut() {
             reply_epoch.rotate();
@@ -679,23 +729,19 @@ where
         self.window.navigation_epoch + self.window.app.as_ref().map_or(0, |app| app.auth_epoch())
     }
 
+    fn snapshot_epoch(&self) -> u64 {
+        let app = self.window.app.as_deref();
+        app.map_or(self.window.seen_auth_epoch, ExactApp::auth_epoch)
+    }
+
     /// Export a fenced per-window [`NavSnapshot`] for OS window state restoration (`LLP 1212.000` D4).
     pub fn export_nav_snapshot(&self) -> Option<Vec<u8>> {
-        if !ROUTES {
-            return None;
-        }
-        let session = self.session.as_ref()?;
-        let (routes, value) = session.route()?;
+        let (routes, value) = ROUTES.then(|| self.session.as_ref()?.route())??;
         let router = routes.router(value)?;
-        let auth_epoch = self
-            .window
-            .app
-            .as_ref()
-            .map_or(self.window.seen_auth_epoch, |app| app.auth_epoch());
         let snap = NavSnapshot {
             schema_version: NAV_SNAPSHOT_SCHEMA,
             plan_route_digest: NavSnapshot::route_table_digest(&self.plan),
-            auth_epoch,
+            auth_epoch: self.snapshot_epoch(),
             router,
         };
         snap.encode().ok()
@@ -717,16 +763,10 @@ where
                 snap.schema_version
             ));
         }
-        let expected_digest = NavSnapshot::route_table_digest(&self.plan);
-        if snap.plan_route_digest != expected_digest {
+        if snap.plan_route_digest != NavSnapshot::route_table_digest(&self.plan) {
             return Err("nav snapshot route table digest mismatch".into());
         }
-        let current_epoch = self
-            .window
-            .app
-            .as_ref()
-            .map_or(self.window.seen_auth_epoch, |app| app.auth_epoch());
-        if snap.auth_epoch != current_epoch {
+        if snap.auth_epoch != self.snapshot_epoch() {
             return Err("nav snapshot auth_epoch mismatch".into());
         }
         let session = self.session.as_ref().ok_or("session is not open")?;

@@ -18,6 +18,7 @@ use std::{collections::BTreeMap, sync::Arc};
 #[derive(Default)]
 pub(crate) struct Expansion<'a> {
     pub(crate) owners: Option<&'a [Owner]>,
+    file: Option<&'a contract_syntax::File>,
     expanded: Option<&'a Expanded>,
     pub(crate) component_params: Vec<Option<&'a [Ty]>>,
 }
@@ -54,6 +55,7 @@ impl<'a> Expansion<'a> {
         };
         Self {
             owners: Some(&expanded.owners),
+            file: Some(file),
             expanded: Some(expanded),
             component_params,
         }
@@ -263,6 +265,7 @@ pub(crate) fn check_component_expanded(
         }
         ct.props.push(ty);
     }
+    crate::uses::check_binding_pair(c, &ct, sink);
     for p in &c.injects {
         let ty = match &p.ty {
             Some(t) => sink.keep(shapes.resolve(t)),
@@ -308,6 +311,17 @@ pub(crate) fn check_component_expanded(
                 // derives and resources it may read are
                 // (`infer_owned_state_initializers`).
                 Ty::Unknown
+            } else if let Some(span) = expansion
+                .file
+                .and_then(|file| crate::calls::split_read(file, shapes, &s.expr))
+            {
+                sink.push(TypeError::new(
+                    "type-initializer-scope",
+                    "Root state initializers run before `splitCollapsed` is available. Read it in the view or in a `derive` that no route guard uses.".into(),
+                    span,
+                ));
+                // Keep readers typed so the refusal does not cascade into a guard.
+                state_type(s, &scope, shapes).unwrap_or(Ty::Unknown)
             } else if let Some(e) = initializer_scope(c, i, &scope, shapes) {
                 sink.push(e);
                 Ty::Unknown
@@ -620,7 +634,7 @@ pub(crate) fn check_component_expanded(
     // section is checked with its uses (`check_root`), after expansion,
     // to preserve action invocation diagnostics (LLP 1006 §3).
     if owners.is_none() {
-        for b in &c.provides {
+        for b in c.provider_bindings() {
             sink.keep(infer(&b.expr, &scope, shapes));
         }
     }
@@ -694,7 +708,7 @@ fn hides_fn(c: &Component, p: &Param, ty: &Ty, kind: &str, shapes: &Shapes) -> O
 /// a node `for` or `match` still count.
 fn expression_call(c: &Component, name: &str) -> Option<Span> {
     fn in_expr(e: &Expr, name: &str) -> Option<Span> {
-        first_free(e, &|n| n == name, &mut |_| false).map(|(_, span)| span)
+        first_free(e, &|n, _| n == name, &mut |_| false).map(|(_, span)| span)
     }
     fn in_nodes(nodes: &[Node], name: &str) -> Option<Span> {
         Node::walk(nodes).find_map(|n| match n {
@@ -717,7 +731,7 @@ fn expression_call(c: &Component, name: &str) -> Option<Span> {
     c.derives
         .iter()
         .chain(&c.states)
-        .chain(&c.provides)
+        .chain(c.provider_bindings())
         .find_map(|b| in_expr(&b.expr, name))
         .or_else(|| in_nodes(&c.view, name))
 }
@@ -954,6 +968,7 @@ fn refine_element_handlers(
                     }
                     "change"
                     | "input"
+                    | "compositionend"
                     | "keydown"
                     | "key"
                     | "keycapture"
@@ -973,7 +988,12 @@ fn refine_element_handlers(
                     "reorderdrop" => vec![Ty::String, Ty::Option(Box::new(Ty::String))],
                     _ => vec![],
                 };
-                if let Some(record) = crate::event_record(event) {
+                if matches!(event, "press" | "delete")
+                    && args.is_empty()
+                    && Ty::list_action(&ct.actions[ai])
+                {
+                    payload.push(ct.actions[ai][0].clone());
+                } else if let Some(record) = crate::event_record(event) {
                     let n = args.len() + payload.len() + 1;
                     let fits = ct.actions[ai].len() == n
                         && match &ct.actions[ai][n - 1] {
@@ -981,6 +1001,13 @@ fn refine_element_handlers(
                             Ty::Record(r) => r == record,
                             _ => false,
                         };
+                    if fits && event == "dblclick" && shapes.declared.contains(record) {
+                        return err(
+                            "type-handler-payload",
+                            "`dblclick` supplies the built-in `TapEvent`. Please rename the app's `TapEvent` type to read the position, or omit the event parameter.",
+                            a.span,
+                        );
+                    }
                     if fits {
                         payload.push(Ty::Record(record.into()));
                     }
@@ -1223,7 +1250,7 @@ fn handed_on<'b>(body: &'b [Stmt], capture: &str) -> Option<(&'b str, Span)> {
 /// The first name in `e` the component declares: state a placeholder's
 /// arguments may not read (LLP 1048.003 D6).
 fn reads_state(e: &Expr, scope: &Scope) -> Option<(String, Span)> {
-    first_free(e, &|_| false, &mut |name| scope.lookup(name).is_some())
+    first_free(e, &|_, _| false, &mut |name| scope.lookup(name).is_some())
 }
 
 fn state_scope(c: &Component, ct: &ComponentTypes) -> Scope {
@@ -1330,11 +1357,12 @@ pub(crate) fn initializer_scope(
     // record's constructor and a file `fn` come before the component's
     // names, and of those only an action is callable; any other name a
     // call makes is the roster's (`state length = length("abc")`).
-    let calls = |name: &str| {
+    let calls = |name: &str, span: Span| {
         !contract_syntax::scope::STATUS_CALLS.contains(&name)
             && !crate::records::is_record_call(name, shapes)
             && !shapes.fns.contains_key(name)
             && c.actions.iter().any(|a| a.name == name)
+            && !shapes.default_calls.contains(&span)
             && scope.lookup(name).is_none()
     };
     let (name, span) = first_free(&c.states[i].expr, &calls, &mut |name| {
@@ -1362,7 +1390,40 @@ pub(crate) fn initializer_scope(
     } else {
         format!("The initializers for `{state}` and `{shown}` depend on each other, directly or through other states. Start one from a value and write it in an action")
     };
+    let message = if shapes.route_components.contains(&c.name)
+        && visit_request_reads(c, &c.states[i].name)
+    {
+        format!("{message}. For a visit request, initialize `{state}` from a route parameter or move the source to the root.")
+    } else {
+        message
+    };
     Some(TypeError::new("type-initializer-scope", message, span))
+}
+
+fn visit_request_reads(c: &Component, state: &str) -> bool {
+    use contract_syntax::inline::{device_fact, routes::collect_expr_idents};
+    use std::collections::BTreeSet;
+    let mut pending: BTreeSet<_> = c
+        .resources
+        .iter()
+        .filter(|r| !device_fact(r))
+        .flat_map(|r| r.request_reads())
+        .collect();
+    let mut bindings: BTreeMap<_, _> = c
+        .derives
+        .iter()
+        .chain(&c.states)
+        .map(|b| (b.name.as_str(), &b.expr))
+        .collect();
+    while let Some(name) = pending.pop_first() {
+        if name == state {
+            return true;
+        }
+        if let Some(expr) = bindings.remove(name.as_str()) {
+            collect_expr_idents(expr, &mut BTreeSet::new(), &mut pending);
+        }
+    }
+    false
 }
 
 /// The longest member chain in `e` rooted at `name`, as written (`board.cols`).

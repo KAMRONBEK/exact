@@ -13,7 +13,8 @@
 | `1199/dev-table` | `exact dev` is declared in the operation table with optional non-engine host semantics, passes schema validation under `--once`, and refuses unsupported registered hosts by name | `cargo test -p exact-cli --test table` | holds |
 | `1199/human-simulator` | Human simulator selection excludes pool-owned and `exact3-*` devices, enforces iOS 16+ eligibility, supports exact and platform-scoped substring matching, persists `.exact/simulator`, and refuses ambiguity when non-interactive | `cargo test -p exact-apple-tool interactive` | holds |
 | `1199/resident-interactive` | Under `#if RESIDENT` with `--interactive` and no `--host-socket`, the iOS development host sizes the opening viewport, opens the location, sets `hostStarted`, lends the live wall clock after open, and presents frames | `cargo test -p exact-apple-tool --test resident_sources resident_interactive_launches_and_presents -- --ignored` | holds |
-| `1199/interactive-http` | Interactive iOS preflight names the HTTP source it refuses, while deterministic iOS preflight admits the same plan (D3). | `cargo test -p exact-cli --lib only_interactive_ios_refuses_an_http_source` | holds |
+| `1199/interactive-http` | The interactive iOS host sends an app's HTTP requests and runs its `app.ts`, and a deterministic session's host links neither (D3). | `cargo test -p exact-apple-tool --lib only_hosts_a_person_runs_link_live_transport && cargo test -p exact-apple-tool --test resident_sources prebuilt_interactive_host_sends_requests_and_runs_app_code -- --ignored` | holds |
+| `1199/interactive-split` | When the prebuilt iOS host omits a declared split, interactive preflight warns with the standalone build command and refuses a read of `splitCollapsed` (D3). | `cargo test -p exact-cli --lib ios_preflight_warns_when_the_resident_omits_a_split` | holds |
 | `1199/web-dev-server` | The local web dev server serves built static pages and `routes.json` entries on loopback by default and on private IPv4 networks with `--lan`, uses run-unique generation directories, advances build revisions on both passes and failures, and injects reload markup only in dev server responses | `cargo test -p exact-cli dev_` | holds |
 | `1199/web-replacement` | Replacing a watched file with one of equal length and write time refreshes the web preview, including an import outside the directory walk (D4). | `cargo test -p exact-cli --lib ops::dev::` | holds |
 | `1199/mac-imports` | On macOS a change in an imported package, its entry metadata or a missing dependency triggers a rebuild without scanning unrelated packages (D4). | `cargo test -p exact-cli --lib dev_watch` | holds |
@@ -27,7 +28,7 @@ This RFC adds `exact dev` to `cli/tables/operations.toml` and separates human in
 
 1. **`exact dev` (D1)** serves the app on loopback HTTP by default and reloads the browser after edits. A terminal accepts single-key commands for web, iOS, macOS, reload, logs and quit. Use `exact dev web` or `exact dev ios` for immediate launch. Live status goes to stderr so stdout carries only the result envelope. Use `--once` for a single build.
 2. **Human simulator targets separate from the verification pool (D2):** Interactive iOS launches discover any available iOS 16+ simulator on the machine, exclude pool-owned and `exact3-*` devices, support exact and platform-scoped substring `--sim` matching, persist per-app selection in `.exact/simulator`, offer an interactive TTY picker when ambiguous or requested via `--pick`, raise the simulator window, and never erase or delete the simulator.
-3. **Interactive live mode on the prebuilt iOS development host (D3):** Stamping the cached prebuilt resident host (`apple/tool/src/build/resident.rs`) into rotating generation directories and launching with `--interactive` runs the app on the live wall clock after opening and sizing the first scene, reusing the warm prebuilt host cache without recompiling Exact on every app edit. Before launch or reload, `Resident::preflight_interactive` refuses a plan that needs an app-source carrier or an HTTP source.
+3. **Interactive live mode on the prebuilt iOS development host (D3):** Stamping the cached prebuilt resident host (`apple/tool/src/build/resident.rs`) into rotating generation directories and launching with `--interactive` runs the app on the live wall clock after opening and sizing the first scene, reusing the warm prebuilt host cache without recompiling Exact on every app edit. The interactive host sends the app's HTTP requests and runs its `app.ts`.
 4. **Zero release overhead (D4)** follows from injecting the reload hook only in HTTP responses from `exact dev`. The static web build and its shipped byte counts stay unchanged (P9, LLP 1172.011 E1).
 
 ## Current friction
@@ -64,7 +65,7 @@ Row in `cli/tables/operations.toml` (raising `budget.verbs` from 41 to 42, raisi
   - `--pick`: open an interactive iOS Simulator picker on a TTY before launching iOS (refused with `dev.refused` when non-interactive, `--once`, `--json`, or `host = web`).
   - `--no-interactive`: disable TTY single-key controls and interactive pickers.
   - `--lan` shares the web preview with devices on a trusted private IPv4 network. The local browser still opens the loopback URL. On another device, replace `127.0.0.1` with the development computer's private IPv4 address. The native Linux host has no web server and refuses this flag.
-  - `--once`: build the web dev output (and resolve the target simulator if `host = ios`), return the passing envelope, and exit without entering the foreground loop.
+  - `--once` builds once for the selected host, defaulting to web. For iOS, run interactive preflight, resolve the simulator and build the app in a temporary directory. Save an explicit simulator choice and report success only after the build succeeds. Discard the bundle on exit. Skip the web build, simulator boot, installation and launch.
 - **Named arguments:**
   - `--port` accepts an HTTP port from 0 to 65535. Omit it to scan `8765..=8864` for the first free port or pass 0 for an OS-assigned port.
   - `--sim` (`string`): iOS Simulator selector (UDID, exact name, or unambiguous case-insensitive iOS substring; overrides `EXACT_SIM` and `.exact/simulator`).
@@ -75,11 +76,11 @@ Row in `cli/tables/operations.toml` (raising `budget.verbs` from 41 to 42, raisi
   - `refusals = ["dev.no-app", "dev.refused"]`
 - **Output schema (`result`):**
   - `url`: string or null (`http://127.0.0.1:<port>/`, or `null` under `--once`)
-  - `host`: `"web"`, `"ios"`, or `null`
-  - `rebuilds`: non-negative integer count of web builds performed
+  - `host` names the requested host or is `null` when omitted.
+  - `rebuilds` counts completed builds. A successful `--once` reports one.
   - `simulator`: `{ "udid": string, "name": string, "runtime": string }` or `null`
   - `interactive`: boolean
-- **Toolchain preflight (`cli/src/main.rs:34-66`):** Recognize `dev` in `parts()` so installed-toolchain mode prepares `Use::WebBuild` without triggering `Use::Browser` (which requires `CHROME`).
+- The installed toolchain prepares `Use::WebBuild` for the web preview, including interactive `exact dev ios`. The iOS one-shot build skips that preparation. Neither path requires a browser.
 - **Crate dependency (`cli/Cargo.toml`):** Add workspace dependency `exact-apple-tool = { path = "../apple/tool" }` so `cli/src/ops/dev/` calls `exact_apple_tool::interactive` and `Resident` directly without adding any third-party crate. Pure simulator selection compiles cross-platform; macOS-only `xcrun simctl` / `open` execution refuses cleanly on non-macOS hosts.
 - **Interactive TTY controls and signal-safe cleanup (`#[cfg(unix)]`):**
   - Enabled only when stdin and stdout are terminals, `--no-interactive`, `--once`, and `--json` are absent, and `CI` is unset.
@@ -117,7 +118,7 @@ Add a dedicated interactive simulator module in `exact-apple-tool`, keeping `app
        - Else if `.exact/simulator` names one of the booted candidates, select it.
        - Else return `Selection::Ambiguous(booted)`: on a TTY, `exact dev` opens the interactive picker; non-interactive callers receive `dev.refused` listing each booted simulator and `--sim <udid|name>`.
      - If 0 iPhones are booted: prefer the UDID remembered in `.exact/simulator` if still eligible, else the newest iOS runtime's `iPhone-*-Pro` model, else the newest available iPhone.
-- **Persistence:** Whenever the user explicitly names `--sim` or chooses a device in the interactive picker, atomically write `<udid>\n` to `<app>/.exact/simulator` (temp file + rename).
+- Interactive launches save the device selected by `--sim`, `EXACT_SIM` or the picker. Write `<udid>\n` to `<app>/.exact/simulator` atomically by renaming a temporary file.
 - **Lifecycle, window raising, and launch:**
   - Boot shut-down simulator via `simctl boot <udid>` + `simctl bootstatus <udid> -b`.
   - Raise the simulator window (`open -a Simulator --args -CurrentDeviceUDID <udid>`, falling back to `open devices://device/open?id=<udid>` when Simulator.app is absent; skipped when `EXACT_SHOW_SIMULATOR=0`).
@@ -126,25 +127,33 @@ Add a dedicated interactive simulator module in `exact-apple-tool`, keeping `app
 
 ### D3 — Interactive live mode on the prebuilt iOS development host
 
-- The Core and Calls residents share one clock policy. On interactive launch, a plan that reads `exactTime()` samples the device date, time zone and locale before the first frame. A socket-driven launch keeps the fixed epoch, UTC and default locale so the same drive gives the same result on every simulator (LLP 1172.005 E13).
+- The Core and Calls residents share one clock policy. On interactive launch or `exact open ios <url> --live`, a plan that reads `exactTime()` samples the device date, time zone and locale before the first frame. An ordinary socket-driven launch keeps the fixed epoch, UTC and default locale so the same drive gives the same result on every simulator (LLP 1172.005 E13).
 - **Shared opening sequence in `apple/swift/App.swift` and `apple/development/Listener.swift`:**
-  - Extract the routed navigation-bar safe-area probe (`Listener.swift:30-39`, using `exact_host_routes` and a probe `UINavigationController`) into a shared helper `sizeOpeningScene(_ host: SessionView) throws` called by both `HostListener.init` and interactive startup.
-  - Add `SessionView.openInteractive(_ location: String)` under `#if RESIDENT`:
-    1. Guard `if let session = self.session` (no force-unwrap).
-    2. Run `sizeOpeningScene(self)`.
-    3. Call `exact_session_open(session, ...)` first; on failure, call `refuse(sessionError())` and return.
-    4. Run `#if VIEWPORT` `prepareOpeningViewport()`; on error, call `refuse(error)` and return.
-    5. Set `hostStarted = true`.
-    6. Under `#if CLOCK`, if `!wake.live`, call `exact_session_live_clock(session, { hostNow() })` (checking its boolean return value and refusing on failure) and set `wake.live = true`. Because `exact_session_open` already succeeded, `lend_clock` is accepted rather than returning `Ended`.
-    7. Clear any prior failure label and call `take()` (presenting the first frame and arming live wakes).
+  - Interactive launch and the socket listener share `sizeOpeningScene`. A root that declares cover uses its mounted view directly. For other routed plans, a temporary navigation controller measures the space below the bar.
+  - On a covered launch, call `prepareOpeningViewport()` just before the engine opens the URL, including when the socket waits for its first command. For a computed fit or a later URL, sample after the engine resolves the route. Refuse a failed sample before publishing a frame. Check both launch paths with `resident_opening_child_reads_the_window_insets` (LLP 1245.000).
+  - `SessionView.openInteractive` follows these steps.
+    1. Require a live session.
+    2. Run `sizeOpeningScene`. For a covered launch, prepare the viewport now.
+    3. Open the location. On failure, show the session diagnostic and return.
+    4. Prepare the viewport if the launch still needs a measurement.
+    5. Set `hostStarted` once opening and sizing succeed.
+    6. Lend the live clock once after opening. Refuse a clock failure.
+    7. Pump the transport and call `take()` to present the first frame and arm live wakes.
   - In `ScreenController.viewDidLayoutSubviews()` under `#if RESIDENT`:
-    - If `--host-socket <path>` is present, run `ResidentListener` unchanged.
+    - If `--host-socket <path>` is present, run the listener. For `OpenLive`, lend the monotonic clock before opening so mount timers and `performanceNow()` share a time base. Refuse a failed clock setup. Presenting the opening frame arms the native wake. The listener and its clock choice belong to the development build.
     - Else if `--interactive` is in `CommandLine.arguments`, call `first.openInteractive(location)` (where `location` defaults to `"exact3:///"`).
 - **Scope and honest capability boundaries:**
   - Before stamping a launch or reload, `exact dev` runs `Resident::preflight_interactive("dev-interactive", app)`. An initial `exact dev ios` refusal returns `dev.refused`. A shortcut or reload reports the error on standard error. If preflight refuses a reload, the current app keeps running. The next edit repeats the check.
-    - For an app-source carrier, point to `exact open ios` for a deterministic carrier session.
-    - The interactive host has no network transport or socket client to answer HTTP requests. If the compiled plan needs an HTTP source, name the first such source, omit its URL and point to a standalone simulator build. A deterministic session can still answer the request over its socket.
+    - On macOS, a selected Swift provider routes the launch to the simulator module SDK when the standalone plan admits that link. An app with associated domains or background audio is still refused. Use the same path for `--once`. The installed toolchain supplies the pinned simulator part. A source checkout prepares the pack once per invocation. Use the development bundle identifier to keep the app separate from a standalone installation.
+    - Reclassify every edit before considering reuse. An image, for example, can rule out the module host while leaving the provider receipt unchanged. Keep one executable in memory before bundle signing. Compare the verified SDK objects, target, SDK and toolchain identities, entitlements, selected Swift paths and contents, generated bindings, registration and module receipt. Compile from the compared bytes. Name the first changed input on a miss. Use a full link for toolchain providers, Swift packages, frameworks and provider resources. After a successful full link for any of these inputs, discard the previous executable.
+    - A hit skips compilation and linking. Generate the current plan, sites, receipt and resources and sign the new bundle before installation. Launch a fresh session so each event runs only the current handler.
+    - The prebuilt host lacks the split presenter (LLP 1212.000 D2). For a plan with split routes, warn on standard error and give the standalone `core` build command. Include `--once` and the first edit that adds a split. Keep later reloads quiet until the app drops all splits and adds one again. Reading `splitCollapsed` still requires a standalone build. A compact window on a host with a split presenter needs no warning.
+    - The interactive host links the URLSession transport (LLP 1162.000) and the in-process `app.ts` carrier of a standalone build. Every app without a canvas or its own Swift uses this host, so adding the first HTTP source or `app.ts` to an app only stamps it again. Each stamp compiles `app.ts` to `app.ibc` in the bundle. A source answered only by the app's Rust data crate stops the launch, because this host cannot link the crate. App Transport Security applies: a loopback server can use plain HTTP, and other plain HTTP needs `host.ios.appTransportSecurity`.
+    - The Canvas engine and the simulator module SDK link no transport and no runtime for `app.ts`. For an app with a canvas or its own Swift, preflight refuses both, names the first HTTP source without its URL, and points to a standalone build. No iOS build sends requests from a canvas app, so that refusal says to remove the canvas or the source.
+    - The interactive host keeps root `persist` state in the app's preferences (LLP 1172.009 E4), so an edit does not sign a person out.
+    - A deterministic session's host links no transport and no carrier. Its client answers both over the socket. `prebuilt::Recipe` keeps the two hosts under separate cache keys, so the first `exact dev ios` and the first `exact open ios` each build one.
     - Warm Core cache hits stamp without recompiling Exact's Rust or Swift. The first run after editing `App.swift` or Swift host sources rebuilds the resident cache once (or surfaces the publisher error when `cache:apple-resident` is declared absent); `ResidentKind::Canvas` compiles a per-app binary per `prebuilt.rs:851-879`.
+    - In a source checkout, Cargo resolves the locked workspace graph for the Simulator catalogue and the Core and Calls development hosts. During metadata resolution, Cargo may fetch missing packages unless configured for offline use. Preserve Cargo’s error and suggest `cargo fetch --locked` for missing dependencies.
 - **Development cache locations.** For apps under the checkout’s `apps/`, use `target/dev-<platform>/<checkout-relative app path>/host` for web, iOS and macOS. This keeps generated files outside the source paths the gate fingerprints. Other apps use `<app>/.exact/dev-<platform>`.
 - **Rotating generation directories for re-stamping (no `Publication` lock deadlock):**
   - Each `Publication` holds an exclusive lock on its output directory (`apple/tool/src/build/publication.rs:25-55`). `exact dev` therefore stamps into invocation-unique rotating generation directories `<iOS cache>/run-<pid>-<ms>/gen-<n>/`, retaining the previous `Publication` until the new generation stamps and installs cleanly, then dropping and pruning older generations.
@@ -159,7 +168,7 @@ Implemented in `cli/src/ops/dev/` using Rust standard library `std::net::TcpList
 - **Run-unique generation directories and verdict handling:**
   - Creates a run-unique root `<web cache>/run-<pid>-<ms>/` (cleaning stale directories from dead prior runs on start) and builds each generation into `gen-<n>/` (always a fresh non-existent directory, satisfying `web/src/output.rs:77`).
   - Calls `exact_static_web::build(&Build { app, out, development: true, fragment: None })`.
-  - Branches on `envelope.verdict == Verdict::Pass` (not `envelope.findings.is_empty()`, so builds with warnings still serve normally while printing warnings to stderr).
+  - Serve builds with `envelope.verdict == Verdict::Pass` and print warnings to standard error. Label the web build result so that a web refusal during `exact dev ios` is distinct from an iOS build failure.
   - Retains the current and previous generation directories while active HTTP connections finish, pruning older generations safely.
   - Advances a run-unique revision token (`"<run-id>-<gen>"`) on **both** successful builds and failed builds (so restarting `exact dev` or introducing/fixing a compile error always notifies open browser tabs).
 - **Serving and `routes.json` resolution:**
@@ -167,6 +176,7 @@ Implemented in `cli/src/ops/dev/` using Rust standard library `std::net::TcpList
   - Accept `localhost`, `127.0.0.1` and `[::1]` as loopback aliases. With `--lan`, also accept private and link-local IPv4 literals in `Host`. Using literals avoids DNS rebinding. Any `Origin` must use HTTP and match the host. Both headers must name the bound port, which browsers may omit on port 80.
   - Development pages use `crypto.getRandomValues` for route and request IDs when plain HTTP lacks `crypto.randomUUID`. Account sessions keep their own ID provider. The fallback changes neither the browser APIs available to app code nor the release scripts. Check the Notes preview with `cargo test -p exact-web-routes-check --test routes routes_notes_hostless_emitted`.
   - Serve documents and assets from the active generation. A document can request its inspector table, activation or recovery script after a rebuild. If the active build lacks the script or failed, serve it from either of the two most recent successful builds when its bytes match the digest in its `/regions/` URL. Keep exact routes and redirects ahead of file lookup.
+  - Stream active files from the open handle so a large film or page needs only a bounded buffer. For a successful asset GET, serve one byte range with 206 and `Content-Range` so playback can seek before the download finishes. Return 416 with the file size for an unsatisfiable range. Ignore malformed, multiple and conditional ranges. HEAD reports the full length without a body. HTML always includes the reload script in its length.
   - Reads `routes.json` (`[{ pattern, document, status?, redirect? }]`, per `web/src/routes.rs:555-593`) from the active generation:
     1. Match an exact route or redirect first.
     2. Serve an existing asset before a parameter route so `/:id` cannot capture `routes.json` or a script. For file lookup, exclude the query and percent-decode the path once as UTF-8. Keep a literal `+` intact and reject parent segments.
@@ -183,7 +193,8 @@ Implemented in `cli/src/ops/dev/` using Rust standard library `std::net::TcpList
   - Starting macOS directly or pressing `m` enables TypeScript dependency tracking. On startup and each rebuild the TypeScript resolver records the files, package manifests and missing candidates it checks for `app.ts`. For each package, the Mac build uses the nearest `node_modules` installation containing that package in the app or an ancestor. Installing a local version shadows the shared package until the local copy is removed. Idle polls check metadata at those paths. They skip recursive walks of dependency directories.
   - Sample the root `strings/` directory and `.shells/surfaces.json` before startup. An empty locale directory requires a base table. The surface declaration affects admission even though the app walk skips hidden directories.
   - Web and native macOS builds each report the Contract files and package lookups they visit. Web publication also reports `app.ts`, its relative TypeScript imports, local assets, response snapshots, reached Wasm drawers and provider entries by their authored paths. A failed build adds its lookups to that target’s watch list so a repair can trigger a rebuild. A successful build replaces the list. An absent implicit package design stays on the watch list and contributes no bytes to the publication.
-  - Recheck inputs after each build. A newly discovered path outside the walk needs one follow-up build because it had no pre-build stamp. A change during a build also triggers an immediate follow-up. Retire paths once both targets stop using them.
+  - Recheck inputs after each build. A change during the build triggers an immediate follow-up. Retire paths once both targets stop using them.
+  - A new path outside the walk needs a follow-up unless the watcher can establish that it was stable before the build. On Unix, check the change time of the file and each directory and link along the path, including links in a link target. For a missing entry, check its parent. Allow two seconds for timestamp rounding. Compare the identities of directories shared with the app so that creating the build cache leaves the preview alone but replacing the workspace triggers a rebuild. On Windows, keep the follow-up for every new path.
 
 ### D5 — Governance, budgets, and non-goals
 
@@ -192,7 +203,6 @@ Implemented in `cli/src/ops/dev/` using Rust standard library `std::net::TcpList
 - **No global mutable state (P12):** All server, watcher, simulator, terminal-guard, and child-process state lives in explicit structs owned by the `dev` invocation.
 - **Non-goals for this slice:**
   - Replacing `session/ios/src/pool.rs` for `exact test`, `exact verify`, or `exact open ios`.
-  - Network transport or `app.ts` carrier bridging inside `--interactive` resident builds.
   - Physical iPhone signing/provisioning or Android/desktop hosts in `exact dev`.
 
 ## Verification

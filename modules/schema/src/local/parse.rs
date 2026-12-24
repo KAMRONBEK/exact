@@ -19,6 +19,14 @@ fn ty(expr: &TypeExpr) -> Result<TypeRef, String> {
             },
             other => TypeRef::Named { name: other.into() },
         },
+        TypeExpr::Id(entity, contract_syntax::IdCarrier::String, _) => TypeRef::Id {
+            entity: entity.clone(),
+        },
+        TypeExpr::Id(entity, contract_syntax::IdCarrier::Number, _) => {
+            return Err(format!(
+                "local modules require string IDs. Use `Id<{entity}>`"
+            ));
+        }
         TypeExpr::Option(t, _) => TypeRef::Option {
             inner: Box::new(ty(t)?),
         },
@@ -130,7 +138,7 @@ fn view_member(
                 let v: Value = serde_json::from_str(literal)
                     .map_err(|err| format!("invalid default: {err}"))?;
                 let valid = match prop.ty {
-                    TypeRef::String { .. } => v.is_string(),
+                    TypeRef::String { .. } | TypeRef::Id { .. } => v.is_string(),
                     TypeRef::Int { .. } => v.is_i64(),
                     TypeRef::Float { .. } => v.is_number(),
                     TypeRef::Bool => v.is_boolean(),
@@ -197,7 +205,7 @@ fn member(schema: &mut ModuleSchema, line: &str) -> Result<Option<String>, Strin
         .split_once(' ')
         .ok_or("expected a module member with a name")?;
     let name = match kind {
-        "async" | "present" => {
+        "async" | "present" | "read" => {
             let (name, args, end) = signature(text)?;
             let ret = end
                 .strip_prefix("->")
@@ -215,6 +223,7 @@ fn member(schema: &mut ModuleSchema, line: &str) -> Result<Option<String>, Strin
                     ExecutionAffinity::Pool
                 },
                 requires_foreground: main,
+                read_only: kind == "read",
                 requires_user_activation: main,
                 contention: ContentionPolicy::Busy,
                 sync_from_owner: false,
@@ -271,6 +280,9 @@ fn member(schema: &mut ModuleSchema, line: &str) -> Result<Option<String>, Strin
             tag
         }
         "requires" => {
+            if text == apple::PUSH {
+                return Err(apple::NO_PUSH.into());
+            }
             if text.is_empty() || !text.split('.').all(|s| is_slug(s) || is_ident(s)) {
                 return Err("expected a capability name".into());
             }

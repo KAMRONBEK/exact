@@ -289,6 +289,7 @@ private func imageBytes(_ img: CGImage, paddedTo width: Int? = nil, x: Int = 0) 
 
 checkDrawing()
 MainActor.assumeIsolated {
+  checkLineBaselines()
   checkTextRasters()
   runChecks()
 }

@@ -2,7 +2,7 @@
 use super::Budget;
 use alloc::rc::Rc;
 use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
-use core::cell::{Cell, RefCell};
+use core::cell::{Cell, OnceCell, RefCell};
 use exact_core::keyed::{
     instances::{Context, Instances, LocalWrites},
     schedule::{Group, Place, Site, Topology},
@@ -14,6 +14,7 @@ use exact_plan::{BindingsId, NodesId, Opcode, Plan, RegionKind, SlotsId, Value};
 
 mod components;
 mod leaves;
+mod selectors;
 mod store;
 pub use components::{component_fills, component_scopes, Call, ComponentScope};
 pub use leaves::{LeafBinding, LeafBindingPlan, RetainedLabel};
@@ -43,7 +44,8 @@ pub struct Forest {
     bodies: RefCell<store::StepArena>,
     nodes: RefCell<Declarations<BindingsId>>,
     regions: RefCell<Sparse<crate::Region<u32>>>,
-    scopes: Vec<u32>,
+    selectors: OnceCell<Box<selectors::Cache>>,
+    scopes: Box<[u32]>,
     calls: RefCell<Sparse<Rc<Call>>>,
     initializers: Vec<(u32, SlotsId)>,
     arms: ArmFlags,
@@ -95,6 +97,7 @@ pub struct Keyed {
 pub struct Occurrence<'a> {
     pub plan: &'a Plan,
     pub at: (u32, &'a str, &'a Context<Value>),
+    pub depth: u16,
     pub previous: &'a Instances<Value>,
     pub writes: &'a LocalWrites<Value>,
     pub keyed: &'a Keyed,
@@ -191,7 +194,7 @@ impl<'a> ScopePath<'a> {
         Some((link.context, arm, link.caller))
     }
 
-    fn site(self, region: u32, node: String, context: &Context<Value>) -> SoleSite {
+    fn site(self, region: u32, node: String, context: &Context<Value>, depth: u16) -> SoleSite {
         let mut frames = Vec::new();
         for link in core::iter::successors(self.chain, |link| link.up) {
             frames.push(link.frame.clone());
@@ -199,6 +202,7 @@ impl<'a> ScopePath<'a> {
         frames.reverse();
         SoleSite {
             region,
+            depth,
             path: format!("{node}/0"),
             node,
             frames,
@@ -256,6 +260,8 @@ pub struct Link<'a> {
 #[derive(Clone)]
 pub struct SoleSite {
     pub region: u32,
+    /// Levels below the interval parent, including the node holding these rows.
+    pub depth: u16,
     pub node: String,
     pub path: String,
     pub frames: Vec<Enclosing>,
@@ -267,6 +273,7 @@ impl SoleSite {
     pub fn root(region: u32) -> Self {
         Self {
             region,
+            depth: 0,
             path: "/0".into(),
             node: String::new(),
             frames: Vec::new(),
@@ -527,7 +534,11 @@ fn build_topology(
         .map(|id| id.0);
     let root = p.node(NodesId(span.parent));
     if root.arm.is_some()
-        || root_kind(&root).is_none_or(|k| k.is_leaf() || k == LayoutKind::Metadata)
+        || root_kind(&root).is_none_or(|k| {
+            k == LayoutKind::Metadata
+                || !(k.accepts_child(LayoutKind::Container)
+                    || matches!(k, LayoutKind::Text | LayoutKind::AbsentText))
+        })
     {
         return Err("regions.container");
     }
@@ -644,6 +655,7 @@ impl Template {
             bodies: RefCell::new(store::StepArena::new(lower)),
             nodes: RefCell::default(),
             regions: RefCell::default(),
+            selectors: OnceCell::new(),
             scopes: self.scopes.into_iter().map(ComponentScope::pack).collect(),
             calls: RefCell::default(),
             initializers,
@@ -680,7 +692,12 @@ fn arm_flags(p: &Plan, scopes: &[ComponentScope], initializers: &[(u32, SlotsId)
                 .filter(|f| f.action_args.len > 0)
                 .filter_map(|f| p.component_use(f.use_id).arm),
         );
-    for start in roots {
+    // A read-only screen also needs its visit entry when requests read its state.
+    let visits = p
+        .visit_inputs
+        .iter()
+        .filter_map(|input| p.slot(input.slot).owner);
+    for start in roots.chain(visits) {
         for arm in core::iter::successors(Some(start), |&a| p.region(p.arm(a).region).arm) {
             if !arms.mark(arm.0 as usize, ArmFlags::SCOPED) {
                 break;
@@ -717,6 +734,13 @@ fn sole(tree: &Topology, p: &Plan, group: Group) -> Option<u32> {
 }
 
 impl Forest {
+    /// Retain the enclosing row positions for component timer callbacks.
+    pub fn scope_timed_arms(&self, p: &Plan) {
+        for arm in p.timed_arms() {
+            self.arms.mark(arm.0 as usize, ArmFlags::SCOPED);
+        }
+    }
+
     pub(super) fn scoped(&self, arm: usize) -> bool {
         self.arms.has(arm, ArmFlags::SCOPED)
     }

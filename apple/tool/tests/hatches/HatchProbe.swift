@@ -35,7 +35,23 @@ private enum ProbeAbort: Error { case fail }
 @MainActor var reentrantInnerInstance: ExactModule?
 @MainActor var loserDestroyDetachOwner: AnyObject?
 
+struct ShownTarget {
+  var target: ExactSceneTarget
+  struct Authority { let raw: OpaquePointer }
+  let authority: Authority
+}
+
+func exact_session_press(
+  _: UnsafeMutableRawPointer, _: inout ExactSceneTarget, _: OpaquePointer, _: inout Bool
+) -> Bool { false }
+
+func exact_session_run_shown(_: UnsafeMutableRawPointer, _ publish: inout Bool) -> Bool {
+  publish = false
+  return true
+}
+
 final class Snapshot {
+  func shown(_: ExactSceneTarget) -> ShownTarget? { nil }
   private struct Key: Hashable {
     let table: UInt32
     let node: UInt64
@@ -118,6 +134,7 @@ final class Revision {
   init() {}
   init(_ raw: UnsafeMutableRawPointer) {
     header.revision = UInt64(UInt(bitPattern: raw))
+    if header.revision == 0x7105 || header.revision == 0x7106 { header.whole = 1 }
   }
 }
 
@@ -148,13 +165,31 @@ final class DialogHost {
   var controllers: [UInt32: UIViewController] = [:]
   var moving = false
   func setTestIdentifier(_ node: UInt32, _ identifier: String?) {}
-  func activate(_ node: UInt32) -> Bool { false }
+  func activate(_ node: UInt32, detail: UInt32) -> Bool { false }
 }
 
+/// No keyboard opens in this harness.
+func openKeyboardMinY(in host: UIView) -> CGFloat? { nil }
+
+@MainActor func drainHapticCommands(_ view: SessionView) { view.hapticDrains += 1 }
+
+func groupedPaint(_: SessionView, _: UInt32) -> Bool { false }
+func setViewportAck(_: SessionView, _: ((CFRunLoopObserver?, CFRunLoopActivity) -> Void)?) {}
+
+func loadBundledPlan() throws -> Data { Data() }
+func exact_session_plan_flags(_ bytes: UnsafePointer<UInt8>?, _ count: Int) -> UInt32 { 16 }
+
 final class SessionView: UIView {
+  var hostStarted = true
+  var nextOpenFrame: OpenPresentation?
+  var hapticDrains = 0
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot? = Snapshot()
   var acknowledgement: CFRunLoopObserver?
+  var publication = (sequence: UInt64(0), unapplied: false, failure: String?.none)
+  var failure: UILabel?
+  var takeError = ""
+  var fieldSettlements = 0
   var views: [UInt32: UIView] = [:]
   var layers: [UInt32: CALayer] = [:]
   var testIdentifiers = TestIdentifiers()
@@ -167,6 +202,9 @@ final class SessionView: UIView {
   var needsAppearanceRefresh = false
   var applyingFieldRevision = false
   var postedRuns = 0
+  let dirtyFields = Set<UInt32>()
+  func listPostsClose() -> Bool { false }
+  func recordListCloseWake() {}
   var onApplyRevision: ((Revision) throws -> [UInt32])?
   var onCompleteCommands: ((Bool) -> Void)?
 
@@ -212,9 +250,12 @@ final class SessionView: UIView {
   }
   func attachAcceptanceSuites() {}
   func fieldEditsQueued(_ session: UnsafeMutableRawPointer) -> Set<UInt32> { [] }
-  func settleFields(_ queued: Set<UInt32>) {}
+  func settleFields(_ queued: Set<UInt32>) { fieldSettlements += 1 }
   func fieldCompletionInputsDrained(_ runs: Int) {}
-  func sessionError() -> String { "" }
+  func sessionError() -> String {
+    defer { takeError = "" }
+    return takeError
+  }
   func drainWorldCommands() { events.append("world:drain") }
   func loadVectorsIfNeeded() throws {}
   func apply(_ revision: Revision) throws -> [UInt32] {
@@ -258,6 +299,8 @@ final class SessionView: UIView {
   func resetPooledLayerScope(_ layer: CALayer) {}
 
   func refuse(_ message: String) {
+    failure = UILabel()
+    failure?.text = message
     events.append("refuse:\(message)")
   }
 

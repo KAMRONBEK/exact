@@ -32,9 +32,10 @@ component Card:
   slot
   parts:
     surface: paint
+  derive fieldID = localId("field")
   view:
     column part="surface" class=(tone == "quiet" ? Quiet : Plain) opacity=(compact ? 0.5 : 1) press=press role="button":
-      text label
+      input value=label aria-label=label id=fieldID
       children
 
 component Needs:
@@ -364,6 +365,86 @@ fn each_component_is_the_declaration_the_apps_use_reaches_spelled_as_the_app_spe
             .starts_with("com.exact."),
         "{manifest}"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A named `@slot` and the unnamed sample each need a distinct test ID.
+#[test]
+fn each_named_slot_gets_a_sample() {
+    let dir = std::env::temp_dir().join(format!("exact3-gallery-slots-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    write(
+        &dir,
+        &[
+            (
+                "node_modules/@acme/lib/package.json",
+                &package("@acme/lib", r#"{".":"./index.contract"}"#),
+            ),
+            (
+                "node_modules/@acme/lib/lib.forma",
+                "forma lib\n\ntheme\n  lib.pad = 4px\n",
+            ),
+            (
+                "node_modules/@acme/lib/index.contract",
+                r#"component Framed(@title: view, @slot?: view):
+  slot
+  slot title
+  parts:
+    frame: paint
+  view:
+    column part="frame":
+      @title
+      children
+      @slot
+
+component Titled(@title: view):
+  parts:
+    frame: paint
+  view:
+    column part="frame":
+      @title
+"#,
+            ),
+            (
+                "app.contract",
+                r#"use Framed, Titled from "@acme/lib"
+
+component App:
+  view:
+    column:
+      Framed():
+        @title:
+          text "a"
+      Titled():
+        @title:
+          text "b"
+"#,
+            ),
+            ("app.forma", "forma app\n\ntheme\n  lib.pad = 6px\n"),
+        ],
+    );
+    let out = dir.join("node_modules/.cache/exact-gallery");
+    let g = contract::gallery::generate(&dir.join("app.contract"), &out).expect("the gallery");
+    assert_eq!(g.cells.len(), 2);
+    assert!(g.cells.iter().all(|cell| cell.refused.is_none()), "{g:?}");
+    let text = std::fs::read_to_string(&g.source).unwrap();
+    assert_eq!(
+        text.matches("gallery-Framed-0-slot-title").count(),
+        1,
+        "{text}"
+    );
+    assert!(
+        !text.contains(r#"testId="gallery-Titled-0-slot""#),
+        "{text}"
+    );
+    for sample in [
+        "            @title:\n              column testId=\"gallery-Titled-0-slot-title\"",
+        "            column testId=\"gallery-Framed-0-slot\"",
+        "            @title:\n              column testId=\"gallery-Framed-0-slot-title\"",
+        "            @slot:\n              column testId=\"gallery-Framed-0-slot-slot\"",
+    ] {
+        assert!(text.contains(sample), "{sample}\n{text}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

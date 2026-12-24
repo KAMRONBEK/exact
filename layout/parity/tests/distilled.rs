@@ -1,6 +1,8 @@
 //! Offline multi-browser distilled geometry suite mapped to LLP 1186.000 clauses.
 #![forbid(unsafe_code)]
 
+#[path = "../../api/tests/support/fast_path.rs"]
+mod fast_path;
 #[allow(dead_code)]
 #[path = "suite/style.rs"]
 mod style;
@@ -449,10 +451,16 @@ fn run_case_inner(case: &DistilledCase, allow_cold: bool) -> CaseOutcome {
     let mut shaper = AhemShaper {
         sizes: Rc::new(faces),
     };
-    let mut reg = SolverRegistry::new(exact_layout_block::block_factory);
-    exact_layout_flex::register_flex(&mut reg);
-    exact_layout_grid::register_grid(&mut reg);
-    exact_layout_columns::register_columns(&mut reg);
+    let solvers = || {
+        let mut reg = SolverRegistry::new(exact_layout_block::block_factory);
+        exact_layout_flex::register_flex(&mut reg);
+        exact_layout_grid::register_grid(&mut reg);
+        exact_layout_columns::register_columns(&mut reg);
+        reg
+    };
+    let question = [(layout_root, space, root_solver)];
+    let tree = fast_path::check(tree, &question, solvers, || Some(Box::new(shaper.clone())));
+    let reg = solvers();
     let reg = if allow_cold && is_pure_box_case(case) {
         reg
     } else {

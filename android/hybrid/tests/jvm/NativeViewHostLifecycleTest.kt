@@ -9,6 +9,7 @@ import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
 import android.widget.FrameLayout
+import exact.android.NativeViewHostTest.addNode
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
@@ -51,35 +52,6 @@ internal object NativeViewHostLifecycleTest {
         borderColorRight = color
         borderColorBottom = color
         borderColorLeft = color
-    }
-
-    private fun addNode(
-        scene: SceneState,
-        id: Int,
-        parentId: Int = 0,
-        kind: Int = KIND_BOX,
-        x: Float = 0f,
-        y: Float = 0f,
-        w: Float = 100f,
-        h: Float = 100f,
-        opacity: Float = 1f,
-        flags: Int = 0,
-        inert: Boolean = false,
-        children: IntArray = SceneNode.EMPTY_INTS,
-    ): SceneNode {
-        val n = SceneNode(id)
-        n.parentId = parentId
-        n.kind = kind
-        n.x = x
-        n.y = y
-        n.width = w
-        n.height = h
-        n.opacity = opacity
-        n.flags = flags
-        n.inert = inert
-        n.children = children
-        scene.nodes[id] = n
-        return n
     }
 
     private fun encodeExnvTail(
@@ -198,6 +170,8 @@ internal object NativeViewHostLifecycleTest {
         testContainerDispatchDrawEarlierSiblingBackdropCutoutsAndBorders()
         testTransparentNativeOverEarlierUnderlaysAndTranslucentSiblingGroups()
         testContainerTouchHandoffClipAndBlocking()
+        NativeHandoffTest.runAll()
+        NativeStretchTest.runAll()
         testDisabledDynamicDescendantAndBypassProviderAccessibility()
         testOrdinaryDisabledHideCleanupInertAndFastExitAccessibility()
         testSvgAccessibleName()
@@ -214,6 +188,8 @@ internal object NativeViewHostLifecycleTest {
         val canvasView = ExactCanvasView(ctx).apply { setSizeForTest(400, 800) }
         rootLayout.addView(canvasView)
         val scene = SceneState()
+        val motion = View.OnGenericMotionListener { _, _ -> false }
+        canvasView.setOnGenericMotionListener(motion)
         val emitted = ArrayList<String>()
         var moduleRef: TestNativeModule? = null
 
@@ -230,7 +206,7 @@ internal object NativeViewHostLifecycleTest {
             moduleContext = syncModuleContext(ctx),
         )
         requireEquals(1, am.listenerCountForTest(), "init registers AccessibilityStateChangeListener")
-        requireTrue(canvasView.getOnGenericMotionListenerForTest() != null) { "init installs OnGenericMotionListener" }
+        requireEquals(motion, canvasView.getOnGenericMotionListenerForTest(), "init keeps the canvas motion listener")
 
         // Publish scene with visible native view (2) and offscreen hidden native view (3, clipped by scroll).
         val err1 = host.publishScene(
@@ -276,7 +252,6 @@ internal object NativeViewHostLifecycleTest {
         )
         requireEquals(false, offContainer.interceptHoverForDisabledProxy, "hidden container does not intercept proxy hover")
 
-        // Verify fail-closed setProps throws out of publishScene and resets scene/retires bindings.
         mod.failNextSetProps = true
         val err2 = host.publishScene(
             rev = 2L,
@@ -295,7 +270,6 @@ internal object NativeViewHostLifecycleTest {
         requireEquals(1, rootLayout.childCount, "reset removes native containers from rootLayout")
         requireEquals(0, canvasView.hardwareLayerAcquireCount, "hardware layer released after reset")
 
-        // Sheet host shares module and cleanly unregisters accessibility listener on destroy.
         val sheetCard = FrameLayout(ctx)
         val sheetCanvas = ExactCanvasView(ctx).apply {
             setSizeForTest(300, 300)
@@ -310,7 +284,7 @@ internal object NativeViewHostLifecycleTest {
 
         host.onDestroy()
         requireEquals(0, am.listenerCountForTest(), "main host destroy unregisters accessibility listener")
-        requireEquals(null, canvasView.getOnGenericMotionListenerForTest(), "main host destroy clears generic motion listener")
+        requireEquals(motion, canvasView.getOnGenericMotionListenerForTest(), "destroy keeps the canvas motion listener")
         requireEquals(true, mod.moduleDestroyed, "main host destroy destroys owned module")
     }
 
@@ -410,7 +384,7 @@ internal object NativeViewHostLifecycleTest {
         val ctx = Context()
         val container = ExactNativeContainer(ctx).apply {
             setSizeForTest(200, 200)
-            ancestorScrollAxes = { SCROLL_MASK_Y }
+            handoff = NativeHandoffTest.vertical(ctx)
         }
         val child = RecordingChildView(ctx)
         container.addView(child)
@@ -466,6 +440,15 @@ internal object NativeViewHostLifecycleTest {
         val u2 = MotionEvent.obtain(50L, 70L, MotionEvent.ACTION_UP, 50f, 100f, 0)
         requireEquals(true, container.dispatchTouchEvent(u2), "handed-off ACTION_UP routes to canvas")
         requireEquals("canvas:1", order2.last(), "ACTION_UP delivered to canvas")
+
+        order2.clear()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP)) {
+            val y = if (action == MotionEvent.ACTION_MOVE) 100f else 50f
+            val event = MotionEvent.obtain(80L, 90L, action, 50f, y, 0)
+            container.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        requireEquals(listOf("child:0", "child:5", "child:2", "child:1"), order2, "a second pointer leaves the contact with the child")
     }
 
     private fun testDisabledDynamicDescendantAndBypassProviderAccessibility() {
@@ -1300,6 +1283,9 @@ internal object NativeViewHostLifecycleTest {
         addNode(sNest, 4, parentId = 3, kind = KIND_NATIVE_VIEW, x = 0f, y = 0f, w = 100f, h = 100f).bgColor = 0xFF0000FF.toInt()
         addNode(sNest, 5, parentId = 3, x = 50f, y = 0f, w = 50f, h = 100f).bgColor = 0xFFFF0000.toInt()
         sNest.roots = intArrayOf(1)
+        val fade = GestureController.TransformState().apply { opacityOverride = 0.5f }
+        val fading = resolveNativeBackdropPlan(sNest, 4, cache = OcclusionSyncCache()) { if (it == 5) fade else null }
+        check(fading.finalCutouts.isEmpty() && fading.canvasPunchExclusions.isEmpty()) { "Translucent card cut out native content" }
         val nestPlan = resolveNativeBackdropPlan(sNest, 4, cache = OcclusionSyncCache())
         requireEquals(true, nestPlan.needsRootSaveLayer, "nested opacity group cutout requires rootSave")
         requireEquals(1, nestPlan.finalCutouts.size, "nested opacity group emits finalCutout for RED")
@@ -1362,6 +1348,14 @@ internal object NativeViewHostLifecycleTest {
         requireEquals(View.VISIBLE, nvCont.visibility, "rounded card does not hide native view visually")
         requireEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, nvCont.importantForAccessibility, "native view fully inside rounded card opaque interior is hidden from TalkBack")
         requireEquals(true, nvCont.hideAccessibilityHover, "native view fully inside rounded card suppresses Explore-by-Touch hover")
+        card.setUniformRadius(0f)
+        canvasView.samples = mapOf(card.id to fade)
+        for (alpha in listOf(0f, 0.5f, 1f)) {
+            fade.opacityOverride = alpha
+            host.sync()
+            requireEquals(if (alpha < 1f) View.VISIBLE else View.GONE, nvCont.visibility, "card at $alpha")
+        }
+        canvasView.samples = emptyMap()
         // Move native view into circular card's transparent corner -> exposed to TalkBack again!
         card.setUniformRadius(100f)
         nvCtrl.setBounds(0f, 0f, 40f, 40f)

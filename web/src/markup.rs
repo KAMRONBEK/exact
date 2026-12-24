@@ -2,6 +2,7 @@
 #[path = "markup-row.rs"]
 pub(crate) mod row;
 use crate::{
+    events::Template,
     plan::Plan,
     projection::{escape, props::html_attribute},
     resource::quote,
@@ -48,7 +49,7 @@ impl Node {
     }
     fn html(
         &self,
-        site: Option<usize>,
+        site: Option<(usize, &str)>,
         serial: &mut usize,
         links: &mut Option<(&Plan, &mut Vec<String>)>,
     ) -> String {
@@ -60,7 +61,9 @@ impl Node {
         }
         let n = *serial;
         *serial += 1;
-        let key = site.map_or(String::new(), |site| format!(" data-k=\"m{site}-{n}\""));
+        let key = site.map_or(String::new(), |(site, suffix)| {
+            format!(" data-k=\"m{site}-{n}{suffix}\"")
+        });
         let attrs = self
             .attrs
             .iter()
@@ -98,7 +101,7 @@ impl Node {
         )
     }
 }
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Markers {
     pub(crate) outside: bool,
     pub(crate) inside: bool,
@@ -122,7 +125,7 @@ impl Content {
 
     pub(crate) fn html(
         &self,
-        site: Option<usize>,
+        site: Option<(usize, &str)>,
         mut links: Option<(&Plan, &mut Vec<String>)>,
     ) -> String {
         let mut serial = 0;
@@ -191,6 +194,11 @@ fn text_binding(plan: &Plan, site: NodesId) -> Result<Option<exact_plan::Binding
         .ok_or_else(|| "markup needs text".into())
 }
 
+pub(crate) fn preview_paragraph(plan: &Plan, site: usize) -> bool {
+    crate::mode::parent(plan, &plan.node(NodesId(site as u32)))
+        .is_some_and(|id| crate::events::source_selection(plan, &plan.node(id)))
+}
+
 fn parse(plan: &Plan, site: usize, source: &str) -> Result<Content, String> {
     let aligned = crate::mode::ancestry(plan, Some(NodesId(site as u32))).any(|id| {
         [StyleId::TextAlign, StyleId::Direction]
@@ -202,7 +210,45 @@ fn parse(plan: &Plan, site: usize, source: &str) -> Result<Content, String> {
         return Err("markup atoms need their own reader activation".into());
     }
     let blocks = exact_markdown::style(source, None).paragraphs;
-    Ok(structure(blocks, &pieces, aligned).unwrap_or_else(|| flat(&pieces)))
+    let structured = structure(blocks, &pieces, aligned);
+    let list_markers_in_css = structured.is_some();
+    let mut content = structured.unwrap_or_else(|| flat(&pieces));
+    if preview_paragraph(plan, site) {
+        // A fixed reader ships no parser. Keep its map with the first rendered
+        // child so a keyed replacement also replaces the source coordinates.
+        if let Some(first) = content.nodes.first_mut() {
+            let mut ranges = Vec::new();
+            for piece in pieces {
+                let text = if list_markers_in_css && piece.hang && piece.role == Role::Marker {
+                    marker_parts(&piece.text).0
+                } else {
+                    &piece.text
+                };
+                // A line break renders as an element, so only the text on
+                // either side contributes to the browser's character offset.
+                let widths: Vec<_> = text.split('\n').map(|s| s.encode_utf16().count()).collect();
+                if widths.iter().all(|&n| n == 0) {
+                    continue;
+                }
+                ranges.push((
+                    widths,
+                    piece.source.map(|r| r.start),
+                    piece.source.map(|r| r.end),
+                ));
+            }
+            first.attrs.insert(
+                "data-exact-source-ranges",
+                serde_json::to_string(&(source, ranges)).unwrap(),
+            );
+        }
+    }
+    Ok(content)
+}
+
+// Only quote bars remain in the DOM when CSS draws a list marker.
+fn marker_parts(prefix: &str) -> (&str, &str) {
+    let symbol = prefix.trim_start_matches("▎ ");
+    prefix.split_at(prefix.len() - symbol.len())
 }
 
 fn structure(blocks: Vec<Paragraph>, pieces: &[Piece], aligned: bool) -> Option<Content> {
@@ -223,8 +269,7 @@ fn structure(blocks: Vec<Paragraph>, pieces: &[Piece], aligned: bool) -> Option<
             .first()
             .filter(|p| p.source.is_none() && p.role == Role::Marker);
         let prefix = marker.map_or("", |p| p.text.as_str());
-        let symbol = prefix.trim_start_matches("▎ ");
-        let bars = &prefix[..prefix.len() - symbol.len()];
+        let (bars, symbol) = marker_parts(prefix);
         let item = marker.filter(|p| p.hang);
         let range = block.range;
         let mut sources = runs.iter().filter_map(|p| p.source);
@@ -266,9 +311,7 @@ fn structure(blocks: Vec<Paragraph>, pieces: &[Piece], aligned: bool) -> Option<
             if !continues {
                 let indent = marker.indent - levels.last().map_or(0.0, |l| l.1);
                 let mut style = format!("margin:0;padding:0 0 0 {indent}px");
-                if depth > 0 {
-                    style.push_str(";text-indent:0");
-                }
+                style.push_if(depth > 0, ";text-indent:0");
                 parent.push(Node::styled(tag, style));
             }
             levels.push((block.depth, marker.indent));
@@ -372,22 +415,14 @@ fn inlines(nodes: &mut Vec<Node>, pieces: &[Piece], prefix: Option<&str>) {
         if p.weight != 0 {
             style.push_str(&format!("font-weight:{};", p.weight));
         }
-        for (enabled, css) in [
-            (p.italic, "font-style:italic;"),
-            (p.mono, "font-family:ui-monospace,monospace;"),
-            (p.strike, "text-decoration:line-through;"),
-            (
-                matches!(p.role, Role::Marker | Role::Quote),
-                "opacity:0.62;",
-            ),
-        ] {
-            if enabled {
-                style.push_str(css);
-            }
-        }
-        if p.hang {
-            style.push_str("display:inline-flex;justify-content:flex-end;width:40px;white-space:pre;text-indent:0;");
-        }
+        style.push_if(p.italic, "font-style:italic;");
+        style.push_if(p.mono, "font-family:ui-monospace,monospace;");
+        style.push_if(p.strike, "text-decoration:line-through;");
+        style.push_if(
+            matches!(p.role, Role::Marker | Role::Quote),
+            "opacity:0.62;",
+        );
+        style.push_if(p.hang, "display:inline-flex;justify-content:flex-end;width:40px;white-space:pre;text-indent:0;");
         let href = p.href.trim();
         let link = p.role == Role::Link
             && !href.is_empty()
@@ -418,9 +453,7 @@ fn inlines(nodes: &mut Vec<Node>, pieces: &[Piece], prefix: Option<&str>) {
             let newline = raw.ends_with('\n');
             if flat && p.indent > 0.0 && paragraph.is_none() {
                 let mut indent = format!("display:block;padding-left:{}px;", p.indent);
-                if p.hang {
-                    indent.push_str("text-indent:-40px;");
-                }
+                indent.push_if(p.hang, "text-indent:-40px;");
                 paragraph = Some(nodes.len());
                 nodes.push(Node::styled("span", indent));
             }

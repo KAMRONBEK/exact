@@ -34,7 +34,7 @@ pub(super) fn compile_swift(files: &[&Path], out: &Path, catalyst: bool) {
     compile_scene(files, out, catalyst, false);
 }
 
-fn compile_scene(files: &[&Path], out: &Path, catalyst: bool, native: bool) {
+pub(super) fn compile_scene(files: &[&Path], out: &Path, catalyst: bool, native: bool) {
     compile_scene_with_defines(files, out, catalyst, native, &[]);
 }
 
@@ -981,6 +981,36 @@ struct DynamicDirectMain {
     check(host.layers[2] != nil, "dynamic UILabel under COLOUR_SCOPES must keep ScopedPaintLayer")
     check(bytes(host.layers[2]?.backgroundColor) == darkBytes, "dynamic UILabel layer must resolve dark fill")
 
+    // A grouped sheet links colour scopes even when no scope is installed.
+    // New controls are styled before insertion into the app's overridden window.
+    for (id, control): (UInt32, UIControl) in [(4, SceneControl()), (5, UITextField())] {
+      let dark = control.traitCollection.userInterfaceStyle != .dark
+      window.overrideUserInterfaceStyle = dark ? .dark : .light
+      refresh(window)
+      control.tag = Int(id)
+      host.views[id] = control
+      node.node = id
+      s.nodes[id] = node
+      s.paints[id] = card
+      host.style(id)
+      host.addSubview(control)
+      refresh(control)
+      let layer = host.layers[id]
+      check(
+        bytes(layer?.backgroundColor) == (dark ? darkBytes : lightBytes),
+        "\(type(of: control)) kept the device fill after mounting"
+      )
+
+      scope.overrideUserInterfaceStyle = dark ? .light : .dark
+      refresh(scope)
+      scope.addSubview(control)
+      host.style(id)
+      check(
+        bytes(layer?.backgroundColor) == (dark ? lightBytes : darkBytes),
+        "\(type(of: control)) ignored its local appearance"
+      )
+    }
+
     print("DYNAMIC_DIRECT_SCENE_BOX_PASSED")
     exit(0)
   }
@@ -1354,7 +1384,7 @@ fn half_opaque_sheet_ground_uses_session_traits_without_colour_scopes_and_refuse
     let style = root().join("apple/swift/Style.swift");
     let fit_src = fs::read_to_string(root().join("apple/swift/FitSheet.swift")).unwrap();
     let inspector_src =
-        fs::read_to_string(root().join("apple/swift/InspectorPaint.swift")).unwrap();
+        fs::read_to_string(root().join("apple/panes/InspectorPaint.swift")).unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let fit_path = tmp.path().join("FitSheet.swift");
     let inspector_path = tmp.path().join("InspectorPaint.swift");

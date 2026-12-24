@@ -40,13 +40,10 @@ pub(super) const GROUP: &str = "$group:";
 /// at its own lexical depth, even inside the implicit not-found conditional.
 fn direct<'p>(plan: &'p Plan, id: usize) -> Option<&'p str> {
     let row = &plan.regions[id];
-    if let Some(name) = super::direct_name_guard(plan, row.subject) {
+    let test = crate::plan::guard_ops(plan, row.subject)?;
+    if let Some(name) = super::guarded_name(plan, &test) {
         return Some(name);
     }
-    let test = exact_plan::bytecode::instructions(plan.code(row.subject))
-        .map(|i| i.map(|i| (i.op, i.args[0])))
-        .collect::<Result<Vec<_>, _>>()
-        .ok()?;
     let [entry @ .., (O::Str, name), (O::Eq, _), (O::Return, _)] = test.as_slice() else {
         return None;
     };
@@ -229,7 +226,8 @@ pub(super) fn split(
             && uses.iter().all(|r| r == route)
             && a.statements[at].hoisted
             && at != turn
-            && members.split('+').all(|name| modules.contains_key(name))
+            && (plan.facts.route_options.client_shell
+                || members.split('+').all(|name| modules.contains_key(name)))
         {
             #[cfg(test)]
             if census.publication_work.keep_data_views
@@ -308,7 +306,11 @@ pub(super) fn split(
     }
     let blur = declares.contains_key("routeBlur");
     let fields = a.context_fields(&declares, &context);
-    let mut out = HEAD.to_owned();
+    let mut out = if plan.facts.route_options.client_shell {
+        "function regionLibrary(regionModule,$c){".to_owned()
+    } else {
+        HEAD.to_owned()
+    };
     for (i, s) in a.statements.iter().enumerate() {
         if let Some(route) = stubs.get(&i) {
             out.push_str(&format!(

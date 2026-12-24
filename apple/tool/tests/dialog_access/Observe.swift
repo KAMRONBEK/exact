@@ -71,6 +71,21 @@ final class Observe: XCTestCase {
   }
   func testDevelopmentSheet() { sheet("development") }
   func testReleaseSheet() { sheet("release") }
+  func testReleaseListSheet() {
+    let subject = XCUIApplication(bundleIdentifier: "org.exact.dialog-access")
+    let signal = "org.exact.dialog-access.\(UUID().uuidString)"
+    subject.launchArguments = ["--dialog-access-witness", "list", "--dismissal-signal", signal]
+    subject.launch()
+    let opener = subject.buttons["Answer B"]
+    XCTAssertTrue(opener.waitForExistence(timeout: 5))
+    opener.tap()
+    let recorded = XCTDarwinNotificationExpectation(notificationName: signal)
+    subject.buttons["Delete"].tap()
+    wait(for: [recorded], timeout: 10)
+    XCTAssertTrue(subject.staticTexts["Removed"].waitForExistence(timeout: 5))
+    XCTAssertTrue(subject.staticTexts["Answers"].exists)
+    XCTAssertFalse(opener.exists)
+  }
   func testSheetFocusSeed() { sheet("development", seed: "skips-native-sheet-focus") }
 
   func testMisdirectedSheet() {
@@ -78,6 +93,11 @@ final class Observe: XCTestCase {
   }
 
   func nested(_ app: XCUIApplication, seed: Bool = false) {
+    // In compact height UIKit covers the whole window, leaving no backdrop to tap.
+    let device = XCUIDevice.shared
+    let orientation = device.orientation
+    defer { device.orientation = orientation }
+    device.orientation = .portrait
     app.launchArguments = ["--dialog-access-witness", seed ? "nested-seed" : "nested"]
     if seed { app.launchArguments += ["--applier-seed", "unscoped-dialog-access"] }
     app.launch()
@@ -92,6 +112,12 @@ final class Observe: XCTestCase {
     app.buttons["Open inner"].tap()
     XCTAssertTrue(inner.waitForExistence(timeout: 5))
     if !seed { XCTAssertFalse(outer.exists, "the inner sheet covers the outer presenter") }
+    let backdrop = app.otherElements["Inner sheet"].frame.minY - app.frame.minY
+    guard backdrop > 0 else { return XCTFail("The inner sheet has no visible backdrop") }
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+      .withOffset(CGVector(dx: 0, dy: backdrop / 2)).tap()
+    XCTAssertTrue(app.staticTexts["Requests 1"].waitForExistence(timeout: 5))
+    XCTAssertTrue(inner.exists, "the inner sheet refused the outside tap")
     app.buttons["Close inner"].tap()
     XCTAssertTrue(outer.waitForExistence(timeout: 5))
     XCTAssertFalse(inner.exists)

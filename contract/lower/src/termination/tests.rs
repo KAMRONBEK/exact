@@ -318,6 +318,8 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
     }
     let classified = [
         // Admission and delivery.
+        ("page_targets", "platform"),
+        ("visit_inputs", "resource slot initial_only"),
         ("resource_pages", "resource cursor_ty query_key_expr next_expr max_pages"),
         ("resources", "name source args context ty initial initial_args reader placeholder placeholder_value each transient keep gate"),
         ("mutations", "name slot ty refreshes then mode"),
@@ -327,6 +329,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("fetch_parts", "name value"),
         ("fetches", "source method url origin params headers body document pointer"),
         ("refusals", "source field"),
+        ("lives", "source"),
         ("module_events", "extension package declared action raised hold budget"),
         ("tools", "name consequence additive idempotent closed description action returns fails available face"),
         ("source_params", "ty"),
@@ -347,6 +350,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("route_windows", "route policy"),
         ("route_inspectors", "route"),
         ("route_sheet_sizes", "route form"),
+        ("route_form_widths", "route width"),
         ("route_sheet_options", "route undimmed edge_attached scroll_expands width_follows"),
         ("query_params", "name"),
         // Hosts or authored state.
@@ -354,6 +358,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("slots", "name ty init owner late persist"),
         // Authored expressions and their uses.
         ("derives", "name ty body owner unsettled"),
+        ("functions", "arity body"),
         ("args", "expr"),
         ("actions", "name params writes body"),
         ("writes", "slot"),
@@ -375,6 +380,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("types", "kind elem fields name"),
         ("list_maxima", "maximum"),
         ("fields", "name ty"),
+        ("field_defaults", "field kind literal"),
         ("faces", "source weight weight_max stretch_min stretch_max italic"),
         ("families", "name faces"),
         ("stacks", "members"),
@@ -536,4 +542,40 @@ fn a_computed_delay_counts_toward_the_timer_bound() {
         .find(|b| b.site == Site::Timer(TimersId(0)))
         .unwrap();
     assert_eq!(timer.steps, Bound::AtMost(24));
+}
+
+#[test]
+fn shared_arithmetic_preserves_range_bounds() {
+    let plan = compile(
+        r#"fn score(x: number, y: number) -> number = x * 31 + y * 17 - x % 7
+component App:
+  state out = 0
+  action fixed:
+    out = range(score(2, 3)).length
+  action live(n: number):
+    out = range(score(n, 1)).length
+  action large:
+    out = range(score(3000, 0)).length
+  view:
+    text `${out}`
+"#,
+    );
+    assert_eq!(plan.functions.len(), 1);
+    let (sites, _) = Pass::new(&plan).run();
+    let steps = |i| {
+        sites
+            .iter()
+            .find(|s| s.site == Site::Action(ActionsId(i)))
+            .unwrap()
+            .steps
+            .clone()
+    };
+    assert_eq!(
+        [steps(0), steps(1), steps(2)],
+        [
+            Bound::AtMost(111),
+            Bound::FromInput(Input::Parameter(ActionsId(1), 0)),
+            Bound::AtMost(92996),
+        ]
+    );
 }

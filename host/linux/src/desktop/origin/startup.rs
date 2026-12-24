@@ -98,17 +98,14 @@ impl<'a> Startup<'a> {
                 LIMIT,
                 move || notify.wake(),
                 move |launch, selection| {
-                    Collecting::from_styled_selection(
+                    open_collecting(
                         selection,
-                        1,
-                        Box::new(font.measurer()),
-                        viewport(size),
+                        &font,
+                        size,
                         api::desktop_links(),
-                        Origin {
-                            app_id: launch.app_id,
-                            epoch: launch.epoch,
-                            draws: Draws::Live(Box::new(draw)),
-                        },
+                        launch,
+                        #[cfg(test)]
+                        |_| {},
                     )
                     .map(Local)
                 },

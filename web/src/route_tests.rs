@@ -16,6 +16,40 @@ use super::*;
 use std::process::Command;
 
 #[test]
+fn seeded_static_pages_share_the_live_url_reader() {
+    let source = r#"routes nav:
+  home "/" render=build
+  item "/item/:id" render=build pages=range(16).map(n => `p${n}`)
+component App:
+  view:
+    column:
+"#;
+    let row = r#"      text top(nav).url padding=12 font-size=15 border-radius=8 opacity=(top(nav).fragment == "dim" ? 0.5 : 1)
+"#;
+    let (_temp, mut request) = regressions_tests::fixture(&format!("{source}{}", row.repeat(4)));
+    request.development = false;
+    let site = prepare(&request).unwrap();
+    let sessions: Vec<_> = site
+        .files
+        .iter()
+        .filter(|(path, _)| path.starts_with("assets/session."))
+        .collect();
+    assert_eq!(sessions.len(), 1);
+    let (path, script) = sessions[0];
+    let script = std::str::from_utf8(script).unwrap();
+    assert!(script.contains("\"p15\"") && script.contains("padding:12px"));
+    for n in 0..16 {
+        let file = format!("item/p{n}/index.html");
+        let html = std::str::from_utf8(&site.files[&file]).unwrap();
+        assert_eq!(html.matches(&format!(">/item/p{n}<")).count(), 4);
+        assert_eq!(html.matches("padding:12px").count(), 4, "{html}");
+        assert!(!html.contains("class="), "{html}");
+        assert!(html.contains(&format!(r#"src="/{path}""#)));
+        assert!(!html.contains("\"p15\""));
+    }
+}
+
+#[test]
 fn seeded_client_shell_names_the_script_after_css_expansion() {
     let source = r##"routes nav:
   home "/"
@@ -29,7 +63,8 @@ component App:
   view:
     main navigationKey=top(nav).id.toString() navigate=follow:
       for it in items key=it:
-        text it padding=12 color="#1c1917" font-size=15
+        column backgroundMaterial=(items.length > 4 ? "glass" : "none"):
+          text it padding=12 color="#1c1917" font-size=15
       button "Add" press=add
 "##;
     let (_temp, mut request) = regressions_tests::fixture(source);
@@ -49,6 +84,7 @@ component App:
     assert_eq!(path, &format!("assets/session.{}.js", &digest[..12]));
     let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
     assert!(html.contains(&format!(r#"src="/{path}""#)));
+    assert!(html.contains("[data-exact-material=glass]"));
 }
 
 #[test]
@@ -368,4 +404,204 @@ fn route_projection_threads_share_constant_guards() {
         .map(|(path, _)| path.as_str())
         .collect();
     assert_eq!(helpers, ["index.html"]);
+}
+
+/// A document of a shared publication carries its own route's rules, so the last route's
+/// template brings the rules that the other documents lack.
+#[test]
+fn seeded_shared_route_template_brings_its_rules() {
+    let mut source = String::from("routes nav:\n  home \"/\" render=request\n");
+    for n in 1..=9 {
+        source += &format!("  s{n} \"/s{n}/:id\" render=request\n");
+    }
+    source += r##"component App:
+  derive page = top(nav).name
+  state on = false
+  state height = 30
+  action toggle:
+    on = !on
+  action edit(next: number):
+    height = next
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=`${top(nav).id}` navigate=follow:
+      if page == "s9":
+        button "Toggle" press=toggle backgroundMaterial=(on ? "glass" : "none")
+        if on:
+          input type="range" value=height input=edit aria-label="Height":
+            ::slider-fill
+              background-color="#112233"
+"##;
+    for n in 1..=8 {
+        source += &format!("      if page == \"s{n}\":\n        link \"Last\" href=\"/s9/x\"\n");
+    }
+    let (_temp, mut request) = regressions_tests::fixture(&source);
+    request.development = false;
+    let site = crate::prepare_recorded(&request, &mut crate::census::Census::default()).unwrap();
+    let has = |file: &str, part: &str| {
+        let text = std::str::from_utf8(&site.files[file]).unwrap();
+        text.contains(part)
+    };
+    assert!(has(
+        "routes/9.html",
+        "document.currentScript.remove();</script>"
+    ));
+    let guarded = |file: &String| has(file, "if(!r._rangePaint){");
+    assert!(site.files.keys().any(guarded), "one painter for a page");
+    for part in [
+        ":where([data-exact-material=glass])",
+        "--exact-slider-fill:#112233",
+        "._rangePaint = paint",
+    ] {
+        assert!(
+            !has("routes/2.html", part) && has("routes/9.html", part),
+            "{part}"
+        );
+        let mut files = site.files.keys();
+        let brings = |file: &String| file.starts_with("regions/") && has(file, part);
+        assert!(files.any(brings), "{part}");
+    }
+}
+
+/// A document that loads its navigation code later carries its own rules and leaves those of
+/// other routes to their files.
+#[test]
+fn a_document_leaves_the_rules_of_other_routes_to_their_files() {
+    let paragraphs = "        text \"A paragraph long enough for a file.\"\n".repeat(45);
+    let source = format!(
+        r##"routes nav
+  home "/"
+  second "/second"
+component App
+  derive page = top(nav).name
+  state on = false
+  state height = 30
+  action flip
+    on = !on
+  action edit(next: number)
+    height = next
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    column navigationKey=`${{top(nav).id}}` navigate=follow
+      if page == "home"
+        link "Second" href="/second"
+{paragraphs}      if page == "second"
+        button "Show" press=flip
+        if on
+          input type="range" value=height input=edit aria-label="Height"
+            ::slider-fill
+              background-color="#112233"
+{paragraphs}"##
+    );
+    let (_temp, mut request) = regressions_tests::fixture(&source);
+    request.development = false;
+    let site = crate::prepare_recorded(&request, &mut crate::census::Census::default()).unwrap();
+    for part in ["--exact-slider-fill:#112233", "._rangePaint = paint"] {
+        let carries = |(name, bytes): (&String, &Vec<u8>)| {
+            std::str::from_utf8(bytes)
+                .is_ok_and(|text| text.contains(part))
+                .then(|| name.split('/').next().unwrap().to_owned())
+        };
+        let files: Vec<_> = site.files.iter().filter_map(carries).collect();
+        assert_eq!(files, ["regions", "second"], "{part}");
+    }
+}
+
+/// Every name in the table keeps its own filter and tints, and a state that nothing writes
+/// leaves only the branch it selects.
+#[test]
+fn seeded_materials_publish_their_table_rows() {
+    let publish_on = |element: &str, material: &str| {
+        let source = format!(
+            "component App:\n  state fixed = false\n  state on = false\n  action flip:\n    on = !on\n  view:\n    column:\n      {element} backgroundMaterial={material}:\n        text \"A\"\n"
+        );
+        let (_temp, mut request) = regressions_tests::fixture(&source);
+        request.development = false;
+        let site =
+            crate::prepare_recorded(&request, &mut crate::census::Census::default()).unwrap();
+        String::from_utf8(site.files["index.html"].clone()).unwrap()
+    };
+    let publish = |material: &str| publish_on("column", material);
+    let glass = publish("\"glass\"");
+    assert!(glass.contains("light-dark(#ffffffb3,#262629b3)"));
+    let tinted = |name: &&&str| **name != "progressive-blur";
+    for name in exact_kernel_style::generated::MATERIALS
+        .iter()
+        .filter(tinted)
+    {
+        let row = exact_kernel_style::generated::material(name).unwrap();
+        let html = publish(&format!("\"{name}\""));
+        assert!(html.contains(&format!(
+            "[data-exact-material={name}]{{--exact-tint:light-dark("
+        )));
+        assert!(html.contains(&format!("blur({}px) saturate({}%)", row.blur, row.saturate)));
+        assert!(html.contains(&format!(r#"data-exact-material="{name}""#)));
+        assert!(!html.contains("<script"));
+        // Reduced transparency and forced colors leave the opaque page color.
+        assert!(html.contains(&format!(
+            "@media (prefers-reduced-transparency:reduce),(forced-colors:active){{:where([data-exact-material={name}]){{background-color:Canvas}}[data-exact-material={name}]{{--exact-tint:Canvas!important;backdrop-filter:none!important}}}}"
+        )));
+    }
+    for unpainted in ["\"none\"", "(fixed ? \"glass\" : \"none\")"] {
+        let html = publish(unpainted);
+        assert!(!html.contains("material") && !html.contains("<script"));
+        // A button that cannot paint keeps the plain reset.
+        assert!(!publish_on("button press=flip", unpainted).contains("--exact-tint"));
+    }
+    assert_eq!(publish("(fixed ? \"none\" : \"glass\")"), glass);
+}
+
+/// The blur of a `progressive-blur` box fades out in a layer under the box's content, at the
+/// authored radius or the table's.
+#[test]
+fn seeded_progressive_blur_fades_in_its_own_layer() {
+    let publish = |view: &str| {
+        let source = format!(
+            "component App:\n  state on = false\n  state many = 0\n  action flip:\n    on = !on\n    many = many + 1\n  view:\n    column:\n      button \"Flip\" press=flip\n      {view}\n"
+        );
+        let (_temp, mut request) = regressions_tests::fixture(&source);
+        request.development = false;
+        crate::prepare_recorded(&request, &mut crate::census::Census::default())
+            .map(|site| String::from_utf8(site.files["index.html"].clone()).unwrap())
+    };
+    let blur = r#"backgroundMaterial="progressive-blur""#;
+    let html = publish(&format!("row {blur}")).unwrap();
+    let marked = "[data-exact-material=progressive-blur]";
+    assert!(html.contains(&format!(":where({marked}){{position:relative;isolation:isolate;--exact-blur:16px}}{marked}{{backdrop-filter:none!important}}")));
+    assert!(html.contains(
+        "backdrop-filter:blur(var(--exact-blur));mask-image:linear-gradient(#000,#0000 calc(100% - .5px))"
+    ));
+    assert!(html.contains(&format!("{marked}::after{{display:none}}")));
+    assert!(!html.contains("data-exact-blur"));
+    for (radius, shown) in [("24", "24"), ("0", "0"), ("-4", "0"), ("250", "100")] {
+        let html = publish(&format!("row {blur} progressiveBlurRadius={radius}")).unwrap();
+        assert!(
+            html.contains(&format!(r#"data-exact-blur="{shown}""#)),
+            "{radius}"
+        );
+        assert!(html.contains(&format!(
+            r#"[data-exact-blur="{shown}"]{{--exact-blur:{shown}px}}"#
+        )));
+    }
+    let html = publish(&format!("row {blur} progressiveBlurRadius=(on ? 24 : 0)")).unwrap();
+    for shown in ["24", "0"] {
+        assert!(html.contains(&format!(
+            r#"[data-exact-blur="{shown}"]{{--exact-blur:{shown}px}}"#
+        )));
+    }
+    // Neither a radius without end nor an element without a layer can be published.
+    assert!(publish(&format!("row {blur} progressiveBlurRadius=many")).is_err());
+    for (element, name) in [
+        ("input value=\"A\" aria-label=\"A\"", "input"),
+        ("scroll height=80", "scroll"),
+        ("scroll height=80 scroll-restoration=\"manual\"", "scroll"),
+        ("column height=80 overflow-y=\"auto\"", "scroll"),
+    ] {
+        let refused = format!("{:?}", publish(&format!("{element} {blur}")).unwrap_err());
+        let expected = format!("a {name} cannot show progressive-blur; put it on a box around it");
+        assert!(refused.contains(&expected), "{refused}");
+    }
+    publish(&format!("column overflow=\"hidden\" {blur}")).unwrap();
 }

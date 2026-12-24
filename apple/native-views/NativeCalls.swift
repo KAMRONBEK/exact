@@ -14,17 +14,24 @@ extension SessionView {
     guard let session else { return }
     exact_app_modules_take(
       session, Unmanaged.passUnretained(self).toOpaque(), activated,
-      { raw, ticket, sessionID, generation, owner, gesture, name, size, bytes, length in
+      {
+        raw, ticket, sessionID, generation, owner, gesture, node, mount, name, size, bytes, length
+        in
         guard let raw, let name, let bytes else { return }
         let target = String(decoding: UnsafeBufferPointer(start: name, count: size), as: UTF8.self)
         let arguments = Data(bytes: bytes, count: length)
         let view = Unmanaged<SessionView>.fromOpaque(raw).takeUnretainedValue()
         MainActor.assumeIsolated {
+          #if os(macOS)
+            let foreground = view.window != nil
+          #else
+            let foreground = view.window != nil || (gesture && view.views[node]?.window != nil)
+          #endif
           let context = CallContext(
             sessionId: sessionID, generation: generation, owner: owner, requestId: ticket,
             origin: gesture ? .userGesture : .app, userActivation: gesture,
-            foreground: view.window != nil)
-          view.startNativeRequest(context, target, arguments)
+            foreground: foreground)
+          view.startNativeRequest(context, target, arguments, node, mount)
         }
       },
       { raw, ticket in
@@ -40,7 +47,7 @@ extension SessionView {
   }
 
   @MainActor private func startNativeRequest(
-    _ context: CallContext, _ target: String, _ arguments: Data
+    _ context: CallContext, _ target: String, _ arguments: Data, _ node: UInt32, _ mount: UInt32
   ) {
     guard let session else { return }
     let host = AppModuleHost.owned(by: self)
@@ -59,7 +66,12 @@ extension SessionView {
       else { return false }
       return exact_app_modules_live(session, id)
     }
-    services.begin(context, live: live)
+    #if os(macOS)
+      services.begin(context, live: live)
+    #else
+      let resolve = context.userActivation ? presentationOrigin(node, mount) : nil
+      services.begin(context, resolve: resolve, live: live)
+    #endif
     host.requests[id] = Task { @MainActor [weak self, weak host] in
       defer { services.retire(id) }
       guard let host, !Task.isCancelled else { return }
@@ -74,9 +86,7 @@ extension SessionView {
       do {
         result = try await invokeAppModule(host, target, context, arguments) {
           [weak self] sample in
-          guard let self, !Task.isCancelled, self.session == session,
-            AppModuleHost.attached(to: self) === host
-          else { return false }
+          guard let self, !Task.isCancelled, live() else { return false }
           let accepted = sample.withUnsafeBytes { bytes in
             exact_app_modules_publish(
               session, id, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
@@ -100,6 +110,12 @@ extension SessionView {
         AppModuleHost.attached(to: self) === host,
         host.requests.removeValue(forKey: id) != nil
       else { return }
+      #if !os(macOS)
+        guard services.ownsPresentation(id) else {
+          if exact_app_modules_retire(session, id) { self.take() }
+          return
+        }
+      #endif
       let accepted = result.withUnsafeBytes { bytes in
         exact_app_modules_reply(
           session, id, success, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
@@ -113,10 +129,19 @@ extension SessionView {
 func completeModuleCommands(_ view: SessionView, _ accepted: Bool) {
   guard let host = AppModuleHost.attached(to: view) else { return }
   host.applied(accepted)
-  guard let session = view.session, !host.commands.isEmpty else { return }
+  guard let session = view.session else { return }
+  var changed = false
+  #if !os(macOS)
+    if accepted, let services = host.services as? ExactSDKHost,
+      let id = services.retireDetachedPresentation()
+    {
+      host.requests.removeValue(forKey: id)?.cancel()
+      changed = exact_app_modules_retire(session, id)
+    }
+  #endif
+  guard changed || !host.commands.isEmpty else { return }
   let commands = host.commands
   host.commands.removeAll()
-  var changed = false
   for (ticket, apply) in commands {
     guard exact_app_modules_live(session, ticket) else { continue }
     let success = accepted && apply()

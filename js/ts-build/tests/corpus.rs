@@ -233,6 +233,10 @@ fn corpus_in_tree_schema_library_tracks_origin_and_rewrites_lazy_trap() {
     .expect("library bundle must build");
 
     assert_eq!(built.manifest.exports, vec!["parseItem"]);
+    for lookup in ["all[name]", "fn[__getOwnPropNames(fn)[0]]"] {
+        assert!(built.bundle_mjs.contains(lookup), "missing {lookup}");
+    }
+    exact_js_ts_build::compile_to_ibc(&built).unwrap();
     assert!(built
         .manifest
         .modules
@@ -812,7 +816,18 @@ fn app_logic_imports_the_http_capability_and_nothing_else_virtual() {
     };
     let app = tempfile::tempdir().unwrap();
     let write = |import: &str| {
-        let source = format!("export const grants = \"net.fetch https://api.example.test\";\nimport {{ fetch }} from \"{import}\";\nexport function load(): string {{ return fetch(\"https://api.example.test/x\"); }}\n");
+        let source = format!(
+            r#"export const grants = "net.fetch https://api.example.test";
+import {{ fetch }} from "{import}";
+export function load(): string {{
+    const url = "https://api.example.test/x";
+    const body = new Uint8Array(4);
+    const r = fetch(url, {{ method: "PUT", headers: {{ "x-k": "v" }}, body }});
+    // @ts-expect-error A response can omit any header.
+    const missing: string = r.headers["x-missing"];
+    return fetch(url) + r.status + r.body.byteLength + (r.headers["content-type"] ?? "");
+}}"#,
+        );
         std::fs::write(app.path().join("app.ts"), source).unwrap();
     };
     let req = BuildRequest {
@@ -971,6 +986,12 @@ export async function countLetters(text:string) {
             assert!(bundle.bundle_mjs.contains("local/one#read"));
             assert!(!bundle.bundle_mjs.contains("local/one#default"));
             exact_js_ts_build::compile_to_ibc(&bundle).unwrap();
+            let source = fs::read_to_string(&declaration).unwrap();
+            fs::write(&declaration, source.replace("async read(", "read read(")).unwrap();
+            let error = build_with_hoisted_packages(&req)
+                .err()
+                .expect("Contract-only read");
+            assert!(error.message.contains("read"), "{error}");
             fs::remove_file(&declaration).unwrap();
             assert!(build_with_hoisted_packages(&req).is_err());
         },
@@ -1127,7 +1148,8 @@ fn mounted_source_errors_name_the_authored_file() {
 fn driver_and_web_sources_resolve_workspace_packages() {
     use std::fs;
 
-    let Some(_) = resolve_tools_or_skip("driver_and_web_sources_resolve_workspace_packages") else {
+    let Some(tools) = resolve_tools_or_skip("driver_and_web_sources_resolve_workspace_packages")
+    else {
         return;
     };
     let tmp = tempfile::tempdir().unwrap();
@@ -1164,6 +1186,7 @@ export function countLetters(text: string) { return text.length + word.length + 
 
             let mut observed = std::collections::BTreeSet::new();
             let files = exact_js_ts_build::bundle_app_sources(
+                &tools,
                 &app,
                 "org.exact.fixture",
                 &Default::default(),
@@ -1196,11 +1219,42 @@ export function countLetters(text: string) { return text.length + word.length + 
                 dep_root: Some(workspace),
                 ..req
             };
-            let err = exact_js_ts_build::bundle_local_esm(&explicit, &[], None).unwrap_err();
+            let err =
+                exact_js_ts_build::bundle_local_esm(&tools, &explicit, &[], None).unwrap_err();
             assert_eq!(err.code(), "contract-ts-typecheck", "{err}");
             assert_eq!(err.location.unwrap().file, workspace.join(suffix));
         },
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_local_module_bundler_that_cannot_start_is_no_fault_of_the_app() {
+    let Some(tools) = resolve_tools_or_skip("a_local_module_bundler") else {
+        return;
+    };
+    // The real checker accepts the app, so the unusable bundler is the first tool that fails.
+    let directory = tempfile::tempdir().unwrap();
+    let checker = tools.checker().canonicalize().unwrap();
+    std::os::unix::fs::symlink(checker.parent().unwrap(), directory.path().join("lib")).unwrap();
+    let bundler = directory.path().join("bin/esbuild");
+    std::fs::create_dir(bundler.parent().unwrap()).unwrap();
+    std::fs::write(&bundler, "no program").unwrap();
+    let tools = Tools::resolve_in(directory.path()).unwrap();
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/process-identity");
+    let req = BuildRequest {
+        app_dir: &app,
+        entry_file: "app.ts",
+        contract_dts: "",
+        expected_sources: &[],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Release,
+    };
+    let error =
+        exact_js_ts_build::bundle_local_esm(&tools, &req, &["export {};"], None).unwrap_err();
+    assert_eq!(error.code(), "toolchain.execute", "{error}");
+    assert!(error.message.contains("bin/esbuild"), "{error}");
 }
 
 #[test]

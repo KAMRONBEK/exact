@@ -135,6 +135,7 @@ fn macos_appkit_idle_layer_memory_and_pixel_parity() {
         exact_scene::EXGL_SWIFT,
         include_str!("../../../apple/selection/GlyphLayout.swift"),
         include_str!("../swift/GlyphText.swift"),
+        include_str!("PaintFixture.swift"),
         include_str!("IdleLayerParity.swift"),
     ]);
 }
@@ -173,6 +174,8 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
         include_str!("../swift/MacDeferredWrites.swift"),
         include_str!("../swift/Borders.swift").split_once("func macPaintMatches").unwrap().0,
         "enum MacBoxBorder { static func suppress(_ layer: CAShapeLayer) -> CAShapeLayer { layer } }",
+        include_str!("../../../apple/list-placement/SwipeRow.swift"),
+        include_str!("../swift/Swipe.swift"),
         &scroll,
         include_str!("../swift/GeometryClip.swift"),
         include_str!("../swift/InspectorReader.swift"),
@@ -389,7 +392,17 @@ fn image_extension_links_data_only_for_inline_rasters() {
         .unwrap();
         let (_, swift) = emit_links(&select_for_plan(&plan, &cfg, true));
         assert_eq!(swift.contains("Data(base64Encoded:"), enabled);
+        assert!(swift.contains("cacheOnlyImage(_ kind: UInt32) -> Bool { false }"));
     }
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    image "https://cards.example/cover.png" loading="only-if-cached"
+"#,
+    )
+    .unwrap();
+    let (_, swift) = emit_links(&select_for_plan(&plan, &cfg, true));
+    assert!(swift.contains("cacheOnlyImage(_ kind: UInt32) -> Bool { kind == 3 }"));
 }
 
 #[test]
@@ -416,8 +429,9 @@ fn image_extension_links_only_for_authored_edges() {
 #[cfg(target_os = "macos")]
 #[test]
 fn image_extension_follows_the_local_title_bar_with_one_bitmap() {
-    let mut source = exact_apple_tool::build::image_data_swift(true);
+    let mut source = exact_apple_tool::build::image_loader_swift(true, true);
     source.push_str(concat!(
+        include_str!("../../../apple/image-pipeline/ExactAppFiles.swift"),
         include_str!("../../../apple/image-pipeline/ImagePixels.swift"),
         include_str!("../swift/ActualSize.swift"),
         include_str!("../swift/IdentifiedView.swift"),
@@ -447,14 +461,14 @@ fn route_owner_retry_keeps_the_latest_sample_or_clear_for_the_live_generation() 
 #[cfg(target_os = "macos")]
 #[test]
 fn root_order_stops_at_mounted_views() {
-    let applier = include_str!("../swift/Applier.swift");
-    let start = applier
+    let placement = include_str!("../swift/Placement.swift");
+    let start = placement
         .find("  private func orderedDirectChildren")
         .unwrap();
-    let end = applier.find("  func refreshAllAppearances").unwrap();
+    let end = placement.rfind('}').unwrap();
     run_appkit(&[
         "import AppKit\nfinal class SessionView: NSView {\n  var views: [UInt32: NSView] = [:]",
-        &applier[start..end],
+        &placement[start..end],
         "}",
         include_str!("RootOrder.swift"),
     ]);
@@ -562,6 +576,63 @@ let wire2 = Data({:?}).base64EncodedString()
     ]
     .join("\n");
     run_swift(&source, Some(scene_h));
+}
+
+#[test]
+fn editor_links_only_matching_safe_padding() {
+    for (kind, padding, reads) in [
+        (
+            "textarea",
+            "calc(5px + var(--exact-safe-area-inset-bottom))",
+            true,
+        ),
+        ("textarea", "5px", false),
+        ("input", "var(--exact-safe-area-inset-bottom)", false),
+    ] {
+        for worker in [false, true] {
+            let mut source = format!(
+                r#"component App:
+  state rows = range(40)
+  view:
+    main viewport-fit="cover":
+      {kind} aria-label="Note" padding-bottom="{padding}"
+"#
+            );
+            if worker {
+                source.push_str(r#"      list id="rows" virtualized=true width=200 height=100 estimated-item-height=40:
+        for i in rows key=i:
+          row height=40:
+            text "Row"
+"#);
+            }
+            let plan = contract::compile(&source).unwrap();
+            let mut cfg = MacosAppConfig::defaults_for("Note");
+            cfg.worker_engine = worker;
+            let selected = select_for_plan(&plan, &cfg, true);
+            assert_eq!(selected.worker_engine, worker);
+            assert!(!selected.navigation_scroll);
+            let (header, swift) = emit_links(&selected);
+            assert!(swift.contains("SceneTextFieldCell: NSTextFieldCell"));
+            assert!(swift.contains("SceneSecureTextFieldCell: NSSecureTextFieldCell"));
+            assert_eq!(
+                swift
+                    .matches("setAccessibleText(value, using: super.setAccessibilityValue)")
+                    .count(),
+                2
+            );
+            assert!(!swift.contains("SceneRecipientCell:"));
+            assert_eq!(swift.contains("exact_session_navigation_clearance("), reads);
+            assert_eq!(
+                header.contains("exact_worker_navigation_clearance("),
+                worker && reads
+            );
+            let mut origin = selected;
+            origin.origin = true;
+            assert!(!emit_links(&origin)
+                .1
+                .contains("exact_session_navigation_clearance("));
+        }
+    }
 }
 
 #[test]
@@ -694,12 +765,8 @@ fn wire_samples() -> [String; 5] {
 #[test]
 fn take_wire_decoders_and_retire_pool_parity() {
     let [shadow_wire, shadow_trunc, shadow_bad_magic, exgl_wire, exgl_trunc] = wire_samples();
-    let applier = include_str!("../swift/Applier.swift");
-    let pool_start = applier.find("private struct MacRetirePool").unwrap();
-    let pool_end = applier[pool_start..]
-        .find("\nprotocol MacAccessibilityLeaf")
-        .unwrap();
-    let pool_src = &applier[pool_start..pool_start + pool_end];
+    let recycling = include_str!("../swift/ViewRecycling.swift");
+    let pool_src = &recycling[recycling.find("struct MacRetirePool").unwrap()..];
 
     let harness = format!(
         r#"
@@ -818,4 +885,35 @@ precondition(keptUnlinked.contains(ObjectIdentifier(childInBoxA2)), "unclaimed c
         exgl_swift = exact_scene::EXGL_SWIFT,
     );
     run_appkit(&[&harness]);
+}
+
+#[test]
+fn appkit_auxiliary_areas_select_display_updates_without_a_chain_resource() {
+    for field in [
+        "auxiliaryTopLeftArea",
+        "auxiliaryTopRightArea",
+        "verticalBarEdge",
+    ] {
+        let area = field != "verticalBarEdge";
+        let ty = if area { "Rect" } else { "string" };
+        let plan = contract::compile(&format!(
+            r#"
+type Rect = {{ width: number }}
+type Chrome = {{ {field}: {ty}? }}
+type Reading = {{ chrome: Chrome? }}
+component App
+  resource box = exactGeometry("target") as shape Reading
+  view
+    column id="target"
+      text (match box.chrome {{ case some(c) => "reported", case none => "absent" }})
+"#
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Areas"), true);
+        assert_eq!(selected.auxiliary_areas, area);
+        assert_eq!(selected.native_chain, area);
+        assert_eq!(selected.screen_insets, area);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(swift.contains("let readsAuxiliary = true"), area);
+    }
 }

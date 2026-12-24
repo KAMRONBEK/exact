@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { inspect } from './inspect.mjs';
-import { cargoEnv, checkCargo, engineState, holds, readGame, Refusal, resolvedPackages, sourced } from './line.mjs';
+import { cargoEnv, checkCargo, engineState, holds, parseDevArgs, readGame, Refusal, resolvedPackages, sourced } from './line.mjs';
 import { movedManifest, relink, scaffold, seedLock } from './new.mjs';
 
 /** The engine checkout this tool is in. */
@@ -93,7 +93,7 @@ export const NAMES = ['test', 'prove', 'inspect', 'ship', 'dev', 'guide', 'engin
 export const BUILDS = ['test', 'prove', 'inspect', 'ship', 'dev'];
 /** Their bodies, but `ship`'s. */
 export const BODIES = { test, prove, inspect, dev, guide, engine };
-const USAGE = 'usage: game new <dir> [--starter <kind>] [--member] | game [--dir <game>] test [filter] | prove | inspect | ship [--webgpu hardware|software] | dev | guide | engine --at <path> | engine <commit>';
+const USAGE = 'usage: game new <dir> [--starter <kind>] [--member] | game [--dir <game>] test [filter] | prove | inspect | ship [--mac | --webgpu hardware|software] | dev | guide | engine --at <path> | engine <commit>';
 
 /** Runs one command line with the bodies in `commands`, one for each of `NAMES`. A check
  * doubles how the engine checkout is read (`state`), the check itself (`held`), what Cargo
@@ -113,11 +113,10 @@ export async function main(argv, { cwd = process.cwd(), state = engineState, hel
   if (!NAMES.includes(command ?? '')) throw new Refusal(command ? `game has no command ${JSON.stringify(command)}` : 'no command given', USAGE);
   const game = readGame(dir);
   if (command !== 'engine') held(game, state, { env, home });
-  if (command === 'dev' && rest.some(a => a.startsWith('-') && !['--window', '--port', '--once'].includes(a))) {
-    throw new Refusal(`game dev has no option ${JSON.stringify(rest.find(a => a.startsWith('-') && !['--window', '--port', '--once'].includes(a)))}`, 'game dev [--window] [--port N] [--once]');
-  }
-  if (command === 'ship' && rest.length && (rest.length !== 2 || rest[0] !== '--webgpu' || !['hardware', 'software'].includes(rest[1]))) {
-    throw new Refusal('invalid ship options', './game ship [--webgpu hardware|software]');
+  if (command === 'dev') parseDevArgs(rest);
+  if (command === 'ship' && rest.length && !(rest.length === 1 && rest[0] === '--mac') &&
+      (rest.length !== 2 || rest[0] !== '--webgpu' || !['hardware', 'software'].includes(rest[1]))) {
+    throw new Refusal('invalid ship options', './game ship [--mac | --webgpu hardware|software]');
   }
   if (game.own && BUILDS.includes(command)) sourced(game, resolved(game, env));
   return commands[command](game, rest, { cwd, state, resolved, commands, env, home, ...(lock ? { lock } : {}) });

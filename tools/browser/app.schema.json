@@ -45,7 +45,7 @@
     },
     "frame_health": {
       "type": "object",
-      "description": "Frame callback timing: core collects bounded counters on existing app clocks from launch, off never collects. Without a mode, a development build collects from launch and a production build only while the frame-health card shows. Presentation remains unobserved.",
+      "description": "The core mode counts late UIKit updates without drawing an overlay. It requires a standalone iOS app without collections, the direct profile and host.ios.minimumOS of 18.0 or later. Tap with four fingers to read, copy or clear the counts. Omit the mode or use off to leave the observer out.",
       "additionalProperties": false,
       "properties": {
         "mode": {
@@ -353,6 +353,7 @@
       "additionalProperties": false,
       "properties": {
         "client_shell": { "type": "boolean", "description": "Publish one shared document for client routes." },
+        "transition": { "type": "string", "const": "slide", "description": "Slide between visits in one web client shell stack on push, Back and Forward." },
         "external_paths": {
           "type": "array",
           "uniqueItems": true,
@@ -830,7 +831,7 @@
       "x-ios-impact": "metadata-only"
     },
     "lang": {
-      "description": "The W3C manifest's language: a BCP 47 tag for the page's <html lang> and the web manifest. Absent is en.",
+      "description": "BCP 47 tag for the page's initial <html lang> and the macOS bundle's development region. The web page defaults to the base strings table's language, or en without tables. A live page with a setLocale picker always starts in the base language.",
       "type": "string",
       "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$",
       "x-ios-impact": "metadata-only"
@@ -897,6 +898,20 @@
         "$ref": "#/$defs/icon"
       },
       "x-ios-impact": "stamp-plist"
+    },
+    "alternate_icons": {
+      "description": "Named iOS Home Screen icons. Supply a 1024x1024 PNG for each set and the primary icon. Names are unique ignoring case. AppIcon is reserved.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "icons"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]{0,127}$" },
+          "icons": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/icon" } }
+        }
+      },
+      "x-ios-impact": "stamp-payload"
     },
     "live_activities": {
       "type": "array",
@@ -972,6 +987,26 @@
           "type": "string",
           "pattern": "^[A-Za-z][A-Za-z0-9_-]*$",
           "description": "The root of the watch entry (LLP 1126.002 D4): the first component of `source`, compiled to its own live plan, which the watch app boots."
+        },
+        "sync": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state"
+          ],
+          "properties": {
+            "state": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^_*[A-Za-z][A-Za-z0-9_-]*$"
+              },
+              "description": "Root `persist` states of both entries. The phone writes them and the watch reads them."
+            }
+          },
+          "description": "What the phone sends to the watch. Only the watchOS simulator trial carries it."
         }
       },
       "description": "The app's watch entry: its own live plan (state, resources, timers, handlers), the app's screen on Apple Watch. Not a widget: no families, preview props or refresh.",
@@ -1503,7 +1538,7 @@
     },
     "share_target": {
       "type": "object",
-      "description": "The Web App Manifest's share target (LLP 1133.024 D1). A share opens `action` with the fields named in `params`. Files arrive as a token for `sharedFiles(entry, name)`. The published web manifest uses GET with text fields only. Omit `share_target` for iOS. Exact does not build an iOS share extension.",
+      "description": "The Web App Manifest's share target (LLP 1133.024 D1). A share opens `action` with the fields named in `params`. The published web manifest uses GET with text fields only. Standalone iOS apps receive one link, its title and one plain text item through GET.",
       "required": [
         "action",
         "params"
@@ -1578,7 +1613,7 @@
         },
         "apple": {
           "type": "object",
-          "description": "Share extension settings. Standalone iOS builds refuse `share_target` even when these settings are present.",
+          "description": "Omit these overrides for the standalone iOS text share extension.",
           "properties": {
             "NSExtensionActivationRule": {
               "oneOf": [
@@ -1699,13 +1734,13 @@
         "version": {
           "type": "string",
           "pattern": "^[0-9]+(\\.[0-9]+){0,2}$",
-          "description": "The marketing version string (CFBundleShortVersionString on Apple, e.g. \"1.0.0\"). Defaults to \"1.0.0\".",
+          "description": "The marketing version string. Apple builds default to \"1.0.0\". Direct Android APKs omit versionName when unset.",
           "x-ios-impact": "stamp-plist"
         },
         "buildNumber": {
           "type": "string",
           "pattern": "^[0-9]+(\\.[0-9]+){0,2}$",
-          "description": "The monotonic build version (CFBundleVersion on Apple, e.g. \"1\"). Overridden per platform by host.<platform>.buildNumber; defaults to \"1\".",
+          "description": "The monotonic build version (CFBundleVersion on Apple, e.g. \"1\"). Use host.<platform>.buildNumber to override it. Direct APKs default to code 1 only when a version name is set.",
           "x-ios-impact": "stamp-plist"
         }
       },
@@ -1945,6 +1980,19 @@
           "type": "object",
           "description": "The macos host's settings.",
           "properties": {
+            "resources": {
+              "description": "Copy app-relative files or directories under Resources/. A signed direct release can also place one self-contained arm64 macOS executable at Helpers/<name>.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["from", "to"],
+                "additionalProperties": false,
+                "properties": {
+                  "from": { "type": "string", "minLength": 1 },
+                  "to": { "type": "string", "minLength": 1 }
+                }
+              }
+            },
             "urlSchemes": {
               "type": "array",
               "items": {
@@ -1964,6 +2012,12 @@
               "type": "string",
               "pattern": "^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$",
               "description": "The Android package name for APKs and Play. Defaults to app.id with hyphens replaced by underscores."
+            },
+            "buildNumber": {
+              "type": "string",
+              "pattern": "^([1-9][0-9]{0,8}|1[0-9]{9}|20[0-9]{8}|2100000000)$",
+              "x-hint": "Use a decimal string from 1 to 2100000000 without leading zeros.",
+              "description": "The version code for a direct APK. Overrides app.buildNumber."
             },
             "minSdkVersion": {
               "type": "integer",

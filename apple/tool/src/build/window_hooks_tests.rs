@@ -1,35 +1,15 @@
 use super::*;
 
 #[test]
-fn a_button_description_links_just_the_hint_reader() {
-    let reader = |property: &str, reloadable| {
-        let plan = contract::compile(&format!(
-            "component App:\n  view:\n    button \"Favorites\" {property}\n"
-        ))
-        .unwrap();
-        assert!(!crate::selection::native_hints(&plan));
-        assert!(!crate::selection::accessibility(&plan));
-        let mut hooks = super::super::SwiftHooks::default();
-        hooks.configure_window_hosts(&plan, false, false, false, false, reloadable);
-        let mut source = String::new();
-        hooks.emit(&mut source);
-        source.contains(".accessibilityHint =")
-    };
-    assert!(reader(r#"aria-description="Shows only favorites""#, false));
-    assert!(reader("", true));
-    assert!(!reader("", false));
-    assert!(!reader(r#"title="Favorites""#, false));
-}
-
-#[test]
-fn only_shortcuts_and_reloadable_windows_link_key_commands() {
-    let app = |attr| {
+fn placed_buttons_select_menu_commands_independently_of_shortcuts() {
+    let app = |attr: &str| {
         contract::compile(&format!(
             "component App:\n  state count = 0\n  action share:\n    count = count + 1\n  view:\n    button \"Share\" {attr} press=share\n"
         )).unwrap()
     };
     let plain = app("");
     let keys = app(r#"aria-keyshortcuts="Meta+Shift+S""#);
+    let study = app(r#"-exact-menu="menu(Study)""#);
     let links = |plan: &exact_plan::Plan, navigation, reloadable| {
         let mut hooks = super::super::SwiftHooks::default();
         hooks.configure_window_hosts(plan, navigation, false, false, false, reloadable);
@@ -40,14 +20,28 @@ fn only_shortcuts_and_reloadable_windows_link_key_commands() {
             source.contains("UIMenuSystem.main.setNeedsRebuild()"),
             commands
         );
-        commands
+        (commands, source.contains("ExactSceneMenuCommand"))
     };
     assert!(!crate::selection::native_hints(&keys));
     assert!(!crate::selection::window_keys(&keys));
+    let native = crate::selection::native_hints(&study);
+    let (header, _) = crate::build::scene_headers(false, false, native, native, false, false);
+    assert!(header.contains("ExactSceneMenuCommand"));
+    for placement in ["none", "dock", "none dock", "status"] {
+        let ignored = app(&format!(r#"-exact-menu="{placement}""#));
+        assert_eq!(links(&ignored, false, false), (false, false));
+        let keys = app(&format!(
+            r#"-exact-menu="{placement}" aria-keyshortcuts="Meta+Shift+S""#
+        ));
+        assert_eq!(links(&keys, false, false), (true, false));
+    }
+    let named = app(r#"-exact-menu="menu(dock) separator""#);
+    assert_eq!(links(&named, false, false), (true, true));
     for navigation in [false, true] {
-        assert!(!links(&plain, navigation, false));
-        assert!(links(&keys, navigation, false));
-        assert!(links(&plain, navigation, true));
+        assert_eq!(links(&plain, navigation, false), (false, false));
+        assert_eq!(links(&keys, navigation, false), (true, false));
+        assert_eq!(links(&study, navigation, false), (true, true));
+        assert_eq!(links(&plain, navigation, true), (true, true));
     }
 }
 
@@ -403,7 +397,8 @@ fn reusable_sheet_hosts_read_the_loaded_routes_in_declaration_and_height_order()
             "insets.dynamic_padding",
             "loadedRoutes(self)?.detents(",
             "exact_session_sheet_preferences(",
-            "func routeSheetStyle(",
+            "func configureRouteSheet(",
+            "func updateFormSheetHeights(",
             "sheet.prefersEdgeAttachedInCompactHeight",
             "sheet.prefersScrollingExpandsWhenScrolledToEdge",
             "sheet.widthFollowsPreferredContentSizeWhenEdgeAttached",
@@ -446,7 +441,7 @@ fn loaded_sheet_stops_preserve_the_declared_index_after_sorting() {
         r#"
 routes nav:
   home "/":
-    form "/form" modal sizing="form" detents="large,50%" undimmed="50%" edgeAttached=true scrollExpands=false widthFollowsPreferredContentSize=true:
+    form "/form" modal sizing="form" width=640 detents="large,50%" undimmed="50%" edgeAttached=true scrollExpands=false widthFollowsPreferredContentSize=true:
       child "/form/child" modal sizing="page" detents="medium large" scrollExpands=true widthFollowsPreferredContentSize=false
     panel "/panel" modal detents="300 180" undimmed="300"
     fit "/fit" modal detents="fit-content"
@@ -459,12 +454,12 @@ component App:
     .unwrap();
     #[derive(Default)]
     struct Preferences {
-        sizes: Vec<(u32, bool)>,
+        sizes: Vec<(u32, bool, f64)>,
         options: Vec<(u32, bool, Option<bool>, Option<bool>, usize)>,
     }
-    extern "C" fn size(raw: *mut c_void, route: u32, form: bool) {
+    extern "C" fn size(raw: *mut c_void, route: u32, form: bool, width: f64) {
         let rows = unsafe { &mut *raw.cast::<Preferences>() };
-        rows.sizes.push((route, form));
+        rows.sizes.push((route, form, width));
     }
     extern "C" fn options(
         raw: *mut c_void,
@@ -492,7 +487,7 @@ component App:
         size,
         options,
     );
-    assert_eq!(rows.sizes, [(2, true), (3, false)]);
+    assert_eq!(rows.sizes, [(2, true, 640.), (3, false, 0.)]);
     assert_eq!(
         rows.options,
         [
@@ -944,9 +939,9 @@ fn a_clear_navigation_bar_tracks_the_scroll_even_without_inset_reads() {
         let plan = contract::compile(&text).unwrap();
         let fixed = owner_policy(&plan);
         let loaded = exact_apple_session::inset_readers::inset_readers(&plan);
-        assert!(!fixed.inset_padding && !loaded.padding && !loaded.regions && !fixed.chain);
+        assert!(!fixed.insets.padding && !loaded.padding && !loaded.regions && !fixed.chain);
         assert_eq!(fixed.enabled, expected, "{text}");
-        assert_eq!(fixed.scroll_credit, expected, "{text}");
+        assert_eq!(fixed.insets.scroll_credit, expected, "{text}");
         assert_eq!(loaded.controller, expected, "{text}");
         assert_eq!(loaded.scroll_credit, expected, "{text}");
     }
@@ -983,7 +978,7 @@ component App:
             .replace("padding=0", property);
         let plan = contract::compile(&source).unwrap();
         let owner = owner_policy(&plan);
-        assert!(!owner.inset_padding);
+        assert!(!owner.insets.padding);
         for (gestures, snap, reveal) in [
             (true, false, false),
             (false, true, false),
@@ -1085,7 +1080,10 @@ fn a_strip_shares_the_padding_reader_selection() {
         let mut out = String::new();
         SwiftHooks {
             owner: OwnerPolicy {
-                inset_padding: padding,
+                insets: selection::inset_readers::InsetReaders {
+                    padding,
+                    ..owner.insets
+                },
                 ..owner
             },
             scroll,
@@ -1096,6 +1094,38 @@ fn a_strip_shares_the_padding_reader_selection() {
         for name in ["stripBacking", "stripClipWidth"] {
             assert_eq!(out.contains(name), scroll && viewport && padding, "{name}");
         }
+    }
+}
+
+#[test]
+fn editor_padding_queries_its_own_edge_without_a_page_scroll() {
+    use super::super::SwiftHooks;
+
+    for (padding, reads) in [
+        ("12px", false),
+        ("calc(12px + var(--exact-safe-area-inset-bottom))", true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    textarea aria-label="Note" padding-bottom="{padding}"
+"#
+        ))
+        .unwrap();
+        let mut links = String::new();
+        SwiftHooks {
+            owner: owner_policy(&plan),
+            field: true,
+            textarea: true,
+            padded_fields: true,
+            native_hints: true,
+            window_host: true,
+            ..Default::default()
+        }
+        .emit(&mut links);
+        assert_eq!(links.contains("func creditTextPadding("), reads);
+        assert_eq!(links.contains("exact_session_scroll_clearance("), reads);
+        assert!(!links.contains("func stripBacking("));
     }
 }
 
@@ -1181,14 +1211,23 @@ component App:
         emitted
     };
     let emitted = render(source, true);
-    assert!(emitted.contains("case 2: return .formSheet"));
-    assert!(emitted.contains("case 3: return .pageSheet"));
+    assert!(emitted.contains("case 2: nav.modalPresentationStyle = .formSheet"));
+    assert!(emitted.contains("case 3: nav.modalPresentationStyle = .pageSheet"));
+    assert!(!emitted.contains("nav.preferredContentSize"));
+    assert!(!emitted.contains("func updateFormSheetHeights("));
+    let sized = render(
+        &source.replace(r#"sizing="form""#, r#"sizing="form" width=640.5"#),
+        true,
+    );
+    assert!(sized.contains("func updateFormSheetHeights("));
+    assert!(sized
+        .contains("nav.preferredContentSize = CGSize(width: 640.5, height: view.bounds.height)"));
     assert!(emitted.contains("case 2: return [.large()]"));
-    assert!(!render(source, false).contains("func routeSheetStyle("));
+    assert!(!render(source, false).contains("func configureRouteSheet("));
     let automatic = source
         .replace(r#" sizing="form""#, "")
         .replace(r#" sizing="page""#, "");
-    assert!(!render(&automatic, true).contains("func routeSheetStyle("));
+    assert!(!render(&automatic, true).contains("func configureRouteSheet("));
     for invalid in [
         source.replace("form", "large"),
         source.replace("modal sizing", "fullscreen sizing"),
@@ -1399,14 +1438,14 @@ fn loaded_insets_follow_style_bindings_without_a_native_chain() {
                 .unwrap();
         let readers = exact_apple_session::inset_readers::inset_readers(&plan);
         let fixed = owner_policy(&plan);
-        assert!(!fixed.chain && readers.routed && fixed.routed);
+        assert!(!fixed.chain && readers.routed && fixed.insets.routed);
         assert_eq!(
             (readers.controller, readers.regions, readers.padding),
             (local, regions, padding),
             "{value}"
         );
         assert_eq!(
-            (fixed.enabled, fixed.regions, fixed.inset_padding),
+            (fixed.enabled, fixed.insets.regions, fixed.insets.padding),
             (local, regions, padding),
             "{value}"
         );

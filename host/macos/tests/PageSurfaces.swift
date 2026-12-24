@@ -12,7 +12,7 @@ func macScrollDocumentNode(_ view: NSView) -> UInt32? { view is ShiftedDocument 
 @MainActor func isExternallyHostedAppDialog(_ host: SessionView, _ id: UInt32) -> Bool {
   host.dialog == id
 }
-@MainActor func appOpenDialogsCount(_ host: SessionView) -> Int { host.dialog == nil ? 0 : 1 }
+@MainActor func appHasDialogSurfaces(_ host: SessionView) -> Bool { host.dialog != nil }
 func applyMacGroupedLines(_ host: SessionView, _ snapshot: Snapshot, _ ids: [UInt32]) {}
 func applyMacSectionHeaders(
   _ host: SessionView, _ snapshot: Snapshot, _ ids: [UInt32], changed: Set<UInt32>?
@@ -20,7 +20,10 @@ func applyMacSectionHeaders(
 
 struct ExactContentOwnerId { let node, generation: UInt32 }
 struct ExactSceneTransform {}
-enum SceneTable { case transform }
+struct ExactSceneControllerMargins {
+  let additional_top, additional_left, additional_bottom, additional_right: Float
+}
+enum SceneTable { case transform, controllermargins }
 struct ExactSceneNode {
   let frame: CGRect
   var x: CGFloat { frame.minX }
@@ -29,7 +32,11 @@ struct ExactSceneNode {
 }
 struct Snapshot {
   let entries = [(node: UInt32(1), modal_group: 1, column: 0)]
-  func row(_ id: UInt32, _ table: SceneTable) -> ExactSceneTransform? { nil }
+  func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
+    guard id == 1, table == .controllermargins else { return nil }
+    return ExactSceneControllerMargins(
+      additional_top: 12, additional_left: 6, additional_bottom: 14, additional_right: 4) as? T
+  }
   func node(_ id: UInt32) -> ExactSceneNode? {
     ExactSceneNode(
       frame: id == 3
@@ -49,6 +56,7 @@ extension SessionView {
 }
 
 final class AppRoutePane: NSView {
+  var routeAdjustment = NSEdgeInsets()
   weak var split: NSSplitView?
   var onLayout: (() -> Void)?
   let splitOwner: ExactContentOwnerId? = nil
@@ -58,7 +66,12 @@ struct RouteOwners {
   struct Mount { let generation: UInt32, pane: AppRoutePane }
   var mounts: [UInt32: Mount] = [:]
   var hasMounts: Bool { !mounts.isEmpty }
-  func pane(_ id: UInt32, _ generation: UInt32) -> NSView? { mounts[id]?.pane }
+  mutating func mount(_ pane: AppRoutePane, for id: ExactContentOwnerId) {
+    mounts[id.node] = Mount(generation: id.generation, pane: pane)
+  }
+  func pane(_ id: UInt32, _ generation: UInt32) -> NSView? {
+    mounts[id]?.generation == generation ? mounts[id]?.pane : nil
+  }
   func localOrigin(_ id: UInt32, _ generation: UInt32, _ origin: CGPoint) -> CGPoint { origin }
 }
 @MainActor enum MacInspector {
@@ -73,7 +86,7 @@ struct RouteOwners {
   return true
 }
 
-final class SheetWindow: NSWindow {
+final class SheetWindow: SampleWindow {
   var presented: [NSWindow] = []
   override var sheets: [NSWindow] { presented }
   weak var presenter: NSWindow?
@@ -128,7 +141,13 @@ MainActor.assumeIsolated {
     rule.frame = pageFrame
     precondition(rule.frame.width == 0)
     let id = ExactContentOwnerId(node: 1, generation: 1)
+    pane.additionalSafeAreaInsets = NSEdgeInsets(top: 3, left: 5, bottom: 7, right: 9)
     precondition(host.attachRoute(id, to: pane) && rule.window === sheet)
+    let applied = NSEdgeInsets(top: 15, left: 11, bottom: 21, right: 13)
+    precondition(NSEdgeInsetsEqual(pane.additionalSafeAreaInsets, applied))
+    pane.additionalSafeAreaInsets.bottom += 8
+    precondition(host.attachRoute(id, to: pane))
+    precondition(pane.additionalSafeAreaInsets.bottom == 29)
     precondition(host.placement(1, in: scene).grid.scale == backing)
     precondition(rule.frame.minY == 8 && host.appliedFrame(3, scene).minY == 8)
     let moved = rule.frame.width
@@ -145,6 +164,9 @@ MainActor.assumeIsolated {
     page.addSubview(container)
     rule.frame = scene.node(3)!.frame
     precondition(host.detachRoute(id, from: pane) && rule.window === document)
+    let remaining = NSEdgeInsets(top: 3, left: 5, bottom: 15, right: 9)
+    precondition(
+      NSEdgeInsetsEqual(pane.additionalSafeAreaInsets, remaining), "detach changed host insets")
     precondition(rule.frame.minY == 8)
     let detached = rule.frame.width
     host.dialog = 1

@@ -41,6 +41,14 @@ function blockedScroller(blocked) {
 export class RouteNode extends Node {
   scrollLeft = 0;
   scrollTop = 0;
+  appendChild(node) {
+    this.insertBefore(node, null);
+    return node;
+  }
+  scrollTo({left, top}) {
+    this.scrollLeft = left;
+    this.scrollTop = top;
+  }
   get isConnected() { return this.document.body.contains(this); }
   setAttribute(name, value) {
     super.setAttribute(name, value);
@@ -60,6 +68,7 @@ export class RouteNode extends Node {
     for(let n=this;n;n=n.parentElement)if(n.inert||n.getAttribute('inert')!==null||n.getAttribute('hidden')!==null||n.getAttribute('aria-hidden')==='true')return n;return null;
   }
   getClientRects(){return this.closest()?[]:[{}];}
+  checkVisibility(){return !this.closest();}
   querySelectorAll(selector){
     if (selector.startsWith(':is([data-k')) {
       const sections = /^:is\(([^)]*)\):not\((.*),:scope :is\(\2\) \*\)$/.exec(selector);
@@ -164,7 +173,7 @@ export async function compareRoute(p,path,skip=()=>false,crypto=globalThis.crypt
   for(let i=0;i<p.expected.length;i++)try{
     if(i){const s=p.steps[i-1];
       if(s.op==='reload'){for(const f of events.get('pagehide')||[])f({persisted:false});await settle();fetches=[];boot();}
-      else if(s.op==='back'||s.op==='forward')history.go(s.op==='back'?-1:1);
+      else if(s.op==='back'||s.op==='forward')history.go(s.op==='back'?-(s.by??1):1);
       else if(s.op==='reply')x.reply(s.ticket,replyFor(s,p.expected[i]));
       else if(s.op==='land')root.exact.land();
       else if(s.op==='quiet'){}

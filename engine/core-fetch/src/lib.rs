@@ -126,6 +126,7 @@ fn request(
         for ((name, _), (arg, ty)) in plan
             .fetch_parts(row.params)
             .zip(args.iter().zip(signature.params.iter()))
+            .filter(|((name, _), _)| plan.fetch_body_carries(row, name))
         {
             let shape = shapes
                 .shape(plan.source_param(ty).ty)
@@ -441,24 +442,4 @@ mod listed;
 pub use listed::{listed, listing};
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_host_without_a_serving_origin_explains_the_missing_grant() {
-        let source = r#"source load() -> string:
-  url "/api/text"
-  origin serving
-component App:
-  resource answer = load() as shape string
-  view:
-    text answer
-"#;
-        let plan = contract::compile(source).unwrap();
-        let error = request(&plan, &plan.fetches[0], &[], None).err().unwrap();
-        assert_eq!(
-            error.message(),
-            Some(format!("load: {}", Plan::MISSING_SERVING_ORIGIN).as_str())
-        );
-    }
-}
+mod tests;

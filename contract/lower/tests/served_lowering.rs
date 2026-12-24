@@ -7,6 +7,8 @@ use exact_plan::collection::{
 };
 use exact_plan::{PlanError, TypeKind};
 
+#[path = "../../../plan/tests/support/digests.rs"]
+mod digests;
 #[path = "../../../plan/build/digest.rs"]
 #[allow(dead_code)]
 mod format_digest;
@@ -50,10 +52,10 @@ fn selected(source: &str) -> (CollectionPlan, Vec<u8>) {
 
 /// Each origin corpus envelope's length, frame digest and SHA-256 prefix, pinned before
 /// a served collection was declarable: a program with no served collection keeps its
-/// envelope's bytes and digest.
+/// envelope's bytes and digest. The SHA-256 leaves out the two digests in the plan's header.
 const ORIGIN_ENVELOPES: &str = "\
-origin-collection 2429 0xa37941eec83b5cef bc8984254f50d9db
-origin-collection-set 2429 0xa37941eec83b5cef 0e39dddba3d86be1
+origin-collection 2429 0xa37941eec83b5cef ae10189899df16a7
+origin-collection-set 2429 0xa37941eec83b5cef a4414992fada4a96
 ";
 
 fn origin_envelope_rows() -> String {
@@ -63,9 +65,10 @@ fn origin_envelope_rows() -> String {
         let path = format!("{}/../corpus/{name}.contract", env!("CARGO_MANIFEST_DIR"));
         let (_, bytes) = selected(&std::fs::read_to_string(path).unwrap());
         let frame = u64::from_le_bytes(bytes[4..12].try_into().unwrap());
-        let hash = Sha256::digest(&bytes);
+        let length = bytes.len();
+        let hash = Sha256::digest(digests::without_digests(bytes));
         let prefix: String = hash[..8].iter().map(|b| format!("{b:02x}")).collect();
-        rows.push_str(&format!("{name} {} {frame:#018x} {prefix}\n", bytes.len()));
+        rows.push_str(&format!("{name} {length} {frame:#018x} {prefix}\n"));
     }
     rows
 }
@@ -340,6 +343,16 @@ fn a_paged_source_is_refused_at_each_single_reply_use() {
             ("lower-source-paged-resource", *line, *col)
         );
         assert!(error.message.contains("collection") && error.message.contains("remove `next`"));
+    }
+}
+
+#[test]
+fn a_collection_reads_its_source_once() {
+    let url = "  url \"https://products.example/items\"\n";
+    for lines in ["  live\n", "  live\n  next link\n"] {
+        let (id, _, message) = refusal(&edited(&[(url, &format!("{url}{lines}"))])).unwrap();
+        assert_eq!(id, "source-live-use", "{message}");
+        assert!(message.contains("collection `items` reads its source once"));
     }
 }
 

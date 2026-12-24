@@ -1,9 +1,10 @@
 //! A session runs one stack of solver frames between mutation turns.
-use crate::incremental::finished;
+use crate::incremental::{finished, Held};
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use crate::*;
+mod ask;
 mod cold;
 mod registry;
 mod shaping;
@@ -12,6 +13,8 @@ use alloc::{
     collections::{BTreeMap, LinkedList, VecDeque},
     rc::Rc,
 };
+pub(crate) use ask::Asking;
+pub(crate) use cold::Shared;
 pub use cold::{ColdContext, ColdObs};
 use core::cell::RefCell;
 pub(crate) use shaping::ShapeStore;
@@ -44,8 +47,11 @@ impl LayoutCheckpoints {
         self.advance(|budget| budget.charge(1).then_some(())).await
     }
 
-    pub(crate) async fn advance<T>(&self, mut step: impl FnMut(&mut Budget) -> Option<T>) -> T {
-        core::future::poll_fn(|_| {
+    pub(crate) fn advance<'a, T>(
+        &'a self,
+        mut step: impl FnMut(&mut Budget) -> Option<T> + 'a,
+    ) -> impl core::future::Future<Output = T> + 'a {
+        core::future::poll_fn(move |_| {
             let mut budget = self.0.get();
             if budget.remaining == 0 {
                 return core::task::Poll::Pending;
@@ -54,7 +60,6 @@ impl LayoutCheckpoints {
             self.0.set(budget);
             result.map_or(core::task::Poll::Pending, core::task::Poll::Ready)
         })
-        .await
     }
 }
 
@@ -103,6 +108,8 @@ pub struct LayoutWork {
     pub grid_ratio_items: u32,
     pub grid_limit_tracks: u32,
     pub flex_items: u32,
+    /// Items read for a container's content width.
+    pub content_width_items: u32,
     pub flex_baseline_items: u32,
     pub child_questions: u32,
     pub cyclic_leaf_maxima: u32,
@@ -295,12 +302,21 @@ pub(crate) enum CacheInput {
     Box(CacheKind, SpaceId, Epoch),
     Intrinsic(IntrinsicInput),
 }
+impl CacheInput {
+    pub(crate) fn release(self, arena: &FragmentArena) {
+        if let Self::Box(_, space, _) = self {
+            arena.release_space(space);
+        }
+    }
+}
 pub(crate) struct ActiveFrame {
     pub(crate) poolable: bool,
     pub(crate) solver_id: Solver,
     pub(crate) node: NodeKey,
-    pub(crate) caller: Option<(NodeKey, Solver, Epoch, u64)>,
+    pub(crate) caller: Option<Caller>,
     pub(crate) run_serial: u64,
+    /// The serial it shares with an earlier run (`Caller::joined`).
+    pub(crate) joins: Option<u64>,
     pub(crate) input: CacheInput,
     pub(crate) solver: Box<dyn SolverFrame>,
     pub(crate) shaping: Vec<ShapeResult>,
@@ -340,16 +356,21 @@ pub(crate) struct Work {
     pub(crate) root: Option<FragmentId>,
     pub(crate) preserve_layout_root: bool,
     pub(crate) record_observations: bool,
-    pub(crate) warm_same_space: bool,
-    pub(crate) used_cold: bool,
-    pub(crate) dirty_prev: Vec<(NodeKey, FragmentId)>,
     /// Nodes whose cold-inline path declined dynamically during this layout run.
     pub(crate) cold_declined: NodeMarks,
-    pub(crate) intrinsic_memos: crate::pages::Pages<(bool, MinMaxSizes)>,
+    pub(crate) intrinsic_memos: cold::WidthMemos,
+    /// The turn and the environment `intrinsic_memos` were read in.
+    pub(crate) memos_of: (Epoch, EnvRevision),
     pub(crate) cold_obs: cold::ColdObsSink,
     /// What the box of the frame on top saved, while it is read: that frame waits. Only
     /// a solver that resumes knows its type.
     pub(crate) resuming: core::cell::Cell<Option<Box<dyn core::any::Any>>>,
+    /// The serial the root's runs share.
+    pub(crate) joins: Option<u64>,
+    /// A question asked inside a cold run is being answered: an empty stack is not the root's.
+    pub(crate) nested: bool,
+    /// The levels a cold run may descend, less those of the cold runs it is asked inside.
+    pub(crate) cold_depth: u8,
     pub(crate) next_run: u32,
     pub(crate) posting: Option<Box<dyn shaping::ShapePost>>,
     pub(crate) requested: usize,
@@ -380,6 +401,19 @@ impl Drop for Work {
     }
 }
 impl Work {
+    /// Starts a run whose content widths hold for `of`, with those of the last run if `kept`.
+    pub(crate) fn keep_memos(
+        &mut self,
+        arena: &FragmentArena,
+        kept: bool,
+        of: (Epoch, EnvRevision),
+    ) {
+        if !kept {
+            self.intrinsic_memos.forget(arena);
+        }
+        self.memos_of = of;
+    }
+
     #[inline]
     pub(crate) fn pool_slot(solver: Solver) -> Option<usize> {
         match solver {
@@ -431,9 +465,7 @@ impl Work {
             return false;
         }
         if let Some(frame) = self.stack.pop() {
-            if let CacheInput::Box(_, space, _) = frame.input {
-                arena.release_space(space)
-            }
+            frame.input.release(arena);
             return false;
         }
         if self.diff.take().is_some() {
@@ -483,9 +515,14 @@ pub(crate) struct JobState {
     pub(crate) leaf_memos: crate::pages::Pages<LeafMemo>,
     pub(crate) accepted_roots: Pages<(SpaceId, Solver, FragmentId)>,
     pub(crate) patched_live: crate::receipt::PatchedLive,
+    /// What [`LayoutJob::accepted_fragment`] found, which each operation that can change the
+    /// accepted layout or free a fragment of it empties.
+    pub(crate) placed: RefCell<HashMap<NodeKey, Option<FragmentId>>>,
     /// For each node above a patched boundary, how many lie below it.
     pub(crate) patched_above: Pages<u32>,
     pub(crate) any_patched_descendant: bool,
+    /// Whether a record may hold what a measuring frame asked.
+    pub(crate) any_standing: bool,
     pub(crate) txn: crate::incremental::TxnState,
     pub(crate) bookmarks: crate::incremental::Bookmarks,
     pub(crate) pass_serial: u64,
@@ -497,7 +534,6 @@ pub(crate) struct JobState {
     pub(crate) retired: RetiredWork,
     pub(crate) reclaim_next: bool,
     pub(crate) accepted: Option<FragmentId>,
-    pub(crate) last_layout_used_cold: bool,
     pub(crate) cancellations: u32,
     pub(crate) shaping: Option<Box<dyn ShapeStore>>,
     pub(crate) shaper: Option<Box<dyn Shaper>>,
@@ -550,7 +586,7 @@ impl<T: LayoutTree> LayoutJob<T> {
     /// rest of the batch and then ask the root, and a refusal this call would have
     /// returned is that poll's. A write that arrives while the batch is applied waits
     /// behind it and delays the root by nothing.
-    /// Public for tests and the corpus: no product lays out outside a turn.
+    /// For the build-time bake, tests and the corpus: a running product lays out in turns.
     pub fn start(
         &mut self,
         node: NodeKey,
@@ -569,6 +605,7 @@ impl<T: LayoutTree> LayoutJob<T> {
             .checked_add(1)
             .expect("job counter exhausted");
         let mut work = self.state.work();
+        work.keep_memos(&self.state.arena, false, Default::default());
         let root = Question {
             solver,
             node,
@@ -583,326 +620,49 @@ impl<T: LayoutTree> LayoutJob<T> {
         self.state.current = Some(work);
         Ok(())
     }
-    /// The epoch `node` is asked at. A boundary that held below `node` left every
-    /// answer cached for it, at any space, holding what the boundary replaced: the first
-    /// question after that retires them all by advancing the node's own epoch.
-    #[inline]
-    fn retire_patched(&mut self, node: NodeKey) -> Epoch {
-        if !self.state.any_patched_descendant {
-            return self.tree.epoch(node);
-        }
-        self.retire_patched_slow(node)
-    }
-
+    /// Before `node` is laid out again: advances its own epoch, so that what it asks its
+    /// children is recorded afresh and joins no earlier run.
     #[inline(never)]
-    fn retire_patched_slow(&mut self, node: NodeKey) -> Epoch {
-        let patched = self.state.caches.observation(&node);
-        if patched.is_some_and(|o| o.has_patched_descendant) {
-            self.save_observed_for_txn(node);
-            self.state
-                .caches
-                .observation_mut(&node)
-                .unwrap()
-                .has_patched_descendant = false;
-            let old_epoch = self.tree.epoch(node);
-            let edits = self.tree.mutations().expect("patched trees accept writes");
-            if old_epoch != edits.turn() {
-                if self.state.txn.active {
-                    let undo = crate::incremental::TxnUndo::Epoch {
-                        key: node,
-                        old_epoch,
-                    };
-                    self.state.txn.undo.push(undo);
-                }
-                edits.touch_local(node);
+    fn retire(&mut self, node: NodeKey) {
+        self.state.save_observed_for_txn(node);
+        self.state.caches.observation_mut(&node).unwrap().held = Held::Nothing;
+        let old_epoch = self.tree.epoch(node);
+        let edits = self.tree.mutations().expect("patched trees accept writes");
+        if old_epoch != edits.turn() {
+            if self.state.txn.active {
+                let undo = crate::incremental::TxnUndo::Epoch {
+                    key: node,
+                    old_epoch,
+                };
+                self.state.txn.undo.push(undo);
             }
+            edits.touch_local(node);
         }
-        self.tree.epoch(node)
     }
 
-    #[inline(never)]
     pub(crate) fn ask(
         &mut self,
         work: &mut Work,
-        mut q: Question,
+        q: Question,
         budget: Option<&mut Budget>,
     ) -> Result<(), LayoutRefusal> {
-        if !self.tree.contains(q.node) {
-            return Err(LayoutRefusal::UnknownNode);
+        if !self.state.renew(&self.tree, q.node) {
+            self.retire(q.node);
         }
-        if work.stack.is_empty() && self.tree.has_unread_keywords(q.node) {
-            return Err(LayoutRefusal::MisplacedFlexItemKeywords);
-        }
-        let writing = match &q.kind {
-            QuestionKind::Layout(space) | QuestionKind::Measure(space) => space.writing,
-            QuestionKind::Intrinsic(input) => input.writing,
-        };
-        if writing.mode.is_unsupported() {
-            return Err(LayoutRefusal::UnsupportedWritingMode);
-        }
-        self.tree.check_subtree(q.node)?;
-        // A column container and the block flow it measures at the same
-        // node answer different questions, including on a cache hit.
-        if q.solver == Solver::Block
-            && self.tree.style(q.node).establishes_columns()
-            && !work
-                .stack
-                .last()
-                .is_some_and(|caller| caller.node == q.node)
-        {
-            q.solver = Solver::Columns;
-        }
-        let caller = work
-            .record_observations
-            .then(|| {
-                work.stack
-                    .last()
-                    .map(|f| (f.node, f.solver_id, self.tree.epoch(f.node), f.run_serial))
-            })
-            .flatten();
-        let kind = if matches!(q.kind, QuestionKind::Measure(_)) {
-            CacheKind::Measure
-        } else {
-            CacheKind::Layout
-        };
-        if let QuestionKind::Layout(space) | QuestionKind::Measure(space) = &mut q.kind {
-            if !(work.preserve_layout_root && work.stack.is_empty()) {
-                space.layout_root = work.stack.is_empty();
-            }
-            if let Some(leaf) = self
-                .registry
-                .leaf
-                .filter(|_| self.tree.has_measured_leaf(q.node))
-            {
-                (leaf.apply_offer)(&self.tree, q.node, space)?;
-            }
-        }
-        let epoch = self.retire_patched(q.node);
-        let input = match &mut q.kind {
-            QuestionKind::Layout(space) | QuestionKind::Measure(space) => {
-                let deps = self.tree.deps(q.node);
-                // The grid's row sizing reads the minimum offer even without a percentage.
-                let grid_reads;
-                let deps =
-                    if q.solver == Solver::Grid && space.available[1] == Available::MinContent {
-                        grid_reads = SubtreeDeps {
-                            available_block: 1,
-                            ..*deps
-                        };
-                        &grid_reads
-                    } else {
-                        deps
-                    };
-                space.normalize_in_place(deps, self.tree.hints(q.node));
-                let flex_measure_hit = kind == CacheKind::Measure
-                    && q.solver == Solver::Flex
-                    && self.has_builtin_solver(Solver::Flex);
-                if let Some(cache) = (!self.state.caches.is_empty())
-                    .then(|| self.state.caches.get(&q.node))
-                    .flatten()
-                {
-                    if let Some(id) = self.state.arena.lookup_normalized_space(space) {
-                        let hit = cache.lookup(q.solver, kind, (id, epoch)).or_else(|| {
-                            flex_measure_hit
-                                .then(|| cache.lookup(q.solver, CacheKind::Layout, (id, epoch)))
-                                .flatten()
-                        });
-                        if let Some((frag_id, proof)) = hit {
-                            let answer = FrameAnswer::Layout(frag_id);
-                            if work.record_observations && caller.is_some() {
-                                self.record_observation(
-                                    caller,
-                                    q.node,
-                                    q.solver,
-                                    CacheInput::Box(kind, id, epoch),
-                                    answer,
-                                    None,
-                                );
-                            }
-                            self.state.arena.retain(frag_id);
-                            work.answer = Some(Ok(answer));
-                            work.answer_proof = Some(proof);
-                            return Ok(());
-                        }
-                        self.state.arena.retain_space(id);
-                        CacheInput::Box(kind, id, epoch)
-                    } else {
-                        let id = self.state.arena.intern_normalized_space(space);
-                        CacheInput::Box(kind, id, epoch)
-                    }
-                } else {
-                    let id = self.state.arena.intern_normalized_space(space);
-                    CacheInput::Box(kind, id, epoch)
-                }
-            }
-            QuestionKind::Intrinsic(i) => {
-                i.epoch = epoch;
-                *i = i.normalize_for(
-                    q.solver,
-                    self.tree.deps(q.node),
-                    self.tree.hints(q.node),
-                    self.tree.style(q.node),
-                    self.tree.has_measured_leaf(q.node),
-                );
-                if let Some(sizes) = self
-                    .state
-                    .caches
-                    .get(&q.node)
-                    .and_then(|cache| cache.intrinsic(q.solver, *i))
-                {
-                    let answer = FrameAnswer::Intrinsic(sizes);
-                    if work.record_observations && caller.is_some() {
-                        self.record_observation(
-                            caller,
-                            q.node,
-                            q.solver,
-                            CacheInput::Intrinsic(*i),
-                            answer,
-                            None,
-                        );
-                    }
-                    work.answer = Some(Ok(answer));
-                    return Ok(());
-                }
-                CacheInput::Intrinsic(*i)
-            }
-        };
-        let leaf_source = if self.tree.has_leaf_storage()
-            && matches!(q.solver, Solver::Block | Solver::Flex | Solver::Grid)
-        {
-            self.tree.leaf_source(q.node)
-        } else {
-            None
-        };
-        if let Some(source) = leaf_source {
-            let Some(leaf) = self.registry.leaf else {
-                if let CacheInput::Box(_, id, _) = input {
-                    self.state.arena.release_space(id);
-                }
-                return Err(LayoutRefusal::UnlinkedSolver("measured leaf"));
-            };
-            if let Some(budget) = budget.filter(|b| b.remaining > 0) {
-                budget.charge(1);
-                let key = match input {
-                    CacheInput::Box(_, s, e) => Some((s, e)),
-                    _ => None,
-                };
-                let ctx = StepContext {
-                    prior: None,
-                    tree: &self.tree,
-                    arena: &self.state.arena,
-                    node: q.node,
-                    key,
-                    child: None,
-                    child_proof: None,
-                    provisional: None,
-                    shaping: &[],
-                    inline_cache: None,
-                };
-                let res = (leaf.answer)(
-                    &q.kind,
-                    source.map(Rc::as_ref),
-                    &ctx,
-                    epoch,
-                    &mut self.state.leaf_memos,
-                    budget,
-                );
-                match res {
-                    Ok(answer) => {
-                        self.finish_inline_answer(work, caller, q.node, q.solver, input, answer);
-                        return Ok(());
-                    }
-                    Err(e) => {
-                        if let CacheInput::Box(_, id, _) = input {
-                            self.state.arena.release_space(id);
-                        }
-                        return Err(e);
-                    }
-                }
-            }
-            let solver = (leaf.frame)(&q.kind, source.cloned());
-            work.stack.push(ActiveFrame {
-                poolable: false,
-                solver_id: q.solver,
-                node: q.node,
-                caller,
-                run_serial: 0,
-                input,
-                solver,
-                shaping: Vec::new(),
-                provisional: None,
-            });
-            self.state.enter(&self.tree, work);
-            return Ok(());
-        }
-        let save_root_cold = budget.is_none()
-            && work.stack.is_empty()
-            && self.registry.is_default()
-            && self.tx_root_cold_ok(work, &q, input)
-            && Work::pool_slot(q.solver).is_some();
-        if self.registry.is_default() {
-            if let Some(budget) = budget.filter(|b| {
-                b.remaining > 0
-                    && (!work.record_observations
-                        || self.state.bookmarks.get(&q.node).is_none()
-                        || (q.solver == Solver::Grid
-                            && self.tree.style(q.node).display.is_grid_lanes()))
-            }) {
-                if let Some(outcome) = self.try_ask_inline(work, &q, input, budget) {
-                    match outcome {
-                        Ok(answer) => {
-                            self.finish_inline_answer(
-                                work, caller, q.node, q.solver, input, answer,
-                            );
-                            return Ok(());
-                        }
-                        Err(e) => {
-                            if let CacheInput::Box(_, id, _) = input {
-                                self.state.arena.release_space(id);
-                            }
-                            return Err(e);
-                        }
-                    }
-                }
-            }
-        }
-        let (frame, poolable) = if let Some(answer) = self.registry.configured_frame(&q) {
-            (answer, false)
-        } else {
-            let solver = work
-                .pop_pooled_frame(q.solver, q.node, &q.kind)
-                .map_or_else(|| self.registry.factory(q.solver)(q.node, &q.kind), Ok);
-            (solver, true)
-        };
-        match frame {
-            Ok(solver) => {
-                if save_root_cold {
-                    work.root_cold = Some(q.kind);
-                }
-                work.stack.push(ActiveFrame {
-                    poolable,
-                    solver_id: q.solver,
-                    node: q.node,
-                    caller,
-                    run_serial: 0,
-                    input,
-                    solver,
-                    shaping: Vec::new(),
-                    provisional: None,
-                });
-                self.state.enter(&self.tree, work);
-                Ok(())
-            }
-            Err(e) => {
-                if let CacheInput::Box(_, id, _) = input {
-                    self.state.arena.release_space(id)
-                }
-                Err(e)
-            }
+        self.asking().ask(work, q, budget)
+    }
+    /// The job as a question holds it: its tree is only read.
+    #[inline]
+    pub(crate) fn asking(&mut self) -> Asking<'_, T> {
+        Asking {
+            tree: &self.tree,
+            registry: &self.registry,
+            state: &mut self.state,
         }
     }
     /// Public for tests and the corpus: no product lays out outside a turn.
     pub fn cancel(&mut self) {
+        self.state.deferred.collecting = None;
         if let Some(work) = self.state.abandoned() {
             self.state.retire(work);
             self.state.cancellations = self.state.cancellations.saturating_add(1)
@@ -1037,7 +797,6 @@ impl<T: LayoutTree> LayoutJob<T> {
     /// Accepts the layout `work` finished, whose receipt is `receipt`.
     fn accept(&mut self, mut work: Box<Work>, receipt: LayoutReceipt) -> Poll {
         let root = work.root.take().unwrap();
-        self.state.last_layout_used_cold = work.used_cold;
         if let Some(old) = self.state.accepted.replace(root) {
             self.state.arena.release(old)
         }
@@ -1053,7 +812,7 @@ impl<T: LayoutTree> LayoutJob<T> {
     /// finished: where one call does not apply them all, the polls after it apply the
     /// rest of that batch and the last of them answers. A poll with no layout in
     /// flight applies what is queued.
-    /// Public for tests and the corpus: no product lays out outside a turn.
+    /// For the build-time bake, tests and the corpus: a running product lays out in turns.
     pub fn step(&mut self, budget: &mut Budget) -> Poll {
         finished!(self, "step", "batch of writes", "layout");
         while budget.remaining > 0 {
@@ -1159,7 +918,7 @@ impl<T: LayoutTree> LayoutJob<T> {
             }
             if let Some(kind) = self.state.current.as_mut().unwrap().root_cold.take() {
                 let mut w = self.state.current.take().unwrap();
-                match self.try_root_cold(&mut w, kind, budget) {
+                match self.asking().try_root_cold(&mut w, kind, budget) {
                     Some(Ok(())) => {
                         self.state.current = Some(w);
                         continue;
@@ -1266,23 +1025,22 @@ impl JobState {
     pub(crate) fn work(&mut self) -> Box<Work> {
         let mut work = self.spare_work.take().unwrap_or_default();
         work.release = Some(self.retired.clone());
+        work.cold_depth = cold::COLD_DEPTH;
         work
     }
     pub(crate) fn recycle_work(&mut self, mut work: Box<Work>) {
         work.release = None;
         work.answer_proof = None;
         work.root_cold = None;
+        work.joins = None;
         work.preserve_layout_root = false;
         work.record_observations = false;
-        work.warm_same_space = false;
-        work.used_cold = false;
         fn trim<T>(v: &mut Vec<T>, max: usize) {
             v.clear();
             if v.capacity() > max {
                 *v = Vec::new();
             }
         }
-        trim(&mut work.dirty_prev, 64);
         trim(&mut work.stack, 32);
         for slot in &mut work.frame_pool {
             slot.truncate(4);
@@ -1292,7 +1050,6 @@ impl JobState {
         }
         work.cold_declined.reclaim(&self.arena);
         work.cold_obs.recycle();
-        core::mem::take(&mut work.intrinsic_memos).retire(&self.arena);
         work.next_run = 0;
         work.requested = 0;
         work.received = 0;
@@ -1308,7 +1065,19 @@ impl JobState {
     /// The job owns the cursor throughout the call. Inlining leaves no extra unwind frame.
     #[inline(always)]
     pub(crate) fn step_frame(&mut self, tree: &dyn LayoutTree, budget: &mut Budget) -> FrameStep {
-        let w = self.current.as_mut().unwrap();
+        let mut w = self.current.take().unwrap();
+        let next = self.step_top(&mut w, tree, budget);
+        self.current = Some(w);
+        next
+    }
+    /// Steps the frame on top of `w`.
+    #[inline(always)]
+    pub(crate) fn step_top(
+        &self,
+        w: &mut Work,
+        tree: &dyn LayoutTree,
+        budget: &mut Budget,
+    ) -> FrameStep {
         debug_assert!(
             w.resuming.get_mut().is_none(),
             "a frame stepped before what its box saved is read"
@@ -1345,8 +1114,6 @@ impl JobState {
         Self {
             session,
             generation,
-            caches: Pages::with_first_page_capacity(64),
-            leaf_memos: Pages::with_first_page_capacity(64),
             ..Default::default()
         }
     }

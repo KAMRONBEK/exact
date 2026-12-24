@@ -20,9 +20,14 @@ exact --static-web build apps/web-fixture/counter --out target/site/counter --js
 exact --static-web build apps/hello --out target/site/left --fragment left --json
 ```
 
-The output destination must be new. A build stages all its files beside that
-destination and renames the complete directory into place. An existing path
-is refused, so a failed build cannot erase a served site or unrelated files.
+The output destination must be new, or a directory that an earlier build
+from the same app folder wrote there. An added or edited file makes the
+build refuse, and so can a removed one. The build also needs the hidden
+`.exact-build-*.json` record left beside the directory by that build. Any
+other existing path is refused, so a build does not replace unrelated files.
+A build stages all its files beside the destination and renames the complete
+directory into place. A rebuild first moves the old site aside, and tries to
+move it back if the new one cannot be put in place.
 `/` becomes `index.html`; a literal route `/about` becomes `about/index.html`.
 Unknown URLs use the emitted `404.html`, under the static host's 404 convention.
 An authored `notfound render=build` route is settled at an unmatched URL and
@@ -39,9 +44,10 @@ build says the added route needs build-time rendering, add
 entry named `notfound`.
 
 `--fragment left` writes content for an existing element with `id="left"`.
-Insert `index.html` inside that element. The fragment emits no ids, head or
-document shell. Its host typography is scoped with `@scope (#left)`. Authored
-styles belong to the emitted elements. A second mount gets a different root id.
+Insert `index.html` inside that element. The fragment omits the host element,
+head and document shell. Its host typography is scoped with `@scope (#left)`.
+Authored styles belong to the emitted elements. Build each mount with a
+different root id so generated login form ids stay unique.
 
 For a browser test, build a standalone page with `--dev --test-hooks`.
 The page exposes its data and lets the runner replace replies. Serve it only
@@ -58,7 +64,11 @@ with `--fragment`, `--embed` or `--agent-manifest`.
   replacement value or promise, or return `run()` to call the app. Use the
   browser's request controls for HTTP sources.
 
-The manifest supplies `name` and optional `lang` (English when absent).
+The manifest supplies `name` and optional `lang`. The initial `<html lang>`
+defaults to the base `strings` table's locale, or `en` without tables. A live
+page with a `setLocale` picker always starts in the base language. A
+right-to-left base adds `dir="rtl"` even when the manifest overrides its
+language tag. A generated 404 page uses `lang` or `en` and omits `dir`.
 The compiler also requires its normal `app.id` and `app.name`. The document
 leaves colour scheme to the browser and uses system typography. The empty
 data favicon prevents a second network request without shipping an icon.
@@ -196,13 +206,15 @@ no entries. If no modules qualify, the table is empty.
 | `web.repeated-active-site` | For a repeated active site without per-instance lowering, move the named site outside its loop. Routed and live-resource rows can use keyed instances. The refusal carries the active site’s source range. |
 | `web.credential-in-address` | Give password, payment card and one-time-code fields their own actions and slots. Send them in request bodies and keep them out of route addresses, request URLs and URL-valued node properties. The refusal points to both the address and the credential field. |
 | `web.input-invalid` | Give every declared snapshot URL a matching route pattern besides notfound. Repair malformed JSON, a missing name, invalid lang, Contract source, unresolved source graph, an input outside the app tree or duplicate route output. Restore source text needed for development provenance. |
+| `web.input-invalid` (local image) | An `image` element’s local `assets/` URL in the initial HTML must reach a published asset, directly or through a redirect. [Choose among complete literal paths](ELEMENTS-AND-STYLES.md#text-dates-images-and-lists) so the publisher can include every file. |
 | `web.input-invalid` (image alternative) | Describe the image with `alt` or `aria-label`. Both can read state. Whitespace alone does not count. To use a caption, set `aria-labelledby` to its fixed `id`. The caption text can change. For decoration, use `alt=""` or `aria-hidden=true`. A named control hides a bare symbol such as `image "symbol:add"` from assistive technology. An empty `alt` or `aria-label` conflicts with `role="img"`, `aria-hidden=false` or `tabindex`. |
 | `web.input-invalid` (unnamed dialog) | Give each `dialog` element and each element with a literal `dialog` or `alertdialog` role a nonblank `aria-labelledby`, `aria-label` or `title`. You can bind `aria-label` or `title` to state. To use a heading, reference its fixed `id` with `aria-labelledby`. A `dialog role="alertdialog"` with just `text "Discard changes?"` followed by `button "Cancel"` takes its name from the literal title. A blank `aria-label`, a `gap` on the dialog or a message after the button disables that fallback. |
 | `web.url-continuity` | Restore the removed page, or declare `redirect "<url>" -> <route>` for it in `routes`. A build with `--previous DIRECTORY` refuses a `pages=` URL the earlier build published unless this build publishes it, a literal route matches it or a declared redirect covers it. |
 | `web.environment`: inputs | Supply an existing readable app, manifest and source inputs. |
-| `web.environment`: output | Choose a new destination; restore parent-directory write access or disk space for staging, artifact writes and publication. Correct a system clock before the Unix epoch. |
+| `web.environment`: output | Move or delete the existing output, or choose a new destination; restore parent-directory write access or disk space for staging, artifact writes and publication. Correct a system clock before the Unix epoch. |
 | `web.environment`: measurement | Restore Brotli measurement as named by the failing step. |
 | `web.environment`: provenance encoding | Rebuild if development-table serialization fails. |
+| `toolchain.*` | A tool that the app needs, such as the TypeScript checker, cannot be installed or started on this computer. The finding says what failed. Repair that, then run the command again. |
 | `web.rust-bake-type` | Match the Rust answer's field names and order to its declared shapes, and supply values of the declared types. |
 | `web.rust-bake-plan` | Check that the plan selects a Rust data source, that the build can fold resource reads into the plan and that the initial render settles. The message identifies which step failed. |
 | `web.rust-bake-carrier` | Give each Rust resource arguments known when the site is built. Resources that refresh or take runtime arguments need a runtime carrier, as do app mutations. |
@@ -221,9 +233,9 @@ no entries. If no modules qualify, the table is empty.
 | `web.usage` | Use `exact --static-web build APP --out DIRECTORY`. Start fragment ids with an ASCII letter or `_`, then use ASCII letters, digits, `_` or `-`. |
 | `web.region-fallback` (warning) | The build published the full route session. To publish active regions, fix the reason given for refusing the region build. |
 | `web.share-target-get` (warning) | The static site receives shares by GET. Use distinct query parameter names for the shared title, text and URL. The web manifest omits file fields. |
-| `web.motion-ignored` (warning) | The app declares `-exact-exit-animation` or `-exact-layout-transition`, which the web does not play. A node with an exit is removed at once and a layout change is immediate. The notice gives each style's count in the source. See [elements and styles](ELEMENTS-AND-STYLES.md). |
+| `web.motion-ignored` (warning) | The browser skips a layout transition or an exit without independent scale factors. The change takes effect immediately. The notice gives each style's count in the source. See [elements and styles](ELEMENTS-AND-STYLES.md). |
 | `web.ts-check-skipped` (warning) | The build skipped checking `app.ts` against its Contract source signatures. Set `EXACT_TS_TOOLS_DIR` to the directory containing the TypeScript tools (esbuild and `tsc`), or install them in the versioned folder in `exact/ts-tools` under `$XDG_CACHE_HOME` or `$HOME/.cache`. |
-| `web.control-readonly` (warning) | The text field defaults to read-only because it has a bound `value`, no `input=` or `change=` handler and no `readonly=`. To allow edits, add one of those handlers or set `readonly=false`. |
+| `web.control-readonly` (warning) | The text field defaults to read-only because it has a bound `value`, no `input=`, `change=` or `compositionend=` handler and no `readonly=`. To allow edits, add one of those handlers or set `readonly=false`. |
 | `web.kept-values-disabled` (warning) | A routed publication with a sensitive field keeps no component values in browser history entries. The build checks for `type="password"` and for `autocomplete` tokens starting with `cc-` or matching `one-time-code`, `current-password`, `new-password`, `off`, `transaction-currency` or `transaction-amount`. It also treats a field as sensitive if it cannot rule out those values. |
 
 Requirement refusals carry their declaration or dependent node's compiler
@@ -353,6 +365,24 @@ creates no replacement DOM and does not rewrite initial text.
 
 ## Routes and URLs
 
+### Loading client routes
+
+Keep the default route documents when each link should show its own markup
+before JavaScript arrives. With `"web_routes": {"client_shell": true}` in
+`app.json`, client routes share the root page's initial markup. A URL with
+its own document for a page head or a `web_entries` entry keeps that document.
+
+On eligible release builds, the shell requests the linked view and the
+shared runtime together. A stack can also load views for earlier visits.
+Other large views load on first use, so opening an unvisited screen can
+require a connection. A failed download can be retried on the next press.
+Direct comparisons such as `if top(nav).name == "item":` let the build
+identify a route's view without rendering it. A derived condition can
+leave that view in the shared script. Shells with extra documents, route
+guards, declared tabs or no qualifying views keep their cached scripts.
+To see which modules a build produced, inspect
+`result.regions` in the output of `exact --static-web build APP --out dist --json`.
+
 ### Escaped paths and redirects
 
 The default `location` reader requires each literal to be an identifier.
@@ -411,6 +441,19 @@ reject `path("item", code)` because `code` could be `"new"`. If any two
 patterns with captures overlap, the app checks dynamic values when it builds
 the path, even for fully literal reservations.
 
+### Request rendering
+
+A Rust server can send an anonymous `render=request` page with its HTTP data already visible.
+Use [the request fixture](tests/route-requests/app.contract) for a detail page with two reads
+and a link back to the list. Publish the static files as usual. Call
+`exact_static_web::request::prepare` once with the app directory. Pass that server, the encoded
+path and query, `Limits` and a fetch function to `request::render_compiled` for each page request.
+
+- The function receives a single `Get` and returns an `Upstream` with status, headers and a readable body. Send only the supplied headers. Disable redirects and cookies. Apply `Get::deadline` to connection setup and each read. Independent GETs can run concurrently. A fetch timeout gives the page a failure with code `timeout`. The server returns 504 if the whole render runs out of time.
+- For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Keep `answer.refusal` in server logs. For `None`, use the published route, including the shell for a guard that needs browser state.
+- Request documents contain no activation script. Use ordinary links. A request view with button handlers needs the published shell. A guard that reads persisted state or an account runs in the browser. The renderer refuses a request graph with app calls, account data, persisted state, timers, viewport or clock reads even when the page does not display them.
+- Handle an unavailable answer on the page you send with `failed(first) ? "Unavailable" : first.value` to keep the page status. For details, match `failure(first)` and read its `code` and `reason` fields. If only a covered page or an unselected tab handles the failure, the server returns 502.
+
 ### URL snapshots
 
 `apps/web-fixture/products` keeps the product list and filters, excluding cart
@@ -455,6 +498,48 @@ document initializes transient app state and starts its resource requests.
 Compatible visit history comes from the browser's entries, including visit
 slots on scalar routes.
 
+### Slide between pages in one document
+
+For a web app with a single stack, set `web_routes` in the web app’s `app.json`.
+
+```json
+{
+  "app": {"id": "dev.exact.pages", "name": "Pages"},
+  "web_routes": {"client_shell": true, "transition": "slide"}
+}
+```
+
+Serve the generated `index.html` at every route and serve the files under `assets/` at their own paths. Bind the button’s `press` directly to an action on `App` that only writes the router. Pass the current router to `push` or `back`. A shared component’s action prop can have different effects at each use, so the publisher cannot always select a slide for it.
+
+This example slides Detail in from the right and slides its snapshot out on Back. The browser can show the snapshot even after the app releases the visit.
+
+```contract
+routes nav:
+  home "/":
+    detail "/detail"
+
+component App:
+  action showDetail(url: string):
+    nav = push(nav, url)
+  action returnHome:
+    nav = back(nav)
+  view:
+    main navigationKey=top(nav).id.toString() width="100%" height="100%":
+      for entry in stack(nav) key=entry.id:
+        if entry.name == "home":
+          column navigationKey=entry.id.toString() position="absolute" inset=0 background-color="light-dark(#114488, #113355)":
+            h1 "Home"
+            button "Open" press=showDetail("/detail")
+        if entry.name == "detail":
+          column navigationKey=entry.id.toString() position="absolute" inset=0 background-color="light-dark(#ffaa33, #774400)" testId="detail":
+            h1 "Detail"
+            button "Return" press=returnHome
+```
+
+Browser Back and Forward play the same 280 ms slide when they remove or add one visit. A new navigation can interrupt it. The browser suspends pointer hits on the captured page during the slide. Turning on reduced motion ends a running slide and skips new ones. Browsers without typed view transitions change pages immediately.
+
+Use one standalone client stack without tabs, splits or modal routes. Document loads, links and actions that also change other state keep their usual behavior. Omit `transition` for native targets or to publish without the slide script and CSS.
+
 ## Elements and input
 
 ### Element references
@@ -478,17 +563,28 @@ Outside grouped lists, a button's `destructive=true` selects the system-red
 role from the kernel's neutral column. The document selects the rule for
 buttons that can use it. An authored button color supplies its own ink.
 
-### Committed input and action parameters
+### Text input and composition
 
-Text input events carry committed text. The platform owns marked text:
-compositionstart takes ownership, composing input does not invoke an action,
-and compositionend invokes it with the final value. A trailing
-input reconciles bindings without invoking the action again. The next beforeinput
-or compositionstart begins a new edit. Value projections preserve marked text.
-After every action the field reconciles with its binding, including bindings whose
-state the action never writes. Value and text setters run only when their values
-differ, so an unchanged assignment makes no DOM write. Event adaptation is
-platform glue; action bodies and binding expressions are printed from the plan.
+A text field's `input` action runs each time a composition changes the text.
+Confirming the same text does not run it again. The browser keeps the marked
+text and selection until the composition ends, even if an action changes the
+field's bound value.
+
+To act when a composition ends, such as to look up a confirmed word, set
+`compositionend` on a plain text `input` or `textarea`, as in
+`input value=draft input=edit compositionend=finish aria-label="Word"`.
+The action runs at most once per composition. Confirming unchanged text
+still triggers it. You can use `compositionend` without `input`.
+
+In `action finish(value: string, e: CompositionEvent)`, `value` is the full
+text of the field before Exact applies any deferred write. The optional
+second parameter supplies `e.data`, the committed segment or an empty string
+on cancellation.
+
+With only an `input` handler, Exact restores the bound value at the end of
+an edit if the handler leaves that value unchanged. With only a `change`
+handler, the field keeps its draft until it loses focus or the bound value
+changes. Exact skips DOM writes when the displayed value already matches.
 
 #### Focus commands and textareas
 
@@ -536,8 +632,11 @@ focusable. Both the static projection and the live templates emit
 `appearance="none"` clears the background, border and padding and inherits
 the font and color. Authored styles override these defaults. The browser
 still handles Tab, Enter, Space, focus and the button role.
-A constant `disabled` is the `disabled` attribute; a computed one is
-refused. A covered entry's content is `inert`, as the scene reads it: its
+A button with `disabled=(count == 0)` has the HTML `disabled` attribute
+while the count is zero. When the count changes, the browser adds or removes
+the attribute on the same button.
+
+A covered entry's content is `inert`. Its
 navigation key differs from its outlet's. Only documents with entries carry the
 patch's `inert` assignment.
 
@@ -545,6 +644,25 @@ The reset stylesheet supplies zero block margins to promoted headings and
 content-box sizing to pressable buttons that need those defaults. Each rule
 is selected by emitted nodes and live templates. A fully authored margin
 or an authored box-sizing row needs no marker for that property.
+
+### Double taps and the motion module
+
+To read where the last tap of `gesture="tap(taps=2)"` lifted, end the
+`dblclick` action's parameters with a `TapEvent`, as in
+`action zoom(e: TapEvent)`, and write `gesture` as a literal string.
+`e.offsetX` and `e.offsetY` are in CSS pixels from the top left of the
+control, before translation, rotation and scale. See
+[gestures](../docs/site/pages/motion.md#gestures) for a photo that zooms at
+the tapped point.
+
+A standalone publisher reads the motion module from the path in
+`EXACT_WEB_MOTION_WASM`. To build that module, run this command in the
+matching checkout. Add `--features tap-position` only if a `dblclick`
+action takes a `TapEvent`.
+
+```sh
+cargo rustc --release --target wasm32-unknown-unknown -p exact-web-motion --lib --crate-type cdylib
+```
 
 ### Authored data attributes
 
@@ -567,6 +685,18 @@ it by name. Native adapter property rows stay with their adapter. Authored
 data attributes on the same element still appear in the document.
 
 ## Requests and sign-in
+
+### Save from a conditional editor
+
+Keep the draft and mutation in the [editor](tests/routes/conditional-editor.contract)
+when its parent shows it under `if editing`. Use `disabled=pending(saved)` on
+the Save button. Closing the editor lets an accepted write finish and refresh
+its declared resources. Reopening starts a fresh draft when the conditional
+arm owns the draft. If the editor declares a timer task, its state belongs
+to the session and the draft survives closing. In either case, an earlier
+save cannot change the new editor’s pending state, show an error or run its
+success action.
+To cancel the current single-flight request, assign `saved = none` before closing.
 
 ### Account sign-in
 
@@ -639,11 +769,17 @@ inside records and lists. URL placeholders and argument headers use the same
 number text. The request-only native writer calls the existing number formatter;
 the general seam JSON codec retains its format.
 
+`body json` leaves out a parameter that a `header` line names and the `url`
+does not. For example, a login token that only the `Authorization` header
+names stays out of the body. GraphQL variables keep every parameter.
+
 A `graphql` source posts `{"query": <document>, "variables": <arguments>}`, the
-bytes the runner sends. A reply whose `errors` list is not empty fails the read
-or the write, whatever its status and `data`: the first error's `message` is the
-failure's message after the source's name, and its `extensions.code`, when a
-string, is the reason
+bytes the runner sends. In an HTTP 2xx reply, a nonempty `errors` list fails
+the read or write even if the reply includes `data`. The failure message names
+the source and includes the first error's `message`. Exact checks that error's
+`extensions.code` and then `extensions.errorCode`. The first nonempty string
+supplies both `reason` and `code`. Otherwise `reason` is empty and `code` is
+`"error"`
 ([GraphQL response format](https://spec.graphql.org/October2021/#sec-Response-Format)).
 A page with a GraphQL read runs the transactional turn. The document's
 operation is not parsed or named here: it holds one operation, and a mutation
@@ -651,12 +787,41 @@ named by a `resource` is sent as written.
 
 ### Arithmetic and refused turns
 
-Arithmetic is not itself a refusal. The engine validates numeric state writes,
-numeric derives, keys and request arguments; those consumers refuse NaN and
-both infinities. A raw arithmetic value converted to text can print `Infinity`,
-`-Infinity` or `NaN`; equality in a condition uses IEEE numeric equality.
-A refused resource reply keeps its old rows, finishes pending and reports
-failure. A refused continuation is spent, and its delivery returns `CommitRefused`.
+Arithmetic can produce `Infinity`, `-Infinity` or `NaN` without refusing a turn.
+Converting the result to text can print any of these values. Numeric equality
+in a condition follows IEEE 754.
+
+The engine refuses non-finite numbers in state writes, numeric derives, keys
+and request arguments. An action also checks the numbers inside records, lists
+and options it receives or stores. If `count` is zero, the assignment
+`stats = Stats(average=total / count, label="")` rolls back the whole turn.
+If the average should be zero in that case, use `count == 0 ? 0 : total / count`.
+
+On a page without routes, Exact can skip checks on state writes, numeric
+derives and numbers inside action arguments. This can happen if `sum`
+overflows and the page uses no arithmetic operator, or if the only arithmetic
+is in props or action arguments passed to a component used more than once.
+In the latter case, Exact still checks a calculation bound directly to a
+numeric action parameter.
+
+If a reply is refused, the resource keeps its old rows, clears the pending
+flag and reports failure. If a continuation is refused, delivery returns
+`CommitRefused` and the continuation cannot run again.
+
+If a press appears to do nothing, check the browser console in a development
+build. When a turn rolls back, Exact prints `exact: refused turn, changes undone.`
+followed by the error. For example, `path("item", id)` reports `PathParameter`
+when `id` is empty. Exact skips this message if the length check already
+reports the error.
+
+Exact evaluates a link's `href` when the view opens, before anyone presses
+the link. If a reply supplies the item ID, wait for it before building the
+path. Keep the controls that request the item outside the guard.
+
+```contract
+if id != "":
+  link "Open item" href=path("item", id)
+```
 
 ## Viewport
 

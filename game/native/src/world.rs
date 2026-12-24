@@ -51,7 +51,7 @@ fn next_deadline(previous: Option<Duration>, now: Duration, period: Duration) ->
 }
 
 /// How long the end of a timing run waits to hear of its last frames.
-const SETTLES: Duration = Duration::from_millis(100);
+pub(crate) const SETTLES: Duration = Duration::from_millis(100);
 
 /// The one view a native host draws.
 pub const VIEW: ViewId = ViewId(0);
@@ -257,6 +257,11 @@ pub trait Display {
     fn presents(&mut self, _ended: bool) -> Option<Presents<'_>> {
         None
     }
+    /// Start collecting on the first call. Drain all submissions' pass times
+    /// on each call without waiting for outstanding queries.
+    fn pass_times(&mut self) -> Option<held::PassTimes<'_>> {
+        None
+    }
     /// The adapter and the surface, for a report.
     fn describe(&self) -> String;
     /// Whether the display's device compiles shader source; one that does not is
@@ -447,8 +452,8 @@ impl World {
         }
         let bundle = bundle.ok_or(
             "this device runs only baked shaders and the game gave no shader bundle; fix: \
-             build the game's bundle (gpu/census README, \"A game's shader bundle\") and give \
-             it to Start::shaders",
+             open game/tools/gpu-census/README.md at \"A game's shader bundle\" and pass \
+             the bundle to Start::shaders",
         )?;
         let (keys, manifest) = exact_game_render_core::ShaderKeys::decode(bundle)?;
         let prepared = self.session.prepare_shader_keys(keys)?;

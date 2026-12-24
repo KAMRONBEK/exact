@@ -34,6 +34,53 @@ pub struct Manifest {
     pub declared: bool,
 }
 
+/// The preferred side of the control when the tooltip fits there.
+#[derive(Clone, Copy, Default, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TooltipPlacement {
+    /// Try above the control first.
+    #[default]
+    Above,
+    /// Try below the control first.
+    Below,
+}
+
+/// The web host uses all settings. AppKit shares the two optional delays.
+#[derive(Clone, Copy, Default, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TooltipSettings {
+    /// Let each key continue to its handler after dismissing the hint.
+    pub dismiss_on_keydown: bool,
+    /// Preferred vertical position.
+    pub placement: TooltipPlacement,
+    /// Minimum distance from viewport edges in CSS pixels.
+    pub viewport_inset: u16,
+    /// Display the platform chord on visual hints.
+    pub show_shortcuts: bool,
+    /// Keyboard focus delay in milliseconds, or the host default.
+    pub focus_delay_ms: Option<u16>,
+    /// Pointer hover delay in milliseconds, or the host default.
+    pub hover_delay_ms: Option<u16>,
+    /// Center pointer hints on controls up to this width in CSS pixels.
+    pub pointer_center_max_width: u16,
+    /// Reposition a visible hint when its anchor or viewport changes size.
+    pub follow_on_resize: bool,
+    /// Suppress pointer hints while dragging.
+    pub ignore_drags: bool,
+    /// Dismiss a keyboard hint when the pointer moves onto the page background.
+    pub dismiss_on_background_move: bool,
+}
+
+impl TooltipSettings {
+    /// Check the shared `web_tooltips` object even when a host uses only its delays.
+    pub fn from_manifest(manifest: &serde_json::Value) -> Result<Self, String> {
+        let Some(value) = manifest.get("web_tooltips") else {
+            return Ok(Self::default());
+        };
+        serde::Deserialize::deserialize(value).map_err(|why| why.to_string())
+    }
+}
+
 /// Callbacks and the idle deadline for a declared web event stream (LLP 1016.000 D1).
 #[derive(Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -77,12 +124,40 @@ fn read_manifest(
 }
 
 impl Manifest {
-    /// Include malformed declarations so packaging reports the same errors as checking.
-    pub fn declares_data_actor(dir: &Path) -> bool {
-        match Self::read_diagnostics(dir) {
-            Ok(m) => m.data_actor().is_some(),
+    /// The standalone iOS host links the passive update observer only on request.
+    pub fn frame_health_core(&self) -> bool {
+        self.json["frame_health"]["mode"] == "core"
+    }
+
+    /// Check standalone features before dispatch to a linker or desktop packager.
+    pub fn needs_standalone_build(
+        manifest: &Result<Self, Vec<crate::PreflightDiagnostic>>,
+        host: &str,
+        release: bool,
+    ) -> bool {
+        let ios_development = host == "ios" && !release;
+        match manifest {
+            Ok(m) => {
+                m.data_actor().is_some()
+                    || (ios_development && m.frame_health_core())
+                    || ((ios_development || matches!(host, "macos" | "linux" | "windows"))
+                        && m.json.get("share_target").is_some())
+            }
             Err(errors) => errors.iter().any(|d| d.pointer.starts_with("/dataActor")),
         }
+    }
+
+    /// True for either the list or the configured object form of packages.
+    pub fn lists_package(&self, name: &str) -> bool {
+        crate::preflight::lists_package(self, name)
+    }
+
+    /// Shared UIKit hosts have no per-window frame observer.
+    pub fn admit_frame_health_host(&self, standalone: bool) -> Result<(), String> {
+        if self.frame_health_core() && !standalone {
+            return Err("frame_health.mode \"core\" needs a standalone iOS build with the direct profile. Run `exact check ios` and build from source without a host pack. Sign device builds separately or set frame_health.mode to \"off\".".into());
+        }
+        Ok(())
     }
 
     /// The manifest schema fixes the lifetime and admits exactly one name.
@@ -499,49 +574,6 @@ impl Manifest {
         }
     }
 
-    /// `host.windows.window` as the Rust expression of the
-    /// `exact_windows::Window` the app opens in: the fields it names, the
-    /// host's defaults for the rest (no `..` when it names all five, which
-    /// Clippy's `needless_update` would flag in the generated entry).
-    pub fn windows_window(&self) -> Result<String, String> {
-        let window = self.host("windows");
-        let Some(window) = window.get("window") else {
-            return Ok("exact_windows::Window::default()".into());
-        };
-        let mut fields = String::new();
-        let mut named = 0;
-        for (key, field) in [
-            ("width", "width"),
-            ("height", "height"),
-            ("minWidth", "min_width"),
-            ("minHeight", "min_height"),
-        ] {
-            if let Some(value) = window.get(key) {
-                let n = value
-                    .as_f64()
-                    .filter(|n| (1.0..=16384.0).contains(n))
-                    .ok_or_else(|| {
-                        format!("host.windows.window.{key} is a number from 1 to 16384")
-                    })?;
-                fields.push_str(&format!("{field}: {n:?}_f32, "));
-                named += 1;
-            }
-        }
-        if let Some(value) = window.get("keepRunning") {
-            let keep = value
-                .as_bool()
-                .ok_or("host.windows.window.keepRunning is true or false")?;
-            fields.push_str(&format!("keep_running: {keep}, "));
-            named += 1;
-        }
-        let rest = if named < 5 {
-            "..exact_windows::Window::default() "
-        } else {
-            ""
-        };
-        Ok(format!("exact_windows::Window {{ {fields}{rest}}}"))
-    }
-
     /// `deploy.signing.keys`: canonical base64 of 32 raw Ed25519 bytes.
     /// Missing keys remain absent; malformed configured keys are refused.
     pub fn keys(&self) -> Result<serde_json::Value, String> {
@@ -915,41 +947,5 @@ mod windows_tests {
                 .unwrap_err()
                 .contains("host.windows.painter"));
         }
-    }
-
-    #[test]
-    fn the_window_names_what_app_json_gives_and_defaults_the_rest() {
-        let named = manifest(serde_json::json!({"host": {"windows": {"window": {
-            "width": 1100, "height": 760, "minWidth": 360,
-        }}}}));
-        assert_eq!(
-            named.windows_window().unwrap(),
-            "exact_windows::Window { width: 1100.0_f32, height: 760.0_f32, min_width: 360.0_f32, \
-             ..exact_windows::Window::default() }"
-        );
-        let all = manifest(serde_json::json!({"host": {"windows": {"window": {
-            "width": 1100, "height": 760, "minWidth": 360, "minHeight": 500, "keepRunning": true,
-        }}}}));
-        assert_eq!(
-            all.windows_window().unwrap(),
-            "exact_windows::Window { width: 1100.0_f32, height: 760.0_f32, min_width: 360.0_f32, \
-             min_height: 500.0_f32, keep_running: true, }"
-        );
-        let kept =
-            manifest(serde_json::json!({"host": {"windows": {"window": {"keepRunning": true}}}}));
-        assert_eq!(
-            kept.windows_window().unwrap(),
-            "exact_windows::Window { keep_running: true, ..exact_windows::Window::default() }"
-        );
-        let unsaid = manifest(serde_json::json!({"host": {"windows": {}}}));
-        assert_eq!(
-            unsaid.windows_window().unwrap(),
-            "exact_windows::Window::default()"
-        );
-        let wrong = manifest(serde_json::json!({"host": {"windows": {"window": {"width": 0}}}}));
-        assert!(wrong.windows_window().unwrap_err().contains("window.width"));
-        let wrong =
-            manifest(serde_json::json!({"host": {"windows": {"window": {"keepRunning": 1}}}}));
-        assert!(wrong.windows_window().unwrap_err().contains("keepRunning"));
     }
 }

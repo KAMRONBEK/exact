@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 use windows_sys::{
-    core::w,
+    core::{w, PCWSTR},
     Win32::{
         Foundation::*,
         Graphics::Gdi::*,
@@ -24,12 +24,16 @@ pub(super) mod access;
 pub(crate) mod attention;
 #[cfg(feature = "before-unload")]
 mod closing;
+#[cfg(feature = "global-shortcuts")]
+mod hotkey;
 mod keys;
+#[cfg(feature = "full-screen")]
+mod screen;
 #[cfg(feature = "text-drag")]
 use crate::clipboard;
 #[cfg(feature = "text-drag")]
 pub(crate) mod lift;
-#[cfg(feature = "shortcut-menu")]
+#[cfg(any(feature = "shortcut-menu", feature = "controls"))]
 mod menu;
 #[cfg(feature = "text-drag")]
 mod ole;
@@ -38,8 +42,20 @@ mod outgoing;
 #[cfg(feature = "shortcut-menu")]
 pub(crate) mod shortcut;
 
+#[cfg(feature = "appearance")]
+pub(crate) mod appearance;
+#[cfg(feature = "place")]
+mod clock;
 #[cfg(feature = "fields")]
 pub(crate) mod entry;
+#[cfg(feature = "forms")]
+pub(crate) mod forms;
+#[cfg(feature = "controls")]
+pub(crate) mod options;
+#[cfg(feature = "place")]
+pub use clock::place;
+#[cfg(feature = "shell")]
+pub mod shell;
 #[cfg(feature = "system-theme")]
 mod theme;
 #[cfg(feature = "system-theme")]
@@ -61,6 +77,8 @@ pub(super) mod playback;
 pub(crate) mod save;
 #[cfg(feature = "player")]
 mod transport;
+#[cfg(feature = "semantics")]
+pub(crate) mod tree;
 const INITIAL: (i32, i32) = (640, 480);
 
 fn error(operation: &str) -> String {
@@ -71,7 +89,6 @@ fn error(operation: &str) -> String {
 mod composition;
 #[cfg(feature = "quads")]
 mod quads;
-#[cfg(feature = "warp")]
 mod retained;
 
 #[cfg(feature = "warp")]
@@ -91,6 +108,8 @@ struct App<C: crate::Sources> {
     animation: Option<Animation<C>>,
     #[cfg(feature = "picker-result")]
     choice: Option<(&'static str, mpsc::SyncSender<String>)>,
+    #[cfg(feature = "shell")]
+    shell: Option<shell::Shell>,
 }
 
 pub fn run(plan: Plan) -> Result<(), String> {
@@ -101,10 +120,34 @@ pub fn run_program(program: Program) -> Result<(), String> {
     launch(product(program, ()))
 }
 
+/// Launch a loose plan. It can show one input when the `fields` feature is on.
+pub fn run_preview(bytes: &[u8], url: &str) -> Result<(), String> {
+    let program = Program::preview(bytes, url)?;
+    #[cfg(feature = "fields")]
+    if crate::preview::has_input(program.app().plan()) {
+        return launch(product(program, crate::Preview));
+    }
+    run_program(program)
+}
+
 /// Launch the plan built into a product with the provider for this window.
 pub fn run_with_calls<C: crate::Sources>(plan: Plan, calls: C) -> Result<(), String> {
     let program = Program::checked(plan, "/", &calls)?;
     launch(product(program, calls))
+}
+
+/// Launch a packaged app at one of its routes in a window of its own size.
+#[cfg(feature = "shell")]
+pub fn run_app<C: crate::Sources>(
+    plan: Plan,
+    url: &str,
+    calls: C,
+    shell: shell::Shell,
+) -> Result<(), String> {
+    let program = Program::checked(plan, url, &calls)?;
+    let mut app = product(program, calls);
+    app.shell = Some(shell);
+    launch(app)
 }
 
 fn product<C: crate::Sources>(program: Program, calls: C) -> App<C> {
@@ -116,6 +159,8 @@ fn product<C: crate::Sources>(program: Program, calls: C) -> App<C> {
         animation: None,
         #[cfg(feature = "picker-result")]
         choice: None,
+        #[cfg(feature = "shell")]
+        shell: None,
     }
 }
 
@@ -137,13 +182,9 @@ pub fn run_picker<C: crate::Sources>(
 
 #[cfg(feature = "quads")]
 pub fn run_animated(plan: Plan, animation: Animation) -> Result<(), String> {
-    launch(App {
-        program: Program::admit(plan, "/")?,
-        calls: (),
-        animation: Some(animation),
-        #[cfg(feature = "picker-result")]
-        choice: None,
-    })
+    let mut app = product(Program::admit(plan, "/")?, ());
+    app.animation = Some(animation);
+    launch(app)
 }
 
 fn launch<C: crate::Sources>(app: App<C>) -> Result<(), String> {
@@ -207,10 +248,31 @@ unsafe fn window(
     if SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2).is_null() {
         return Err(error("SetThreadDpiAwarenessContext"));
     }
+    let sized = |hwnd| prepare_preview(hwnd).and_then(|()| pump(hwnd));
+    with_window_class(proc, w!("ExactWindow"), w!("Exact"), style, INITIAL, sized)
+}
+
+/// Own the hidden top-level window for a custom message pump. The caller
+/// chooses the thread's DPI and apartment policy before the window is created.
+/// `size` includes the window frame in the caller's coordinate system.
+///
+/// # Safety
+/// Reserve the class for this window alone. Keep the NUL-terminated UTF-16
+/// name and caption valid and unchanged until this returns.
+/// The procedure must handle creation through destruction without unwinding.
+/// The pump must return with no live callbacks borrowing its state.
+pub unsafe fn with_window_class(
+    proc: WNDPROC,
+    name: PCWSTR,
+    caption: PCWSTR,
+    style: WINDOW_EX_STYLE,
+    size: (i32, i32),
+    pump: impl FnOnce(HWND) -> Result<(), String>,
+) -> Result<(), String> {
     let class = WNDCLASSW {
         hInstance: GetModuleHandleW(null()),
         hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-        lpszClassName: w!("ExactWindow"),
+        lpszClassName: name,
         lpfnWndProc: proc,
         ..Default::default()
     };
@@ -220,29 +282,43 @@ unsafe fn window(
     let hwnd = CreateWindowExW(
         style,
         class.lpszClassName,
-        w!("Exact"),
+        caption,
         WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         CW_USEDEFAULT,
         CW_USEDEFAULT,
-        INITIAL.0,
-        INITIAL.1,
+        size.0,
+        size.1,
         null_mut(),
         null_mut(),
         class.hInstance,
         null(),
     );
+    struct Window(HWND, WNDCLASSW);
+    impl Drop for Window {
+        fn drop(&mut self) {
+            unsafe {
+                if IsWindow(self.0) != 0 {
+                    DestroyWindow(self.0);
+                }
+                UnregisterClassW(self.1.lpszClassName, self.1.hInstance);
+            }
+        }
+    }
+    let _window = Window(hwnd, class);
     if hwnd.is_null() {
+        if GetLastError() == 0 {
+            return Err("CreateWindowExW failed. Check WM_NCCREATE and WM_CREATE.".into());
+        }
         return Err(error("CreateWindowExW"));
     }
-    #[cfg(feature = "system-theme")]
-    theme::title_bar(hwnd);
-    let result = initial_size(hwnd).and_then(|()| pump(hwnd));
-    DestroyWindow(hwnd);
-    UnregisterClassW(class.lpszClassName, class.hInstance);
-    result
+    pump(hwnd)
 }
 
-unsafe fn client_size(hwnd: HWND) -> Result<(u32, u32), String> {
+/// Read the client extent in the calling thread's coordinate system.
+///
+/// # Safety
+/// Pass the live window on the owning thread.
+pub unsafe fn client_size(hwnd: HWND) -> Result<(u32, u32), String> {
     let mut rect = RECT::default();
     if GetClientRect(hwnd, &mut rect) == 0 {
         return Err(error("GetClientRect"));
@@ -254,10 +330,20 @@ unsafe fn client_size(hwnd: HWND) -> Result<(u32, u32), String> {
 pub(super) type Drag = std::sync::Arc<std::sync::Mutex<Option<i32>>>;
 
 struct Port {
+    #[cfg(feature = "shell")]
+    minimum: Option<(f64, f64)>,
+    #[cfg(feature = "shell")]
+    moved: shell::Moved,
+    #[cfg(feature = "global-shortcuts")]
+    hotkey: Option<hotkey::Hotkey>,
+    #[cfg(feature = "full-screen")]
+    screen: Option<screen::Screen>,
     #[cfg(feature = "text-drag")]
     outgoing: Option<outgoing::Window>,
     #[cfg(feature = "button-access")]
     access: Option<access::Provider>,
+    #[cfg(feature = "semantics")]
+    tree: Option<tree::Provider>,
     #[cfg(feature = "slider")]
     drag: std::cell::RefCell<Drag>,
     #[cfg(feature = "before-unload")]
@@ -269,7 +355,7 @@ struct Port {
     #[cfg(feature = "fields")]
     find_keys: bool,
     #[cfg(feature = "fields")]
-    children: [std::cell::OnceCell<crate::field::Control>; crate::field::LIMIT],
+    children: entry::Children,
     hwnd: HWND,
     targets: Targets,
     tx: Sender<Message>,
@@ -277,23 +363,24 @@ struct Port {
 
 impl Drop for Port {
     fn drop(&mut self) {
+        // Free the chord first, while the window can still answer it.
+        #[cfg(feature = "global-shortcuts")]
+        drop(self.hotkey.take());
         unsafe { SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0) };
         #[cfg(feature = "button-access")]
         drop(self.access.take());
+        #[cfg(feature = "semantics")]
+        drop(self.tree.take());
         #[cfg(feature = "fields")]
-        if self.children[0].get().is_some() {
-            unsafe {
-                for control in self.controls() {
-                    SetWindowLongPtrW(control.hwnd.0, GWLP_USERDATA, 0);
-                    DestroyWindow(control.hwnd.0);
-                }
-                UnregisterClassW(w!("ExactField"), GetModuleHandleW(null()));
-            }
+        unsafe {
+            self.close_fields();
         }
     }
 }
 
-unsafe fn initial_size(hwnd: HWND) -> Result<(), String> {
+unsafe fn prepare_preview(hwnd: HWND) -> Result<(), String> {
+    #[cfg(feature = "system-theme")]
+    theme::title_bar(hwnd, true);
     let dpi = GetDpiForWindow(hwnd);
     if dpi == 0 {
         return Err("GetDpiForWindow returned no DPI".into());
@@ -307,24 +394,25 @@ unsafe fn initial_size(hwnd: HWND) -> Result<(), String> {
     if AdjustWindowRectExForDpi(&mut rect, WS_OVERLAPPEDWINDOW, 0, 0, dpi) == 0 {
         return Err(error("AdjustWindowRectExForDpi"));
     }
-    if SetWindowPos(
-        hwnd,
-        null_mut(),
-        0,
-        0,
-        rect.right - rect.left,
-        rect.bottom - rect.top,
-        SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE,
-    ) == 0
-    {
+    position(hwnd, rect, SWP_NOMOVE)
+}
+
+unsafe fn position(hwnd: HWND, r: RECT, flags: SET_WINDOW_POS_FLAGS) -> Result<(), String> {
+    let size = (r.right - r.left, r.bottom - r.top);
+    let flags = flags | SWP_NOZORDER | SWP_NOACTIVATE;
+    if SetWindowPos(hwnd, null_mut(), r.left, r.top, size.0, size.1, flags) == 0 {
         return Err(error("SetWindowPos"));
     }
     Ok(())
 }
 
 unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String> {
-    let dpi = GetDpiForWindow(hwnd);
-    let size = client_size(hwnd)?;
+    #[cfg(feature = "shell")]
+    if let Some(shell) = &app.shell {
+        shell.open(hwnd)?;
+    }
+    #[cfg(feature = "shell")]
+    let place = app.shell.as_ref().and_then(|s| s.place.clone());
     let handle = hwnd as usize;
     let targets = Targets {
         #[cfg(feature = "picker-result")]
@@ -351,6 +439,20 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         attention: C::POST_ATTENTION.is_some().then(Default::default),
         ..Default::default()
     };
+    #[cfg(all(feature = "titlebar", not(feature = "warp")))]
+    let cutout = const {
+        assert!(crate::buttons::exposed::<C>() || !C::TITLE_BAR);
+        assert!(cfg!(feature = "directwrite"), "clicks match painted pixels");
+        C::TITLE_BAR
+    }
+    .then(crate::titlebar::Cutout::default);
+    #[cfg(all(feature = "titlebar", not(feature = "warp")))]
+    if let Some(cutout) = cutout.clone() {
+        let shown = targets.watch_buttons();
+        let draggable = move |x, y| !shown.covers(x, y);
+        crate::titlebar::TitleBar::install(hwnd, cutout, draggable)?;
+    }
+    let size = client_size(hwnd)?;
     #[cfg(feature = "player")]
     if C::TEXT_EXPORT {
         targets.copies.lock().unwrap().playlist = app.calls.playlist_names().cloned();
@@ -359,16 +461,27 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let (tx, rx) = channel(256);
     #[cfg(feature = "fields")]
     let (tx, rx) = input::channel(256, |event: &Message| {
-        matches!(&event.field, Some(crate::field::Event::Edit(edit))
-            if !edit.composing && edit.inserted.len() <= 4)
+        event.field.as_ref().is_some_and(crate::field::Event::small)
     });
     #[cfg(feature = "before-unload")]
     let (guard, decisions) = closing::pair(app.program.guarded);
     let port = Box::new(Port {
+        #[cfg(feature = "shell")]
+        minimum: app.shell.as_ref().map(|s| s.minimum),
+        #[cfg(feature = "shell")]
+        moved: Default::default(),
+        #[cfg(feature = "global-shortcuts")]
+        hotkey: C::GLOBAL_SHORTCUT
+            .map(|key| hotkey::Hotkey::register(hwnd, key, &targets))
+            .transpose()?,
+        #[cfg(feature = "full-screen")]
+        screen: C::FULL_SCREEN.then(screen::Screen::default),
         #[cfg(feature = "text-drag")]
         outgoing: C::DRAG_TEXT.then(outgoing::Window::default),
         #[cfg(feature = "button-access")]
         access: access::provider::<C>(),
+        #[cfg(feature = "semantics")]
+        tree: Some(tree::Provider::new()),
         #[cfg(feature = "slider")]
         drag: Default::default(),
         #[cfg(feature = "before-unload")]
@@ -380,7 +493,7 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         #[cfg(feature = "fields")]
         find_keys: C::FIND_KEYS,
         #[cfg(feature = "fields")]
-        children: Default::default(),
+        children: entry::Children::new::<C>(),
         hwnd,
         targets: targets.clone(),
         tx,
@@ -395,23 +508,32 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         windows::Win32::UI::Shell::DragAcceptFiles(windows::Win32::Foundation::HWND(hwnd), true);
     }
     // A late answer must not keep the input channel connected after close.
-    let notify = cfg!(feature = "system-theme")
-        || !C::NAMES.is_empty()
-        || !app.program.app.plan().fetches.is_empty();
+    let platform_events = cfg!(feature = "system-theme");
     #[cfg(feature = "player")]
-    let notify = notify || app.calls.media().is_some();
-    let notifier = notify.then(|| std::sync::Arc::new(port.tx.clone()));
+    let platform_events = platform_events || app.calls.media().is_some();
+    let notifier = app.program.notifier(&port.tx, platform_events);
     let sender = notifier.as_ref().map(std::sync::Arc::downgrade);
     #[cfg(feature = "system-theme")]
     let _theme = theme::watch(targets.clone(), sender.clone().unwrap());
-    ShowWindow(hwnd, SW_SHOWNORMAL);
+    #[cfg(feature = "appearance")]
+    let _look = targets.look.watch(hwnd);
+    #[cfg(feature = "appearance")]
+    let dpi = targets.look.dpi(hwnd);
+    #[cfg(not(feature = "appearance"))]
+    let dpi = GetDpiForWindow(hwnd);
+    // A window restored to its maximized place is visible already.
+    if IsWindowVisible(hwnd) == 0 {
+        ShowWindow(hwnd, SW_SHOWNORMAL);
+    }
     let worker = thread::Builder::new()
         .stack_size(8 << 20)
         .spawn(move || {
+            // A panic ends this thread, and the app it owns with it.
+            let app = std::panic::AssertUnwindSafe(app);
             let result = std::panic::catch_unwind(move || {
                 engine(
                     handle,
-                    app,
+                    { app }.0,
                     size,
                     dpi,
                     targets,
@@ -419,6 +541,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
                     sender,
                     #[cfg(feature = "before-unload")]
                     decisions,
+                    #[cfg(all(feature = "titlebar", not(feature = "warp")))]
+                    cutout,
                 )
             });
             PostMessageW(handle as HWND, STOPPED, 0, 0);
@@ -440,12 +564,10 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
             }
             _ => {
                 #[cfg(feature = "fields")]
-                if C::INPUTS != 0 {
-                    match port.field_key(&msg) {
-                        Ok(true) => continue,
-                        Ok(false) => (),
-                        Err(e) => break Err(e.to_string()),
-                    }
+                match port.field_key(&msg) {
+                    Ok(true) => continue,
+                    Ok(false) => (),
+                    Err(e) => break Err(e.to_string()),
                 }
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
@@ -454,10 +576,28 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     };
     #[cfg(feature = "player")]
     drop(panel);
+    #[cfg(feature = "shell")]
+    if let Some(file) = &place {
+        shell::leave(hwnd, file);
+    }
     drop(notifier);
     drop(port);
     worker.join().map_err(|_| "worker failed")??;
     status
+}
+
+/// Windows can end the process once WM_ENDSESSION returns, and waits about five
+/// seconds for that. Let the engine finish what the app saves first.
+#[cfg(feature = "storage")]
+unsafe fn finish(hwnd: HWND) {
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    let mut msg = MSG::default();
+    while std::time::Instant::now() < limit {
+        if PeekMessageW(&mut msg, hwnd, STOPPED, STOPPED, PM_REMOVE) != 0 {
+            return PostQuitMessage(0);
+        }
+        thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 unsafe extern "system" fn procedure(
@@ -486,6 +626,12 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     if sender.is_null() {
         return DefWindowProcW(hwnd, message, wparam, lparam);
     }
+    #[cfg(feature = "shell")]
+    if hwnd == (*sender).hwnd {
+        if let Some(result) = shell::handle(&*sender, message, wparam, lparam) {
+            return result;
+        }
+    }
     #[cfg(feature = "text-drag")]
     if hwnd == (*sender).hwnd {
         if let Some(window) = &(*sender).outgoing {
@@ -497,6 +643,12 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     #[cfg(feature = "button-access")]
     if hwnd == (*sender).hwnd {
         if let Some(result) = access::handle(&*sender, message, wparam, lparam) {
+            return result;
+        }
+    }
+    #[cfg(feature = "semantics")]
+    if hwnd == (*sender).hwnd {
+        if let Some(result) = tree::handle(&*sender, message, wparam, lparam) {
             return result;
         }
     }
@@ -569,8 +721,26 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         );
     }
     #[cfg(feature = "copy-text")]
-    let foreground =
-        || GetForegroundWindow() == hwnd && GetFocus() == hwnd && IsWindowVisible(hwnd) != 0;
+    let foreground = || {
+        let focus = GetFocus();
+        // The text editor is a child that holds the focus while its field does.
+        let focused = focus == hwnd || cfg!(feature = "forms") && IsChild(hwnd, focus) != 0;
+        GetForegroundWindow() == hwnd && focused && IsWindowVisible(hwnd) != 0
+    };
+    #[cfg(feature = "controls")]
+    if message == options::SHOW {
+        #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
+        if let Some(mut event) = options::show(hwnd, &targets) {
+            #[cfg(feature = "copy-text")]
+            if foreground() {
+                event.press = Some(targets.copies.lock().unwrap().interval());
+            }
+            if let Err(TrySendError::Full(_)) = tx.try_send(event) {
+                PostQuitMessage(2);
+            }
+        }
+        return 0;
+    }
     #[cfg(feature = "shortcut-menu")]
     if message == shortcut::SHOW {
         if let Some(mut event) = shortcut::show(hwnd, &targets) {
@@ -600,12 +770,18 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             return 0;
         }
         WRITE => {
-            let text = targets.copies.lock().unwrap().take();
-            if let Some(text) = text.filter(|_| foreground()) {
-                let owner = windows::Win32::Foundation::HWND(hwnd);
-                if let Err(error) = crate::clipboard::write(owner, std::iter::once(text.as_str())) {
-                    eprintln!("Windows could not copy text: {error}");
+            let output = targets.copies.lock().unwrap().take();
+            match output.filter(|_| foreground()) {
+                Some(copies::Output::Copy(text)) => {
+                    let owner = windows::Win32::Foundation::HWND(hwnd);
+                    let text = std::iter::once(text.as_str());
+                    if let Err(error) = crate::clipboard::write(owner, text) {
+                        eprintln!("Windows could not copy text: {error}");
+                    }
                 }
+                #[cfg(feature = "outside")]
+                Some(copies::Output::Open(address)) => shell::browse(address),
+                None => (),
             }
             return 0;
         }
@@ -634,6 +810,10 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             PostQuitMessage(2);
         }
     };
+    #[cfg(feature = "appearance")]
+    if hwnd == (*sender).hwnd && targets.look.message(message, wparam) {
+        post(Input::Tick);
+    }
     let x = lparam as i16 as i32;
     let y = (lparam >> 16) as i16 as i32;
     match message {
@@ -641,7 +821,11 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         WM_QUERYENDSESSION => return 1,
         #[cfg(feature = "before-unload")]
         WM_ENDSESSION if wparam != 0 && (*sender).guard.is_some() => PostQuitMessage(0),
-        WM_ENDSESSION if wparam != 0 => post(Input::Close),
+        WM_ENDSESSION if wparam != 0 => {
+            post(Input::Close);
+            #[cfg(feature = "storage")]
+            finish(hwnd);
+        }
         STOPPED => PostQuitMessage(0),
         WM_NCDESTROY => {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
@@ -656,26 +840,28 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             post(Input::Expose);
         }
         WM_SIZE if wparam == SIZE_MINIMIZED as usize => post(Input::Size(0, 0)),
+        #[cfg(feature = "appearance")]
+        appearance::RESCALE => {
+            #[cfg(feature = "forms")]
+            forms::renew(&targets);
+            match client_size(hwnd) {
+                // A minimized window is measured when it returns.
+                Ok((0, _) | (_, 0)) => (),
+                Ok(size) => post(Input::Resize(size, targets.look.dpi(hwnd))),
+                Err(_) => PostQuitMessage(1),
+            }
+        }
         WM_SIZE | WM_DPICHANGED => {
-            if message == WM_DPICHANGED {
-                let r = *(lparam as *const RECT);
-                if SetWindowPos(
-                    hwnd,
-                    null_mut(),
-                    r.left,
-                    r.top,
-                    r.right - r.left,
-                    r.bottom - r.top,
-                    SWP_NOZORDER | SWP_NOACTIVATE,
-                ) == 0
-                {
-                    PostQuitMessage(1);
-                    return 0;
-                }
+            if message == WM_DPICHANGED && position(hwnd, *(lparam as *const RECT), 0).is_err() {
+                PostQuitMessage(1);
+                return 0;
             }
             // A DPI change need not resize the client. A nested WM_SIZE
             // may report the same extent and DPI, which dispatch ignores.
             match client_size(hwnd) {
+                #[cfg(feature = "appearance")]
+                Ok(size) => post(Input::Resize(size, targets.look.dpi(hwnd))),
+                #[cfg(not(feature = "appearance"))]
                 Ok(size) => post(Input::Resize(size, GetDpiForWindow(hwnd))),
                 Err(_) => PostQuitMessage(1),
             }
@@ -763,10 +949,19 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             let held = modifiers();
+            let repeat = lparam & (1 << 30) != 0;
+            #[cfg(feature = "full-screen")]
+            if message == WM_KEYDOWN && held == Held::default() && hwnd == (*sender).hwnd {
+                if let Some(screen) = &(*sender).screen {
+                    if screen.key(hwnd, wparam as u16, repeat) {
+                        return 0;
+                    }
+                }
+            }
             let Some(name) = keys::name(message, wparam as u16, held) else {
                 return DefWindowProcW(hwnd, message, wparam, lparam);
             };
-            post(Input::Stroke(name, held, lparam & (1 << 30) != 0));
+            post(Input::Stroke(name, held, repeat));
         }
         _ => return DefWindowProcW(hwnd, message, wparam, lparam),
     }
@@ -782,6 +977,9 @@ fn engine<C: crate::Sources>(
     rx: Receiver<Message>,
     sender: Option<std::sync::Weak<Sender<Message>>>,
     #[cfg(feature = "before-unload")] decisions: Option<closing::Decisions>,
+    #[cfg(all(feature = "titlebar", not(feature = "warp")))] cutout: Option<
+        crate::titlebar::Cutout,
+    >,
 ) -> Result<(), String> {
     #[cfg(feature = "player")]
     let audio = app.calls.media();
@@ -828,17 +1026,30 @@ fn engine<C: crate::Sources>(
         }
         let turn = current.clone();
         let copies = targets.copies.clone();
-        display.host.on_copy(move |text| {
-            let queued = copies.lock().unwrap().queue(turn.get(), text, || unsafe {
+        let queue = move |output| {
+            let queued = copies.lock().unwrap().queue(turn.get(), output, || unsafe {
                 PostMessageW(handle as HWND, WRITE, 0, 0) != 0
             });
             if !queued {
-                eprintln!("Windows declined a stale, invalid or excess clipboard write");
+                eprintln!("Windows declined a stale, invalid or excess clipboard write or link");
             }
-        });
+        };
+        #[cfg(feature = "outside")]
+        if C::OUTSIDE {
+            let queue = queue.clone();
+            let open = move |address: &str| queue(copies::Output::Open(address.into()));
+            display.host.on_browse(open);
+        }
+        display
+            .host
+            .on_copy(move |text| queue(copies::Output::Copy(text.into())));
         current
     };
+    #[cfg(feature = "system-theme")]
+    let mut shade = None;
     let start = Instant::now();
+    #[cfg(feature = "place")]
+    let start = display.host.origin().unwrap_or(start);
     let now = move || start.elapsed().as_secs_f64() * 1000.0;
     display.host.lend_clock(Box::new(now))?;
 
@@ -884,7 +1095,13 @@ fn engine<C: crate::Sources>(
             let mut present = composition::presenter(handle, premultiplied);
             #[cfg(not(feature = "warp"))]
             let present = |frame: &Frame, _: &[Quad], pixels, _: &TextLayer| {
-                blit(handle as HWND, frame, pixels)
+                blit(
+                    handle as HWND,
+                    frame,
+                    pixels,
+                    #[cfg(feature = "titlebar")]
+                    cutout.as_ref(),
+                )
             };
             for (frame, batch, pixels, text) in incoming {
                 if results
@@ -907,6 +1124,13 @@ fn engine<C: crate::Sources>(
         #[cfg(feature = "post-attention")]
         let mut minimized_at = 0;
         let mut caption = String::new();
+        #[cfg(not(feature = "shell"))]
+        let untitled = "Exact".to_owned();
+        #[cfg(feature = "shell")]
+        let (untitled, mut opened) = match app.shell.take() {
+            Some(shell) => (shell.title, shell.opened),
+            None => ("Exact".to_owned(), None),
+        };
         loop {
             #[cfg(feature = "slider")]
             if let Some(drag) = input.drag.take() {
@@ -914,6 +1138,8 @@ fn engine<C: crate::Sources>(
                     input.input = Input::Drag(x);
                 }
             }
+            #[cfg(feature = "shell")]
+            shell::latest(&mut input);
             #[cfg(feature = "text-export")]
             if let Some(job) = input.save.take() {
                 job.write(handle, &targets)?;
@@ -930,6 +1156,8 @@ fn engine<C: crate::Sources>(
                 Input::Size(w, h) | Input::Resize((w, h), _) => minimized = w == 0 || h == 0,
                 _ => (),
             }
+            #[cfg(feature = "appearance")]
+            targets.look.apply(&mut display, minimized)?;
             if app.animation.is_none() {
                 input = display.sample(input, &mut pending, || rx.try_recv().ok())?;
             }
@@ -951,12 +1179,30 @@ fn engine<C: crate::Sources>(
                     show(frame, Vec::new(), pixels, TextLayer::default()).map(|(f, _)| f)
                 })?
             };
+            #[cfg(feature = "shell")]
+            {
+                shell::point(handle, &targets, display.host.cursor());
+                if let Some(opened) = opened.take() {
+                    opened(shell::Window::new(handle));
+                }
+            }
             #[cfg(feature = "text-drag")]
             if let Some(ticket) = down {
                 ticket.arm(targets.version.load(std::sync::atomic::Ordering::Acquire));
             }
             #[cfg(feature = "copy-text")]
             press.set(None);
+            #[cfg(feature = "system-theme")]
+            if shade.replace(display.host.dark()) != Some(display.host.dark()) {
+                // A page that fills the title bar colours the frame itself.
+                #[cfg(feature = "titlebar")]
+                let own = C::TITLE_BAR;
+                #[cfg(not(feature = "titlebar"))]
+                let own = false;
+                if !own {
+                    unsafe { theme::title_bar(handle as _, display.host.dark()) };
+                }
+            }
             if !running {
                 #[cfg(feature = "before-unload")]
                 if let Some(decisions) = &decisions {
@@ -990,7 +1236,7 @@ fn engine<C: crate::Sources>(
                     .host
                     .title()
                     .filter(|s| !s.is_empty() && s.len() <= 4096 && !s.contains('\0'))
-                    .unwrap_or("Exact");
+                    .unwrap_or(&untitled);
                 if title != caption {
                     title.clone_into(&mut caption);
                     let wide = title.encode_utf16().chain([0]).collect();
@@ -1001,8 +1247,12 @@ fn engine<C: crate::Sources>(
                 }
             }
             #[cfg(feature = "fields")]
-            if C::INPUTS != 0 && !minimized {
+            if !minimized {
                 entry::publish(handle, &mut display)?;
+            }
+            #[cfg(feature = "controls")]
+            if !minimized {
+                options::queue(handle, &mut display);
             }
             #[cfg(feature = "before-unload")]
             if requested {
@@ -1084,41 +1334,75 @@ fn engine<C: crate::Sources>(
     })
 }
 
-// The shared painter stores opaque 0xFFRRGGBB pixels. A negative height
-// selects top-down rows, so the DIB needs no conversion or row reversal.
 #[cfg(not(feature = "warp"))]
-fn blit(hwnd: HWND, frame: &Frame, (w, h): (u32, u32)) -> Result<(), String> {
+fn blit(
+    hwnd: HWND,
+    frame: &Frame,
+    pixels: (u32, u32),
+    #[cfg(feature = "titlebar")] cutout: Option<&crate::titlebar::Cutout>,
+) -> Result<(), String> {
+    unsafe {
+        let dc = GetDC(hwnd);
+        if dc.is_null() {
+            return Err(error("GetDC"));
+        }
+        #[cfg(feature = "titlebar")]
+        if let Some(cutout) = cutout {
+            cutout.clear(dc);
+        }
+        let painted = draw_frame(dc, frame, pixels);
+        ReleaseDC(hwnd, dc);
+        let painted = painted?;
+        if !painted && IsIconic(hwnd) == 0 {
+            return Err("could not display the window frame".into());
+        }
+        #[cfg(feature = "titlebar")]
+        if let Some(cutout) = cutout.filter(|_| painted) {
+            cutout.tint(hwnd, frame, pixels.0);
+        }
+    }
+    Ok(())
+}
+
+/// Copy a full CPU frame to the origin of a window or memory DC. GDI
+/// applies the destination clip. A false result means it copied no rows.
+///
+/// # Safety
+/// The caller owns a live DC on this thread for the duration of the call.
+pub unsafe fn draw_frame(dc: HDC, frame: &Frame, pixels: (u32, u32)) -> Result<bool, String> {
+    retained::pitch(frame.width, frame.height, frame.pixels.len())?;
+    let (w, h) = (pixels.0 as i32, pixels.1 as i32);
+    if w <= 0 || h <= 0 {
+        return Err("invalid destination extent".into());
+    }
+    // Negative height selects top-down rows. Opaque 0xFFRRGGBB needs no conversion.
     let mut info = BITMAPINFO::default();
     info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
     info.bmiHeader.biWidth = frame.width as i32;
     info.bmiHeader.biHeight = -(frame.height as i32);
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
-    unsafe {
-        let dc = GetDC(hwnd);
-        if dc.is_null() {
-            return Err(error("GetDC"));
-        }
-        let mode = SetStretchBltMode(dc, COLORONCOLOR);
-        let rows = StretchDIBits(
-            dc,
-            0,
-            0,
-            w as i32,
-            h as i32,
-            0,
-            0,
-            frame.width as i32,
-            frame.height as i32,
-            frame.pixels.as_ptr().cast(),
-            &info,
-            DIB_RGB_COLORS,
-            SRCCOPY,
-        );
-        ReleaseDC(hwnd, dc);
-        if mode == 0 || (rows <= 0 && IsIconic(hwnd) == 0) {
-            return Err("could not display the window frame".into());
-        }
+    let previous = SetStretchBltMode(dc, COLORONCOLOR);
+    if previous == 0 {
+        return Err(error("SetStretchBltMode"));
     }
-    Ok(())
+    let rows = StretchDIBits(
+        dc,
+        0,
+        0,
+        w,
+        h,
+        0,
+        0,
+        frame.width as i32,
+        frame.height as i32,
+        frame.pixels.as_ptr().cast(),
+        &info,
+        DIB_RGB_COLORS,
+        SRCCOPY,
+    );
+    if SetStretchBltMode(dc, previous) == 0 {
+        return Err(error("restore stretch mode"));
+    }
+    Ok(rows > 0)
 }

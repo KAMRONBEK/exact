@@ -1,7 +1,6 @@
 //! Scroll and observation handling for `CoreEngine` (split from `input.rs` to stay under the
 //! 1,500-line source cap).
 use super::*;
-use exact_core::SlotId;
 use exact_core_plan::lists::WindowTarget;
 use exact_plan::EventKind::{Reachend, Reachstart, Scroll, Scrollend};
 
@@ -21,6 +20,64 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
+    /// Read the retained host offset after a refused scroll without sending another input.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn probe_window_position(&self, node: u32) -> Option<ScrollPosition> {
+        let (session, id) = self.mounted_node(node)?;
+        let (offset, maximum) = session.observed_window_position(id)?;
+        Some(ScrollPosition { offset, maximum })
+    }
+
+    /// A desktop host with no pending input can move a buffered list in place.
+    #[cfg(not(exact_core_no_std))]
+    pub fn move_quiet_window(&mut self, node: u32, offset: f64) -> bool {
+        if const { SELECT & WINDOWS == 0 } {
+            return false;
+        }
+        let Some((session, id)) = self.mounted_node(node) else {
+            return false;
+        };
+        let within = |(_, max)| (0.0..=max).contains(&offset);
+        if self.covers(id, node) || !session.window_position(id).is_some_and(within) {
+            return false;
+        }
+        let moved = self.session.as_mut().unwrap().move_quiet_window(id, offset);
+        if moved {
+            self.view.forget_frames();
+        }
+        moved
+    }
+
+    /// Whether a list holds only the rows near its port.
+    pub fn holds_window(&self, node: u32) -> bool {
+        if const { SELECT & WINDOWS == 0 } {
+            return false;
+        }
+        let mounted = self.mounted_node(node);
+        mounted.is_some_and(|(session, id)| session.window_position(id).is_some())
+    }
+
+    /// Safe scroll-offset interval over which active drag/deceleration frames
+    /// need not wake the engine.
+    pub fn scroll_quiet_interval(&self, node: u32) -> Option<(f64, f64)> {
+        let (session, id) = self.mounted_node(node)?;
+        let (kind, _) = self.view.sites.site(session.core(), id)?;
+        if kind != Kind::Scroll || session.handler(id, EventKind::Scroll).is_some() {
+            return None;
+        }
+        if const { SELECT & WINDOWS != 0 } && session.window_position(id).is_some() {
+            return session.window_quiet_interval(id);
+        }
+        Some((f64::NEG_INFINITY, f64::INFINITY))
+    }
+
+    #[cfg(exact_native)]
+    pub fn scroll_coast_interval(&self, node: u32) -> Option<(f64, f64)> {
+        let (session, id) = self.mounted_node(node)?;
+        session.window_coast_interval(id)
+    }
+
     /// Resolve one freshly mounted button in a keyed list. A recycled
     /// position alone cannot identify the row the user pressed.
     #[cfg(not(exact_core_no_std))]
@@ -580,10 +637,17 @@ where
     ) -> Result<Option<ScrollPosition>, Verdict> {
         let first_write = writes.len();
         let mut initial = None;
+        let sample = if const { SELECT & exact_core_plan::TIMERS != 0 }
+            && !self.plan.component_def_timers.is_empty()
+        {
+            self.sample_turn_clock()
+        } else {
+            None
+        };
         for _ in 0..10_000 {
             let session = self.session.as_mut().unwrap();
             let frame = session
-                .measure_window(id, offset, target)
+                .measure_window_at(id, offset, target, sample)
                 .map_err(|error| {
                     use exact_core::{CoreFault, CoreVerdict, RefusalCause};
                     use exact_core_plan::ActionError;

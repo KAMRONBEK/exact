@@ -3,6 +3,8 @@ use std::fs;
 
 #[path = "../../src/folder_drop.rs"]
 mod folder_drop;
+#[path = "names.rs"]
+mod names;
 #[path = "selection.rs"]
 mod selection;
 
@@ -472,7 +474,7 @@ fn seeded_retiring_photos_stops_the_next_read_and_discards_the_first() {
 }
 
 #[test]
-fn seeded_thumbnails_follow_the_visible_group_and_keep_bad_files_in_place() {
+fn hourly_seeded_thumbnails_follow_the_visible_group_and_keep_bad_files_in_place() {
     use exact_windows::{Display, Input};
     use std::time::Duration;
     let dir = tempfile::tempdir().unwrap();
@@ -617,7 +619,7 @@ fn seeded_thumbnails_follow_the_visible_group_and_keep_bad_files_in_place() {
 }
 
 #[test]
-fn seeded_folder_reveal_cannot_edit_the_filter_copy_or_repeat() {
+fn hourly_seeded_folder_reveal_cannot_edit_the_filter_copy_or_repeat() {
     let root = tempfile::tempdir().unwrap();
     let source = include_str!("../../../../apps/files/app.contract");
     let scroll = r#"scrollIntoView("entries", revealKey, block="nearest")"#;
@@ -715,7 +717,7 @@ fn seeded_back_reveals_the_folder_once_and_uses_its_new_row() {
 }
 
 #[test]
-fn seeded_back_returns_to_the_parent_page_and_name_search() {
+fn hourly_seeded_back_returns_to_the_parent_page_and_name_search() {
     use exact_windows::{Display, Held, Input};
     use std::{sync::mpsc, time::Duration};
 
@@ -821,7 +823,7 @@ fn seeded_back_returns_to_the_parent_page_and_name_search() {
 }
 
 #[test]
-fn seeded_large_folder_bounds_the_page_and_renders_on_answer() {
+fn hourly_seeded_large_folder_bounds_the_page_and_renders_on_answer() {
     use exact_windows::{Display, Input};
     use std::{sync::mpsc, time::Duration};
 
@@ -1404,87 +1406,17 @@ fn seeded_large_folder_bounds_the_page_and_renders_on_answer() {
 }
 
 #[test]
-fn seeded_all_names_reveals_a_moved_name_and_keeps_the_page_on_escape() {
-    use exact_windows::{Display, Held, Input};
-    use std::time::Duration;
-
-    let root = tempfile::tempdir().unwrap();
-    for i in 0..256 {
-        fs::write(root.path().join(format!("Tea {i:03}.txt")), "original").unwrap();
+fn seeded_wic_photos_fail_as_pictures_when_the_stream_is_invalid() {
+    use selection::{listing, settle};
+    let (root, mut app, _, wait) = listing(&["a.AVIF".into(), "b.heic".into()]);
+    fs::write(root.path().join("a.AVIF"), b"\0\0\0\x10ftypavif\0\0\0\0").unwrap();
+    press(&mut app, "photos");
+    settle(&mut app, &wait);
+    for tile in ["tile-0", "tile-1"] {
+        assert!(app.host.find(tile).is_some());
     }
-    let (tx, rx) = mpsc::channel();
-    let calls = Folder::open(root.path()).unwrap().worker().unwrap();
-    let mut app = Display::with_calls(plan().unwrap(), calls, (640, 480), 96, move || {
-        let _ = tx.send(());
-    })
-    .unwrap();
-    let show = |frame, _| Ok(frame);
-    let settle = |app: &mut Display<DirectoryCalls>| {
-        while app.host.unanswered() > 0 {
-            rx.recv_timeout(Duration::from_secs(10)).unwrap();
-            app.dispatch(Input::Tick, show).unwrap();
-        }
-    };
-    let key = |app: &mut Display<DirectoryCalls>, key| {
-        app.dispatch(Input::Stroke(key, Held::default(), false), show)
-            .unwrap();
-        settle(app);
-    };
-    app.dispatch(Input::Expose, show).unwrap();
-    settle(&mut app);
-    assert!(app.host.find("all-names").is_some());
-    press(&mut app, "open-0");
-    press(&mut app, "all-names");
-    settle(&mut app);
-    key(&mut app, "End");
-    assert_eq!(app.host.text("name-255").as_deref(), Some("Tea 255.txt"));
-    assert!(app.host.presented().unwrap().controls.len() < PAGE);
-    key(&mut app, "Escape");
-    assert!(app.host.text("detail").unwrap().starts_with("Tea 000.txt"));
+    press(&mut app, "tile-0");
     press(&mut app, "preview");
-    settle(&mut app);
-    assert_eq!(app.host.text("content").as_deref(), Some("original"));
-    key(&mut app, "Escape");
-    press(&mut app, "all-names");
-    settle(&mut app);
-    key(&mut app, "End");
-    fs::write(root.path().join("Coffee.txt"), "first").unwrap();
-    key(&mut app, "Enter");
-    assert_eq!(app.host.text("entry-0").as_deref(), Some("Tea 255.txt"));
-    assert!(app.host.text("detail").unwrap().starts_with("Tea 255.txt"));
-    assert!(app.host.find("preview").is_some());
-    press(&mut app, "all-names");
-    settle(&mut app);
-    key(&mut app, "End");
-    fs::remove_file(root.path().join("Tea 255.txt")).unwrap();
-    press(&mut app, "pick-256");
-    settle(&mut app);
-    assert!(app.host.find("detail").is_none());
-    assert!(app.host.find("name-missing").is_some());
-    press(&mut app, "all-names");
-    settle(&mut app);
-    key(&mut app, "End");
-    let (face, shown) = app.input_face().unwrap();
-    assert_eq!(face.label, "Filter names");
-    assert!(app.host.text("scope").unwrap().starts_with("All names"));
-    let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
-    let edit = draft.replace(0..0, "eA 134").unwrap().unwrap();
-    app.deliver(app.targets().edit(edit), show).unwrap();
-    assert_eq!(app.host.unanswered(), 0);
-    assert_eq!(app.host.text("name-0").as_deref(), Some("Tea 134.txt"));
-    assert!(app.host.find("name-1").is_none());
-    press(&mut app, "show-name");
-    settle(&mut app);
-    assert!(app.host.text("detail").unwrap().starts_with("Tea 134.txt"));
-}
-
-#[test]
-fn seeded_directory_names_fit_the_count_and_utf8_limits_together() {
-    let row = "茶".repeat(41) + "a";
-    let names = vec![row; 8192];
-    assert!(name_list(names.clone()).is_ok());
-    assert!(name_list(vec!["a".into(); 8193]).is_err());
-    let mut over = names;
-    over[8191].push('a');
-    assert!(name_list(over).is_err());
+    settle(&mut app, &wait);
+    assert!(app.host.find("preview-error").is_some());
 }

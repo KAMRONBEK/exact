@@ -3,6 +3,25 @@ use super::*;
 use exact_core_data::cell;
 use exact_core_eval::ResourcePart;
 
+// One reply or clock sample can commit several actions before the two host drains.
+#[cfg(any(exact_modal_blur, not(exact_core_product)))]
+fn pair_modal_blurs(commands: &mut [(String, Vec<Value>)]) {
+    let mut modal = None;
+    for (name, args) in commands.iter_mut().rev() {
+        match name.as_str() {
+            "showModal" => modal = args.first(),
+            "focus" | "selectText" | "setRangeText" if !args.is_empty() => modal = None,
+            "blur" if args.is_empty() => {
+                if let Some(target) = modal.take() {
+                    *name = crate::BLUR_BEFORE_MODAL.to_owned();
+                    args.push(target.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 impl StyleTarget {
     pub(super) fn publish(
         &self,
@@ -15,11 +34,31 @@ impl StyleTarget {
     ) -> Result<(), CoreFault> {
         let Self(site, field, forms, view, binding) = self;
         let value = value.ok_or(CoreFault::TypeMismatch)?;
-        let result = forms.publish(plan, paint, turn, *site, *field, value, journal, *view);
+        let result = forms.publish(
+            value,
+            crate::StyleWrite {
+                plan,
+                paint,
+                turn,
+                site: *site,
+                field: *field,
+                journal,
+                view: *view,
+            },
+        );
         if result == Err(CoreFault::MalformedStyle) || crate::field::unreadable(*field, result) {
             refused.set(Some(*binding));
         }
         result
+    }
+}
+
+impl MountedRegion {
+    pub(super) fn reads_any(&self, changed: &BTreeSet<usize>) -> bool {
+        match &self.rows {
+            Some((k, rows)) => (k.fns.reads_any)(rows.as_ref(), changed),
+            None => self.reads.reads_any(changed),
+        }
     }
 }
 
@@ -126,16 +165,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             return Err(ActionError::MissingRouter);
         }
         let (state, font) = self.state.parts_mut().ok_or(ActionError::MissingRouter)?;
+        #[cfg(exact_localized)]
+        let mut previous_locale = None;
+        #[cfg(exact_localized)]
+        let mut locale_override = None;
         let mut next_size = None;
         let paint_rows = self.styles.as_ref().and_then(|s| s.paint());
         let refused_style = crate::field::RefusedStyle::default();
-        let publish_row = crate::field::repeated::<SELECT>(
-            &self.plan,
-            state.columns::<SELECT>(),
-            self.styles.as_deref(),
-            state.region.as_ref().and_then(|r| r.descriptions),
-            &refused_style,
-        );
         let mut refusal = None;
         let mut turn_did_reset = false;
         let mut pane_styles_before = None;
@@ -170,6 +206,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             _ => None,
         };
+        let receiver = match target {
+            Some(crate::WorkTarget::Mutation { index, .. })
+                if DATA && SELECT & crate::MUTATION_OWNERS != 0 =>
+            {
+                state.mutation_context(index)
+            }
+            _ => None,
+        };
+        let context = receiver.as_ref().unwrap_or(context);
         let reply_outcome = match &reply {
             Some((_, Ok(_))) => Ok(()),
             Some((_, Err(_))) if landed => Ok(()),
@@ -186,14 +231,22 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             _ => None,
         };
+        #[cfg(not(exact_core_product))]
+        let mut staged_sends = Vec::new();
+        let mut observing = Vec::new();
+        let mut retired = Vec::new();
         let operation = |turn: &mut Turn<'_>| {
             let ActionIntents {
+                #[cfg(any(not(exact_core_product), exact_list_selection))]
+                boot_questions,
                 mut writes,
                 mut journal,
                 mut demands,
                 sends,
                 mut commands,
                 head,
+                #[cfg(exact_localized)]
+                    locale_override: choice,
                 did_reset: action_did_reset,
             } = writes(&self.plan, state).map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
             #[cfg(not(exact_core_no_std))]
@@ -214,6 +267,20 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
                 _ => (None, None, None),
             };
+            // Transport consumes the typed arguments here. Publish them only after commit.
+            #[cfg(not(exact_core_product))]
+            if state.sent.is_some() {
+                staged_sends.extend(sends.iter().map(|s| (s.source.0, s.args.clone())));
+            }
+            if const { DATA && SELECT & crate::MUTATION_OWNERS != 0 } {
+                for send in &sends {
+                    let slot = self.plan.mutations[send.index].slot;
+                    if self.plan.slot(slot).owner.is_some() {
+                        let address = context.owner_address(slot.0).ok_or(CoreFault::StaleScope)?;
+                        observing.push((send.index, address));
+                    }
+                }
+            }
             let mutation_changes = if DATA {
                 state
                     .data
@@ -269,6 +336,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 (link.operations.windows)(routes, &mut commands)
                     .map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
             }
+            #[cfg(exact_localized)]
+            if choice.is_some() {
+                locale_override = choice;
+                if DATA {
+                    previous_locale = locale::project(&self.plan, state, &writes, &mut demands);
+                }
+            }
             let clock = state.graph.clock_source();
             let clock_changed = state.now_ms != state.settled_ms;
             let mut staging = data::Staging {
@@ -276,6 +350,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 state,
                 candidate: Candidate::default(),
                 affected: state.graph.clock_readers(clock_changed),
+                #[cfg(any(not(exact_core_product), exact_list_selection))]
+                questions: boot_questions,
+                #[cfg(all(exact_core_product, not(exact_list_selection)))]
                 questions: BTreeMap::new(),
             };
             #[cfg(feature = "app-modules")]
@@ -371,6 +448,26 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     context.stage(&mut locals, id.0, value, exact_core_eval::equivalent)?;
                 }
             }
+            let edited_visit = DATA && state.visit_inputs.is_some() && !locals.is_empty();
+            if edited_visit {
+                let data = state.data.as_ref().ok_or(CoreFault::InvalidPlan)?;
+                for input in &self.plan.visit_inputs {
+                    if !input.initial_only
+                        && locals
+                            .values()
+                            .any(|writes| writes.contains_key(&input.slot.0))
+                    {
+                        staging
+                            .affected
+                            .insert(data.binding(input.resource.0 as usize));
+                    }
+                }
+            }
+            // A demand can wake other requests through a root resource's flags.
+            let local_only = edited_visit
+                && demands.is_empty()
+                && staging.candidate.changes.is_empty()
+                && !clock_changed;
             let mut names = self.mounted.names.clone();
             let mut runs = 0;
             let mut scratch = exact_core_eval::Scratch::default();
@@ -389,6 +486,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
             // Settle independent derives before route guards (LLP 1212.001 D1).
             // The same evaluator then settles the rest against the admitted route.
+            #[cfg(any(not(exact_core_product), exact_list_selection))]
+            let mut selection_passes = 0;
             let mut guarding = !self.plan.route_guards.is_empty();
             let router = self.plan.router.map(|s| s.0 as usize);
             let hold = self.plan.route_hold_slot().map(|s| s.0 as usize);
@@ -412,6 +511,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     scope.questions = Some(&staging.questions);
                     if let (true, Destination::Resource(resource)) = (DATA, &binding.target) {
                         let resource = *resource;
+                        // Earlier requests can change a shared input during settlement.
+                        let local_only = local_only
+                            && !binding
+                                .reads
+                                .iter()
+                                .any(|id| staging.candidate.changes.contains_key(id));
                         let question = data::ask(
                             &self.plan,
                             state,
@@ -419,6 +524,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             &mut scope,
                             demands.get(&resource).copied().unwrap_or(Demand::Observe),
                             staging.questions.get(&resource),
+                            Some(visits::Edits {
+                                state,
+                                writes: &locals,
+                                only: local_only.then_some(context),
+                            }),
                         )
                         .map_err(|e| {
                             refuse(
@@ -426,7 +536,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                                 CoreFault::InvalidPlan,
                             )
                         })?;
-                        let reads = scope.reads;
+                        let mut reads = scope.reads;
+                        if local_only {
+                            // A skipped sibling still owns its root subscriptions.
+                            reads.extend(&binding.reads);
+                        }
                         finish(&mut staging.candidate, index, reads, &mut pool);
                         if let Some(question) = question {
                             staging.question::<SELECT>(turn, resource, question)?;
@@ -471,8 +585,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     match binding.target {
                         Destination::Resource(_) => unreachable!("settled resource question"),
                         Destination::Property(node, field, _) => {
-                            let value = match state.theme {
-                                Some(t) => value.map(|v| (t.themed)(&self.plan, field, v)),
+                            let value = match &state.theme {
+                                Some(t) => value.map(|v| t.themed(&self.plan, field, v)),
                                 None => value,
                             };
                             if let Err(err) = crate::field::publish::<SELECT>(
@@ -512,6 +626,25 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     }
                 }
                 if !guarding {
+                    #[cfg(any(not(exact_core_product), exact_list_selection))]
+                    if SELECT & crate::WINDOWS != 0 {
+                        // A collection can itself read the keys being ordered.
+                        let reordered = staging
+                            .reconcile_selection::<DATA, SELECT>(
+                                turn,
+                                &locals,
+                                self.styles.as_deref(),
+                                &refused_style,
+                            )
+                            .map_err(|e| region_fault(&self.plan, e, &mut refuse))?;
+                        if reordered || !staging.affected.is_empty() {
+                            selection_passes += 1;
+                            if selection_passes == 16 {
+                                return Err(CoreFault::CycleDetected);
+                            }
+                            continue;
+                        }
+                    }
                     break;
                 }
                 guarding = false;
@@ -534,7 +667,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
             }
             let data::Staging {
-                candidate,
+                mut candidate,
                 questions,
                 ..
             } = staging;
@@ -556,16 +689,26 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 } else {
                     None
                 };
-                let reads_changed = match &region.rows {
-                    Some((k, rows)) => (k.fns.reads_any)(rows.as_ref(), &changed),
-                    None => region.reads.reads_any(&changed),
-                };
+                let reads_changed = region.reads_any(&changed);
                 let inputs_changed =
                     reads_changed || windows.is_some_and(|w| w.reads_changed(&changed));
                 if !inputs_changed && !locals.is_empty() && region.live.unread(&locals) {
                     region_reads = Some(RegionChange::Unread(locals));
                 } else if inputs_changed || !locals.is_empty() {
+                    let publish_row = crate::field::repeated::<SELECT>(
+                        &self.plan,
+                        state.columns::<SELECT>(),
+                        self.styles.as_deref(),
+                        state.theme.as_ref(),
+                        region.descriptions,
+                        &refused_style,
+                    );
                     let mut image = Image::<DATA>::new(state, &candidate.changes);
+                    image.selecting = locals.is_empty()
+                        && questions.is_empty()
+                        && changed
+                            .iter()
+                            .all(|&id| self.plan.slots.get(id).is_some_and(|s| s.owner.is_none()));
                     image.questions = Some(&questions);
                     // A family aggregate and each page projection read the
                     // value cell of the resource whose draft they consult.
@@ -575,7 +718,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         }
                     }
                     let base = region.kept_links.map(|links| {
-                        let mut program = rows::Program::new(
+                        let mut program = rows::Program::new::<SELECT>(
                             state,
                             links,
                             region.program::<SELECT>(),
@@ -593,24 +736,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         }
                         program
                     });
-                    let sites = windows.map(|windows| {
-                        core::cell::RefCell::new(windows.sites(
-                            base.expect("window link"),
-                            &changed,
-                            &locals,
-                            region.rows.as_ref().map(|(_, kept)| kept.as_ref()),
-                        ))
-                    });
-                    let outer = sites
-                        .as_ref()
-                        .map(|sites| sites.borrow_mut().prepare_turn(turn.table_work()));
-                    let outer = outer.as_ref().unwrap_or(&locals);
-                    let program = base.map(|mut program| {
-                        program.hook = list::forest::row_hook::<SELECT>(sites.as_ref());
-                        program
-                    });
-                    let whole;
-                    if reads_changed || !outer.is_empty() {
+                    let mut render = |sites: Option<&core::cell::RefCell<_>>,
+                                      outer: &LocalWrites<Value>,
+                                      turn: &mut Turn<'_>|
+                     -> Result<bool, CoreFault> {
+                        let program = base.map(|program| rows::Program {
+                            hook: list::forest::row_hook::<SELECT>(sites),
+                            ..program
+                        });
+                        if !reads_changed && outer.is_empty() {
+                            return Ok(false);
+                        }
                         if region.rows.is_none() {
                             image.siblings = Some(region.reads.candidate(&changed, &locals));
                         }
@@ -632,7 +768,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             .map(|patch| (*k, patch)),
                             _ => None,
                         };
-                        whole = kept.is_none();
+                        let whole = kept.is_none();
                         let change = match kept {
                             Some((_k, patch)) => {
                                 #[cfg(test)]
@@ -642,7 +778,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                                 RegionChange::Rows(patch)
                             }
                             None => {
-                                if let Some(sites) = &sites {
+                                if let Some(sites) = sites {
                                     sites.borrow_mut().begin();
                                 }
                                 let (change, rendered) = region
@@ -652,7 +788,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                                         &mut image,
                                         outer,
                                         turn,
-                                        sites.as_ref(),
+                                        sites,
                                         &publish_row,
                                     )
                                     .map_err(|e| region_fault(&self.plan, e, &mut refuse))?;
@@ -663,16 +799,24 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             }
                         };
                         region_reads = Some(change);
-                    } else {
-                        whole = false;
-                    }
-                    if let Some(sites) = sites {
+                        Ok(whole)
+                    };
+                    // Keep the renderer and its rollback code behind the same window bit.
+                    if let (true, Some(windows)) = (SELECT & crate::WINDOWS != 0, windows) {
+                        let sites = core::cell::RefCell::new(windows.sites(
+                            base.expect("window link"),
+                            &changed,
+                            &locals,
+                            region.rows.as_ref().map(|(_, kept)| kept.as_ref()),
+                        ));
+                        let outer = sites.borrow_mut().prepare_turn(turn.table_work());
+                        let whole = render(Some(&sites), &outer, turn)?;
                         let (change, rendered) = region
                             .finish_windows::<DATA, SELECT>(
                                 &self.plan,
                                 base.expect("window link"),
                                 &mut image,
-                                outer,
+                                &outer,
                                 turn,
                                 sites,
                                 &mut region_reads,
@@ -686,8 +830,40 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             region_reads =
                                 Some(RegionChange::WithWindows(Box::new((region_reads, change))));
                         }
+                    } else {
+                        render(None, &locals, turn)?;
                     }
                     journal.append(&mut image.turn.journal);
+                }
+            }
+            if const { DATA && SELECT & crate::MUTATION_OWNERS != 0 } {
+                if let (Some(change), Some(old)) = (
+                    &region_reads,
+                    state.data.as_ref().and_then(|d| d.observers()),
+                ) {
+                    if !old.is_empty() || !observing.is_empty() {
+                        let lives = super::instance_lives::<SELECT>(state, Some(change));
+                        for (index, address) in old.iter().chain(&observing) {
+                            if lives[0].mounted_context(address).is_some() {
+                                continue;
+                            }
+                            retired.push(*index);
+                            // The arm and its readers are gone. Reset the two
+                            // shared status cells before another mount can read them.
+                            let base = data::mutation_cell(state.mutation_start, *index, false);
+                            for (i, value) in [(base, Value::Bool(false)), (base + 1, Value::NONE)]
+                            {
+                                candidate.stage(
+                                    &state.graph,
+                                    turn,
+                                    i,
+                                    value,
+                                    &mut BTreeSet::new(),
+                                    exact_core_eval::equivalent,
+                                )?;
+                            }
+                        }
+                    }
                 }
             }
             if let Some(columns) = state.columns::<SELECT>() {
@@ -719,7 +895,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             // Each instance's gate, key and delay read the turn's candidate state, so a
             // refusal refuses the turn as a root timer's does.
             let instance_timers = (const { SELECT & crate::TIMERS != 0 }
-                && !self.plan.component_def_timers.is_empty())
+                && !self.plan.component_def_timers.is_empty()
+                && (!matches!(region_reads, None | Some(RegionChange::Unread(_)))
+                    || self.plan.timers[state.timers.len()..]
+                        .iter()
+                        .any(|t| t.gated || t.keyed)))
             .then(|| {
                 let lives = super::instance_lives::<SELECT>(state, region_reads.as_ref());
                 // Unread local writes reach the standing frames only at the commit.
@@ -765,7 +945,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             };
             // Every write, reader, ticket, cancellation and writer count is staged here.
             before_settlement(turn, state)?;
-            if state.validate_dialog_commands {
+            if state.dialog_host.is_some() {
                 use exact_core::DialogTarget::{Anchor, Modal, Popover};
                 let prop = crate::vocab::PropId::Popover as u16;
                 let ok = |v: &Value, k| {
@@ -788,6 +968,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     })
                 {
                     return Err(CoreFault::InvalidPlan);
+                }
+                #[cfg(any(exact_modal_blur, not(exact_core_product)))]
+                if state.dialog_host == Some(crate::AdmissionHost::UIKit) {
+                    pair_modal_blurs(&mut commands);
                 }
             }
             if let Some((_, link)) = state.routing() {
@@ -874,6 +1058,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
         }
         if result.is_err() {
+            #[cfg(exact_localized)]
+            if let (Some(tag), Some(data)) = (previous_locale, state.data.as_mut()) {
+                data.replace_resolved_locale(tag);
+            }
             if let Some(prev) = pane_styles_before {
                 state.split_saved_styles = prev;
             }
@@ -895,14 +1083,37 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 data.note_account_answer(resource, &value);
             }
         }
+        #[cfg(exact_localized)]
+        if let (Some(choice), Some(device)) = (locale_override, state.locale.as_mut()) {
+            device.overridden = choice;
+        }
         state.last_turn_reset = turn_did_reset;
         state.settled_guard_resources = settled_view;
-        let commit =
-            || install::<DATA, SELECT>(state, &mut self.mounted, &mut self.journal, prepared);
+        let commit = || {
+            install::<DATA, SELECT>(state, &mut self.mounted, &mut self.journal, prepared);
+            if const { DATA && SELECT & crate::MUTATION_OWNERS != 0 } {
+                if let Some(data) = &mut state.data {
+                    for (index, address) in observing {
+                        data.observe(index, address);
+                    }
+                    for index in retired {
+                        data.detach(index, state.now_ms);
+                    }
+                }
+            }
+        };
         #[cfg(test)]
         work_tests::count_install(commit);
         #[cfg(not(test))]
         commit();
+        #[cfg(not(exact_core_product))]
+        if let Some(sent) = &mut state.sent {
+            for (source, args) in staged_sends {
+                let (count, last) = sent.entry(source).or_default();
+                *count += 1;
+                *last = args;
+            }
+        }
         #[cfg(not(exact_core_no_std))]
         if let Some(store) = &state.settings {
             for &id in &written {
@@ -911,6 +1122,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     store.save(&self.plan, id, &state.graph.slots[id.0 as usize].value);
                 }
             }
+        }
+        if turn_did_reset && !self.plan.route_guards.is_empty() {
+            self.discard_launches();
         }
         Ok(self.rested(written))
     }

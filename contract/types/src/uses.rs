@@ -6,6 +6,28 @@ use super::{checks, err, infer, ComponentTypes, Ref, Scope, Sink, Ty, TypeError,
 use contract_syntax::{Component, Expr, File, Node, Param, Span, TypeExpr};
 use std::collections::{BTreeSet, HashMap};
 
+/// The declaration applies even if every caller supplies both props explicitly.
+pub(super) fn check_binding_pair(c: &Component, ct: &ComponentTypes, sink: &mut Sink) {
+    let Some(pair) = &c.binding else {
+        return;
+    };
+    let value = &ct.props[pair.value];
+    let edit = &ct.props[pair.edit];
+    if *value == Ty::Unknown || *edit == Ty::Unknown {
+        return;
+    }
+    if !matches!(edit, Ty::Action(Some(params)) if params.as_slice() == std::slice::from_ref(value))
+    {
+        let read = &c.props[pair.value].name;
+        let write = &c.props[pair.edit].name;
+        sink.push(TypeError::new(
+            "type-action-signature",
+            format!("`bind {read} = {write}` reads `{value}` but `{write}` is `{edit}`. Declare `{write}: action({value})`"),
+            pair.span,
+        ));
+    }
+}
+
 pub(super) fn component_index(file: &File) -> HashMap<&str, usize> {
     let mut index = HashMap::with_capacity(file.components.len());
     for (idx, c) in file.components.iter().enumerate() {
@@ -97,7 +119,7 @@ fn provisional_scope(c: &Component, types: &Types, routes: bool) -> Scope {
     // readers in this scope, where even duplicate declarations have a winner.
     let mut readers = vec![Vec::new(); c.derives.len()];
     for (i, d) in c.derives.iter().enumerate() {
-        crate::component::first_free(&d.expr, &|_| false, &mut |name| {
+        crate::component::first_free(&d.expr, &|_, _| false, &mut |name| {
             if let Some((Ref::Derive(j), _)) = scope.lookup(name) {
                 readers[j as usize].push(i);
             }
@@ -284,16 +306,32 @@ fn walk_use_node(
                 false,
             )?;
         }
-        let t = infer(&arg.value, scope, &types.shapes)?;
+        let remedy = || {
+            if !arg.written
+                && target_c
+                    .binding
+                    .as_ref()
+                    .is_some_and(|pair| pair.value == i)
+            {
+                ". Replace `bind=` with the value and an explicit setter"
+            } else {
+                ""
+            }
+        };
+        let t = infer(&arg.value, scope, &types.shapes).map_err(|mut e| {
+            e.message.push_str(remedy());
+            e
+        })?;
         if !checks::accepts_expr(&target_t.props[i], &arg.value, &t, scope, &types.shapes) {
             return crate::err_for_type(
                 &t,
                 "type-prop",
                 format!(
-                    "`{}` expects `{}`, given `{t}`{}",
+                    "`{}` expects `{}`, given `{t}`{}{}",
                     p.name,
                     target_t.props[i],
-                    super::enums::rejection(&target_t.props[i], &arg.value)
+                    super::enums::rejection(&target_t.props[i], &arg.value),
+                    remedy()
                 ),
                 arg.span,
             );
@@ -520,12 +558,20 @@ pub(crate) fn prefer_call_sites(
             sites.push(e);
         }
     }
+    // What a route passes is a call site too. Substituting a mistyped value also
+    // refuses the reads of it, at the child's lines or at the route's own.
+    let routed = super::routes::mistyped_rows(file, &errors);
+    for e in errors.iter().filter(|e| e.id == super::routes::MISTYPED) {
+        sites.push(e.clone());
+    }
     let call_site_fault = !sites.errors.is_empty();
     for id in [
         "syntax-call-target",
         "type-action-signature",
         "type-action-prop-shape",
         "type-action-provide-shape",
+        "syntax-slot-name-taken",
+        "type-provide",
     ] {
         for e in errors.iter().filter(|e| e.id == id) {
             sites.push(e.clone());
@@ -535,7 +581,10 @@ pub(crate) fn prefer_call_sites(
         return errors;
     }
     for (i, e) in errors.into_iter().enumerate() {
-        if i < independent || !call_site_fault || !in_child(file, e.span) {
+        if i < independent
+            || !call_site_fault
+            || !routed.contains(&e.span) && !in_child(file, e.span)
+        {
             sites.push(e);
         }
     }

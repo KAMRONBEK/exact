@@ -511,14 +511,18 @@ fn hash_cargo_configs(
 
 fn hash_crate_graph(hash: &mut CacheKey, roots: &[PathBuf]) -> Result<(), String> {
     let mut visited = BTreeSet::new();
-    let mut queue = VecDeque::new();
-    for root in roots {
-        let canonical = root
+    let mut enqueue = |path: &Path, queue: &mut VecDeque<_>| {
+        let canonical = path
             .canonicalize()
-            .map_err(|e| format!("{}: {e}", root.display()))?;
+            .map_err(|e| format!("{}: {e}", path.display()))?;
         if visited.insert(canonical.clone()) {
             queue.push_back(canonical);
         }
+        Ok::<_, String>(())
+    };
+    let mut queue = VecDeque::new();
+    for root in roots {
+        enqueue(root, &mut queue)?;
     }
     while let Some(dir) = queue.pop_front() {
         let manifest_path = dir.join("Cargo.toml");
@@ -527,13 +531,7 @@ fn hash_crate_graph(hash: &mut CacheKey, roots: &[PathBuf]) -> Result<(), String
         for rel in manifest_path_deps(&manifest)
             .map_err(|e| format!("{}: {e}", manifest_path.display()))?
         {
-            let dep = dir.join(&rel);
-            let canonical = dep
-                .canonicalize()
-                .map_err(|e| format!("{}: {e}", dep.display()))?;
-            if visited.insert(canonical.clone()) {
-                queue.push_back(canonical);
-            }
+            enqueue(&dir.join(rel), &mut queue)?;
         }
     }
     for crate_root in visited {
@@ -551,11 +549,10 @@ fn hash_dir(
     hash: &mut CacheKey,
     ancestors: &mut BTreeSet<PathBuf>,
 ) -> Result<(), String> {
-    let mut entries = Vec::new();
-    for entry in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
-        entries.push(entry.map_err(|e| format!("{}: {e}", dir.display()))?);
-    }
-    entries.sort_by_key(|entry| entry.file_name());
+    let mut entries = std::fs::read_dir(dir)
+        .and_then(|entries| entries.collect::<std::io::Result<Vec<_>>>())
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
+    entries.sort_by_cached_key(|entry| entry.file_name());
     for entry in entries {
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
@@ -564,36 +561,31 @@ fn hash_dir(
         }
         let path = entry.path();
         let relative = path.strip_prefix(root).unwrap_or(&path);
-        let file_type = entry
-            .file_type()
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let fail = |e| format!("{}: {e}", path.display());
+        let mut file_type = entry.file_type().map_err(fail)?;
+        let mut linked_dir = None;
+        if file_type.is_symlink() {
+            file_type = path.metadata().map_err(fail)?.file_type();
+            if file_type.is_dir() {
+                let target = path.canonicalize().map_err(fail)?;
+                if !ancestors.insert(target.clone()) {
+                    continue;
+                }
+                linked_dir = Some(target);
+            }
+        }
         if file_type.is_dir() {
             hash.frame(b"dir");
             hash.frame(relative.as_os_str().as_encoded_bytes());
             hash_dir(&path, root, hash, ancestors)?;
+            if let Some(target) = linked_dir {
+                ancestors.remove(&target);
+            }
         } else if file_type.is_file() {
-            let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let bytes = std::fs::read(&path).map_err(fail)?;
             hash.frame(b"file");
             hash.frame(relative.as_os_str().as_encoded_bytes());
             hash.frame(&bytes);
-        } else if file_type.is_symlink() {
-            let meta = std::fs::metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            if meta.is_dir() {
-                let canon = path
-                    .canonicalize()
-                    .map_err(|e| format!("{}: {e}", path.display()))?;
-                if ancestors.insert(canon.clone()) {
-                    hash.frame(b"dir");
-                    hash.frame(relative.as_os_str().as_encoded_bytes());
-                    hash_dir(&path, root, hash, ancestors)?;
-                    ancestors.remove(&canon);
-                }
-            } else if meta.is_file() {
-                let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-                hash.frame(b"file");
-                hash.frame(relative.as_os_str().as_encoded_bytes());
-                hash.frame(&bytes);
-            }
         }
     }
     Ok(())

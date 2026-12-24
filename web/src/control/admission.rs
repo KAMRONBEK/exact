@@ -85,7 +85,7 @@ impl Source {
         app: &std::path::Path,
     ) -> Option<exact_diag::Range> {
         let node = |site| map.node(site).map(|(path, (span, _))| (path, span));
-        let (file, span) = match self {
+        let at = match self {
             Self::Node(site) => node(site),
             Self::Binding(site, kind, id) => {
                 map.binding_source(site, kind, id).or_else(|| node(site))
@@ -95,13 +95,7 @@ impl Source {
             Self::Slot(slot) => map.declared(plan.str(plan.slots[slot as usize].name)),
             Self::Action(action) => map.declared(plan.str(plan.actions[action as usize].name)),
         }?;
-        crate::provenance::location(
-            map,
-            file,
-            [span.line, span.col, span.line, span.end_col],
-            app,
-        )
-        .ok()
+        crate::provenance::span(map, at, app).ok()
     }
 }
 
@@ -251,31 +245,6 @@ fn stores_argument(plan: &Plan, handler: &HandlersRow, slot: u32) -> bool {
         })
 }
 
-/// The elements and regions a node sits in, at every depth.
-fn enclosing(
-    plan: &Plan,
-    parent: Option<NodesId>,
-    arm: Option<ArmsId>,
-) -> (BTreeSet<usize>, BTreeSet<usize>) {
-    let (mut nodes, mut regions) = (BTreeSet::new(), BTreeSet::new());
-    let mut pending = vec![(parent, arm)];
-    while let Some((parent, arm)) = pending.pop() {
-        if let Some(id) = parent {
-            if nodes.insert(id.0 as usize) {
-                let node = plan.node(id);
-                pending.push((node.parent, node.arm));
-            }
-        }
-        if let Some(id) = arm {
-            let region = plan.arms[id.0 as usize].region.0 as usize;
-            if regions.insert(region) {
-                pending.push((plan.regions[region].parent, plan.regions[region].arm));
-            }
-        }
-    }
-    (nodes, regions)
-}
-
 /// Every expression a node carries: its attributes, its styles and its drawing arguments.
 fn codes(plan: &Plan, node: &NodesRow) -> Vec<(exact_plan::BindingsRow, Code)> {
     let mut codes: Vec<_> = crate::plan::bindings(plan, node)
@@ -341,8 +310,7 @@ impl<'a> ColdS0<'a> {
             if plan.router == Some(SlotsId(i as u32)) || s.owner.is_some() || s.persist {
                 continue;
             }
-            let ops = active::walk(plan, vec![s.init]);
-            if ops.iter().any(|ins| {
+            if plan.any_instruction(vec![s.init], |ins| {
                 matches!(ins.op, Opcode::LoadSlot | Opcode::LoadDerive)
                     || active::reads_request_state(ins.op)
             }) {
@@ -420,33 +388,35 @@ fn classify(plan: &Plan) -> Admission {
     // Each control: its one binding to state is its value or checked, loading directly a
     // root slot that no other control binds.
     let mut owners = BTreeMap::new();
-    let mut controls = BTreeMap::new();
+    let mut judged = BTreeMap::new();
+    let mut sites = Vec::new();
+    let mut live = BTreeSet::new();
+    // An action triggered only on another route or by a mutation reply
+    // cannot run during cold adoption and drain.
+    let mut deferred: BTreeSet<_> = plan.mutation_actions().map(|a| a.0).collect();
     for (site, node) in plan.nodes.iter().enumerate() {
+        let actions = node.handlers.iter().map(|id| plan.handler(id).action.0);
         if !in_doc(node.parent, node.arm) {
+            deferred.extend(actions);
             continue;
         }
+        live.extend(actions);
+        sites.push(site);
         let Some(kind) = control(plan, site, &node) else {
             continue;
         };
         let bound = model(plan, site);
-        let reads = |event: EventKind| {
-            let mut handlers = node.handlers.iter();
-            handlers.any(|id| plan.handler(id).event == event)
-        };
-        let reader = reads(EventKind::Input) || reads(EventKind::Change);
-        let reader_at = if reads(EventKind::Input) {
-            Source::Handler(site, EventKind::Input)
-        } else if reader {
-            Source::Handler(site, EventKind::Change)
-        } else {
-            Source::Node(site)
-        };
+        let event = [EventKind::Input, EventKind::Change]
+            .into_iter()
+            .find(|&event| plan.events(&node).any(|e| e == event));
+        let reader = event.is_some();
+        let reader_at = event.map_or(Source::Node(site), |event| Source::Handler(site, event));
         let bound_at = bound
             .first()
             .map_or(reader_at, |binding| Source::binding(site, binding));
         // An open change offer is retired at a persisted pagehide without delivery, so a
         // text field read only by `change` can lose a draft across a kept history entry.
-        if kind == Some(Kind::Text) && reads(EventKind::Change) && !reads(EventKind::Input) {
+        if kind == Some(Kind::Text) && event == Some(EventKind::Change) {
             facts.entry("change-only").or_insert(reader_at);
         }
         if bound.is_empty() && !reader {
@@ -454,7 +424,7 @@ fn classify(plan: &Plan) -> Admission {
             if kind.is_none() && !node.handlers.is_empty() {
                 facts.entry("indirect").or_insert(Source::Node(site));
             }
-            controls.insert(site, None);
+            judged.insert(site, None);
             continue;
         }
         if reader {
@@ -471,7 +441,7 @@ fn classify(plan: &Plan) -> Admission {
         };
         let Some(slot) = slot else {
             facts.entry("indirect").or_insert(bound_at);
-            controls.insert(site, None);
+            judged.insert(site, None);
             continue;
         };
         if plan.repeated(node.arm) {
@@ -484,7 +454,7 @@ fn classify(plan: &Plan) -> Admission {
             // A bound control nobody reads has no reader that stores its argument.
             facts.entry("reader").or_insert(bound_at);
         }
-        controls.insert(site, Some(slot));
+        judged.insert(site, Some(slot));
     }
     // Each control's reader stores its argument in the control's slot and does nothing
     // else, and nothing but that reader, on that control, assigns the slot.
@@ -510,44 +480,17 @@ fn classify(plan: &Plan) -> Admission {
             }
         }
     }
-    // Actions reachable ONLY from `mutation.then` cannot fire before cold adoption and
-    // drain complete, because no network reply is delivered before boot.
-    let mut live_triggers = BTreeSet::new();
-    let mut excluded_route_handlers = BTreeSet::new();
-    for node in plan.nodes.iter() {
-        let included = in_doc(node.parent, node.arm);
-        for id in node.handlers.iter() {
-            let aid = plan.handler(id).action.0;
-            if included {
-                live_triggers.insert(aid);
-            } else {
-                excluded_route_handlers.insert(aid);
-            }
-        }
-    }
-    let async_elsewhere: Vec<u32> = plan
+    let async_elsewhere: Vec<_> = plan
         .timers
         .iter()
-        .map(|t| t.action.0)
-        .chain(plan.module_events.iter().map(|m| m.action.0))
-        .chain(plan.tools.iter().map(|t| t.action.0))
-        .chain(plan.sequences.iter().filter_map(|s| s.ended).map(|a| a.0))
-        .collect();
-    live_triggers.extend(async_elsewhere.iter().copied());
-    let then_only: BTreeSet<u32> = plan
-        .mutations
-        .iter()
-        .filter_map(|m| m.then)
+        .map(|t| t.action)
+        .chain(plan.external_actions())
         .map(|a| a.0)
-        .filter(|aid| !live_triggers.contains(aid) && !excluded_route_handlers.contains(aid))
         .collect();
+    live.extend(async_elsewhere.iter().copied());
     for (action, row) in plan.actions.iter().enumerate() {
         let aid = action as u32;
-        if then_only.contains(&aid)
-            || (plan.facts.route_arms.is_some()
-                && excluded_route_handlers.contains(&aid)
-                && !live_triggers.contains(&aid))
-        {
+        if deferred.contains(&aid) && !live.contains(&aid) {
             continue;
         }
         let assigned = row.writes.iter().map(|w| plan.write(w).slot.0);
@@ -574,14 +517,11 @@ fn classify(plan: &Plan) -> Admission {
     }
     // Each gesture: a press is on a button or, on a routed page, a discrete control; its
     // action reads controls' slots directly; the slots it assigns change during a replay.
-    let mut targets = BTreeSet::new();
     let mut read = BTreeSet::new();
     let mut replayed: BTreeSet<u32> = owners.keys().copied().collect();
     let mut recorded = false;
-    for (site, node) in plan.nodes.iter().enumerate() {
-        if !in_doc(node.parent, node.arm) {
-            continue;
-        }
+    for &site in &sites {
+        let node = plan.node(NodesId(site as u32));
         for id in node.handlers.iter() {
             let handler = plan.handler(id);
             if own.get(&handler.action.0).is_some_and(|(_, owner)| {
@@ -601,7 +541,7 @@ fn classify(plan: &Plan) -> Admission {
             ) {
                 continue;
             }
-            targets.insert(site);
+            judged.entry(site).or_default();
             if handler.event == EventKind::Press {
                 let button = crate::projection::nodes::plan_element(plan, &node)
                     .is_ok_and(|(tag, _)| tag == "button");
@@ -646,10 +586,28 @@ fn classify(plan: &Plan) -> Admission {
             .entry("dependent-presence")
             .or_insert(Source::Slot(slot.0));
     }
-    let judged: BTreeSet<usize> = controls.keys().copied().chain(targets).collect();
-    for &site in &judged {
+    let changed_binding = |site| {
+        codes(plan, &plan.node(NodesId(site as u32)))
+            .into_iter()
+            .find(|(_, code)| changes(*code))
+            .map(|(binding, _)| Source::binding(site, &binding))
+    };
+    let ancestors = |parent, arm| {
+        let start = crate::mode::dom_parent(plan, parent, arm);
+        crate::mode::ancestry(plan, start).map(|id| id.0 as usize)
+    };
+    let inside_control = |parent, arm| ancestors(parent, arm).any(|id| judged.contains_key(&id));
+    for site in sites {
         let node = plan.node(NodesId(site as u32));
-        let slot = controls.get(&site).copied().flatten();
+        let Some(&slot) = judged.get(&site) else {
+            // An option or other child of a control or gesture target.
+            if inside_control(node.parent, node.arm) {
+                if let Some(source) = changed_binding(site) {
+                    facts.entry("dependent-children").or_insert(source);
+                }
+            }
+            continue;
+        };
         for (binding, code) in codes(plan, &node) {
             // The model binding, and a row the compiler implies from it, load the control's
             // own slot.
@@ -665,48 +623,29 @@ fn classify(plan: &Plan) -> Admission {
                     .or_insert(Source::binding(site, &binding));
             }
         }
-        let (elements, regions) = enclosing(plan, node.parent, node.arm);
-        if let Some(region) = regions.into_iter().find(|region| {
-            let region = &plan.regions[*region];
-            changes(region.subject) || changes(region.key)
-        }) {
+        // Report the first affected ancestor in plan order.
+        let regions = plan.arm_path(node.arm).map(|(_, region)| region.0 as usize);
+        if let Some(region) = regions
+            .filter(|&id| {
+                let region = &plan.regions[id];
+                changes(region.subject) || changes(region.key)
+            })
+            .min()
+        {
             facts
                 .entry("dependent-presence")
                 .or_insert(Source::Region(region));
         }
-        if let Some(source) = elements.into_iter().find_map(|element| {
-            codes(plan, &plan.node(NodesId(element as u32)))
-                .into_iter()
-                .find(|(_, code)| changes(*code))
-                .map(|(binding, _)| Source::binding(element, &binding))
-        }) {
+        let elements: BTreeSet<_> = ancestors(node.parent, node.arm).collect();
+        if let Some(source) = elements.into_iter().find_map(changed_binding) {
             facts.entry("dependent-ancestor").or_insert(source);
-        }
-    }
-    // Its options and children, and the regions among them.
-    for (site, node) in plan.nodes.iter().enumerate() {
-        if !in_doc(node.parent, node.arm) {
-            continue;
-        }
-        let (elements, _) = enclosing(plan, node.parent, node.arm);
-        if judged.contains(&site) || !elements.iter().any(|element| judged.contains(element)) {
-            continue;
-        }
-        if let Some((binding, _)) = codes(plan, &node)
-            .into_iter()
-            .find(|(_, code)| changes(*code))
-        {
-            facts
-                .entry("dependent-children")
-                .or_insert(Source::binding(site, &binding));
         }
     }
     for (index, region) in plan.regions.iter().enumerate() {
         if !in_doc(region.parent, region.arm) {
             continue;
         }
-        let (elements, _) = enclosing(plan, region.parent, region.arm);
-        if elements.iter().any(|element| judged.contains(element))
+        if inside_control(region.parent, region.arm)
             && (changes(region.subject) || changes(region.key))
         {
             facts
@@ -720,25 +659,20 @@ fn classify(plan: &Plan) -> Admission {
         .find(|r| r.when.iter().all(|fact| facts.contains_key(fact)))
         .expect("the empty condition covers every plan");
     let decision = decide(&rule, absent());
-    let awaited = decision.awaited.is_some();
-    let fields: BTreeMap<_, _> = owners
-        .iter()
-        .filter(|(slot, _)| !awaited && read.contains(slot))
-        .map(|(&slot, &site)| (site, slot))
-        .collect();
+    let mut fields = BTreeMap::new();
     // A native click toggles a discrete control before its change reader receives the value.
-    let frozen = fields
-        .iter()
-        .filter(|(site, _)| {
-            routed
-                && plan
-                    .node(NodesId(**site as u32))
-                    .handlers
-                    .iter()
-                    .any(|id| plan.handler(id).event == EventKind::Press)
-        })
-        .map(|(&site, &slot)| (site, slot))
-        .collect();
+    let mut frozen = BTreeMap::new();
+    if decision.awaited.is_none() {
+        for (&slot, &site) in &owners {
+            if read.contains(&slot) {
+                fields.insert(site, slot);
+                let node = plan.node(NodesId(site as u32));
+                if routed && plan.events(&node).any(|e| e == EventKind::Press) {
+                    frozen.insert(site, slot);
+                }
+            }
+        }
+    }
     Admission {
         source: rule
             .when
@@ -747,7 +681,7 @@ fn classify(plan: &Plan) -> Admission {
             .copied()
             .filter(|_| rule.awaited && absent().is_none()),
         frozen,
-        interactive: !owners.is_empty() || !judged.is_empty(),
+        interactive: !judged.is_empty(),
         decision,
         fields,
     }

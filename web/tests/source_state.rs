@@ -7,6 +7,9 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::{collections::BTreeMap, io::Write};
 
+#[path = "support/published.rs"]
+mod published;
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
@@ -487,12 +490,11 @@ fn initializer_engine(source: &str, steps: &Value) -> Value {
     }
     json!(frames)
 }
-#[test]
-#[ignore = "hourly: initializer activation order retention and retirement match engine"]
-fn initializer_activation_order_retention_and_retirement_match_engine() {
-    let source = include_str!("../../apps/web-fixture/state-inputs/app.contract");
-    let steps = initializer_steps();
-    let expected = initializer_engine(source, &steps);
+
+const STATE_INPUTS: &str = include_str!("../../apps/web-fixture/state-inputs/app.contract");
+
+fn check_initializers(source: &str, steps: &Value) -> (String, Value) {
+    let expected = initializer_engine(source, steps);
     let (temp, result) = publication_source("constructors", source, false);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
@@ -502,11 +504,26 @@ fn initializer_activation_order_retention_and_retirement_match_engine() {
         "initializer transitions must follow the runner"
     );
     assert_eq!(actual["requests"].as_array().unwrap().len(), 2);
+    (html, expected)
+}
+
+#[test]
+fn activation_initializer_reads_a_constant_local_in_the_same_row() {
+    let mixed = STATE_INPUTS.replace("state value = seed", "state value = \"initial\"");
+    assert_ne!(mixed, STATE_INPUTS);
+    check_initializers(&mixed, &initializer_steps());
+}
+
+#[test]
+#[ignore = "hourly: initializer activation order retention and retirement match engine"]
+fn initializer_activation_order_retention_and_retirement_match_engine() {
+    let steps = initializer_steps();
+    let (html, expected) = check_initializers(STATE_INPUTS, &steps);
     for (name, from, to) in [
         (
             "initializer loses its row input",
-            "{value:init?init():read()[slot]}",
-            "{value:read()[slot]}",
+            "{value:f?f():",
+            "{value:",
         ),
         (
             "retired row state is kept",
@@ -903,33 +920,16 @@ fn site_digest(source: &str, manifest: &str, development: bool) -> String {
     std::fs::write(app.join("app.json"), manifest).unwrap();
     let site = temp.path().join("site");
     let result = exact_static_web::build_unmeasured(&exact_static_web::Build {
-        app,
+        app: app.clone(),
         out: site.clone(),
         development,
         fragment: None,
     });
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-    let mut files = vec![];
-    let mut dirs = vec![site.clone()];
-    while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            match path.is_dir() {
-                true => dirs.push(path),
-                false => files.push(path),
-            }
-        }
-    }
-    files.sort();
     let mut hash = Sha256::new();
-    for file in files {
-        let name = file
-            .strip_prefix(&site)
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
+    for (name, bytes) in published::files(&app, &site, &result) {
         hash.update(format!("{name}\0").as_bytes());
-        hash.update(std::fs::read(&file).unwrap());
+        hash.update(bytes);
     }
     format!("{:x}", hash.finalize())
 }

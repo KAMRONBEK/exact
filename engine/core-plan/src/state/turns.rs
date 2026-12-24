@@ -22,11 +22,23 @@ impl State {
         &mut self,
         plan: &'p Plan,
         mut facts: Option<HostFacts>,
+        #[cfg(exact_localized)] pending: Option<&super::locale::Device>,
     ) -> (Option<(SlotsId, &'p str)>, Option<HostFacts>) {
+        #[cfg(exact_localized)]
         let locale = plan.locale.and_then(|slot| {
-            let requested = facts.as_ref().map_or("", |f| f.locale.as_str());
-            Some((slot, plan.resolve_locale(requested)?))
+            let device = pending.or(self.locale.as_deref())?;
+            let table = if device.overridden {
+                plan.resolve_locale(self.graph.slots[slot.0 as usize].value.as_str()?)?
+            } else {
+                plan.str(device.system)
+            };
+            Some((slot, table))
         });
+        #[cfg(not(exact_localized))]
+        let locale: Option<(SlotsId, &str)> = {
+            debug_assert!(plan.locale.is_none());
+            None
+        };
         let previous = self.data.as_mut().filter(|_| DATA).and_then(|data| {
             if let Some((_, table)) = locale {
                 data.host_facts()?;
@@ -474,41 +486,62 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .live_times
             .as_ref()
             .map(|_| TimeContext::from_host_facts(&next));
-        let (locale, previous) = state.stage_host_facts::<DATA>(&self.plan, Some(next));
+        #[cfg(exact_localized)]
+        let device =
+            super::locale::Device::sample(&self.plan, Some(&next), state.locale.as_deref());
+        let (locale, previous) = state.stage_host_facts::<DATA>(
+            &self.plan,
+            Some(next),
+            #[cfg(exact_localized)]
+            device.as_deref(),
+        );
         let mut intents = match &state.data {
             Some(data) if previous.is_some() => refresh_rows(data.host_fact_rows()),
             _ => ActionIntents::default(),
         };
         if let Some((slot, table)) = locale {
+            #[cfg(exact_localized)]
+            if let Some((id, value)) = device.as_ref().and_then(|d| d.format(&self.plan, table)) {
+                if self.slot(id) != Some(&value) {
+                    intents.writes.push((id, value));
+                }
+            }
             if self.slot(slot).and_then(Value::as_str) != Some(table) {
                 intents.writes.push((slot, Value::str(table)));
             }
         }
-        if previous.is_none() && intents.writes.is_empty() {
-            return next_ctx.map_or(Ok(false), |ctx| self.set_time_context(ctx));
-        }
-        let prev_ctx = self
-            .state
-            .as_mut()
-            .and_then(|s| s.live_times.as_mut())
-            .zip(next_ctx)
-            .map(|(lt, ctx)| {
-                lt.context_changed = *lt.context != ctx;
-                core::mem::replace(&mut lt.context, ctx.into())
-            });
-        let result = self.settle_intents(intents);
-        if result.is_err() {
-            if let Some(state) = self.state.as_mut() {
-                if let (Some(data), Some(previous)) = (state.data.as_mut(), previous) {
-                    data.replace_host_facts(previous);
-                }
-                if let (Some(lt), Some(prev_ctx)) = (state.live_times.as_mut(), prev_ctx) {
-                    lt.context = prev_ctx;
-                    lt.context_changed = false;
+        let changed = if previous.is_none() && intents.writes.is_empty() {
+            next_ctx.map_or(Ok(false), |ctx| self.set_time_context(ctx))?
+        } else {
+            let prev_ctx = self
+                .state
+                .as_mut()
+                .and_then(|s| s.live_times.as_mut())
+                .zip(next_ctx)
+                .map(|(lt, ctx)| {
+                    lt.context_changed = *lt.context != ctx;
+                    core::mem::replace(&mut lt.context, ctx.into())
+                });
+            let result = self.settle_intents(intents);
+            if result.is_err() {
+                if let Some(state) = self.state.as_mut() {
+                    if let (Some(data), Some(previous)) = (state.data.as_mut(), previous) {
+                        data.replace_host_facts(previous);
+                    }
+                    if let (Some(lt), Some(prev_ctx)) = (state.live_times.as_mut(), prev_ctx) {
+                        lt.context = prev_ctx;
+                        lt.context_changed = false;
+                    }
                 }
             }
+            result?;
+            true
+        };
+        #[cfg(exact_localized)]
+        if let Some(device) = device {
+            self.state.as_mut().unwrap().locale = Some(device);
         }
-        result.map(|_| true)
+        Ok(changed)
     }
 
     /// Update `<time datetime=...>` wall-clock and locale context in a presentation turn.

@@ -112,9 +112,79 @@ extension ImageDecodeScheduler {
 
     let main_src = r#"
 import Foundation
+import ImageIO
 import QuartzCore
 
+extension ImagePixels {
+  // Observe the ImageIO request separately from the returned display bitmap.
+  static func CGImageSourceCreateThumbnailAtIndex(
+    _ source: CGImageSource, _ index: Int, _ options: CFDictionary
+  ) -> CGImage? {
+    let edge = (options as NSDictionary)[kCGImageSourceThumbnailMaxPixelSize] as! Int
+    let props = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as! [CFString: Any]
+    let width = props[kCGImagePropertyPixelWidth] as! Int
+    if width == 800 {
+      guard edge == 400 || edge == 800 else { fatalError("retried damaged JPEG at \(edge)") }
+      return nil
+    }
+    if width == 639 || props[kCGImagePropertyColorModel] as? String == "Gray" {
+      guard edge == 241 else { fatalError("unexpected intermediate at \(edge)") }
+    } else if edge != 82 && edge != 86 {
+      guard edge == 320 else { fatalError("expected a half-size JPEG decode, got \(edge)") }
+    }
+    return ImageIO.CGImageSourceCreateThumbnailAtIndex(source, index, options)
+  }
+}
+
+private func checkThumbnail() {
+  func jpeg(_ width: Int, gray: Bool = false) -> Data {
+    let context = CGContext(data: nil, width: width, height: 480, bitsPerComponent: 8, bytesPerRow: 0,
+      space: gray ? CGColorSpaceCreateDeviceGray() : CGColorSpaceCreateDeviceRGB(),
+      bitmapInfo: gray ? CGImageAlphaInfo.none.rawValue : CGImageAlphaInfo.noneSkipLast.rawValue)!
+    for side in 0...1 {
+      context.setFillColor(red: CGFloat(1 - side), green: 0, blue: CGFloat(side), alpha: 1)
+      context.fill(CGRect(x: 320 * side, y: 0, width: 320, height: 480))
+    }
+    let bytes = NSMutableData()
+    let out = CGImageDestinationCreateWithData(bytes, "public.jpeg" as CFString, 1, nil)!
+    CGImageDestinationAddImage(out, context.makeImage()!, [kCGImagePropertyOrientation: 6] as CFDictionary)
+    precondition(CGImageDestinationFinalize(out))
+    return bytes as Data
+  }
+  let bytes = jpeg(640)
+  let cover = try! ImagePixels.decode(
+    ImagePixels.source(bytes), pixels: CGSize(width: 180, height: 120), fit: 3).0
+  precondition(cover.width == 180 && cover.height == 240)
+  for (data, edge) in [(jpeg(639), 241), (jpeg(640, gray: true), 241), (bytes, 82), (bytes, 86)] {
+    let reference = CGImageSourceCreateThumbnailAtIndex(ImagePixels.source(data)!, 0, [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceThumbnailMaxPixelSize: edge,
+    ] as CFDictionary)!
+    let decoded = try! ImagePixels.decode(ImagePixels.source(data)) { _ in CGFloat(edge) }.0
+    precondition(decoded.width == reference.width && decoded.height == reference.height)
+  }
+  let damaged = try? ImagePixels.decode(ImagePixels.source(jpeg(800))) { _ in 241 }
+  precondition(damaged == nil)
+  for edge in [241, 800] {
+    let full = try? ImagePixels.decode(ImagePixels.source(jpeg(800)), allowFullImage: true) { _ in CGFloat(edge) }
+    precondition(full?.0.width == 800 && full?.0.height == 480, "lost the full JPEG fallback")
+  }
+  let (image, natural) = try! ImagePixels.decode(
+    ImagePixels.source(bytes), pixels: CGSize(width: 300, height: 241), fit: 2)
+  precondition(natural == CGSize(width: 480, height: 640))
+  precondition(image.width == 181 && image.height == 241)
+  let sample = CGContext(data: nil, width: 1, height: 2, bitsPerComponent: 8, bytesPerRow: 4,
+    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+  sample.interpolationQuality = .none
+  sample.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 2))
+  let p = sample.data!.assumingMemoryBound(to: UInt8.self)
+  precondition(p[0] > 240 && p[2] < 15 && p[4] < 15 && p[6] > 240)
+}
+
+struct MotionLinearStop: Equatable { let input, output: Float }
 enum MotionEasingSpec: Equatable {
+  case piecewiseLinear([MotionLinearStop])
   case linear, ease, easeIn, easeOut, easeInOut
   case cubicBezier(Float, Float, Float, Float)
 }
@@ -148,6 +218,7 @@ private func refEval(_ easing: MotionEasingSpec, _ input: Double) -> Double {
   let x = min(max(input, 0.0), 1.0)
   let pts: (Double, Double, Double, Double)
   switch easing {
+  case .piecewiseLinear: preconditionFailure("expected a cubic timing function")
   case .linear: return x
   case .ease: pts = (0.25, 0.1, 0.25, 1.0)
   case .easeIn: pts = (0.42, 0.0, 1.0, 1.0)
@@ -204,9 +275,35 @@ private func refSampleTrack(spec: MotionAnimSpec, progress p: Double, resting: D
 @main
 struct ParityMain {
   @MainActor static func main() {
+    checkThumbnail()
     // 1. KeyframeTracks parity across edge cases (empty, implicit endpoints, duplicate offsets,
     //    custom overshoot cubic-bezier, p < 0, p == 0, p == 1, p > 1).
+    let jump = MotionEasingSpec.piecewiseLinear([
+      MotionLinearStop(input: 0, output: 0), MotionLinearStop(input: 0.5, output: 0.25),
+      MotionLinearStop(input: 0.5, output: 0.75), MotionLinearStop(input: 1, output: 1),
+    ])
+    precondition(jump.evaluate(at: 0.25) == 0.125 && jump.evaluate(at: 0.5) == 0.75)
+    precondition(jump.reversed().evaluate(at: 0.75) == 0.875)
     let host = TrackHost()
+    let partial = MotionEasingSpec.piecewiseLinear([
+      MotionLinearStop(input: 0, output: 0.25), MotionLinearStop(input: 1, output: 0.75),
+    ])
+    let multi = MotionAnimSpec(
+      name: "segments", durationMs: 300, delayMs: 0, iterations: 1, infinite: false,
+      direction: 0, fillMode: 0, easing: partial, stops: [
+        MotionStopSpec(offset: 0, easing: nil, opacity: 0),
+        MotionStopSpec(offset: 0.25, easing: nil, opacity: 0.5),
+        MotionStopSpec(offset: 0.5, easing: jump, opacity: 1),
+        MotionStopSpec(offset: 1, easing: nil, opacity: 0),
+      ])
+    for reverse in [false, true] {
+      let track = host.buildTrack(spec: multi, reverse: reverse, resting: Float(1)) { $0.opacity }!
+      let times: [Double] = [0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1]
+      let values: [Float] = [0.125, 0.375, 0.625, 0.875, 1, 0.75, 0.25, 0]
+      precondition(track.times.map(\.doubleValue) == times)
+      precondition(track.values == (reverse ? Array(values.reversed()) : values))
+      precondition(track.timings.count == times.count - 1)
+    }
     let specs: [MotionAnimSpec] = [
       MotionAnimSpec(
         name: "empty", durationMs: 300, delayMs: 0, iterations: 1, infinite: false,
@@ -354,6 +451,8 @@ struct ParityMain {
         .args(["swiftc", "-O", "-o"])
         .arg(&bin_path)
         .arg(&sched_path)
+        .arg(root.join("image-pipeline/ExactAppFiles.swift"))
+        .arg(root.join("image-pipeline/ImagePixels.swift"))
         .arg(root.join("motion/KeyframeTracks.swift"))
         .arg(&main_path)
         .output()

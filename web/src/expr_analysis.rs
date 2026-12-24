@@ -1,22 +1,23 @@
 use super::{lower_checked, Entry, Scope};
 use crate::plan::Plan;
-use exact_plan::{ArmsId, Code, Opcode, RegionKind, Value};
+use crate::visit_writes::finite_writes;
+use exact_plan::{ArmsId, Code, Opcode, RegionKind, RegionsId, Value};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
-    rc::Rc,
 };
 
 // Root writes already go through the turn journal. Private rows and the router write directly,
 // so delay them when a later read (including an inlined let) can see the edit.
 pub(super) fn defer_writes(
     plan: &Plan,
+    code: Code,
     ops: &[exact_plan::bytecode::Instruction],
     ordered: bool,
     transactional: bool,
 ) -> bool {
     let mut reads = false;
-    let mut numeric = false;
+    let mut checked = false;
     for i in ops.iter().rev() {
         match i.op {
             Opcode::LoadSlot | Opcode::LoadDerive | Opcode::LoadLocal => reads = true,
@@ -29,15 +30,13 @@ pub(super) fn defer_writes(
                 {
                     return true;
                 }
-                numeric |= crate::active::numeric(plan, slot.ty);
+                let site = finite_writes::Site::Store(code, i.pc);
+                checked |= finite_writes::store_checked(plan, slot.ty, site);
             }
             _ => {}
         }
     }
-    ordered
-        && numeric
-        && super::guarded(plan, None)
-        && ops.iter().any(|i| super::printer::can_refuse(plan, i))
+    ordered && checked && ops.iter().any(|i| super::printer::can_refuse(plan, i))
 }
 
 pub(crate) fn capture_thunk(plan: &Plan, derive: &exact_plan::DerivesRow) -> bool {
@@ -57,9 +56,7 @@ pub(crate) fn indexed(plan: &Plan) -> bool {
             .flat_map(|h| crate::active::handler_codes(plan, &h));
         let args = crate::active::component_args(plan);
         let codes = bindings.chain(regions).chain(handlers).chain(args);
-        crate::active::walk(plan, codes.collect())
-            .iter()
-            .any(|i| i.op == Opcode::LoadIndex)
+        plan.any_instruction(codes.collect(), |i| i.op == Opcode::LoadIndex)
     })
 }
 
@@ -125,59 +122,84 @@ pub(super) fn reused(ops: &[exact_plan::bytecode::Instruction], id: usize) -> bo
     false
 }
 
-// Each derive has a lexical owner. Share only its proof within a scan.
-// Keeping the script or the choice tree would expand every path through the body.
+// Only constants fold fixed rows and select known arms. ID proofs keep both arms.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum ProofKind {
+    Constant,
+    IdText,
+}
+
+// Each derive and each list has a lexical owner. Share only the answers
+// within a scan. The script and choice tree belong to the calling scope.
 type Proof = (Option<Value>, Option<Box<super::IdText>>);
-pub(super) type ProofDerives = Rc<RefCell<BTreeMap<u32, Proof>>>;
+#[derive(Default)]
+pub(super) struct ProofCache {
+    derives: RefCell<BTreeMap<(u32, ProofKind), Proof>>,
+    subjects: RefCell<BTreeMap<RegionsId, Option<Value>>>,
+}
 
 pub(super) fn proof_read(
     plan: &Plan,
     scope: &Scope,
-    cache: &ProofDerives,
+    kind: ProofKind,
     id: u32,
     option: bool,
 ) -> super::Checked<Entry> {
     let d = &plan.derives[id as usize];
     let owner = scope.owner(plan, d.owner)?;
-    let cached = cache.borrow().get(&id).cloned();
-    let (value, id_text) = match cached {
-        Some(proof) => proof,
-        None => {
-            let entry = lower_checked(plan, d.body, &owner, None, &mut false, None)?;
-            let proof = (entry.value, entry.id_text);
-            cache.borrow_mut().insert(id, proof.clone());
-            proof
-        }
-    };
+    let cache = &scope.proofs.as_ref().expect("proof scope").derives;
+    let key = (id, kind);
+    if !cache.borrow().contains_key(&key) {
+        let entry = lower_checked(plan, d.body, &owner, None, &mut false, None)?;
+        cache.borrow_mut().insert(key, (entry.value, entry.id_text));
+    }
+    let proofs = cache.borrow();
+    let (value, id_text) = &proofs[&key];
+    // The short derive name hides the cost of copying its expanded ID.
+    if kind == ProofKind::IdText {
+        scope.spend(match id_text.as_deref() {
+            Some(super::IdText::Constant(text)) => text.len(),
+            Some(super::IdText::Edges { prefix, suffix }) => prefix.len() + suffix.len(),
+            None => value.as_ref().and_then(Value::as_str).map_or(0, str::len),
+        })?;
+    }
     Ok(Entry {
-        value,
-        id_text,
+        value: value.clone(),
+        id_text: id_text.clone(),
         option,
         ..super::entry(format!("d{id}"), false)
     })
 }
 
+fn proof(plan: &Plan, code: Code, mut scope: Scope, kind: ProofKind) -> Option<Entry> {
+    scope.proof_kind = Some(kind);
+    scope.finite_items = kind == ProofKind::Constant;
+    if kind == ProofKind::IdText {
+        scope.string_choices = false;
+    }
+    lower_checked(plan, code, &scope.probe(), None, &mut false, None).ok()
+}
+
+pub(super) fn region_subject(plan: &Plan, scope: &Scope, depth: u64) -> Option<Value> {
+    let id = scope.frame_region(depth)?;
+    let cache = &scope.proofs.as_ref()?.subjects;
+    if let Some(value) = cache.borrow().get(&id) {
+        return value.clone();
+    }
+    let mut outer = scope.clone();
+    outer.shift += depth as u32 + 1;
+    // Cache dynamic subjects too, but let a later guard retry an exhausted probe.
+    let value = proof(plan, plan.region(id).subject, outer, ProofKind::Constant)?.value;
+    cache.borrow_mut().insert(id, value.clone());
+    value
+}
+
 pub(crate) fn constant(plan: &Plan, code: Code, scope: &Scope) -> Option<Value> {
-    let mut scope = scope.clone();
-    scope.alternatives = true;
-    scope.finite_items = true;
-    scope.proof_derives.get_or_insert_default();
-    // A row subject shares its caller’s budget. An unproved guard keeps both arms.
-    scope.budget.get_or_insert_default();
-    let lowered = lower_checked(plan, code, &scope, None, &mut false, None).ok()?;
-    lowered.value
+    proof(plan, code, scope.clone(), ProofKind::Constant)?.value
 }
 
 pub(crate) fn id_text(plan: &Plan, code: Code, scope: &Scope) -> Option<super::IdText> {
-    let mut scope = scope.clone();
-    scope.alternatives = true;
-    scope.prove_id_text = true;
-    scope.proof_derives = Some(Default::default());
-    scope.string_choices = false;
-    scope.finite_items = false;
-    lower_checked(plan, code, &scope, None, &mut false, None)
-        .ok()?
-        .id_text()
+    proof(plan, code, scope.clone(), ProofKind::IdText)?.id_text()
 }
 
 /// Only the unselected plan can prove a guard for every document.
@@ -190,15 +212,13 @@ pub(crate) fn constant_guards<'a>(plan: &'a Plan) -> &'a [(u32, usize)] {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         let plan = &plan.unselected();
-        let guards = Scope::guards();
+        let guards = Scope::proof_scan();
         plan.regions
             .iter()
             .enumerate()
             .filter(|(_, region)| region.kind == RegionKind::When)
             .filter_map(|(id, region)| {
-                let scope = guards
-                    .clone()
-                    .with_arms(plan, plan.lexical_arms(region.arm));
+                let scope = guards.clone().in_arms(plan, region.arm);
                 let Some(Value::Bool(yes)) = constant(plan, region.subject, &scope) else {
                     return None;
                 };
@@ -209,9 +229,9 @@ pub(crate) fn constant_guards<'a>(plan: &'a Plan) -> &'a [(u32, usize)] {
 }
 
 impl Scope {
-    pub(crate) fn guards() -> Self {
+    pub(crate) fn proof_scan() -> Self {
         Self {
-            proof_derives: Some(Default::default()),
+            proofs: Some(Default::default()),
             ..Self::default()
         }
     }
@@ -242,7 +262,53 @@ impl Scope {
     }
 
     pub fn at_arm(plan: &Plan, arm: impl Into<Option<ArmsId>>) -> Self {
-        Self::default().with_arms(plan, plan.lexical_arms(arm.into()))
+        Self::default().in_arms(plan, arm.into())
+    }
+
+    pub(crate) fn in_arms(self, plan: &Plan, arm: Option<ArmsId>) -> Self {
+        self.with_arms(plan, plan.lexical_arms(arm))
+    }
+
+    // Only component carriers can lead back to unconditional calls. A loop or
+    // branch on any path leaves the declaration to the ordinary row checks.
+    pub(crate) fn id_calls<'a>(plan: &'a Plan) -> impl Fn(ArmsId) -> Option<Vec<Self>> + 'a {
+        fn calls(plan: &Plan, arm: Option<ArmsId>, root: &Scope) -> Option<Vec<Scope>> {
+            let Some(arm) = arm else {
+                return Some(vec![root.clone()]);
+            };
+            root.spend(plan.component_uses.len()).ok()?;
+            let mut scopes = Vec::new();
+            for call in &plan.component_uses {
+                let def = plan.component_def(call.def);
+                if def.arm != arm {
+                    continue;
+                }
+                for caller in calls(plan, plan.caller_arm(call), root)? {
+                    root.spend(
+                        std::mem::size_of::<Scope>()
+                            + def.props.len as usize * std::mem::size_of::<Proof>(),
+                    )
+                    .ok()?;
+                    let mut body = Scope::at_arm(plan, arm);
+                    body.budget.clone_from(&root.budget);
+                    let mut proofs = ProofCache::default();
+                    // Prop text can complete an ID template without making the
+                    // prop a general constant for string operations.
+                    for (prop, arg) in def.props.iter().zip(call.args.iter()) {
+                        let text = id_text(plan, plan.arg(arg).expr, &caller);
+                        proofs
+                            .derives
+                            .get_mut()
+                            .insert((prop.0, ProofKind::IdText), (None, text.map(Box::new)));
+                    }
+                    body.proofs = Some(proofs.into());
+                    scopes.push(body);
+                }
+            }
+            (!scopes.is_empty()).then_some(scopes)
+        }
+        let root = Self::proof_scan().probe();
+        move |arm| calls(plan, Some(arm), &root)
     }
 
     pub(crate) fn at_use(plan: &Plan, caller: &exact_plan::ComponentUsesRow) -> Self {

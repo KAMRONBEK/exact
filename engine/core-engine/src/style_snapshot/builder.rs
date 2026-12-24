@@ -1,7 +1,7 @@
 use super::index::{eval_literal, PlanIndex};
 use super::*;
 use exact_core::keyed::schedule::Site;
-use exact_kernel_style::{PropId, PropValue};
+use exact_kernel_style::{safe_area::Policy, PropId, PropValue};
 
 pub(super) type SharedToken = Rc<(Vec<String>, String)>;
 pub(super) type SharedFrames = Rc<[Rc<DevFrame>]>;
@@ -25,6 +25,9 @@ pub(super) struct Builder<'a> {
     pub(super) tokens: HashMap<(ViewId, StyleId), SharedToken>,
     /// Sparse non-zero mode tuples (`view_tuple_at` defaults to 0).
     pub(super) tuples: HashMap<ViewId, u32>,
+    pub(super) auto_padding: f32,
+    pub(super) safe_padding: HashMap<ViewId, [u16; 4]>,
+    pub(super) additional: HashMap<ViewId, [i16; 4]>,
     pub(super) collections: HashMap<ViewId, SsrCollection>,
     pub(super) active_regions: BTreeSet<(RegionsId, usize, Option<ComponentUsesId>)>,
     pub(super) journal: Vec<String>,
@@ -92,6 +95,9 @@ impl<'a> Builder<'a> {
             row_ordinals: false,
             sites: Vec::with_capacity(est),
             tokens: HashMap::new(),
+            auto_padding: 0.,
+            safe_padding: HashMap::new(),
+            additional: HashMap::new(),
             tuples: HashMap::new(),
             collections: HashMap::new(),
             active_regions: BTreeSet::new(),
@@ -127,12 +133,10 @@ impl<'a> Builder<'a> {
     }
 
     pub(super) fn build_roots(&mut self) {
+        let _theme_tables = bridge::hold_theme_tables(self.plan);
         let prev_tuple = bridge::set_tuple(0);
-        let theme_table =
-            (!self.plan.theme.is_empty()).then(|| bridge::theme_table_at(self.plan, 0));
-        let _theme_scope = theme_table
-            .as_ref()
-            .map(exact_kernel_style::style::theme::bind);
+        let _theme_scope = (!self.plan.theme.is_empty())
+            .then(|| exact_kernel_style::style::theme::bind(&bridge::theme_table_at(self.plan, 0)));
         let mut roots = Vec::new();
         self.collect_children_into(None, None, 0, None, &mut roots);
         self.ops
@@ -151,6 +155,11 @@ impl<'a> Builder<'a> {
         let items = self.index.children(parent, arm);
         out.reserve(items.len());
         for &item in items {
+            let scope = self
+                .eval
+                .failure_reads
+                .as_ref()
+                .map(|r| (r, r.begin(), out.len()));
             match item.unpack() {
                 Site::Node(id) => out.push(self.emit_node(NodesId(id), tuple, use_id)),
                 Site::Branch(id) => self.emit_region(RegionsId(id), tuple, use_id, out),
@@ -180,7 +189,8 @@ impl<'a> Builder<'a> {
                     self.pop_frame();
                 }
                 Site::Slot(id) => {
-                    let def = self.plan.component_slots[id as usize].def;
+                    let slot = ComponentSlotsId(id);
+                    let def = self.plan.component_slot(slot).def;
                     let Some(pos) = self.slot_links.iter().rposition(|l| l.0 == def) else {
                         continue;
                     };
@@ -189,6 +199,8 @@ impl<'a> Builder<'a> {
                     };
                     let (mut saved_frames, caller_use) =
                         (self.slot_links[pos].2.clone(), self.slot_links[pos].3);
+                    let shown = Rc::from(&self.frames[saved_frames.len()..]);
+                    saved_frames.push(Rc::new(DevFrame::new(FrameKind::Fill { slot, shown })));
                     let saved_cached = self.frames_cached.take();
                     let tail = self.slot_links.split_off(pos);
                     std::mem::swap(&mut self.frames, &mut saved_frames);
@@ -197,6 +209,9 @@ impl<'a> Builder<'a> {
                     self.frames_cached = saved_cached;
                     self.slot_links.extend(tail);
                 }
+            }
+            if let Some((reads, start, first)) = scope {
+                reads.finish(start, &out[first..]);
             }
         }
     }
@@ -454,6 +469,34 @@ impl<'a> Builder<'a> {
                     let Some(style_id) = StyleId::from_bit(u32::from(b.id)) else {
                         continue;
                     };
+                    // The legacy snapshot byte holds edge waivers only. Preserve
+                    // all four lengths for both literal and computed reservations.
+                    if style_id == StyleId::SafeArea {
+                        match val
+                            .as_str()
+                            .and_then(|s| Policy::from_plan(s, self.auto_padding))
+                        {
+                            Some(Policy::Padding(edges)) => {
+                                self.safe_padding.insert(id, edges);
+                                continue;
+                            }
+                            Some(
+                                Policy::Additional(waiver, edges)
+                                | Policy::Controller(waiver, edges),
+                            ) => {
+                                self.additional.insert(id, edges);
+                                let patch = style_patch.get_or_insert_with(Default::default);
+                                patch.mask.set(style_id);
+                                if b.written {
+                                    patch.written.set(style_id);
+                                }
+                                patch.rare.safe_area = waiver.bits() as u8;
+                                has_style = true;
+                                continue;
+                            }
+                            _ => {}
+                        }
+                    }
                     let patch = style_patch.get_or_insert_with(|| Box::new(StyleProps::default()));
                     match apply_style_binding(self.plan, &b, &val, patch) {
                         Ok(tok) => {

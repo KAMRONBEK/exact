@@ -4,8 +4,26 @@ import android.content.res.AssetManager
 import android.graphics.Typeface
 import android.graphics.fonts.Font
 import android.os.Build
+import android.text.TextPaint
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.roundToInt
+
+internal const val FONT_LINES = true
+
+class LabelPaint(flags: Int) : TextPaint(flags) {
+    private var line = -1f
+
+    // Android leaves a font's line gap out of its lines. Labels in such a font
+    // use this height in place of an authored one. Other fonts have no value (0).
+    internal fun normalLine(density: Float): Float {
+        if (line >= 0f) return line
+        val metrics = fontMetrics
+        fun dp(px: Float) = (px / density).roundToInt()
+        line = if (metrics.leading > 0f) (dp(-metrics.ascent) + dp(metrics.descent) + dp(metrics.leading)).toFloat() else 0f
+        return line
+    }
+}
 
 /**
  * Session-scoped bundled font loader and custom font-stack resolver for Android (`LLP 1019`, `P9`).

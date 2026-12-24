@@ -103,6 +103,12 @@ component A:
       none:
         text "b"
 ---
+== type-not-a-record
+component A:
+  state name: string? = none
+  view:
+    text `${name?.length ?? 0}`
+---
 == syntax-expression-depth
 component A:
   derive d = (((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((1)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
@@ -146,6 +152,27 @@ component B:
     label: string
   view:
     text label
+---
+== type-unknown-name
+# A default reads file-level names, never the prop beside it, used or not.
+component App
+  view
+    text "a"
+component Row(title: string, sub: string = title)
+  view
+    text `${title}${sub}`
+---
+== type-prop
+# No file-level value is an action, so an `action` prop takes no default.
+component App
+  state n = 0
+  action hit
+    n = n + 1
+  view
+    Row()
+component Row(go: action = hit)
+  view
+    button "a" press=go
 ---
 == type-duplicate-name
 component A:
@@ -208,21 +235,16 @@ component A:
       text "a"
 ---
 == syntax-child-request-place
-# A child owns its resources && mutations a row per use (LLP 1172.013 E9),
-# but !in a `for` row, whose instances no root row can own yet.
-type S = {
-  id: string,
-}
-component A
-  state ks = ["a"]
-  view
-    column
-      for k in ks key=k
+# A write may commit after its row leaves the list (LLP 1191 S4b).
+component App:
+  view:
+    column:
+      for id in [1, 2] key=id:
         Row()
-component Row
-  resource s = s() as shape S
-  view
-    text s.id
+component Row:
+  mutation saved as shape string
+  view:
+    text "Ready"
 ---
 == type-persist-child
 # `persist` is the root's (LLP 1116 D5): a child's state lives as long as
@@ -301,6 +323,20 @@ component A:
   view:
     text "a"
     text "b"
+---
+== lower-component-key
+component App:
+  view:
+    column:
+      Card() key=1
+component Card:
+  state shown = false
+  action show:
+    shown = true
+  task hint mount:
+    after(3000, show, wait=idle)
+  view:
+    text (shown ? "Hint" : "Hidden")
 ---
 == lower-timer-literal
 component A:
@@ -622,6 +658,19 @@ component Label:
   view:
     text text color=accent
 ---
+== syntax-slot-name-taken
+component App:
+  provide:
+    tone = "light"
+  view:
+    Group():
+      text "Item"
+component Group:
+  slot:
+    tone = "dark"
+  view:
+    children
+---
 == type-unknown-name
 # An arm that can never show is still checked.
 component App
@@ -730,6 +779,66 @@ component App:
   view:
     column:
       children
+---
+== syntax-children-without-slot
+component App:
+  view:
+    Row()
+component Row(@footer?: view):
+  view:
+    column:
+      text "row"
+      @fotto
+---
+== type-unknown-slot
+component App:
+  view:
+    Row():
+      @fotter:
+        text "under"
+component Row:
+  slot footer
+  view:
+    column:
+      text "row"
+      @footer
+---
+== type-missing-slot
+component App:
+  view:
+    Row()
+component Row(@footer: view):
+  view:
+    column:
+      text "row"
+      @footer
+---
+== type-misplaced-slot
+component App:
+  state long = true
+  view:
+    Row():
+      if long:
+        @footer:
+          text "under"
+component Row:
+  slot footer
+  view:
+    column:
+      text "row"
+      @footer
+---
+== type-undrawn-slot
+component App:
+  view:
+    Row():
+      @footer:
+        text "under"
+component Row:
+  slot footer
+  view:
+    column:
+      text "row"
 ---
 == type-fn-return
 fn f(n: number) -> string = n + 1
@@ -1034,6 +1143,30 @@ routes nav:
 component App:
   view:
     text "home"
+---
+== route-param-type
+routes nav:
+  home "/"
+  item "/item/:id" Item
+component App:
+  view:
+    main:
+      outlet
+component Item(id: number):
+  view:
+    text(`Item ${id}`)
+---
+== route-param-type
+routes nav:
+  home "/"
+  search "/search" ?page: uint = first Search
+component App:
+  view:
+    main:
+      outlet
+component Search(page: number):
+  view:
+    text(`Page ${page}`)
 ---
 == route-pattern
 routes nav:
@@ -1636,6 +1769,26 @@ component A
     each x in xs key=x
       text x
 ---
+== contract-match-arms
+component A:
+  state note: string? = none
+  derive label = match note { case some(text) => text }
+  view:
+    text label
+---
+== type-match-unreachable
+component A:
+  state note: string? = none
+  view:
+    column:
+      match note:
+        some(text):
+          text text
+        _:
+          text "Empty"
+        none:
+          text "None"
+---
 == syntax-match-default
 component A:
   state name = "b"
@@ -2182,6 +2335,12 @@ component A
   view
     button "t" press=toggle
 ---
+== syntax-refused-idiom
+component A:
+  state name: string? = none
+  view:
+    text (name?.toUpperCase() ?? "anonymous")
+---
 == type-prop-hides-fn
 # In B the call `pick(…)` under `text` is the fn to the checker && the bound action once inlined;
 # a handler `press=pick(…)` alone would be the action both ways.
@@ -2573,3 +2732,40 @@ component A:
   resource notes = mine() as shape Note[] else empty() keep
   view:
     text "a"
+---
+== type-option-option
+type Reply = {
+  read: option<option<number>>,
+}
+component A:
+  view:
+    text "a"
+---
+== type-collection-shape
+collection notes: Note key id origin:
+  order (id)
+component A:
+  view:
+    text "a"
+---
+== contract-timeline-unknown
+style Waiting:
+  animation-timeline=Pending
+component A:
+  view:
+    text "a" class=Waiting
+---
+== syntax-local-id
+component Entry:
+  derive fieldID = localId("field")
+  action edit:
+    focus(fieldID)
+  view:
+    column:
+      input aria-label="Title"
+      button "Edit" press=edit
+---
+== lower-picker-accept
+component App:
+  view:
+    input type="file" accept=".zip, zip file" aria-label="Import dictionary"

@@ -3,6 +3,8 @@
 
 #[cfg(exact_native)]
 use crate::delta::rgba_to_argb;
+#[cfg(exact_select_control)]
+use exact_core_engine::forms::Choices;
 use exact_scene::Snapshot;
 
 /// Bit shift / mask layout for the packed `FieldHints` trait word emitted inside
@@ -17,6 +19,9 @@ use exact_scene::Snapshot;
 /// - bit  `17`     (1 bit):  `secure` (`0..=1`)
 /// - bit  `18`     (1 bit):  `placeholder_coloured` (`0..=1`)
 /// - bit  `19`     (1 bit):  `content_sizing` (`0..=1`)
+/// - bit  `20`     (1 bit):  resolved caret colour follows the placeholder
+/// - bit  `21`     (1 bit):  effective dark scheme for the native editor
+/// - bit  `22`     (1 bit):  compositionend reader
 pub const CAP_MASK: u32 = 0x7;
 pub const KEYBOARD_SHIFT: u32 = 3;
 pub const KEYBOARD_MASK: u32 = 0x7;
@@ -29,6 +34,8 @@ pub const SPELLING_OFF_BIT: u32 = 1 << 16;
 pub const SECURE_BIT: u32 = 1 << 17;
 pub const PLACEHOLDER_COLOURED_BIT: u32 = 1 << 18;
 pub const CONTENT_SIZING_BIT: u32 = 1 << 19;
+pub const CARET_COLOURED_BIT: u32 = 1 << 20;
+pub const DARK_FIELD_BIT: u32 = 1 << 21;
 
 /// Unpacked editor traits carried over `delta_buf` (`MASK_META_STR`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -88,8 +95,36 @@ pub const fn unpack_traits(packed: u32, placeholder_color: u32) -> DecodedFieldH
 }
 
 pub(crate) fn field_surface(kind: u32) -> bool {
-    kind == exact_scene::Kind::Field as u32
-        || cfg!(all(exact_native, exact_date_input)) && kind == exact_scene::Kind::Date as u32
+    kind == exact_scene::Kind::Field as u32 || picker(kind)
+}
+
+/// A button that opens an Android picker and names the chosen value.
+pub(crate) fn picker(kind: u32) -> bool {
+    use exact_scene::Kind;
+    cfg!(all(exact_native, exact_date_input)) && kind == Kind::Date as u32
+        || cfg!(all(exact_native, exact_select_control)) && kind == Kind::Select as u32
+}
+
+/// The select whose record a change to `id` renews. Its record carries its options.
+#[cfg(exact_select_control)]
+pub(crate) fn changed_select(scene: &Snapshot, id: u32, bit: u8) -> Option<u32> {
+    use crate::delta::{MASK_CHILDREN, MASK_META_STR, MASK_TEXT_STR};
+    let select = |id: u32| {
+        let kind = scene.item(id)?.node.kind;
+        (kind == exact_scene::Kind::Select as u32).then_some(id)
+    };
+    match select(id) {
+        Some(_) if bit & (MASK_CHILDREN | MASK_META_STR | MASK_TEXT_STR) == 0 => None,
+        Some(id) => Some(id),
+        None => scene.parent(id).and_then(select),
+    }
+}
+
+/// The title of a select's chosen option.
+#[cfg(exact_select_control)]
+pub(crate) fn chosen_title(scene: &Snapshot, id: u32) -> Option<String> {
+    let mut choices = Choices::read(scene, id)?;
+    Some(choices.options.swap_remove(choices.selected?).title)
 }
 
 #[cfg(all(exact_native, exact_date_input))]
@@ -107,11 +142,65 @@ pub(crate) fn uses_insets(snapshot: &Snapshot, id: u32) -> bool {
     })
 }
 
+#[cfg(all(exact_native, exact_scene_admission, exact_caret_color))]
+fn caret_scope(snapshot: &Snapshot, node: u32) -> Option<&exact_scene::ColourScope> {
+    use exact_scene::{ColourScope, ScopeCaret};
+    std::iter::successors(Some(node), |&id| snapshot.parent(id))
+        .take(crate::MAX_SCENE_DEPTH)
+        .filter_map(|id| snapshot.row::<ColourScope>(id))
+        .map(|(scope, _)| scope)
+        .find(|scope| scope.caret != ScopeCaret::Inherit as u32)
+}
+
+#[cfg(all(
+    exact_native,
+    exact_scene_admission,
+    exact_caret_color,
+    exact_dynamic_colours
+))]
+pub(crate) fn caret_role(snapshot: &Snapshot, node: u32) -> Option<exact_scene::ColourRole> {
+    let scope = caret_scope(snapshot, node)?;
+    (scope.caret == exact_scene::ScopeCaret::Role as u32)
+        .then(|| exact_scene::ColourRole::of(scope.caret_light))?
+}
+
+#[cfg(all(exact_native, exact_scene_admission, exact_caret_color))]
+fn caret_color(
+    snapshot: &Snapshot,
+    node: u32,
+    dark: bool,
+    #[cfg(exact_dynamic_colours)] host_dark: bool,
+    #[cfg(exact_dynamic_colours)] palette: Option<&crate::dynamic_colours::DynamicPalette>,
+) -> Option<u32> {
+    use exact_scene::ScopeCaret;
+    let scope = caret_scope(snapshot, node)?;
+    #[cfg(exact_dynamic_colours)]
+    if scope.caret == ScopeCaret::Role as u32 {
+        return crate::dynamic_colours::resolve_ink(
+            snapshot,
+            node,
+            exact_scene::ColourRole::of(scope.caret_light)?,
+            dark,
+            host_dark,
+            palette,
+        );
+    }
+    (scope.caret == ScopeCaret::Rgba as u32).then(|| {
+        rgba_to_argb(if dark {
+            scope.caret_dark
+        } else {
+            scope.caret_light
+        })
+    })
+}
+
 /// Encode the optional self-framing `FieldHints` tail inside `MASK_META_STR`:
-/// - tag 2 carries the minimum and maximum in epoch days. An absent bound uses i32::MIN.
-/// - `0u8` when both hints and insets are absent (or under `not(exact_native)` / seeded drop).
+/// - Tag 0 carries no hints. Tag 2 carries minimum and maximum epoch days (i32::MIN if absent).
+/// - Tag 8 carries a select's chosen index, or -1, then a title, a value and an enabled byte for
+///   each option.
 /// - `1u8` + `packed_traits: u32` + `placeholder_color_argb: u32` when present.
-/// - Tag 3 adds the field's nonzero `FieldInsets` row after the two words.
+/// - Bit 20 adds a caret ARGB word before margins and insets.
+/// - Tag 3 adds the field's nonzero `FieldInsets` row after the colour words.
 /// - Tag 4 carries just the insets for a text label.
 /// - Tags 5 and 6 add top and bottom scroll margins after the words of tags 1 and 3.
 /// Uncoloured hints use the dynamic placeholder or the node's local colour scheme.
@@ -121,10 +210,24 @@ pub fn encode_field_hints(
     node: u32,
     dark: bool,
     seed_drop: bool,
-    dynamic_placeholder_argb: Option<u32>,
+    #[cfg(exact_dynamic_colours)] _host_dark: bool,
+    #[cfg(exact_dynamic_colours)] palette: Option<&crate::dynamic_colours::DynamicPalette>,
 ) {
     #[cfg(exact_native)]
     {
+        #[cfg(exact_select_control)]
+        if let Some(choices) = Choices::read(snapshot, node) {
+            buf.push(8);
+            let chosen = choices.selected.map_or(-1, |i| i as i32);
+            buf.extend_from_slice(&chosen.to_le_bytes());
+            buf.extend_from_slice(&(choices.options.len() as u32).to_le_bytes());
+            for option in &choices.options {
+                crate::delta::push_str(buf, &option.title);
+                crate::delta::push_str(buf, &option.value);
+                buf.push(u8::from(option.enabled));
+            }
+            return;
+        }
         #[cfg(exact_date_input)]
         if is_date(snapshot, node) {
             buf.push(2);
@@ -182,20 +285,46 @@ pub fn encode_field_hints(
                     coloured,
                     cfg!(exact_field_sizing) && h.content_sizing != 0,
                 );
+                #[cfg(all(exact_scene_admission, exact_caret_color))]
+                let caret = caret_color(
+                    snapshot,
+                    node,
+                    dark,
+                    #[cfg(exact_dynamic_colours)]
+                    _host_dark,
+                    #[cfg(exact_dynamic_colours)]
+                    palette,
+                );
+                #[cfg(not(all(exact_scene_admission, exact_caret_color)))]
+                let caret: Option<u32> = None;
+                #[cfg(exact_composition)]
+                let packed = packed | ((h.editor_events & 2) << 21);
+                let packed = packed | (u32::from(caret.is_some()) * CARET_COLOURED_BIT);
+                #[cfg(any(exact_field_scheme, not(target_os = "android")))]
+                let packed = packed | (u32::from(dark) * DARK_FIELD_BIT);
                 let argb = if coloured {
                     rgba_to_argb(if dark { h.dark } else { h.light })
                 } else {
-                    dynamic_placeholder_argb.unwrap_or(if dark { 0xFF94_A3B8 } else { 0xFF64_748B })
+                    let fallback = if dark { 0xFF94_A3B8 } else { 0xFF64_748B };
+                    #[cfg(exact_dynamic_colours)]
+                    let fallback = palette.map_or(fallback, |p| {
+                        p.role(crate::dynamic_colours::MaterialRole::OnSurfaceVariant, dark)
+                    });
+                    fallback
                 };
                 let margins = h.scroll_margin_top != 0. || h.scroll_margin_bottom != 0.;
-                buf.push(match (margins, edges.is_some()) {
+                let tag = match (margins, edges.is_some()) {
                     (false, false) => 1,
                     (false, true) => 3,
                     (true, false) => 5,
                     (true, true) => 6,
-                });
+                };
+                encode_field_tag(buf, h, tag);
                 buf.extend_from_slice(&packed.to_le_bytes());
                 buf.extend_from_slice(&argb.to_le_bytes());
+                if let Some(color) = caret {
+                    buf.extend_from_slice(&color.to_le_bytes());
+                }
                 if margins {
                     buf.extend_from_slice(&h.scroll_margin_top.to_le_bytes());
                     buf.extend_from_slice(&h.scroll_margin_bottom.to_le_bytes());
@@ -212,7 +341,9 @@ pub fn encode_field_hints(
         }
     }
     #[cfg(not(exact_native))]
-    let _ = (snapshot, node, dark, seed_drop, dynamic_placeholder_argb);
+    let _ = (snapshot, node, dark, seed_drop);
+    #[cfg(all(not(exact_native), exact_dynamic_colours))]
+    let _ = palette;
     buf.push(0);
 }
 
@@ -228,6 +359,18 @@ pub(crate) fn java_units<'a>(s: &str, buf: &'a mut [u16]) -> std::borrow::Cow<'a
         n += 1;
     }
     (&buf[..n]).into()
+}
+
+/// Bit 3 prefixes the trait words with the UTF-16 limit, including an explicit zero.
+#[cfg(exact_native)]
+fn encode_field_tag(buf: &mut Vec<u8>, _hints: &exact_scene::FieldHints, tag: u8) {
+    #[cfg(any(not(exact_core_product), exact_field_length))]
+    if let Some(limit) = _hints.max_length_plus_one.checked_sub(1) {
+        buf.push(tag | 8);
+        buf.extend_from_slice(&limit.to_le_bytes());
+        return;
+    }
+    buf.push(tag);
 }
 
 /// Lossless UTF-16 slice decoder used by the JNI bridge (`GetStringLength`/`GetStringRegion`)

@@ -232,22 +232,22 @@ extension ExactMacAppDelegate {
     guard let finish = host.views[find("finish")!] as? SceneControlView,
       [preview, finish].allSatisfy({ $0.acceptsFirstResponder && !$0.needsPanelToBecomeKey })
     else { fatalError("button click would take the editor's focus") }
-    func clickPreview() {
+    func mouse(_ type: NSEvent.EventType, at point: NSPoint) -> NSEvent {
+      NSEvent.mouseEvent(
+        with: type, location: point, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)!
+    }
+    func click(_ preview: SceneControlView) {
       window.layoutIfNeeded()
       let point = preview.convert(NSPoint(x: preview.bounds.midX, y: preview.bounds.midY), to: nil)
       precondition(preview.acceptsPointerPress(at: point))
-      func mouse(_ type: NSEvent.EventType) -> NSEvent {
-        NSEvent.mouseEvent(
-          with: type, location: point, modifierFlags: [],
-          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-          context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)!
-      }
-      preview.mouseDown(with: mouse(.leftMouseDown))
-      preview.mouseUp(with: mouse(.leftMouseUp))
+      preview.mouseDown(with: mouse(.leftMouseDown, at: point))
+      preview.mouseUp(with: mouse(.leftMouseUp, at: point))
     }
     let selection = NSRange(location: 0, length: 1)
     editor.setSelectedRange(selection)
-    clickPreview()
+    click(preview)
     until("read single-line draft") { text("preview") != "" }
     guard text("preview") == "x|", field.activeEditor === editor,
       editor.selectedRange() == selection
@@ -256,10 +256,10 @@ extension ExactMacAppDelegate {
     }
     expect("CP")
     precondition(editor.alignment == .center, "focused subject ignored alignment change")
-    clickPreview()
+    click(preview)
     expect("P")
     editor.insertText("block", replacementRange: editor.selectedRange())
-    clickPreview()
+    click(preview)
     until("commit disabled preview") { preview.isDisabled && text("saved-subject") == "block" }
     expect("C")
     editor.insertText("x", replacementRange: NSRange(location: 0, length: 5))
@@ -970,15 +970,76 @@ extension ExactMacAppDelegate {
     guard let label = fresh.subviews.compactMap({ $0 as? NSTextField }).first,
       !label.isHidden, label.stringValue == "New message"
     else { fatalError("missing placeholder after reopening the editor") }
-    host.checkInterruptedEditor()
+    guard let search = host.views[find("q")!] as? NSTextField,
+      let scope = host.views[find("scope")!] as? SceneControlView,
+      window.makeFirstResponder(search), let composing = search.currentEditor() as? NSTextView
+    else { fatalError("missing search editor") }
+    var searches = ""
+    for mode in 0..<3 {
+      composing.setMarkedText(
+        "かな", selectedRange: NSRange(location: 2, length: 0),
+        replacementRange: NSRange(location: 0, length: composing.string.utf16.count))
+      let marked = composing.markedRange()
+      precondition(marked.length == 2)
+      switch mode {
+      case 0: press("scope")
+      case 1: click(scope)
+      default: precondition(scope.accessibilityPerformPress())
+      }
+      let all = mode != 1
+      until("scope change") { text("range") == (all ? "All" : "One") }
+      guard search.currentEditor() === composing, composing.markedRange() == marked else {
+        fatalError("scope press \(mode) changed \(marked) to \(composing.markedRange())")
+      }
+      precondition(text("searches") == searches)
+      composing.insertText("仮名", replacementRange: marked)
+      searches += (all ? "all" : "one") + "仮名"
+      until("converted search") { text("searches") == searches }
+      composing.insertText("", replacementRange: NSRange(location: 0, length: 2))
+      searches += all ? "all" : "one"
+      until("cleared search") { text("searches") == searches }
+    }
+    // AppKit dispatches segment clicks only in an ordered window.
+    window.orderBack(nil)
+    guard let filter = host.views[find("filter-query")!] as? NSTextField,
+      let locations = host.views[find("locations")!] as? NSSegmentedControl,
+      window.makeFirstResponder(filter), let draft = filter.currentEditor() as? NSTextView
+    else { fatalError("missing inline scopes") }
+    draft.setMarkedText(
+      "かな", selectedRange: NSRange(location: 2, length: 0),
+      replacementRange: NSRange(location: 0, length: draft.string.utf16.count))
+    window.layoutIfNeeded()
+    let point = locations.convert(
+      NSPoint(x: locations.bounds.width * 0.75, y: locations.bounds.midY), to: nil)
+    // AppKit can finish tracking inside mouseDown or on the next window event.
+    NSApp.postEvent(mouse(.leftMouseUp, at: point), atStart: true)
+    window.sendEvent(mouse(.leftMouseDown, at: point))
+    if let up = window.nextEvent(
+      matching: .leftMouseUp, until: .distantPast, inMode: .eventTracking, dequeue: true)
+    {
+      window.sendEvent(up)
+    }
+    until("proposed scope") { text("proposed") == "out" }
+    guard filter.currentEditor() === draft, draft.markedRange().length == 2 else {
+      fatalError("inline scope changed the marked range to \(draft.markedRange())")
+    }
+    guard locations.selectedSegment == 0 else { fatalError("declined scope stayed selected") }
+    draft.insertText("仮名", replacementRange: draft.markedRange())
+    guard let filterId = find("filter-query") else { fatalError("no bound field") }
+    host.checkInterruptedEditor(readBy: filterId)
+    host.checkInterruptedEditor(readBy: nil)
     print("Checked field transitions and Tab order, worker=\(macCoreOffMain)")
   }
 }
 
 extension SessionView {
-  @MainActor func checkInterruptedEditor() {
+  // The page reads what is typed into the node's field. Without a node nothing reads it, so the
+  // text stays a draft of the field, and the page's value stays empty.
+  @MainActor func checkInterruptedEditor(readBy node: UInt32?) {
     guard let window else { fatalError("field has no window") }
-    let field = SceneTextField(nodeId: 0, frame: NSRect(x: 0, y: 0, width: 220, height: 24))
+    let field = SceneTextField(
+      nodeId: node ?? 0, frame: NSRect(x: 0, y: 0, width: 220, height: 24))
+    if node != nil { field.host = self }
     addSubview(field)
     defer {
       window.makeFirstResponder(self)
@@ -1000,10 +1061,11 @@ extension SessionView {
     let range = NSRange(location: 5, length: 2)
     let editor = enter()
     editor.insertText(value, replacementRange: editor.selectedRange())
-    precondition(field.lastAuthoredValue == value)
+    let authored = node == nil ? "" : value
+    precondition(field.lastAuthoredValue == authored, "authored \(field.lastAuthoredValue)")
     editor.setSelectedRange(range)
     interrupt()
-    field.applyControlledValue(value)
+    field.applyControlledValue(authored)
     let resumed = enter()
     precondition(resumed.string == value, "disabling the field dropped its live edit")
     precondition(resumed.selectedRange() == range, "the panel changed the selection")

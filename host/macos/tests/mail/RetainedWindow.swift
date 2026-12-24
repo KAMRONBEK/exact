@@ -20,8 +20,11 @@ extension ExactMacAppDelegate {
     func press(_ name: String) {
       precondition(host.performAccessiblePress(id(name)!), name)
     }
+    func layout(_ wide: Bool) -> Bool {
+      host.snapshot?.text(id("layout")!) == (wide ? "Shortcuts" : "List")
+    }
     resize(640)
-    wait("home") { view("open")?.window === window && host.bounds.width == 640 }
+    wait("home") { view("open")?.window === window && host.bounds.width == 640 && layout(false) }
     press("open")
     wait("covered list") {
       host.snapshot?.entries.map(\.column) == [0, 0] && view("row-50") != nil
@@ -39,7 +42,8 @@ extension ExactMacAppDelegate {
     let before = host.scrollReports.postedCount
     resize(1000)
     wait("split") {
-      host.snapshot?.entries.map(\.column) == [0, 1] && host.snapshot?.inert(list.nodeId) == false
+      layout(true) && host.snapshot?.entries.map(\.column) == [0, 1]
+        && host.snapshot?.inert(list.nodeId) == false
     }
     host.flushMacScrollReports()
     precondition(view("rows") === list && view("row-50") === row)
@@ -56,6 +60,14 @@ extension ExactMacAppDelegate {
 
     let filter = view("filter") as! SceneTextField
     let title = view("title") as! SceneTextField
+    let detailFrame = title.frame
+    for hidden in [true, false] {
+      press("toggle")
+      wait("sidebar visibility") { filter.isHiddenOrHasHiddenAncestor == hidden }
+      precondition(view("title") === title && !title.isHiddenOrHasHiddenAncestor)
+      precondition(title.frame == detailFrame && host.bounds.width == 1000)
+      precondition(host.snapshot?.text(id("columns")!) == "Two" && layout(true))
+    }
     func edit(_ field: SceneTextField, _ text: String, _ range: NSRange) {
       precondition(window.makeFirstResponder(field))
       let editor = field.activeEditor!
@@ -67,7 +79,7 @@ extension ExactMacAppDelegate {
       resize(wide ? 1000 : 640)
       wait("split width") {
         host.snapshot?.entries.map(\.column) == [0, wide ? 1 : 0]
-          && filter.isHiddenOrHasHiddenAncestor == !wide
+          && filter.isHiddenOrHasHiddenAncestor == !wide && layout(wide)
       }
     }
     func check(_ field: SceneTextField, _ range: NSRange) {
@@ -83,6 +95,11 @@ extension ExactMacAppDelegate {
         fatalError("expected \(range), selected \(editor.selectedRange())")
       }
     }
+    precondition(window.makeFirstResponder(view("open")))
+    wait("button focus") { host.snapshot?.text(id("entries")!) == "1" }
+    split(false)
+    split(true)
+    precondition(window.firstResponder === view("open"))
     let blue = NSRange(4..<8)
     edit(filter, "red blue", blue)
     split(false)
@@ -90,6 +107,8 @@ extension ExactMacAppDelegate {
     split(true)
     precondition(filter.stringValue == "red blue")
     check(filter, blue)
+    precondition(
+      host.snapshot?.text(id("entries")!) == "1", "restoring a covered button repeated focusin")
 
     let caret = NSRange(1..<1)
     filter.activeEditor!.setSelectedRange(caret)
@@ -152,7 +171,7 @@ extension ExactMacAppDelegate {
       press("preview")
       wait("full-screen preview") { fixed.isHiddenOrHasHiddenAncestor && view(action) != nil }
       press(action)
-      wait("preview closed") { !fixed.isHiddenOrHasHiddenAncestor }
+      wait("preview closed") { !fixed.isHiddenOrHasHiddenAncestor && layout(false) }
     }
     dismissPreview("close")
     checkReturn()

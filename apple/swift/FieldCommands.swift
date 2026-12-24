@@ -8,12 +8,19 @@ extension SessionView {
   @inline(__always) private func openURLCommand<T>(_ batch: T) {}
   @inline(__always) private func selectRange<T>(_: T) {}
   @inline(__always) private func revealElement<T>(_ batch: T) {}
+  @inline(__always) private func seekAudio<T>(_ batch: T) {}
 
   @discardableResult
   func applyFieldCommands(_ owner: UnsafeMutableRawPointer, _ ack: ExactSceneAcknowledgement?)
     -> Bool
   {
     guard session == owner else { return false }
+    return applyFieldCommands(owner, fieldCommands(owner, ack))
+  }
+
+  func fieldCommands(_ owner: UnsafeMutableRawPointer, _ ack: ExactSceneAcknowledgement?)
+    -> ArraySlice<(UInt32, UInt32)>
+  {
     // Responder changes may reenter the host. Finish borrowing Core first.
     var commands: [(UInt32, UInt32)] = []
     let receive: @convention(c) (UnsafeMutableRawPointer?, UInt32, UInt32) -> Void = {
@@ -23,10 +30,19 @@ extension SessionView {
       if var ack { return acknowledgeFieldCommands(owner, &ack, buffer, receive) }
       return takeFieldCommands(owner, buffer, receive)
     }
+    return commands[...]
+  }
+
+  func applyFieldCommands(
+    _ owner: UnsafeMutableRawPointer, _ commands: ArraySlice<(UInt32, UInt32)>
+  )
+    -> Bool
+  {
     var sharing = shareCommands(self)
     var explicit = false
     var start = commands.startIndex
-    for (index, (kind, argument)) in commands.enumerated() {
+    for index in commands.indices {
+      let (kind, argument) = commands[index]
       guard session == owner else { return true }
       let batch = commands[start...index]
       switch kind {
@@ -37,8 +53,9 @@ extension SessionView {
       case 16...47, 56, Float.leastNormalMagnitude.bitPattern...: revealElement(batch)
       case 65: explicit = replaceTextCommand(batch) || explicit
       case 73: selectRange(batch.suffix(7))
-      case 48...52, 54, 55, 57, 58, 61...64, 67...72: continue
+      case 48...52, 54, 55, 57, 58, 61...64, 67...72, 80, 81: continue
       case 59: openURLCommand(batch)
+      case 82: seekAudio(batch)
       default: sharing.apply(self, kind, argument)
       }
       start = index + 1

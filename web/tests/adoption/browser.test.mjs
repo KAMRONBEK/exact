@@ -272,6 +272,44 @@ for (const engine of ['chromium','firefox']) test(engine+'/release/Back activate
   } finally { await page.context().close().finally(origin.close); }
 });
 
+for (const engine of ['chromium','firefox']) test(engine+'/development/Back adopts a draft with an image pending', async () => {
+  const origin = site(published.dirs.get('split/development'), 'back-image');
+  const page = await (await browserFor(engine, 'none')).newPage();
+  try {
+    await page.goto(origin.url);
+    await page.goto(origin.url+'outside');
+    await page.goBack({waitUntil:'commit'});
+    await origin.imageRequested;
+    await page.getByTestId('bound').fill('early');
+    expect(await page.getByTestId('accepted-bound').textContent()).toBe('a');
+    origin.release();
+    await page.waitForFunction(() => window.scriptArrived);
+    origin.finish();
+    origin.releaseImage();
+    await page.waitForLoadState();
+    expect(await page.getByTestId('accepted-bound').textContent()).toBe('early');
+  } finally { await page.context().close().finally(origin.close); }
+});
+
+for (const engine of ['chromium','firefox']) test(engine+'/development/a patch removes the pending retry script', async () => {
+  const dir = published.dirs.get('split/development');
+  const html = readFileSync(join(dir, 'index.html'), 'utf8');
+  const [, retry] = html.match(/<script data-exact-retry src="([^"]+)"/);
+  const origin = site(dir);
+  const page = await (await browserFor(engine, 'none')).newPage();
+  const pending = Promise.withResolvers();
+  try {
+    await page.route('**'+retry, route => pending.resolve(route));
+    await page.goto(origin.url, {waitUntil:'commit'});
+    const request = await pending.promise;
+    await page.locator('script[data-exact-retry]').evaluate(node => node.remove());
+    await request.continue();
+    await page.waitForLoadState();
+    await page.getByTestId('revise').click();
+    expect(await page.getByTestId('presses').textContent()).toBe('1');
+  } finally { await page.context().close().finally(origin.close); }
+});
+
 // The source already owns these three editors when the first destination is requested.
 for (const engine of ['chromium','firefox']) for (const mode of ['release','development']) {
   for (const outcome of mode==='release'?['accepted','refused','seed']:['accepted','refused']) {
@@ -434,13 +472,14 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     if (engine === 'firefox' && name === 'deliver refused input') console.info(`seed refused: deliver refused input :: edits were delivered after refusal (${mode})`);
   });
 
-  test([engine,mode,'seed','discard another turn'].join('/'), async () => {
+  const nested = mode === 'development' ? ['routed','split'] : ['routed'];
+  for (const kind of nested) test([engine,mode,'seed','discard another turn',kind].join('/'), async () => {
     for (const seeded of [false,true]) {
       const edit = editSource('if(cacheUndo){queueMicrotask(()=>turn(body));return;}',
         `if(cacheUndo){${seeded ? 'drain(true);' : ''}queueMicrotask(()=>{
           (window.nestedTurns ??= []).push({attempts:window.attempts,edits:window.deliveries(),verdict:turn(body)});
         });return;}`);
-      const row = {kind:'routed',mode,time:'script',action:'type',turn:'nested',history:'none',
+      const row = {kind,mode,time:'script',action:'type',turn:'nested',history:'none',
         nestedTurns:[{attempts:1,edits:seeded ? 0 : 1,verdict:'CommitRefused'}]};
       const failures = await run(engine,row,edit.apply);
       expect(edit.hits()).toBe(1);
@@ -526,6 +565,43 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
 }
 
 for (const engine of ['chromium','firefox']) for (const mode of ['release','development']) {
+  test([engine,mode,'fixed rows whose action takes two values and has a branch'].join('/'), async () => {
+    const origin=site(published.dirs.get('picks/'+mode)), page=await (await browserFor(engine,'none')).newPage();
+    try {
+      await page.goto(origin.url);
+      const buttons=page.getByRole('button'), picked=page.getByTestId('picked');
+      for (const [i, text] of [[1,'2 row'], [2,'2 row'], [0,'1 row']]) {
+        await buttons.nth(i).click();
+        expect(await picked.textContent()).toBe(text);
+      }
+      expect(await buttons.count()).toBe(3);
+    } finally { await page.context().close().finally(origin.close); }
+  });
+}
+
+for (const engine of ['chromium','firefox']) for (const [mode, seeded] of [['release',false],['development',false],['release',true]]) {
+  test([engine,mode,...(seeded ? ['seed'] : []),'a press before activation keeps the elements of fixed rows'].join('/'), async () => {
+    const adopt='adopt(r,view());';
+    const origin=site(published.dirs.get('picks/'+mode),'script',html => {
+      if (!seeded) return html;
+      expect(html.split(adopt).length).toBe(2);
+      return html.replace(adopt,'');
+    });
+    const page=await (await browserFor(engine,'none')).newPage();
+    try {
+      await page.goto(origin.url,{waitUntil:'commit'});
+      const button=await page.getByRole('button').nth(1).elementHandle();
+      await button.click();
+      expect(await page.getByTestId('picked').textContent()).toBe('none');
+      origin.release();
+      await page.waitForLoadState();
+      expect(await button.evaluate(node => node.isConnected)).toBe(!seeded);
+      if (!seeded) expect(await page.getByTestId('picked').textContent()).toBe('2 row');
+    } finally { await page.context().close().finally(origin.close); }
+  });
+}
+
+for (const engine of ['chromium','firefox']) for (const mode of ['release','development']) {
   // This fixture also aborts on pagehide in development. The suffix selects the abort in release().
   const reload = mode === 'release' ? 'ask(0,true);' : 'forced.add(0);';
   const afterAbort = mode === 'release' ? '' : '}for(const entry of wanted)';
@@ -570,6 +646,124 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       } finally { await page.context().close().finally(origin.close); }
     }, 12000);
   }
+}
+
+// No state reads these controls, so only the published elements hold what a person did. The seed
+// adopts the rows only for a press: the first turn then makes them again and moves what follows.
+const onlyForPress=['adopt(r,view());','if(r._log?.length)adopt(r,view());'];
+for (const engine of ['chromium','firefox']) for (const [mode, seeded] of [['release',false],['development',false],['release',true]]) {
+  const name=what => [engine,mode,...(seeded ? ['seed'] : []),what].join('/');
+  const opened=async (kind,before,after) => {
+    const edit=seeded && editSource(...onlyForPress);
+    const origin=site(published.dirs.get(kind+'/'+mode),'script',edit?.apply);
+    const page=await (await browserFor(engine,'none')).newPage();
+    try {
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      await before(page);
+      origin.release();
+      await page.waitForLoadState();
+      if (edit) expect(edit.hits()).toBe(1);
+      await after(page);
+    } finally { await page.context().close().finally(origin.close); }
+  };
+  for (const kind of ['notes','helped']) test(name('text, focus and selection of a row before activation stay ('+kind+')'), async () => {
+    let field;
+    const read=() => field.evaluate(n => [n.isConnected, n===document.activeElement, n.value, n.selectionStart, n.selectionEnd]);
+    await opened(kind, async page => {
+      field=await page.getByLabel('Note 2').elementHandle();
+      await field.fill('early');
+      await field.evaluate(n => n.setSelectionRange(1,3));
+    }, async page => {
+      if (seeded) {
+        expect((await read()).slice(0,2)).toEqual([false,false]);
+        expect(await page.getByLabel('Note 2').inputValue()).toBe('');
+        return;
+      }
+      expect(await read()).toEqual([true,true,'early',1,3]);
+      // The press starts a turn and leaves the focus where it is.
+      await page.getByRole('button').nth(1).evaluate(n => n.click());
+      expect(await page.getByTestId('picked').textContent()).toBe('2 row');
+      expect(await read()).toEqual([true,true,'early',1,3]);
+    });
+  });
+  // Each act has a page of its own, because one of them can make the page keep the others.
+  for (const [what,label,act,kept,lost] of [
+    ['nothing','Choice 2',() => {},'b','a'],
+    ['an option','Choice 2',n => n.selectOption('c'),'c','a'],
+    ['a slider','Slider 2',n => n.press('ArrowRight'),'51','50'],
+    ['a time','Time 2',n => n.fill('2026-12-24T10:30'),'2026-12-24T10:30','2026-12-23T09:00'],
+    // Half a number reads as no value.
+    ['half a number','Count 2',n => n.pressSequentially('1e'),'1e3','3'],
+  ]) test(name(what+' changed in a row before activation stays'), async () => {
+    const control=page => page.getByLabel(label);
+    await opened('notes', async page => {
+      await act(control(page));
+      await control(page).blur();
+    }, async page => {
+      if (label === 'Count 2') {
+        await control(page).press('End');
+        await control(page).pressSequentially('3');
+      }
+      expect(await control(page).inputValue()).toBe(seeded ? lost : kept);
+    });
+  });
+  test(name('the focus below the rows before activation stays'), async () => {
+    await opened('below', page => page.getByLabel('Below').pressSequentially('ab'), async page => {
+      await page.keyboard.type('cd');
+      expect(await page.getByLabel('Below').inputValue()).toBe(seeded ? 'ab' : 'abcd');
+    });
+    await opened('below', page => page.getByRole('button',{name:'Pick below'}).focus(), async page => {
+      await page.keyboard.press('Enter');
+      expect(await page.getByTestId('picked').textContent()).toBe(seeded ? 'none' : '1 below');
+    });
+  });
+}
+
+// An adopted image does not fail again, so the page must have kept the event.
+for (const engine of ['chromium','firefox']) for (const seeded of [false,true]) test([engine,'release',...(seeded ? ['seed'] : []),'an image of a row that failed before activation is reported once'].join('/'), async () => {
+  const edit=seeded && editSource('adopt(r,view());','');
+  const origin=site(published.dirs.get('pictures/release'),'script',edit?.apply);
+  const page=await (await browserFor(engine,'none')).newPage();
+  try {
+    await page.goto(origin.url,{waitUntil:'commit'});
+    await origin.requested;
+    const image=await page.locator('img').nth(2).elementHandle();
+    await page.waitForFunction(() => [...document.images].every(n => n.complete));
+    origin.release();
+    await page.waitForLoadState();
+    if (edit) expect(edit.hits()).toBe(1);
+    expect(await image.evaluate(n => n.isConnected)).toBe(!seeded);
+    if (!seeded) expect(await page.getByTestId('failed').textContent()).toBe('3');
+  } finally { await page.context().close().finally(origin.close); }
+});
+
+// The restored list has its rows in another order than the document. The page adopts by the
+// published list, so text stays with its row; the seed adopts by the restored one.
+for (const engine of ['chromium','firefox']) for (const seeded of [false,true]) {
+  test([engine,'release',...(seeded ? ['seed'] : []),'text typed before activation stays with its row when the list is restored'].join('/'), async () => {
+    const edit=seeded && editSource('adopt(r,publishedView());','adopt(r,view());');
+    const origin=site(published.dirs.get('restored/release'),'back-stream',edit?.apply);
+    const page=await (await browserFor(engine,'none')).newPage();
+    const notes=() => page.locator('input').evaluateAll(all => all.map(n => [n.getAttribute('aria-label'),n.value]));
+    try {
+      await page.goto(origin.url);
+      await page.getByRole('button',{name:'Turn'}).click();
+      expect(await notes()).toEqual([['Note 3',''],['Note 2',''],['Note 1','']]);
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      await page.getByRole('button',{name:'Turn'}).waitFor();
+      expect(await notes()).toEqual([['Note 1',''],['Note 2',''],['Note 3','']]);
+      await page.getByLabel('Note 1').fill('early');
+      origin.release();
+      origin.finish();
+      await page.waitForLoadState();
+      if (edit) expect(edit.hits()).toBe(2);
+      expect(await notes()).toEqual(seeded
+        ? [['Note 3','early'],['Note 2',''],['Note 1','']]
+        : [['Note 3',''],['Note 2',''],['Note 1','early']]);
+    } finally { await page.context().close().finally(origin.close); }
+  });
 }
 
 // A text field read only by `change` keeps its document outside admission: an open change
@@ -667,3 +861,69 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     } finally { await page.context().close().finally(origin.close); }
   });
 }
+
+const form = readFileSync(join(import.meta.dir, '../../../apps/web-fixture/form/app.contract'), 'utf8');
+for (const engine of ['chromium','firefox']) for (const [kind, field, condition] of [
+  ['viewport', 'resource vp = exactViewport() as shape VP', 'current(vp) && vp.width < 1000'],
+  ['preference', 'state ready = false persist', '!ready'],
+]) test(`${engine} opening the form keeps both editors across a ${kind} branch`, async () => {
+  const source = 'type VP = { width: number }\n' + form
+    .replace('component App:', `component App:
+  ${field}
+  state count = 0
+  action add:
+    count = count + 1`)
+    .replace('    main:', '    main display="block" height=80 overflow-y="auto":')
+    .replace('      h1 "Contact"', `      text count.toString() testId="count"
+      if ${condition}:
+        text "Waiting" testId="branch"
+        text "Before" testId="label"
+      else:
+        button "Add" press=add testId="branch"
+        text "After" testId="label"
+      for i in [1, 2] key=i:
+        input aria-label=\`Note \${i}\``);
+  const fixture = publications({form:source});
+  const browser = await browserFor(engine);
+  try {
+    for (const [mode, dir] of fixture.dirs) {
+      const server = site(dir, 'script');
+      const page = await browser.newPage({viewport:{width:1280, height:800}});
+      try {
+        await page.goto(server.url, {waitUntil:'commit'});
+        await page.getByLabel('Note 1').fill('first');
+        await page.getByLabel('Note 2').fill('second');
+        const prefix = readFileSync(join(dir, 'index.html'), 'utf8').match(/exact:persist:v1:\w+:/)?.[0];
+        expect(await page.evaluate(prefix => {
+          if (prefix) localStorage.setItem(prefix + 'ready', 'true');
+          const pane = document.querySelector('main');
+          pane.scrollTop = 13;
+          const branch = pane.querySelector('[data-testid=branch]');
+          const label = pane.querySelector('[data-testid=label]');
+          const notes = [...pane.querySelectorAll('input[aria-label^=Note]')];
+          const focused = notes[1];
+          focused.setSelectionRange(1, 4, 'backward');
+          const detached = [];
+          new MutationObserver(records => {
+            for (const record of records) for (const node of record.removedNodes)
+              for (const note of notes) if (node.contains(note)) detached.push(note.ariaLabel);
+          }).observe(document.body, {subtree:true, childList:true});
+          window.formState = () => [
+            branch.isConnected, label.isConnected, detached, pane.scrollTop,
+            ...notes.map(n => [n.isConnected, n.parentElement === pane, n.ariaLabel, n.value]),
+            document.activeElement === focused, focused.selectionStart, focused.selectionEnd, focused.selectionDirection,
+          ];
+          return [branch.localName, branch.innerText, label.innerText, pane.scrollTop];
+        }, prefix), mode).toEqual(['div', 'Waiting', 'Before', 13]);
+        server.release();
+        await page.waitForLoadState();
+        const expected = [false, false, [], 13, [true, true, 'Note 1', 'first'], [true, true, 'Note 2', 'second'], true, 1, 4, 'backward'];
+        expect(await page.evaluate(() => formState()), mode).toEqual(expected);
+        expect(await page.getByTestId('label').innerText()).toBe('After');
+        expect(await page.getByTestId('branch').evaluate(n => { n.click(); return n.localName; })).toBe('button');
+        expect(await page.getByTestId('count').innerText()).toBe('1');
+        expect(await page.evaluate(() => formState()), mode).toEqual(expected);
+      } finally { server.close(); await page.close(); }
+    }
+  } finally { fixture.close(); }
+}, 15000);

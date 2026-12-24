@@ -1,7 +1,12 @@
 //! Lexical state of a keyed arm. A render constructs the next set of live
 //! frames alongside the scene. Discarding it also discards its local writes.
 use crate::{scene_delta::Field, Directory, Ordered, SlotId};
-use alloc::{collections::BTreeMap, rc::Rc, string::String, vec::Vec};
+use alloc::{
+    collections::BTreeMap,
+    rc::{Rc, Weak},
+    string::String,
+    vec::Vec,
+};
 use core::cell::{Cell, Ref, RefCell};
 
 pub type LocalWrites<V> = BTreeMap<String, BTreeMap<u32, V>>;
@@ -82,11 +87,11 @@ impl<V> Context<V> {
         }
         region.is_none().then_some(depth)
     }
-    fn find_slot(&self, id: u32) -> Option<(&str, &Local<V>)> {
+    fn find_slot(&self, id: u32) -> Option<(&Rc<str>, &Local<V>)> {
         let mut frame = self.0.as_deref();
         while let Some(f) = frame {
             if let Some(v) = local_slot(&f.locals, id) {
-                return Some((f.address.as_deref().expect("a frame with locals"), v));
+                return Some((f.address.as_ref().expect("a frame with locals"), v));
             }
             frame = f.outer.0.as_deref();
         }
@@ -94,7 +99,11 @@ impl<V> Context<V> {
     }
     pub fn owner_slot(&self, id: u32) -> Option<(&str, Ref<'_, V>)> {
         self.find_slot(id)
-            .map(|(address, local)| (address, local.value.borrow()))
+            .map(|(address, local)| (address.as_ref(), local.value.borrow()))
+    }
+    pub fn owner_address(&self, id: u32) -> Option<Weak<str>> {
+        self.find_slot(id)
+            .map(|(address, _)| Rc::downgrade(address))
     }
 
     /// Render reads include conditional arms, component arguments and list
@@ -158,6 +167,17 @@ impl<V> Context<V> {
             }
         }
         right.next().is_none()
+    }
+    /// Enclosing calls and branches from this occurrence out to the root.
+    pub fn mount_sites(&self) -> impl Iterator<Item = (super::schedule::Site, usize)> + '_ {
+        use super::schedule::Site;
+        core::iter::successors(self.0.as_deref(), |f| f.outer.0.as_deref()).filter_map(|f| {
+            if let Some((id, ..)) = f.component_use {
+                Some((Site::Use(id), 0))
+            } else {
+                Some((Site::Branch(f.region?), f.index.unwrap_or_default()))
+            }
+        })
     }
     /// Look up the nearest captured value prop (LLP 1243.002 D2).
     pub fn component_prop(&self, derive: u32) -> Option<&V> {
@@ -384,7 +404,7 @@ impl<V: Clone> Instances<V> {
     pub fn component_uses<'a>(
         &'a self,
         writes: &'a LocalWrites<V>,
-    ) -> impl Iterator<Item = (&'a str, u32, Context<V>)> + 'a {
+    ) -> impl Iterator<Item = (&'a Rc<str>, u32, Context<V>)> + 'a {
         self.frames.iter().filter_map(move |(address, frame)| {
             let (id, _, _) = frame.component_use.as_ref()?;
             let frame = if writes.get(&**address).is_some_and(|w| !w.is_empty()) {
@@ -402,12 +422,28 @@ impl<V: Clone> Instances<V> {
             } else {
                 frame.clone()
             };
-            Some((&**address, *id, Context(Some(frame))))
+            Some((address, *id, Context(Some(frame))))
         })
     }
+    /// Enumerate the mounted frames that own a slot, with their enclosing row.
+    pub fn row_owners(&self, slot: u32) -> impl Iterator<Item = (&V, Context<V>)> {
+        self.frames.iter().filter_map(move |(_, frame)| {
+            local_slot(&frame.locals, slot)?;
+            Some((frame.outer.item(0)?.0, Context(Some(frame.clone()))))
+        })
+    }
+
     pub fn bind(&mut self, key: String, site: u32, context: &Context<V>) {
         self.sites.insert(Rc::from(key), (site, context.clone()));
     }
+    /// A surviving frame keeps its address allocation across renders.
+    /// A new mount at the same path gets a fresh allocation.
+    pub fn mounted_context(&self, address: &Weak<str>) -> Option<Context<V>> {
+        let address = address.upgrade()?;
+        let (key, frame) = self.frames.get_key_value(address.as_ref())?;
+        Rc::ptr_eq(key, &address).then(|| Context(Some(frame.clone())))
+    }
+
     pub fn site(&self, key: &str) -> Option<&(u32, Context<V>)> {
         self.sites.get(key)
     }

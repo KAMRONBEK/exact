@@ -49,7 +49,7 @@ pub(super) fn stage(app: &Path, stage: &Path, id: &str, runtime: bool) -> Result
     }
     if runtime {
         let mut codec = bytes::Conversions::new(&schema);
-        for op in &schema.operations {
+        for op in schema.operations.iter().filter(|op| !op.read_only) {
             let args = if op.args.is_empty() {
                 String::new()
             } else {
@@ -91,7 +91,7 @@ fn ty(t: &TypeRef) -> String {
         TypeRef::Unit => "void".into(),
         TypeRef::Bool => "boolean".into(),
         TypeRef::Int { .. } | TypeRef::Float { .. } | TypeRef::Handle { .. } => "number".into(),
-        TypeRef::String { .. } => "string".into(),
+        TypeRef::Id { .. } | TypeRef::String { .. } => "string".into(),
         TypeRef::Bytes { .. } => "Uint8Array".into(),
         TypeRef::Option { inner } => format!("{} | null", ty(inner)),
         TypeRef::List { item, .. } => format!("Array<{}>", ty(item)),
@@ -134,13 +134,13 @@ export function __exactLocalPump():boolean {
 /// The generated module factory closes over its host when the root loads the
 /// app. Multiple roots may import the same hashed asset concurrently.
 pub fn bundle_local_esm(
+    tools: &crate::Tools,
     req: &crate::BuildRequest<'_>,
     modules: &[&str],
     maps: Option<&mut Vec<crate::SourceMap>>,
 ) -> Result<String, BuildError> {
-    let tools = crate::Tools::resolve()?;
     let mut snapshot = crate::snapshot::copy(req)?;
-    let stage = crate::web::check_snapshot(&tools, req, &mut snapshot, None)?;
+    let stage = crate::web::check_snapshot(tools, req, &mut snapshot, None)?;
     // Only bundle the modules the browser compiler has admitted and linked.
     let linked = tempfile::tempdir_in(&stage)?;
     for (i, js) in modules.iter().enumerate() {
@@ -184,7 +184,8 @@ export function invoke(op:string,args:unknown) {
             "--tsconfig-raw={}",
         ])
         .env_remove("NODE_PATH")
-        .output()?;
+        .output()
+        .map_err(|error| crate::cannot_start(tools.bundler(), error))?;
     if !out.status.success() {
         return Err(bundle_error(String::from_utf8_lossy(&out.stderr).trim()));
     }

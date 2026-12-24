@@ -25,34 +25,23 @@ pub(crate) fn collect_dataset(
 }
 
 /// Lower `Opcode::NativeProps` for an admitted `NodeType::NativeView` into a JS object literal
-/// of stringified scalar props (omitting `Option::None`), matching `exact_core_eval::native_props`.
+/// of strings, including JSON for typed lists and records, as in `exact_core_eval::native_props`.
 pub(crate) fn collect_native_props(
     plan: &Plan,
     code: Code,
     scope: &super::Scope,
 ) -> Checked<String> {
-    if !dataset_reads_runtime(plan, code) {
-        if let Some(value) = crate::bindings::constant_value(plan, code) {
-            if let Some(raw) = value.as_str() {
-                if let Ok(map) =
-                    serde_json::from_str::<std::collections::BTreeMap<String, String>>(raw)
-                {
-                    let fields = crate::resource::comma(
-                        map.into_iter()
-                            .map(|(k, v)| format!("{}:{}", quote(&k), quote(&v))),
-                    );
-                    return Ok(format!("({{{fields}}})"));
-                }
-            }
-        }
+    if let Some(map) = constant_fields(plan, code) {
+        let fields = crate::resource::comma(
+            map.into_iter()
+                .map(|(k, v)| format!("{}:{}", quote(&k), quote(&v))),
+        );
+        return Ok(format!("({{{fields}}})"));
     }
     let mut scope = scope.clone();
     scope.authored_data = Scope::NativeView;
     let (js, errors) = collect(plan, code, &scope);
-    if let Some(first) = errors.into_iter().next() {
-        return Err(first);
-    }
-    Ok(js)
+    errors.into_iter().next().map_or(Ok(js), Err)
 }
 
 pub(crate) fn guarded_dataset_resources(plan: &Plan) -> bool {
@@ -64,7 +53,7 @@ pub(crate) fn guarded_dataset_resources(plan: &Plan) -> bool {
 }
 
 fn dataset_reads_runtime(plan: &Plan, code: Code) -> bool {
-    active::walk(plan, vec![code]).iter().any(|i| match i.op {
+    plan.any_instruction(vec![code], |i| match i.op {
         Opcode::LoadSlot
         | Opcode::LoadItem
         | Opcode::LoadIndex
@@ -75,13 +64,16 @@ fn dataset_reads_runtime(plan: &Plan, code: Code) -> bool {
     })
 }
 
-fn constant_dataset(plan: &Plan, code: Code) -> Option<Checked<String>> {
+fn constant_fields(plan: &Plan, code: Code) -> Option<std::collections::BTreeMap<String, String>> {
     if dataset_reads_runtime(plan, code) {
         return None;
     }
     let value = crate::bindings::constant_value(plan, code)?;
-    let fields =
-        serde_json::from_str::<std::collections::BTreeMap<String, String>>(value.as_str()?).ok()?;
+    serde_json::from_str(value.as_str()?).ok()
+}
+
+fn constant_dataset(plan: &Plan, code: Code) -> Option<Checked<String>> {
+    let fields = constant_fields(plan, code)?;
     let values = fields.into_iter().flat_map(|(word, value)| {
         [
             known(Value::str(&word)).unwrap(),
@@ -165,10 +157,48 @@ fn object(fields: Vec<String>, checked: bool) -> Entry {
     entry(js, false)
 }
 
+// NativeProps carries the field order in the key. Generate the projection once
+// so the widget sees named records even when a nested list changes.
+fn native_json(schema: &serde_json::Value, value: &str) -> Checked<String> {
+    if schema == 0 {
+        return Ok(value.into());
+    }
+    if let Some(inner) = schema.get("o") {
+        let some = native_json(inner, value)?;
+        return Ok(format!("({value}==null?undefined:{some})"));
+    }
+    if let Some(item) = schema.get("l") {
+        let body = native_json(item, "x")?;
+        return Ok(format!("{value}.map(x=>({body}))"));
+    }
+    let fields = schema["r"].as_array().ok_or("invalid native prop schema")?;
+    let mut members = Vec::new();
+    for (i, field) in fields.iter().enumerate() {
+        let name = field[0].as_str().ok_or("missing native prop field")?;
+        let member = native_json(&field[1], &format!("{value}[{i}]"))?;
+        members.push(format!("[{}]:{member}", quote(name)));
+    }
+    Ok(format!("{{{}}}", members.join(",")))
+}
+
 fn lower_native(plan: &Plan, pairs: Vec<Entry>) -> Checked<Entry> {
     let mut fields = Vec::with_capacity(pairs.len() / 2);
     let mut pairs = pairs.into_iter();
     while let (Some(key), Some(value)) = (pairs.next(), pairs.next()) {
+        if let Some(Value::List(pair)) = &key.value {
+            let [name, shape] = &pair[..] else {
+                return Err("invalid native prop key".into());
+            };
+            let name = quote(name.as_str().ok_or("missing native prop name")?);
+            let schema = serde_json::from_str(shape.as_str().ok_or("missing native prop schema")?)
+                .map_err(|e| e.to_string())?;
+            let json = native_json(&schema, "v")?;
+            fields.push(format!(
+                "...(v=>v==null?{{}}:{{[{name}]:JSON.stringify({json})}})({})",
+                value.js
+            ));
+            continue;
+        }
         let raw_key = key
             .value
             .as_ref()
@@ -311,38 +341,40 @@ fn layout_words(plan: &Plan, code: Code, mut scope: super::Scope) -> Checked<Vec
     .data_words)
 }
 
-/// Reserved part colors are literal, even beside live authored data words.
-pub(crate) fn surface_colors<'a>(
+/// Reserved CSS declarations stay literal beside live data words.
+pub(crate) fn surface_parts<'a>(
     plan: &'a Plan,
     code: Code,
 ) -> Checked<Vec<(&'static str, &'a str)>> {
+    use contract_lower::dataset::{FRAME_SIZING, FRAME_SIZING_KEY};
     use exact_plan::{Opcode, StrId};
+    let property = |key: &str| match key {
+        FRAME_SIZING_KEY => Some(FRAME_SIZING),
+        _ => contract_lower::part_colors::property(key),
+    };
     let bytes = plan.code(code);
     let string = |i: Instruction| (i.op == Opcode::Str).then(|| plan.str(StrId(i.args[0] as u32)));
     if !exact_plan::bytecode::instructions(bytes)
         .flatten()
         .filter_map(&string)
-        .any(|s| contract_lower::part_colors::property(s).is_some())
+        .any(|s| property(s).is_some())
     {
         return Ok(Vec::new());
     }
-    let mut colors = Vec::new();
+    let mut parts = Vec::new();
     for Word { name, range } in layout_words(plan, code, Default::default())? {
-        if let Some(prop) = name
-            .strip_prefix("data-")
-            .and_then(contract_lower::part_colors::property)
-        {
+        if let Some(prop) = name.strip_prefix("data-").and_then(property) {
             let mut ops = exact_plan::bytecode::instructions(&bytes[range]);
             let text = ops
                 .next()
                 .and_then(Result::ok)
                 .and_then(&string)
                 .filter(|_| ops.next().is_none())
-                .ok_or_else(|| format!("{prop} needs literal colors"))?;
-            colors.push((prop, text));
+                .ok_or_else(|| format!("{prop} needs a literal value"))?;
+            parts.push((prop, text));
         }
     }
-    Ok(colors)
+    Ok(parts)
 }
 
 pub(crate) fn snapshot_words(plan: &Plan, code: Code, scope: super::Scope) -> Checked<Vec<String>> {
@@ -397,7 +429,7 @@ pub(crate) fn guard_resource_turn(
         format!("{{{fail};}}return verdict=result;")
     };
     let settle = format!("if(!kind)resource.value=value;}});if(result==='CommitRefused'){recover}");
-    for (anchor, replacement) in [
+    runtime.patch_all(&[
         (
             "entry.status='Consumed';resource.pending=false;",
             "entry.status='Consumed';const result=turn(()=>{resource.pending=false;",
@@ -411,9 +443,7 @@ pub(crate) fn guard_resource_turn(
             "effects.push(()=>{if(resource.enabled)ask(index,before===false);else cancel(resource);});",
         ),
         ("gates();render();", "turn(()=>{});"),
-    ] {
-        runtime.patch(anchor, replacement)?;
-    }
+    ])?;
     Ok(runtime)
 }
 
@@ -438,9 +468,9 @@ fn infallible_status_recovery(plan: &Plan) -> bool {
                 .flat_map(|h| crate::active::handler_codes(plan, &h)),
         )
         .collect();
-    !crate::active::walk(plan, inputs)
-        .iter()
-        .any(|i| i.op != Opcode::LoadResource && crate::active::reads_resource(i.op))
+    !plan.any_instruction(inputs, |i| {
+        i.op != Opcode::LoadResource && crate::active::reads_resource(i.op)
+    })
 }
 
 fn status_text(plan: &Plan, code: Code) -> bool {

@@ -106,16 +106,26 @@ impl ViewFunctions {
             return self.declare("_,k", body);
         }
         let env = environment(plan, scope);
-        // Keep the joined router's packed row vectors byte-stable.
-        let packed = scope.component_def.is_none() && crate::routes::joined(plan);
+        // A route's text and styles can mention a row name. Treating them as
+        // reads gives otherwise shared startup functions different signatures.
+        let mut used: Vec<_> = env.iter().filter(|n| body.contains(*n)).cloned().collect();
+        if !used.is_empty() && scope.uses_route_frames(plan) {
+            let names: Vec<_> = used.iter().map(String::as_str).collect();
+            used = crate::chunk_api::missing_session_helpers(&format!("()=>{{{body}}}"), &names)
+                .unwrap_or(used);
+        }
         let locals = env
             .iter()
             .enumerate()
-            // A substring match can keep an extra local but never drops a reference.
-            .filter(|(_, name)| packed || body.contains(name.as_str()))
+            .filter(|(_, name)| used.contains(name))
             .map(|(at, name)| format!("const {name}=env.at(-{});", env.len() - at))
             .collect::<String>();
-        self.declare("_,k,env", &format!("{locals}{body}"))
+        let params = if locals.is_empty() && crate::routes::joined(plan) {
+            "_,k"
+        } else {
+            "_,k,env"
+        };
+        self.declare(params, &format!("{locals}{body}"))
     }
 
     pub fn read(&mut self, plan: &Plan, scope: &crate::expr::Scope, expr: &str) -> String {
@@ -212,14 +222,14 @@ fn column(plan: &Plan, proof: &Plan, census: &Census, id: usize) -> Option<Colum
         serde_json::from_str::<Value>(&crate::expr::expr(proof, code).ok()?).ok()
     };
     let root = plan.node(NodesId(id as u32));
-    let children = |id: usize| plan.children(Some(NodesId(id as u32)), root.arm);
+    let children = |id: usize| plan.sole_children(Some(NodesId(id as u32)), root.arm);
     let only_child = |site| match children(site) {
-        (&[child], []) => Some(child),
+        Some((&[child], [])) => Some(child),
         _ => None,
     };
     let button = only_child(id)?;
     let text = only_child(button)?;
-    matches!(children(text), ([], [])).then_some(())?;
+    matches!(children(text), Some(([], []))).then_some(())?;
     let nodes = [id, button, text];
     let mut properties = Vec::new();
     let mut test_id = Value::Null;
@@ -278,7 +288,8 @@ fn column(plan: &Plan, proof: &Plan, census: &Census, id: usize) -> Option<Colum
     let dialogs = &plan.facts.dialog_row_handlers;
     (!dialogs.borrow().contains(&handler_id.0)).then_some(())?;
     let handler = plan.handler(handler_id);
-    (handler.event == EventKind::Press).then_some(())?;
+    (handler.event == EventKind::Press && !crate::routes::slide::press(plan, &handler))
+        .then_some(())?;
     let action = plan.action(handler.action);
     (handler.args.len == action.params.len).then_some(())?;
     let body = action.body;
@@ -557,13 +568,9 @@ const REGION: &str = "\nfunction region(";
 const SHAPE_SAME_INPUTS: &str = "function shapeSameInputs(a,b){if(a.length!==b.length)return false;for(let i=0;i<a.length;i++)if(!cacheEqual(a[i],b[i]))return false;return true;}";
 
 pub(crate) fn scopes(plan: &Plan, source: String) -> Result<String, String> {
-    let runtime = arguments(plan, source, SCOPE)?;
-    if !plan.facts.range_prior.get() {
-        return Ok(runtime);
-    }
-    hooks(
-        runtime,
-        &[
+    let mut runtime = arguments(plan, source, SCOPE)?;
+    if plan.facts.range_prior.get() {
+        runtime.patch_all(&[
             (
                 SCOPE[0].1,
                 "function scopeCapture(identity,compute,site,key,inputs,prior){",
@@ -572,8 +579,9 @@ pub(crate) fn scopes(plan: &Plan, source: String) -> Result<String, String> {
                 SCOPE[1].1,
                 "return {value:compute(site,key,inputs,prior),scope};",
             ),
-        ],
-    )
+        ])?;
+    }
+    Ok(runtime)
 }
 
 pub(crate) fn kept(
@@ -590,7 +598,7 @@ pub(crate) fn kept(
         .filter(|(_, tail)| !tail.contains(REGION))
         .ok_or("Expected one region boundary after kept")?;
     let compute = if scoped { COMPUTE_SCOPED } else { COMPUTE };
-    let mut kept = hooks(kept.to_owned(), &[KEPT, SAME_INPUTS, compute])?;
+    let mut kept = crate::bindings::hooks(kept, &[KEPT, SAME_INPUTS, compute])?;
     if root_only && plan.facts.flat_view.get() && !crate::viewport_list::enabled(plan) {
         kept.patch("const identity=id+'|'+key,", "const identity=id,")?;
     }
@@ -611,38 +619,24 @@ pub(crate) fn kept(
         let (_, rollback) = region
             .split_once("\nfunction cacheRefuse(")
             .ok_or("Expected cache rollback after region")?;
-        let kept = crate::active::events::replace_once(&kept, ",regionCache=new Map()", "")?;
+        kept.patch(",regionCache=new Map()", "")?;
         let rollback = crate::active::events::replace_once(rollback, "regionCache.clear();", "")?;
         return Ok(format!(
             "{SHAPE_SAME_INPUTS}{kept}\nfunction cacheRefuse({rollback}"
         ));
     }
-    let region = if plan.facts.flat_view.get() {
-        let mut region = hooks(
-            region.into(),
-            &[
-                ("compute,members){", "compute,members,site){"),
-                SAME_INPUTS,
-                ("version()", "version(site,key)"),
-                compute,
-            ],
-        )?;
+    let mut region = region.to_owned();
+    if plan.facts.flat_view.get() {
+        region.patch_all(&[
+            ("compute,members){", "compute,members,site){"),
+            SAME_INPUTS,
+            ("version()", "version(site,key)"),
+            compute,
+        ])?;
         if scoped {
-            region = hooks(
-                region,
-                &[
-                    (
-                        "scopeCovered(identity,old,version,members)",
-                        "scopeCovered(identity,old,version,members,site,key)",
-                    ),
-                    ("members()", "members(site,key)"),
-                ],
-            )?;
+            region.patch_all(crate::bindings::FLAT_MEMBER_HOOKS)?;
         }
-        region
-    } else {
-        region.into()
-    };
+    }
     Ok(format!("{SHAPE_SAME_INPUTS}{kept}{REGION}{region}"))
 }
 
@@ -652,20 +646,13 @@ fn selected(plan: &Plan) -> bool {
 
 pub(crate) fn arguments(
     plan: &Plan,
-    runtime: String,
+    mut runtime: String,
     rows: &[(&str, &str)],
 ) -> Result<String, String> {
     if selected(plan) || plan.facts.flat_view.get() {
-        hooks(runtime, rows)
-    } else {
-        Ok(runtime)
+        runtime.patch_all(rows)?;
     }
-}
-
-fn hooks(runtime: String, rows: &[(&str, &str)]) -> Result<String, String> {
-    rows.iter().try_fold(runtime, |source, (from, to)| {
-        crate::active::events::replace_once(&source, from, to)
-    })
+    Ok(runtime)
 }
 
 #[cfg(test)]

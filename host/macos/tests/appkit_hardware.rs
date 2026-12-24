@@ -197,6 +197,10 @@ fn seeded_text_area_undo_cannot_escape_the_edited_note() {
         include_str!("../swift/ReplaceText.swift"),
         include_str!("../swift/PlainReplacement.swift"),
         include_str!("FieldSelectionStub.swift"),
+        include_str!("../swift/Composition.swift")
+            .split("extension SessionView")
+            .next()
+            .unwrap(),
         include_str!("Replacement.swift"),
         include_str!("../swift/MarkdownImages.swift"),
         include_str!("ImageReplacement.swift"),
@@ -245,6 +249,7 @@ fn slice1a_builds_launches_and_measures_hello_appearance_and_text_against_appkit
         "MacSheetHeight",
         "MacToolbarHost",
         "MacMaterialView",
+        "setBezelColor:",
         "MacDragDropHost",
         "SceneTextField",
         "SceneSecureTextField",
@@ -1068,6 +1073,7 @@ fn check_viewport(parts: &[&str]) -> String {
     let shared = concat!(
         include_str!("../swift/PageZoom.swift"),
         include_str!("../swift/Viewport.swift"),
+        "extension NSWindow { func keepTop(of _: NSRect) {} }\n",
         include_str!("ViewportSession.swift")
     );
     let source = format!("{shared}\n{}", parts.join("\n"));
@@ -1162,7 +1168,16 @@ fn build_window_fixture(
     let executable = contents.join("MacOS").join(name);
     fs::create_dir_all(executable.parent().unwrap()).unwrap();
     let shipped = product.bundle.join("Contents");
-    package::window_plist(&shipped, &contents, &root, name, mode);
+    let bundle_id = package::window_plist(&shipped, &contents, &root, name, mode);
+    if name == "ListVideo" {
+        // Offscreen windows can mount the first row before exerciseWindow runs.
+        let data = root
+            .join("Library/Application Support")
+            .join(bundle_id)
+            .join("data");
+        fs::create_dir_all(&data).unwrap();
+        fs::copy(app.join("assets/clip.mp4"), data.join("saved.mp4")).unwrap();
+    }
     assert!(Command::new("/bin/cp")
         .arg("-R")
         .arg(shipped.join("Resources"))
@@ -1219,6 +1234,7 @@ fn build_window_fixture(
             "App.swift" => entry.clone(),
             "Input.swift" if live => mail::window_input(&root, "MailWheelWindow"),
             "Input.swift" if name == "ListWeights" => mail::window_input(&root, "LabelScaleWindow"),
+            "Input.swift" if name == "Words" => mail::window_input(&root, "WordsWindow"),
             _ => host.join(source),
         };
         compile.arg(path);
@@ -1226,6 +1242,21 @@ fn build_window_fixture(
     let mut links = work.join("Links.swift");
     if name == "TextExport" {
         links = export::isolated_panel(&links, &root);
+    }
+    if name == "ListProtocol" && selected.worker_engine {
+        // Hold admission at the worker boundary until the test delivers the capacity wake.
+        let source = fs::read_to_string(&links).unwrap();
+        let held = source
+            .replace(
+                "final class AppProtocolOpens {",
+                "final class AppProtocolOpens {\n  var full = false",
+            )
+            .replace(
+                "exact_worker_protocol_open(session,",
+                "!full && exact_worker_protocol_open(session,",
+            );
+        links = root.join("Links.swift");
+        fs::write(&links, held).unwrap();
     }
     if name == "ListHeaders" {
         let source = fs::read_to_string(&links).unwrap();
@@ -1251,12 +1282,13 @@ fn build_window_fixture(
         || selected.multi_window
         || selected.router
         || selected.workspace;
+    let calls = config.store || app.join("app.ts").is_file();
     for (enabled, file) in [
         (
             selected.workspace || selected.field || selected.field_keys || menus || chrome,
             "WorkspaceRules",
         ),
-        (config.store || app.join("app.ts").is_file(), "Calls"),
+        (calls, "Calls"),
         (selected.scroll, "Scroll"),
         (selected.scroll, "ScrollReports"),
         (selected.scroll, "RowRecycle"),
@@ -1288,6 +1320,9 @@ fn build_window_fixture(
     if selected.box_shadow && selected.native_hints {
         compile.args([host.join("BoxShadow.swift"), work.join("ShadowWire.swift")]);
     }
+    if calls {
+        compile.arg(ws.join("apple/native-views/AppWorker.swift"));
+    }
     if selected.tier2 {
         compile.arg(ws.join("apple/selection/GlyphLayout.swift"));
         compile.arg(work.join("ExglWire.swift"));
@@ -1299,10 +1334,16 @@ fn build_window_fixture(
         compile.args(["-D", "TEST_WORKER_ENGINE"]);
         compile.arg(ws.join("apple/worker/CoreTextMeasure.swift"));
     }
+    if selected.archive_plan.images || selected.video {
+        compile.arg(ws.join("apple/image-pipeline/ExactAppFiles.swift"));
+    }
     if selected.video {
         compile
             .arg(host.join("VideoView.swift"))
             .args(["-framework", "AVFoundation"]);
+    }
+    if !config.url_schemes.is_empty() {
+        compile.arg(work.join("ProtocolRoutes.swift"));
     }
     if name == "ProcessIdentity" {
         compile
@@ -1320,7 +1361,7 @@ fn build_window_fixture(
         compile.arg(ws.join("modules/packages/webview/swift/ExactWebView.swift"));
         compile.args(["-framework", "WebKit"]);
     }
-    if selected.vectors {
+    if selected.vectors || selected.template_icons {
         compile.arg(ws.join("apple/vectors/swift/VectorRecord.swift"));
     }
     let core = if selected.tier2 {
@@ -1353,6 +1394,9 @@ fn run_window<'a>(home: &tempfile::TempDir, name: &str, args: impl IntoIterator<
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&result.stderr);
+    if name == "ListProtocol" && result.status.success() {
+        assert!(stderr.contains("CommitRefused"), "{stderr}");
+    }
     if !result.status.success() || (name == "Fieldbook" && stderr.contains("exact-macos refusal:"))
     {
         let report = fs::read_to_string(root.join("report.json")).unwrap_or_default();
@@ -1380,6 +1424,30 @@ mod select;
 mod buttons;
 
 #[test]
+#[ignore = "reads the title bar subtitle across pages and a sheet in an offscreen AppKit window"]
+fn a_header_subtitle_follows_the_page_in_front() {
+    exercise_window(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/subtitle"),
+        &workspace_root().join("target/macos-subtitle"),
+        "StudyDeck",
+        include_str!("subtitle/SubtitleWindow.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "opens an offscreen release AppKit window with a route sheet"]
+fn a_header_subtitle_shows_without_navigation_chrome() {
+    exercise_window(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/subtitle/plain"),
+        &workspace_root().join("target/macos-subtitle-plain"),
+        "StudyCards",
+        include_str!("subtitle/PlainWindow.swift"),
+        false,
+    );
+}
+
+#[test]
 #[ignore = "sorts a keyed Contract table in an AppKit workspace window"]
 fn seeded_workspace_table_headers() {
     let home = exercise_window(
@@ -1405,4 +1473,5 @@ mod cold_boot;
 mod floor;
 mod geometry;
 mod images;
+mod paste;
 mod reorder;

@@ -1,29 +1,67 @@
 use std::{env, fs, path::PathBuf};
 
+#[path = "../../plan/build/product.rs"]
+mod product;
+
+/// Without a product's links the engine accepts every plan.
+fn family_headings() -> bool {
+    println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
+    let Some(path) = env::var_os("EXACT_CORE_LINKS").map(PathBuf::from) else {
+        return true;
+    };
+    println!("cargo:rerun-if-changed={}", path.display());
+    fs::read_to_string(path)
+        .expect("read the generated core links")
+        .contains(product::code_links::FAMILY_HEADINGS)
+}
+
 fn enabled(name: &str) -> bool {
     env::var_os(format!("CARGO_CFG_EXACT_{}", name.to_ascii_uppercase())).is_some()
 }
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
+    println!("cargo:rustc-check-cfg=cfg(exact_field_decorations)");
+    println!("cargo:rustc-check-cfg=cfg(exact_positions)");
     println!("cargo:rustc-check-cfg=cfg(exact_invokers)");
+    println!("cargo:rustc-check-cfg=cfg(exact_popover_side)");
+    println!("cargo:rustc-check-cfg=cfg(exact_interest)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_canvas)");
+    println!("cargo:rustc-check-cfg=cfg(exact_android_open_url)");
     println!("cargo:rustc-check-cfg=cfg(exact_popovers)");
     println!("cargo:rustc-check-cfg=cfg(exact_selection_events)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_paste)");
+    println!("cargo:rustc-check-cfg=cfg(exact_composition)");
+    println!("cargo:rustc-check-cfg=cfg(exact_audio_reports)");
     println!("cargo:rustc-check-cfg=cfg(exact_slider_text)");
     println!("cargo:rustc-check-cfg=cfg(exact_dynamic_slider_text)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_focus)");
+    println!("cargo:rustc-check-cfg=cfg(exact_reader_links)");
     println!("cargo:rustc-check-cfg=cfg(exact_literal_timers)");
     println!("cargo:rustc-check-cfg=cfg(exact_markdown_labels)");
     println!("cargo:rustc-check-cfg=cfg(exact_sdui)");
     println!("cargo:rustc-check-cfg=cfg(exact_back_fence_active)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
+    println!("cargo:rustc-check-cfg=cfg(exact_dynamic_host)");
     println!("cargo:rustc-check-cfg=cfg(exact_engine_development)");
+    product::selected("../../plan");
+    println!("cargo:rustc-check-cfg=cfg(exact_family_headings)");
+    if family_headings() {
+        println!("cargo:rustc-cfg=exact_family_headings");
+    }
+    println!("cargo:rustc-check-cfg=cfg(exact_dialogs)");
+    println!("cargo:rustc-check-cfg=cfg(exact_canvas_pans)");
+    println!("cargo:rustc-check-cfg=cfg(exact_android_image_events)");
+    println!("cargo:rustc-check-cfg=cfg(exact_dispatch_receipt)");
     let no_std = enabled("CORE_NO_STD");
     let product = enabled("CORE_PRODUCT");
     let development = env::var_os("CARGO_FEATURE_DEVELOPMENT").is_some();
     let general = !no_std && !product;
     println!("cargo:rustc-check-cfg=cfg(exact_markdown_runs)");
+    println!("cargo:rustc-check-cfg=cfg(exact_no_markdown)");
     if enabled("APPLE_MARKDOWN") {
         println!("cargo:rustc-cfg=exact_markdown_labels");
     }
@@ -37,15 +75,42 @@ fn main() {
             println!("cargo:rustc-cfg=exact_dynamic_slider_text");
         }
     }
-    if general && development {
-        println!("cargo:rustc-cfg=exact_engine_development");
+    // Origin cannot receive copies of a Mac's pasted files.
+    println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
+    if enabled("HOST_APPKIT")
+        && (!product || enabled("CORE_DYNAMIC"))
+        && env::var_os("EXACT_ORIGIN_CODE").is_none()
+    {
+        println!("cargo:rustc-cfg=exact_mac_paste");
     }
-    // The general native engine accepts every plan. Release archives select their handlers.
-    if general && enabled("NATIVE") {
-        println!("cargo:rustc-cfg=exact_selection_events");
+    if general {
+        println!("cargo:rustc-cfg=exact_dynamic_host");
+        if enabled("HOST_APPKIT") && enabled("NATIVE") {
+            println!("cargo:rustc-cfg=exact_reader_links");
+        }
+        if development {
+            println!("cargo:rustc-cfg=exact_engine_development");
+        }
+        // The general native engine accepts every plan. Release archives select their handlers.
+        if enabled("NATIVE") {
+            println!("cargo:rustc-cfg=exact_selection_events");
+        }
     }
-    if !no_std && (enabled("BACK_FENCE") || enabled("DIALOGS")) {
+    let dynamic_canvas = general && enabled("ANDROID_CANVAS");
+    if dynamic_canvas {
+        println!("cargo:rustc-cfg=exact_canvas_pans");
+    }
+    if dynamic_canvas && enabled("CANVAS_IMAGES") && enabled("NATIVE") {
+        println!("cargo:rustc-cfg=exact_android_image_events");
+    }
+    let back = enabled("BACK_FENCE") || enabled("DIALOGS");
+    if !no_std && back {
         println!("cargo:rustc-cfg=exact_back_fence_active");
+    }
+    if !no_std
+        && (back || dynamic_canvas || enabled("CANVAS_PANS") || enabled("ANDROID_IMAGE_EVENTS"))
+    {
+        println!("cargo:rustc-cfg=exact_dispatch_receipt");
     }
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory"));
     fs::write(output.join("sides_visit.rs"), sides_visit()).unwrap();
@@ -83,6 +148,7 @@ fn sides_visit() -> String {
                 Some("sdui") => "#[cfg(any(not(target_os = \"android\"), exact_sdui))] ".into(),
                 Some("tier2_text") => "#[cfg(exact_tier2_text)] ".into(),
                 Some("audio") => "#[cfg(exact_audio)] ".into(),
+                Some("field_decorations") => "#[cfg(exact_field_decorations)] ".into(),
                 Some("hatches") => "#[cfg(exact_hatches)] ".into(),
                 Some(other) => panic!("map the scene feature {other} to its selection"),
             }

@@ -38,6 +38,29 @@ fn each_class_reaches_the_envelope_with_its_exit_code() {
 }
 
 #[test]
+fn unreadable_edit_input_is_an_authored_finding() {
+    let error = contract::compile_path_source(
+        &crate::root().join("apps/hello/app.contract"),
+        "data items: string[] from \"./missing.json\"\ncomponent App\n  view\n    text \"Ready\"\n",
+    )
+    .err()
+    .expect("missing data");
+    assert_eq!(error.id, "data-unreadable");
+    let failure = Failure::Compile(Box::new(error));
+    assert_eq!(failure.class(), Class::Finding);
+    let finding = &failure.outcome().findings[0];
+    assert_eq!(finding.class, Class::Finding);
+    assert_eq!(finding.id, "apple.check-failed");
+    assert!(
+        finding.message.contains("[data-unreadable]"),
+        "{}",
+        finding.message
+    );
+    assert!(finding.message.contains("missing.json"));
+    assert!(finding.fixes[0].title.contains("Repair"));
+}
+
+#[test]
 fn resident_plain_refusals_keep_their_failure_classes_and_text() {
     use crate::build::resident::Resident;
     use std::fs;
@@ -54,7 +77,7 @@ fn resident_plain_refusals_keep_their_failure_classes_and_text() {
     .unwrap();
     fs::write(
         app.join("app.contract"),
-        "component App\n  view\n    text \"Text\" overflow-wrap=\"anywhere\"\n",
+        "component App\n  view\n    text \"Text\" overflow-wrap=\"normal\"\n",
     )
     .unwrap();
 
@@ -74,7 +97,7 @@ fn resident_plain_refusals_keep_their_failure_classes_and_text() {
             ),
             (
                 internal,
-                "UIKit cannot present [(0, \"overflow_wrap\")]; remove those styles or add their scene and applier translation".into()
+                "app.contract:3:17: The iOS development app cannot present `overflow-wrap=\"normal\"`. Write a literal `overflow-wrap=\"anywhere\"` or `\"break-word\"` on the outermost `text` of the paragraph.".into()
             )
         ]
     );

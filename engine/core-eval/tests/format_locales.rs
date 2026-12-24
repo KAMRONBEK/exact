@@ -48,6 +48,25 @@ fn rows() -> Vec<(String, Stdlib, Vec<Value>, String)> {
 }
 
 #[test]
+fn clock_uses_only_the_linked_formats() {
+    let plan = plan(&["de"]);
+    let time = |locale: &str| {
+        let args = [
+            Value::Number(46_800_000.),
+            Value::Number(0.),
+            Value::str("short"),
+            Value::str(locale),
+        ];
+        call(&plan, Stdlib::FormatTime, &args).ok()
+    };
+    assert_eq!(time(""), Some(Value::str("1:00 PM")));
+    #[cfg(all(exact_core_product, not(exact_localized)))]
+    assert_eq!(time("de"), None);
+    #[cfg(any(not(exact_core_product), exact_localized))]
+    assert_eq!(time("de"), Some(Value::str("13:00")));
+}
+
+#[test]
 fn every_formatter_is_intl_s_in_each_locale() {
     let rows = rows();
     let mut tags: Vec<&str> = rows
@@ -60,6 +79,7 @@ fn every_formatter_is_intl_s_in_each_locale() {
     for (locale, f, mut args, want) in rows.clone() {
         args.push(Value::str(&locale));
         let got = formatting(f, &args, &plan);
+        assert_eq!(call(&plan, f, &args).ok(), got, "{locale} {f:?}");
         if got != Some(Value::str(&want)) {
             wrong.push(format!(
                 "{locale} {}{args:?}: {got:?}, Intl {want:?}",
@@ -86,7 +106,7 @@ fn day_keys_use_the_table_s_date_formats() {
         ("9999-12-31", 253_402_214_400_000.0),
     ] {
         for tag in tags {
-            for style in ["medium", "month-year", "iso"] {
+            for style in ["medium", "month-year", "iso", "weekday", "weekday-narrow"] {
                 let want = formatting(
                     Stdlib::FormatDate,
                     &[
@@ -151,7 +171,7 @@ fn en_s_data_is_the_built_in_en_us() {
     let plan = plan(&["en", "de"]);
     let mut checked = 0;
     for (locale, f, args, _) in rows() {
-        if locale != "en" || f == Stdlib::FormatTime {
+        if locale != "en" {
             continue;
         }
         let mut with = args.clone();
@@ -310,6 +330,16 @@ fn number_formats_preserve_carries_even_ties_and_extreme_exponents() {
             number(f64::MAX, "decimal", Value::Number(100.), tag),
             Value::str(&format!("{large}{}", "0".repeat(100)))
         );
+        let sign = if tag.is_empty() { "%" } else { "\u{a0}%" };
+        let percent = format!(
+            "17{group}976{group}931{group}348{group}623{group}157{}{point}{}{sign}",
+            format!("{group}000").repeat(98),
+            "0".repeat(100)
+        );
+        assert_eq!(
+            number(f64::MAX, "percent", Value::Number(100.), tag),
+            Value::str(&percent)
+        );
     }
     for (n, decimal, compact) in [
         (1e-12, "0", "0,000000000001".to_owned()),
@@ -350,10 +380,25 @@ fn locale_formatting_refuses_unknown_styles_currencies_and_handles_empty_record(
     let init = b.constant(&Value::str("empty"));
     let format = b.slot("#format", string, init);
     b.locale("empty", false, "\u{1e}", &[]);
+    // Give decimal and percent different separators even if the table uses the same one.
+    let distinct = contract_lower::formats::record("de").replacen(',', ".", 1);
+    b.locale("distinct", false, &distinct, &[]);
     b.locale("de", false, &contract_lower::formats::record("de"), &[]);
     b.set_locale(locale);
     b.set_format(format);
     let plan = b.finish().expect("plan");
+
+    let percent = |n| {
+        let args = [
+            Value::Number(n),
+            Value::str("percent"),
+            Value::Number(1.),
+            Value::str("distinct"),
+        ];
+        formatting(Stdlib::FormatNumber, &args, &plan)
+    };
+    assert_eq!(percent(0.996), Some(Value::str("99,6\u{a0}%")));
+    assert_eq!(percent(f64::INFINITY), Some(Value::str("")));
 
     let zero = Value::Number(0.);
     let bad = Value::str("bogus");
@@ -404,4 +449,76 @@ fn short_localized_numbers_need_no_heap_buffer() {
         allocations::measure(|| formatting(Stdlib::FormatNumber, &args, &plan));
     assert_eq!(text, Some(Value::str("12,5")));
     assert_eq!(count, 0);
+}
+
+fn call(plan: &Plan, function: Stdlib, args: &[Value]) -> Result<Value, exact_core_eval::Trap> {
+    use exact_core_eval::{lower, run, Scope, Step, Trap};
+    use exact_plan::{asm::Asm, SlotsId};
+    struct Inputs<'a>(&'a [Value]);
+    impl Scope for Inputs<'_> {
+        fn executable(&self, _: u32) -> Option<std::rc::Rc<[Step]>> {
+            None
+        }
+        fn cut(&self, _: Option<u32>) -> Option<u16> {
+            Some(0)
+        }
+        fn slot(&mut self, _: SlotsId, pc: usize) -> Result<Value, Trap> {
+            Err(Trap::Malformed { pc })
+        }
+        fn param(&self, index: u16, pc: usize) -> Result<Value, Trap> {
+            self.0
+                .get(index as usize)
+                .cloned()
+                .ok_or(Trap::BadParam { pc, index })
+        }
+    }
+    let mut asm = Asm::new();
+    for i in 0..args.len() {
+        asm.load_param(i as u16);
+    }
+    asm.call(function);
+    run(&lower(&asm.finish()).unwrap(), plan, &mut Inputs(args))
+}
+
+#[test]
+fn text_calls_check_pairs_and_bound_the_expanded_utf8() {
+    use exact_core_eval::Trap;
+    let mut b = PlanBuilder::new(0, 1);
+    let string = b.primitive(TypeKind::String);
+    let init = b.constant(&Value::str("en"));
+    let locale = b.slot("#locale", string, init);
+    b.set_locale(locale);
+    let many = "{x}".repeat(1025);
+    b.locale(
+        "en",
+        false,
+        "",
+        &[("a", r"\{literal\} \\ {$x} {x}"), ("z", &many)],
+    );
+    b.locale("de", false, "", &[]);
+    let p = b.finish().unwrap();
+    let text = |key: &str, pairs| {
+        call(
+            &p,
+            Stdlib::T,
+            &[Value::str("de"), Value::str(key), Value::list(pairs)],
+        )
+    };
+    let x = Value::str("x");
+    assert_eq!(
+        text("a", vec![x.clone(), Value::str("{y}")]).unwrap(),
+        Value::str(r"{literal} \ {y} {y}")
+    );
+    for invalid in [
+        vec![x.clone()],
+        vec![x.clone(), Value::Bool(true)],
+        vec![Value::Unit, x.clone()],
+        vec![x.clone(); 4],
+    ] {
+        assert!(matches!(text("a", invalid), Err(Trap::TypeMismatch { .. })));
+    }
+    assert!(matches!(
+        text("z", vec![x, Value::str(&"é".repeat(32768))]),
+        Err(Trap::StringTooLong { .. })
+    ));
 }

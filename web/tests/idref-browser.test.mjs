@@ -9,9 +9,10 @@ import attributes from './fixtures/idref-attributes.json';
 
 const root = resolve(import.meta.dir, '../..');
 const modes = ['release', 'development'];
+const delays = new Map();
 let temp, browser, server, send, publisher, publication = 0;
 
-async function publish(mode, source, style, data) {
+async function publish(mode, source, style, data, design, fragment) {
   const name = String(++publication);
   const app = join(temp, name);
   const out = join(temp, name+'-'+mode);
@@ -20,8 +21,10 @@ async function publish(mode, source, style, data) {
     name:'ID references', app:{id:'idref.fixture', name:'ID references'}, userInterfaceStyle:style, data,
   }));
   writeFileSync(join(app, 'app.contract'), source);
+  if (design) writeFileSync(join(app, 'app.forma'), design);
   const args = [publisher,'--static-web','build',app,'--out',out,'--json'];
   if (mode === 'development') args.push('--dev');
+  if (fragment) args.push('--fragment', fragment);
   const run = Bun.spawn(args, {cwd:root, stdout:'pipe', stderr:'inherit'});
   const report = await new Response(run.stdout).json();
   return {report, code:await run.exited, out};
@@ -38,11 +41,20 @@ beforeAll(async () => {
   server = Bun.serve({
     hostname:'127.0.0.1',
     port:0,
-    fetch(request) {
+    async fetch(request) {
       const url = new URL(request.url);
+      if (url.pathname === '/answer') return Response.json('Ready');
       // Route links use the publisher's canonical paths. Associate each direct
       // entry with its publication through the host, without rewriting HTML.
-      const file = join(temp, url.hostname.split('.')[0], url.pathname, 'index.html');
+      const name = url.hostname.split('.')[0];
+      const path = join(temp, name, url.pathname);
+      const region = url.pathname.startsWith('/regions/');
+      const delay = region && delays.get(name);
+      if (delay) {
+        delay.requested.resolve();
+        await delay.release.promise;
+      }
+      const file = region ? path : join(path, 'index.html');
       if (!existsSync(file)) return new Response(null, {status:404});
       const headers = {'cache-control':'no-store'};
       if (url.searchParams.has('cold')) headers['content-security-policy'] = "script-src 'none'";
@@ -66,11 +78,11 @@ async function evaluate(expression) {
   return value.result.value;
 }
 
-async function open(out, {path = '/', cold = false, ready = 'true'} = {}) {
+async function open(out, {path = '/', cold = false, ready = 'true', state = 'complete'} = {}) {
   const address = `http://${basename(out)}.localhost:${server.port}${path}${cold ? '?cold' : ''}`;
   await send('Page.navigate', {url:address});
   await fixtureReady({evaluate}, address,
-    `location.href===${JSON.stringify(address)}&&document.readyState==='complete'&&(${ready})`);
+    `location.href===${JSON.stringify(address)}&&document.readyState==='${state}'&&(${ready})`);
 }
 
 const query = id => `document.querySelector('[data-testid="${id}"]')`;
@@ -120,6 +132,119 @@ component Chart(bars: number[]):
     expect(await evaluate(`Array.from(${selector}).every((node, index) => node === chartRows[index])`)).toBe(true);
   }
 });
+
+async function firstPressPage(target, {shared = false, record = false, svg = false} = {}) {
+  // Four routes with the same large view share a deferred script. A menu needs
+  // the inline keyboard helper. The other pages fetch their script on demand.
+  const each = line => Array.from({length:shared ? 140 : 70}, (_, i) => line(i)).join('\n');
+  const command = target === 'dialog' ? 'commandfor="box" command="show-modal"' : 'popovertarget="box"';
+  const box = target === 'dialog' ? 'dialog id="box" aria-label="Sort"'
+    : 'column id="box" popover="auto"' + (target === 'menu' ? ' role="menu"' : '');
+  const star = 'svg role="button" aria-label="Star" width=44 height=44 testId="star"';
+  const drawing = svg === 'nested' ? `column role="button" aria-label="Card" press=hear:
+        ${star}:
+          circle cx=22 cy=22 r=20` : `${star} press=hear:
+        circle cx=22 cy=22 r=20`;
+  const controls = `      ${svg ? drawing : ''}
+      button "Sort" ${command} press=hear testId="open"
+      ${box}:
+        button "Name"
+        button "Date"
+      text \`\${heard}\` testId="heard"
+${record ? '      text detail.toString() testId="detail"' : ''}
+${each(i => `      button "Add" press=add${i}\n      text \`Item ${i}: \${n${i}}\``)}`;
+  return accepted(await publish('release', `routes nav:
+  home "/" render=build
+  about "/about" render=build
+${shared ? '  next "/next" render=build\n  last "/last" render=build' : ''}
+component App:
+  state heard = 0
+${each(i => `  state n${i} = ${i}`)}
+${record ? `  state detail = -1
+  action hear(e: MouseEvent):
+    detail = e.detail` : '  action hear:'}
+    heard = heard + 1
+  action follow(url: string):
+    nav = go(nav, url)
+${each(i => `  action add${i}:\n    n${i} = n${i} + 1`)}
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+${shared ? controls : `      if top(nav).name == "home":
+${controls.replace(/^/gm, '  ')}
+      if top(nav).name == "about":
+${each(i => `        text "Line ${i} of this page"`)}`}
+`));
+}
+
+const opened = target => `document.getElementById('box').matches('${target === 'dialog' ? ':modal' : ':popover-open'}')`;
+const heard = `${query('heard')}.textContent`;
+
+for (const target of ['popover', 'dialog', 'menu']) {
+  test(`the first press opens the ${target} and runs the action once`, async () => {
+    await open(await firstPressPage(target));
+    expect(await evaluate(active('open')), 'the page has not started').toBe(false);
+    const synchronous = await evaluate(`${query('open')}.click(); ${active('open')}`);
+    expect(synchronous).toBe(target === 'menu');
+    await fixtureReady({evaluate}, target, active('open'));
+    expect(await evaluate(heard)).toBe('1');
+    expect(await evaluate(opened(target))).toBe(true);
+  }, 30000);
+}
+
+for (const shared of [false, true]) {
+  const script = shared ? 'shared script' : 'script fetched on demand';
+  for (const svg of [false, 'direct', 'nested']) {
+    const input = svg ? `a ${svg} SVG press and the next button press` : 'a button press with its click count';
+    test(`the ${script} replays ${input}`, async () => {
+      const target = svg ? 'popover' : 'dialog';
+      const out = await firstPressPage(target, {shared, svg, record:!svg});
+      const requested = Promise.withResolvers(), release = Promise.withResolvers();
+      delays.set(basename(out), {requested, release});
+      try {
+        await open(out, {state:shared ? 'interactive' : 'complete'});
+        expect(await evaluate(`!!document.querySelector('script[defer][src^="/regions/"]')`)).toBe(shared);
+        const point = await evaluate(`(() => {
+          const b = ${query(svg ? 'star' : 'open')}.getBoundingClientRect();
+          return {x:b.x+b.width/2, y:b.y+b.height/2, button:'left', clickCount:1};
+        })()`);
+        await send('Input.dispatchMouseEvent', {type:'mousePressed', ...point});
+        await requested.promise;
+        await send('Input.dispatchMouseEvent', {type:'mouseReleased', ...point});
+        if (svg) await click('open');
+        expect(await evaluate(`[${heard}, ${opened(target)}, ${active('open')}]`)).toEqual(['0',false,false]);
+      } finally {
+        delays.delete(basename(out));
+        release.resolve();
+      }
+      await fixtureReady({evaluate}, script, active('open'));
+      expect(await evaluate(heard)).toBe(svg ? '2' : '1');
+      expect(await evaluate(opened(target))).toBe(true);
+      if (!svg) expect(await evaluate(`${query('detail')}.textContent`)).toBe('1');
+    }, 30000);
+  }
+}
+
+test('inline startup cancels a click if the button becomes unavailable', async () => {
+  const out = await firstPressPage('menu');
+  for (const change of ['button.remove()', 'button.disabled=true', 'button.parentElement.inert=true']) {
+    await open(out, {ready:`!!${query('open')} && !${query('open')}.onclick`});
+    // Change the button as startup retires the early click recorder.
+    const result = await evaluate(`(() => {
+      const button = ${query('open')};
+      let click, reached = false;
+      document.addEventListener('click', e => click = e, {capture:true,once:true});
+      button.addEventListener('click', () => reached = true);
+      Object.defineProperty(document.body, 'onclick', {configurable:true, set(fn) {
+        delete this.onclick;
+        this.onclick = fn;
+        ${change};
+      }});
+      button.click();
+      return [click.defaultPrevented, reached, ${heard}, ${opened('menu')}];
+    })()`);
+    expect(result, change).toEqual([true,false,'0',false]);
+  }
+}, 30000);
 
 const panes = ['one', 'two', 'three', 'four'];
 function paneApp({route = true, alert = true, prefixes = panes, reference = '\`${prefix}-confirmation\`'} = {}) {
@@ -573,6 +698,33 @@ component App:
   }
 }, 60000);
 
+test('a link without a colour is readable in both schemes, whatever the accent', async () => {
+  const link = (id, style = '') => `link href="https://example.org" testId="${id}"${style}:\n          text "Link"`;
+  const source = `component App:
+  view:
+    column:
+      column:
+        ${link('plain')}
+      column accent-color="#654321":
+        ${link('inside')}
+        ${link('own', ' accent-color="#224466"')}
+        text "Accent" color="AccentColor" testId="accent"
+`;
+  const colour = id => evaluate(`getComputedStyle(${query(id)}).color`);
+  for (const mode of modes) {
+    for (const [scheme, pair] of [['light','rgb(11, 102, 214)'],['dark','rgb(104, 165, 254)']]) {
+      await open(accepted(await publish(mode, source, scheme)));
+      // The accent is in force here, so a link drawn in `AccentColor` would show it.
+      expect(await colour('accent')).toBe('rgb(101, 67, 33)');
+      for (const id of ['plain','inside','own']) expect(await colour(id), `${mode} ${scheme} ${id}`).toBe(pair);
+      await evaluate(`document.documentElement.style.setProperty('--exact-accent', '#010203'); true`);
+      expect(await colour('plain')).toBe('rgb(1, 2, 3)');
+      await evaluate(`document.documentElement.style.setProperty('--exact-linktext', '#040506'); true`);
+      expect(await colour('plain')).toBe('rgb(4, 5, 6)');
+    }
+  }
+}, 60000);
+
 test('a live width choice wraps at fit-content and expands at max-content', async () => {
   const source = `component App:
   state wrap = true
@@ -592,6 +744,141 @@ test('a live width choice wraps at fit-content and expands at max-content', asyn
   expect(await width()).toBeGreaterThan(120);
   await click('flip');
   expect(await width()).toBe(120);
+});
+
+test("a design's accent colours the controls, links and fills in its scheme and mode", async () => {
+  const design = `forma accent
+axes
+  brand = brown | green
+theme
+  AccentColor = light-dark(#654321, #cba987)
+  brand.tint = #000080  scheme=fixed
+    when brand=green: #006400
+  brand.ink = #ffdd00
+    when brand=green: AccentColorText
+`;
+  const parts = id => `
+        input type="checkbox" checked=on change=setOn aria-label="Check" testId="${id}-check"
+        text "Fill" background-color="AccentColor" color="AccentColorText" testId="${id}-fill"
+        link href="https://example.org" testId="${id}-link":
+          text "Link"`;
+  // The accent is the only pair of either page, so they follow the scheme because of it.
+  const source = `component App:
+  state on = true
+  action setOn(v: bool):
+    on = v
+  view:
+    column accent-color="#ffdd00" background-color="AccentColor" testId="root":
+      column accent-color="auto":${parts('auto')}
+      column accent-color="#00000080":${parts('clear')}
+      column -exact-mode=(on ? "brand=green" : "brand=brown") accent-color="brand.tint":${parts('green')}
+      column:${parts('root')}
+`;
+  const plain = `component App:
+  state on = true
+  action setOn(v: bool):
+    on = v
+  view:
+    column:
+      column:${parts('page')}
+      column color-scheme="dark":${parts('dark')}
+      column accent-color="AccentColorText" color-scheme="dark":${parts('role')}
+      column color-scheme="dark" accent-color=(on ? "inherit" : "#ffdd00"):${parts('again')}
+      column -exact-mode=(on ? "brand=green" : "brand=brown") accent-color="brand.ink":${parts('ink')}
+`;
+  const [white, black] = ['rgb(255, 255, 255)','rgb(0, 0, 0)'];
+  const brown = {light:'rgb(101, 67, 33)', dark:'rgb(203, 169, 135)'};
+  const [green, yellow] = ['rgb(0, 100, 0)','rgb(255, 221, 0)'];
+  const read = id => evaluate(`(() => {
+    const style = part => getComputedStyle(document.querySelector('[data-testid=${id}-' + part + ']'));
+    // A canvas turns every colour space into the pixel that the page shows.
+    const shown = color => {
+      const paint = document.createElement('canvas').getContext('2d');
+      paint.fillStyle = color;
+      paint.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = paint.getImageData(0, 0, 1, 1).data;
+      return a === 255 ? 'rgb(' + [r, g, b].join(', ') + ')' : 'translucent';
+    };
+    const check = style('check').accentColor;
+    return [check === 'auto' ? check : shown(check), style('fill').backgroundColor, shown(style('fill').color), style('link').color];
+  })()`);
+  for (const mode of modes) for (const scheme of ['light','dark']) {
+    await send('Emulation.setEmulatedMedia', {features:[{name:'prefers-color-scheme',value:scheme}]});
+    const ink = scheme === 'light' ? white : black;
+    const out = accepted(await publish(mode, plain, 'automatic', undefined, design));
+    if (mode === 'release') {
+      await open(out, {cold:true});
+      expect(await read('role')).toEqual([black, brown.dark, black, brown.dark]);
+    }
+    await open(out);
+    expect(await read('page'), `${mode} ${scheme}`).toEqual([brown[scheme], brown[scheme], ink, brown[scheme]]);
+    expect(await read('dark')).toEqual([brown.dark, brown.dark, black, brown.dark]);
+    expect(await read('again')).toEqual([brown.dark, brown.dark, black, brown.dark]);
+    // A variable cannot be defined by its own ink: the fill keeps the accent around it.
+    expect(await read('ink')).toEqual([ink, brown[scheme], ink, brown[scheme]]);
+    await click('page-check');
+    expect(await read('again')).toEqual([yellow, yellow, black, brown.dark]);
+    expect(await read('ink')).toEqual([yellow, yellow, black, brown[scheme]]);
+    expect(await read('role')).toEqual([black, brown.dark, black, brown.dark]);
+    await open(accepted(await publish(mode, source, 'automatic', undefined, design)));
+    expect((await read('auto'))[0]).toBe('auto');
+    expect(await read('clear')).toEqual(['translucent','rgba(0, 0, 0, 0.5)', white, brown[scheme]]);
+    expect(await read('green')).toEqual([green, green, white, brown[scheme]]);
+    expect(await read('root')).toEqual([yellow, yellow, black, brown[scheme]]);
+    // The canvas behind a short page shows the root's accent and not the design's.
+    expect(await evaluate('getComputedStyle(document.body).backgroundColor')).toBe(yellow);
+  }
+  await send('Emulation.setEmulatedMedia', {features:[]});
+}, 60000);
+
+test.each([
+  ['background', 'accent-color="#ffdd00" background-color=(on ? "AccentColor" : "#000080")', 'on = !on'],
+  ['pinned mode', 'accent-color="brand.tint" background-color="AccentColor" -exact-mode=(on ? "brand=yellow" : "brand=blue")', 'on = !on'],
+  ['window mode', 'accent-color="brand.tint" background-color="AccentColor"', 'setMode("brand", "yellow")'],
+])('the canvas follows the root accent after a change of %s', async (_, style, action) => {
+  const design = `forma accent
+axes
+  brand = blue | yellow
+theme
+  AccentColor = #654321  scheme=fixed
+  brand.tint = #000080  scheme=fixed
+    when brand=yellow: #ffdd00
+`;
+  const blue = 'rgb(0, 0, 128)', yellow = 'rgb(255, 221, 0)';
+  const source = `component App:
+  state on = false
+  action flip:
+    ${action}
+  view:
+    column ${style} testId="root":
+      button "Flip" press=flip testId="flip"
+`;
+  for (const mode of modes) {
+    await open(accepted(await publish(mode, source, 'automatic', undefined, design)));
+    const colors = () => evaluate(`[document.body,${query('root')}].map(e=>getComputedStyle(e).backgroundColor)`);
+    expect(await colors(), mode).toEqual([blue, blue]);
+    await click('flip');
+    expect(await colors(), mode).toEqual([yellow, yellow]);
+  }
+});
+
+test('a fragment keeps its accent when a resource fills the first row', async () => {
+  const source = `source load() -> string:
+  origin serving
+  url "/answer"
+component App:
+  resource answer = load() as shape string
+  view:
+    text answer background-color="AccentColor" testId="answer"
+`;
+  const design = 'forma accent\ntheme\n  AccentColor = #654321  scheme=fixed\n';
+  for (const mode of modes) {
+    const out = accepted(await publish(mode, source, 'automatic', undefined, design, 'host'));
+    const file = join(out, 'index.html');
+    writeFileSync(file, `<!doctype html><section id="host">${readFileSync(file, 'utf8')}</section>`);
+    await open(out, {ready:`${query('answer')}?.textContent==='Ready'`});
+    expect(await evaluate(`getComputedStyle(${query('answer')}).backgroundColor`)).toBe('rgb(101, 67, 33)');
+  }
 });
 
 test('Tab returns to the first popover control only while the author opts in', async () => {

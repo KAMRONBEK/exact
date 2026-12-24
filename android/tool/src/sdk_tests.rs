@@ -192,6 +192,12 @@ fn android_fingerprint_tracks_the_remapping_wrapper() {
             .to_owned()
     };
     let changed = flags(&command());
+    assert!(changed
+        .to_str()
+        .unwrap()
+        .split('\x1f')
+        .filter_map(|arg| arg.strip_prefix("-Clink-arg=-Wl,"))
+        .any(|opts| opts.split(',').any(|opt| opt == "--icf=all")));
     fs::write(&wrapper, first).unwrap();
     assert_ne!(flags(&command()), changed);
     assert_eq!(
@@ -281,22 +287,51 @@ fn exports_the_link_when_cargo_uses_an_external_target() {
         "manifest_path": manifest,
         "filenames": [external.join("libhello_android.so")],
     });
-    let plan_bytes = b"compiled plan";
-    fs::write(&plan, plan_bytes).unwrap();
-    let command = build::staged_hello_command(
-        || {
-            let mut cargo = Command::new(env!("CARGO"));
-            cargo
-                .current_dir(&workspace)
-                .env_remove("CARGO_TARGET_DIR")
-                .env_remove("CARGO_BUILD_TARGET_DIR");
-            cargo
-        },
-        &workspace,
-        Path::new("clang"),
-        &plan,
+    let plan_bytes = contract::compile("component App:\n  view:\n    text \"Hello\"\n")
+        .unwrap()
+        .encode();
+    fs::write(&plan, &plan_bytes).unwrap();
+    let stage = || {
+        build::staged_hello_command(
+            || {
+                let mut cargo = Command::new(env!("CARGO"));
+                cargo
+                    .current_dir(&workspace)
+                    .env_remove("CARGO_TARGET_DIR")
+                    .env_remove("CARGO_BUILD_TARGET_DIR");
+                cargo
+            },
+            &workspace,
+            Path::new("clang"),
+            &plan,
+        )
+        .unwrap()
+    };
+    let command = stage();
+    let code = |command: &Command| {
+        command
+            .get_envs()
+            .find(|(name, _)| *name == "EXACT_ORIGIN_CODE")
+            .unwrap()
+            .1
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(code(&command), "paged");
+    let row = contract::compile("type Row = { pin: bool = false }\ncomponent App:\n  state row = Row()\n  view:\n    text (row.pin ? \"yes\" : \"no\")\n").unwrap();
+    fs::write(&plan, row.encode()).unwrap();
+    assert_eq!(code(&stage()), "paged+defaults");
+    let shared = contract::compile(
+        r#"fn score(x: number) -> number = x * 31 + x * 17 - x % 7
+component App:
+  state n = 1
+  view:
+    text `${score(n)} ${score(n+1)} ${score(n+2)}`
+"#,
     )
     .unwrap();
+    fs::write(&plan, shared.encode()).unwrap();
+    assert_eq!(code(&stage()), "paged+functions");
     use sha2::{Digest, Sha256};
     let snapshot = Path::new(
         command

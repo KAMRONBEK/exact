@@ -96,6 +96,10 @@ impl MathEnv<'_> {
     }
 
     fn font_percent(&self, amount: f64) -> Option<f64> {
+        // The scalar path retains an authored zero percentage on the result.
+        if self.font.is_none() && amount == 0. {
+            return Some(0.);
+        }
         let (parent, _) = self.font?;
         self.mark_font(|r| r.reads_parent = true);
         Some(f64::from(parent) * amount / 100.)
@@ -150,7 +154,11 @@ impl MathEnv<'_> {
             Some(area) => (0., *area.get(usize::from(var))?),
             None => fallback?,
         };
-        Some(linear(f64::from(percent), f64::from(px)))
+        Some(if percent == 0. {
+            CalcExpression::pixels(f64::from(px))
+        } else {
+            linear(f64::from(percent), f64::from(px))
+        })
     }
 
     fn region_depth(&self, region: u8, edge: u8) -> Option<f64> {
@@ -441,7 +449,7 @@ fn linear(percent: f64, px: f64) -> CalcExpression {
 
 #[inline]
 fn linear_px(px: f64) -> CalcValue {
-    CalcValue::Linear(linear(0., px))
+    CalcValue::Linear(CalcExpression::pixels(px))
 }
 
 fn eval_calc(ops: &[MathOp], idx: u16, env: &MathEnv<'_>) -> Option<CalcValue> {
@@ -536,6 +544,7 @@ pub fn eval_ops<'a>(
                 LengthValue::Percent(p / 100.0)
             })
         }
+        MathOp::Calc(0., _) => expression(ops, root, env, signed, intern_calc),
         MathOp::Calc(p, v) => {
             let expr = linear(f64::from(p), f64::from(v));
             let val = if signed {
@@ -559,10 +568,14 @@ pub fn eval_ops<'a>(
 
 // Check that a `MathOp` subtree is pure-scalar, dimensionally valid, and within `CalcValue`'s
 // 64-node cap so `expression` can run `eval_scalar` directly without heap allocations.
-fn scalar_check(ops: &[MathOp], idx: u16) -> Option<(i8, usize)> {
+fn scalar_check(ops: &[MathOp], idx: u16, percent: &mut bool) -> Option<(i8, usize)> {
     const MAX: usize = 64;
     let op = *ops.get(usize::from(idx))?;
     match op {
+        MathOp::Percent(0.) | MathOp::PercentF64(0.) | MathOp::Calc(0., _) => {
+            *percent = true;
+            Some((1, 1))
+        }
         MathOp::Percent(_)
         | MathOp::PercentF64(_)
         | MathOp::Calc(..)
@@ -570,7 +583,7 @@ fn scalar_check(ops: &[MathOp], idx: u16) -> Option<(i8, usize)> {
         | MathOp::Auto => None,
         MathOp::Number(_) => Some((0, 1)),
         MathOp::Negate(i) | MathOp::Invert(i) => {
-            let (p, n) = scalar_check(ops, i)?;
+            let (p, n) = scalar_check(ops, i, percent)?;
             let pow = if matches!(op, MathOp::Invert(_)) {
                 p.checked_neg()?
             } else {
@@ -584,10 +597,10 @@ fn scalar_check(ops: &[MathOp], idx: u16) -> Option<(i8, usize)> {
                 matches!(op, MathOp::Product(..)),
                 matches!(op, MathOp::Min(..) | MathOp::Max(..)),
             );
-            let (mut pow, mut nodes) = scalar_check(ops, s)?;
+            let (mut pow, mut nodes) = scalar_check(ops, s, percent)?;
             nodes = nodes.saturating_add(usize::from(cmp));
             for i in (s + 1)..end {
-                let (rp, rn) = scalar_check(ops, i)?;
+                let (rp, rn) = scalar_check(ops, i, percent)?;
                 pow = if mul {
                     pow.checked_add(rp)?
                 } else if pow == rp {
@@ -603,9 +616,9 @@ fn scalar_check(ops: &[MathOp], idx: u16) -> Option<(i8, usize)> {
             (nodes <= MAX).then_some((pow, nodes))
         }
         MathOp::Clamp(lo, val, hi) => {
-            let (pow, mut nodes) = scalar_check(ops, val)?;
+            let (pow, mut nodes) = scalar_check(ops, val, percent)?;
             for arm in [lo, hi].into_iter().filter(|&a| a != u16::MAX) {
-                let (p, n) = scalar_check(ops, arm)?;
+                let (p, n) = scalar_check(ops, arm, percent)?;
                 if p != pow {
                     return None;
                 }
@@ -630,8 +643,18 @@ fn expression(
     if let Some(px) = px_leaf(op, env) {
         return clamp_px(narrow_px(px?), signed);
     }
-    if scalar_check(ops, root).is_some() {
-        return clamp_px(narrow_px(eval_scalar(ops, root, env)?), signed);
+    let mut percent = false;
+    if scalar_check(ops, root, &mut percent).is_some() {
+        let px = narrow_px(eval_scalar(ops, root, env)?);
+        if percent {
+            let value = CalcExpression {
+                px: f64::from(if signed { px } else { px.max(0.) }),
+                percent: AuthoredPercentage::from_basis_points(0),
+                ..Default::default()
+            };
+            return Some(LengthValue::Calc(intern_calc(value.into())));
+        }
+        return clamp_px(px, signed);
     }
     let calc = eval_calc(ops, root, env)?;
     if !calc.reads_basis() {
@@ -721,16 +744,6 @@ pub(crate) fn has_math(style: &ComputedStyle) -> bool {
 }
 
 impl CoreLayoutDriver {
-    pub(crate) fn resolve_math(
-        &mut self,
-        id: u32,
-        signed: bool,
-        initial: LengthValue,
-        padding: Option<usize>,
-    ) -> Result<(LengthValue, Option<i32>), CoreFault> {
-        self.resolve_before_extension((id, 0.), signed, initial, padding, [0; 4])
-    }
-
     pub(super) fn resolve_before_extension(
         &mut self,
         (id, input_px): (u32, f64),
@@ -788,6 +801,9 @@ impl CoreLayoutDriver {
         }
         if sources.local_edges != 0 || sources.region_edges != 0 {
             let slot = slot.ok_or(CoreFault::InvalidPlan)?;
+            exact_core::layout_diagnostics! {
+                self.inset_changes.reads |= sources.local_edges;
+            }
             self.observe_reader(slot, sources.region_edges != 0, sources.view_edges);
         }
         let mut limit = 0;

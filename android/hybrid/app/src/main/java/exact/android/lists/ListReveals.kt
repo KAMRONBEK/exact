@@ -50,7 +50,10 @@ private class RowReveal(
         val steps = ArrayList<ListStep>()
         val attached = scene.walkScrollChain(row, root) { node ->
             if (node !== row) {
-                if (node.isScrollable && (offset == null || steps.isEmpty())) {
+                if (node.isScrollable && node.inert) {
+                    x -= node.scrollX
+                    y -= node.scrollY
+                } else if (node.isScrollable && (offset == null || steps.isEmpty())) {
                     if (node.width <= 0f || node.height <= 0f) return emptyList()
                     val padding = edges[node.id]
                     val across = node.canScrollX && !node.canScrollY
@@ -92,7 +95,7 @@ internal fun SceneState.revealRows(
     dragId: Int,
     reportDrag: (SceneNode) -> Unit,
     glideId: Int,
-    stopGlide: () -> Unit,
+    onGlideTarget: (moving: Boolean) -> Unit,
     root: Int = 0,
     move: (SceneNode, Float, Float, ListLanding?) -> Unit,
 ) {
@@ -111,10 +114,10 @@ internal fun SceneState.revealRows(
         val row = nodes[id]
         if (row != null) {
             val reveal = RowReveal(id, row.generation, block, inline, if (kind == 2) Float.fromBits(block) else null, edges)
-            // The new destination can be exactly where a previous glide is passing.
+            // Identify a replacement on the outer scroller before moving the inner one.
             val steps = reveal.steps(this, root).filter { step ->
                 val moving = step.left != step.owner.scrollX || step.top != step.owner.scrollY
-                if (!moving && step.owner.id == glideId) stopGlide()
+                if (step.owner.id == glideId) onGlideTarget(moving)
                 moving
             }
             for ((owner, left, top) in steps) {
@@ -146,4 +149,4 @@ internal fun startListScroll(scroller: OverScroller, node: SceneNode, x: Float, 
 
 // A new window can remove the destination row while its owner stays visible.
 internal fun SceneState.glideOwner(hit: CanvasHitResult?, id: Int, root: Int): SceneNode? =
-    nodes[id]?.takeIf { hit?.live(this, id) == true && canReplayScroll(it, root) }
+    nodes[id]?.takeIf { hit?.live(this, id, root) == true }

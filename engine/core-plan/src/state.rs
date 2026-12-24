@@ -26,6 +26,8 @@ use list::forest::Payload;
 pub use list::WindowFeedback;
 pub(crate) use list::{WindowReader, Windows};
 pub use list::{PLACEMENT_PIXEL, PLACES};
+#[cfg(exact_localized)]
+mod locale;
 mod mount;
 mod root_font;
 mod selection;
@@ -93,21 +95,26 @@ enum RegionChange {
 }
 #[derive(Default)]
 struct State {
+    #[cfg(exact_localized)]
+    locale: Option<Box<locale::Device>>,
     geometry: Option<Box<geometry::Samples>>,
     #[cfg(test)]
     force_whole: bool,
+    #[cfg(test)]
+    disable_selection: bool,
     #[cfg(test)]
     evaluations: usize,
     data: Option<Box<dyn exact_core_data::Book>>,
     baked: BTreeMap<usize, data::Baked>,
     order_members: bool,
+    visit_inputs: Option<visits::Reader>,
     schedule: bool,
     mutation_start: usize,
     region: Option<MountedRegion>,
     routes: Option<(MountedRoutes, crate::RouteLinks)>,
     /// The evaluator the product linked; boot refuses a stateful plan without one.
     run: Option<crate::RunLink>,
-    theme: Option<crate::ThemeLink>,
+    theme: Option<crate::theme::SessionTheme>,
     /// The carried columns' link, in a product whose plan sets a carried property.
     columns: Option<&'static crate::ColumnLink>,
     now_ms: f64,
@@ -124,7 +131,9 @@ struct State {
     settled_guard_resources: BTreeSet<usize>,
     open_modals: Vec<String>,
     commands: Vec<(String, Vec<Value>)>,
-    validate_dialog_commands: bool,
+    dialog_host: Option<crate::AdmissionHost>,
+    #[cfg(not(exact_core_product))]
+    sent: Option<Box<BTreeMap<u32, (u64, Vec<Value>)>>>,
     last_turn_reset: bool,
     #[cfg(any(exact_host_appkit, exact_key_routes))]
     stopped_key: bool,
@@ -159,6 +168,13 @@ impl State {
         let (routes, link) = self.routes.as_ref()?;
         Some((routes.as_ref().borrow(), *link))
     }
+
+    // A scalar such as `auto` can name a theme token. Let the publisher look it up.
+    fn row_literals<const SELECT: u32>(&self) -> Option<exact_core::keyed::tree::StyleOf<Value>> {
+        let plan = self.plan.as_ref()?;
+        crate::baked::row_literals::<SELECT>().filter(|_| plan.theme.is_empty())
+    }
+
     fn columns<const SELECT: u32>(&self) -> Option<&'static crate::ColumnLink> {
         if SELECT & crate::CARRIED != 0 {
             self.columns
@@ -214,15 +230,18 @@ pub(crate) mod geometry;
 mod guards;
 #[cfg(not(exact_core_no_std))]
 pub mod hooks;
+pub(crate) mod visits;
 pub use guards::{RouteOps, TabGuardVerdict};
+#[cfg(exact_live_reads)]
+mod feeds;
 pub(crate) mod rows;
 pub(crate) mod scheduled;
 mod settlement;
 mod splits;
 pub use geometry::{
-    geometry_bar, geometry_chrome, geometry_hierarchy, geometry_keyboard, geometry_keyboard_guide,
-    geometry_keyboard_tracking, geometry_reserved, geometry_view, NativeBand, NativeReport,
-    NativeSnapshot, ReservedRegion,
+    geometry_auxiliary, geometry_bar, geometry_chrome, geometry_hierarchy, geometry_insets,
+    geometry_keyboard, geometry_keyboard_guide, geometry_keyboard_tracking, geometry_view,
+    reads_resource, GeometryInsets, NativeBand, NativeReport, NativeSnapshot, ReservedRegion,
 };
 pub use splits::OwnerBlock;
 mod timers;
@@ -352,8 +371,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub fn drain_commands(&mut self) -> Vec<(String, Vec<Value>)> {
         self.state
             .as_mut()
-            .map(|s| core::mem::take(&mut s.commands))
-            .unwrap_or_default()
+            .map_or_else(Vec::new, |s| core::mem::take(&mut s.commands))
     }
     /// Drain commands whose names match `pred` in one single ordered pass, leaving all
     /// other queued commands untouched (`LLP 1258.001` D3).
@@ -393,19 +411,28 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .map(|(_, args)| args)
             .collect()
     }
-    /// Refuse `showModal` / `close` commands whose target is absent or not a dialog/popover.
-    pub fn set_validate_dialog_commands(&mut self, enabled: bool) {
-        if let Some(state) = self.state.as_mut() {
-            state.validate_dialog_commands = enabled;
+    /// Drop uncollected launches before the next continuation can add its own.
+    pub fn discard_launches(&mut self) {
+        use crate::{host_facts::NATIVE_SHARE, ANDROID_URL_BRIDGE, HOST_COMMANDS};
+        if const { SELECT & HOST_COMMANDS != 0 && (ANDROID_URL_BRIDGE || NATIVE_SHARE) } {
+            if let Some(state) = self.state.as_mut() {
+                state.commands.retain(|(name, args)| {
+                    !(name == "openURL" && args.len() == 1 || NATIVE_SHARE && name == "share")
+                });
+            }
         }
     }
-    /// Whether the most recently committed turn executed a `reset` on `plan.router`
-    /// (`LLP 1212.000` D4).
+    /// Refuse `showModal` / `close` commands whose target is absent or not a dialog/popover.
+    pub fn select_dialog_commands(&mut self, links: &crate::Links) {
+        if let Some(state) = self.state.as_mut() {
+            state.dialog_host = Some(links.admission_host());
+        }
+    }
+    /// Whether the last turn or its mutation continuations reset the router (LLP 1212.000 D4).
     pub fn take_did_reset(&mut self) -> bool {
         self.state
             .as_mut()
-            .map(|s| core::mem::take(&mut s.last_turn_reset))
-            .unwrap_or(false)
+            .is_some_and(|s| core::mem::take(&mut s.last_turn_reset))
     }
     /// Evaluate `route_guards` against `router` across ALL visits on ALL retained tabs
     /// (`LLP 1212.000` D4, `LLP 1212.001` D1/D2).
@@ -537,7 +564,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         payload: Option<Value>,
         now: Option<f64>,
     ) -> Result<Vec<SlotsId>, ActionError> {
-        self.dispatch_input(target, kind, payload, now, None)
+        self.dispatch_input(target, kind, payload, now, None, false)
+    }
+
+    /// A value captured while the editor still had marked text.
+    pub fn dispatch_marked(
+        &mut self,
+        target: SlotId,
+        value: Value,
+        now: Option<f64>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        self.dispatch_input(target, EventKind::Input, Some(value), now, None, true)
     }
 
     fn dispatch_input(
@@ -547,6 +584,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         payload: Option<Value>,
         now: Option<f64>,
         mouse: Option<&dyn Fn() -> Value>,
+        composing: bool,
     ) -> Result<Vec<SlotsId>, ActionError> {
         let missing = ActionError::Event(EventError::UnknownTarget(target));
         self.sampled(now, missing, |s| {
@@ -560,7 +598,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if input && args.len() + 1 == s.plan.action(action).params.len as usize {
                 if let Some(value) = args.last().filter(|v| v.is_str()) {
                     // A full value alone supplies neither a caret nor an insertion.
-                    args.push(crate::input_record(value, false, [0, 0], "none", "", None));
+                    args.push(crate::input_record(
+                        value,
+                        false,
+                        [0, 0],
+                        "none",
+                        "",
+                        None,
+                        composing,
+                    ));
                 }
             }
             s.invoke(action, &args, context, |_, _| Ok(()))
@@ -738,10 +784,7 @@ impl MountedRegion {
         let mut hook = borrowed
             .as_mut()
             .map(|s| &mut **s as &mut dyn exact_core_regions::template::Sole);
-        let (mut nodes, live) = render(source, p, image, previous, locals, &mut hook)?;
-        if let Some(theme) = image.state.theme {
-            (theme.rows)(p, &mut nodes);
-        }
+        let (nodes, live) = render(source, p, image, previous, locals, &mut hook)?;
         Ok((nodes, live, None))
     }
 
@@ -756,6 +799,8 @@ impl MountedRegion {
         sites: Option<&core::cell::RefCell<list::forest::Sites<'_>>>,
         publish: &crate::Repeated<'_>,
     ) -> Result<(RegionChange, usize), rows::Failure> {
+        #[cfg(exact_positions)]
+        turn.retire_positions();
         let keyed = program
             .filter(|_| self.rows.is_some())
             .and_then(|p| (p.links.rows)(p.program));
@@ -795,6 +840,7 @@ impl MountedRegion {
                 &mut live,
                 image.siblings.as_deref(),
                 publish,
+                image.state.row_literals::<SELECT>(),
             )?;
         }
         let rows = kept.map(|(links, mut rows)| {
@@ -890,6 +936,10 @@ struct Prepared {
 
 #[derive(Default)]
 struct ActionIntents {
+    #[cfg(any(not(exact_core_product), exact_list_selection))]
+    boot_questions: BTreeMap<usize, exact_core_data::Question>,
+    #[cfg(exact_localized)]
+    locale_override: Option<bool>,
     writes: Vec<(SlotsId, Value)>,
     journal: Vec<String>,
     demands: BTreeMap<usize, Demand>,
@@ -1008,6 +1058,14 @@ fn instance_lives<'a, const SELECT: u32>(
         }
         other => (other, None),
     };
+    staged_lives::<SELECT>(region, outer, windows)
+}
+
+fn staged_lives<'a, const SELECT: u32>(
+    region: &'a MountedRegion,
+    outer: Option<&'a RegionChange>,
+    windows: Option<&'a list::forest::Changes>,
+) -> Vec<&'a Instances<Value>> {
     let mut live = vec![match outer {
         Some(RegionChange::Whole { live, .. }) => live,
         Some(RegionChange::Rows(patch)) => (region.rows.as_ref())
@@ -1023,31 +1081,13 @@ fn instance_lives<'a, const SELECT: u32>(
     live
 }
 
-/// Arm each mounted framed instance's timers at boot, as [`timers::init`] arms the root's.
-fn boot_instance_timers<const DATA: bool, const SELECT: u32>(
-    plan: &Plan,
-    state: &mut State,
-    questions: &BTreeMap<usize, exact_core_data::Question>,
-) -> Result<(), ActionError> {
-    if const { SELECT & crate::TIMERS == 0 } || plan.component_def_timers.is_empty() {
-        return Ok(());
-    }
-    let lives = instance_lives::<SELECT>(state, None);
-    let changes = BTreeMap::new();
-    let none = LocalWrites::new();
-    let now = state.now_ms;
-    let armed =
-        timers::reconcile::<DATA>(plan, state, &lives, &changes, &none, Some(questions), now)?;
-    state.instance_timers = armed;
-    Ok(())
-}
-
 struct Image<'a, const DATA: bool, const SELECT: u32 = 0> {
     turn: ActionIntents,
     context: Context<Value>,
     state: &'a State,
     siblings: Option<Box<Siblings<Value>>>,
     deriving: u32,
+    selecting: bool,
     questions: Option<&'a BTreeMap<usize, exact_core_data::Question>>,
     changes: &'a BTreeMap<usize, Value>,
     reads: BTreeSet<usize>,
@@ -1063,6 +1103,7 @@ impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
             context: Default::default(),
             siblings: None,
             deriving: u32::MAX,
+            selecting: false,
             questions: None,
             turn: Default::default(),
             changes,
@@ -1081,6 +1122,20 @@ impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
     }
 }
 impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
+    fn slot_changes(&self) -> Option<exact_core_eval::SlotChanges<'_>> {
+        #[cfg(test)]
+        if self.state.disable_selection {
+            return None;
+        }
+        // A scroll can mount rows against a direct write before it settles.
+        #[cfg(not(exact_core_no_std))]
+        if !self.state.pending_direct_slots.is_empty() {
+            return None;
+        }
+        self.selecting
+            .then_some((&self.state.graph.slots, self.changes))
+    }
+
     fn siblings(&mut self) -> Option<(&mut Siblings<Value>, &mut BTreeSet<usize>)> {
         Some((self.siblings.as_deref_mut()?, &mut self.reads))
     }
@@ -1193,7 +1248,8 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         callee.turn = core::mem::take(&mut self.turn);
         callee.call_depth = self.call_depth + 1;
         let (action, args) = resolve_action_prop(plan, &mut callee, prop, args).map_err(trap)?;
-        callee.evaluate(plan, action, &args).map_err(trap)?;
+        let call = actions::Call::new(plan, action, &args).map_err(trap)?;
+        callee.evaluate(plan, call).map_err(trap)?;
         self.turn = callee.turn;
         Ok(())
     }
@@ -1201,6 +1257,13 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         let Some((plan, _)) = self.allowed else {
             return Err(Trap::Malformed { pc });
         };
+        #[cfg(exact_localized)]
+        if plan.str(name) == "setLocale" {
+            let device = self.state.locale.as_ref().ok_or(Trap::Malformed { pc })?;
+            self.turn.locale_override =
+                Some(device.command(plan, &args, pc, &mut self.turn.writes)?);
+            return Ok(());
+        }
         self.turn.commands.push((plan.str(name).to_owned(), args));
         Ok(())
     }
@@ -1355,6 +1418,8 @@ fn eval(
 
 mod boot;
 use boot::launchable;
+#[cfg(not(exact_core_product))]
+pub use boot::DevelopmentLaunch;
 pub use boot::{boot_linked, boot_product, boot_selected, Admitted};
 
 /// Each distinct refusal is journaled once per commit.

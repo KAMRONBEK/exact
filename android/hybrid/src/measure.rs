@@ -1,6 +1,6 @@
 //! Android Tier-1 styled text measurement trait, session-local cache, and fallback double (`P12`).
 use exact_engine_api::{Measurement, Metrics, StyledPlatform};
-use exact_scene::text::{AxisOffer, ResolvedStyle, WhiteSpace};
+use exact_scene::text::{AxisOffer, OverflowWrap, ResolvedStyle, WhiteSpace};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -266,18 +266,30 @@ impl<M: AndroidMeasure> CachedMeasure<M> {
 }
 
 impl<M: AndroidMeasure> StyledPlatform for CachedMeasure<M> {
+    // Android editors draw without the font's line gap. A negative height asks for their line.
+    fn measure_field(&self, r: &Measurement<'_>) -> Metrics {
+        let [run] = r.runs else {
+            return self.measure(r);
+        };
+        let mut style = run.style;
+        style.line_height = style.line_height.or(Some(-1.));
+        let runs = [exact_scene::text::TextRun::new(run.text.as_ref(), style)];
+        self.measure(&Measurement { runs: &runs, ..*r })
+    }
+
     fn measure(&self, r: &Measurement<'_>) -> Metrics {
         // A clamp limits the displayed lines but leaves min-content breakable.
         let p = &r.paragraph;
         let limit = line_limit(p.white_space as u32, p.line_clamp);
-        let nowrap = p.white_space == WhiteSpace::Nowrap;
+        let wraps = !matches!(p.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre);
+        // -0 asks for the longest word, and 0 for the letter that `anywhere` gives (CSS Text 3 §5.5).
+        let min = [-0., 0.][usize::from(p.overflow_wrap == OverflowWrap::Anywhere)];
         match r.width {
-            AxisOffer::MinContent if !nowrap => self.cached(r, 0., 0),
+            AxisOffer::MinContent if wraps => self.cached(r, min, 0),
             AxisOffer::Definite(w) if limit != 1 => self.cached(r, w, limit),
             AxisOffer::Definite(w) => {
-                let mut line = self.cached(r, f32::INFINITY, 1);
-                line.width = line.width.min(w.max(0.0));
-                line
+                let line = self.cached(r, f32::INFINITY, 1);
+                Metrics::new(line.width.min(w.max(0.0)), line.height, line.baseline)
             }
             _ => self.cached(r, f32::INFINITY, limit),
         }

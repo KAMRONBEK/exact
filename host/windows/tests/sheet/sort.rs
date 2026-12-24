@@ -23,7 +23,7 @@ fn seeded_sort_keeps_sum_in_place_when_both_commands_are_available() {
 }
 
 #[test]
-fn seeded_sort_moves_whole_records_and_preserves_ties_and_spelling() {
+fn hourly_seeded_sort_moves_whole_records_and_preserves_ties_and_spelling() {
     let heading = "Name\tPrice\tC\tD\tE\tF\tCode";
     let records = [
         "Oak\t9007199254740993\t\t\t\t\t01",
@@ -76,7 +76,7 @@ fn seeded_sort_moves_whole_records_and_preserves_ties_and_spelling() {
 }
 
 #[test]
-fn seeded_sort_materializes_fills_and_checks_formulas_outside_the_selection() {
+fn hourly_seeded_sort_materializes_fills_and_checks_formulas_outside_the_selection() {
     let (mut app, rx) = open_with_wake("3\tBlue\n1\tOld\n2\tRed");
     click(&mut app, "B1");
     extend(&mut app, "ArrowDown");
@@ -126,7 +126,7 @@ fn seeded_sort_cancels_on_movement_or_typing_and_never_applies_a_draft() {
 }
 
 #[test]
-fn seeded_sort_reaches_the_last_row_and_keeps_the_next_edit_with_its_address() {
+fn hourly_seeded_sort_reaches_the_last_row_and_keeps_the_next_edit_with_its_address() {
     let rows = |n| format!("{n}\tRow {n}");
     let original = (1..=3072).rev().map(rows).collect::<Vec<_>>().join("\n");
     let (mut app, rx) = open_with_wake(&original);
@@ -151,7 +151,7 @@ fn seeded_sort_reaches_the_last_row_and_keeps_the_next_edit_with_its_address() {
 }
 
 #[test]
-fn seeded_full_height_order_fits_one_edit_and_reopens_whole() {
+fn hourly_seeded_full_height_order_fits_one_edit_and_reopens_whole() {
     let numbers = |n: u32| n.to_string();
     let original = (1..=4096).rev().map(numbers).collect::<Vec<_>>().join("\n");
     let (mut app, rx) = open_with_wake(&original);
@@ -198,7 +198,7 @@ fn history(edits: &[&str]) -> Plan {
 }
 
 #[test]
-fn seeded_incomplete_duplicate_and_out_of_range_sort_keys_never_export() {
+fn hourly_seeded_incomplete_duplicate_and_out_of_range_sort_keys_never_export() {
     for order in ["\u{e000}", "\u{e000}\u{e000}", "\u{e000}\u{e002}", "01"] {
         let edit =
             format!(r#"Edit(row=0, column=0, text="{order}", fill="sort", height=2, width=1)"#);
@@ -218,7 +218,7 @@ fn seeded_incomplete_duplicate_and_out_of_range_sort_keys_never_export() {
 }
 
 #[test]
-fn seeded_sort_and_fill_keep_all_records_at_the_edit_limit() {
+fn hourly_seeded_sort_and_fill_keep_all_records_at_the_edit_limit() {
     let mut edits = Vec::new();
     for _ in 0..64 {
         edits.push(r#"Edit(row=0, column=1, text="", fill="down", height=512, width=11)"#);
@@ -237,4 +237,24 @@ fn seeded_sort_and_fill_keep_all_records_at_the_edit_limit() {
     click(&mut app, "undo");
     settle(&mut app, &rx);
     assert!(export(&mut app).starts_with(&format!("2{}\n1", "\tA".repeat(11))));
+}
+
+#[test]
+fn seeded_sheet_prompts_keep_the_draft_and_search_fields_in_place() {
+    let (mut app, rx) = open_with_wake("B\nA");
+    let bounds = |app: &Display<Table>| [0, 1].map(|i| app.input_face_at(i).unwrap().0.area);
+    let start = bounds(&app);
+    click(&mut app, "column-A");
+    click(&mut app, "sort");
+    settle(&mut app, &rx);
+    let sorting = bounds(&app);
+    click(&mut app, "ascending");
+    settle(&mut app, &rx);
+    assert!(app.dispatch(Input::Close, |f, _| Ok(f)).unwrap());
+    assert!(app.host.find("discard").is_some());
+    assert_eq!(bounds(&app), start);
+    assert_eq!(sorting, start);
+    click(&mut app, "keep");
+    assert_eq!(bounds(&app), start);
+    assert_eq!(export(&mut app), "A\nB");
 }

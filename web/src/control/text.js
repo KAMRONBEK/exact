@@ -14,6 +14,7 @@ function controlRun(n,e,run,p){
 }
 function controlEditor(n){
   /*control.ime*/
+  /*control.paste*/
   n.oninput=e=>{
     /*control.observed*/
     if(n.composing&&!e.isComposing)return finish(e);
@@ -24,7 +25,7 @@ function controlEditor(n){
   function finish(e){
     if(!n.composing/*control.retired*/)return;
     /*control.end*/const value=n.value;if(n._input&&n._heard!==value)controlRun(n,e,n._input,{value});
-    n.composing=false;controlRepair(n);n._heard=n.value;
+    /*control.settled*/n.composing=false;controlRepair(n);n._heard=n.value;
   }
   n.addEventListener('compositionend',finish);
   n.addEventListener('focusout',e=>{if(!document.hidden)finish(e);});

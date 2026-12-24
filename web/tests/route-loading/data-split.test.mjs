@@ -2,23 +2,24 @@
 // their build records in Chromium, Firefox and WebKit. A cold load fetches the shared runtime
 // and its routes' modules at once and no other route's view; a navigation fetches a route's
 // module when it first shows the route and never again. Nothing violates the policy before or
-// after a reload, a tampered module never runs, text typed while the modules load is kept, a
-// press held while the modules load sends what its fields held when it was pressed and keeps
-// what it wrote into them, and a press held for a fetch that fails is refused while the next
-// press fetches again and lands once (LLP 1177.022 I1, I2). A navigation waiting for its
-// route's module is dropped when Back or a new visit supersedes it. A cold entry reads
-// its query as the monolithic publication does, and an app that only reads data splits and
-// navigates the same way, drawing both branches of its item route and a home branch on a query
-// that names a route. A stack view whose `notfound` screen the compiler wrote draws both
-// branches of its item route from the item's module. The loader's manifest work is counted
-// at 8, 64 and 512 units against LLP 1177.022 §4.3, and loaders that fetch twice or scan the
-// manifest are refused.
+// after a reload. A tampered module never runs. The page keeps text typed during loading.
+// A held press sends the field values at that press and keeps what it wrote into them.
+// Each held checkbox click delivers one change. A held press on an icon reaches its button.
+// A failed fetch refuses held presses and the next press fetches again and lands once
+// (LLP 1177.022 I1, I2).
+// A navigation waiting for its route's module is dropped when Back or a new visit supersedes it.
+// A cold entry reads its query as the monolithic publication does, and an app that only reads
+// data splits and navigates the same way, drawing both branches of its item route and a home
+// branch on a query that names a route. A stack view whose `notfound` screen the compiler wrote
+// draws both branches of its item route from the item's module. The loader's manifest work is
+// counted at 8, 64 and 512 units against LLP 1177.022 §4.3, and loaders that fetch twice or scan
+// the manifest are refused.
 import assert from 'node:assert/strict';
 import {afterAll, beforeAll, test} from 'bun:test';
 import {createHash} from 'node:crypto';
 import {mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {join, relative, resolve} from 'node:path';
-import {policyOf, withPublicationHost} from './publication-host.mjs';
+import {policyOf, refusesToListen, withPublicationHost} from './publication-host.mjs';
 import {suiteBrowser} from '../../../tools/browser/launch.mjs';
 
 const root = resolve(import.meta.dir, '../../..');
@@ -54,7 +55,8 @@ beforeAll(async () => {
   publisher = messages.find(m => m.target?.name === 'cold-entries' && m.executable)?.executable;
   work = realpathSync(mkdtempSync(join(root, 'target/data-split-')));
   for (const [name, app] of [['notes', 'apps/notes'], ['routes', 'apps/web-fixture/routes'],
-    ['search', 'web/tests/route-loading/search'], ['read', 'web/tests/route-loading/read-routes'], ['stack', 'web/tests/route-loading/stack-routes']]) {
+    ['search', 'web/tests/route-loading/search'], ['read', 'web/tests/route-loading/read-routes'], ['stack', 'web/tests/route-loading/stack-routes'],
+    ['icons', 'web/tests/route-loading/icon-routes']]) {
     sites[name] = publish(name, app);
     sites[name + 'Whole'] = publish(name + '-whole', app, false);
     assert.equal(sites[name].regions.data, true, name);
@@ -103,6 +105,30 @@ ${Array.from({length: 330}, (_, i) => '        text "Valuation workspace entry n
     writeFileSync(join(app, 'app.contract'), tools.replace('      text count', field + '      text count'));
     sites[name] = publish(name, relative(root, app));
   }
+  const read = readFileSync(join(root, 'web/tests/route-loading/read-routes/app.contract'), 'utf8');
+  const rows = Array.from({length: 32}, (_, i) => '        text "Home row ' + i + '"').join('\n');
+  const shell = read.replace('      if entry.name == "about":', rows + '\n      if entry.name == "about":');
+  const client = (name, source, options = {}) => {
+    writeFileSync(join(app, 'app.contract'), source);
+    writeFileSync(join(app, 'app.json'), JSON.stringify({
+      app: {id: 'test.route.shell', name: 'Shell'}, web_routes: {client_shell: true, ...options},
+    }));
+    return publish(name, relative(root, app));
+  };
+  sites.shell = client('shell', shell);
+  sites.shellRecord = client('shell-record', shell);
+  sites.launch = client('launch', shell.replace('entry.params.id : ""', 'entry.params.id : "root"')
+    .replace('text "Home" testId="heading"', 'text item.title testId="heading"'));
+  sites.windows = client('windows', shell.replace('item "/items/:id"', 'item "/items/:id" ?rev: string = "" identity')
+    .replace('      text entry.url', `      link "First" href="/items/a?rev=one" window="reuse"
+      link "Second" href="/items/a?rev=two" window="reuse"
+      text entry.url`));
+  const stack = readFileSync(join(root, 'web/tests/route-loading/stack-routes/app.contract'), 'utf8');
+  sites.stackShell = client('stack-shell', stack.replace('    item "/items/:id"', `    create "/items/new"
+    item "/items/:id":
+      edit "/items/:id/edit"`).replace('        if e.name == "item":', `        if e.name == "edit":
+          text "Edit" testId="edit"
+        if e.name == "item":`), {reserved_literals: true});
 }, 300000);
 afterAll(() => { if (work) rmSync(work, {force: true, recursive: true}); });
 
@@ -126,8 +152,9 @@ async function serveNotes(page, saves = [], reads = []) {
 }
 
 // Serves the routed fixtures' origin: each item is titled by its id.
-const serveItems = page => page.route('https://routes.example/**', route => {
+const serveItems = (page, reads) => page.route('https://routes.example/**', route => {
   const id = new URL(route.request().url()).pathname.split('/')[2];
+  reads?.push(id);
   return route.fulfill(json({id, title: 'Item ' + id}));
 });
 
@@ -254,10 +281,17 @@ async function clickCounts(browser, seed) {
     await page.route('**/regions/**', async route => { await held; await route.fallback(); });
     await page.goto(origin, {waitUntil: 'domcontentloaded'});
     const button = page.getByTestId('clear');
+    const box = page.getByTestId('keep');
+    const changes = page.getByTestId('changes');
+    await box.click();
     await button.dblclick();
+    await box.press('Space');
+    await box.click();
     await button.press('Space');
+    assert.equal(await changes.textContent(), '', 'the checkbox changes are still pending');
     release();
-    await page.waitForFunction(() => document.querySelector('[data-testid=clicks]').textContent.length === 3);
+    await page.waitForFunction(() => document.querySelector('[data-testid=changes]').textContent.length === 3);
+    assert.deepEqual([await changes.textContent(), await box.isChecked()], ['101', true]);
     await button.click();
     await button.press('Space');
     assert.deepEqual(errors, []);
@@ -413,7 +447,156 @@ const stayedReplaced = reading => assert.deepEqual(reading, {url: 'about', headi
 const stayedBack = reading => assert.deepEqual(reading, {url: '', heading: 'Home', forward: 'about', errors: []});
 const landedOnce = reading => assert.deepEqual(reading, {refused: '0', landed: '1', fetches: 2, errors: []});
 
+test('a shared client shell must name every served route and its opening module', async () => {
+  const {out} = sites.shellRecord;
+  const record = out + '.json', original = readFileSync(record, 'utf8');
+  const refuse = async (seed, reason) => {
+    const changed = JSON.parse(original);
+    seed(changed.result.regions);
+    writeFileSync(record, JSON.stringify(changed));
+    try {
+      await refusesToListen(out, reason);
+    } finally {
+      writeFileSync(record, original);
+    }
+  };
+  await refuse(r => { r.patterns.item = '/wrong'; }, /different client shell pattern/);
+  await refuse(r => { r.continuation = r.templates.about; }, /Invalid shared client shell/);
+  await refuse(r => { r.templates.item = r.templates.about; }, /opens item with another template/);
+});
+
 for (const engine of Object.keys(engines)) {
+  test(`${engine} a client shell shares its launch request URL reader on both entry paths`, async () => {
+    const {out, regions: {continuation, templates}} = sites.launch;
+    const html = readFileSync(join(out, 'index.html'), 'utf8');
+    assert.match(html, /<script data-exact-route-requests>/);
+    assert.equal(html.match(/function routeURL\(/g)?.length, 1);
+    const browser = await suiteBrowser(engine, engines[engine]);
+    await withPublicationHost(out, async origin => {
+      for (const [path, id, view] of [['', 'root', templates.home], ['items/a?q=first', 'a', templates.item]]) {
+        const {page, errors, modules} = await openPage(browser);
+        const reads = [];
+        await serveItems(page, reads);
+        await page.goto(origin + path);
+        await texted(page, 'heading', 'Item ' + id);
+        if (path) await texted(page, 'query', 'first');
+        assert.deepEqual(reads, [id]);
+        assert.deepEqual(sorted(modules), sorted([continuation, view]));
+        assert.deepEqual(errors, []);
+        await page.close();
+      }
+    });
+  }, 30000);
+
+  test(`${engine} a client shell distinguishes window identities by query`, async () => {
+    const {out, regions} = sites.windows;
+    assert.ok(regions.client_shell);
+    await withPublicationHost(out, async origin => {
+      const {page, errors} = await openPage(await suiteBrowser(engine, engines[engine]));
+      await page.addInitScript(() => {
+        window.names = [];
+        window.open = (_, name) => { window.names.push(name); return null; };
+      });
+      await page.goto(origin);
+      await page.waitForFunction(() => !!document.querySelector('[data-testid=push]').onclick);
+      for (const name of ['First', 'Second', 'First']) await page.getByRole('link', {name}).click();
+      const names = await page.evaluate(() => window.names);
+      assert.equal(names.length, 3);
+      assert.notEqual(names[0], names[1]);
+      assert.equal(names[0], names[2]);
+      assert.deepEqual(errors, []);
+      await page.close();
+    });
+  }, 30000);
+
+  test(`${engine} a client shell loads the linked view alongside the runtime and restores visits`, async () => {
+    const {out, regions} = sites.shell;
+    assert.ok(regions?.data);
+    const {continuation, templates: {home, item}} = regions;
+    const browser = await suiteBrowser(engine, engines[engine]);
+    await withPublicationHost(out, async origin => {
+      const {page, errors, modules} = await openPage(browser);
+      await serveItems(page);
+      const held = Promise.withResolvers();
+      await page.route('**' + continuation, async route => {
+        await held.promise;
+        await route.continue();
+      });
+      const opening = page.waitForRequest('**' + item);
+      await page.goto(origin + 'items/a?q=first', {waitUntil: 'domcontentloaded'});
+      await opening;
+      held.resolve();
+      await texted(page, 'heading', 'Item a');
+      await texted(page, 'query', 'first');
+      assert.deepEqual(sorted(modules), sorted([continuation, item]));
+      await page.getByTestId('destination').fill('/');
+      await page.getByTestId('push').click();
+      await texted(page, 'heading', 'Home');
+      assert.deepEqual(modules.slice(2), [home]);
+      modules.length = 0;
+      await page.reload();
+      await page.waitForFunction(() => !!document.querySelector('[data-testid=push]').onclick);
+      assert.deepEqual(sorted(modules), sorted([continuation, home, item]));
+      await page.goBack();
+      await texted(page, 'heading', 'Item a');
+      await page.goForward();
+      await texted(page, 'heading', 'Home');
+      assert.deepEqual(sorted(modules), sorted([continuation, home, item]));
+      await noViolations(page, 'client shell');
+      assert.deepEqual(errors, []);
+      await page.close();
+    });
+  }, 30000);
+
+  test(`${engine} a client shell loads the ancestors a stack draws on a direct visit`, async () => {
+    const {out, regions: {continuation, templates}} = sites.stackShell;
+    await withPublicationHost(out, async origin => {
+      const {page, errors, modules} = await openPage(await suiteBrowser(engine, engines[engine]));
+      await serveItems(page);
+      await page.goto(origin + 'items/a');
+      await texted(page, 'item-second-id', 'Second stack view of a');
+      assert.deepEqual(sorted(modules), sorted([continuation, templates.home, templates.item]));
+      await page.getByTestId('back').click();
+      await page.waitForURL(origin);
+      await texted(page, 'heading', 'Home');
+      assert.equal(modules.length, 3);
+      for (const id of ['new', 'a']) {
+        modules.length = 0;
+        await page.goto(origin + 'items/' + id + '/edit');
+        await texted(page, 'edit', 'Edit');
+        const expected = new Set([continuation, templates.home, templates.edit]);
+        if (id === 'a') expected.add(templates.item);
+        assert.deepEqual(sorted(modules), sorted(expected));
+      }
+      assert.deepEqual(errors, []);
+      await page.close();
+    });
+  }, 30000);
+
+  test(`${engine} a client shell retries a failed import and delivers only the new press with its draft`, async () => {
+    const {out, regions: {templates}} = sites.shell;
+    await withPublicationHost(out, async origin => {
+      const {page, errors, modules} = await openPage(await suiteBrowser(engine, engines[engine]));
+      const held = Promise.withResolvers();
+      await page.route('**' + templates.home, async route => {
+        await held.promise;
+        await route.abort();
+      }, {times: 1});
+      const refused = page.waitForEvent('console', m => m.type() === 'error' && m.args().length > 0);
+      await page.goto(origin, {waitUntil: 'domcontentloaded'});
+      await page.getByTestId('clear').click();
+      held.resolve();
+      await refused;
+      await page.getByTestId('destination').fill('/about');
+      await page.getByTestId('push').click();
+      await texted(page, 'heading', 'About');
+      await texted(page, 'clicks', '');
+      assert.equal(modules.filter(path => path === templates.home).length, 2);
+      assert.deepEqual(errors, []);
+      await page.close();
+    });
+  }, 30000);
+
   for (const action of ['next', 'link', 'plain', 'form']) {
     test(`${engine} deferred route turn from ${action}`, async () => {
       const site = action === 'form' ? sites.form : sites.tools;
@@ -645,8 +828,42 @@ for (const engine of Object.keys(engines)) {
     });
   }, 120000);
 
-  test(`${engine} held and live presses preserve click counts`, async () => {
+  test(`${engine} held and live presses preserve click counts and each held checkbox click toggles once`, async () => {
     await clickCounts(await suiteBrowser(engine, engines[engine]));
+  }, 120000);
+
+  // Activation mounts the badge and the first press changes both image types.
+  // The checkbox in the card and the button inside the drawing keep their own presses.
+  test(`${engine} a press held on an icon or in a card reaches its own control and lets the next presses through`, async () => {
+    const browser = await suiteBrowser(engine, engines[engine]);
+    await withPublicationHost(sites.icons.out, async origin => {
+      const {page, errors} = await openPage(browser);
+      const held = Promise.withResolvers();
+      try {
+        await page.route('**/photo.svg', route => route.fulfill({path: join(import.meta.dir, 'icon-routes/assets/icons/plus.svg')}));
+        await page.route('**/regions/**', async route => { await held.promise; await route.fallback(); });
+        await page.goto(origin, {waitUntil:'domcontentloaded'});
+        const icon = id => page.getByTestId(id).locator('svg,img').click();
+        for (const id of ['photo', 'photo', 'symbol', 'symbol', 'add', 'add']) await icon(id);
+        for (const id of ['star', 'note', 'own', 'inner']) await page.getByTestId(id).click();
+        await icon('card');
+        await icon('later');
+        await page.getByTestId('later').evaluate(button => button.inert = true);
+        await icon('disabled');
+        await page.getByTestId('disabled').evaluate(button => button.disabled = true);
+        await icon('badge');
+        for (const id of ['plain', 'swap', 'swap', 'extra', 'more']) await page.getByTestId(id).click();
+        const presses = page.getByTestId('presses');
+        assert.equal(await presses.textContent(), '', 'the presses wait for the modules');
+        held.resolve();
+        await page.waitForFunction(() => typeof document.querySelector('[data-testid=plain]').onclick === 'function');
+        assert.equal(await presses.textContent(), 'ffyyaasnoicbpww', 'only inert, disabled and removed buttons lose their held presses');
+        assert.deepEqual(errors, []);
+      } finally {
+        held.resolve();
+        await page.close();
+      }
+    });
   }, 120000);
 
   test(`${engine} text typed while the modules load is kept`, async () => {
@@ -894,7 +1111,7 @@ const lostTyped = reading => {
 };
 test('the typing check refuses a boot that refuses typed text', async () => {
   lostTyped(await typedEarly(await suiteBrowser('chromium', engines.chromium), page => seedDocument(page, html =>
-    replaceOnce(html, 'd.held=[];', "d.held=[];self.regionSeeded=1;r.addEventListener('beforeinput',e=>e.preventDefault(),true);"))));
+    replaceOnce(html, 'd.held=[];r.addEventListener', "d.held=[];self.regionSeeded=1;r.addEventListener('beforeinput',e=>e.preventDefault(),true);r.addEventListener"))));
 }, 120000);
 test('the typing check refuses an activation that cannot adopt the typed field', async () => {
   lostTyped(await typedEarly(await suiteBrowser('chromium', engines.chromium), page => seedRuntime(page, sites.notes, text =>
@@ -938,6 +1155,6 @@ test('the Back check refuses a runtime that runs a superseded navigation', async
 test('the held-press check refuses a boot that keeps the presses of a failed fetch', async () => {
   const {regions} = sites.read;
   const reading = await heldPress(await suiteBrowser('chromium', engines.chromium), regions.templates.item, page => seedDocument(page, html =>
-    replaceOnce(html, 'd.held?.splice(0);', '')));
+    replaceOnce(html, 'd.held=[];console.error(e)', 'console.error(e)')));
   assert.throws(() => landedOnce(reading));
 }, 120000);

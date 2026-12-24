@@ -8,9 +8,11 @@ Nothing here uploads a package, changes store records or provisions a key.
 
 ## Prepare on a trusted checkout
 
-Run with Python 3.9 or newer. In each shell, set `out` to the absolute
-path of a directory outside the app. Use a fresh path under it for each
-export so you keep earlier inputs and receipts. Build from a known revision.
+Run with Python 3.9 or newer. On Python 3.9 and 3.10, put `bun` on `PATH`
+to read [GPU manifests](#gpu-dependencies-for-exact-build) for Exact Build.
+In each shell, set `out` to the absolute path of a directory outside the
+app. Use a fresh path under it for each export to keep earlier inputs and
+receipts. Build from a known revision.
 
 In `app.json`, set `host.ios.bundleId` to match the provisioning profile
 and `host.android.applicationId` to match the Play listing. Both are optional.
@@ -175,6 +177,11 @@ This uses Xcode to package the prelinked arm64 app and compile the icon.
 Inspect `App.xcarchive` and the matching dSYM before approving the input.
 Use `--rehearsal` for example IDs. Such an archive can be inspected only.
 
+A simple archive can include an [iOS call transport](../../modules/AUTHORING.md#bring-a-call-transport-to-ios).
+The publisher checks the linked provider's grants, microphone purpose and
+the `audio` and `voip` background modes. Import a signed archive if you
+need other modes too.
+
 For App Store distribution with embedded frameworks, extensions or
 additional capabilities, use `ios-archive` to import a distribution-signed
 device `.xcarchive` from your trusted build. Include one signed
@@ -193,6 +200,50 @@ python3 -B toolchain/mobile_worker.py ios-archive "$app" \
 For the import only, the worker checks the existing signature. Select the
 embedded profile on both the importing worker and the publisher. Keep
 distribution credentials off the worker that builds unsigned archives.
+
+### Change a Live Activity label without relinking
+
+Use `ios-repack` on a trusted Mac if your release builder already produces
+an **unsigned** device archive with one WidgetKit extension for one Live
+Activity. The stock `ios` worker cannot build this extension. Both bundles
+must read the activity plan as a resource. Keep the same release settings
+and keep all app-owned inputs under the app directory.
+
+In the full release job, compile the entry by its `live_activities` kind.
+The main app can use `app.ts`. The activity reads supplied state.
+
+```sh
+cargo run --locked -p contract --bin contract -- build "$app/app.contract" \
+  --target ios --entry departure -o "$out/departure.plan"
+```
+
+Copy `departure.plan` to `plans/departure.plan` in the app and in the
+extension. Keep all `*.admission.json` files outside both bundles.
+Include both dSYMs in the archive. Before signing, run
+the worker with the Exact revision and SHA-256 of `hello.plan` from that
+build. Only use an archive whose production link you control.
+
+```sh
+python3 -B toolchain/mobile_worker.py ios-repack "$app" \
+  --archive "$archive" --compiler "$revision" --plan-sha256 "$plan_sha" \
+  --version 1.0.1 --build-number 1 --out "$out/base"
+```
+
+Approve the base and save its `expect` digest separately as `approval`.
+Change a plain `text "Next departure"` label in the activity component
+in `app.contract`. Keep the same checkout, version and build number.
+
+```sh
+python3 -B toolchain/mobile_worker.py ios-repack "$app" \
+  --base "$out/base" --expect "$approval" \
+  --version 1.0.1 --build-number 1 --out "$out/updated"
+```
+
+The worker replaces both plan files in `updated/App.xcarchive`. A longer
+label needs no reserved space. Changes to styles, bindings, state types,
+other files or the native build require a fresh archive. Review the new
+digest, sign the extension and app with your distribution workflow, then
+import the signed archive with `ios-archive`.
 
 ## Export on the Mac publisher
 
@@ -328,9 +379,8 @@ digest from a reviewed static inventory and prepares a preview. Inspect
 JSON and text files for content appropriate to publish.
 
 `launch` prints the onboarding URL. `build APP` and `exact-build APP`
-report the selected Contract and manifest files and how many files were
-excluded. They remain blocked on worker compatibility. No source leaves
-the computer.
+list the selected files and count exclusions. Both report `blocked` until
+worker compatibility is verified. No source leaves the computer.
 
 ## Build a test APK on EAS
 
@@ -354,16 +404,25 @@ test key. Use the same local rehearsal key for upgrade tests.
 
 ## Rehearse an optional source build
 
-Review `python3 -B toolchain/expo_handoff.py build apps/shop`. Approve
-the `source` digest only after checking the selected files and exclusions.
-The initial archive includes app.json and visible Contract files. Review
-assets and imports separately. Use the full worker for apps with additional
-inputs. A project login grants no authority to send source.
+Run the command for the service you plan to use. Review the selected files
+and exclusions before approving that command's `source` digest. Both
+archives include `app.json` and visible Contract files. Exact Build also
+selects [GPU sources](#gpu-dependencies-for-exact-build). Check assets
+and imports separately. Use the full worker for apps with additional inputs.
+A project login grants no authority to send source.
+
+```sh
+python3 -B toolchain/expo_handoff.py exact-build apps/shop
+python3 -B toolchain/expo_handoff.py build apps/shop
+```
+
+Set `exact_source` to the reviewed digest from `exact-build` or
+`build_source` to the one from `build`. Use the matching command below.
 
 ```sh
 python3 -B toolchain/expo_handoff.py exact-build apps/shop \
-  --expect "$source" --out "${out:?}/exact-build"
-python3 -B toolchain/expo_handoff.py build apps/shop --expect "$source" \
+  --expect "$exact_source" --out "${out:?}/exact-build"
+python3 -B toolchain/expo_handoff.py build apps/shop --expect "$build_source" \
   --platform android --version 1.0.1 --build-number 1 \
   --project-id "$project" --slug "$slug" --out "${out:?}/build-job" \
   --sdk-url "$public_sdk_url" --sdk-sha256 "$sdk_sha"
@@ -379,6 +438,58 @@ and run the generated YAML command locally. Compare the output with a direct
 build. Both helpers deliberately keep the hosted operation blocked until the
 SDK, worker identity and project are qualified. Treat the compressed output
 and approval in the same transfer as untrusted.
+
+### GPU dependencies for Exact Build
+
+An offline worker needs the source of every crate it lacks. A lockfile
+pins versions but carries no source. For example, unpack `jpeg-decoder`
+0.3.2 into `gpu/vendor/jpeg-decoder/` and add this entry under
+`[dependencies]` in `gpu/Cargo.toml`.
+
+```toml
+jpeg-decoder = { path = "vendor/jpeg-decoder", default-features = false }
+```
+
+For Exact 2 apps with a generated `.exact/gpu/` workspace, run this
+command from that directory. It lists workspace members even if the
+offline cache lacks a dependency.
+
+```sh
+cargo metadata --locked --offline --no-deps --format-version 1
+```
+
+If `workspace_members` includes the decoder, Cargo can require `rayon`
+even with default features disabled. For standalone vendored crates,
+put `[workspace]` in a new `gpu/vendor/Cargo.toml`. Run the check again
+and confirm that only the app's crates are members. From the app root,
+run `bun exact.mjs lock` and commit `Cargo.gpu.lock` if written. Check
+that the decoder's entry has no `source` field.
+
+Exact 2 looks up the GPU library by name. Use
+`<prefix>-gpu` as the package name in `gpu/Cargo.toml`. An authored host
+crate supplies the prefix. Otherwise it comes from the lowercase,
+hyphenated `package.json` name or the app directory name. For example,
+the prefix `exact-build-seed` gives `exact-build-seed-gpu`.
+Prefix a leading digit with `app-` and append `-app` on an SDK crate collision.
+Omit `[lib] name` or use the package name with hyphens changed to underscores.
+
+The local `exact-build` archive follows relative `path` entries in
+`dependencies`, `build-dependencies` and GPU workspace members' `dev-dependencies`.
+Use forward slashes and put each crate directly under `gpu/vendor/` or
+`vendor/`. Start the directory name with an ASCII letter, digit or
+underscore. The remaining characters can also include dots and hyphens.
+
+The archive keeps `Cargo.gpu.lock` and, for nested crates, `gpu/vendor/Cargo.toml`
+when it declares a `[workspace]` table. For each crate, review
+`Cargo.toml`, `build.rs`, `LICENSE`, `LICENSE-MIT`, `LICENSE-APACHE`
+and visible `.rs` and `.wgsl` files under `src/`. Keep credentials out of
+these files.
+
+Use the full worker for paths supplied by `[patch]` or `[workspace.dependencies]`,
+custom workspace exclusions, `vendor/Cargo.toml`, library sources outside
+`src/` or extra assets such as a binary table read by `include_bytes!`.
+The helper reads manifests without fetching crates or running Cargo.
+Verify the extracted sources locally before relying on an offline build.
 
 ## Prepare static update files
 

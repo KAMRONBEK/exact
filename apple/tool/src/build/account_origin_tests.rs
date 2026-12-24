@@ -157,6 +157,7 @@ fn an_account_partition_without_a_sign_in_is_refused_at_build() {
     // Through the build's own admission, which the compiler's manifest check answers first.
     let app = account_app(false);
     let refused = origin::compile_for_build(
+        None,
         &app.path().join("app.contract"),
         origin::Target::Standalone(app.path(), false),
         false,
@@ -261,23 +262,78 @@ fn an_account_app_with_delivery_names_the_account_scene() {
 }
 
 #[test]
+fn account_collection_names_unavailable_movie_calls() {
+    use exact_module_schema::local::media::{PACKAGE_ID, VIDEO_CALLS};
+    let app = account_app(true);
+    let source = app.path().join("app.contract");
+    let manifest = app.path().join("app.json");
+    let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    doc["packages"] = serde_json::json!([PACKAGE_ID]);
+    doc["grants"] = serde_json::json!(["media.camera", "media.microphone"]);
+    doc["apple"] = serde_json::json!({"permissions":{
+        "NSCameraUsageDescription":"Video","NSMicrophoneUsageDescription":"Sound"
+    }});
+    fs::write(manifest, doc.to_string()).unwrap();
+    let text = fs::read_to_string(&source).unwrap().replace(
+        "  action signIn:",
+        "  mutation take as shape RecordingOutput
+  action signIn:
+    startVideoRecording()
+    setVideoRecordingMuted(muted=true)
+    send take = stopVideoRecording()",
+    );
+    fs::write(
+        &source,
+        format!(
+            "use {}, RecordingOutput from \"{PACKAGE_ID}\"\n{text}",
+            VIDEO_CALLS.join(", ")
+        ),
+    )
+    .unwrap();
+    let contract::PortCompiled::Collection(compiled) =
+        contract::compile_path_ported_for_target(&source, "ios").unwrap()
+    else {
+        panic!("expected an account collection")
+    };
+    let findings = origin::admit_ios_collection(&source, compiled)
+        .err()
+        .unwrap()
+        .outcome()
+        .findings;
+    assert_eq!(findings.len(), VIDEO_CALLS.len());
+    for call in VIDEO_CALLS {
+        assert!(
+            findings.iter().any(|f| f.message.contains(call)
+                && f.message.contains("standalone")
+                && f.expected
+                    .as_deref()
+                    .is_some_and(|hint| hint.contains("without collections"))),
+            "{findings:?}"
+        );
+    }
+}
+
+#[test]
 fn account_sources_require_the_selected_account_archive() {
     let app = account_app(true);
     let source = app.path().join("app.contract");
     let compile = || {
         origin::compile_for_build(
+            None,
             &source,
             origin::Target::Standalone(app.path(), false),
             false,
             |errors| contract::format_compile_errors(&errors).into(),
         )
     };
-    let ((plan, _), origin) = compile().unwrap();
-    let missing = origin::admit_engine(&plan, None).unwrap_err();
+    let (mapped, origin) = compile().unwrap();
+    let missing = origin::admit_mapped(&mapped, None, Failure::Check)
+        .unwrap_err()
+        .to_string();
     for name in ["exactAccount", "exactSignIn", "exactSignOut"] {
         assert!(missing.contains(name), "{missing}");
     }
-    origin::admit_engine(&plan, origin.as_ref()).unwrap();
+    origin::admit_mapped(&mapped, origin.as_ref(), Failure::Check).unwrap();
     let origin = origin.unwrap();
     origin.check_view(false, true).unwrap();
     assert!(origin.check_view(false, false).is_err());
@@ -291,8 +347,10 @@ fn account_sources_require_the_selected_account_archive() {
             "  action signIn:\n    openURL(\"https://example.com/\", \"status\")",
         );
     fs::write(&source, text).unwrap();
-    let ((plan, _), origin) = compile().unwrap();
-    let error = origin::admit_engine(&plan, origin.as_ref()).unwrap_err();
+    let (mapped, origin) = compile().unwrap();
+    let error = origin::admit_mapped(&mapped, origin.as_ref(), Failure::Check)
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("command.openURL.reply"), "{error}");
     let compiled = contract::compile_path_collection_mapped(&source).unwrap();
     let check = origin::admit_ios_collection(&source, compiled)
@@ -324,6 +382,7 @@ fn a_pkce_manifest_alone_explains_the_account_partition_requirement() {
 fn account_build() -> (exact_plan::Plan, contract::SourceMap, origin::Origin) {
     let app = root().join("contract/tests/fixtures/account");
     let ((plan, map), origin) = origin::compile_for_build(
+        None,
         &app.join("app.contract"),
         origin::Target::Standalone(&app, false),
         false,
@@ -434,6 +493,7 @@ fn an_account_product_links_its_own_archive_in_place_of_the_sign_in_archive() {
             completion: false,
             commands: true,
             autofocus: true,
+            prompt_return: false,
             image_queue_probe: false,
             secure: false,
             shown: true,
@@ -530,6 +590,7 @@ fn an_account_app_using_what_the_account_archive_lacks_is_refused_at_build() {
             .err()
             .expect(named);
         let built = origin::compile_for_build(
+            None,
             &source,
             origin::Target::Standalone(app.path(), false),
             false,
@@ -924,13 +985,38 @@ fn associated_domains_reach_the_simulator_and_device_signers() {
         "device": grants(Device, true),
         "release": grants(Device, false).plist(false),
     });
-    let status = std::process::Command::new("/usr/bin/python3")
+    // Captured, because its test lines would otherwise split those of the tests beside this one.
+    let checked = std::process::Command::new("/usr/bin/python3")
         .arg("-IB")
         .arg(root().join("cli/tests/build_ios/development.py"))
         .arg("domains")
         .arg(inputs.to_string())
-        .status()
+        .output()
         .unwrap();
     sections.remove().unwrap();
-    assert!(status.success());
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+}
+
+#[test]
+fn account_composition_selects_only_available_entries() {
+    for (from, to, name) in [
+        (
+            "typeTitle(v: string)",
+            "typeTitle(v: string, e: InputEvent)",
+            "InputEvent",
+        ),
+        (
+            "input=typeTitle",
+            "compositionend=typeTitle",
+            "compositionend",
+        ),
+    ] {
+        let app = account_app_with(&[(from, to)]);
+        let error = super::selected(app.path()).unwrap_err();
+        assert!(error.contains(name), "{error}");
+    }
 }

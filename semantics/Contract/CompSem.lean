@@ -21,7 +21,8 @@ by all instances in the root's resource environment). A prop or inject is
 a thunk: the expression the use (or the providing component) wrote, with
 the frame and the locals where it was written, evaluated at each read. A `slot`
 component's fill is rendered where its `children` node stands, in the use
-site's frame, locals, providers and fill. A handler names an action of its
+site's frame and locals. The receiver adds its slot bindings to the caller's
+providers, each with the receiver's frame. A handler names an action of its
 component or an `action` prop, resolved through the props to the action
 it names with the arguments curried on the way; its arguments are
 evaluated at dispatch, each in its own frame. A child's action writes its
@@ -351,31 +352,50 @@ def _root_.Contract.Components.CProgram.actionIn (p : CProgram) : Frame → Stri
   | .root, a => (ownCallsComponent p.root).actions.find? (·.name == a)
   | .inst c _ _, a => (p.component? c).bind fun C => (ownCallsComponent C).actions.find? (·.name == a)
 
-/-- Run a block in a frame. In the root's frame it is `exec` over the
-root alone. In an instance's frame an assignment writes the instance's
-state; a call of the component's own action runs its statements here, in
-the same frame, its parameters alone bound; and a command naming an
-`action` prop or injected action is a call (LLP 1089): the action it names
-runs its statements here, in its own frame, its parameters bound to the
-curried arguments then the call's. Every statement reads the state the
-action started with. -/
+/-- The compiler admits only disjoint self-updates on a path. Carry
+omitted fields from a pending write to this instance. Every explicit
+value still reads the starting snapshot (LLP 1249 D3). -/
+def assign (fuel : Nat) (ce : CEnv) (f : Frame) (ls : Locals) (t : String) (e : Expr)
+    (fx : CEffects) : Result CEffects := do
+  let update := match e with
+    | .record _ (.some (.var x)) _ => x == t && (lookup x ls).isNone
+    | _ => false
+  let same := fun (id : InstId) (w : InstId × String × String × Value) =>
+    let (owner, _, key, _) := w
+    InstId.same id owner && key == t
+  let prior := if !update then none else match f with
+    | .root => lookup t fx.flat.writes.reverse
+    | .inst _ id _ => (fx.inst.reverse.find? (same id)).map fun (_, _, _, v) => v
+  let v ← match e, prior with
+    | .record shape _ fields, .some (.record _ vs) => do
+      let decl ← (ce.root.shape shape).elim (.error (.type s!"unknown shape `{shape}`")) .ok
+      pure (.record shape (← cevalFields fuel ce f ls fields (some vs) decl.fields 0))
+    | _, _ => ceval fuel ce f ls e
+  match f with
+  | .root =>
+    if !isRootState ce.root.prog t then throw (.unbound t)
+    let ws := if prior.isSome then fx.flat.writes.filter (·.1 != t) else fx.flat.writes
+    pure { fx with flat := { fx.flat with writes := ws ++ [(t, v)] } }
+  | .inst c id _ =>
+    if !(← ce.comp c).states.any (·.name == t) then throw (.unbound t)
+    let ws := if prior.isSome then fx.inst.filter (fun w => !same id w) else fx.inst
+    pure { fx with inst := ws ++ [(id, c, t, v)] }
+
+/-- Run each action in its own frame with only its parameters bound.
+Calls through props and injects share the same pending writes as local
+calls. Every frame reads the state the action started with. -/
 def cexec : Nat → CEnv → Frame → Locals → List Stmt → CEffects → Result CEffects
   | 0, _, _, _, _, _ => .error outOfFuel
-  | fuel + 1, ce, .root, ls, ss, fx => do
-    let flat ← exec fuel ce.root ls ss fx.flat
-    pure { fx with flat }
-  | _ + 1, _, .inst _ _ _, _, [], fx => .ok fx
-  | fuel + 1, ce, f@(.inst c id _), ls, s :: rest, fx => do
-    let C ← ce.comp c
+  | _ + 1, _, _, _, [], fx => .ok fx
+  | fuel + 1, ce, f, ls, s :: rest, fx => do
+    let C ← match f with
+      | .root => pure ce.prog.root
+      | .inst c _ _ => ce.comp c
     match s with
     | .letS x e => do
       let v ← ceval fuel ce f ls e
       cexec fuel ce f ((x, v) :: ls) rest fx
-    | .assign t e => do
-      let v ← ceval fuel ce f ls e
-      if C.states.any (·.name == t) then
-        cexec fuel ce f ls rest { fx with inst := fx.inst ++ [(id, c, t, v)] }
-      else .error (.unbound t)
+    | .assign t e => cexec fuel ce f ls rest (← assign fuel ce f ls t e fx)
     | .command name args =>
       if (C.props ++ C.injects).any (fun pd => pd.name == name && pd.action) then do
         let (f', a, ts) ← resolveAction fuel ce.prog f ls name (args.map (·, f, ls))
@@ -393,7 +413,9 @@ def cexec : Nat → CEnv → Frame → Locals → List Stmt → CEffects → Res
       let vs ← cevalList fuel ce f ls args
       cexec fuel ce f ls rest { fx with flat := { fx.flat with sends := fx.flat.sends ++ [(t, src, vs)] } }
     | .refresh t =>
-      let target := if (lookup t ls).isSome then t else C.resourceName t
+      let target := match f with
+        | .root => t
+        | .inst .. => if (lookup t ls).isSome then t else C.resourceName t
       cexec fuel ce f ls rest { fx with flat := { fx.flat with refreshes := fx.flat.refreshes ++ [target] } }
     | .call a args => do
       let vs ← cevalList fuel ce f ls args
@@ -575,11 +597,13 @@ def crender : Nat → RCx → Locals → List CNode → Store → Result (List C
           | .none => .error (.refused s!"nothing provides `{pd.name}`")
         let f := Frame.inst name path (ibinds ++ pbinds)
         let slots ← instSlots fuel cx C f path
+        let exposed : List Provided := C.exposes.map fun (x, e) => (x, e, f, [])
         let cx' : RCx := { cx with
           env := { cx.env with store := (path, slots) :: cx.env.store },
           frame := f, comp := name, path, tabs := cx.tabs.enter,
           provides := cx.provides ++ C.provides.map fun (x, e) => (x, e, f, []),
-          fill := if C.slot then Option.some (.mk fill cx.frame ls cx.provides cx.fill) else Option.none }
+          fill := if C.slot then Option.some (.mk fill cx.frame ls (cx.provides ++ exposed) cx.fill)
+                  else Option.none }
         crender fuel cx' [] C.view (live ++ [(path, slots)])
       | .children id =>
         match cx.fill with

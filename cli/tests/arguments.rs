@@ -29,6 +29,10 @@ fn a_value_bearing_argument_refuses_a_declared_option_as_its_value() {
         let named = format!("`--text` needs a value; `{option}` is an option");
         assert_eq!((&id, &message), (&missing, &named), "{option}");
     }
+    let (id, _) = refused(&[
+        "studio", "input", "login", "type", "pin", "--text", "--text", "--json",
+    ]);
+    assert_eq!(id, missing);
     let inline = refused(&["type", "title", "--text=--json", "--json"]);
     assert_eq!(
         inline.0,
@@ -60,6 +64,20 @@ fn an_option_from_another_verb_can_be_literal_text() {
     ]);
     assert_eq!(refusal["findings"][0]["id"], "cli.argument-malformed");
     assert!(!refusal.to_string().contains("demo"));
+}
+
+#[test]
+fn typing_receipts_omit_the_value_even_on_refusal() {
+    for args in [
+        &["type", "pin", "--text", "sample secret", "--json"][..],
+        &["type", "pin", "--text=sample secret", "--json"],
+    ] {
+        let envelope = exact(args);
+        assert!(
+            !envelope.to_string().contains("sample secret"),
+            "{envelope}"
+        );
+    }
 }
 
 #[test]
@@ -185,6 +203,102 @@ fn installed(args: &[impl AsRef<std::ffi::OsStr>]) -> (i32, Value) {
     let envelope = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
     (output.status.code().unwrap(), envelope)
+}
+
+#[test]
+fn seeded_windows_hello_plan_requires_a_source_build() {
+    let out = tempfile::tempdir().unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_exact"));
+    command
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../apps/hello"))
+        .env_remove("EXACT_TOOLCHAIN_ROOT")
+        .args(["build", "windows", "--plan", "--json", "--out"])
+        .arg(out.path());
+    let plan = |cmd: &mut Command| {
+        let output = cmd.output().unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(output.status.success(), "{value}");
+        value["result"].clone()
+    };
+    let missing = plan(command.env("PATH", out.path()));
+    assert_eq!(missing["state"], "blocked", "{missing}");
+    let needs_cargo = |result: &Value| {
+        result["blockers"].as_array().unwrap().iter().any(|b| {
+            let why = b.as_str().unwrap();
+            why.contains("Cargo") && why.contains("PATH")
+        })
+    };
+    assert!(needs_cargo(&missing), "{missing}");
+
+    let result = plan(command.env("PATH", std::env::var_os("PATH").unwrap()));
+    assert!(!needs_cargo(&result), "{result}");
+    if cfg!(all(windows, target_arch = "x86_64", target_env = "msvc")) {
+        assert_eq!(result["state"], "prepared", "{result}");
+    }
+    assert_eq!(result["distributable"], false);
+    assert_eq!(result["signed"], false);
+    assert_eq!(result["permits_native_code_ota"], false);
+    assert!(result["plan_digest"]
+        .as_str()
+        .is_some_and(|s| s.len() == 64));
+    command.arg("--release");
+    assert_eq!(plan(&mut command)["state"], "blocked");
+    assert_eq!(out.path().read_dir().unwrap().count(), 0);
+}
+
+#[test]
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+#[ignore = "requires an offline Windows source build with Cargo and MSVC"]
+fn windows_hello_runs_alone_with_the_admitted_plan() {
+    let out = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../apps/hello"))
+        .env_remove("EXACT_TOOLCHAIN_ROOT")
+        .args(["build", "windows", "--json", "--out"])
+        .arg(out.path())
+        .output()
+        .unwrap();
+    let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(output.status.success(), "{receipt}");
+    let exe = out.path().join("Hello.exe");
+    assert_eq!(out.path().read_dir().unwrap().count(), 1);
+    let image = std::fs::read(&exe).unwrap();
+    assert_eq!(
+        receipt["artifacts"][0]["revision"],
+        exact_toolchain::digest(&image)
+    );
+    assert_eq!(receipt["artifacts"][0]["bytes"], image.len());
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::fs::write(elsewhere.path().join("app.plan"), b"stale").unwrap();
+    let verify = Command::new(exe)
+        .current_dir(elsewhere.path())
+        .arg("--verify")
+        .output()
+        .unwrap();
+    assert!(verify.status.success());
+    assert_eq!(
+        verify.stdout,
+        contract::compile_native(include_str!("../../apps/hello/app.contract"))
+            .unwrap()
+            .encode()
+    );
+}
+
+#[test]
+fn seeded_windows_installed_build_never_publishes() {
+    let (code, plan) = installed(&["build", "windows", "--plan"]);
+    assert_eq!(code, 0, "{plan}");
+    assert_eq!(plan["result"]["state"], "blocked");
+    assert!(plan["result"]["blockers"][0]
+        .as_str()
+        .unwrap()
+        .contains("Installed"));
+    let (code, refusal) = installed(&["build", "windows"]);
+    assert_eq!(code, 1, "{refusal}");
+    assert_eq!(refusal["artifacts"], serde_json::json!([]));
+    for option in [["--profile", "enterprise"], ["--sign-identity", "test"]] {
+        assert_eq!(installed(&["build", "windows", option[0], option[1]]).0, 2);
+    }
 }
 
 #[test]

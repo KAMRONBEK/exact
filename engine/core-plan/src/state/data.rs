@@ -173,17 +173,39 @@ pub(super) fn ask(
     scope: &mut dyn Scope,
     demand: Demand,
     prior: Option<&Question>,
+    edits: Option<visits::Edits<'_>>,
 ) -> Result<Option<Question>, Trap> {
     let data = state.data.as_ref().ok_or(Trap::Malformed { pc: 0 })?;
-    data.ask(
-        resource,
-        plan,
-        state.run.ok_or(Trap::Malformed { pc: 0 })?,
-        scope,
-        demand,
-        prior,
-        state.geometry.as_ref().and_then(|g| g.answer(resource)),
-    )
+    let run = state.run.ok_or(Trap::Malformed { pc: 0 })?;
+    let ask = |scope: &mut dyn Scope| {
+        data.ask(
+            resource,
+            plan,
+            run,
+            scope,
+            demand,
+            prior,
+            state.geometry.as_ref().and_then(|g| g.answer(resource)),
+        )
+    };
+    if let Some(frame) = state.visit_inputs {
+        let start = plan
+            .visit_inputs
+            .partition_point(|v| (v.resource.0 as usize) < resource);
+        let rows = &plan.visit_inputs[start..];
+        let count = rows.partition_point(|v| v.resource.0 as usize == resource);
+        if count > 0 {
+            return ask(&mut *frame(
+                plan,
+                &rows[..count],
+                scope,
+                edits,
+                &state.bodies,
+                run,
+            ));
+        }
+    }
+    ask(scope)
 }
 
 fn tail_flags<const SELECT: u32>(question: &Question) -> Option<[Value; PAGE_CELLS]> {
@@ -203,8 +225,16 @@ pub(super) fn boot_question<const SELECT: u32>(
 ) -> Result<(), String> {
     let mut scope = Image::<true>::new(state, changes);
     scope.questions = Some(questions);
-    let question = ask(plan, state, resource, &mut scope, Demand::Observe, None)
-        .map_err(|e| format!("resource {resource}: {e:?}"))?;
+    let question = ask(
+        plan,
+        state,
+        resource,
+        &mut scope,
+        Demand::Observe,
+        None,
+        None,
+    )
+    .map_err(|e| format!("resource {resource}: {e:?}"))?;
     let reads = scope.reads;
     if let Some(question) = question {
         if let Question::Sample(value) | Question::Baked { value, .. } | Question::Unmount(value) =
@@ -429,10 +459,10 @@ impl<const SELECT: u32> Session<true, SELECT> {
         self.data()?.member_work(family)
     }
 
-    /// The aggregate recorded by a successful member call, while no member is failed.
-    pub fn member_call_write(&self, family: usize) -> Option<&Value> {
-        let data = self.data()?;
-        (!data.failed_family(family)).then(|| data.aggregate(family, None))?
+    /// Record the full array for a successful member call while no member is failed.
+    pub fn member_call_write(&mut self, family: usize, out: &mut String) -> bool {
+        self.data_mut()
+            .is_some_and(|data| data.member_call_write(family, out))
     }
 
     /// The canonical asked arguments currently held for root resource `index`, if any.
@@ -477,10 +507,6 @@ impl<const SELECT: u32> Session<true, SELECT> {
     pub fn take_cancelled(&mut self) -> Vec<u64> {
         self.data_mut()
             .map_or_else(Vec::new, |d| d.take_cancelled())
-    }
-
-    pub fn work_events(&mut self) -> Events {
-        self.take_work_events()
     }
 
     /// The result type from the issuing record of a live app call.
@@ -759,20 +785,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         through: f64,
         visit: impl FnMut(&mut Self, f64, Due) -> bool,
     ) -> bool {
-        self.visit_due_bounded(through, true, visit)
+        self.visit_clock_due(through, true, false, visit)
     }
 
-    /// Like [`Self::visit_due`], capping either total fires (`limit_total = true`, live clock)
-    /// or consecutive fires at the same timestamp (`limit_total = false`, seek clock).
-    pub fn visit_due_bounded(
-        &mut self,
-        through: f64,
-        limit_total: bool,
-        visit: impl FnMut(&mut Self, f64, Due) -> bool,
-    ) -> bool {
-        self.visit_clock_due(through, limit_total, false, visit)
-    }
-
+    /// Cap total fires for a live clock or consecutive fires at one timestamp for a seek.
     /// Recheck publication after each action. Even a timer in this batch
     /// can create a new update before the next timer is considered.
     pub fn visit_clock_due(
@@ -782,24 +798,19 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         live: bool,
         mut visit: impl FnMut(&mut Self, f64, Due) -> bool,
     ) -> bool {
-        self.visit_clock_batch(through, limit_total, live, 0, |session, at, due, _| {
-            visit(session, at, due)
-        })
+        Self::visit_clock_batch_on(
+            self,
+            |s| s,
+            through,
+            limit_total,
+            live,
+            0,
+            |session, at, due, _| visit(session, at, due),
+        )
     }
 
     /// A host can shorten the cutoff to finish the current deadline, then
     /// resume with the fires already charged to the same advance.
-    pub fn visit_clock_batch(
-        &mut self,
-        through: f64,
-        limit_total: bool,
-        live: bool,
-        fires: usize,
-        visit: impl FnMut(&mut Self, f64, Due, &mut f64) -> bool,
-    ) -> bool {
-        Self::visit_clock_batch_on(self, |s| s, through, limit_total, live, fires, visit)
-    }
-
     /// Lend the caller its entire engine between firings so it can present
     /// each turn and deliver the layout observations the next action reads.
     pub fn visit_clock_batch_on<T>(
@@ -911,6 +922,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
                 res
             }
+            #[cfg(exact_live_reads)]
+            Due::Feed(index) if DATA => self.ask_feed(index),
             due if DATA
                 && SELECT & SCHEDULED != 0
                 && self.state.as_ref().is_some_and(|s| s.schedule) =>
@@ -924,7 +937,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     /// Drained work events for turn records; empty on products without data links.
-    pub fn take_work_events(&mut self) -> Events {
+    pub fn work_events(&mut self) -> Events {
         self.data_mut()
             .map_or_else(Events::default, |d| d.take_events())
     }

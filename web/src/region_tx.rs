@@ -2,12 +2,13 @@
 //! and constant-derive folding.
 use crate::control_emission::{optional, pick};
 use crate::projection::nodes::LiveRows;
+use crate::resource::js_value;
 use crate::{
     active, census::Census, chunk_api, native_route::SplitOutcome, plan::Plan, regions, resource,
     routes, tab_keys,
 };
 use exact_core_engine::DevStyleSnapshot;
-use exact_plan::{EventKind, Opcode, Value};
+use exact_plan::{EventKind, Opcode};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const TX_BOOT_MARK: &str = "/*tx.region.boot*/";
@@ -123,7 +124,7 @@ impl TxDoc {
 /// Whether `plan` qualifies for single-session transactional route-template splitting.
 ///
 /// Refuses plans with guards, redirects, tabbed/split/windowed/drawn/visit-state routers,
-/// or any non-link action (button, timer, `mutation.then`, module event, tool, sequence)
+/// or any non-link action (button, timer, mutation handler, module event, tool, sequence)
 /// that writes the router slot or invokes a router navigation verb, guaranteeing that every
 /// route transition enters exclusively through the async-aware `<a href>` or History handler.
 pub(crate) fn check_eligible(
@@ -174,103 +175,67 @@ pub(crate) fn check_eligible(
         }
     }
     actions.extend(plan.timers.iter().map(|t| t.action));
-    actions.extend(plan.mutations.iter().filter_map(|m| m.then));
-    actions.extend(plan.module_events.iter().map(|e| e.action));
-    actions.extend(plan.tools.iter().map(|t| t.action));
-    actions.extend(plan.sequences.iter().filter_map(|s| s.ended));
+    actions.extend(plan.mutation_actions());
+    actions.extend(plan.external_actions());
     plan.action_targets(actions).into_iter().all(|id| {
         let action = plan.action(id);
         !action.writes.iter().any(|w| plan.write(w).slot == router)
-            && !active::walk(plan, vec![action.body])
-                .iter()
-                .any(|op| regions::changes_router(plan, op))
+            && !plan.any_instruction(vec![action.body], |op| regions::changes_router(plan, op))
     })
 }
 
 fn worth_splitting(plan: &Plan) -> bool {
-    let mut arm_mark = vec![0u32; plan.arms.len()];
-    let mut node_mark = vec![0u32; plan.nodes.len()];
-    let mut derive_mark = vec![0u32; plan.derives.len()];
-    let mut guarded_nodes = Vec::new();
-    let (mut total_w, mut max_w, mut max_c) = (0usize, 0usize, 0usize);
-    let mut gen = 0u32;
-    let str_bytes = |code: exact_plan::Code| -> usize {
-        code.len as usize
-            + active::walk(plan, vec![code])
-                .into_iter()
-                .filter(|d| d.op == Opcode::Str)
-                .map(|d| plan.str(exact_plan::StrId(d.args[0] as u32)).len())
-                .sum::<usize>()
-    };
-    let code_weight = |code: exact_plan::Code, derive_mark: &mut [u32], gen: u32| -> usize {
-        let mut n = code.len as usize;
-        for ins in active::walk(plan, vec![code]) {
-            if ins.op == Opcode::Str {
-                n += plan.str(exact_plan::StrId(ins.args[0] as u32)).len();
-            } else if ins.op == Opcode::LoadDerive {
-                let did = ins.args[0] as usize;
-                if did < derive_mark.len() && derive_mark[did] != gen {
-                    derive_mark[did] = gen;
-                    n += str_bytes(plan.derives[did].body);
+    #[derive(Default)]
+    struct Weight {
+        rows: usize,
+        bytes: usize,
+        derives: BTreeSet<usize>,
+    }
+
+    fn bytes(plan: &Plan, code: exact_plan::Code, mut seen: Option<&mut BTreeSet<usize>>) -> usize {
+        let mut size = code.len as usize;
+        for op in active::walk(plan, vec![code]) {
+            if op.op == Opcode::Str {
+                size += plan.str(exact_plan::StrId(op.args[0] as u32)).len();
+            } else if op.op == Opcode::LoadDerive {
+                let id = op.args[0] as usize;
+                // The walk includes transitive reads. Charge each body once per guard.
+                if seen.as_mut().is_some_and(|ids| ids.insert(id)) {
+                    size += bytes(plan, plan.derives[id].body, None);
                 }
             }
         }
-        n
-    };
-    for rid in regions::route_guard_regions(plan) {
-        gen += 1;
-        guarded_nodes.clear();
-        for arm in plan.region(exact_plan::RegionsId(rid)).arms.iter() {
-            arm_mark[arm.0 as usize] = gen;
-        }
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for (nid, n) in plan.nodes.iter().enumerate() {
-                if node_mark[nid] != gen
-                    && (n.arm.is_some_and(|a| arm_mark[a.0 as usize] == gen)
-                        || n.parent.is_some_and(|p| node_mark[p.0 as usize] == gen))
-                {
-                    node_mark[nid] = gen;
-                    guarded_nodes.push(nid as u32);
-                    changed = true;
-                }
-            }
-            for r in &plan.regions {
-                if r.arm.is_some_and(|a| arm_mark[a.0 as usize] == gen)
-                    || r.parent.is_some_and(|p| node_mark[p.0 as usize] == gen)
-                {
-                    for arm in r.arms.iter() {
-                        if arm_mark[arm.0 as usize] != gen {
-                            arm_mark[arm.0 as usize] = gen;
-                            changed = true;
-                        }
-                    }
+        size
+    }
+
+    // Children share their parent's arm. Charge a site to every enclosing route guard.
+    let mut guards: BTreeMap<u32, Weight> = regions::route_guard_regions(plan)
+        .into_iter()
+        .map(|id| (id, Weight::default()))
+        .collect();
+    for node in plan.nodes.iter() {
+        for (_, region) in plan.arm_path(node.arm) {
+            if let Some(weight) = guards.get_mut(&region.0) {
+                weight.rows += 1 + node.bindings.len as usize + node.handlers.len as usize;
+                for binding in crate::plan::bindings(plan, &node) {
+                    weight.bytes += bytes(plan, binding.expr, Some(&mut weight.derives));
                 }
             }
         }
-        let (mut weight, mut code_bytes) = (guarded_nodes.len(), 0usize);
-        for &nid in &guarded_nodes {
-            let node = plan.node(exact_plan::NodesId(nid));
-            weight += node.bindings.len as usize + node.handlers.len as usize;
-            for b in node.bindings.iter() {
-                code_bytes += code_weight(plan.binding(b).expr, &mut derive_mark, gen);
+    }
+    for row in &plan.regions {
+        for (_, region) in plan.arm_path(row.arm) {
+            if let Some(weight) = guards.get_mut(&region.0) {
+                for code in [row.subject, row.key] {
+                    weight.bytes += bytes(plan, code, Some(&mut weight.derives));
+                }
             }
         }
-        for r in &plan.regions {
-            if r.arm.is_some_and(|a| arm_mark[a.0 as usize] == gen)
-                || r.parent.is_some_and(|p| node_mark[p.0 as usize] == gen)
-            {
-                code_bytes += code_weight(r.subject, &mut derive_mark, gen)
-                    + code_weight(r.key, &mut derive_mark, gen);
-            }
-        }
-        total_w += weight;
-        max_w = max_w.max(weight);
-        max_c = max_c.max(code_bytes);
     }
     // The loader and integrity hashes cost about 500 compressed bytes per cold document.
-    (total_w - max_w) >= 80 || max_c >= 1200
+    let rows = guards.values().map(|w| w.rows);
+    rows.clone().sum::<usize>() - rows.max().unwrap_or_default() >= 80
+        || guards.values().any(|w| w.bytes >= 1200)
 }
 
 /// Fold large literals and computed results that save space over their dependencies.
@@ -308,42 +273,8 @@ pub(crate) fn constant_derives(
             folded.insert(id, lit);
         }
     }
-    crate::tx_opt::prune_constant_record_fields(plan, runner, &mut folded, js_value);
+    crate::tx_opt::prune_constant_record_fields(plan, runner, &mut folded);
     crate::plan::ConstantDerives::new(folded)
-}
-
-fn js_value(v: &Value) -> Option<String> {
-    let mut out = String::new();
-    push_js_value(v, &mut out).then_some(out)
-}
-
-fn push_js_value(v: &Value, out: &mut String) -> bool {
-    match v {
-        Value::Unit => out.push_str("undefined"),
-        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Value::Number(n) if !n.is_finite() => return false,
-        Value::Number(n) if *n == 0.0 && n.is_sign_negative() => out.push_str("-0"),
-        Value::Number(n) => out.push_str(&exact_core_eval::format_number(*n)),
-        exact_plan::str_value!() if v.text().contains(['<', '>', '\u{2028}', '\u{2029}']) => {
-            out.push_str(&resource::quote(v.text()));
-        }
-        exact_plan::str_value!() => exact_plan::value::quote_json(v.text(), out),
-        Value::Option(None) => out.push_str("null"),
-        Value::Option(Some(inner)) => return push_js_value(inner, out),
-        Value::List(items) | Value::Record(items) => {
-            out.push('[');
-            for (idx, item) in items.iter().enumerate() {
-                if idx > 0 {
-                    out.push(',');
-                }
-                if !push_js_value(item, out) {
-                    return false;
-                }
-            }
-            out.push(']');
-        }
-    }
-    true
 }
 
 /// Build shared SRI-verified sibling route template ES modules and patch every
@@ -413,7 +344,6 @@ fn split_tx(
             "routeMove",
             "routeHref",
             "routeCommitFn",
-            "routeScrollRestore",
             "regionNavSeq",
         ];
         any_written.extend(NAV_WRITTEN.iter().map(|&s| s.to_owned()));
@@ -423,9 +353,7 @@ fn split_tx(
 
     // 3. Emit one template expression per route (including proved static routes so live
     // sessions can SPA-navigate into them with live root state intact).
-    let (derives_flag, bindings_flag) = crate::bindings::selection(plan);
-    let binding_graph =
-        bindings_flag || resource::sources::platforms(plan) || crate::mode::retained(plan);
+    crate::bindings::select_graph(plan);
     let instances = crate::bindings::scoped(plan) || routes::expanded(plan);
     let flat = !plan.regions.is_empty();
     let reached_len = resource::slots(plan).len();
@@ -454,9 +382,8 @@ fn split_tx(
         selected_plan.facts.route_arms = Some(arms);
         selected_plan.facts.tx_split = true;
         selected_plan.facts.release_single_session = true;
-        selected_plan.facts.authored_tab_keys = tabs.authored.clone();
-        selected_plan.facts.derive_cache.set(derives_flag);
-        selected_plan.facts.binding_graph.set(binding_graph);
+        selected_plan.facts.authored_tab_keys = tabs.marks(all_tabs.script);
+        crate::bindings::share_graph(plan, &selected_plan);
         selected_plan.facts.flat_view.set(flat);
         selected_plan.facts.tx_constant_derives = constant_derives(&selected_plan, &runner);
         selected_plan
@@ -491,8 +418,11 @@ fn split_tx(
             let val_install = optional(!reg_vals.is_empty(), || {
                 format!("regionRegisterValidators([{}]);", reg_vals.join(","))
             });
-            let mut_install =
-                crate::tx_opt::emit_sibling_mutation_registration(&selected_plan, &mut local)?;
+            let mut_install = crate::tx_opt::emit_sibling_mutation_registration(
+                &selected_plan,
+                &mut local,
+                &common_bound,
+            )?;
             any_hoisted_mutations |= !mut_install.is_empty();
             let rows = selected_plan.facts.live_rows.take();
             if rows.has_artwork() {
@@ -522,12 +452,14 @@ fn split_tx(
                     serde_json::to_string(&css_pairs).unwrap()
                 )
             });
+            let rules = crate::projection::props::install_rules(&selected_plan);
+            let login = crate::control::submit::split_guard(&selected_plan);
             let tab_install = tabs
                 .script
                 .and(all_tabs.script)
                 .map(tab_keys::idempotent_inline_install)
                 .unwrap_or_default();
-            Ok(format!("(()=>{{{css_install}{tab_install}{tables}{row_tables}{helpers}{derives}{val_install}{mut_install}{view_code}return ()=>({view_expr});}})()"))
+            Ok(format!("(()=>{{{css_install}{rules}{tab_install}{login}{tables}{row_tables}{helpers}{derives}{val_install}{mut_install}{view_code}return ()=>({view_expr});}})()"))
         })();
         census.css_sheet = std::mem::take(&mut local.css_sheet);
         unshown.retain(|node| !regions::emitted_node(&selected_plan, node));
@@ -542,10 +474,10 @@ fn split_tx(
 
     const NAV_MODULE_KEY: &str = "__tx_nav__";
     if defer_nav {
-        raw_templates.insert(
-            NAV_MODULE_KEY.to_owned(),
-            crate::tx_opt::build_nav_module(plan)?,
-        );
+        let mut router = plan.route_selection(false);
+        router.facts.tx_split = true;
+        let module = crate::tx_opt::build_nav_module(&router)?;
+        raw_templates.insert(NAV_MODULE_KEY.to_owned(), module);
     }
 
     // 4. Close every template (plus optional deferred nav module) over the common session
@@ -574,6 +506,7 @@ fn split_tx(
         "regionRegisterMutations",
         "act",
         "routeHref",
+        "routeLink",
         "routeMove",
         "routePaint",
         "routeRevision",
@@ -642,21 +575,19 @@ const loadNav=()=>navMod?Promise.resolve(navMod):(navLoad??=loadRegion(regionNav
         let css_json = serde_json::to_string(&extract_inlined_classes(html)).unwrap();
         let route_lit = resource::quote(&doc.route_name);
         let tabs_flag = pick(doc.has_inline_tabs, "r._exactTabs=1;");
-        let load_fn = if doc_has_keep {
-            format!(
-                "const coldRoute={route_lit};let coldReady=false,regionNavSeq=0,regionScope;\
-const regionContext=()=>regionScope??={context_literal};\
-{nav_shim}\
-function regionLoad(name){{const tasks=[];if(!coldReady&&name!==coldRoute){{if(!regionLoads.has(coldRoute)){{const cp=regionPaths[coldRoute];if(cp)regionLoads.set(coldRoute,loadRegion(cp).then(m=>{{const f=m.default(regionContext());regionViews.set(coldRoute,f);coldReady=true;return f;}}).finally(()=>regionLoads.delete(coldRoute)));}}if(regionLoads.has(coldRoute))tasks.push(regionLoads.get(coldRoute));}}if(!regionViews.has(name)){{if(!regionLoads.has(name)){{const p=regionPaths[name];if(!p)return Promise.reject(Error('Unknown region: '+name));regionLoads.set(name,loadRegion(p).then(m=>{{const f=m.default(regionContext());regionViews.set(name,f);return f;}}).finally(()=>regionLoads.delete(name)));}}tasks.push(regionLoads.get(name));}}return tasks.length?Promise.all(tasks):undefined;}}"
-            )
+        let load = "if(!regionLoads.has(name)){const p=regionPaths[name];if(!p)return Promise.reject(Error('Unknown region: '+name));regionLoads.set(name,loadRegion(p).then(m=>{const f=m.default(regionContext());regionViews.set(name,f);return f;}).finally(()=>regionLoads.delete(name)));}";
+        let cold = optional(doc_has_keep, || format!("const coldRoute={route_lit};"));
+        let ready = pick(doc_has_keep, "coldReady=false,");
+        let (start, end) = if doc_has_keep {
+            ("const tasks=[];if(!coldReady&&name!==coldRoute){if(!regionLoads.has(coldRoute)){const cp=regionPaths[coldRoute];if(cp)regionLoads.set(coldRoute,loadRegion(cp).then(m=>{const f=m.default(regionContext());regionViews.set(coldRoute,f);coldReady=true;return f;}).finally(()=>regionLoads.delete(coldRoute)));}if(regionLoads.has(coldRoute))tasks.push(regionLoads.get(coldRoute));}if(!regionViews.has(name)){",
+             "tasks.push(regionLoads.get(name));}return tasks.length?Promise.all(tasks):undefined;")
         } else {
-            format!(
-                "let regionNavSeq=0,regionScope;\
-const regionContext=()=>regionScope??={context_literal};\
-{nav_shim}\
-function regionLoad(name){{if(regionViews.has(name))return;if(!regionLoads.has(name)){{const p=regionPaths[name];if(!p)return Promise.reject(Error('Unknown region: '+name));regionLoads.set(name,loadRegion(p).then(m=>{{const f=m.default(regionContext());regionViews.set(name,f);return f;}}).finally(()=>regionLoads.delete(name)));}}return regionLoads.get(name);}}"
+            (
+                "if(regionViews.has(name))return;",
+                "return regionLoads.get(name);",
             )
         };
+        let load_fn = format!("{cold}let {ready}regionNavSeq=0,regionScope;const regionContext=()=>regionScope??={context_literal};{nav_shim}function regionLoad(name){{{start}{load}{end}}}");
         let mut boot_shim = format!(
             "{tabs_flag}const regionPaths={paths_json},regionCss=new Set({css_json}){val_decl}{mut_decl}\
 function regionEnsureCss(rows){{let a='';for(const[k,v]of rows)if(!regionCss.has(k)){{regionCss.add(k);a+='.'+k+'{{'+v+'}}';}}if(a){{const s=document.createElement('style');s.textContent=a;document.head.appendChild(s);}}}}\

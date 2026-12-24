@@ -571,7 +571,41 @@ impl GestureRuntime {
         sample: PointerSample,
         engine: &mut Engine,
     ) -> Result<Vec<GestureProgramEvent>, GestureError> {
-        let arena_events = self.arena.step(sample)?;
+        self.step_at(sample, &|_| Some([sample.x, sample.y]), engine)
+    }
+
+    /// Mobile bridges pass node IDs on down and rows of
+    /// `[node, x.to_bits(), y.to_bits()]` on lift through the same buffer.
+    pub fn step_host(
+        &mut self,
+        sample: PointerSample,
+        input: &[u64],
+        engine: &mut Engine,
+    ) -> Result<Vec<GestureProgramEvent>, GestureError> {
+        if sample.phase == super::PointerPhase::Down {
+            return self.step_down(sample, input, engine);
+        }
+        // A host with no position handlers sends only the down chain.
+        if input.is_empty() {
+            return self.step(sample, engine);
+        }
+        let local = |id| {
+            input
+                .chunks_exact(3)
+                .find(|p| p[0] == id)
+                .map(|p| [f64::from_bits(p[1]), f64::from_bits(p[2])])
+        };
+        self.step_at(sample, &local, engine)
+    }
+
+    /// Resolve the lift in the handling node's box only when a tap qualifies.
+    pub fn step_at(
+        &mut self,
+        sample: PointerSample,
+        local: &dyn Fn(u64) -> Option<[f64; 2]>,
+        engine: &mut Engine,
+    ) -> Result<Vec<GestureProgramEvent>, GestureError> {
+        let arena_events = self.arena.step_at(sample, local)?;
         let mut out = Vec::with_capacity(arena_events.len() * 2);
         for ev in arena_events {
             self.apply_arena_event(ev, engine, &mut out)?;

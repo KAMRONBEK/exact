@@ -7,6 +7,51 @@
 use super::*;
 use exact_plan::collection::CollectionPlan;
 
+/// Saved plans have no source map. Only a literal `virtualized=true` selects list reorder,
+/// and a grouped list reorders the rows of one section.
+pub fn has_mounted_reorder(plan: &Plan) -> bool {
+    use exact_kernel_style::PropId;
+    use exact_plan::{BindingKind, EventKind, Opcode};
+    plan.nodes.iter().any(|node| {
+        node.handlers
+            .iter()
+            .any(|id| plan.handler(id).event == EventKind::Reorderdrop)
+            && !exact_core_plan::lists::is_grouped(plan, &node)
+            && !node.bindings.iter().any(|id| {
+                let binding = plan.binding(id);
+                binding.kind == BindingKind::Prop
+                    && binding.id == PropId::Virtualized as u16
+                    && plan.code(binding.expr) == [Opcode::Bool as u8, 1, Opcode::Return as u8]
+            })
+    })
+}
+
+pub(crate) fn grid_refusal(target: &str, span: Span) -> contract_lower::LowerError {
+    contract_lower::LowerError {
+        id: "lower-reorder-collection", span,
+        message: format!("`{target}` cannot drag tiles with `reorderdrop`. Use a vertical `list virtualized=true` with a height and no grid or flex layout, or target web."),
+    }
+}
+
+/// The preview takes every app but one that drags tiles on a mounted grid.
+pub(crate) fn check_preview(app: PortCompiled) -> Result<PortCompiled, Vec<CompileError>> {
+    let map = match &app {
+        PortCompiled::Ordinary(_, map) => map,
+        PortCompiled::Collection(app) => &app.map,
+    };
+    let (sites, _) = map.unpruned().map_or(map, |(_, full)| full).parts();
+    let errors: Vec<_> = sites
+        .grid_reorder
+        .iter()
+        .map(|&span| map.parts().1.resolve(grid_refusal("preview", span).into()))
+        .collect();
+    if errors.is_empty() {
+        Ok(app)
+    } else {
+        Err(errors)
+    }
+}
+
 /// An app whose source declares an origin collection, compiled once with its development
 /// map: the envelope a collection engine opens, the plan and declaration it carries, and
 /// the map of the nodes it produces.
@@ -86,7 +131,11 @@ pub(crate) fn compile_in(
     )?;
     let map = map.expect("a mapped compile has a map");
     if let Some(target) = target {
-        map.check_host_support(target)?;
+        let plan = match &lowered {
+            contract_lower::LoweredPlan::Ordinary(plan) => plan,
+            contract_lower::LoweredPlan::Collection(plan, _) => plan.plan(),
+        };
+        map.check_host_support(target, plan)?;
     }
     Ok(match lowered {
         contract_lower::LoweredPlan::Ordinary(plan) => PortCompiled::Ordinary(plan, map),

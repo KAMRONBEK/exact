@@ -183,3 +183,12 @@ unsafe fn adjust_volume(
         .as_bool());
     Ok(range)
 }
+
+#[test]
+#[ignore = "requires a signed-in Windows session for a private desktop"]
+fn seeded_player_restores_the_window_after_full_screen() -> Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("One.wav");
+    std::fs::write(&file, [0; 8]).unwrap();
+    super::check_full_screen(env!("CARGO_BIN_EXE_exact-player"), &file)
+}

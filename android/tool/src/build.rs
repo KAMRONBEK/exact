@@ -112,6 +112,29 @@ pub(crate) fn sign(sdk: &Sdk, stage: &Path, files: &[&str]) -> Result<PathBuf> {
     sign_with(sdk, stage, files, &key)
 }
 
+// Put small stored entries in space that zipalign would pad before the
+// first library. Keep the original order if they might push it to a later page.
+pub(crate) fn archive_order<'a>(stage: &Path, files: &[&'a str]) -> Result<Vec<&'a str>> {
+    let mut order = files.to_vec();
+    if !files.iter().any(|name| name.ends_with(".so")) {
+        return Ok(order);
+    }
+    let size = |name: &str| io(fs::metadata(stage.join(name)), "size APK input").map(|m| m.len());
+    // The existing directory overestimates the start of the appended files.
+    // zip -X adds a 30-byte local header and the name. Ordinary entries align to four.
+    let mut end = size("unsigned.apk")?;
+    for name in files {
+        end += 30 + name.len() as u64;
+        if !name.ends_with(".so") {
+            end += 3 + size(name)?;
+        }
+    }
+    if end <= PAGE {
+        order.sort_by_key(|name| name.ends_with(".so"));
+    }
+    Ok(order)
+}
+
 /// Stores, aligns and signs as `sign` does, with the development key in `key`.
 pub(crate) fn sign_with(sdk: &Sdk, stage: &Path, files: &[&str], key: &Path) -> Result<PathBuf> {
     let mut archive = sdk.command(&sdk.zip);
@@ -122,7 +145,10 @@ pub(crate) fn sign_with(sdk: &Sdk, stage: &Path, files: &[&str], key: &Path) -> 
         archive.args(["-q", "-0", "-X"]);
     }
     run(
-        archive.current_dir(stage).arg("unsigned.apk").args(files),
+        archive
+            .current_dir(stage)
+            .arg("unsigned.apk")
+            .args(archive_order(stage, files)?),
         "store APK entries",
     )?;
     align(sdk, stage)?;
@@ -332,7 +358,20 @@ pub(crate) fn staged_hello_command(
     let bytes = io(fs::read(plan), "read the compiled Hello plan")?;
     let cache = link_cache(cargo())?;
     let cached = link_input(&cache, "hello-plan", &bytes, 0o444)?;
-    hello_link_command(cargo, workspace, &cache, clang, &cached)
+    let plan = exact_plan::Plan::decode(&bytes)
+        .map_err(|e| format!("decode the staged Android plan: {e}"))?;
+    let mut command = hello_link_command(cargo, workspace, &cache, clang, &cached)?;
+    // Hello uses paged code and generates its registry inside the Cargo build.
+    let mut code =
+        exact_plan::code_links::archive(true, !plan.declared_defaults().is_empty()).to_owned();
+    if !plan.functions.is_empty() {
+        code.push_str(exact_plan::code_links::FUNCTION_SUFFIX);
+    }
+    if plan.has_live_sources() {
+        code.push_str(exact_plan::code_links::LIVE_SUFFIX);
+    }
+    command.env("EXACT_ORIGIN_CODE", code);
+    Ok(command)
 }
 
 pub(crate) fn link_cache(mut cargo: Command) -> Result<PathBuf> {
@@ -483,7 +522,7 @@ pub(crate) fn hello_link_command(
         format!("--remap-path-prefix=/exact-wrapper/{wrapper_name}=/exact-wrapper/{wrapper_name}"),
         "-Cforce-unwind-tables=no".into(),
         format!(
-            "-Clink-arg=-Wl,--gc-sections,--pack-dyn-relocs=android+relr,-z,max-page-size={PAGE}"
+            "-Clink-arg=-Wl,--gc-sections,--icf=all,--pack-dyn-relocs=android+relr,-z,max-page-size={PAGE}"
         ),
     ]);
     let mut command = cargo();

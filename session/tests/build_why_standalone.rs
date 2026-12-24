@@ -176,14 +176,12 @@ fn standalone_build_why_holds_and_refuses_bad_records() {
         fs::write(&sidecar, &bytes[..bytes.len() / 2]).unwrap();
         refuse(&app, "The build record is truncated or invalid");
         fs::remove_file(&sidecar).unwrap();
-        refuse(&app, "The output has no build record");
+        refuse(
+            &app,
+            "The output has no build record, or files were added or removed since the build",
+        );
         fs::write(&sidecar, &bytes).unwrap();
         refuse(&foreign, "The build record belongs to a different app");
-
-        let before = snapshot(&scratch.0);
-        let refused = bake(&app, &second, &flags);
-        assert!(!refused.status.success(), "{refused:?}");
-        assert_eq!(snapshot(&scratch.0), before, "refused bake wrote files");
 
         let blocked = scratch.0.join("blocked");
         std::os::unix::fs::symlink("absent", &blocked).unwrap();
@@ -213,6 +211,68 @@ fn standalone_build_why_holds_and_refuses_bad_records() {
         assert!(baked.status.success(), "valid output name: {baked:?}");
         accepts(&why(&app, &long)).unwrap();
     }
+}
+
+#[test]
+fn a_rebuild_replaces_only_what_the_last_build_wrote() {
+    let scratch = support::Scratch::new("rebuild");
+    let app = scratch.0.join("app");
+    let other = scratch.0.join("other");
+    fixture(&app);
+    fixture(&other);
+    let out = scratch.0.join("dist");
+    assert!(bake(&app, &out, &[]).status.success());
+    let old = snapshot(&out);
+
+    fs::write(app.join("app.contract"), AFTER).unwrap();
+    let rebuilt = bake(&app, &out, &["--previous", out.to_str().unwrap()]);
+    assert!(rebuilt.status.success(), "{rebuilt:?}");
+    accepts(&why(&app, &out)).unwrap();
+    assert_ne!(snapshot(&out), old, "the edit reached no artifact");
+    let records = || {
+        let entries = fs::read_dir(&scratch.0).unwrap();
+        let mut hidden = entries
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.file_name().unwrap().as_encoded_bytes()[0] == b'.');
+        let record = hidden.next().unwrap();
+        assert_eq!(hidden.next(), None, "a replaced build left files behind");
+        record
+    };
+    // An upgraded toolchain still replaces its predecessor's output.
+    let mut record: Value = serde_json::from_slice(&fs::read(records()).unwrap()).unwrap();
+    record["toolchain"] = "another-revision".into();
+    fs::write(records(), serde_json::to_vec(&record).unwrap()).unwrap();
+    assert!(bake(&app, &out, &[]).status.success());
+    records();
+
+    let refuse = |app: &Path, out: &Path, reason: &str| {
+        let before = snapshot(&scratch.0);
+        let refused = bake(app, out, &["--json"]);
+        assert!(!refused.status.success(), "replaced despite: {reason}");
+        let e: Value = serde_json::from_slice(&refused.stdout).unwrap();
+        let message = e["findings"][0]["message"].as_str().unwrap();
+        assert!(
+            message.contains("cannot erase unrelated files"),
+            "{message}"
+        );
+        assert!(message.contains(reason), "{message}");
+        assert_eq!(snapshot(&scratch.0), before, "refused bake wrote files");
+    };
+    refuse(&other, &out, "different app");
+    let link = scratch.0.join("link");
+    std::os::unix::fs::symlink(&out, &link).unwrap();
+    refuse(&app, &link, "symbolic link");
+    refuse(&app, &link.join(""), "symbolic link");
+    let index = out.join("index.html");
+    let page = fs::read(&index).unwrap();
+    fs::write(&index, "edited by hand").unwrap();
+    refuse(&app, &out, "index.html");
+    fs::write(&index, page).unwrap();
+    assert!(bake(&app, &out, &[]).status.success());
+    fs::write(out.join("CNAME"), "example.com").unwrap();
+    refuse(&app, &out, "files were added");
+    fs::create_dir(scratch.0.join("unrelated")).unwrap();
+    refuse(&app, &scratch.0.join("unrelated"), "no build record");
 }
 
 #[test]

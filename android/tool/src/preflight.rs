@@ -8,7 +8,7 @@ pub mod windows_host;
 const MIN_SDK: u32 = 31;
 pub type Result<T> = std::result::Result<T, String>;
 
-/// Check the hybrid APK verifier's tools. A source build also needs the
+/// Check the tools of the hybrid APK's builder and verifier. A source build also needs the
 /// workspace's pinned Rust toolchain and Android target.
 pub fn hybrid_preflight(from_source: bool, _app: Option<&Path>) -> Result<()> {
     let _tools = hybrid_sdk(from_source)?;
@@ -16,7 +16,41 @@ pub fn hybrid_preflight(from_source: bool, _app: Option<&Path>) -> Result<()> {
     if let (sdk, Some(root)) = &_tools {
         windows_host::check_source(root, sdk, _app)?;
     }
+    #[cfg(unix)]
+    check_builder()?;
     Ok(())
+}
+
+#[cfg(unix)]
+fn check_builder() -> Result<()> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    sdk::on_path(&std::env::split_paths(&path).collect::<Vec<_>>(), "python3")?;
+    // Setup accepts the Kotlin installations that build.sh accepts by running its selection.
+    let script = concat!(include_str!("../../hybrid/kotlin.sh"), "\nrequire_kotlin\n");
+    let mut kotlin = std::process::Command::new("/bin/sh");
+    let output = kotlin
+        .args(["-euc", script])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let message = String::from_utf8_lossy(&output.stderr);
+    Err(message
+        .lines()
+        .last()
+        .unwrap_or("The Kotlin check failed")
+        .into())
+}
+
+/// The environment that gives `build.sh` the JDK that setup accepts, whatever `java` is on PATH.
+#[cfg(unix)]
+pub fn builder_java() -> Result<[(&'static str, std::ffi::OsString); 2]> {
+    let home = sdk::java_home()?;
+    let mut path = home.join("bin").into_os_string();
+    path.push(":");
+    path.push(std::env::var_os("PATH").unwrap_or_default());
+    Ok([("JAVA_HOME", home.into()), ("PATH", path)])
 }
 
 pub fn check_plain_app(app: &Path) -> Result<()> {

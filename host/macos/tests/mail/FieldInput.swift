@@ -7,8 +7,18 @@ struct MacBorderLayers {
   func layout(_ view: NSView) {}
 }
 
+func macMenuTitle(_ name: String) -> String { name }
+
 final class SessionView {
   var changes: [String] = []
+  var ends: [String] = []
+  func compositionGeneration(_ field: any MacTextDraft) -> UInt32? { 1 }
+  @MainActor func deliverComposition(
+    _ field: any MacTextDraft, _ generation: UInt32, _ text: String, _ data: String
+  ) {
+    precondition(field.draftText == text, "the deferred write preceded completion")
+    ends.append(text + "|" + data)
+  }
   var submissions: [UInt32] = []
   @discardableResult
   func deliverFieldText(nodeId: UInt32, value: String) -> Bool {
@@ -18,7 +28,8 @@ final class SessionView {
   }
   func deliverFieldFocus(nodeId: UInt32, focused: Bool) {}
   func noteFieldBlur(_ node: UInt32) {}
-  func readsField(_ id: UInt32) -> Bool { true }
+  var reads = true
+  func readsField(_ id: UInt32) -> Bool { reads }
   func prepareFieldTraversal(_ command: Selector, editor: NSTextView) {}
   func deliverFieldSubmit(nodeId: UInt32) { submissions.append(nodeId) }
 }
@@ -68,7 +79,7 @@ for field in [plain, secure] as [NSTextField] {
   precondition(editor.string == "updated" && host.changes == ["contrast", "updated"])
   editor.insertText("!", replacementRange: NSRange(location: 7, length: 0))
   editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
-  precondition(host.submissions == [7])
+  precondition(host.submissions == [7] && host.ends.isEmpty)
   precondition(window.makeFirstResponder(nil))
   precondition(host.changes == ["contrast", "updated", "updated!"])
   host.submissions.removeAll()
@@ -93,4 +104,185 @@ for field in [plain, secure] as [NSTextField & MacTextDraft] {
   precondition(host.changes.count == 3 && host.changes.last == "")
   field.removeFromSuperview()
   host.changes.removeAll()
+}
+
+// AppKit positions a bordered editor through drawingRect. A bare editor
+// needs the same rectangle immediately, before the first layout pass.
+let token = NSTokenField(frame: frame)
+token.cell = SceneRecipientCell(textCell: "")
+token.isEditable = true
+token.isSelectable = true
+token.usesSingleLineMode = true
+token.lineBreakMode = .byClipping
+func click(_ field: NSTextField, at point: NSPoint) {
+  func mouse(_ type: NSEvent.EventType) -> NSEvent {
+    NSEvent.mouseEvent(
+      with: type, location: point, modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+  }
+  NSApp.postEvent(mouse(.leftMouseUp), atStart: true)
+  field.cell!.edit(
+    withFrame: field.bounds, in: field, editor: window.fieldEditor(true, for: field)!,
+    delegate: field, event: mouse(.leftMouseDown))
+}
+for field in [plain, secure, token] as [NSTextField] {
+  window.contentView!.addSubview(field)
+  let cell = field.cell as! MacInsetCell
+  for bezel in [true, false] {
+    field.isBezeled = bezel
+    if !bezel { field.isBordered = false }
+    cell.edges = NSEdgeInsets(top: 2, left: 26, bottom: 4, right: 9)
+    field.stringValue = "abcdefghijklmnopqrst"
+    window.layoutIfNeeded()
+    let expected = cell.drawingRect(forBounds: field.bounds)
+    for clicks in [false, true] {
+      if clicks {
+        click(field, at: NSPoint(x: 64, y: 14))
+      } else {
+        precondition(window.makeFirstResponder(field))
+      }
+      let editor = field.currentEditor() as! NSTextView
+      let clip = editor.superview as! NSClipView
+      precondition(
+        clip.frame == expected, "\(type(of: field)) expected \(expected), got \(clip.frame)")
+      if clicks && field !== token { precondition(editor.selectedRange().length == 0) }
+      window.layoutIfNeeded()
+      precondition(clip.frame == expected)
+      if field !== token {
+        let selection = editor.selectedRange()
+        for left: CGFloat in [10, 26] {
+          cell.edges.left = left
+          field.needsLayout = true
+          window.layoutIfNeeded()
+          let next = cell.drawingRect(forBounds: field.bounds)
+          precondition(clip.frame == next, "live padding expected \(next), got \(clip.frame)")
+          precondition(field.currentEditor() === editor && editor.selectedRange() == selection)
+        }
+      }
+      precondition(window.makeFirstResponder(nil))
+    }
+  }
+  field.removeFromSuperview()
+}
+
+// AppKit insets the editor of a bare field that has no focus ring. Its text stays where a field
+// with a ring shows it. Long text stays on the one line that the field shows.
+let padding = NSEdgeInsets(top: 2, left: 26, bottom: 4, right: 9)
+for (field, edges) in [plain, secure, token].flatMap({ [($0, NSEdgeInsets()), ($0, padding)] }) {
+  let cell = field.cell as! MacInsetCell
+  cell.edges = edges
+  field.frame = NSRect(x: 0, y: 0, width: 60, height: 14)
+  (field.isBezeled, field.isBordered) = (false, false)
+  window.contentView!.addSubview(field)
+  let line = NSLayoutManager().defaultLineHeight(for: field.font!)
+  var place: NSPoint?
+  for (ring, clicks) in [(NSFocusRingType.default, false), (.none, false), (.none, true)] {
+    field.focusRingType = ring
+    field.stringValue = "a"
+    if clicks {
+      click(field, at: NSPoint(x: 40, y: 7))
+    } else {
+      precondition(window.makeFirstResponder(field))
+    }
+    let editor = field.currentEditor() as! NSTextView
+    func rect(_ index: Int) -> NSRect {
+      editor.firstRect(forCharacterRange: NSRange(location: index, length: 1), actualRange: nil)
+    }
+    func check(_ step: String, start: Bool = true) {
+      let label = "\(step), \(type(of: field)), left \(edges.left), click \(clicks)"
+      let beside = rect(max(0, editor.selectedRange().location - 1))
+      let clip = editor.superview!
+      let shown = window.convertToScreen(clip.convert(clip.bounds, to: nil))
+      precondition(!beside.isEmpty && shown.contains(beside), "\(label): \(beside) in \(shown)")
+      precondition(editor.frame.height < 2 * line, "\(label): the text wrapped")
+      if start {
+        place = place ?? rect(0).origin
+        precondition(rect(0).origin == place, "\(label): \(rect(0)) left \(place!)")
+      }
+    }
+    func layout() {
+      field.needsLayout = true
+      field.layoutSubtreeIfNeeded()
+    }
+    check("focus")
+    layout()
+    check("layout")
+    // AppKit scrolls the editor before the field's next layout.
+    editor.insertText("b", replacementRange: editor.selectedRange())
+    check("edit")
+    if field !== token {
+      editor.insertText(
+        String(repeating: " wide", count: 20), replacementRange: editor.selectedRange())
+      layout()
+      check("typing", start: false)
+      editor.moveToBeginningOfDocument(nil)
+      check("home")
+    }
+    precondition(window.makeFirstResponder(nil))
+  }
+  field.removeFromSuperview()
+}
+window.contentView!.addSubview(plain)
+host.changes.removeAll()
+plain.changeOnly = false
+plain.applyControlledValue("前後")
+precondition(window.makeFirstResponder(plain))
+let editor = plain.currentEditor() as! NSTextView
+let current = NSRange(location: NSNotFound, length: 0)
+@MainActor func mark(_ start: Int) {
+  editor.setSelectedRange(NSRange(location: start, length: 0))
+  for candidate in ["か", "かな"] {
+    editor.setMarkedText(
+      candidate, selectedRange: NSRange(location: candidate.utf16.count, length: 0),
+      replacementRange: current)
+  }
+}
+mark(1)
+precondition(host.changes.isEmpty && host.ends.isEmpty)
+editor.unmarkText()
+precondition(host.changes == ["前かな後"] && host.ends == ["前かな後|かな"])
+mark(3)
+editor.insertText("仮名", replacementRange: current)
+precondition(host.changes == ["前かな後", "前かな仮名後"])
+mark(5)
+editor.setMarkedText("", selectedRange: NSRange(), replacementRange: current)
+@MainActor func waitForEnds(_ count: Int) {
+  let deadline = Date().addingTimeInterval(3)
+  while host.ends.count < count && Date() < deadline {
+    RunLoop.main.run(mode: .default, before: deadline)
+  }
+}
+waitForEnds(3)
+precondition(host.ends == ["前かな後|かな", "前かな仮名後|仮名", "前かな仮名後|"])
+precondition(host.changes.count == 2 && window.firstResponder === editor)
+
+editor.setSelectedRange(NSRange(location: 1, length: 2))
+let caret = NSRange(location: 2, length: 0)
+editor.setMarkedText("かな", selectedRange: caret, replacementRange: current)
+editor.unmarkText()
+precondition(host.ends.count == 4 && host.ends.last == "前かな仮名後|かな")
+precondition(host.changes.count == 2, "repeat input")
+
+host.reads = false
+plain.changeOnly = true
+for method in ["unmark", "cancel", "blur"] {
+  host.ends.removeAll()
+  editor.selectAll(nil)
+  editor.setMarkedText("かな", selectedRange: caret, replacementRange: current)
+  let saved = "server-" + method
+  plain.applyControlledValue(saved)
+  precondition(plain.pendingValue == saved && plain.draftText == "かな")
+  if method == "unmark" {
+    editor.unmarkText()
+  } else if method == "cancel" {
+    editor.setMarkedText("", selectedRange: NSRange(), replacementRange: current)
+    plain.applyControlledValue(saved)
+    waitForEnds(1)
+  } else {
+    precondition(window.makeFirstResponder(other))
+  }
+  precondition(host.ends == [method == "cancel" ? "|" : "かな|かな"])
+  precondition(plain.draftText == saved && plain.pendingValue == nil, "held write on \(method)")
+  precondition(host.changes.count == 2)
 }

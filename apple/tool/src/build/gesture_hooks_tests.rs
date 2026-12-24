@@ -1,6 +1,85 @@
 use super::SwiftHooks;
 
 #[test]
+fn a_text_seed_links_the_gesture_readers_each_host_can_use_later() {
+    use crate::build::{
+        core_product::{Own, Selected},
+        prebuilt::Recipe,
+        swift_link, BuildAction, ResidentKind,
+    };
+    let app = crate::root().join("apple/development");
+    let plan = contract::compile(include_str!("../../../development/app.contract")).unwrap();
+    let pack = Recipe::LIVE;
+    let core = Recipe::new(ResidentKind::Core);
+    let calls = Recipe::new(ResidentKind::Calls);
+    let canvas = Recipe::new(ResidentKind::Canvas);
+    let canvas_calls = Recipe::new(ResidentKind::CanvasCalls);
+    for (action, resident, pan, bridge) in [
+        (BuildAction::LinkOwn(Own::DynamicCore), None, true, true),
+        (BuildAction::Compile, Some(&pack), true, true),
+        (BuildAction::Compile, Some(&core), true, false),
+        (BuildAction::Compile, Some(&calls), true, false),
+        (BuildAction::Compile, Some(&canvas), false, false),
+        (BuildAction::Compile, Some(&canvas_calls), false, false),
+        (
+            BuildAction::ModuleHost(std::path::Path::new("kit")),
+            None,
+            false,
+            false,
+        ),
+        (BuildAction::LinkOwn(Own::Core), None, false, false),
+    ] {
+        let own = Selected::of(&action);
+        let mut sources = Vec::new();
+        let mut hooks = swift_link::select_opt_in_hosts(
+            &plan,
+            &app,
+            resident.is_some_and(|r| r.kind.draws()),
+            resident.is_some(),
+            own.is_dynamic_core(),
+            &mut sources,
+            &own,
+        )
+        .unwrap();
+        hooks.appearance = true;
+        let canvas = resident.is_some_and(|r| r.kind.draws());
+        hooks.owner = crate::build::swift_hooks::owner_policy(&plan);
+        hooks
+            .owner
+            .select_geometry(&plan, resident.is_some(), own.is_dynamic_core(), canvas);
+        hooks.select_gestures(&plan, &own, resident);
+        hooks.attach_optional_bridges(
+            &app,
+            false,
+            &plan,
+            resident.is_some() || own.is_dynamic_core(),
+            &mut String::new(),
+            &mut sources,
+        );
+        for (reader, expected) in [
+            ("LayoutPan.swift", pan),
+            ("AxisLayoutPan.swift", pan),
+            ("PanSelection.swift", pan),
+            ("GestureBridge.swift", bridge),
+            ("AppleReorder.swift", bridge),
+        ] {
+            assert_eq!(
+                sources.iter().any(|path| path.ends_with(reader)),
+                expected,
+                "{reader}"
+            );
+        }
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert_eq!(links.contains("return LayoutPan"), pan);
+        assert_eq!(links.contains("ExactGestureBridge.sync("), bridge);
+        assert_eq!(links.contains("func hasReorderGrips("), bridge);
+        assert_eq!(links.contains("func dispatchGestureCommit("), bridge);
+        assert_eq!(hooks.gesture_commits, bridge);
+    }
+}
+
+#[test]
 fn new_paint_inherits_a_transform_only_in_products_with_both_layers() {
     for (transform, gestures, motion) in [
         (false, false, false),
@@ -187,6 +266,22 @@ fn only_reorder_and_reloadable_gestures_link_the_grip_host() {
 }
 
 #[test]
+fn reorder_looks_up_the_owning_modal_only_with_navigation() {
+    for (window_host, root) in [(false, "self"), (true, "modals.reorderView(layer) ?? self")] {
+        let mut links = String::new();
+        SwiftHooks {
+            gestures: true,
+            window_host,
+            ..Default::default()
+        }
+        .emit(&mut links);
+        assert!(links.contains(&format!(
+            "func reorderView(_ layer: CALayer?) -> UIView {{ {root} }}"
+        )));
+    }
+}
+
+#[test]
 fn grouped_paint_changes_only_the_selected_reorder_and_sheet_hooks() {
     for (opacity, grouped) in [
         ("", false),
@@ -299,5 +394,39 @@ component App:
             expected,
             "{shadow} {animation} reloadable={reloadable}"
         );
+    }
+}
+
+#[test]
+fn only_position_readers_project_the_lift() {
+    use crate::build::{
+        core_product::{Own, Selected},
+        BuildAction,
+    };
+    let own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+    let check = |plan: &exact_plan::Plan, reads: bool| {
+        let mut hooks = SwiftHooks::default();
+        hooks.select_gestures(plan, &own, None);
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert_eq!(links.contains("touch.location(in: target)"), reads);
+        assert!(links.contains("func tapPositions("));
+    };
+    let photos = include_str!("../../../../contract/tests/fixtures/tap-positions.contract");
+    check(&contract::compile(photos).unwrap(), true);
+    for (handler, reads) in [("zoom(1)", false), ("zoom", true)] {
+        let action = if reads { "e: TapEvent" } else { "n: number" };
+        let value = if reads { "e.offsetX" } else { "n" };
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state x = 0
+  action zoom({action}):
+    x = {value}
+  view:
+    box gesture="tap(taps=2)" dblclick={handler}
+"#
+        ))
+        .unwrap();
+        check(&plan, reads);
     }
 }

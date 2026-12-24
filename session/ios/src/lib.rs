@@ -30,6 +30,7 @@ pub struct Ios {
     product: Publication,
     active: Option<Publication>,
     open_reused: Option<bool>,
+    live: bool,
     reinstalled: bool,
     retiring: Option<(String, i32)>,
     journal: Vec<replay::Entry>,
@@ -228,7 +229,7 @@ impl Ios {
             fs::File::open("/dev/urandom").and_then(|mut file| file.read_exact(&mut draft_key)),
         )?;
         let draft_key = draft_key.iter().map(|byte| format!("{byte:02x}")).collect();
-        let product = checked(Resident::launch_with(session, &out, app, |name| {
+        let product = checked(Resident::launch_with(session, &out, app, false, |name| {
             exact_session_host::stage::advance(root, name).map_err(Into::into)
         }))?;
         compiler_inputs.check(&out.join("source"))?;
@@ -261,6 +262,7 @@ impl Ios {
             product,
             active: None,
             open_reused: None,
+            live: false,
             reinstalled: false,
             retiring: None,
             journal: vec![],
@@ -640,6 +642,16 @@ impl Host for Ios {
             Err(refused("iOS host is closed; launch a new host"))
         } else {
             match record {
+                Record::Clock { .. }
+                | Record::Relaunch
+                | Record::SetStyle { .. }
+                | Record::SetToken { .. }
+                    if self.live =>
+                {
+                    Err(refused(
+                        "Close the live iOS host and reopen without --live.",
+                    ))
+                }
                 Record::Build => self.why_build(),
                 Record::Relaunch => self.relaunch().map_err(refused),
                 Record::ReplayDrafts => {

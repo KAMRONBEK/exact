@@ -22,3 +22,7 @@ component App:
       text "going going" line-height="15px" font-family="sans-serif"
       text "going going going going going going going going going going going" line-height="20.25px" font-family="Zero"
       text "One two three four" width=110 font-size=32 line-height="48px"
+      text "One two three four" width=110 font-size=32
+      text "One" width=110 font-size=32 line-height="48px"
+      text "One" width=110 font-size=32
+      text pair font-size=14

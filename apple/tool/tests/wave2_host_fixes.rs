@@ -5,6 +5,7 @@
 //! iOS Simulator via `xcrun simctl spawn`, each paired with a W1 negative control seed:
 //! 1. `NativeAppearance.swift`: `cssCanTraverse` and `cssCanReceive` safely return `false`
 //!    when a view's node was removed from the snapshot instead of force-unwrapping `s.node(id)!`.
+//!    An editor takes focus through a pass-through ancestor and no other disabled one.
 //! 2. `Observation.swift` + `Accessibility.swift`: `rect(_:)` sanitizes `NaN`/`Infinity` so
 //!    `JSONSerialization` never raises `NSInvalidArgumentException`, and `statusProjection`
 //!    calls `shouldAnnounceLiveText` to debounce rapid streaming live-region updates.
@@ -21,8 +22,12 @@ use std::process::Command;
 
 #[path = "navigation/bar_title_arrangement.rs"]
 mod bar_title_arrangement;
+#[path = "appearance/native_appearance.rs"]
+mod native_appearance;
 #[path = "navigation/readout_bar_seeds.rs"]
 mod readout_bar_seeds;
+#[path = "navigation/spring_link.rs"]
+mod spring_link;
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -182,103 +187,6 @@ fn compile_swift(files: &[&Path], defines: &[&str], out_bin: &Path) {
 }
 
 // ---------------------------------------------------------------------------
-// 1. NativeAppearance.swift: nil snapshot node during hitTest must not trap
-// ---------------------------------------------------------------------------
-
-const NATIVE_APPEARANCE_HARNESS: &str = include_str!("appearance/NativeAppearanceProbe.swift");
-
-#[test]
-fn native_appearance_respects_header_search_and_removed_nodes() {
-    let src = fs::read_to_string(repo_root().join("apple/swift/NativeAppearance.swift")).unwrap();
-    let tmp = tempfile::tempdir().unwrap();
-    let na_path = tmp.path().join("NativeAppearance.swift");
-    let harness_path = tmp.path().join("Harness.swift");
-    let bin = tmp.path().join("na_fix");
-    fs::write(&na_path, &src).unwrap();
-    fs::write(&harness_path, NATIVE_APPEARANCE_HARNESS).unwrap();
-    compile_swift(&[&na_path, &harness_path], &[], &bin);
-
-    // W1 negative control: restoring force-unwrap in cssCanTraverse must trap/fail.
-    let seeded_traverse = src.replacen(
-        "  guard let node = s.node(id) else { return false }\n  let effect: ExactSceneEffect? = s.row(id, .effect)\n  return effect?.interactive == 0 && !s.inert(id) && node.flags & SceneFlag.disabled == 0",
-        "  let effect: ExactSceneEffect? = s.row(id, .effect)\n  return effect?.interactive == 0 && !s.inert(id) && s.node(id)!.flags & SceneFlag.disabled == 0",
-        1,
-    );
-    assert_ne!(
-        seeded_traverse, src,
-        "W1 cssCanTraverse anchor must exist in NativeAppearance.swift"
-    );
-    let seeded_t_path = tmp.path().join("NativeAppearanceSeedT.swift");
-    let seeded_t_bin = tmp.path().join("na_seed_traverse");
-    fs::write(&seeded_t_path, &seeded_traverse).unwrap();
-    compile_swift(&[&seeded_t_path, &harness_path], &[], &seeded_t_bin);
-
-    // W1 negative control: restoring force-unwrap in cssCanReceive must trap/fail.
-    let seeded_receive = src.replacen(
-        "guard let node = s.node(id) else { return false }\n  let effect: ExactSceneEffect? = s.row(id, .effect)\n  guard effect?.interactive != 0",
-        "let node = s.node(id)!\n  let effect: ExactSceneEffect? = s.row(id, .effect)\n  guard effect?.interactive != 0",
-        1,
-    );
-    assert_ne!(
-        seeded_receive, src,
-        "W1 cssCanReceive anchor must exist in NativeAppearance.swift"
-    );
-    let seeded_r_path = tmp.path().join("NativeAppearanceSeedR.swift");
-    let seeded_r_bin = tmp.path().join("na_seed_receive");
-    fs::write(&seeded_r_path, &seeded_receive).unwrap();
-    compile_swift(&[&seeded_r_path, &harness_path], &[], &seeded_r_bin);
-
-    let covered = src.replacen(
-        "return s.acceptsTarget(id, generation: node.generation)",
-        "return !s.inert(id)",
-        1,
-    );
-    assert_ne!(covered, src);
-    let covered_path = tmp.path().join("CoveredSeed.swift");
-    let covered_bin = tmp.path().join("na_seed_cover");
-    fs::write(&covered_path, covered).unwrap();
-    compile_swift(&[&covered_path, &harness_path], &[], &covered_bin);
-
-    let ungated = src.replacen("!nativeSearchField(view) && ", "", 1);
-    assert_ne!(ungated, src);
-    let search_path = tmp.path().join("SearchSeed.swift");
-    let search_bin = tmp.path().join("na_seed_search");
-    fs::write(&search_path, ungated).unwrap();
-    compile_swift(&[&search_path, &harness_path], &[], &search_bin);
-
-    let Some(sim) = acquire_simulator() else {
-        eprintln!("no simulator runtime; verified compilation only");
-        return;
-    };
-    let res = run_on_sim(&sim, &bin);
-    let stdout = String::from_utf8_lossy(&res.stdout);
-    let stderr = String::from_utf8_lossy(&res.stderr);
-    assert!(
-        res.status.success() && stdout.contains("NATIVE_APPEARANCE_SAFE_NODE_PASSED"),
-        "NativeAppearance nil-node hitTest failed:\nstatus={:?}\nstdout:\n{stdout}\nstderr:\n{stderr}",
-        res.status
-    );
-    let swallowed = run_on_sim(&sim, &covered_bin);
-    assert!(!swallowed.status.success());
-    assert!(String::from_utf8_lossy(&swallowed.stderr)
-        .contains("header cover swallowed the search hit"));
-    let missed = run_on_sim(&sim, &search_bin);
-    assert!(!missed.status.success());
-    assert!(String::from_utf8_lossy(&missed.stderr)
-        .contains("header search lost interaction after an edit"));
-    let res_t = run_on_sim(&sim, &seeded_t_bin);
-    assert!(
-        !res_t.status.success(),
-        "W1 seeded cssCanTraverse force-unwrap MUST crash/fail"
-    );
-    let res_r = run_on_sim(&sim, &seeded_r_bin);
-    assert!(
-        !res_r.status.success(),
-        "W1 seeded cssCanReceive force-unwrap MUST crash/fail"
-    );
-}
-
-// ---------------------------------------------------------------------------
 // 2. Observation.swift non-finite rect JSON guard + Accessibility.swift
 //    live-region debounce wiring (shouldAnnounceLiveText) & safe frame guard
 // ---------------------------------------------------------------------------
@@ -288,7 +196,8 @@ const ACCESS_OBS_HARNESS: &str = include_str!("accessibility/LiveRegion.swift");
 #[test]
 fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
     let obs_src = fs::read_to_string(repo_root().join("apple/swift/Observation.swift")).unwrap();
-    let acc_src = fs::read_to_string(repo_root().join("apple/swift/Accessibility.swift")).unwrap();
+    let acc_src =
+        fs::read_to_string(repo_root().join("apple/accessibility/Accessibility.swift")).unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let obs_path = tmp.path().join("Observation.swift");
     let acc_path = tmp.path().join("Accessibility.swift");
@@ -439,6 +348,7 @@ struct ExactSceneMeasureParagraph {
   var hyphens: UInt32 = 0
   var trim: UInt32 = 0
   var edge: UInt32 = 0
+  var field: UInt32 = 0
 }
 enum SceneKernelDirection: UInt32 { case ltr = 0, rtl = 1 }
 enum SceneKernelFontStyle: UInt32 { case normal = 0, italic = 1 }
@@ -766,7 +676,10 @@ fn variable_font_weights_match_in_the_label_and_worker() {
 // 4. Style.swift: rounded corner clipping on SceneScroll and SceneBox
 // ---------------------------------------------------------------------------
 
-const STYLE_CORNER_CLIP_HARNESS: &str = include_str!("navigation/StyleCornerClip.swift");
+const STYLE_CORNER_CLIP_HARNESS: &str = concat!(
+    include_str!("navigation/StyleCornerClip.swift"),
+    include_str!("../../swift/SnapAreas.swift"),
+);
 
 #[test]
 fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
@@ -780,8 +693,17 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
     fs::write(&harness_path, STYLE_CORNER_CLIP_HARNESS).unwrap();
     let modes = &["BOX_PAINT", "NAV_CHROME", "VIEWPORT", "SCROLL"];
     let visibility = repo_root().join("apple/development/Visibility.swift");
+    let label = repo_root().join("apple/controls/ControlLabel.swift");
+    let snap = tmp.path().join("Snap.swift");
+    let reveal = tmp.path().join("Reveal.swift");
+    fs::write(&snap, include_str!("../../swift/Snap.swift")).unwrap();
+    fs::write(&reveal, include_str!("../../swift/Reveal.swift")).unwrap();
     let compile = |style: &Path, out: &Path| {
-        compile_swift(&[style, &visibility, &harness_path], modes, out);
+        compile_swift(
+            &[style, &visibility, &label, &harness_path, &snap, &reveal],
+            modes,
+            out,
+        );
     };
     compile(&style_path, &bin);
 
@@ -817,6 +739,66 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
     );
     for (name, anchor, replacement, expected) in [
         (
+            "outer_port",
+            "portBorder = CGFloat(b)",
+            "portBorder = 0",
+            "port missed its padding edge",
+        ),
+        (
+            "border_hit",
+            "return bounds.insetBy(dx: -portBorder, dy: -portBorder).contains(point)",
+            "return bounds.contains(point)",
+            "border lost its pan",
+        ),
+        (
+            "row_hit",
+            "&& !view.bounds.contains(point)",
+            "&& false",
+            "border lost its pan",
+        ),
+        (
+            "exact_column",
+            "size == port || placement(id)?.1.insetBy(dx: border, dy: border).size == port",
+            "size == port",
+            "snapped width added a mask",
+        ),
+        (
+            "glass_resize",
+            "border > 0 ? snapshot?.node(id)?.frame.size ?? bounds.size : bounds.size",
+            "bounds.size",
+            "glass clip used stale height",
+        ),
+        (
+            "resizing",
+            "size == port || placement(id)?.1.insetBy(dx: border, dy: border).size == port",
+            "abs(size.width - width) < 1, abs(size.height - view.bounds.height) < 1",
+            "resized border used the wrong bounds",
+        ),
+        (
+            "paint_grid",
+            "b * 64 == (Float(layer.borderWidth) * 64).rounded()",
+            "CGFloat(b) == layer.borderWidth",
+            "fractional border masked",
+        ),
+        (
+            "paging",
+            "origin: scrollBorder(scroll)",
+            "origin: 0",
+            "border disabled paging",
+        ),
+        (
+            "snap",
+            "inset.left + credit.left + border",
+            "inset.left + credit.left",
+            "border shifted snap",
+        ),
+        (
+            "reveal",
+            "let local = rect.offsetBy(dx: -border, dy: -border)",
+            "let local = rect",
+            "border shifted reveal",
+        ),
+        (
             "lost_title",
             "return CGRect(x: original.minX, y: 0, width: original.width, height: edge)",
             "return original",
@@ -842,8 +824,8 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
         ),
         (
             "wrong_reader",
-            "row.large == 1, row.scroll == id, row.bar != 2",
-            "row.large == 1, row.bar != 2",
+            "row.title_mode == 1, row.scroll == id, row.bar != 2",
+            "row.title_mode == 1, row.bar != 2",
             "unselected list moved under the bar",
         ),
         (
@@ -895,14 +877,17 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
             "authored bottom gap was removed",
         ),
     ] {
-        assert_eq!(
-            style_src.matches(anchor).count(),
-            1,
-            "missing {name} anchor"
-        );
-        fs::write(&seeded_path, style_src.replace(anchor, replacement)).unwrap();
+        let path = match name {
+            "snap" | "paging" => &snap,
+            "reveal" => &reveal,
+            _ => &style_path,
+        };
+        let src = fs::read_to_string(path).unwrap();
+        assert_eq!(src.matches(anchor).count(), 1, "missing {name} anchor");
+        fs::write(path, src.replace(anchor, replacement)).unwrap();
         let mutant = tmp.path().join(name);
-        compile(&seeded_path, &mutant);
+        compile(&style_path, &mutant);
+        fs::write(path, src).unwrap();
         let result = run_on_sim(&sim, &mutant);
         let stderr = String::from_utf8_lossy(&result.stderr);
         assert!(
@@ -929,11 +914,17 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     let navigation = fs::read_to_string(swift.join("Navigation.swift")).unwrap();
     let start = navigation.find("  func layoutEntries(").unwrap();
     let end = start + navigation[start..].find("\n  }").unwrap() + 4;
+    let commands = include_str!("../../swift/Shortcuts.swift").replace(
+        "UIDevice.current.userInterfaceIdiom",
+        "UIUserInterfaceIdiom.pad",
+    );
     let chrome_src = format!(
-        "{}\n{}\nextension SessionView {{\n{}\n}}\n",
+        "{}\n{}\nextension SessionView {{\n{}\n}}\n{commands}\n{}\n{}\n",
         fs::read_to_string(swift.join("Chrome.swift")).unwrap(),
         include_str!("../../swift/ChromeProminence.swift"),
-        &navigation[start..end]
+        &navigation[start..end],
+        include_str!("../../system-bars/MenuCommands.swift"),
+        include_str!("navigation/BarCommands.swift"),
     );
     let tmp = tempfile::tempdir().unwrap();
     let chrome_path = tmp.path().join("Chrome.swift");
@@ -947,9 +938,9 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     fs::write(&harness_path, &harness).unwrap();
     let badge_path = swift.join("ChromeBadge.swift");
     let support = [
-        "Shortcuts.swift",
-        "ArrangementBar.swift",
+        "../panes/ArrangementBar.swift",
         "ChromeReadout.swift",
+        "LeadingTitle.swift",
         "Control.swift",
         "NoTestIdentifiers.swift",
     ]
@@ -958,7 +949,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         let mut files = vec![a, b];
         files.extend(support.iter().map(PathBuf::as_path));
         files.push(&harness_path);
-        compile_swift(&files, &["TEXT_STYLES", "BUTTON"], out);
+        compile_swift(&files, &["TEXT_STYLES", "BUTTON", "ALERTS"], out);
     };
     compile_chrome(&chrome_path, &badge_path, &bin);
 
@@ -993,8 +984,12 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         "expected missing bar items to fail: {seeded_err}"
     );
     let badge_src = fs::read_to_string(&badge_path).unwrap();
+    let mut seeds = bar_item_seeds::SEEDS.to_vec();
+    if stdout.contains("PLACED_COMMANDS_PASSED") {
+        seeds.extend_from_slice(bar_item_seeds::MENU_SEEDS);
+    }
     readout_bar_seeds::run_seeds(
-        bar_item_seeds::SEEDS,
+        &seeds,
         &stdout,
         &chrome_src,
         &badge_src,
@@ -1022,11 +1017,15 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
 #[test]
 fn detail_search_keeps_a_push_visible_across_result_replacement() {
     let root = repo_root();
-    let source = root.join("apple/swift/SearchResults.swift");
+    let source = root.join("apple/search/SearchResults.swift");
     let probe = root.join("apple/tool/tests/navigation/DetailSearch.swift");
     let tmp = tempfile::tempdir().unwrap();
     let bin = tmp.path().join("detail_search");
-    let header = root.join("apple/swift/HeaderSearch.swift");
+    let header = root.join("apple/search/HeaderSearch.swift");
+    let controls = root.join("apple/controls/SearchControls.swift");
+    let options = root.join("apple/scene/SearchOptions.swift");
+    let segments = root.join("apple/controls/SearchSegments.swift");
+    let scopes = root.join("apple/controls/HeaderScopes.swift");
     let field = include_str!("../../swift/Field.swift");
     let offsets = &field[field.find("extension TextInputView {").unwrap()
         ..field.find("extension Snapshot {").unwrap()];
@@ -1034,6 +1033,7 @@ fn detail_search_keeps_a_push_visible_across_result_replacement() {
     let start = navigation
         .find("  private func isInteractiveTransition(")
         .unwrap();
+    let detach = navigation.split_once("extension SessionView:").unwrap().0;
     let bars = navigation.find("  func barsMoving(").unwrap();
     let end = bars + navigation[bars..].find("\n  }").unwrap() + 4;
     let applier = fs::read_to_string(root.join("apple/swift/ApplierApply.swift")).unwrap();
@@ -1041,6 +1041,7 @@ fn detail_search_keeps_a_push_visible_across_result_replacement() {
     let after = search + applier[search..].find("\n    var ancestors").unwrap();
     let text = format!(
         r#"{}
+{detach}
 typealias TextInputView = UITextField
 {offsets}
 {}
@@ -1063,10 +1064,10 @@ extension SessionView {{
         &applier[search..after]
     );
     // Exercise the mounted child without requiring the arrangement container SDK.
-    let arrangement = include_str!("../../swift/ArrangementHost.swift");
+    let arrangement = include_str!("../../panes/ArrangementHost.swift");
     let pane = arrangement.find("func reportArrangedOwners(").unwrap();
     let end = arrangement[pane..].find("@available(iOS 27.1, *)").unwrap() + pane;
-    let sidebar = include_str!("../../swift/TabSidebar.swift");
+    let sidebar = include_str!("../../panes/TabSidebar.swift");
     let report = sidebar.find("@MainActor func reportTabOwners(").unwrap();
     let text = format!(
         r#"{text}
@@ -1085,14 +1086,23 @@ extension SessionView {{
 }}
 {}
 "#,
-        include_str!("../../swift/ContentPane.swift"),
+        include_str!("../../panes/ContentPane.swift"),
         &arrangement[pane..end],
         &sidebar[report..]
     );
     let seed = tmp.path().join("SearchResults.swift");
     fs::write(&seed, &text).unwrap();
     let margins = root.join("apple/swift/ControllerMargins.swift");
-    compile_swift(&[&seed, &header, &margins, &probe], &[], &bin);
+    let build = |field: &Path| {
+        compile_swift(
+            &[
+                &seed, field, &controls, &options, &segments, &scopes, &margins, &probe,
+            ],
+            &[],
+            &bin,
+        );
+    };
+    build(&header);
     let Some(sim) = acquire_simulator() else {
         eprintln!("no simulator runtime; verified compilation only");
         return;
@@ -1104,7 +1114,7 @@ extension SessionView {{
         "{out:?}"
     );
     let check_seed = |field: &Path, from: &str, failure: &str| {
-        compile_swift(&[&seed, field, &margins, &probe], &[], &bin);
+        build(field);
         let result = run_on_sim(&sim, &bin);
         let error = String::from_utf8_lossy(&result.stderr);
         assert!(
@@ -1115,6 +1125,16 @@ extension SessionView {{
     let defaults = fs::read_to_string(&header).unwrap();
     let changed = tmp.path().join("HeaderSearch.swift");
     for (from, to, failure) in [
+        (
+            "row.flags & (1 << 8) == 0",
+            "false",
+            "plain search stayed pinned",
+        ),
+        (
+            "if item.hidesSearchBarWhenScrolling != hides",
+            "if old == nil",
+            "retained search ignored sticky",
+        ),
         (
             "item.flags & 8 == 0",
             "true",
@@ -1275,35 +1295,6 @@ extension SessionView {{
 }
 
 #[test]
-fn spring_link_rechecks_the_window_hit_and_presented_destination() {
-    let root = repo_root();
-    let source = root.join("apple/swift/SpringLinks.swift");
-    let hit = root.join("apple/swift/LinkHit.swift");
-    let offer = root.join("apple/swift/LinkOffer.swift");
-    let preview = root.join("apple/swift/LinkPreview.swift");
-    let lift = root.join("apple/swift/DragLinks.swift");
-    let probe = root.join("apple/tool/tests/navigation/SpringLinkProbe.swift");
-    let tmp = tempfile::tempdir().unwrap();
-    let bin = tmp.path().join("spring_link");
-    let path = root.join("apple/motion/LocalDrop.swift");
-    let drop = root.join("apple/motion/DropLinks.swift");
-    compile_swift(
-        &[&source, &hit, &offer, &preview, &lift, &path, &drop, &probe],
-        &["REPORTS"],
-        &bin,
-    );
-    let Some(sim) = acquire_simulator() else {
-        eprintln!("no simulator runtime, verified compilation only");
-        return;
-    };
-    let out = run_on_sim(&sim, &bin);
-    assert!(
-        out.status.success() && String::from_utf8_lossy(&out.stdout).contains("Spring link passed"),
-        "{out:?}"
-    );
-}
-
-#[test]
 fn grouped_row_lines_follow_the_label_and_card_lifetime() {
     // The image build links the leading-symbol test beside the painter.
     let source = ["swift/GroupedLines", "image-pipeline/GroupedSymbol"]
@@ -1313,7 +1304,7 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
     let harness = repo_root().join("apple/tool/tests/appearance/GroupedLineProbe.swift");
     let source = source
         + "\n"
-        + &fs::read_to_string(repo_root().join("apple/swift/SidebarList.swift")).unwrap();
+        + &fs::read_to_string(repo_root().join("apple/panes/SidebarList.swift")).unwrap();
     let file = tmp.path().join("Lines.swift");
     let sim = acquire_simulator();
     for (name, before, after) in [
@@ -1390,7 +1381,7 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
 #[test]
 fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
     let root = repo_root();
-    let source = root.join("apple/swift/ArrangementBar.swift");
+    let source = root.join("apple/panes/ArrangementBar.swift");
     let probe = root.join("apple/tool/tests/navigation/ArrangementChecks.swift");
     let tmp = tempfile::tempdir().unwrap();
     let bin = tmp.path().join("arrangement");

@@ -7,14 +7,20 @@ Run a timer inside a child component, and stop it when the component's own condi
 **Targets** Web, iOS, Android, macOS, Linux
 
 Each use of a child component can run its own [timer](timers.md). Inside
-an `if` or view `match` arm, the timer runs only while the arm shows and
+an `if` or view `match` arm, an unkeyed child's timer runs only while the arm shows and
 the task's own `when` holds. The child's state initializes at launch and
 keeps its value while hidden.
 
-The timer runs at the root. Its schedule, action and the child's state
+Outside a row, an unkeyed child's timer runs at the root. Its schedule, action and the child's state
 initializers cannot use a value bound by the arm or state that belongs
 to the arm (`syntax-child-request-state`). Pass those values and actions
 from outside the arm.
+
+To restart a child's state and timer together, give its call a key.
+With `Card(id=selected, title=title) key=selected`, a title edit keeps the
+deadline of a `mount` task. Switching cards starts a fresh timer, even on a
+return to the first card. This requires a child with local state and
+`after`, `every` or `every(frame)` without scheduling options.
 
 Here, the button starts the charge, and a second press pauses it. Android does not draw
 the `progress` bar yet.
@@ -55,36 +61,55 @@ test "the capsule charges until it is paused":
   expect text "status" == "Charged"
 ```
 
-If any use sits in a `for` row, an optional `match` arm, a tab panel or a
-route screen, the compiler refuses the child task
-(`syntax-child-request-place`). Keep the task and its state in the root.
-This example shows how to gate a root timer and pass state and actions
-as props.
+## Give each row its own deadline
+
+**Targets** Web, iOS, Android, macOS, Linux. The row example also works on Windows.
+
+A child that keeps its own frame in a keyed row can use the same timers as a keyed call. Each avatar below
+shows its initials 600 ms after it mounts. Moving a row or changing a prop
+keeps the deadline. Removing the row cancels its timer.
 
 ```contract
 component App:
-  state charge = 0
-  state charging = false
-  state open = true
-  task fill when open && charging:
-    every(16, step)
-  action step:
-    charge = min(100, charge + 2)
-  action toggle:
-    charging = !charging
+  state labels = ["AB", "CD"]
   view:
-    column padding=16 gap=12:
-      if open:
-        Gauge(charge=charge, charging=charging, toggle=toggle)
+    list virtualized=true height=400 estimated-item-height=48:
+      for label in labels key=label:
+        Avatar(label=label)
 
-component Gauge:
-  props:
-    charge: number
-    charging: bool
-    toggle: action
+component Avatar(label: string):
+  state late = false
+  task fallback mount:
+    after(600, show)
+  action show:
+    late = true
   view:
-    column gap=8:
-      button press=toggle testId="gauge":
-        text (charging ? "Pause" : "Charge")
-      progress value=charge max=100 aria-label="Charge"
+    text (late ? label : "") height=48 testId=label
 ```
+
+```contract-test
+test "each avatar reveals its initials":
+  clock +599
+  expect text "AB" == ""
+  clock +1
+  expect text "AB" == "AB"
+  expect text "CD" == "CD"
+```
+
+In a `column` or a virtualized list, call `Avatar` directly in the loop.
+For a non-virtualized list, use `list listStyle="none":` and wrap the
+call in a `column`, `row` or `view` inside the loop. Windows refuses that
+list style, so use a `column` or the virtualized list above on Windows.
+
+The timer lives as long as the row's state. On native hosts, a virtualized
+list can keep nearby rows mounted outside the visible area. Once it drops
+a row, scrolling back starts a new timer. On the web, stateful rows keep
+their timers while offscreen.
+
+Use `when` to run a timer only while a condition holds or `key=` on the
+task to restart it when a value changes. Tasks due together run in mount
+order and share a presentation. One clock advance allows 4,096 fires.
+
+For row tasks with `change` or scheduling options, rows without local state,
+or a child in an optional `match` arm, tab panel or route screen, keep the task at
+the root and pass values and actions as props.

@@ -25,7 +25,7 @@ const nativeLink='/*region.native*/',
   const name=target(url.pathname),need=name&&/*redirect{*/[name[1],rows[/*region.source*/][1],/*region.kernel*/]/*}else{*/[[,/*region.kernel*/],name/*single{*//*}else{*/,rows[/*region.source*/]/*}single*/]/*}redirect*/;
   if(!name||!resume&&need.some(/*redirect{*/p=>held.has(p)/*}else{*/([,p])=>held.has(p)/*}redirect*/))return;
   if(!regionCapture(e))return;
-  e.intercept({focusReset:'manual',async handler(){
+  e.intercept({focusReset:'manual',scroll:url.hash?undefined:'manual',async handler(){
     const depart=regionState.depart;
     depart.pending=navigation.currentEntry;
     let loaded=false;
@@ -39,25 +39,7 @@ const nativeLink='/*region.native*/',
     /*redirect{*//*region.redirects*//*}else{*//*}redirect*/
     const /*single{*/[kernel,text]/*}else{*/[kernel,...initial]/*}single*/=await Promise.all(/*redirect{*/[continuation,clicked,current]/*}else{*/need.map(get)/*}redirect*/);
     /*single{*/const initial=[text,text];/*}else{*//*}single*/
-    loaded=true;
-    e.signal.throwIfAborted();
-    /*redirect{*/const prepare=kernel.default;
-    const requests=new Map(),fetchCode=path=>{
-      if(!requests.has(path))requests.set(path,get(path));
-      return requests.get(path);
-    };let activate;
-    for(;;){
-      const slots=regionState.slots.slice();
-      activate=await prepare({r,regionState,destination:url.pathname+url.search,regionInitial:initial,regionFallback/*region.hints*/})(e.signal,fetchCode);
-      if(slots.every((value,i)=>Object.is(value,regionState.slots[i])))break;
-    }
-    press('removeEventListener');rows=[];
-    /*}else{*/const activate=kernel.default({r,regionState,destination:url.pathname+url.search,regionInitial:initial,signal:e.signal,regionFallback});
-    press('removeEventListener');rows.length=0;
-    /*}redirect*/
-    const refusal=activate();
-    if(refusal){loaded=false;throw refusal;}
-    }catch(error){if(loaded)regionFallback(e,error);if(!e.signal.aborted&&regionState.entry){const entry=regionState.entry,st=depart.state??null,dk=depart.key,pushed=e.navigationType==='push';navigation.addEventListener('navigateerror',()=>{if(navigation.currentEntry===depart.pending&&location.pathname+location.search!==entry){regionState.native=true;try{if(pushed&&dk&&navigation.entries().some(x=>x.key===dk))navigation.traverseTo(dk).finished?.catch?.(()=>{});else history.replaceState(st,'',entry);}finally{regionState.native=false;}}},{once:true});}throw error;}
+/*region.resume*/
   }});};
 const warm=e=>{if(!e.isTrusted||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.key!='Enter'&&e.button!=0||navigator.connection?.saveData)return;try{const a=e.target.closest('a');if(a?.origin!==location.origin||a.matches(nativeLink)||a.closest('[hidden]')||!a.checkVisibility())return;/*external*/const name=target(a.pathname);/*redirect{*/const path=name?.[1];if(!path)return;const w=rows[path]=read(path);w.catch(()=>rows[path]=0)/*}else{*/if(!name)return;const w=name[2]=read(name[1]);w.catch(()=>name[2]=0)/*}redirect*/}catch{}};
 const press=m=>{if(typeof navigation!=='undefined')navigation[m]('navigate',door);r[m]('keydown',warm);r[m]('pointerdown',warm)};press('addEventListener');

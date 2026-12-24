@@ -32,9 +32,7 @@ impl MeasureLeaf for FixedTextLeaf {
         let char_w = 8;
         let max_w = (self.chars as i32) * char_w;
         let min_w = char_w * 4;
-        let used_w = known[0]
-            .map_or(max_w, |w| (w.raw() / 64).max(min_w))
-            .max(min_w);
+        let used_w = known[0].map_or(max_w, |w| w.raw() / 64).max(min_w);
         let lines = ((max_w + used_w - 1) / used_w).max(1);
         let h = lines * self.line_h;
         let nat_h = known[1].unwrap_or_else(|| u(h));
@@ -42,6 +40,7 @@ impl MeasureLeaf for FixedTextLeaf {
         Ok(LeafMetrics {
             size: [used_u, nat_h],
             has_natural_size: true,
+            compresses: false,
             contributions: [
                 MinMaxSizes {
                     min_content: u(min_w),
@@ -53,6 +52,7 @@ impl MeasureLeaf for FixedTextLeaf {
                 },
             ],
             ratio: None,
+            widest_line: LayoutUnit::ZERO,
             baseline: Some(u(self.line_h - 4)),
         })
     }
@@ -384,20 +384,22 @@ fn an_edited_table_cell_changes_the_intrinsic_width_of_its_parent() {
 fn the_fieldset_repositions_its_legend_when_only_text_alignment_changes() {
     let mut tree = SimpleTree::default();
     let root = tree.insert(None, block());
-    let legend = tree.insert(
-        Some(root),
-        BoxStyle {
-            rendered_legend: true,
-            ..common::sized(30., 10.)
-        },
-    );
+    let mut style = common::sized(30., 10.);
+    style.part = Some(BoxPart::RenderedLegend);
+    let legend = tree.insert(Some(root), style.clone());
     let mut job = new_session(tree);
-    for (text_align, x) in [
-        (TextAlign::Start, 0),
-        (TextAlign::Center, 35),
-        (TextAlign::Right, 70),
+    for (text_align, legacy, x) in [
+        (TextAlign::Start, false, 0),
+        (TextAlign::Center, false, 35),
+        (TextAlign::Right, false, 70),
+        (TextAlign::Right, true, 0),
+        (TextAlign::Right, false, 70),
     ] {
         job.begin_txn();
+        if style.grid_container.legacy_text_align != legacy {
+            style.grid_container.legacy_text_align = legacy;
+            job.txn_set_style(legend, style.clone());
+        }
         job.txn_set_text_style(
             legend,
             TextStyle {
@@ -419,7 +421,7 @@ fn a_fieldset_patch_never_exports_baselines_from_an_unchanged_legend() {
         let legend = tree.insert(
             Some(root),
             BoxStyle {
-                rendered_legend: true,
+                part: Some(BoxPart::RenderedLegend),
                 padding: [lpx(2.); 4],
                 ..common::sized(40., 30.)
             },

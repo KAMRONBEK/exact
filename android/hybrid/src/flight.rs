@@ -57,28 +57,32 @@ impl FlightState {
 }
 
 impl Session {
-    #[cfg(any(exact_android_open_url, exact_list_reveals, exact_field_commands))]
     fn queue_commands(&mut self, shown: Option<Acknowledgement>) {
         use exact_core_engine::HostCommand::*;
+        if !cfg!(any(
+            exact_android_open_url,
+            exact_list_reveals,
+            exact_field_commands,
+            exact_app_scheme,
+            not(exact_core_product)
+        )) {
+            return;
+        }
+        // The engine applies a task's setScheme only when the host takes it here.
         let commands = match shown {
             Some(ack) => self.engine.take_acknowledged_host_commands(ack),
             None => self.engine.take_host_commands(),
         };
-        #[cfg(exact_android_open_url)]
-        {
-            let epoch = self.engine.seen_auth_epoch();
-            if self.open_urls.0 != epoch {
-                self.open_urls = (epoch, Vec::new());
-            }
-        }
         for command in commands {
             match command {
                 #[cfg(exact_android_open_url)]
-                OpenUrl(url) => self.open_urls.1.push(url),
+                OpenUrl(url) => self.engine.android_launches().push(url),
                 #[cfg(exact_list_reveals)]
                 Reveal(..) | RevealInsets(..) => self.host_commands.push(command),
                 #[cfg(exact_field_commands)]
                 Focus(_) | Blur | BlurField(_) => self.host_commands.push(command),
+                // The engine has stored it.
+                SetScheme(_) => {}
                 _ => {}
             }
         }
@@ -98,6 +102,15 @@ impl Session {
 
     /// A flight, queued refresh or unsuccessful take still needs delivery.
     pub fn has_pending_revision(&self) -> bool {
+        #[cfg(all(
+            exact_native,
+            exact_android_canvas,
+            exact_canvas_images,
+            any(exact_android_image_events, not(exact_core_product))
+        ))]
+        if self.engine.image_scene_pending() {
+            return true;
+        }
         #[cfg(all(exact_native, exact_dialogs))]
         if self.dialogs.pending_tail_sync || !self.dialogs.deferred_invokers.is_empty() {
             return true;
@@ -113,6 +126,7 @@ impl Session {
     /// Invalidate incremental wire-encoder caches so the next delta must start clean (`LLP 1247.000` D2).
     pub(crate) fn invalidate_encoder_caches(&mut self) {
         self.sent_nodes.clear();
+        self.clear_sent_geom();
         self.sent_children.clear();
         self.sent_inert.clear();
         self.sent_entry_nodes.clear();
@@ -132,11 +146,16 @@ impl Session {
         self.live_transforms.clear();
         #[cfg(all(exact_native, exact_gradients))]
         self.gradient_schemes.clear();
+        #[cfg(all(exact_native, exact_backdrop_blur))]
+        self.sent_backdrops.clear();
         #[cfg(all(exact_native, exact_dialogs))]
         self.dialogs.clear_cache();
         #[cfg(all(exact_native, exact_scene_admission))]
         self.sent_scopes.clear();
-        #[cfg(exact_dynamic_colours)]
+        #[cfg(any(
+            exact_dynamic_colours,
+            all(exact_native, any(exact_material_backdrop, not(target_os = "android")))
+        ))]
         self.dynamic_colours.clear_accent_text();
         #[cfg(all(exact_native, exact_native_views))]
         {
@@ -166,7 +185,6 @@ impl Session {
             if self.engine.acknowledge(ack) != Verdict::Accepted {
                 return false;
             }
-            #[cfg(any(exact_android_open_url, exact_list_reveals, exact_field_commands))]
             self.queue_commands(Some(ack));
         }
         self.flight = FlightState::Idle;
@@ -259,6 +277,11 @@ impl Session {
                             return None;
                         }
                     }
+                    let rev_has_pos_only_move = rev.header.whole == 0
+                        && !self.pending_theme_refresh
+                        && !self.need_whole_delta
+                        && !self.sent_nodes.is_empty()
+                        && self.rev_has_pure_position_move(&rev);
                     if let Err(err) = self.snapshot.apply(&rev) {
                         self.error = err;
                         let _ = self.engine.refuse(ack);
@@ -296,11 +319,10 @@ impl Session {
                     {
                         self.snapshot_auth_epoch = self.engine.seen_auth_epoch();
                     }
-                    chosen = Some((rev, ack, renamed));
+                    chosen = Some((rev, ack, renamed, rev_has_pos_only_move));
                     break;
                 }
                 Ok(None) => {
-                    #[cfg(any(exact_android_open_url, exact_list_reveals, exact_field_commands))]
                     self.queue_commands(None);
                     break;
                 }
@@ -311,7 +333,9 @@ impl Session {
                 }
             }
         }
-        let Some((rev, ack, renamed)) = chosen else {
+        #[cfg(any(exact_app_scheme, not(exact_core_product)))]
+        self.follow_app_scheme();
+        let Some((rev, ack, renamed, rev_has_pos_only_move)) = chosen else {
             let hdr = self.snapshot.header;
             if self.roots.is_empty() {
                 return None;
@@ -351,7 +375,7 @@ impl Session {
         let held = (self.engine.has_in_flight_dialog_commands()
             || !self.dialogs.deferred_invokers.is_empty())
         .then(|| std::mem::take(&mut self.host_commands));
-        self.encode_delta_with_ids(&rev, &renewed, &renamed, force_whole);
+        self.encode_delta_with_ids(&rev, &renewed, &renamed, force_whole, rev_has_pos_only_move);
         #[cfg(all(exact_native, exact_dialogs, exact_field_commands))]
         if let Some(commands) = held {
             self.host_commands = commands;
@@ -376,6 +400,14 @@ impl Session {
             whole,
             theme_only,
         };
+    }
+
+    /// Roll back an in-flight loan when copying the delta across the JNI boundary fails before
+    /// Kotlin ever receives the payload, so subsequent frames are not withheld indefinitely.
+    pub fn rollback_failed_take(&mut self) -> bool {
+        self.flight
+            .publication()
+            .is_some_and(|(seq, ack, _)| self.refuse_delta(seq, ack.revision, ack.generation))
     }
 
     /// Take the next pending delta AND immediately acknowledge it (hostless test helper).

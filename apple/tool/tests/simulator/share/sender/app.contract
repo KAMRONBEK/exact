@@ -1,0 +1,9 @@
+component App:
+  action send:
+    share(text="Puzzle 0:39 + 5% & #place café")
+  action link:
+    share(url="https://example.org/a+b?x=1&y=%26z#part-2")
+  view:
+    main:
+      button press=send "Share score"
+      button press=link "Share link"

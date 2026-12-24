@@ -64,6 +64,12 @@ export const sections: NavSection[] = [
         source: 'site/pages/migrate.md',
         description: 'Keep an existing app on Exact 2 while you try Exact 3 in a separate checkout.',
       },
+      {
+        route: 'porting',
+        path: '/docs/learn/porting-from-mobile',
+        source: 'site/pages/porting.md',
+        description: 'Match iOS and Android features to Contract, then move a task list and test how it handles a failed request.',
+      },
     ],
   },
   {
@@ -133,6 +139,18 @@ export const sections: NavSection[] = [
         description: 'Connect a page to files, TypeScript, collections and network requests.',
       },
       {
+        route: 'rustData',
+        path: '/docs/learn/rust-data',
+        source: 'site/pages/rust-data.md',
+        description: 'Answer a resource from a Rust crate, with answers saved before the build or a live query on Linux.',
+      },
+      {
+        route: 'serverDrivenUi',
+        path: '/docs/learn/server-driven-ui',
+        source: 'site/pages/server-driven-ui.md',
+        description: 'Send a screen from a Rust server to a web page, handle its buttons and place your own components in it.',
+      },
+      {
         route: 'signIn',
         path: '/docs/learn/sign-in',
         source: 'site/pages/sign-in.md',
@@ -152,10 +170,40 @@ export const sections: NavSection[] = [
         description: 'Build interactive controls with events, state and browser navigation.',
       },
       {
+        route: 'navigation',
+        path: '/docs/learn/navigation',
+        source: 'site/pages/navigation.md',
+        description: 'Add native bars, tabs, sheets and a list beside its detail screen, and see what each host draws for them.',
+      },
+      {
+        route: 'windows',
+        path: '/docs/learn/windows',
+        source: 'site/pages/windows.md',
+        description: 'Open a route in a second window, choose which window comes forward and give a Mac app a Settings window.',
+      },
+      {
+        route: 'geometry',
+        path: '/docs/learn/geometry',
+        source: 'site/pages/geometry.md',
+        description: 'Read the position and size of an element in an action, and scroll, place a panel or show a toolbar from it.',
+      },
+      {
+        route: 'accessibility',
+        path: '/docs/learn/accessibility',
+        source: 'site/pages/accessibility.md',
+        description: 'Name controls, group rows, announce results and adapt to a reader who uses VoiceOver, TalkBack or Orca.',
+      },
+      {
         route: 'iosHaptics',
         path: '/docs/learn/ios-haptics',
         source: 'site/pages/ios-haptics.md',
         description: 'Bind iOS haptic cues to custom AHAP files in app.json, validate patterns with exact check ios, and fall back cleanly to UIKit.',
+      },
+      {
+        route: 'accessHatches',
+        path: '/docs/learn/access-hatches',
+        source: 'site/pages/access-hatches.md',
+        description: 'Hand the UIKit view of one element to your Swift code to set a property that Contract has no attribute for.',
       },
       {
         route: 'testing',
@@ -237,8 +285,10 @@ export const sections: NavSection[] = [
         split: true,
         sectionDescriptions: {
           'install-a-device-module': 'Add the ready-made camera, contacts, reminders, scanner, speech or storage provider, with the grants and Apple purpose keys each one needs.',
+          'highlight-the-spoken-text': 'Use the UTF-16 range reported by the voice to highlight the text being read aloud and clear the highlight when speech stops.',
           'port-a-label-scanner': 'Read the text in a label photo on an iPhone, iPad or Mac with the scanner module, and tune recognition for serial numbers or prose.',
           'keep-files-between-launches': "Write durable and cached files from app.ts, separate each account's files on iOS and import the files an Exact 2 app left behind.",
+          'send-a-batch-to-supabase-on-android': 'Use a guest login across app launches without passing either Supabase token to TypeScript.',
           'tell-a-refresh-from-a-relaunch': 'Compare a process identifier with a saved marker, so a reload of the app runtime does not look like a crash.',
           'choose-the-public-interface': 'Declare operations, records, events and views in module.contract, share a type between packages and carry 64-bit IDs as strings.',
           'cancel-a-thumbnail-read-when-its-key-changes': 'Key a read by size and URL, so resizing a window retires the old request and its late answer cannot replace the new one.',
@@ -312,7 +362,9 @@ export const sections: NavSection[] = [
           'find-the-closest-pass-in-an-animation': 'Sample a toe and a moving rail through each tick, and fail a test when the gap between them gets too small.',
           'check-a-boot-between-ticks': 'Sample a point on an animated joint at the start, middle and end of a tick, in world coordinates.',
           'draw-a-cable-between-two-animated-characters': 'Follow a hand joint on each of two characters every frame, so both cable ends keep to the arcs the hands make.',
+          'trace-both-hands-through-a-swing': 'Sample a few joints at many times between ticks, with each shared parent sampled once, and leave the drawn pose alone.',
           'check-the-delivered-pixels': 'Read colours back from a held native run, test regions of the picture and set up a software adapter on Linux.',
+          'ship-a-mac-game': 'Verify the Metal shaders, preview the signed Mac app and package the game as a zip file for local testing.',
         },
       },
       {
@@ -534,10 +586,28 @@ export const sections: NavSection[] = [
         },
       },
       {
+        route: 'pitfalls',
+        path: '/docs/reference/pitfalls',
+        source: 'site/pages/pitfalls.md',
+        description: 'Look up an app problem by what you see on screen, from layout and lists to iOS navigation, input and tests.',
+        split: true,
+        sectionDescriptions: {
+          layout: 'Fix titles that push neighbours away, photos that fill a row, hidden text, collapsed widths and scroll areas that never scroll.',
+          'lists-and-scrolling': 'Keep state with the right row, scroll to a row that is not drawn yet and find out why the web refuses a list.',
+          'native-presentation-and-navigation-ios': 'Fix a missing iOS navigation bar title, overlapping screens, a skipped Cancel action, a box that stays in place instead of a sheet and a refused replace.',
+          actions: 'Find out why a press changes nothing, a clock stands still, a child component starts again or the wrong component opens.',
+          input: 'Fix a dialog that stays open after Save, Enter that does nothing, late field values and keys that never reach a phone.',
+          'drag-handles': 'Fix a photo that does not move, springs back on release, moves with its neighbours or works on only some hosts.',
+          'access-hatches': 'Change the UIKit view behind an element from Swift, and fix a hatch that does nothing or that another host refuses.',
+          websites: 'Fix static web builds that refuse an if in an action, buttons in a loop, a disabled button or a route with no page.',
+          'driving-and-testing': 'Know what a test without a host cannot see, and why a browser case is unknown or a resource stays pending.',
+        },
+      },
+      {
         route: 'contractFunctions',
         path: '/docs/reference/contract-functions',
         source: '@main/contract/reference/docs/contract-grammar.md',
-        description: 'Look up each standard Contract function with its result and an example, and the forms that read and write a collection.',
+        description: 'Look up standard Contract functions, collection operations and test steps, with examples and the commands that run each test.',
       },
       {
         route: 'controls',
@@ -599,6 +669,12 @@ export const sections: NavSection[] = [
         source: '@main/game/guide/CRATES.md',
         description: 'Add terrain, sky, scenes, music, foresight, picking or system text to a game, one crate at a time.',
       },
+      {
+        route: 'gamePitfalls',
+        path: '/docs/reference/game-pitfalls',
+        source: 'site/pages/game-pitfalls.md',
+        description: 'Fix taps that do not fire, repeated dice rolls, replays that differ, old saves with wrong values and games that stay blank on a phone.',
+      },
     ],
   },
   {
@@ -629,16 +705,16 @@ export const sections: NavSection[] = [
         route: 'contractCard',
         path: '/docs/agents/contract-card',
         source: '@main/contract/reference/CARD.md',
-        description: 'Every Contract function, tag, part and test step on one page, as contract vocab prints it.',
+        description: 'Contract functions, tags, parts and common test steps on one page, as contract vocab prints them.',
       },
     ],
   },
 ];
 
 export const searchSuggestions: { title: string; routes: string[] }[] = [
-  { title: 'Get started', routes: ['startHere', 'startHereSite', 'migration'] },
+  { title: 'Get started', routes: ['startHere', 'startHereSite', 'migration', 'porting'] },
   { title: 'Learn', routes: ['contractForHumans', 'packages', 'testing', 'platforms', 'data', 'interactions', 'forma', 'motion', 'modules'] },
-  { title: 'Reference', routes: ['commands', 'appManifest', 'contractGrammar', 'contractFunctions', 'elements', 'controls', 'webBuild', 'diagnostics', 'compilerDiagnostics', 'security'] },
+  { title: 'Reference', routes: ['commands', 'appManifest', 'contractGrammar', 'pitfalls', 'contractFunctions', 'elements', 'controls', 'webBuild', 'gamePitfalls', 'diagnostics', 'compilerDiagnostics', 'security'] },
   { title: 'For AI agents', routes: ['agents', 'contractCard'] },
 ];
 
@@ -712,7 +788,7 @@ export const homeCards: { route: string; path: string; title: string; descriptio
 
 export const agentRows: { title: string; detail: string; anchor: string }[] = [
   { title: 'Start prompt', detail: 'The one file to read first', anchor: 'start-prompt' },
-  { title: 'Contract lookup card', detail: 'Every function, tag and test step', anchor: 'look-up-the-language' },
+  { title: 'Contract lookup card', detail: 'Functions, tags and common test steps', anchor: 'look-up-the-language' },
   { title: 'Search these docs', detail: 'MCP server, /ask and WebMCP tools', anchor: 'search-these-docs' },
   { title: 'Markdown pages', detail: 'Add .md to any page URL', anchor: 'markdown-pages' },
   { title: 'llms.txt', detail: 'Every page in one index', anchor: 'llmstxt' },

@@ -121,6 +121,28 @@ function makeFakeGame() {
   return { dir, own: true, engine: ENGINE, name: 'fake-game' };
 }
 
+function pauseFirstReload() {
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const sources = [];
+  return {
+    started: started.promise,
+    release: release.resolve,
+    sources,
+    async build({ genDir, snapshotDir }) {
+      const source = readFileSync(join(snapshotDir, 'src/lib.rs'), 'utf8');
+      sources.push(source);
+      if (sources.length === 2) {
+        started.resolve();
+        await release.promise;
+      }
+      const artifact = join(genDir, 'game.bin');
+      writeFileSync(artifact, source);
+      return { ok: true, compileMs: 1, artifact };
+    },
+  };
+}
+
 describe('Slice 4 resident game dev loop (LLP 1183.009 & LLP 1229)', () => {
   test('parseDevArgs accepts valid flags and refuses unknown options', () => {
     expect(parseDevArgs([])).toEqual({ window: false, port: 8000, once: false });
@@ -129,6 +151,13 @@ describe('Slice 4 resident game dev loop (LLP 1183.009 & LLP 1229)', () => {
       port: 9012,
       once: true,
     });
+    expect(parseDevArgs(['--stdin', '--port', '0']).stdin).toBe(true);
+    for (const flag of ['--once', '--window']) {
+      expect(() => parseDevArgs([flag, '--stdin'])).toThrow(/--stdin/);
+    }
+    for (const port of ['', '3.5', '-1', '65536', '--stdin']) {
+      expect(() => parseDevArgs(['--port', port])).toThrow(/--port requires/);
+    }
     expect(() => parseDevArgs(['--bogus'])).toThrow(/game dev has no option "--bogus"/);
   });
 
@@ -255,32 +284,18 @@ describe('Slice 4 resident game dev loop (LLP 1183.009 & LLP 1229)', () => {
   test('three edits arriving mid-build supersede the stale build and commit only the newest edit (Law 7)', async () => {
     const game = makeFakeGame();
     const cacheRoot = makeTemp('exact-loop-sup-');
-    let releaseFirst;
-    let buildNum = 0;
-    const seenDigests = [];
-
+    const reload = pauseFirstReload();
     const loop = createLoopController({
       game,
       cacheRoot,
-      build: async ({ genDir, snap }) => {
-        buildNum += 1;
-        seenDigests.push(snap.digest);
-        if (buildNum === 2) {
-          await new Promise(r => {
-            releaseFirst = r;
-          });
-        }
-        const artifact = join(genDir, 'game.bin');
-        writeFileSync(artifact, snap.digest);
-        return { ok: true, compileMs: 1, artifact };
-      },
+      build: reload.build,
       spawnInstance: makeDoubleFactory(() => ({})),
     });
 
     await loop.start();
     writeFileSync(join(game.dir, 'src/lib.rs'), 'pub fn tick() -> u32 { 10 }\n');
     const firstReload = loop.notifyChange();
-    await Bun.sleep(10);
+    await reload.started;
 
     // Three edits arrive while build #2 is still in flight.
     writeFileSync(join(game.dir, 'src/lib.rs'), 'pub fn tick() -> u32 { 20 }\n');
@@ -290,12 +305,13 @@ describe('Slice 4 resident game dev loop (LLP 1183.009 & LLP 1229)', () => {
     writeFileSync(join(game.dir, 'src/lib.rs'), 'pub fn tick() -> u32 { 40 }\n');
     await loop.notifyChange();
 
-    releaseFirst();
+    reload.release();
     const finalRec = await firstReload;
     expect(finalRec.ok).toBe(true);
     // Build #2 was marked superseded; build #3 compiled the final edit (40).
     expect(loop.records.some(r => r.outcome === 'superseded')).toBe(true);
-    expect(buildNum).toBe(3);
+    expect(reload.sources).toHaveLength(3);
+    expect(reload.sources[2]).toBe('pub fn tick() -> u32 { 40 }\n');
 
     await loop.close();
   });
@@ -323,6 +339,14 @@ describe('Slice 4 resident game dev loop (LLP 1183.009 & LLP 1229)', () => {
     await loop.close();
   });
 
+  function previewLoop(game, cacheRoot, server) {
+    return createWebBuildLoop({
+      game, cacheRoot, webServer: server,
+      compileWasm: async ({ snapshotDir }) => ({ ok: true, artifactPath: join(snapshotDir, 'src/lib.rs') }),
+      generateSchema: async () => ({ ok: true, schemaSource: 'export {};' }),
+    });
+  }
+
   test('reload keeps the page bootstrap and substitutes the development host at its import', async () => {
     const game = makeFakeGame();
     const author = `<canvas></canvas>
@@ -336,10 +360,23 @@ window.game = open(document.querySelector('canvas')).then(game => {
 </script>`;
     mkdirSync(join(game.dir, 'web'), { recursive: true });
     writeFileSync(join(game.dir, 'web/index.html'), author);
-    const server = startWebReloadServer({ game, cacheRoot: makeTemp('exact-loop-input-') });
+    const cacheRoot = makeTemp('exact-loop-input-');
+    const descriptor = join(game.dir, 'page.mjs');
+    writeFileSync(descriptor, 'export default {};');
+    const server = startWebReloadServer({ game, cacheRoot, ...await loadPageShellOptions(game.dir) });
+    const loop = previewLoop(game, cacheRoot, server);
     try {
+      expect((await loop.trigger()).ok).toBe(true);
+      writeFileSync(join(game.dir, 'web/index.html'), '<title>In progress</title>');
+      expect(await (await fetch(server.url)).text()).toContain(author);
+      writeFileSync(descriptor, 'export default { keys: { KeyS: "start" } };');
+      writeFileSync(join(game.dir, 'web/index.html'), '<title>Rejected</title>');
+      expect((await loop.trigger()).ok).toBe(false);
       const html = await (await fetch(server.url)).text();
       expect(html).toContain(author);
+      writeFileSync(descriptor, 'export default {};');
+      expect((await loop.trigger()).ok).toBe(true);
+      expect(await (await fetch(server.url)).text()).toContain('<title>Rejected</title>');
       const host = await fetch(server.url + '/host.mjs');
       expect(host.status).toBe(200);
       expect(host.headers.get('content-type')).toContain('text/javascript');
@@ -362,19 +399,17 @@ window.game = open(document.querySelector('canvas')).then(game => {
       ['web/extra.js', 'text/javascript', 'window.loaded = 1;'],
     ];
     const names = files.map(([name]) => name);
-    writeFileSync(join(game.dir, 'page.mjs'), `export default { files: ${JSON.stringify(names)} };`);
+    writeFileSync(join(game.dir, 'page.mjs'), `export default { html: './web/index.html', files: ${JSON.stringify(names)} };`);
     for (const dir of [game.dir, dist]) {
       mkdirSync(join(dir, 'web'), { recursive: true });
       for (const [name, , body] of files) writeFileSync(join(dir, name), body);
     }
+    const entry = join(game.dir, 'web/index.html');
+    writeFileSync(entry, '<title>First</title>');
     writeFileSync(join(game.dir, 'web/private.js'), 'not declared');
     const server = startWebReloadServer({ game, cacheRoot, ...await loadPageShellOptions(game.dir) });
     const page = serve(0, dist);
-    const loop = createWebBuildLoop({
-      game, cacheRoot, webServer: server,
-      compileWasm: async ({ snapshotDir }) => ({ ok: true, artifactPath: join(snapshotDir, 'src/lib.rs') }),
-      generateSchema: async () => ({ ok: true, schemaSource: 'export {};' }),
-    });
+    const loop = previewLoop(game, cacheRoot, server);
     try {
       const first = await loop.trigger();
       for (const base of [server.url, page.url]) {
@@ -385,6 +420,15 @@ window.game = open(document.querySelector('canvas')).then(game => {
         }
         expect((await fetch(new URL('web/private.js', base))).status).toBe(404);
       }
+      const document = async () => (await fetch(server.url)).text();
+      expect(await document()).toContain('<title>First</title>');
+      expect((await fetch(server.url + '/web/index.html')).status).toBe(404);
+      writeFileSync(entry, '<title>Second</title>');
+      expect(await document()).toContain('<title>First</title>');
+      const second = await loop.trigger();
+      expect(second.gen).toBe(first.gen + 1);
+      expect(second.pageDigest).not.toBe(first.pageDigest);
+      expect(await document()).toContain('<title>Second</title>');
       const extra = new URL('./extra.js', new URL('web/app.mjs', server.url));
       rmSync(join(game.dir, 'web/extra.js'));
       symlinkSync('private.js', join(game.dir, 'web/extra.js'));
@@ -394,8 +438,8 @@ window.game = open(document.querySelector('canvas')).then(game => {
       rmSync(join(game.dir, 'web/extra.js'));
       writeFileSync(join(game.dir, 'web/extra.js'), 'window.loaded = 2;');
       const edit = await loop.trigger();
-      expect(edit.gen).toBe(first.gen + 1);
-      expect(edit.pageDigest).not.toBe(first.pageDigest);
+      expect(edit.gen).toBe(second.gen + 1);
+      expect(edit.pageDigest).not.toBe(second.pageDigest);
       expect(await (await fetch(extra)).text()).toBe('window.loaded = 2;');
       writeFileSync(join(game.dir, 'src/lib.rs'), 'pub fn tick() {}');
       expect((await loop.trigger()).pageDigest).toBe(edit.pageDigest);
@@ -454,6 +498,8 @@ window.game = open(document.querySelector('canvas')).then(game => {
       server.broadcast('generation', { gen: 1 });
       const [first] = await reconnect();
       expect(first).toContain('event: generation');
+      const session = JSON.parse(first.split('data: ')[1]).session;
+      expect(session).toBeTruthy();
       const id = first.match(/^id: (.+)$/m)?.[1];
       expect(id).toBeTruthy();
       // Receipt can precede a failed Wasm fetch. Only the shell knows whether a swap succeeded.
@@ -466,7 +512,7 @@ window.game = open(document.querySelector('canvas')).then(game => {
       expect(diagnostic).toContain('src/lib.rs:1');
       server.broadcast('generation', { gen: 2 });
       const [next] = await reconnect(id);
-      expect(next).toContain('data: {"gen":2}');
+      expect(JSON.parse(next.split('data: ')[1])).toEqual({ gen: 2, session });
       expect(next).not.toContain(id);
     } finally {
       server.stop();
@@ -674,6 +720,7 @@ for await (const chunk of Bun.stdin.stream()) {
     const cacheRoot = makeTemp('exact-web-dev-loop-');
     const shellOpts = await loadPageShellOptions(game.dir);
     expect(shellOpts).toEqual({
+      descriptor: readFileSync(join(game.dir, 'page.mjs'), 'utf8'),
       keyMap: { ArrowLeft: 'left', ArrowRight: 'right' },
       defaultArgs: { stride: 7 },
     });
@@ -739,6 +786,7 @@ for await (const chunk of Bun.stdin.stream()) {
       expect(maxConcurrentBuilds).toBe(1);
       expect(compiled).toEqual([original, newest]);
       expect(broadcasts.map(b => b.payload.gen)).toEqual([1]);
+      expect(broadcasts[0].payload.defaultArgs).toEqual({ stride: 7 });
       expect(broadcasts[0].payload.digest).toMatch(/^[0-9a-f]{64}$/);
       expect(schemas).toEqual([newest]);
       expect(result.gen).toBe(1);
@@ -893,7 +941,7 @@ for await (const chunk of Bun.stdin.stream()) {
     const cache = devCacheRoot(game.dir, env);
     let schemaRuns = 0;
     const run = args => dev(game, ['--port', '0', ...args], {
-      env,
+      env, input: new ReadableStream(),
       compileWasm: async ({ snapshotDir }) => {
         const interrupt = process.listeners('SIGINT').find(fn => !before.includes(fn));
         interrupt('SIGINT');
@@ -908,6 +956,7 @@ for await (const chunk of Bun.stdin.stream()) {
     });
     await expect(run(['--once'])).rejects.toThrow('interrupted');
     await run([]);
+    await run(['--stdin']);
     expect(schemaRuns).toBe(0);
     expect(process.listeners('SIGINT')).toEqual(before);
     expect(existsSync(join(cache, 'active-0'))).toBe(false);
@@ -978,6 +1027,44 @@ for await (const chunk of Bun.stdin.stream()) {
     }
   });
 
+  test('a failed first web build picks up a repair before any watcher notification', async () => {
+    for (const [edit, missingEngine] of [['fixed', false], ['fixed', true], ['unchanged', false], ['still broken', false]]) {
+      const game = makeFakeGame();
+      const cacheRoot = makeTemp('exact-startup-repair-');
+      const file = join(game.dir, 'src/lib.rs');
+      const artifactPath = join(cacheRoot, 'built.wasm');
+      writeFileSync(file, 'broken');
+      const builds = [], events = [];
+      const loop = createWebBuildLoop({
+        game,
+        cacheRoot,
+        webServer: { broadcast: name => events.push(name) },
+        compileWasm: async ({ snapshotDir }) => {
+          const source = readFileSync(join(snapshotDir, 'src/lib.rs'), 'utf8');
+          builds.push(source);
+          if (source === 'fixed') {
+            writeFileSync(artifactPath, source);
+            return { ok: true, artifactPath };
+          }
+          if (edit !== 'unchanged') writeFileSync(file, builds.length === 1 ? edit : 'fixed');
+          return { ok: false, stderr: source };
+        },
+        generateSchema: async () => ({ ok: true, schemaSource: '' }),
+      });
+      if (missingEngine) {
+        game.engine = join(cacheRoot, 'missing');
+        expect(await loop.trigger()).toMatchObject({ ok: false, stage: 'snapshot' });
+        expect(events.splice(0)).toEqual(['diagnostic']);
+        game.engine = ENGINE;
+      }
+      const result = await loop.trigger();
+      expect(builds).toEqual(edit === 'unchanged' ? ['broken'] : ['broken', edit]);
+      expect(result.ok).toBe(edit === 'fixed');
+      expect(events).toEqual(edit === 'fixed' ? ['generation'] : ['diagnostic']);
+      expect(loop.idle()).toBeNull();
+    }
+  });
+
   test.each(['successful', 'failed'])('a startup edit supersedes a %s compile before notification', async outcome => {
     const game = makeFakeGame();
     const cacheRoot = makeTemp('exact-loop-start-');
@@ -1003,6 +1090,115 @@ for await (const chunk of Bun.stdin.stream()) {
     const result = await loop.trigger();
     expect(events).toEqual(['fixed', 'generation']);
     expect(readFileSync(join(cacheRoot, result.wasmUrl), 'utf8')).toBe('fixed');
+  });
+
+  test('window commands wait for a newline and finish in order before EOF or quit', async () => {
+    for (const tail of ['quit\nrestart\n', 'restart']) {
+      const game = makeFakeGame();
+      const env = { EXACT_GAME_DEV_CACHE: makeTemp('exact-window-commands-') };
+      let starts = 0;
+      const reads = [];
+      const chunks = ['res', 'tart\r\n', tail, 'restart'];
+      const input = new ReadableStream({
+        pull(controller) {
+          reads.push(starts);
+          if (chunks.length) controller.enqueue(Buffer.from(chunks.shift()));
+          else controller.close();
+        },
+      }, { highWaterMark: 0 });
+      await dev(game, ['--window'], {
+        env, input,
+        compileNative: async ({ snapshotDir }) => ({ ok: true, artifactPath: join(snapshotDir, 'src/lib.rs') }),
+        spawnInstance: makeDoubleFactory(() => { starts++; }),
+      });
+      expect(starts).toBe(2);
+      expect(reads).toEqual(tail.startsWith('quit') ? [1, 1, 2] : [1, 1, 2, 2, 2]);
+      expect(input.locked).toBe(false);
+    }
+  });
+
+  test('web dev --stdin waits for a complete command and keeps the last successful batch', async () => {
+    const game = makeFakeGame();
+    const env = { EXACT_GAME_DEV_CACHE: makeTemp('exact-web-commands-') };
+    const cache = devCacheRoot(game.dir, env);
+    const source = join(game.dir, 'src/lib.rs');
+    const builds = [], warnings = [], replies = [];
+    let pipe;
+    const input = new ReadableStream({ start(controller) { pipe = controller; } });
+    const send = text => pipe.enqueue(Buffer.from(text));
+    writeFileSync(source, 'broken');
+    const timeout = setTimeout(() => pipe.error(new Error('missing reload reply')), 10_000);
+    await dev(game, ['--stdin', '--port', '0'], {
+      env, input,
+      output: {
+        error: message => warnings.push(message),
+        log(message) {
+          if (!message.startsWith('game dev: gen ')) return;
+          replies.push(message.split(' (')[0]);
+          if (replies.length === 1) {
+            writeFileSync(source, 'partial');
+            send('re');
+            writeFileSync(source, 'second');
+            send('load\n');
+          } else if (replies.length === 2) {
+            send('reload\n');
+          } else {
+            writeFileSync(source, 'next edit');
+            send('reload');
+            pipe.close();
+          }
+        },
+      },
+      compileWasm: async ({ snapshotDir }) => {
+        const artifactPath = join(snapshotDir, 'src/lib.rs');
+        const text = readFileSync(artifactPath, 'utf8');
+        builds.push(text);
+        if (text === 'broken') {
+          writeFileSync(source, 'partial');
+          send('\nunknown\n \r\nre');
+          setImmediate(() => {
+            writeFileSync(source, 'fixed');
+            send('load\r\nreload\n');
+          });
+          return { ok: false, stderr: 'bad first build' };
+        }
+        return { ok: true, artifactPath };
+      },
+      generateSchema: async () => ({ ok: true, schemaSource: 'export {};' }),
+    }).finally(() => clearTimeout(timeout));
+    expect(builds).toEqual(['broken', 'fixed', 'second']);
+    expect(replies).toEqual(['game dev: gen 1 ready', 'game dev: gen 2 ready', 'game dev: gen 2 unchanged']);
+    expect(warnings).toEqual(expect.arrayContaining([
+      'game dev: send reload on its own line',
+      expect.stringMatching(/bad first build\nfix: .*send reload to retry/),
+    ]));
+    expect(warnings).toHaveLength(2);
+    expect(readFileSync(join(cache, 'gen/1/fixture.wasm'), 'utf8')).toBe('fixed');
+    expect(readFileSync(join(cache, 'gen/2/fixture.wasm'), 'utf8')).toBe('second');
+    expect(existsSync(join(cache, 'gen/3'))).toBe(false);
+    expect(existsSync(join(cache, 'active-0'))).toBe(false);
+    expect(input.locked).toBe(false);
+  }, 15_000);
+
+  test('a broken input pipe drains the current build and releases the preview slot', async () => {
+    const game = makeFakeGame();
+    const env = { EXACT_GAME_DEV_CACHE: makeTemp('exact-web-error-') };
+    const slot = join(devCacheRoot(game.dir, env), 'active-0');
+    let pipe, held;
+    const input = new ReadableStream({ start(controller) { pipe = controller; } });
+    const session = dev(game, ['--stdin', '--port', '0'], {
+      env, input,
+      compileWasm: async () => {
+        pipe.error(new Error('read failed'));
+        await new Promise(resolve => setImmediate(resolve));
+        held = existsSync(slot);
+        return { ok: false, stderr: 'bad edit' };
+      },
+    });
+    await expect(session).rejects.toThrow('read failed');
+    expect(held).toBe(true);
+    expect(existsSync(slot)).toBe(false);
+    expect(input.locked).toBe(false);
   });
 
   test('web dev watches a standalone starter during the first broken build, while --once refuses it', async () => {
@@ -1059,7 +1255,6 @@ for await (const chunk of Bun.stdin.stream()) {
   test('createLoopController serializes close() and restart() against in-flight reload without TypeError or leaked instances', async () => {
     const game = makeFakeGame();
     const cacheRoot = makeTemp('exact-loop-race-');
-    let releaseBuild;
     const liveIds = new Set();
     let seq = 0;
 
@@ -1109,57 +1304,34 @@ for await (const chunk of Bun.stdin.stream()) {
       };
     };
 
-    // Case 1: close() called while notifyChange() is awaiting build -> no TypeError, zero live instances.
-    let buildNum = 0;
+    const duringClose = pauseFirstReload();
     const loop1 = createLoopController({
       game,
       cacheRoot,
-      build: async ({ genDir }) => {
-        buildNum += 1;
-        if (buildNum === 2) {
-          await new Promise(r => {
-            releaseBuild = r;
-          });
-        }
-        const artifact = join(genDir, 'game.bin');
-        writeFileSync(artifact, 'bin');
-        return { ok: true, compileMs: 1, artifact };
-      },
+      build: duringClose.build,
       spawnInstance: makeTrackedFactory(),
     });
     await loop1.start();
     const pendingReload = loop1.notifyChange();
-    await Bun.sleep(10);
+    await duringClose.started;
     const closing = loop1.close();
-    releaseBuild();
+    duringClose.release();
     await expect(Promise.all([pendingReload, closing])).resolves.toBeDefined();
     expect(loop1.active).toBeNull();
     expect(liveIds.size).toBe(0);
 
-    // Case 2: restart() called while notifyChange() is awaiting build -> serialized, exactly 1 live instance.
-    let buildNum2 = 0;
-    let releaseBuild2;
+    const duringRestart = pauseFirstReload();
     const loop2 = createLoopController({
       game,
       cacheRoot: makeTemp('exact-loop-race-restart-'),
-      build: async ({ genDir }) => {
-        buildNum2 += 1;
-        if (buildNum2 === 2) {
-          await new Promise(r => {
-            releaseBuild2 = r;
-          });
-        }
-        const artifact = join(genDir, 'game.bin');
-        writeFileSync(artifact, 'bin');
-        return { ok: true, compileMs: 1, artifact };
-      },
+      build: duringRestart.build,
       spawnInstance: makeTrackedFactory(),
     });
     await loop2.start();
     const reload2 = loop2.notifyChange();
-    await Bun.sleep(10);
+    await duringRestart.started;
     const restart2 = loop2.restart();
-    releaseBuild2();
+    duringRestart.release();
     const [rReload, rRestart] = await Promise.all([reload2, restart2]);
     expect(rReload.ok).toBe(true);
     expect(rRestart.ok).toBe(true);

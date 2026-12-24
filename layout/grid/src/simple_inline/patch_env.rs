@@ -24,16 +24,6 @@ pub(super) struct ItemCell {
     pub(super) col_end: u8,
 }
 
-#[inline]
-pub(super) fn rect_fits_in_box(ov: LayoutRect, off: LayoutPoint, size: LayoutSize) -> bool {
-    i64::from(off.x.raw()) + i64::from(ov.x.raw()) >= 0
-        && i64::from(off.y.raw()) + i64::from(ov.y.raw()) >= 0
-        && i64::from(off.x.raw()) + i64::from(ov.x.raw()) + i64::from(ov.width.raw())
-            <= i64::from(size.width.raw())
-        && i64::from(off.y.raw()) + i64::from(ov.y.raw()) + i64::from(ov.height.raw())
-            <= i64::from(size.height.raw())
-}
-
 /// When normalization drops the area basis, undo the margin subtraction
 /// only if the offer or a stretched border box still determines the area.
 /// Row recovery already knows the column width for percentage edges.
@@ -91,6 +81,7 @@ pub(super) struct PatchedItem {
     pub(super) offset: LayoutPoint,
     run: u64,
     in_slot: bool,
+    fitted: bool,
 }
 
 pub(super) struct PatchEnv<'a, 'b> {
@@ -130,8 +121,8 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
     }
 
     pub(super) fn item_eligible(&self, ch: NodeKey, cinfo: &NodeInfo<'_>) -> Option<(bool, bool)> {
-        self.solvers
-            .eligible(self.ctx.tree, self.s, self.calc, ch, cinfo)
+        let (tree, s) = (self.ctx.tree, self.s);
+        Some(self.solvers.eligible(tree, s, self.calc, ch, cinfo)?.0)
     }
 
     pub(super) fn expected_offset(
@@ -140,10 +131,10 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
         is_leaf: bool,
         area: [(i64, LayoutUnit); 2],
         sz: LayoutSize,
-    ) -> Option<(LayoutPoint, i64)> {
+    ) -> Option<LayoutPoint> {
         let fgeo =
             ItemGeometry::new((self.geom, self.s), (cs, is_leaf), area, false, self.calc).ok()?;
-        positioned_item_offset(&fgeo, cs, sz, self.calc)
+        Some(positioned_item_offset(&fgeo, cs, sz, self.calc)?.0)
     }
 
     pub(super) fn recover_row_h(
@@ -221,6 +212,7 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
             ItemGeometry::new((self.geom, self.s), (cs, is_leaf), area, false, self.calc).ok()?;
         let arena = self.ctx.arena;
         let slot = Some((self.pf, idx));
+        let fitted = fgeo.fit_inline;
         let (id, run, in_slot, child) = if has_kids {
             if fgeo.fit_inline {
                 return None;
@@ -243,19 +235,20 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
         };
         let placed = positioned_item_offset(&fgeo, cs, child.size, self.calc)
             .filter(|_| child.proof != HeightProof::Unproved);
-        let Some((offset, oy)) = placed else {
+        let Some((offset, flow)) = placed else {
             arena.release(id);
             return None;
         };
         // Removing a projection can change the exported line without resizing the item.
         let (height, lines) = (child.size.height, child.baselines);
-        super::record_baselines(baselines, idx, self.last_item, oy, height, lines);
+        super::record_baselines(baselines, idx, self.last_item, flow[1], height, lines);
         Some(PatchedItem {
             id,
             child,
             offset,
             run,
             in_slot,
+            fitted,
         })
     }
 
@@ -273,7 +266,7 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
         let is_leaf = info.children.is_empty() && info.has_leaf;
         let ry = self
             .expected_offset(info.style, is_leaf, [(0, cw), (0, rh)], sz)
-            .map(|(zero_off, _)| i64::from(jp.offset.y.raw()) - i64::from(zero_off.y.raw()));
+            .map(|zero_off| i64::from(jp.offset.y.raw()) - i64::from(zero_off.y.raw()));
         Some((rh, ry))
     }
 
@@ -300,6 +293,7 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
                     row_auto,
                 ),
                 (item.id, item.run),
+                (item.fitted, false),
             );
         }
         list.replace(

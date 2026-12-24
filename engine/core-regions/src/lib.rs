@@ -63,15 +63,10 @@ impl<'a> Item<'a> {
         track: Option<&'a dyn Fn(template::WindowRead)>,
     ) -> Self {
         Self {
-            region: None,
-            value: None,
-            index: None,
-            outer,
             context: context.clone(),
-            initializing: Default::default(),
             track_owned: true,
-            forward_siblings: false,
             track,
+            ..Self::branch(outer, None, None)
         }
     }
 
@@ -114,7 +109,7 @@ macro_rules! forward_reads {
             derive, resource, mutation, resource_failure, mutation_failure,
             clock, routes, refuse, reads,
         );
-        exact_core_eval::forward_scope!($outer; executable);
+        exact_core_eval::forward_scope!($outer; executable, slot_changes);
     };
 }
 pub(crate) use forward_reads;
@@ -273,7 +268,7 @@ impl Scope for ComponentFrame<'_> {
                     }
                     return Ok(Some(value.clone()));
                 }
-                if depth >= 64 {
+                if depth >= exact_core_eval::MAX_CALL_DEPTH {
                     return Err(Trap::CallDepth { pc });
                 }
                 let prior = self.outer.reads().map(core::mem::take);
@@ -560,6 +555,7 @@ impl Region {
         let mut keys = Keys::default();
         let mut budget = Budget(0);
         let key_pc = key.return_pc();
+        let direct_item_key = key.direct_item0();
         for (index, value) in items.iter().enumerate() {
             if keys.ends.is_empty() {
                 if let Some(bytes) = kept.stands(index, value) {
@@ -567,15 +563,25 @@ impl Region {
                     continue;
                 }
             }
-            let mut frame = Own {
-                frame: Item::row(scope, Some(region), value, index),
-                beyond: core::cell::Cell::new(false),
+            let (raw, bytes, own) = if let Some(field) = direct_item_key {
+                let raw = match field {
+                    Some(i) => exact_core_eval::op::record_field(value, i, 3)?,
+                    None => value.clone(),
+                };
+                let bytes = raw.text_len().saturating_add(24);
+                budget.charge_pc(bytes, key_pc)?;
+                (raw, bytes, true)
+            } else {
+                let mut frame = Own {
+                    frame: Item::row(scope, Some(region), value, index),
+                    beyond: core::cell::Cell::new(false),
+                };
+                // A key is charged as it is read, before its type is checked, as a whole
+                // render charges it: a key that crosses the budget and is not a key at all
+                // refuses for its size.
+                let (raw, bytes) = self.raw(key, p, &mut frame, &mut scratch, &mut budget)?;
+                (raw, bytes, !frame.beyond.get())
             };
-            // A key is charged as it is read, before its type is checked, as a whole
-            // render charges it: a key that crosses the budget and is not a key at all
-            // refuses for its size.
-            let (raw, bytes) = self.raw(key, p, &mut frame, &mut scratch, &mut budget)?;
-            let own = !frame.beyond.get();
             let standing = keys
                 .ends
                 .is_empty()
@@ -585,6 +591,12 @@ impl Region {
                 id
             } else {
                 keys.push(key_pc, &raw)?;
+                if keys.ends.len() == 1 {
+                    let remaining = items.len() - index - 1;
+                    keys.ends.reserve(remaining);
+                    keys.text.reserve(remaining.saturating_mul(12));
+                    keyed.reserve(remaining + 1);
+                }
                 String::new()
             };
             keyed.push((
@@ -807,6 +819,9 @@ impl Keys {
         prefix: usize,
     ) -> impl Iterator<Item = alloc::borrow::Cow<'a, str>> {
         use alloc::borrow::Cow;
+        #[cfg(not(exact_core_no_std))]
+        let mut counts = std::collections::HashMap::with_capacity(prefix + self.ends.len());
+        #[cfg(exact_core_no_std)]
         let mut counts = BTreeMap::new();
         for i in 0..prefix {
             let id = kept.at(i);
@@ -822,7 +837,7 @@ impl Keys {
         self.ends.iter().map(move |&end| {
             let key = &self.text[start..end];
             start = end;
-            let n = counts.entry(key).or_default();
+            let n = counts.entry(key).or_insert(0usize);
             let id = if *n == 0 {
                 Cow::Borrowed(key)
             } else {
@@ -834,3 +849,6 @@ impl Keys {
     }
 }
 pub mod mounted;
+
+#[cfg(test)]
+mod tests;

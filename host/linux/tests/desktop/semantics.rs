@@ -74,11 +74,12 @@ fn mount(c: &Control) -> Native {
 }
 
 fn mount_with(cache: &native::Mounts, c: &Control) -> Native {
-    let mut native = Native::create(
+    let mut native = Native::bind(
         c,
         mpsc::channel().0,
         Rc::default(),
         cache,
+        None,
         #[cfg(feature = "providers")]
         &Default::default(),
     )
@@ -112,6 +113,27 @@ fn seeded_desktop_roles_keep_native_control_semantics() {
         if c.kind == Kind::Box {
             assert!(!widget.is_focusable());
         }
+    }
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_text_takes_the_size_the_engine_measured() {
+    use gtk4::Orientation::{Horizontal, Vertical};
+    let mut controls = directory();
+    let home = controls.iter_mut().find(|c| c.name == "Home").unwrap();
+    let (wide, tall) = (home.rect.w, home.rect.h);
+    let mut native = mount(home);
+    let label = native.widget.clone().downcast::<gtk4::Label>().unwrap();
+    for (w, h) in [(wide, tall), (wide / 2, tall + 20), (wide + 30, tall / 2)] {
+        (home.rect.w, home.rect.h) = (w, h);
+        native.apply(home, 0, &mut Default::default());
+        assert_eq!(label.measure(Horizontal, -1).1, w);
+        assert_eq!(label.measure(Vertical, w).1, h);
+        label.allocate(w, h, -1, None);
+        assert_eq!(label.layout().width(), w * pango::SCALE);
+        let spare = h - label.layout().pixel_size().1;
+        assert_eq!(label.layout_offsets().1, (spare / 2).max(0), "{h}");
     }
 }
 
@@ -160,6 +182,46 @@ fn seeded_desktop_roles_reuse_clears_stale_semantics() {
     item.state = 0;
     native.apply(item, 0, &mut Default::default());
     assert!(!gtk4::test_accessible_has_state(&native.widget, expanded));
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_scroll_content_follows_the_document_allocation() {
+    let (tx, _) = mpsc::channel();
+    let target = Target {
+        visit: 1,
+        node: 2,
+        generation: 1,
+    };
+    let port = scroll::Scroll::new(target, tx);
+    let document = port.content.parent().unwrap();
+    let row = Button::new();
+    row.set_size_request(510, 41);
+    port.content.put(&row, 0., 590.);
+    let window = gtk4::Window::builder().child(&port.window).build();
+    window.present();
+    for (width, height) in [(320, 600), (640, 960), (299, 620)] {
+        port.apply(&Port {
+            extent: (width, height),
+            hide_bars: true,
+            joins_press: false,
+            quiet: None,
+            rows: None,
+            program: None,
+            snap: Default::default(),
+        });
+        document.allocate(width, height, -1, None);
+        assert_eq!(
+            (port.content.width(), port.content.height()),
+            (width, height)
+        );
+        let bounds = row.compute_bounds(&document).unwrap();
+        assert_eq!((bounds.x(), bounds.y()), (0., 590.));
+        assert_eq!((bounds.width(), bounds.height()), (510., 41.));
+        let hit = document.pick(40., 597., gtk4::PickFlags::DEFAULT);
+        assert_eq!(hit.as_ref(), Some(row.upcast_ref::<Widget>()));
+    }
+    window.destroy();
 }
 
 #[gtk4::test]
@@ -955,11 +1017,12 @@ fn seeded_pressable_owns_its_face_and_keyboard_focus() {
         c.kind = kind;
         c.group = group;
         c.role = role;
-        let mut control = Native::create(
+        let mut control = Native::bind(
             c,
             tx.clone(),
             Rc::new(Cell::new(0)),
             &mounts,
+            None,
             #[cfg(feature = "providers")]
             &views::Registry::default(),
         )
@@ -999,6 +1062,114 @@ fn seeded_pressable_owns_its_face_and_keyboard_focus() {
     }
 }
 
+fn button_window(input: Sender<Action>) -> WindowState {
+    let root = gtk4::Overlay::new();
+    let window = Window::builder().child(&root).build();
+    let fixed = Fixed::new();
+    root.set_child(Some(&fixed));
+    WindowState {
+        #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
+        projected: canvas::Display::new(unbounded().0, false),
+        #[cfg(feature = "transfers")]
+        transfers: drag::Controller::new(&root, input.clone(), Default::default()),
+        #[cfg(feature = "commands")]
+        commands: None,
+        #[cfg(feature = "commands")]
+        workspace: None,
+        gesture: None,
+        reorder: None,
+        receipt: Rc::default(),
+        name: String::new(),
+        url: String::new(),
+        ground: glib::Object::new(),
+        #[cfg(feature = "world-trial")]
+        game_output: None,
+        fixed,
+        layers: layers::Display::new(&root, &window, input.clone()),
+        editors: Rc::default(),
+        body: gtk4::ScrolledWindow::new(),
+        card: Rc::new(native::DialogSlot::new(&root)),
+        card_background: Default::default(),
+        mounts: Default::default(),
+        return_to: None,
+        back: None,
+        visit: Rc::default(),
+        serial: Rc::default(),
+        widgets: HashMap::new(),
+        spare: None,
+        sources: Default::default(),
+        #[cfg(feature = "providers")]
+        views: Default::default(),
+        window,
+        input,
+    }
+}
+
+fn label_matches(widget: &Widget, expected: &std::ffi::CStr) -> bool {
+    use gtk4::ffi;
+    // GTK's variadic label check takes a C string and returns an owned mismatch.
+    unsafe {
+        let mismatch: Option<glib::GString> =
+            glib::translate::from_glib_full(ffi::gtk_test_accessible_check_property(
+                widget.upcast_ref::<gtk4::Accessible>().as_ptr(),
+                ffi::GTK_ACCESSIBLE_PROPERTY_LABEL,
+                expected.as_ptr(),
+            ));
+        mismatch.is_none()
+    }
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_button_joins_the_parent_with_its_size_and_state() {
+    for (x, y) in [(0, 0), (-7, 43)] {
+        let (host, target) = counter();
+        let mut frames = replies(
+            host,
+            [Action::Presented(1), Action::Press(target), Action::End],
+        )
+        .into_iter();
+        let mut frame = frames.next().unwrap();
+        frame.controls.retain(|c| c.target == target);
+        let c = &mut frame.controls[0];
+        c.rect.x = x;
+        c.rect.y = y;
+        c.enabled = false;
+        let rect = c.rect;
+        let (tx, rx) = mpsc::channel();
+        let mut state = button_window(tx);
+        let first = Rc::new(Cell::new(None));
+        let observed = first.clone();
+        let children = state.fixed.observe_children();
+        children.connect_items_changed(move |list, at, _, added| {
+            if added != 0 && observed.get().is_none() {
+                let child = list.item(at).and_downcast::<Widget>().unwrap();
+                observed.set(Some((
+                    child.width_request(),
+                    child.height_request(),
+                    child.is_sensitive(),
+                    label_matches(&child, c"Advance"),
+                )));
+            }
+        });
+        state.present(frame).unwrap();
+        assert_eq!(first.get(), Some((rect.w, rect.h, false, true)));
+        let button = state.widgets[&target].widget.clone();
+        let pos = state
+            .fixed
+            .child_transform(&button)
+            .map(|t| t.to_translate())
+            .unwrap_or_default();
+        assert_eq!(pos, (x as f32, y as f32));
+        state.present(frames.next().unwrap()).unwrap();
+        assert_eq!(state.widgets[&target].widget, button);
+        assert!(button.is_sensitive());
+        button.downcast_ref::<Button>().unwrap().emit_clicked();
+        assert!(matches!(rx.try_recv(), Ok(Action::Press(t)) if t == target));
+        state.window.destroy();
+    }
+}
+
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn seeded_pressable_click_keeps_its_generation() {
@@ -1015,11 +1186,12 @@ fn seeded_pressable_click_keeps_its_generation() {
     let (tx, rx) = mpsc::channel();
     let mounts = native::Mounts::default();
     let bind = |c: &Control| {
-        let mut native = Native::create(
+        let mut native = Native::bind(
             c,
             tx.clone(),
             Rc::default(),
             &mounts,
+            None,
             #[cfg(feature = "providers")]
             &Default::default(),
         )
@@ -1064,11 +1236,12 @@ fn seeded_bare_caption_shares_only_matching_runs_in_one_window() {
     let controls = replies(host, [Action::End]).remove(0).controls;
     let mut sources = raster::Sources::default();
     let bind = |c: &Control, sources: &mut raster::Sources| {
-        let mut button = Native::create(
+        let mut button = Native::bind(
             c,
             mpsc::channel().0,
             Rc::default(),
             &Default::default(),
+            None,
             #[cfg(feature = "providers")]
             &Default::default(),
         )

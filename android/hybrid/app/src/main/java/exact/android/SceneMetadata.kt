@@ -1,8 +1,15 @@
 package exact.android
 
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.RenderNode
 import android.os.Build
+import android.text.StaticLayout
 import android.view.accessibility.AccessibilityNodeInfo
 import java.nio.ByteBuffer
+
+const val VECTOR_TAIL_MAGIC = 0x45585643
+const val ENTRIES_TAIL_MAGIC = 0x454E5452
 
 class ReorderSlotMeta(
     val rowNode: Int,
@@ -42,6 +49,190 @@ data class SceneEntry(
     val isBackIncoming: Boolean = false,
 )
 
+const val FIT_FILL = 0
+const val FIT_CONTAIN = 1
+const val FIT_COVER = 2
+const val FIT_NONE = 3
+const val FIT_SCALE_DOWN = 4
+
+class SceneNode(var id: Int) : ControlNode() {
+    var generation: Int = 0
+    var kind: Int = KIND_BOX
+    var role: Int = 0
+    var flags: Int = 0
+    var parentId: Int = 0
+    var x: Float = 0f
+    var y: Float = 0f
+    internal var layoutSample: DoubleArray? = null
+    var width: Float = 0f
+    var height: Float = 0f
+
+    var bgColor: Int = 0
+    var borderTop: Float = 0f
+    var borderRight: Float = 0f
+    var borderBottom: Float = 0f
+    var borderLeft: Float = 0f
+    var borderColorTop: Int = 0
+    var borderColorRight: Int = 0
+    var borderColorBottom: Int = 0
+    var borderColorLeft: Int = 0
+    var radiusTL: Float = 0f
+    var radiusTR: Float = 0f
+    var radiusBR: Float = 0f
+    var radiusBL: Float = 0f
+
+    var textColor: Int = 0
+    val hasTextColor: Boolean get() = (textFlags and 16) != 0
+    var fontSize: Float = 0f
+    var fontWeight: Int = 400
+    var fontFamily: Int = 0
+    var textFlags: Int = 0
+    var maxLines: Int = 0
+    val isPointerNone: Boolean get() = (textFlags and 32) != 0
+    val italic: Boolean get() = (textFlags and 2) != 0
+    val singleLine: Boolean get() = (textFlags and 64) != 0
+    val ellipsize: Boolean get() = (textFlags and 128) != 0
+
+    fun layoutText(source: String): String =
+        if (singleLine) source.replace('\n', ' ').replace('\r', ' ') else source
+
+    var lineHeight: Float = 0f
+    var letterSpacing: Float = 0f
+    var textAlign: Int = 0
+    val tabularNums: Boolean get() = (textFlags and 1) != 0
+    var opacity: Float = 1f
+    var objectFit: Int = FIT_FILL
+
+    var clipEnabled: Boolean = false
+    var clipX: Float = 0f
+    var clipY: Float = 0f
+    var clipW: Float = 0f
+    var clipH: Float = 0f
+
+    var contentWidth: Float = 0f
+    var contentHeight: Float = 0f
+    @JvmField internal var scrollFlags: Byte = 0
+    val reportsScrollX: Boolean get() = scrollFlags.toInt() and 2 != 0
+    val reportOffset: Float get() = if (reportsScrollX) scrollX else scrollY
+    var quietLo: Float = Float.POSITIVE_INFINITY
+    var quietHi: Float = Float.NEGATIVE_INFINITY
+    var inert: Boolean = false
+    var axValue: Int = 0
+    internal var lastApplyStamp: Long = 0
+    internal var posnSeenStamp: Long = 0
+
+    var children: IntArray = EMPTY_INTS
+    var text: String = ""
+    var label: String = ""
+    var testId: String = ""
+    var imageUrl: String = ""
+    var placeholder: String = ""
+    internal var fieldHints: FieldHints? = null
+    internal var mountedAt = 0L
+    internal var inputToken: Any? = null
+    internal fun inputIdentity(): Any = inputToken ?: Any().also { inputToken = it }
+    internal var motion: CanvasMotion? = null
+    var gestureSpec: String = ""
+    var gestureStyleMask: Int = 0
+    var gestureAuthoredTx: Float = 0f
+    var gestureAuthoredTy: Float = 0f
+    var gestureAuthoredScale: Float = 1f
+    var gestureAuthoredRot: Float = 0f
+    var gestureAuthoredOpacity: Float = 1f
+    var gestureAuthoredHeight: Float = 0f
+    var isReorderHandle: Boolean = false
+    var reorderHandleDisabled: Boolean = false
+    var reorderRowNode: Int = 0
+    var reorderListNode: Int = 0
+
+    // Platform-owned scroll state for scrollable containers.
+    var scrollX: Float = 0f
+    var scrollY: Float = 0f
+
+    // Cached HWUI display list for list rows and static panels.
+    var renderNode: RenderNode? = null
+    var renderDirty: Boolean = true
+
+    // Cached StaticLayout & single-line fast-path metrics for text nodes.
+    var cachedLayout: StaticLayout? = null
+    var cachedLayoutWidthPx: Int = -1
+    var singleLineState: Int = 0 // 0=unknown, 1=single-line drawText, 2=needs StaticLayout
+    var singleLineWidthPx: Float = 0f
+
+    // Cached BitmapShader for rounded image nodes.
+    var cachedShader: BitmapShader? = null
+    var cachedShaderBmp: Bitmap? = null
+    var cachedShaderW: Float = -1f
+    var cachedShaderH: Float = -1f
+    var cachedShaderFit: Int = -1
+
+    val isScrollable: Boolean get() = (flags and FLAG_SCROLLS) != 0
+    val isPressable: Boolean get() = (flags and FLAG_PRESSABLE) != 0
+    val isEditable: Boolean get() = (flags and FLAG_EDITABLE) != 0 || kind == KIND_FIELD
+    val isDisabled: Boolean get() = (flags and FLAG_DISABLED) != 0
+    val isFieldReadonly: Boolean get() = (flags and FLAG_FIELD_READONLY) != 0
+    val isReadonlyField: Boolean get() = isFieldReadonly
+    val hasFieldPolicy: Boolean get() = (flags and FLAG_FIELD_POLICY) != 0
+    val listensFieldFocus: Boolean get() = (flags and FLAG_FIELD_FOCUS) != 0
+    val listensFieldBlur: Boolean get() = (flags and FLAG_FIELD_BLUR) != 0
+    val acceptsSubmit: Boolean get() = (flags and FLAG_FIELD_SUBMIT) != 0
+    val isFieldBare: Boolean get() = (flags and FLAG_FIELD_BARE) != 0
+    val isFieldMultiline: Boolean get() = (flags and FLAG_FIELD_MULTILINE) != 0
+    val isAxSelected: Boolean get() = (flags and FLAG_AX_SELECTED) != 0
+    val isAxChecked: Boolean get() = (flags and FLAG_AX_CHECKED) != 0
+    val isAxPressed: Boolean get() = (flags and FLAG_AX_PRESSED) != 0
+    val isAxExpanded: Boolean get() = (flags and FLAG_AX_EXPANDED) != 0
+    val isAxHidden: Boolean get() = (flags and FLAG_AX_HIDDEN) != 0
+    val isCovered: Boolean get() = (flags and FLAG_COVERED) != 0
+    val isDialogRoot: Boolean get() = (flags and FLAG_DIALOG_ROOT) != 0
+    val isAxLiveOff: Boolean get() = (flags and FLAG_AX_LIVE_OFF) == FLAG_AX_LIVE_OFF
+    val isAxLivePolite: Boolean get() = (flags and FLAG_AX_LIVE_OFF) == FLAG_AX_LIVE_POLITE
+    val isAxLiveAssertive: Boolean get() = (flags and FLAG_AX_LIVE_OFF) == FLAG_AX_LIVE_ASSERTIVE
+    val isAxLive: Boolean get() = LiveRegionTracker.liveRegionModeOf(this) != 0
+    val isAxInvalid: Boolean get() = (flags and FLAG_AX_INVALID) != 0
+    val isAxValued: Boolean get() = (flags and FLAG_AX_VALUED) != 0
+    val isAxCollapsed: Boolean get() = (flags and FLAG_AX_COLLAPSED) != 0 && !isAxExpanded
+    val maxScrollX: Float get() = (contentWidth - width).coerceAtLeast(0f)
+    val maxScrollY: Float get() = (contentHeight - height).coerceAtLeast(0f)
+    val canScrollX: Boolean get() = isScrollable && maxScrollX > 0.5f
+    val canScrollY: Boolean get() = isScrollable && maxScrollY > 0.5f
+
+    fun reset(newId: Int) {
+        inputToken = null
+        if (NATIVE_CONTROLS) nativeControl = false
+        layoutSample = null
+        id = newId
+        generation = 0; kind = KIND_BOX; role = 0; flags = 0; parentId = 0
+        x = 0f; y = 0f; width = 0f; height = 0f
+        if (MATERIAL_BACKDROPS) resetBackdrop(0L)
+        bgColor = 0; borderTop = 0f; borderRight = 0f; borderBottom = 0f; borderLeft = 0f
+        borderColorTop = 0; borderColorRight = 0; borderColorBottom = 0; borderColorLeft = 0
+        radiusTL = 0f; radiusTR = 0f; radiusBR = 0f; radiusBL = 0f
+        letterSpacing = 0f
+        textColor = 0; fontSize = 0f; fontWeight = 400; fontFamily = 0; textFlags = 0; maxLines = 0; lineHeight = 0f
+        textAlign = 0; opacity = 1f; objectFit = FIT_FILL
+        clipEnabled = false; clipX = 0f; clipY = 0f; clipW = 0f; clipH = 0f
+        contentWidth = 0f; contentHeight = 0f
+        scrollFlags = 0
+        quietLo = Float.POSITIVE_INFINITY; quietHi = Float.NEGATIVE_INFINITY
+        inert = false; axValue = 0; lastApplyStamp = 0; posnSeenStamp = 0; children = if (PAINT_ORDER) resetOrder() else EMPTY_INTS
+        text = ""; label = ""; testId = ""; imageUrl = ""; placeholder = ""
+        fieldHints = null
+        motion = null
+        gestureSpec = ""
+        gestureStyleMask = 0; gestureAuthoredTx = 0f; gestureAuthoredTy = 0f
+        gestureAuthoredScale = 1f; gestureAuthoredRot = 0f; gestureAuthoredOpacity = 1f; gestureAuthoredHeight = 0f
+        isReorderHandle = false; reorderHandleDisabled = false; reorderRowNode = 0; reorderListNode = 0
+        scrollX = 0f; scrollY = 0f; renderDirty = true
+        cachedLayout = null; cachedLayoutWidthPx = -1; singleLineState = 0; singleLineWidthPx = 0f
+        cachedShader = null; cachedShaderBmp = null; cachedShaderW = -1f; cachedShaderH = -1f; cachedShaderFit = -1
+    }
+
+    companion object {
+        val EMPTY_INTS = IntArray(0)
+    }
+}
+
 internal fun SceneNode.readTextStyle(buf: ByteBuffer) {
     textColor = buf.int
     fontSize = buf.float
@@ -62,7 +253,7 @@ internal fun SceneNode.readTextStyle(buf: ByteBuffer) {
 }
 
 internal fun accessibilityClassNameOf(node: SceneNode): String = when (node.role) {
-    ROLE_BUTTON, ROLE_LINK, ROLE_MENUITEM -> "android.widget.Button"
+    ROLE_BUTTON, ROLE_MENUITEM -> "android.widget.Button"
     ROLE_TEXTBOX, ROLE_SEARCHBOX -> "android.widget.EditText"
     ROLE_CHECKBOX, ROLE_MENUITEM_CHECKBOX -> "android.widget.CheckBox"
     ROLE_SWITCH -> "android.widget.Switch"
@@ -73,7 +264,7 @@ internal fun accessibilityClassNameOf(node: SceneNode): String = when (node.role
     ROLE_TAB -> "android.widget.TabWidget"
     ROLE_LIST, ROLE_LISTBOX, ROLE_MENU -> "android.widget.ListView"
     ROLE_IMAGE -> "android.widget.ImageView"
-    ROLE_HEADING, ROLE_TEXT -> "android.widget.TextView"
+    ROLE_HEADING, ROLE_LINK, ROLE_TEXT -> "android.widget.TextView"
     else -> when {
         node.isEditable -> "android.widget.EditText"
         node.isPressable -> "android.widget.Button"
@@ -143,7 +334,7 @@ internal data class FieldHints(
     val left: Float = 0f,
     val scrollMarginTop: Float = 0f,
     val scrollMarginBottom: Float = 0f,
-)
+) : FieldLengthHints()
 
 internal fun ByteBuffer.readFieldHints(tag: Int): FieldHints {
     if (tag == 7) {
@@ -151,15 +342,20 @@ internal fun ByteBuffer.readFieldHints(tag: Int): FieldHints {
         val imagePadding = float
         return FieldHints(traits, 0, float, float, float, float, scrollMarginTop = imagePadding)
     }
-    val traits = int
+    val packed = int
     val color = int
+    val caretBit = 1 shl 20
+    val caret = if (CARET_COLOR && packed and caretBit != 0) int else null
+    val traits = if (caret == null) packed else packed and caretBit.inv()
     val above = if (tag >= 5) float else 0f
     val below = if (tag >= 5) float else 0f
-    return if (tag == 3 || tag == 6) {
+    val hints = if (tag == 3 || tag == 6) {
         FieldHints(traits, color, float, float, float, float, above, below)
     } else {
         FieldHints(traits, color, scrollMarginTop = above, scrollMarginBottom = below)
     }
+    if (CARET_COLOR) hints.caretColor = caret
+    return hints
 }
 
 internal fun SceneState.beginFieldMounts(whole: Boolean): Map<Int, Int>? {
@@ -231,7 +427,10 @@ internal fun SceneState.readScrollRequest(node: SceneNode, geometry: Int, buf: B
     check(node.isScrollable && left?.isFinite() != false && top?.isFinite() != false)
     val requests = scrollRequests ?: HashMap<Int, ScrollRequest>().also { scrollRequests = it }
     val previous = requests[node.id]?.takeIf { it.generation == node.generation }
-    return ScrollRequest(node.generation, left, top, applyStamp, node.reportsScrollX, previous).also { requests[node.id] = it }
+    return ScrollRequest(node.generation, left, top, applyStamp, node.reportsScrollX, previous).also {
+        if (SCROLL_SNAP) cancelSnapSettle(node, it.writeX, it.writeY)
+        requests[node.id] = it
+    }
 }
 
 internal fun SceneNode.applyScrollBounds(saved: SavedScroll?, request: ScrollRequest?, deferY: Boolean): Boolean {
@@ -252,63 +451,126 @@ internal fun SceneNode.applyScrollBounds(saved: SavedScroll?, request: ScrollReq
     return scrollX != beforeX || scrollY != beforeY
 }
 
+// A document change can reuse both the numeric ID and the generation.
+internal class ScrollOwner(node: SceneNode, val throughFade: Boolean = false, val settled: Boolean = false) {
+    val id = node.id
+    val generation = node.generation
+    val across = node.reportsScrollX
+    private val token = node.inputIdentity()
+
+    fun matches(node: SceneNode) = node.id == id && node.generation == generation &&
+        node.inputToken === token && node.reportsScrollX == across
+}
+
 // A distant write can leave all mounted rows outside the viewport. Queue
 // the owner so a reveal in this publication can still change its offset.
 internal fun SceneState.queueScrollWrites(
-    pending: LinkedHashMap<Int, Pair<Int, Boolean>>?, root: Int,
-): LinkedHashMap<Int, Pair<Int, Boolean>>? {
+    pending: LinkedHashMap<Int, ScrollOwner>?, root: Int,
+): LinkedHashMap<Int, ScrollOwner>? {
     var reports = pending
     for ((id, request) in scrollRequests ?: return reports) {
         if (!request.reportDue) continue
         val node = nodes[id] ?: continue
-        if (!canReplayScroll(node, root)) continue
+        if (node.generation != request.generation || !canReplayScroll(node, root)) continue
         request.reportDue = false
         // Placement reports authored vertical writes when it commits the mount.
         if (LIST_PLACEMENT && !node.reportsScrollX && placements.owns(node)) continue
         if (reports == null) reports = LinkedHashMap()
-        reports[id] = request.generation to node.reportsScrollX
+        reports[id] = ScrollOwner(node, settled = true)
     }
     return reports
 }
 
 // Only the canvas that presents the entire chain can settle a scroll.
-internal inline fun SceneState.walkScrollChain(start: SceneNode, root: Int, visit: (SceneNode) -> Unit): Boolean {
+internal inline fun SceneState.walkScrollChain(
+    start: SceneNode, root: Int, captured: Boolean = false, visit: (SceneNode) -> Unit,
+): Boolean {
     var node = start
     var depth = 0
+    // The captured target already carries effective inertness up to its modal boundary.
+    var aboveModal = false
     while (true) {
-        if (node.isCovered || node.inert || node.opacity <= 0f || ++depth > nodes.size) return false
+        if (node.isCovered || ++depth > nodes.size || (node === start && node.inert)) return false
+        if (!captured && (node.opacity <= 0f || (node.inert && !aboveModal))) return false
         if (node.isDialogRoot && node.id != root) return false
         visit(node)
         if (root != 0 && node.id == root) return true
+        if (!captured && !aboveModal && entryByNode.isNotEmpty()) {
+            val entry = entryByNode[node.id]
+            aboveModal = entry != null && (entry.modalGroup != 0 || entry.presentation == PRESENTATION_SHEET)
+        }
         if (node.parentId == 0) return root == 0 && node.id in roots
         node = nodes[node.parentId] ?: return false
     }
 }
 
 // An immediate send for another owner leaves the quiet drag deferred until it settles.
-internal fun MutableMap<Int, Pair<Int, Boolean>>.nextDeferred(
-    current: Int, generation: Int, across: Boolean, incoming: Int, defer: Boolean,
-): Int {
-    remove(incoming)
-    if (!defer) return if (current == incoming) 0 else current
-    if (current != incoming && current != 0) put(current, generation to across)
+internal fun MutableMap<Int, ScrollOwner>.nextDeferred(
+    current: ScrollOwner?, incoming: ScrollOwner, defer: Boolean,
+): ScrollOwner? {
+    remove(incoming.id)
+    if (!defer) return current?.takeUnless { it.id == incoming.id }
+    if (current != null && current.id != incoming.id) put(current.id, current)
     return incoming
 }
 
-internal fun SceneState.canReplayScroll(node: SceneNode, root: Int): Boolean =
-    node.isScrollable && node.width > 0f && node.height > 0f && walkScrollChain(node, root) {}
+// A captured drag may finish through a fade. Its fling requires a visible owner.
+internal fun SceneState.canReplayScroll(node: SceneNode, root: Int, captured: Boolean = false): Boolean =
+    node.isScrollable && node.width > 0f && node.height > 0f && walkScrollChain(node, root, captured) {}
 
-internal fun SceneState.takePendingScroll(pending: MutableMap<Int, Pair<Int, Boolean>>, root: Int): SceneNode? {
+internal fun SceneState.takePendingScroll(pending: MutableMap<Int, ScrollOwner>, root: Int, captured: Int = 0): SceneNode? {
     val entries = pending.entries.iterator()
     while (entries.hasNext()) {
         val (id, report) = entries.next()
         entries.remove()
         val node = nodes[id] ?: continue
-        val (generation, across) = report
-        if (node.generation == generation && node.reportsScrollX == across &&
-            !ExactCanvasView.isUnboundedQuiet(node.quietLo, node.quietHi) &&
-            canReplayScroll(node, root)
+        if (report.matches(node) &&
+            !isUnboundedQuiet(node.quietLo, node.quietHi) &&
+            canReplayScroll(node, root, report.throughFade || id == captured)
         ) return node
     }
     return null
+}
+
+// Whole snapshots rebuild the node pool. Preserve the identities used by active input.
+internal class ObservedMount(node: SceneNode) {
+    val generation = node.generation
+    val mountedAt = node.mountedAt
+    val token = node.inputToken
+}
+
+internal fun SceneState.survivingMounts(removed: IntArray, renewed: IntArray): Map<Int, ObservedMount>? {
+    var observed: HashMap<Int, ObservedMount>? = null
+    for (node in nodes.values) {
+        if (node.inputToken == null) continue
+        val saved = observed ?: HashMap<Int, ObservedMount>().also { observed = it }
+        saved[node.id] = ObservedMount(node)
+    }
+    for (id in removed) observed?.remove(id)
+    for (id in renewed) observed?.remove(id)
+    return observed
+}
+
+internal fun SceneState.markAncestors(id: Int, into: MutableSet<Int> = gestureAncestors) {
+    var parent = nodes[id]?.parentId ?: 0
+    repeat(MAX_SCENE_DEPTH) {
+        if (parent == 0 || !into.add(parent)) return
+        parent = nodes[parent]?.parentId ?: 0
+    }
+}
+
+internal fun SceneState.rebuildGestureAncestors() {
+    gestureAncestors.clear()
+    for (gid in gestureNodeIds) markAncestors(gid)
+    transforms.forEachNodeId { markAncestors(it) }
+    layoutMotion.forEachNode { markAncestors(it) }
+    for (id in motionIds) {
+        val m = nodes[id]?.motion ?: continue
+        if (m.hasTransform || m.kind != 0) markAncestors(id)
+    }
+    for (list in reorderLists) {
+        markAncestors(list.node)
+        for (slot in list.slots) markAncestors(slot.rowNode)
+    }
+    for (h in reorderHandles) markAncestors(h.handleNode)
 }

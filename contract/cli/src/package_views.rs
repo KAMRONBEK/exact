@@ -239,9 +239,12 @@ fn declared_view(
             span: Span::default(),
             written: true,
         };
-        if contract_lower::tags::rows(&attr)
-            .iter()
-            .any(|row| row.affects_layout())
+        // On a map the authored zoom controls the camera. Style rules still scale the box.
+        let camera = package == exact_module_schema::local::MAPS_PROVIDER && name == "zoom";
+        if !camera
+            && contract_lower::tags::rows(&attr)
+                .iter()
+                .any(|row| row.affects_layout())
         {
             return Err(DeclarationError {
                 id: "bake-view-prop-layout",
@@ -380,7 +383,14 @@ pub(crate) fn local(
         while let TypeRef::Option { inner: t } | TypeRef::List { item: t, .. } = inner {
             inner = t;
         }
-        if let TypeRef::Named { name } = inner {
+        let shape = match inner {
+            TypeRef::Named { name } => Some(name),
+            TypeRef::Id { entity } if declaration["shapes"].get(entity.as_str()).is_some() => {
+                Some(entity)
+            }
+            _ => None,
+        };
+        if let Some(name) = shape {
             if let Some(unique) = own.get(&(Kind::Call, name.clone())) {
                 name.clone_from(unique);
             }

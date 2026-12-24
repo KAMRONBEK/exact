@@ -5,7 +5,7 @@ use crate::{CallFailure, FetchFailure};
 
 /// The hosts a test's `on` names, as the driver names them.
 const TEST_HOSTS: [&str; 7] = ["web", "macos", "ios", "tvos", "linux", "windows", "android"];
-const EXPECT_READS: &str = "`expect` reads `tree`, `text`, `name`, `drag`, `layout`, `state`, `disabled`, `enabled`, `focused`, `refusal`, `sound`, `midi`, `wakelock`, `mediasession`, `perf`, `fetch`, `request`, `no requests`, or `no failures`";
+const EXPECT_READS: &str = "`expect` reads `screenshot`, `tree`, `text`, `name`, `drag`, `layout`, `state`, `sent`, `disabled`, `enabled`, `focused`, `refusal`, `sound`, `midi`, `wakelock`, `mediasession`, `perf`, `fetch`, `request`, `no requests`, or `no failures`";
 
 impl Parser<'_> {
     /// `font "Name" = "path.ttf"`, or a block of `weight [weight] [italic] =
@@ -154,12 +154,35 @@ impl Parser<'_> {
                 span: *span,
             });
         }
+        super::screenshot::check(&steps)?;
         Ok(TestDecl {
             name,
             hosts,
             steps,
             span,
         })
+    }
+
+    fn burst(&mut self, span: Span) -> R<Step> {
+        self.eat_block_colon_newline()?;
+        let steps = self.required_block(span, "burst", |p| {
+            let at = p.peek().span;
+            let error = || SyntaxError {
+                id: "syntax-expected-step",
+                message: "`burst` takes only plain `tap`, `type` or `type … key` steps. Put waits and checks after the block.".into(),
+                span: at,
+            };
+            if !p.at_ident("tap") && !p.at_ident("type") {
+                return Err(error());
+            }
+            let step = p.step()?;
+            match &step {
+                Step::Tap { form: TapForm::Press, modifiers, .. } if modifiers.is_empty() => Ok(step),
+                Step::Type { .. } | Step::Key { phase: None, duration: None, .. } => Ok(step),
+                _ => Err(error()),
+            }
+        })?;
+        Ok(Step::Burst { steps, span })
     }
 
     /// `perf` and its indented steps (LLP 1146 D3). The counts repeat only on
@@ -169,6 +192,7 @@ impl Parser<'_> {
         let steps = self.required_block(span, "`perf`", |p| p.step())?;
         for step in &steps {
             let refused = match step {
+                Step::ScreenshotRegion { .. } => Some("measure the work in `perf` and compare screenshots outside the block".into()),
                 Step::Perf { .. } | Step::ExpectPerf { .. } => Some("a `perf` block measures steps; its `expect perf` lines follow it, and blocks do not nest".to_string()),
                 Step::Rotate { .. } => Some("`rotate` waits for the scene on the wall clock, so it cannot run in a `perf` block".to_string()),
                 Step::Fold { .. } => Some("`fold` waits for the simulator hinge on the wall clock, so it cannot run in a `perf` block".to_string()),
@@ -596,7 +620,7 @@ impl Parser<'_> {
                 return self.err(
                     "syntax-expected-step",
                     format!(
-                    "expected `tap`, `type`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `answer fetch`, `fail fetch`, `fail call`, `pass fetch`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`, `fail fetch`), found {}",
+                    "expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `answer fetch`, `fail fetch`, `fail call`, `pass fetch`, `defer send`, `release send`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`, `fail fetch`), found {}",
                     describe(&other)
                 ),
                 )
@@ -623,8 +647,17 @@ impl Parser<'_> {
                 };
                 Step::Prefer { name, value, span }
             }
+            "scroll" => Step::Scroll {
+                target: self.str_lit("a testId")?,
+                span,
+            },
             "tap" => {
                 let target = self.str_lit("a testId")?;
+                if target == "@browser" && self.at_ident("dismissed") {
+                    self.next();
+                    self.newline()?;
+                    return Ok(Step::DismissBrowser { span });
+                }
                 if self.at_ident("drag") {
                     return self.drag_step(target,span);
                 }
@@ -1024,6 +1057,15 @@ impl Parser<'_> {
                 Step::AnswerCall { source, body, span }
             }
             "answer" => self.answer_fetch(span)?,
+            "defer" | "release" => {
+                self.expect_word("send")?;
+                let (slot, _) = self.ident()?;
+                if word == "defer" {
+                    Step::DeferSend { slot, span }
+                } else {
+                    Step::ReleaseSend { slot, span }
+                }
+            }
             "fail" | "pass" => self.fault_step(&word, span)?,
             // @ref LLP 1116.006 D8 — `request POST "/items" {"title": "Bread"} as grace`.
             "request" => self.request_step(span)?,
@@ -1039,7 +1081,12 @@ impl Parser<'_> {
                 }
                 Step::Back { span }
             }
+            "burst" => return self.burst(span),
             "perf" => return self.perf_block(span),
+            "remember" => {
+                self.expect_word("screenshot")?;
+                self.screenshot_region(span, false)?
+            }
             "screenshot" => Step::Screenshot {
                 path: self.str_lit("a file name")?,
                 span,
@@ -1062,6 +1109,7 @@ impl Parser<'_> {
                     }
                 };
                 match what.as_str() {
+                    "screenshot" => self.screenshot_region(span, true)?,
                     "drag" => {
                         let target = self.str_lit("a drag source testId")?;
                         let present = self.at_ident("has");
@@ -1208,6 +1256,15 @@ impl Parser<'_> {
                         self.expect_word("failures")?;
                         Step::ExpectNoFailures { span }
                     }
+                    "sent" => {
+                        let path = self.state_path()?;
+                        if !path.contains('.') {
+                            self.expect_word("times")?;
+                        }
+                        self.expect_punct("==")?;
+                        let value = self.state_literal()?;
+                        Step::ExpectSent { path, value, span }
+                    }
                     "state" => {
                         let name = self.state_path()?;
                         let comparison = if self.eat_punct("==") {
@@ -1240,6 +1297,10 @@ impl Parser<'_> {
                                 }
                                 Expr::List(values, span)
                             }
+                            StateComparison::Equal if self.at_ident("state") => {
+                                let at = self.next().span;
+                                Expr::Ident(self.state_path()?, at)
+                            }
                             StateComparison::Equal => self.state_literal()?,
                         };
                         if !matches!(
@@ -1248,7 +1309,7 @@ impl Parser<'_> {
                         ) {
                             return self.err(
                                 "syntax-expected-step",
-                                "`expect state` compares literals, not expressions",
+                                "compare with a literal or use `== state <path>`",
                             );
                         }
                         self.record_expression(start, &mut value);
@@ -1279,7 +1340,7 @@ impl Parser<'_> {
                 return Err(SyntaxError {
                     id: "syntax-expected-step",
                     message: format!(
-                    "expected `tap`, `type`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `{other}`"
+                    "expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `{other}`"
                 ),
                     span,
                 })

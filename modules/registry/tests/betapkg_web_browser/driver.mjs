@@ -206,6 +206,52 @@ const checks = {
     wrong.destroy();
   },
 
+  async "in-app-browser"() {
+    const pkg = "in-app-browser";
+    const { implementation } = await load(pkg, "in-app-browser.mjs");
+    const reader = implementation({ root: document.getElementById("root-a") });
+    const url = origin + "/idp/hold";
+    const detached = implementation({ root: document.implementation.createHTMLDocument().body });
+    check(pkg, "a detached document has no browser", await messageOf(() => detached.openBrowser({ url })) === "Unavailable");
+    detached.destroy();
+    for (const bad of ["file:///private", "https://example.org:99999", "http://:80/", "https://@/"]) {
+      const error = await messageOf(() => reader.openBrowser({ url: bad }));
+      check(pkg, `rejects ${bad}`, error === "InvalidURL", error);
+    }
+    // Capture the real tab without giving the destination a handle to this page.
+    const open = window.open;
+    let tab;
+    window.open = (...args) => (tab = open.apply(window, args));
+    try {
+      const first = await gesture(() => ({ result: reader.openBrowser({ url }) }));
+      check(pkg, "the tab has no opener", tab?.opener === null);
+      check(pkg, "a second call is busy", await messageOf(() => reader.openBrowser({ url })) === "Busy");
+      tab.close();
+      check(pkg, "closing the tab answers dismissed", (await first.result).dismissed);
+      for (const end of ["abort", "destroy"]) {
+        const controller = new AbortController();
+        const held = await gesture(() => {
+          // Older browsers enforce popup policy without exposing userActivation.
+          Object.defineProperty(navigator, "userActivation", { configurable: true, value: undefined });
+          try {
+            tab = null;
+            return { result: messageOf(() => reader.openBrowser({ url }, controller.signal)) };
+          } finally {
+            delete navigator.userActivation;
+          }
+        });
+        if (end === "abort") controller.abort();
+        else reader.destroy();
+        const error = await held.result;
+        check(pkg, `${end} closes the tab and cancels the call`, tab?.closed && error === "Cancelled", error);
+      }
+      check(pkg, "a destroyed reader refuses calls", await messageOf(() => reader.openBrowser({ url })) === "Cancelled");
+    } finally {
+      window.open = open;
+      reader.destroy();
+    }
+  },
+
   async "auth-session"() {
     const m = await load("auth-session", "auth-session.mjs");
     check("auth-session", "https and strict loopback auth URLs pass", Boolean(m.validateAuthUrl("https://idp.example/a") && m.validateAuthUrl("http://127.0.0.1:9/a")));
@@ -439,10 +485,11 @@ const checks = {
     if (scheduled !== "resolved") {
       skip("notifications", "a repeating reminder that fires after a revoke stops and a later grant shows nothing", `permission stays ${Notification.permission}`);
     } else {
-      const shownBefore = created;
       await action("revoke");
       await sleep(150);
       const stopped = repeating.scheduledIds().length === 0 && intervals.size === 0;
+      // Until the browser has taken the permission away, the reminder may still show.
+      const shownBefore = created;
       await action("grant", "notifications");
       await sleep(150);
       check("notifications", "a repeating reminder that fires after a revoke stops and a later grant shows nothing", stopped && created === shownBefore && Notification.permission === "granted", `stopped=${stopped} shown ${shownBefore}->${created} ${Notification.permission}`);
@@ -494,7 +541,12 @@ const checks = {
     check("photos", "SVG and empty files are refused", (await messageOf(() => m.validatePickedFile(new File(["<svg/>"], "a.svg", { type: "image/svg+xml" })))).includes("unsupported") && (await messageOf(() => m.validatePickedFile(new File([], "a.png", { type: "image/png" })))).includes("outside"));
     const s = m.createPhotosSession({
       sessionId: 1,
-      createInput: () => document.createElement("input"),
+      createInput: () => {
+        const input = document.createElement("input");
+        // Playwright's Firefox cancels every picker it intercepts, before it sets the files.
+        if (engine === "firefox") input.oncancel = (e) => e.stopImmediatePropagation();
+        return input;
+      },
       createObjectURL: (f) => URL.createObjectURL(f),
       revokeObjectURL: (u) => URL.revokeObjectURL(u),
     });

@@ -82,9 +82,15 @@ impl Entry {
             O::LoadDerive => payload(plan, plan.derives[id].ty),
             O::Record => Some(StyleType::Record(TypesId(id as u32))),
             O::LoadItem | O::LoadBound => subject_type(plan, scope, op.args[0]),
-            O::Number | O::LoadIndex | O::Add | O::Sub | O::Mul | O::Div | O::Rem | O::Neg => {
-                Some(StyleType::Number)
-            }
+            O::Number
+            | O::LoadIndex
+            | O::CallFn
+            | O::Add
+            | O::Sub
+            | O::Mul
+            | O::Div
+            | O::Rem
+            | O::Neg => Some(StyleType::Number),
             O::Str | O::Concat => Some(StyleType::Text),
             O::Call if id == Stdlib::Stack as usize || id == Stdlib::Top as usize => {
                 plan.route_entry_type().map(StyleType::Record)
@@ -491,6 +497,7 @@ pub(super) fn finite_lower(
             let cond_key = condition.key();
             if let Some(taken) = condition.taken {
                 let chosen = visit(if taken { yes } else { no }, dimension, path, cx, map)?;
+                cx.scope.spend(condition.printed_len() + chosen.len())?;
                 return Ok(condition.select(&chosen, &chosen));
             }
             if dimension {
@@ -507,6 +514,9 @@ pub(super) fn finite_lower(
             if dimension {
                 path.remove(cond_key);
             }
+            // A cached derive can still double the result at each join.
+            cx.scope
+                .spend(condition.printed_len() + yes.len() + no.len())?;
             Ok(condition.select(&yes, &no))
         } else if let Some(value) = &value.value {
             map(value)
@@ -564,11 +574,7 @@ pub(super) fn finite_lower(
         }
     }
 
-    let mut scope = scope.clone();
-    scope.alternatives = true;
-    if scope.string_choices {
-        scope.budget.get_or_insert_default();
-    }
+    let mut scope = scope.clone().probe();
     #[cfg(test)]
     let use_lazy = !plan.facts.inline_finite_conditions_seed.get();
     #[cfg(not(test))]

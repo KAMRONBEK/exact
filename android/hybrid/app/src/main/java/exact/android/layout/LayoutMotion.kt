@@ -40,6 +40,7 @@ internal class LayoutMotion(private val scene: SceneState) : Choreographer.Frame
     private val scratch = DoubleArray(4)
     private var handle = 0L
     private var scheduled = false
+    val running get() = scheduled
     private var topologyChanged = false
     private var invalidate: (() -> Unit)? = null
 
@@ -67,6 +68,7 @@ internal class LayoutMotion(private val scene: SceneState) : Choreographer.Frame
     }
 
     fun geometry(node: SceneNode, gen: Int, parent: Int, x: Float, y: Float, w: Float, h: Float) {
+        if (slots.isEmpty()) return
         if (gen != node.generation) {
             remove(node.id)
         } else if (parent != node.parentId) {
@@ -75,9 +77,16 @@ internal class LayoutMotion(private val scene: SceneState) : Choreographer.Frame
             slots[node.id] = Slot(gen, node.parentId, timing)
             dirty.add(node.id)
         } else if (x != node.x || y != node.y || w != node.width || h != node.height) {
+            if (!slots.containsKey(node.id)) return
             before[node.id] = Box(x, y, w, h)
             dirty.add(node.id)
         }
+    }
+
+    fun positionMoved(node: SceneNode, oldX: Float, oldY: Float) {
+        if (slots.isEmpty() || !slots.containsKey(node.id)) return
+        before[node.id] = Box(oldX, oldY, node.width, node.height)
+        dirty.add(node.id)
     }
 
     fun remove(id: Int) {
@@ -92,14 +101,16 @@ internal class LayoutMotion(private val scene: SceneState) : Choreographer.Frame
     fun clear() {
         if (scheduled) Choreographer.getInstance().removeFrameCallback(this)
         scheduled = false
-        for (id in slots.keys) scene.nodes[id]?.layoutSample = null
+        if (slots.isNotEmpty()) {
+            for (id in slots.keys) scene.nodes[id]?.layoutSample = null
+            slots.clear()
+        }
         if (handle != 0L) LayoutNative.destroy(handle)
         handle = 0L
-        slots.clear()
-        before.clear()
-        dirty.clear()
-        seen.clear()
-        active.clear()
+        if (before.isNotEmpty()) before.clear()
+        if (dirty.isNotEmpty()) dirty.clear()
+        if (seen.isNotEmpty()) seen.clear()
+        if (active.isNotEmpty()) active.clear()
         topologyChanged = false
     }
 
@@ -110,6 +121,12 @@ internal class LayoutMotion(private val scene: SceneState) : Choreographer.Frame
     }
 
     fun commit(whole: Boolean): Boolean {
+        if (slots.isEmpty() && !topologyChanged && !scheduled && handle == 0L) {
+            if (seen.isNotEmpty()) seen.clear()
+            if (before.isNotEmpty()) before.clear()
+            if (dirty.isNotEmpty()) dirty.clear()
+            return false
+        }
         if (whole) for (id in slots.keys.filter { it !in seen }) remove(id)
         seen.clear()
         if (slots.isNotEmpty() && dirty.isNotEmpty()) {

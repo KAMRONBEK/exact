@@ -316,6 +316,11 @@ fn extract_node(
             }))
         }
         Node::WithStyle { body, span: wspan, .. } => extract_nodes(body, *wspan, templates),
+        Node::Each { .. } if node.is_keyed_use() => err(
+            "lower-a11y-merge-dynamic-list",
+            "To label a parent of a call with `key=`, replace `a11y-merge=true` with an explicit `aria-label=`.",
+            node.span(),
+        ),
         Node::Each { span: espan, .. } => err(
             "lower-a11y-merge-dynamic-list",
             "`a11y-merge=true` cannot merge across a `for` loop: provide an explicit `aria-label=` instead",
@@ -358,7 +363,7 @@ fn extract_nodes_readonly(
     extract_nodes(&mut cloned, span, templates)
 }
 
-fn is_hidden_from_a11y(attrs: &[Attr]) -> bool {
+pub(super) fn is_hidden_from_a11y(attrs: &[Attr]) -> bool {
     attrs.iter().any(|a| {
         (a.name == "aria-hidden"
             && (matches!(&a.value, Expr::Str(s, _) if s == "true")
@@ -367,7 +372,7 @@ fn is_hidden_from_a11y(attrs: &[Attr]) -> bool {
     })
 }
 
-fn mark_aria_hidden(attrs: &mut Vec<Attr>, span: Span) {
+pub(super) fn mark_aria_hidden(attrs: &mut Vec<Attr>, span: Span) {
     if !attrs.iter().any(|a| a.name == "aria-hidden") {
         attrs.push(Attr {
             name: "aria-hidden".into(),

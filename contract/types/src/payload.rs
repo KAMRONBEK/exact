@@ -66,6 +66,7 @@ handlers! {
     // `preventDefault()` keeps it open.
     "beforeunload",
     "beforeinput",
+    "compositionend",
     // `MIDIInput`'s event (LLP 1125 D8), heard as `beforeunload` is: by every
     // mounted element that declares it; it may hand its action a
     // `MIDIMessageEvent`.
@@ -193,6 +194,7 @@ pub fn handler_payload(attr: &str) -> Option<&'static str> {
     match attr {
         "change"
         | "input"
+        | "compositionend"
         | "keydown"
         | "key"
         | "keycapture"
@@ -229,6 +231,13 @@ pub fn handler_arity(attr: &str, given: usize) -> Option<std::ops::RangeInclusiv
     Some(given + payload..=given + payload + record)
 }
 
+impl Ty {
+    /// A press that takes the enclosing list's keys.
+    pub fn list_action(params: &[Self]) -> bool {
+        matches!(params, [Self::Record(name)] if name == "ListActionEvent")
+    }
+}
+
 /// Whether an action whose parameters are `params` (its bound arguments
 /// first) can be `attr=`'s with `given` bound ([`handler_arity`]). The
 /// event's optional record is taken by a last parameter of the record's
@@ -236,6 +245,9 @@ pub fn handler_arity(attr: &str, given: usize) -> Option<std::ops::RangeInclusiv
 /// left unbound, an arity mistake, as it was before the event offered a
 /// record (`press` and its `MouseEvent`).
 pub fn handler_accepts(attr: &str, given: usize, params: &[Ty]) -> bool {
+    if Ty::list_action(params) {
+        return matches!(attr, "press" | "delete") && given == 0;
+    }
     let Some(range) = handler_arity(attr, given) else {
         return false;
     };
@@ -264,6 +276,7 @@ fn payload(event: &str, control: Option<&str>) -> Vec<(&'static str, &'static st
         ("change" | "input", Some("range")) => one("value", "number", "the range's new `value`"),
         ("change" | "input", Some("file")) => one("files", "Picked[]", "the picked `files`"),
         ("change" | "input", Some("select")) => one("value", "string", "the select's new `value`"),
+        ("compositionend", _) => one("value", "string", "the field’s settled value"),
         ("change" | "input", _) => one("value", "string", "the field's new `value`"),
         ("keydown" | "key" | "keycapture" | "keyup", _) => {
             one("key", "string", "the key's name, `key`")
@@ -279,9 +292,11 @@ fn payload(event: &str, control: Option<&str>) -> Vec<(&'static str, &'static st
         ("timeupdate", _) => one("currentTime", "number", "the media's `currentTime`"),
         ("durationchange", _) => one("duration", "number", "the media's `duration`"),
         ("select", Some("field")) => one("event", "InputEvent", "the field's `InputEvent`"),
-        ("fullscreenchange", _) => {
-            one("fullscreen", "bool", "whether the media is now full screen")
-        }
+        ("fullscreenchange", _) => one(
+            "fullscreen",
+            "bool",
+            "whether the element is now full screen",
+        ),
         ("select", _) => one("selection", "MarkdownSelection", "the editor's `selection`"),
         ("navigate", Some("iframe")) => Vec::new(),
         ("navigate", _) => one("location", "string", "the location"),

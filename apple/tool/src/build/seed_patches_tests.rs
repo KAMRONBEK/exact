@@ -4,7 +4,7 @@ use super::*;
 fn all_retired_seeds_apply_cleanly_to_production_swift() {
     let reg = registry();
     assert_eq!(reg.schema_version, 1);
-    assert_eq!(reg.retired_seeds.len(), 241);
+    assert_eq!(reg.retired_seeds.len(), 244);
 
     let swift_dir = crate::root().join("apple/swift");
     let mut covered = BTreeSet::new();
@@ -33,6 +33,27 @@ fn all_retired_seeds_apply_cleanly_to_production_swift() {
         }
     }
     assert_eq!(covered, reg.retired_seeds.iter().collect());
+}
+
+#[test]
+fn every_patched_file_is_staged_from_its_own_folder() {
+    let swift = crate::root().join("apple/swift");
+    let out = tempfile::tempdir().unwrap();
+    for file in registry().files() {
+        let source = swift.join(file).canonicalize().unwrap();
+        let mut sources = [source.clone()];
+        stage_sources(&mut sources, out.path(), SeedSelection::All).unwrap();
+        assert_ne!(
+            sources[0], source,
+            "{file} would be built without its seeds"
+        );
+    }
+    let module = out.path().join("modules/apple/accessibility");
+    std::fs::create_dir_all(&module).unwrap();
+    let mut sources = [module.join("Accessibility.swift")];
+    std::fs::write(&sources[0], "import UIKit\n").unwrap();
+    stage_sources(&mut sources, out.path(), SeedSelection::All).unwrap();
+    assert_eq!(sources[0], module.join("Accessibility.swift"));
 }
 
 #[test]

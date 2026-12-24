@@ -575,7 +575,9 @@ test('small labels have at least 4.5:1 contrast in light and dark (WCAG 1.4.3)',
     await page.getByTestId('search-open').click();
     await page.locator('#search-hits a.exact-search-hit').first().waitFor();
     const inDialog = await ratios(['Get started', 'Navigate', 'Open', 'Close', 'Search by'].map(text => ['dialog', text]));
-    expect([colorScheme, [...onPage, ...inDialog].filter(([, ratio]) => !(ratio >= 4.5))]).toEqual([colorScheme, []]);
+    await visit(page, '/');
+    const landing = await ratios([['#landing-actions', 'Learn more'], ['.metrics', 'Minimum'], ['thead', 'Median LCP'], ['tbody', 'Home']]);
+    expect([colorScheme, [...onPage, ...inDialog, ...landing].filter(([, ratio]) => !(ratio >= 4.5))]).toEqual([colorScheme, []]);
   });
 });
 
@@ -1171,6 +1173,7 @@ test('landing page links and copy control have no underline at rest or hover and
   const controls = page.locator('#landing-header a[href], #landing-actions a[href], #landing-actions button');
   expect(await controls.evaluateAll(items => items.map(item => item.getAttribute('href') ?? item.innerText))).toEqual([
     'https://github.com/expo/exact', '/docs', 'https://github.com/expo/exact/stargazers', '/docs', 'Try it',
+    '#design-principles',
   ]);
   for (const link of await controls.all()) {
     const label = await link.innerText();
@@ -1197,7 +1200,7 @@ test('landing page links and copy control have no underline at rest or hover and
 }));
 
 for (const path of ['/docs', '/docs/start-site', '/dev-components']) {
-  test(`no chrome link on ${path} takes the accent colour or an underline on hover`, () => withPage({}, async page => {
+  test(`no chrome link on ${path} takes a text link's colour or an underline on hover`, () => withPage({}, async page => {
     await visit(page, path);
     const devtools = await page.context().newCDPSession(page);
     const { root } = await devtools.send('DOM.getDocument');
@@ -1206,12 +1209,12 @@ for (const path of ['/docs', '/docs/start-site', '/dev-components']) {
     expect(nodeIds.length).toBeGreaterThan(0);
     for (const nodeId of nodeIds) await devtools.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['hover', 'focus-visible'] });
     const textLinks = await page.evaluate(() => {
-      const accent = document.createElement('span');
-      accent.style.color = 'var(--exact-accent, AccentColor)';
-      document.getElementById('exact-root').append(accent);
-      const drawnAsTextLink = a => getComputedStyle(a).color === getComputedStyle(accent).color || getComputedStyle(a).textDecorationLine.includes('underline');
+      const text = document.createElement('span');
+      text.style.color = 'var(--exact-linktext, var(--exact-accent, light-dark(#0b66d6, #68a5fe)))';
+      document.getElementById('exact-root').append(text);
+      const drawnAsTextLink = a => getComputedStyle(a).color === getComputedStyle(text).color || getComputedStyle(a).textDecorationLine.includes('underline');
       const links = [...document.querySelectorAll('#exact-root a[data-exact-control][href]')].filter(a => drawnAsTextLink(a));
-      accent.remove();
+      text.remove();
       return links.map(a => a.getAttribute('href'));
     });
     expect(textLinks).toEqual([]);

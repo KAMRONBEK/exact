@@ -330,7 +330,8 @@ fn fold_source_matches_the_selected_sdk() {
         ("28", "FoldHinge.swift"),
     ] {
         std::fs::write(&path, format!(r#"{{"Version":"{version}"}}"#)).unwrap();
-        assert!(select().unwrap().ends_with(file), "{version}");
+        let source = select().unwrap();
+        assert!(source.is_file() && source.ends_with(file), "{version}");
     }
     for bad in ["{", "{}", r#"{"Version":"27.x"}"#] {
         std::fs::write(&path, bad).unwrap();
@@ -580,7 +581,7 @@ component App
     )
     .unwrap();
     let policy = super::owner_policy(&routed);
-    assert!(policy.routed && policy.enabled && policy.keep_height);
+    assert!(policy.insets.routed && policy.enabled && policy.keep_height);
     let label = contract::compile(
         r#"
 component App
@@ -590,7 +591,7 @@ component App
     )
     .unwrap();
     assert!(!super::owner_policy(&label).enabled);
-    assert!(!super::owner_policy(&label).inset_padding);
+    assert!(!super::owner_policy(&label).insets.padding);
     for (attribute, enabled, keeps) in [
         ("", false, false),
         (
@@ -658,10 +659,10 @@ fn window_padding_refreshes_for_viewport_samples_without_a_controller_report() {
     let source = include_str!("../../tests/navigation/window_padding.contract");
     // Naming the route's scroll adds local side insets beside the window padding.
     let named = super::owner_policy(&contract::compile(source).unwrap());
-    assert!(named.enabled && named.inset_padding && !named.dynamic_inset_padding);
+    assert!(named.enabled && named.insets.padding && !named.insets.dynamic_padding);
     let unnamed = source.replace(r#" navigationScroll="places""#, "");
     let policy = super::owner_policy(&contract::compile(&unnamed).unwrap());
-    assert!(policy.inset_padding && !policy.enabled && !policy.dynamic_inset_padding);
+    assert!(policy.insets.padding && !policy.enabled && !policy.insets.dynamic_padding);
     for (scroll, viewport) in [(true, true), (false, true), (true, false)] {
         let mut out = String::new();
         SwiftHooks {

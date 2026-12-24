@@ -25,6 +25,9 @@ fn seeded_module_link_publishes_signing_inputs_with_the_binary_and_ipa() {
     fs::write(
         app.path().join("app.contract"),
         r#"use read from "local/barcode"
+routes nav:
+  home "/"
+  open "/open" ?source: string = ""
 component App:
   mutation answer as shape string
   action start:
@@ -34,6 +37,22 @@ component App:
 "#,
     )
     .unwrap();
+    let path = app.path().join("app.json");
+    let original = fs::read(&path).unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    for (modes, supported) in [
+        (serde_json::json!(["audio", "voip"]), false),
+        (serde_json::json!(["audio"]), true),
+    ] {
+        manifest["host"]["ios"]["backgroundModes"] = modes;
+        fs::write(&path, manifest.to_string()).unwrap();
+        for sdk in [SdkTarget::Simulator, SdkTarget::Device] {
+            let plan = classify_template(app.path(), sdk, &HostPackManifest::default_for(sdk));
+            assert!(!plan.stampable);
+            assert_eq!(plan.module_link, supported, "{plan:?}");
+        }
+    }
+    fs::write(&path, original).unwrap();
     build_host_pack(pack.path(), SdkTarget::Device, COMMIT_A, "core");
     let req = StampRequest {
         app_dir: app.path(),
@@ -68,6 +87,7 @@ component App:
                     }
                     Ok(())
                 }),
+                icons: None,
                 prepare_signer: None,
                 archive: Some(&|bundle, dest| {
                     assert_eq!(
@@ -132,6 +152,43 @@ component App:
     .unwrap();
     let plain = run().unwrap();
     assert!(!plain.classification.entitlements.contains("applesignin"));
+    let key = "com.apple.developer.healthkit";
+    manifest["grants"] = serde_json::json!([
+        "device.health-read",
+        "device.health-write",
+        "device.photos-add"
+    ]);
+    manifest["apple"] = serde_json::json!({"permissions":{
+        "NSHealthShareUsageDescription":"Read workouts.",
+        "NSHealthUpdateUsageDescription":"Save workouts.",
+        "NSPhotoLibraryAddUsageDescription":"Save a photo."
+    }});
+    fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    for (required, health) in [
+        ("device.health-read", true),
+        ("device.health-write", true),
+        ("device.health-read\n  requires device.health-write", true),
+        ("device.photos-add", false),
+    ] {
+        fs::write(
+            module.join("module.contract"),
+            format!("module:\n  requires {required}\n  async read() -> string\n"),
+        )
+        .unwrap();
+        let result = run().unwrap();
+        let xml = fs::read_to_string(result.entitlements_path).unwrap();
+        let product: serde_json::Value =
+            serde_json::from_slice(&fs::read(result.product_path).unwrap()).unwrap();
+        assert_eq!(
+            xml.contains(&format!("<key>{key}</key><true/>")),
+            health,
+            "{required}"
+        );
+        assert_eq!(
+            product["signing_inputs"]["entitlements"].get(key),
+            health.then_some(&serde_json::Value::Bool(true))
+        );
+    }
     fs::create_dir(app.path().join("worlds")).unwrap();
     assert!(run().is_err());
     assert_eq!(fs::read(&path).unwrap(), b"receipt");
@@ -172,21 +229,70 @@ fn seeded_account_origin_and_hello_request_only_their_own_groups() {
     }
 }
 
-#[test]
-fn seeded_associated_domains_require_a_simulator_link_even_without_keychain() {
-    let app = TempDir::new().unwrap();
-    let host = HostPackManifest::default_for(SdkTarget::Simulator);
-    let request = ClassifyRequest {
-        app_dir: app.path(),
-        sdk: SdkTarget::Simulator,
+fn development_plan(
+    app: &Path,
+    sdk: SdkTarget,
+    manifest: serde_json::Value,
+) -> exact_apple_stamp::classify::PlanClassification {
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"routes nav:
+  home "/"
+  open "/open" ?source: string = ""
+component App:
+  view:
+    text top(nav).name
+"#,
+    )
+    .unwrap();
+    classify(&ClassifyRequest {
+        app_dir: app,
+        sdk,
         overrides: Default::default(),
         host_target: Target::MacArm64,
         host_env: HostEnvironment::default(),
         development_host: Some(DevelopmentHost {
-            manifest: &host,
+            manifest: &HostPackManifest::default_for(sdk),
             part_pin: None,
         }),
-    };
+    })
+    .unwrap()
+}
+
+#[test]
+fn seeded_protocol_handler_selects_a_link_without_a_provider_or_clipboard() {
+    let app = TempDir::new().unwrap();
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        for (scheme, distribution_only, link) in [
+            ("diary", false, true),
+            ("diary", true, false),
+            ("https", false, false),
+        ] {
+            let plan = development_plan(
+                app.path(),
+                sdk,
+                serde_json::json!({
+                    "app": {"id": "org.example.diary", "name": "Diary"},
+                    "protocol_handlers": [{
+                        "protocol": scheme,
+                        "url": if link { "/open?source=%s" } else { "/unstaged?url=%s" },
+                        "distribution_only": distribution_only
+                    }]
+                }),
+            );
+            assert_eq!(
+                (plan.stampable, plan.module_link),
+                (false, link),
+                "{plan:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn seeded_associated_domains_require_a_simulator_link_even_without_keychain() {
+    let app = TempDir::new().unwrap();
     let domain = "applinks:example.org";
     for (value, link) in [
         (serde_json::json!([domain]), true),
@@ -194,12 +300,12 @@ fn seeded_associated_domains_require_a_simulator_link_even_without_keychain() {
         (serde_json::json!(false), false),
         (serde_json::json!(true), false),
     ] {
-        write_hello_app(
+        let plan = development_plan(
             app.path(),
+            SdkTarget::Simulator,
             serde_json::json!({"app":{"id":"org.example.test","name":"Test"},
                 "host":{"ios":{"associatedDomains":value}}}),
         );
-        let plan = classify(&request).unwrap();
         assert_eq!(plan.entitlements.contains(domain), link);
         assert_eq!(
             (plan.stampable, plan.module_link),
@@ -248,6 +354,23 @@ fn replace_host(req: &StampRequest<'_>, m: &mut HostPackManifest, bytes: &[u8]) 
         serde_json::to_vec(m).unwrap(),
     )
     .unwrap();
+}
+
+#[test]
+fn seeded_device_vector_reader_gets_a_record_count_even_for_hello() {
+    with_template(SdkTarget::Device, |req, mut manifest| {
+        manifest.hosts[0].svg_vectors = true;
+        fs::write(
+            req.host_pack_dir.join(HOST_MANIFEST_REL_PATH),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+        let hello = stamp(req, |_| {}).unwrap();
+        assert_eq!(
+            fs::read(hello.bundle_path.join("vectors.bin")).unwrap(),
+            0u32.to_le_bytes()
+        );
+    });
 }
 
 #[test]
@@ -473,4 +596,137 @@ const ROWS: &[&str] = &[
 #[test]
 fn seeded_template_refuses_unlisted_code_before_publication() {
     assert_eq!(admission::check(|name| ROWS.contains(&name)), ROWS.len());
+}
+
+#[test]
+fn restamping_publishes_bundle_and_receipts_after_signing_succeeds() {
+    use exact_apple_stamp::stamp::{assemble, Tools};
+    let app = TempDir::new().unwrap();
+    let pack = TempDir::new().unwrap();
+    let out = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"app":{"id":"com.example.test","name":"Test"}}),
+    );
+    build_host_pack(pack.path(), SdkTarget::Simulator, COMMIT_A, "interim");
+    let req = StampRequest {
+        app_dir: app.path(),
+        out_dir: out.path(),
+        host_pack_dir: pack.path(),
+        sdk: SdkTarget::Simulator,
+        host_target: Target::MacArm64,
+        host_env: HostEnvironment::default(),
+        expected_commit: Some(COMMIT_A),
+        allow_unpinned_host_pack: false,
+        bundle_id_override: None,
+        version_override: None,
+        build_number_override: None,
+        part_pin: None,
+    };
+    let previous = stamp(&req, |_| {}).unwrap();
+    assert_eq!(previous.product.identifier, "com.example.test");
+    let record = fs::read(&previous.build_record_path).unwrap();
+    let before = fs::read(&previous.product_path).unwrap();
+    let failed = assemble(
+        &req,
+        |_| {},
+        Tools {
+            prepare_signer: Some(&|_| {
+                Ok(Box::new(|bundle, _| {
+                    let entitlements = bundle.parent().unwrap().join("entitlements.plist");
+                    assert!(entitlements.is_file());
+                    fs::remove_file(bundle.join("hello.plan")).unwrap();
+                    Err(exact_apple_stamp::StampError::new(
+                        "stamp.signing",
+                        "signer refused",
+                    ))
+                }))
+            }),
+            ..Tools::default()
+        },
+    );
+    assert_eq!(failed.unwrap_err().code, "stamp.signing");
+    assert!(previous.bundle_path.join("hello.plan").is_file());
+    assert_eq!(fs::read(&previous.product_path).unwrap(), before);
+    assert_eq!(fs::read(&previous.build_record_path).unwrap(), record);
+    write_hello_app(
+        app.path(),
+        serde_json::json!({
+            "app":{"id":"com.example.test","name":"Test"},
+            "host":{"ios":{"bundleId":"org.example.2048-ios"},
+                    "android":{"applicationId":"org.example.play_app"}}
+        }),
+    );
+    let signed = assemble(
+        &req,
+        |_| {},
+        Tools {
+            prepare_signer: Some(&|_| {
+                Ok(Box::new(|bundle, _| {
+                    let plist = fs::read_to_string(bundle.join("Info.plist")).unwrap();
+                    assert!(plist.contains(
+                        "<key>CFBundleIdentifier</key><string>org.example.2048-ios</string>"
+                    ));
+                    fs::write(bundle.join("signature"), b"ad hoc").unwrap();
+                    Ok(())
+                }))
+            }),
+            ..Tools::default()
+        },
+    )
+    .unwrap();
+    assert!(signed.product.signed);
+    assert_eq!(signed.product.identifier, "org.example.2048-ios");
+    assert_eq!(signed.cohort.bundle_id, signed.product.identifier);
+    assert_eq!(signed.cohort.plan_digest, previous.cohort.plan_digest);
+    assert!(signed.bundle_path.join("signature").is_file());
+    assert!(signed.product.bundle_bytes > previous.product.bundle_bytes);
+    assert_eq!(
+        signed.build_record.publication.unwrap().bundle_bytes,
+        signed.product.bundle_bytes
+    );
+    let receipt: serde_json::Value =
+        serde_json::from_slice(&fs::read(signed.product_path).unwrap()).unwrap();
+    assert_eq!(receipt["signed"], true);
+}
+
+#[test]
+fn alternate_icons_need_xcode_and_a_catalog_compiler() {
+    with_template(SdkTarget::Device, |template, _| {
+        let app = TempDir::new().unwrap();
+        let mut image = resvg::tiny_skia::Pixmap::new(1024, 1024).unwrap();
+        image.fill(resvg::tiny_skia::Color::WHITE);
+        image.save_png(app.path().join("icon.png")).unwrap();
+        write_hello_app(
+            app.path(),
+            serde_json::json!({
+                "app":{"id":"org.example.icons","name":"Food"},
+                "icons":[{"src":"icon.png"}],
+                "alternate_icons":[{"name":"Alt","icons":[{"src":"icon.png"}]}]
+            }),
+        );
+        for (host_target, has_xcode) in [
+            (Target::LinuxX64, true),
+            (Target::MacArm64, true),
+            (Target::MacArm64, false),
+        ] {
+            let req = StampRequest {
+                app_dir: app.path(),
+                host_target,
+                host_env: HostEnvironment {
+                    has_xcode,
+                    ..Default::default()
+                },
+                ..*template
+            };
+            let err = stamp(&req, |_| {}).unwrap_err();
+            assert_eq!(err.code, "stamp.not-stampable");
+            assert!(err.message.contains("alternate_icons") && err.message.contains("Xcode"));
+            assert_eq!(
+                err.message.contains("icon_compiler_required"),
+                host_target != Target::MacArm64 || !has_xcode,
+                "{err}"
+            );
+        }
+    });
 }

@@ -40,7 +40,8 @@
 # 64: An installed Android builder can refuse module inputs (LLP 1172.008.003 D3).
 # 65: Offline release key generation and signing (LLP 1172.014 E5).
 # 66: A Mac signing input needs a separate recovery step when its digest cannot be verified.
-ids = 66
+# 67: A plain text field that UIKit leaves blank gets a warning naming its fix.
+ids = 67
 
 # The reference page's sections, in order. A section lists the ids that start
 # with each of its prefixes, in prefix order then table order. Every id matches
@@ -442,6 +443,13 @@ rule = """
 The engine answers each input, delivery and question with a verdict, and
 refuses a URL no route matches. Anything but acceptance is reported with the
 engine's verdict and its fix; a refused input commits nothing.
+
+Plain `exact test` also reports this id when a test can run without a host
+but `app.contract` or a file it imports does not compile. One finding gives
+the compiler's code, message and source range, and the tests it blocks are
+unknown, not failed. In an app with an origin collection, an error found
+after type checking instead fails each of those tests with `verify.false`.
+Run `exact check`, fix the error and run the tests again.
 """
 
 [[diagnostic]]
@@ -684,6 +692,21 @@ title = "An inherited dial supplies no value to compute with"
 rule = "An inherited dial leaves presentation unsaid. An expression cannot compute with a platform-owned value: author the dial, or use it directly."
 
 [[diagnostic]]
+id = "lower-field-invisible"
+layer = "lower"
+class = "finding"
+severity = "warning"
+title = "A text field shows nothing on iOS"
+rule = """
+UIKit draws no border, background or label for a plain text field, so one that
+starts empty with no `placeholder` leaves a blank space on the screen. The
+other hosts draw a box for it. A check for iOS warns when the field has no
+background, border or shadow of its own and nothing around it shows one. A
+grouped list, a card or a bar counts. A page background does not. Add a
+`placeholder` or draw the field's box.
+"""
+
+[[diagnostic]]
 id = "lower-termination-bound"
 layer = "lower"
 class = "finding"
@@ -768,7 +791,7 @@ rule = """
 Prebuilt iOS development hosts (`ios-dev-host`, `ios-sim-host`) serve
 development-flavor builds only. Every `--release` build across all five
 distribution profiles uses per-app dead-stripped catalogue linking on macOS
-with Xcode or a configured remote iOS host.
+with Xcode. On Windows, EXACT_REMOTE_IOS_HOST affects planning only.
 """
 
 [[diagnostic]]
@@ -790,8 +813,9 @@ class = "environment"
 severity = "error"
 title = "Code signing is unavailable on this host"
 rule = """
-For iOS devices, pass `--unsigned` and sign a copy externally with a
-provisioning profile and the inputs in `product.json`.
+For iOS devices, pass `--unsigned` on macOS or Linux and sign a copy
+externally with a provisioning profile and the inputs in `product.json`.
+Windows builds no iOS bundle. Use a Mac with Xcode.
 For Simulator, macOS uses `/usr/bin/codesign`. On Linux set
 `EXACT_IOS_SIGNER` to the path of `rcodesign` or install it on `PATH`.
 """

@@ -123,11 +123,30 @@ impl LayoutRow {
     pub(super) fn output(&self) -> LayoutOutput {
         self.output_with_style(&self.style.get())
     }
+    fn sticky_flags(&self, style: &ComputedStyle) -> u8 {
+        use StyleValue::{Auto, Calc, Length, Percent, Points};
+        if style.position != 3 {
+            0
+        } else if matches!(style.insets, [Length(0), Auto, Auto, Auto])
+            && matches!(style.margin, [Length(0), _, Length(0), _])
+        {
+            LayoutOutput::STICKY_BOX_TOP
+        } else if cfg!(exact_native)
+            && self.kind == LayoutKind::Field
+            && match style.insets[0] {
+                Length(0) | Percent(0) => true,
+                Points(bits) => f32::from_bits(bits) == 0.,
+                Calc(c) => c.length == 0 && c.basis_points == 0,
+                _ => false,
+            }
+        {
+            LayoutOutput::STICKY_FIELD_TOP
+        } else {
+            LayoutOutput::STICKY
+        }
+    }
     pub(super) fn output_with_style(&self, style: &ComputedStyle) -> LayoutOutput {
-        use crate::style_ir::StyleValue::{Auto, Length};
-        let sticky_top = style.position == 3
-            && matches!(style.insets, [Length(0), Auto, Auto, Auto])
-            && matches!(style.margin, [Length(0), _, Length(0), _]);
+        use StyleValue::Auto;
         let pinned_bottom = cfg!(exact_native)
             && style.position == 2
             && style.insets[0] == Auto
@@ -140,8 +159,7 @@ impl LayoutRow {
             text: style.text,
             appearance: style.appearance
                 | (u8::from(style.appearance != 0 && style.written(StylePropId::APPEARANCE)) << 3)
-                | (u8::from(style.position == 3) << 4)
-                | (u8::from(sticky_top) << 5)
+                | self.sticky_flags(style)
                 | (u8::from(pinned_bottom) * LayoutOutput::PINNED_BOTTOM)
                 | (u8::from(measure && style.needs_image_size()) * LayoutOutput::IMAGE_SIZE),
             relative: style.relative,
@@ -168,6 +186,11 @@ impl LayoutRow {
         borders: Option<BorderReader>,
         body: BodyFont,
     ) -> Option<Extended> {
+        let (waivers, _, route) = if cfg!(exact_native) {
+            style.safe_area_policy()
+        } else {
+            Default::default()
+        };
         let e = Extended {
             paint_body: if self.reads_body {
                 body.points().to_bits()
@@ -181,6 +204,8 @@ impl LayoutRow {
                     let mut bounds = ScrollBounds::default();
                     if let Some([LayoutInterior::FieldInsets(edges)]) = interior {
                         bounds.padding = *edges;
+                    } else {
+                        bounds.padding = route.map(i32::from);
                     }
                     #[cfg(all(exact_native, exact_android_canvas))]
                     if matches!(self.kind, LayoutKind::Field | LayoutKind::TextArea) {
@@ -194,7 +219,7 @@ impl LayoutRow {
             #[cfg(exact_typography)]
             decoration: style.effective_decoration(),
             snap: style.snap(),
-            edge_flags: self.edge_flags(style),
+            edge_flags: self.edge_flags(style) | u8::from(waivers & 4 != 0) * IGNORES_BOTTOM,
         };
         (e.bits() != 0 || e.has_extra()).then_some(e)
     }
@@ -432,13 +457,6 @@ impl LayoutLinks {
         }
         owners.is_empty()
     }
-
-    pub(crate) fn with_borders(borders: Option<BorderReader>) -> Self {
-        Self {
-            borders,
-            ..Default::default()
-        }
-    }
 }
 
 /// Late-binding Tier-2 shaper attachment hook passed into layout driver construction.
@@ -517,7 +535,7 @@ impl SessionInputs {
         borders: Option<BorderReader>,
         styles: Option<named::NamedStyles>,
     ) -> CoreSession {
-        let mut result = CoreSession::with_borders(self.id, borders);
+        let mut result = CoreSession::unlinked(self.id);
         result.layout.link(self.column, styles);
         result.layout.body = self.body;
         #[cfg(exact_markdown_runs)]
@@ -535,6 +553,7 @@ impl SessionInputs {
             #[cfg(all(exact_host_appkit, exact_select_control))]
             popup_font: self.body,
         };
+        result.layout_links.borders = borders;
         result.layout_links.native_button_sizing = self.native_button_sizing;
         result.set_layout_factory(self.driver);
         result
@@ -625,6 +644,11 @@ impl CoreSession {
     /// A node's settled layout record, as the next revision would publish it.
     pub fn layout_output(&self, id: SlotId) -> Option<LayoutOutput> {
         self.layout.output(id)
+    }
+    /// A top-layer box uses document coordinates while retaining its logical parent.
+    pub fn geometry_box(&self, id: SlotId) -> Option<(Rect, Option<SlotId>)> {
+        let row = self.layout.row(id).ok()?;
+        Some((row.rect, row.parent.filter(|_| !row.kind.is_top_layer())))
     }
     /// The border paint and scroll bounds settled beside a node's layout record, where it
     /// has either.
@@ -767,7 +791,7 @@ impl CoreSession {
         Ok(())
     }
 
-    /// UIKit can show a raw value. AppKit always presents a menu item.
+    /// UIKit shows an option’s value when it has no label.
     #[cfg(all(exact_select_control, not(exact_host_appkit)))]
     pub(crate) fn reserve_select_value(
         &mut self,
@@ -781,7 +805,7 @@ impl CoreSession {
             return Ok(());
         };
         let parent = row.parent.and_then(|p| self.layout.rows.get(p));
-        if row.kind != LayoutKind::Select && !parent.is_some_and(|p| p.kind == LayoutKind::Select) {
+        if !parent.is_some_and(|p| p.kind == LayoutKind::Select) {
             return Ok(());
         }
         if let Some(driver) = self.layout_links.driver.as_mut() {
@@ -1034,6 +1058,13 @@ impl Turn<'_> {
                 s.layout.edit(id, j)?.kind = kind;
                 if let Some(driver) = s.layout_links.driver.as_mut() {
                     driver.set_kind(id, kind)?;
+                    // The driver puts a box that leaves the top layer after its siblings.
+                    if on.is_top_layer() && !enable {
+                        let row = s.layout.row(id)?;
+                        if let Some(parent) = row.parent {
+                            driver.place_before(id, parent, s.layout.in_flow(row.next))?;
+                        }
+                    }
                 }
                 // A computed href can change the alignment inherited by the label.
                 if off == LayoutKind::ButtonBox {

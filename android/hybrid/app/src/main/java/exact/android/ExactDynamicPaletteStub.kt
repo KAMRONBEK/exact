@@ -9,7 +9,7 @@ import android.graphics.Color
  * zero palette storage, arrays, or JNI methods. Replaced by `colours/ExactDynamicPalette.kt` when
  * `--has-colour-roles` is `1`.
  */
-class ExactThemeState {
+class ExactThemeState : WindowScheme() {
     fun initFrom(@Suppress("UNUSED_PARAMETER") context: Context) {}
 
     fun updateFrom(@Suppress("UNUSED_PARAMETER") context: Context): Boolean = false
@@ -24,3 +24,8 @@ class ExactThemeState {
 
     fun onSurfaceArgb(dark: Boolean): Int = if (dark) 0xFFF8FAFC.toInt() else 0xFF0F172A.toInt()
 }
+
+// A local scheme can use the Material baseline without loading the dynamic palette.
+@Suppress("NOTHING_TO_INLINE")
+internal inline fun ExactThemeState.primaryArgb(dark: Boolean): Int =
+    if (dark) 0xFFD0BCFF.toInt() else 0xFF6750A4.toInt()

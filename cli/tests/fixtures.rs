@@ -127,7 +127,7 @@ fn check_entry(entry: &Entry, emitted: &mut BTreeSet<(String, String)>) -> Vec<S
                 ("platforms/android-36/android.jar", b""),
                 (
                     "android/hybrid/build.sh",
-                    b"cat android-stderr >&2\nexit 1\n",
+                    b"command -v java >/dev/null || exit 1\ncat android-stderr >&2\nexit 1\n",
                 ),
             ]);
             let root = &scratch.0;
@@ -153,6 +153,13 @@ fn check_entry(entry: &Entry, emitted: &mut BTreeSet<(String, String)>) -> Vec<S
             std::fs::write(&file, format!("compiler log\nexact-android-tool: {report}")).unwrap();
             let long: Value = serde_json::from_slice(&build.output().unwrap().stdout).unwrap();
             assert_eq!(long["findings"][0]["message"], report.trim_end());
+            let error =
+                "error[E0599]: no variant named `Image`\n  --> android/hybrid/src/lib.rs:872:15";
+            let warning = "warning: unused dependency\n".repeat(30);
+            std::fs::write(&file, format!("{warning}{error}\n\n{warning}")).unwrap();
+            let failed: Value = serde_json::from_slice(&build.output().unwrap().stdout).unwrap();
+            let message = failed["findings"][0]["message"].as_str().unwrap();
+            assert!(message.ends_with(error), "{message}");
             std::fs::write(file, stderr).unwrap();
             (scratch, Verdict::Findings)
         } else {
@@ -282,6 +289,8 @@ fn every_cli_id_is_produced_by_its_fixture() {
     let mut emitted = BTreeSet::new();
     let supported = |name: &str| match name {
         "build.android-refused" => !cfg!(windows), // Injects Unix shell builder stderr.
+        // Windows refuses an iOS build before stamping it.
+        "build.stamp-refused" => !cfg!(windows),
         "build.entitlements-conflict" => cfg!(target_os = "macos"),
         _ => true,
     };

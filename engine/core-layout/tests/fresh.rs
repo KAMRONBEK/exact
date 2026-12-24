@@ -173,6 +173,46 @@ fn a_promoted_child_publishes_its_rectangle_in_its_own_viewport() {
     );
 }
 
+/// The positioned box holds its size and is laid out before the box around it goes, so the
+/// change inside it is reported first.
+#[test]
+fn a_box_changed_in_the_turn_that_hides_it_is_gone() {
+    use exact_core::layout_seam::{Constraints, LayoutKind::Container};
+    use exact_core::style_ir::{Display, StylePropId as P, StyleValue as V};
+    let (mut s, _) = generated::session(Seed::None, 0);
+    let display = |display| generated::site(&[(P::DISPLAY, V::Display(display))]);
+    let sized =
+        |width| generated::site(&[(P::WIDTH, V::Length(width)), (P::HEIGHT, V::Length(640))]);
+    let (around, inside) = s
+        .turn(|t| {
+            let bounds = Constraints::new(20480, 20480);
+            let positioned = [
+                (P::POSITION, V::Keyword(2)),
+                (P::WIDTH, V::Length(12800)),
+                (P::HEIGHT, V::Length(1280)),
+            ];
+            let mut node = |parent, style| t.layout_node("", parent, Container, bounds, style);
+            let root = node(None, Default::default())?;
+            let around = node(Some(root), display(Display::Grid))?;
+            let holder = node(Some(around), generated::site(&positioned))?;
+            Ok((around, node(Some(holder), sized(6400))?))
+        })
+        .unwrap();
+    assert_eq!(s.layout_output(inside).unwrap().rect.width, 6400);
+    s.turn(|t| {
+        t.set_layout_style(inside, sized(9600))?;
+        t.set_layout_style(around, display(Display::None))
+    })
+    .unwrap();
+    assert_eq!(s.layout_output(inside).unwrap().rect, Default::default());
+    s.turn(|t| {
+        t.set_layout_style(inside, sized(3200))?;
+        t.set_layout_style(around, display(Display::Grid))
+    })
+    .unwrap();
+    assert_eq!(s.layout_output(inside).unwrap().rect.width, 3200);
+}
+
 #[test]
 fn a_dialog_tracks_only_its_own_root() {
     use exact_core::{
@@ -258,4 +298,76 @@ fn a_table_promoted_out_of_a_caption_forms_its_children_like_a_fresh_table() {
     for owner in [LayoutKind::Svg, LayoutKind::Button] {
         assert_eq!(layout(Some(owner)), fresh, "{owner:?}");
     }
+}
+
+/// A root 10 from the origin, and in it a box around a dialog and a 20-high box. The dialog
+/// holds a positioned box.
+fn with_dialog(s: &mut exact_core::CoreSession) -> [exact_core::SlotId; 4] {
+    use exact_core::layout_seam::{Constraints, LayoutKind::*};
+    use exact_core::style_ir::{StylePropId as P, StyleValue as V};
+    s.turn(|t| {
+        let mut node = |parent, kind, style: &[_]| {
+            let bounds = Constraints::new(320 * 64, 480 * 64);
+            t.layout_node("", parent, kind, bounds, generated::site(style))
+        };
+        let root = node(None, Container, &[(P::MARGIN_LEFT, V::Length(640))])?;
+        let around = node(Some(root), Container, &[])?;
+        let dialog = node(Some(around), Dialog, &[])?;
+        let after = node(Some(around), Container, &[(P::HEIGHT, V::Length(1280))])?;
+        let inside = [(P::POSITION, V::Keyword(2)), (P::HEIGHT, V::Length(1280))];
+        Ok([
+            around,
+            dialog,
+            after,
+            node(Some(dialog), Container, &inside)?,
+        ])
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_dialog_whose_parent_is_hidden_is_placed_from_the_origin() {
+    use exact_core::style_ir::{Display, StylePropId as P, StyleValue as V};
+    let (mut s, _) = generated::session(Seed::None, 0);
+    let [around, dialog, ..] = with_dialog(&mut s);
+    let x = |s: &exact_core::CoreSession| s.layout_output(dialog).unwrap().rect.x;
+    assert_eq!(x(&s), -640);
+    let hidden = generated::site(&[(P::DISPLAY, V::Display(Display::None))]);
+    s.turn(|t| t.set_layout_style(around, hidden)).unwrap();
+    assert_eq!(x(&s), 0);
+    s.turn(|t| t.dialog_block(around, true)).unwrap();
+    assert_eq!(x(&s), 0);
+    s.turn(|t| t.set_layout_style(around, Default::default()))
+        .unwrap();
+    s.turn(|t| t.dialog_block(around, false)).unwrap();
+    assert_eq!(x(&s), -640);
+}
+
+#[test]
+fn a_dialog_that_becomes_a_block_is_laid_out_in_its_place() {
+    let (mut s, _) = generated::session(Seed::None, 0);
+    let [_, dialog, after, _] = with_dialog(&mut s);
+    s.turn(|t| t.dialog_block(dialog, false)).unwrap();
+    let tall = generated::site(&[(
+        exact_core::style_ir::StylePropId::HEIGHT,
+        exact_core::style_ir::StyleValue::Length(640),
+    )]);
+    s.turn(|t| t.set_layout_style(dialog, tall)).unwrap();
+    let y = |id| s.layout_output(id).unwrap().rect.y;
+    assert_eq!([y(dialog), y(after)], [0, 640]);
+}
+
+#[test]
+fn a_box_moved_with_its_dialog_stays_after_an_edit() {
+    use exact_core::style_ir::{StylePropId as P, StyleValue as V};
+    let (mut s, _) = generated::session(Seed::None, 0);
+    let [_, dialog, after, inside] = with_dialog(&mut s);
+    let height = |height| (P::HEIGHT, V::Length(height));
+    let positioned = generated::site(&[(P::POSITION, V::Keyword(2)), height(1920)]);
+    // An edit inside gives the dialog's box a layout of its own, which goes with its root.
+    s.turn(|t| t.set_layout_style(inside, positioned)).unwrap();
+    s.turn(|t| t.dialog_block(dialog, false)).unwrap();
+    let taller = generated::site(&[height(2560)]);
+    s.turn(|t| t.set_layout_style(after, taller)).unwrap();
+    assert_eq!(s.layout_output(inside).unwrap().rect.height, 1920);
 }

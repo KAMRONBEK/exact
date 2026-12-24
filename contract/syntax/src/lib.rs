@@ -68,7 +68,7 @@ pub use inline::{
 pub use lexer::{Lexer, Token, TokenKind};
 pub use midi::MidiStep;
 pub use module_decl::{ModuleDecl, ModuleKind, PlatformWords};
-pub use normalize_vnext::{normalize_merged, EXACT_RM_RESOURCE, EXACT_RM_SHAPE};
+pub use normalize_vnext::{normalize_merged, EXACT_RM_RESOURCE, EXACT_RM_SHAPE, STYLE_SHORTHANDS};
 pub use notfound::implicit_notfound;
 pub use parser::{
     is_launch, is_reserved, parse, parse_source, parse_source_all, parse_source_partial,
@@ -189,9 +189,8 @@ pub const HOST_COMMANDS: &[&str] = &[
     "openURL",
     "openWindow",
     "load",
-    // `requestFullscreen("id")`: the `video` with that HTML id takes the
-    // screen, as HTML's Element.requestFullscreen(); `fullscreenchange` says
-    // when it did and when it left.
+    // The browser reports entry and exit on the requested element through
+    // `fullscreenchange`, including when the user leaves with Escape.
     "requestFullscreen",
     // @ref LLP 1069.010 — `exitFullscreen()`: the document leaves full
     // screen, as the web's `document.exitFullscreen()`; on the Mac the

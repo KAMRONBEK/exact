@@ -1,5 +1,5 @@
 extension SessionView {
-  var reorderRoot: CALayer? { pointerRoot.layer }
+  func reorderRoot(forList _: UInt32) -> CALayer? { pointerRoot.layer }
   func reorderPaintLayer(_ id: UInt32) -> CALayer? { nil }
 
   func measureReorderRow(_ id: UInt32, _ out: UnsafeMutablePointer<Double>) -> Bool {
@@ -37,6 +37,18 @@ extension SessionView {
   let preview = ReorderPreview()
   private var grips: [UInt32: Grip] = [:]
   private var source: Grip?
+  override init() {
+    super.init()
+    NSWorkspace.shared.notificationCenter.addObserver(
+      self, selector: #selector(motionChanged),
+      name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+    motionChanged()
+  }
+
+  @objc private func motionChanged() {
+    exact_gesture_set_still(raw, NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+  }
+
   deinit { exact_gesture_session_free(raw) }
 
   override func revalidate(_ host: SessionView) {

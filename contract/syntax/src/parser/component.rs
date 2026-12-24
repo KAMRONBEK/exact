@@ -65,9 +65,12 @@ impl Parser<'_> {
         let mut c = Component {
             name,
             props: inline_props,
+            binding: None,
             injects: Vec::new(),
             provides: Vec::new(),
             slot: has_inline_slots,
+            unnamed_slot: false,
+            exposes: Vec::new(),
             states: Vec::new(),
             persist: Vec::new(),
             derives: Vec::new(),
@@ -89,6 +92,7 @@ impl Parser<'_> {
             return self.err("syntax-empty-component", "a component needs a body");
         }
         self.bump();
+        let mut binding = None;
         let mut sections: Vec<(&'static str, Span)> = Vec::new();
         loop {
             match self.peek_kind() {
@@ -145,6 +149,7 @@ impl Parser<'_> {
                 }
                 TokenKind::Ident(w) => {
                     let section_kind: Option<&'static str> = match w.as_str() {
+                        "bind" => Some("bind"),
                         "props" => Some("props"),
                         "inject" => Some("inject"),
                         "provide" => Some("provide"),
@@ -173,6 +178,14 @@ impl Parser<'_> {
                         sections.push((sec, section_span));
                     }
                     match w.as_str() {
+                        "bind" => {
+                            let span = self.bump();
+                            let (value, _) = self.ident()?;
+                            self.expect_punct("=")?;
+                            let (edit, _) = self.ident()?;
+                            self.newline()?;
+                            binding = Some((value, edit, span));
+                        }
                         "props" | "inject" => {
                             let is_props = w == "props";
                             self.bump();
@@ -188,18 +201,13 @@ impl Parser<'_> {
                                             prop: name.clone(),
                                         },
                                     )?;
-                                    if p.eat_punct("=") {
-                                        let def = p.expr()?;
-                                        p.names
-                                            .vnext_mut()
-                                            .prop_defaults
-                                            .insert((comp_name.clone(), name.clone()), def);
-                                    }
-                                } else if p.at_punct("=") {
-                                    return p.err(
-                                        "syntax-expected-newline",
-                                        format!("an inject has no default: a component above `provide`s `{name}`"),
-                                    );
+                                }
+                                if p.eat_punct("=") {
+                                    let def = p.expr()?;
+                                    p.names
+                                        .vnext_mut()
+                                        .prop_defaults
+                                        .insert((comp_name.clone(), name.clone()), def);
                                 }
                                 p.item_end()?;
                                 Ok(Param {
@@ -216,9 +224,29 @@ impl Parser<'_> {
                         }
                         // @ref LLP 1035.005.000 D9 — one binding per line; a
                         // bare name provides the in-scope value of that name.
-                        "provide" => {
+                        "provide" | "slot" => {
+                            let slot = w == "slot";
                             self.bump();
-                            let mut provides = Vec::new();
+                            if slot {
+                                c.slot = true;
+                                if matches!(self.peek_kind(), TokenKind::Ident(_)) {
+                                    let (name, _) = self.ident()?;
+                                    self.names.vnext_mut().declare_slot(&c.name, name, false);
+                                    self.newline()?;
+                                    continue;
+                                }
+                                c.unnamed_slot = true;
+                                if !self.at_punct(":") && !matches!(self.peek2(), TokenKind::Indent)
+                                {
+                                    self.newline()?;
+                                    continue;
+                                }
+                            }
+                            let bindings = if slot {
+                                &mut c.exposes
+                            } else {
+                                &mut c.provides
+                            };
                             let mut names = std::collections::HashMap::new();
                             for b in self.block_or_brace(|p| {
                                 let start = p.pos;
@@ -236,23 +264,8 @@ impl Parser<'_> {
                                 if let Some(first) = names.insert(b.name.clone(), b.span) {
                                     return duplicate("provided name", &b.name, b.span, first);
                                 }
-                                provides.push(b);
+                                bindings.push(b);
                             }
-                            c.provides = provides;
-                        }
-                        "slot" => {
-                            self.bump();
-                            if matches!(self.peek_kind(), TokenKind::Ident(_)) {
-                                let (sname, _) = self.ident()?;
-                                self.names
-                                    .vnext_mut()
-                                    .named_slots
-                                    .entry(c.name.clone())
-                                    .or_default()
-                                    .push(sname);
-                            }
-                            self.newline()?;
-                            c.slot = true;
                         }
                         "in" => self.parse_directional_member(&mut c, "in")?,
                         "in-out" => self.parse_directional_member(&mut c, "in-out")?,
@@ -399,6 +412,9 @@ impl Parser<'_> {
                     );
                 }
             }
+        }
+        if let Some((value, edit, span)) = binding {
+            c.binding = Some(Box::new(c.binding_pair(&value, &edit, span)?));
         }
         self.finish(cm, crate::cst::SyntaxKind::ComponentDecl);
         Ok(c)

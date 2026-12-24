@@ -62,9 +62,11 @@ fn scalar_eligibility_agrees_with_the_calculation_tree() {
     let check = |ops: &[MathOp]| {
         let root = (ops.len() - 1) as u16;
         let calc = eval_calc(ops, root, &env);
+        let mut zero_percent = false;
         assert_eq!(
-            scalar_check(ops, root).is_some(),
-            calc.as_ref().is_some_and(|c| !c.reads_basis()),
+            scalar_check(ops, root, &mut zero_percent).is_some(),
+            calc.as_ref()
+                .is_some_and(|c| c.reads_basis() == zero_percent),
             "{ops:?}"
         );
     };
@@ -75,7 +77,13 @@ fn scalar_eligibility_agrees_with_the_calculation_tree() {
             check(&ops);
         }
     }
-    for leaf in [Number(2.), Px(2.), Percent(10.)] {
+    for leaf in [
+        Number(2.),
+        Px(2.),
+        Percent(10.),
+        Percent(0.),
+        PercentF64(0.),
+    ] {
         for op in [
             Sum(0, 2),
             Product(0, 2),
@@ -166,4 +174,67 @@ fn undefined_clamp_tracks_the_same_sources_as_the_calculation_tree() {
     assert_eq!(expected, 1);
     assert!(eval_ops(&ops, 3, env, false, &mut |_| unreachable!()).is_none());
     assert_eq!(reads.get().window, expected);
+}
+
+#[test]
+fn restyling_a_table_keeps_its_tracks_and_placed_parts() {
+    let mut driver = with_math(driver_all_without_inline(), |_, env, _, _| {
+        Some(LengthValue::Px(env.viewport[0] / 10.))
+    })
+    .unwrap();
+    let [table, caption, row, cell] = [1, 2, 3, 4].map(SlotId::initial);
+    let mut owner = ComputedStyle::default();
+    owner.width = StyleValue::Length(200 * 64);
+    owner.padding[3] = StyleValue::Math(1);
+    let mut label = ComputedStyle::default();
+    label.height = StyleValue::Length(20 * 64);
+    let mut data = ComputedStyle::default();
+    data.height = StyleValue::Math(1);
+    let space = |w| Constraints::new(w * 64, 400 * 64);
+    let mut frames = [Rect::default(); 5];
+    driver.begin();
+    for (id, parent, kind, style) in [
+        (table, None, LayoutKind::Table, &owner),
+        (caption, Some(table), LayoutKind::TableCaption, &label),
+        (
+            row,
+            Some(table),
+            LayoutKind::TableRow,
+            &ComputedStyle::default(),
+        ),
+        (cell, Some(row), LayoutKind::TableCell, &data),
+    ] {
+        while !driver
+            .mount(
+                id,
+                parent,
+                kind,
+                style,
+                "",
+                parent.is_none().then_some(space(300)),
+            )
+            .unwrap()
+        {}
+    }
+    for (turn, width) in [300, 300, 400, 300].into_iter().enumerate() {
+        if turn != 0 {
+            driver.begin();
+        }
+        if turn == 1 {
+            driver.set_covered(table, true).unwrap();
+            driver.set_covered(table, false).unwrap();
+        }
+        driver.constrain_root(table, space(width)).unwrap();
+        driver
+            .flush_sync(&TextSource::default(), &mut |delta| {
+                frames[delta.id.slot as usize] = delta.rect;
+                Ok(())
+            })
+            .unwrap();
+        while !driver.commit() {}
+        assert_eq!(
+            [frames[2].x, frames[2].width, frames[3].x, frames[3].height],
+            [0, 200, width / 10 + 2, width / 10].map(|v| v * 64)
+        );
+    }
 }

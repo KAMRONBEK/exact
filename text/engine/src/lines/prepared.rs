@@ -736,12 +736,13 @@ impl PreparedCore {
                     return None;
                 }
                 b.kind = BreakKind::Soft;
-            } else if self.flow.cells.get(end).is_some_and(|c| c.ch() == ' ')
+            } else if matches!(self.flow.cells[end - 1].ch(), ' ' | '\t')
+                && self.flow.cells.get(end).is_some_and(|c| c.ch() == ' ')
                 && !whitespace::wraps(whitespace::wrapping_mode(
                     &self.styles[self.flow.style(end)],
                 ))
             {
-                // Wrapping can resume before a nonwrapping run during layout.
+                // Wrapping can resume after a space before a nonwrapping run during layout.
                 b.kind = BreakKind::Soft;
             }
         }

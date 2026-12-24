@@ -21,7 +21,7 @@ enum Conformance {
     precondition(add.name == "Record lap" && add.enabled && !reset.enabled)
     precondition(add.frame.height == 44 && add.frame.minY >= initial.items[0].frame.maxY)
     // Watch buttons draw beyond the 44-point layout box. Keep their edges apart.
-    precondition(reset.frame.minY >= add.frame.maxY + 12)
+    precondition(reset.frame.minY >= add.frame.maxY + 16)
     let idle = try await driver.send(.shown(initial.ack))
     precondition(idle == nil)
     let disabled = try await driver.send(.press(reset.target!))
@@ -48,6 +48,37 @@ enum Conformance {
     } catch let refusal as WatchRefusal {
       precondition(refusal.description.contains("unstyled"))
     }
-    print("watch counter passed")
+    let workout = WatchDriver(
+      plan: URL(fileURLWithPath: CommandLine.arguments[3]), measure: measure)
+    let first = try await workout.send(.size(size))!
+    precondition(first.items.map(\.title) == ["Set 1 · 8 reps", "Done", "Restart"])
+    precondition(first.items[1].enabled && !first.items[2].enabled)
+    _ = try await workout.send(.shown(first.ack))
+    let second = try await workout.send(.press(first.items[1].target!))!
+    precondition(second.items[0].title == "Set 2 · 12 reps")
+    _ = try await workout.send(.shown(second.ack))
+    let complete = try await workout.send(.press(second.items[1].target!))!
+    precondition(complete.items[0].title == "Complete" && !complete.items[1].enabled)
+    _ = try await workout.send(.shown(complete.ack))
+    let restarted = try await workout.send(.press(complete.items[2].target!))!
+    precondition(restarted.items[0].title == first.items[0].title)
+    _ = try await workout.send(.shown(restarted.ack))
+
+    // The phone's routine shows at once. A workout under way keeps its own. The watch
+    // ignores a value of another type and a state that its own actions write.
+    let sent = try await workout.send(.state(["routine": "[20,30]", "later": "1"]))!
+    precondition(sent.items[0].title == "Set 1 · 20 reps")
+    _ = try await workout.send(.shown(sent.ack))
+    let skipped = try await workout.send(.state(["routine": "\"20\"", "step": "1"]))
+    precondition(skipped == nil)
+    let running = try await workout.send(.press(sent.items[1].target!))!
+    precondition(running.items[0].title == "Set 2 · 30 reps")
+    _ = try await workout.send(.shown(running.ack))
+    let kept = try await workout.send(.state(["routine": "[5]"])) ?? running
+    precondition(kept.items[0].title == "Set 2 · 30 reps")
+    _ = try await workout.send(.shown(kept.ack))
+    let renewed = try await workout.send(.press(kept.items[2].target!))!
+    precondition(renewed.items[0].title == "Set 1 · 5 reps")
+    print("watch counter, style refusal, offline workout and phone state passed")
   }
 }

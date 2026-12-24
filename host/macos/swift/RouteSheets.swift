@@ -108,10 +108,12 @@ final class AppRouteSheets {
         if index == windows.count {
           let parent = front ?? document
           let available = parent.contentView?.frame.size ?? host.frame.size
+          var width = MacFormWidth()
           var height = MacRouteHeight()
           let initial = height.open(root.route, CGFloat(node.height), parent)
+          let defaultWidth = min(available.width, max(1, CGFloat(node.width)))
           let size = CGSize(
-            width: min(available.width, max(1, CGFloat(node.width))),
+            width: width.open(root.route, defaultWidth, parent),
             height: min(available.height, max(1, initial)))
           // AppKit constrains resizable sheets to the available screen.
           var style: NSWindow.StyleMask = [.titled]
@@ -125,6 +127,7 @@ final class AppRouteSheets {
           host.shortcutInput.cancel()
           windows.append(sheet)
           sheet.sizing = height
+          sheet.widthRequest = width
           sheet.start(host, root, parent)
           host.movePointerTracking(from: previous)
         }
@@ -133,7 +136,10 @@ final class AppRouteSheets {
       host.keyViewLoopDirty = true
     }
     chromeChanged = false
-    if !windows.isEmpty { syncRouteToolbars(host, snapshot) }
+    if !windows.isEmpty {
+      syncRouteToolbars(host, snapshot)
+      syncMacSubtitles(host, snapshot)
+    }
   }
 
   @MainActor func ended(_ sheet: MacRouteSheet, _ host: SessionView) {
@@ -166,6 +172,7 @@ final class MacRouteSheet: NSWindow {
   weak var host: SessionView?
   var toolbarStorage: AnyObject?
   fileprivate var sizing = MacRouteHeight()
+  fileprivate var widthRequest = MacFormWidth()
   private let pane = AppRoutePane()
   private(set) var visit: UInt64 = 0
   private var pages: [ExactContentOwnerId] = []
@@ -246,7 +253,10 @@ final class MacRouteSheet: NSWindow {
       guard let host = self.host, !host.retired, let id = self.pages.last,
         host.routeOwners.pane(id.node, id.generation) === self.pane
       else { return }
-      if self.pages.count == 1 { self.sizing.fit(self, self.pane, id) }
+      var size = self.pane.bounds.size
+      self.widthRequest.fit(self, self.pane, &size)
+      if self.pages.count == 1 { self.sizing.fit(self, self.pane, id, &size) }
+      if size != self.pane.bounds.size { self.setContentSize(size) }
       host.reportRoute(id, content: self.pane)
     }
   }
@@ -259,6 +269,7 @@ final class MacRouteSheet: NSWindow {
     host?.shortcutInput.cancel()
     if let host, host.pointerRoot === pane { host.pointerInput.cancel() }
     sizing = MacRouteHeight()
+    widthRequest = MacFormWidth()
     appearanceObservation = nil
     observation = nil
     pane.onLayout = nil
@@ -301,14 +312,16 @@ final class MacRouteSheet: NSWindow {
   override func keyDown(with event: NSEvent) {
     guard let host = inputHost, event.window == nil || event.window === self else { return }
     if event.keyCode == 53 && appOpenDialogsCount(host) == 0 {
-      cancelOperation(nil)
+      if !host.interest.dismiss(host) { cancelOperation(nil) }
       return
     }
     if !host.dispatchMacKeyEvent(event) { super.keyDown(with: event) }
   }
 
   override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
-    !macVideoBlocksFocus(responder) && super.makeFirstResponder(responder)
+    guard !macVideoBlocksFocus(responder), super.makeFirstResponder(responder) else { return false }
+    if macFocusEvents { inputHost?.responderChanged(in: self) }
+    return true
   }
 
   override func selectKeyView(following view: NSView) {

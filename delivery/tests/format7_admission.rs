@@ -10,10 +10,13 @@ use common::*;
 use exact_delivery::*;
 use std::collections::BTreeMap;
 
+/// A core format digest. Admission compares the two sides, whatever the value.
+const CORE: &str = "c0c0c0c0c0c0c0c0";
+
 fn base_contract() -> PlanFormatContract {
     PlanFormatContract {
         format_version: 7,
-        core_digest: "9b9df4f7f2bff7fe".into(),
+        core_digest: CORE.into(),
         admitted_tables_mask: format!("{:032x}", (1u128 << 47) - 1),
         optional_table_digests: BTreeMap::from([("list_maxima".into(), "1111111111111111".into())]),
     }
@@ -32,7 +35,7 @@ fn seeded_format7_unadmitted_table_and_digest_mismatch_refuse_before_activation(
     let mut ok_manifest = fixture.manifest(&[("plan", b"format7-ok")]);
     ok_manifest.plan_requirements = Some(PlanTableRequirements {
         format_version: 7,
-        core_digest: "9b9df4f7f2bff7fe".into(),
+        core_digest: CORE.into(),
         required_tables_mask: format!("{:032x}", (1u128 << 47) - 1),
         optional_table_digests: BTreeMap::from([("list_maxima".into(), "1111111111111111".into())]),
     });
@@ -49,7 +52,7 @@ fn seeded_format7_unadmitted_table_and_digest_mismatch_refuse_before_activation(
     let mut bad_table = fixture.manifest(&[("plan", b"format7-frames")]);
     bad_table.plan_requirements = Some(PlanTableRequirements {
         format_version: 7,
-        core_digest: "9b9df4f7f2bff7fe".into(),
+        core_digest: CORE.into(),
         required_tables_mask: format!("{:032x}", (1u128 << 54) | 1u128),
         optional_table_digests: BTreeMap::from([(
             "component_def_frames".into(),
@@ -71,7 +74,7 @@ fn seeded_format7_unadmitted_table_and_digest_mismatch_refuse_before_activation(
     let mut bad_digest = fixture.manifest(&[("plan", b"format7-bad-digest")]);
     bad_digest.plan_requirements = Some(PlanTableRequirements {
         format_version: 7,
-        core_digest: "9b9df4f7f2bff7fe".into(),
+        core_digest: CORE.into(),
         required_tables_mask: format!("{:032x}", 1u128 << 46),
         optional_table_digests: BTreeMap::from([("list_maxima".into(), "deadbeefdeadbeef".into())]),
     });
@@ -87,9 +90,9 @@ fn seeded_format7_unadmitted_table_and_digest_mismatch_refuse_before_activation(
     assert_only_targets_floor_changed(&after_seq2, &fixture.record(), 3);
     let after_seq3 = fixture.record();
 
-    // A plan from before dragover still uses Format 7 with the same tables.
+    // The same tables with a roster that lacks the day unit and weekday styles.
     let requirements = ok_manifest.plan_requirements.as_mut().unwrap();
-    requirements.core_digest = "36fb51a409db5b5a".into();
+    requirements.core_digest = "1623085673a6e018".into();
     let err = store
         .stage_update(fixture.signed(4, &ok_manifest).input(), SCHEMA)
         .unwrap_err();

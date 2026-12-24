@@ -22,6 +22,9 @@ where
         let Some(slot) = self.live_native_slot(target, true) else {
             return Verdict::Dropped;
         };
+        if kind == EventKind::Input && self.locked_field(slot) {
+            return Verdict::Dropped;
+        }
         let session = self.session.as_ref().expect("mounted selection");
         // AppKit also posts measurements without a handler and replacement inputs.
         if !cfg!(exact_host_appkit)
@@ -63,6 +66,7 @@ where
                 sample.direction,
                 input,
                 sample.replacement,
+                false,
             )
         } else {
             let [start, end] = sample.offsets.map(|v| Value::Number(v.into()));

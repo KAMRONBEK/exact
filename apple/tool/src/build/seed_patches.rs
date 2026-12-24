@@ -1,4 +1,4 @@
-//! Out-of-band W1 fault-seed patches for `apple/swift/*.swift` (LLP 1210.000 D4).
+//! Out-of-band W1 fault-seed patches relative to `apple/swift` (LLP 1210.000 D4).
 //!
 //! Production Swift files stay free of runtime `seeded(...)` / `seed ==` / `var seed`
 //! branches. Development and simulator test builds stage patched copies into their
@@ -92,6 +92,14 @@ pub fn stage_file(source: &Path, out_dir: &Path, selection: SeedSelection<'_>) -
     stage_file_with(&reg, source, out_dir, selection)
 }
 
+/// The folder directly in this toolchain's `apple/` that holds a host source. An app's own module
+/// can have a file of the same name. Patch files are named relative to `apple/swift`.
+fn host_folder(source: &Path) -> Option<&str> {
+    let folder = source.parent()?;
+    let host = folder.parent()? == crate::root().join("apple");
+    host.then(|| folder.file_name()?.to_str())?
+}
+
 fn stage_file_with(
     reg: &SeedRegistry,
     source: &Path,
@@ -100,9 +108,13 @@ fn stage_file_with(
 ) -> Result<PathBuf> {
     let_or_return!(Some(file_name) = source.file_name().and_then(|n| n.to_str()) =>
         Ok(source.to_path_buf()));
-    return_if!(!reg.patches.iter().any(|p| p.file == file_name) => Ok(source.to_path_buf()));
+    let key = match host_folder(source) {
+        Some(folder) if folder != "swift" => format!("../{folder}/{file_name}"),
+        _ => file_name.to_owned(),
+    };
+    return_if!(!reg.patches.iter().any(|p| p.file == key) => Ok(source.to_path_buf()));
     let clean = fs::read_to_string(source)?;
-    let patched = reg.apply_to_source(file_name, &clean, selection)?;
+    let patched = reg.apply_to_source(&key, &clean, selection)?;
     return_if!(patched == clean => Ok(source.to_path_buf()));
     fs::create_dir_all(out_dir)?;
     let staged = out_dir.join(file_name);
@@ -117,10 +129,7 @@ pub fn stage_sources(
 ) -> Result<()> {
     let reg = registry();
     for path in sources.iter_mut() {
-        if path
-            .parent()
-            .is_some_and(|dir| dir.ends_with("apple/swift"))
-        {
+        if host_folder(path).is_some() {
             *path = stage_file_with(&reg, path, out_dir, selection)?;
         }
     }

@@ -44,8 +44,8 @@ use crate::{
 use alloc::{boxed::Box, vec::Vec};
 use core::cell::Ref;
 
-/// Maximum layout depth accepted by admission.
-pub const MAX_LAYOUT_DEPTH: u16 = 128;
+/// Maximum depth of one flat layout chain, matching the format's site depth.
+pub const MAX_LAYOUT_DEPTH: u16 = 256;
 /// The grid solver's limit on the tracks of one axis (LLP 1186): a bare grid takes a
 /// row for each in-flow child.
 pub const GRID_TRACK_LIMIT: usize = 4096;
@@ -324,8 +324,8 @@ pub struct Extended {
     /// The border a host paints, resolved to the widths and colours a paint is built
     /// from, which can differ where the layout units do not.
     pub border: BorderPaint,
-    // Scrollports and text interiors are mutually exclusive. Both keep four
-    // edges in `padding`. A field uses the two vertical edges for its
+    // Scrollports, text interiors and route boxes are mutually exclusive.
+    // Each keeps four edges in `padding`. A field uses the two vertical edges for its
     // reveal margins. Only a scrollport sets the scroll presence bit.
     bounds: ScrollBounds,
     pub typography: crate::style_ir::TypographyRows,
@@ -385,6 +385,11 @@ impl Extended {
 const _: () = assert!(core::mem::size_of::<LayoutOutput>() <= 88);
 
 impl LayoutOutput {
+    // Bits 4 and 5 distinguish ordinary sticky boxes, a field at zero top,
+    // and a box that also meets the drawn header constraints (LLP 1263.004).
+    const STICKY: u8 = 1 << 4;
+    const STICKY_FIELD_TOP: u8 = 1 << 5;
+    const STICKY_BOX_TOP: u8 = Self::STICKY | Self::STICKY_FIELD_TOP;
     const PINNED_BOTTOM: u8 = 1 << 6;
     /// Keep demand changes visible even when the image frame stays the same.
     pub const IMAGE_SIZE: u8 = 1 << 7;
@@ -434,11 +439,15 @@ impl LayoutOutput {
     }
     #[inline]
     pub fn sticky_top_edge(self) -> bool {
-        self.appearance & (1 << 5) != 0
+        self.appearance & Self::STICKY_BOX_TOP == Self::STICKY_BOX_TOP
+    }
+    #[cfg(exact_native)]
+    pub fn sticky_field_top(self) -> bool {
+        self.appearance & Self::STICKY_FIELD_TOP != 0
     }
     #[inline]
     pub fn sticky(self) -> bool {
-        self.appearance & (1 << 4) != 0
+        self.appearance & Self::STICKY_BOX_TOP != 0
     }
 }
 /// A product with a border-style declaration retains its painted sides.
@@ -538,11 +547,11 @@ pub struct LayoutSeam {
     #[cfg(exact_markdown_runs)]
     markdown_runs: Option<MarkdownRuns>,
     #[cfg(test)]
-    output_reads: core::cell::Cell<usize>,
+    output_reads: core::cell::Cell<u32>,
     #[cfg(test)]
     recomputed: usize,
     #[cfg(test)]
-    pub(crate) mount_cascades: usize,
+    pub(crate) mount_cascades: u32,
     token_work: crate::style_ir::TokenWork,
     /// The session's column of the kernel's text-style table, by its index.
     column: u8,
@@ -687,9 +696,6 @@ impl LayoutSeam {
         #[cfg(test)]
         self.output_reads.set(self.output_reads.get() + 1);
         self.rows.get(id).map(LayoutRow::output)
-    }
-    pub fn extended(&self, id: SlotId) -> Option<Extended> {
-        self.extended_with(id, Some(read_border))
     }
     pub(super) fn extended_with(
         &self,
@@ -999,18 +1005,21 @@ impl LayoutSeam {
             }
         }
         if let Some(d) = driver.as_mut() {
-            let mut next = before;
-            while let Some(r) = next
-                .and_then(|b| self.rows.get(b))
-                .filter(|r| r.kind.is_top_layer() || r.kind == LayoutKind::Metadata)
-            {
-                next = r.next;
-            }
-            d.place_before(id, parent, next)?;
+            d.place_before(id, parent, self.in_flow(before))?;
         }
         self.sync_paragraph_runs(id, Some(parent), driver)?;
         self.needs_flush = true;
         Ok(())
+    }
+    /// `next`, or the first sibling after it that the solver has among the parent's children.
+    fn in_flow(&self, mut next: Option<SlotId>) -> Option<SlotId> {
+        while let Some(r) = next
+            .and_then(|b| self.rows.get(b))
+            .filter(|r| r.kind.is_top_layer() || r.kind == LayoutKind::Metadata)
+        {
+            next = r.next;
+        }
+        next
     }
     fn detach_from_parent(
         &mut self,

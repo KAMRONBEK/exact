@@ -611,14 +611,19 @@ fn seeded_linux_provider_camera_needs_a_press_and_its_own_grant() {
 fn seeded_linux_provider_result_must_be_a_closed_scalar_record() {
     let app = App::new();
     app.file("modules/barcode/linux/lib.rs", "");
-    let generate = |field: &str| {
+    let generate = |kind: &str, field: &str| {
         app.file("modules/barcode/module.contract", &format!(
-            "type Code = {{\n  value: string,\n  index: {field},\n}}\nmodule:\n  async read() -> Code\n"
+            "type Code = {{\n  value: string,\n  index: {field},\n}}\nmodule:\n  {kind} findCode(query: string) -> Code\n"
         ));
         crate::codegen::generate_linux(&load(&app.0, "local/barcode", Target::Linux)?)
     };
-    generate("number").unwrap();
-    assert!(generate("bytes").is_err());
+    let binding = generate("read", "number").unwrap();
+    assert!(binding.contains("fn find_code("));
+    assert_eq!(binding, generate("async", "number").unwrap());
+    let error = generate("read", "bytes").unwrap_err();
+    assert!(
+        error.contains("Code.index") && error.contains("findCode") && error.contains("required")
+    );
     app.file(
         "modules/barcode/module.contract",
         "module:\n  present pick() -> string\n",
@@ -673,7 +678,7 @@ const RECORDING: &str = "geolocation.background-updates";
 const PURPOSE: &str = "NSLocationWhenInUseUsageDescription";
 const BOTH: &str = "geolocation\n  requires geolocation.background-updates";
 
-fn location_release(app: &App, requires: &str, doc: &Value) -> Result<Release, String> {
+fn provider_release(app: &App, requires: &str, doc: &Value) -> Result<Release, String> {
     app.file(
         "modules/scanner/module.contract",
         &format!("module:\n  requires {requires}\n  present start() -> bool\n"),
@@ -697,12 +702,12 @@ fn seeded_ios_location_rejects_unpaired_or_unused_grants() {
         (RECORDING, "requires geolocation"),
         ("geolocation", RECORDING),
     ] {
-        let error = location_release(&app, requires, &doc).unwrap_err();
+        let error = provider_release(&app, requires, &doc).unwrap_err();
         assert!(error.contains(missing), "{error}");
     }
     for (only, missing) in [(RECORDING, "geolocation"), ("geolocation", RECORDING)] {
         doc["grants"] = serde_json::json!([only]);
-        assert!(location_release(&app, BOTH, &doc)
+        assert!(provider_release(&app, BOTH, &doc)
             .unwrap_err()
             .contains(&format!("Add {missing} ")));
     }
@@ -711,7 +716,7 @@ fn seeded_ios_location_rejects_unpaired_or_unused_grants() {
 #[test]
 fn seeded_ios_location_recording_is_ios_only() {
     let app = App::new();
-    location_release(&app, BOTH, &location_manifest()).unwrap();
+    provider_release(&app, BOTH, &location_manifest()).unwrap();
     for path in ["macos/Scanner.swift", "android/Scanner.kt", "web/index.js"] {
         app.file(&format!("modules/scanner/{path}"), "");
     }
@@ -743,7 +748,7 @@ fn seeded_ios_location_refusals_explain_both_safe_configurations() {
             } else {
                 other["apple"]["permissions"][field] = "Track visits.".into();
             }
-            let error = location_release(&app, requires, &other).unwrap_err();
+            let error = provider_release(&app, requires, &other).unwrap_err();
             for hint in [
                 field,
                 "When In Use",
@@ -757,7 +762,7 @@ fn seeded_ios_location_refusals_explain_both_safe_configurations() {
         }
         for blank in [Value::Null, "   ".into()] {
             doc["apple"]["permissions"][PURPOSE] = blank;
-            assert!(location_release(&app, requires, &doc)
+            assert!(provider_release(&app, requires, &doc)
                 .unwrap_err()
                 .contains(PURPOSE));
         }
@@ -765,7 +770,7 @@ fn seeded_ios_location_refusals_explain_both_safe_configurations() {
     for grant in ["geolocation-background", "geolocation.always"] {
         let mut doc = location_manifest();
         doc["grants"] = serde_json::json!([grant]);
-        assert!(location_release(&app, grant, &doc)
+        assert!(provider_release(&app, grant, &doc)
             .unwrap_err()
             .contains("When In Use"));
     }
@@ -781,22 +786,22 @@ fn seeded_ios_location_pins_recording_and_purpose_to_the_binary() {
             .delivery_capabilities()
             .is_subset(&binary.delivery_capabilities()));
     };
-    let linked = location_release(&app, BOTH, &doc).unwrap();
+    let linked = provider_release(&app, BOTH, &doc).unwrap();
     let mut missing = linked.clone();
     assert!(missing.grants.remove(&GrantSpec::Capability {
         name: RECORDING.into()
     }));
     reject(&missing, &linked);
     doc["apple"]["permissions"][PURPOSE] = "Another purpose.".into();
-    let changed = location_release(&app, BOTH, &doc).unwrap();
+    let changed = provider_release(&app, BOTH, &doc).unwrap();
     reject(&linked, &changed);
     doc["grants"] = serde_json::json!(["geolocation"]);
-    let foreground = location_release(&app, "geolocation", &doc).unwrap();
+    let foreground = provider_release(&app, "geolocation", &doc).unwrap();
     reject(&foreground, &changed);
     doc["apple"]["permissions"][PURPOSE] = "Center the map.".into();
     reject(
         &foreground,
-        &location_release(&app, "geolocation", &doc).unwrap(),
+        &provider_release(&app, "geolocation", &doc).unwrap(),
     );
 }
 
@@ -856,6 +861,132 @@ fn apple_photo_reader_needs_a_declared_purpose_and_tracks_changes() {
     assert!(record("  ")
         .unwrap_err()
         .contains("NSPhotoLibraryUsageDescription"));
+}
+
+fn cards_schema() -> ModuleSchema {
+    meter_schema(
+        "type Moved = { card: Id<Card>, deck: Id<Deck> }
+module:
+  async move(card: Id<Card>, destination: Id<Deck>) -> Moved
+",
+    )
+}
+
+#[test]
+fn string_ids_reach_swift_arguments_and_result_fields() {
+    let schema = cards_schema();
+    let export = export::export_declaration_json(&schema).unwrap();
+    let doc: Value = serde_json::from_str(&export).unwrap();
+    assert_eq!(doc["operations"][0]["options"]["card"]["type"], "Id<Card>");
+    assert_eq!(doc["shapes"]["Moved"]["deck"]["type"], "Id<Deck>");
+    let swift = codegen::generate_swift6(&schema, "core", "ExactModules")
+        .unwrap()
+        .content;
+    for entity in ["Card", "Deck"] {
+        assert_eq!(
+            swift.matches(&format!("struct ExactId_{entity}:")).count(),
+            1
+        );
+    }
+    assert!(swift.contains("card: ExactId_Card"));
+    assert!(swift.contains("destination: ExactId_Deck"));
+    assert!(swift.contains("deck: ExactId_Deck"));
+}
+
+#[test]
+fn only_swift_needs_declarations_for_string_ids() {
+    let schema = meter_schema(
+        "type Unused = { key: Id<Book> }\nmodule:\n  async read() -> option<Id<Card>[]>\n",
+    );
+    let kotlin = codegen::generate_kotlin_package(&schema, &["core"]).unwrap();
+    assert_eq!(kotlin.len(), 1);
+    assert!(kotlin[0].content.contains("List<String>?"));
+    let swift = codegen::generate_swift6_package(&schema, &["core"], "ExactModules").unwrap();
+    assert!(swift[0].content.contains("struct ExactId_Card:"));
+    assert!(!swift[0].content.contains("ExactId_Book"));
+    assert!(swift[1].content.contains("[ExactId_Card]?"));
+    let schema = cards_schema();
+    assert!(codegen::generate_typescript_dts(&schema)
+        .content
+        .contains("card: string"));
+    assert!(codegen::generate_linux(&schema)
+        .unwrap()
+        .contains("pub card: String"));
+}
+
+#[test]
+fn invalid_ids_and_swift_name_collisions_have_a_fix() {
+    let numeric = "module:\n  async read() -> Id<Card, number>\n";
+    let error = parse::read(numeric, "local/meter").err().unwrap();
+    assert!(error.contains("Use `Id<Card>`"), "{error}");
+    let mut schema = meter_schema(
+        "type ExactId_Card = { card: Id<Card> }\nmodule:\n  async read() -> ExactId_Card\n",
+    );
+    let errors = schema.validate().unwrap_err();
+    assert!(errors.iter().any(|e| e.message.contains("Swift")
+        && e.message.contains("Id<Card>")
+        && e.message.contains("ExactId_Card")));
+    schema.shapes[0].fields[0].ty = TypeRef::Id {
+        entity: "bad-name".into(),
+    };
+    let errors = schema.validate().unwrap_err();
+    assert!(errors
+        .iter()
+        .any(|e| e.code == "module.schema.invalid-id" && !e.fix.is_empty()));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn swift_rejects_swapped_ids_and_round_trips_record_fields_as_strings() {
+    use std::process::Command;
+
+    let swift = codegen::generate_swift6(&cards_schema(), "core", "Foundation")
+        .unwrap()
+        .content;
+    let source = swift
+        + r#"
+public protocol ExactModuleSlice {}
+public struct CallContext {}
+public struct Hashable {}
+public struct RawRepresentable {}
+extension Moved: Codable {}
+let card = ExactId_Card(rawValue: "01")
+let deck = ExactId_Deck(rawValue: "d1")
+let args = LocalMeter_MoveArgs(card: card, destination: deck)
+let moved = Moved(card: args.card, deck: args.destination)
+let data = try JSONEncoder().encode(moved)
+let wire = try JSONDecoder().decode([String: String].self, from: data)
+precondition(wire == ["card": "01", "deck": "d1"])
+let decoded = try JSONDecoder().decode(Moved.self, from: data)
+precondition(decoded == moved)
+"#;
+    let app = App::new();
+    let path = app.0.join("main.swift");
+    fs::write(&path, &source).unwrap();
+    let run = Command::new("swift").arg(&path).output().unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    fs::write(
+        &path,
+        source.replace(
+            "card: card, destination: deck",
+            "card: deck, destination: card",
+        ),
+    )
+    .unwrap();
+    let bad = Command::new("swiftc")
+        .arg("-typecheck")
+        .arg(path)
+        .output()
+        .unwrap();
+    let reason = String::from_utf8_lossy(&bad.stderr);
+    assert!(
+        !bad.status.success() && reason.contains("ExactId_Card") && reason.contains("ExactId_Deck"),
+        "{reason}"
+    );
 }
 
 #[test]
@@ -1116,4 +1247,185 @@ fn emitted_type_references_reserve_their_host_names() {
             "{member}: {errors:?}"
         );
     }
+}
+
+#[test]
+fn seeded_ios_call_transport_needs_its_own_microphone_and_both_approvals() {
+    let app = App::new();
+    let mic = "media.microphone";
+    let calls = "device.calls";
+    let purpose = "NSMicrophoneUsageDescription";
+    let mut doc = serde_json::json!({
+        "packages":["local/scanner"], "grants":[mic, calls],
+        "apple":{"permissions":{(purpose):"  Talk during calls.  "}}
+    });
+    let both = "media.microphone\n  requires device.calls";
+    let linked = provider_release(&app, both, &doc).unwrap();
+    for target in [Target::Web, Target::Macos, Target::Android, Target::Linux] {
+        let error = load(&app.0, "local/scanner", target).unwrap_err();
+        assert!(
+            error.contains(calls) && error.contains("iOS only"),
+            "{error}"
+        );
+    }
+    let module = load(&app.0, "local/scanner", Target::Ios).unwrap();
+    let access = apple_access(
+        &app.0,
+        "local/scanner",
+        Target::Ios,
+        &module.slices[0].grants,
+    )
+    .unwrap();
+    assert_eq!(
+        access.background_modes,
+        BTreeSet::from(["audio".into(), "voip".into()])
+    );
+    assert_eq!(access.purposes[purpose], "Talk during calls.");
+    let partial = provider_release(&app, calls, &doc).unwrap_err();
+    assert!(partial.contains(mic), "{partial}");
+    for (only, missing) in [(calls, mic), (mic, calls)] {
+        doc["grants"] = serde_json::json!([only]);
+        let error = provider_release(&app, both, &doc).unwrap_err();
+        assert!(error.contains(missing), "{error}");
+    }
+    let plain = provider_release(&app, mic, &doc).unwrap();
+    assert!(plain.check(&linked).is_err());
+    assert!(!linked
+        .delivery_capabilities()
+        .is_subset(&plain.delivery_capabilities()));
+    doc["grants"] = serde_json::json!([mic, calls]);
+    doc["apple"]["permissions"][purpose] = "   ".into();
+    assert!(provider_release(&app, both, &doc)
+        .unwrap_err()
+        .contains(purpose));
+}
+
+#[test]
+fn seeded_ios_calls_reject_unowned_modes_and_push_wake() {
+    let app = App::new();
+    app.file(
+        "modules/scanner/module.contract",
+        "module:\n  requires device.calls-push\n  present start() -> bool\n",
+    );
+    for error in [
+        load(&app.0, "local/scanner", Target::Ios).unwrap_err(),
+        declaration(&app.0, "local/scanner").unwrap_err(),
+    ] {
+        assert!(error.contains("Remove device.calls-push"), "{error}");
+    }
+    for mode in ["audio", "voip"] {
+        let doc = serde_json::json!({"host":{"ios":{"backgroundModes":[mode]}},"grants":["device.calls"]});
+        let error = check_ios_background(&doc, &BTreeSet::new()).unwrap_err();
+        assert!(
+            error.contains(mode) && error.contains("host.ios.backgroundModes"),
+            "{error}"
+        );
+    }
+    for grant in [
+        "device.calls",
+        "device.calls purpose.calls",
+        "device.calls-push",
+    ] {
+        let doc = serde_json::json!({"grants":[grant]});
+        let error = check_ios_background(&doc, &BTreeSet::new()).unwrap_err();
+        assert!(error.contains("device.calls"), "{error}");
+    }
+    let doc = serde_json::json!({
+        "packages":["local/scanner","local/barcode"],
+        "grants":["media.microphone","device.calls"],
+        "apple":{"permissions":{"NSMicrophoneUsageDescription":"Talk during calls."}}
+    });
+    for provider in ["barcode", "scanner"] {
+        app.file(&format!("modules/{provider}/ios/Transport.swift"), "");
+        app.file(&format!("modules/{provider}/module.contract"),
+            "module:\n  requires media.microphone\n  requires device.calls\n  present connect() -> bool\n");
+    }
+    app.file("app.json", &doc.to_string());
+    let error = release_for(
+        &app.0,
+        Target::Ios,
+        "calls",
+        &["local/scanner", "local/barcode"],
+    )
+    .unwrap_err();
+    for name in ["local/scanner", "local/barcode", "device.calls"] {
+        assert!(error.contains(name), "{error}");
+    }
+}
+
+#[test]
+fn seeded_ios_speech_capture_cannot_take_over_call_audio() {
+    let app = App::new();
+    let mut doc = serde_json::json!({
+        "packages":["local/scanner","local/speech"],
+        "grants":["media.microphone","device.calls","speech.recognize"],
+        "apple":{"permissions":{"NSMicrophoneUsageDescription":"Talk during calls.",
+                               "NSSpeechRecognitionUsageDescription":"Dictate replies."}}
+    });
+    for (path, source) in install::files("speech").unwrap() {
+        app.file(&format!("modules/speech/{path}"), &source);
+    }
+    provider_release(&app, "media.microphone\n  requires device.calls", &doc).unwrap();
+    let error = release_for(
+        &app.0,
+        Target::Ios,
+        "calls",
+        &["local/speech", "local/scanner"],
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("speech.recognize") && error.contains("device.calls"),
+        "{error}"
+    );
+    doc["grants"] = serde_json::json!(["media.microphone", "speech.recognize"]);
+    app.file("app.json", &doc.to_string());
+    release_for(&app.0, Target::Ios, "calls", &["local/speech"]).unwrap();
+}
+
+#[test]
+fn installed_web_players_follow_the_active_take_or_utterance() {
+    let output = std::process::Command::new("bun")
+        .args([
+            "test",
+            "./src/local/install/speech-synthesis/range.test.mjs",
+            "./src/local/install/audio/transport.test.mjs",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn switching_to_a_read_changes_both_digests_but_keeps_the_provider_signature() {
+    let app = App::new();
+    let projection = |kind: &str| {
+        app.file(
+            "modules/barcode/module.contract",
+            &format!(
+                "type Code = {{ text: string }}\nmodule:\n  {kind} decode(image: string) -> Code\n"
+            ),
+        );
+        let schema = load(&app.0, "local/barcode", Target::Web).unwrap();
+        (
+            declaration(&app.0, "local/barcode").unwrap(),
+            crate::digest::target_schema_digest(&schema, "default", "core", Target::Web).unwrap(),
+            codegen::generate_swift6(&schema, "core", "ExactModules").unwrap(),
+        )
+    };
+    let send = projection("async");
+    let read = projection("read");
+    assert_ne!(send.0, read.0);
+    assert_ne!(send.1, read.1);
+    assert_eq!(send.2, read.2);
+    let schema = interface(&app.0, "local/barcode").unwrap();
+    assert_eq!(codegen::generate_vocab_and_docs(&schema).0[0].kind, "read");
+    assert!(!codegen::generate_typescript_dts(&schema)
+        .content
+        .contains("function decode"));
+    app.file(
+        "modules/barcode/module.contract",
+        "module:\n  read erase() -> unit\n",
+    );
+    let error = interface(&app.0, "local/barcode").unwrap_err();
+    assert!(error.contains("erase") && error.contains("unit"), "{error}");
 }

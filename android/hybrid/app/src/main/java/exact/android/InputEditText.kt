@@ -36,11 +36,12 @@ internal open class InputEditText(context: Context) : EditText(context) {
         }
     }
 
-    override fun getExtendedPaddingTop() =
-        if (ignoreVerticalInsets) 0 else super.getExtendedPaddingTop() + baselineShift
+    // TextView uses compound padding for hints and derives extended padding from it for text.
+    override fun getCompoundPaddingTop() =
+        if (ignoreVerticalInsets) 0 else super.getCompoundPaddingTop() + baselineShift
 
-    override fun getExtendedPaddingBottom() =
-        if (ignoreVerticalInsets) 0 else super.getExtendedPaddingBottom() - baselineShift
+    override fun getCompoundPaddingBottom() =
+        if (ignoreVerticalInsets) 0 else super.getCompoundPaddingBottom() - baselineShift
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)

@@ -7,6 +7,38 @@ const GP_HAPTICS = ['selection', 'impact-light', 'impact-medium', 'commit'];
 const GP_PHASES = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture'];
 const GP_SAMPLES = GP_PHASES.slice(1);
 
+/*tap{*/
+// Translations and scroll move the displayed centre. Undo the linear part of
+// each transform around that point, including transforms on ancestors.
+function tapPosition(el, e) {
+  const box = el.getBoundingClientRect();
+  const linear = new DOMMatrix();
+  const style = getComputedStyle(el);
+  for (let n = el; n; n = n.parentElement) {
+    const {rotate, scale, transform} = n === el ? style : getComputedStyle(n);
+    const m = new DOMMatrix();
+    if (rotate !== 'none') {
+      // Computed angles are degrees, optionally preceded by an axis or a vector.
+      const parts = rotate.split(' '), degrees = parseFloat(parts.pop());
+      const axis = parts.length === 3 ? parts.map(Number)
+        : parts[0] === 'x' ? [1,0,0] : parts[0] === 'y' ? [0,1,0] : [0,0,1];
+      m.rotateAxisAngleSelf(...axis, degrees);
+    }
+    if (scale !== 'none') m.scaleSelf(...scale.split(' ').map(Number));
+    if (transform !== 'none') m.multiplySelf(new DOMMatrix(transform));
+    // Each flat box projects its local plane onto its parent's plane.
+    linear.preMultiplySelf(new DOMMatrix([m.a,m.b,m.c,m.d,0,0]));
+  }
+  const v = new DOMPoint(e.clientX-box.left-box.width/2, e.clientY-box.top-box.height/2, 0, 0)
+    .matrixTransform(linear.inverse());
+  const extra = side => style.boxSizing === 'border-box' ? 0 :
+    parseFloat(style['padding'+side]) + parseFloat(style['border'+side+'Width']);
+  const width = parseFloat(style.width) + extra('Left') + extra('Right');
+  const height = parseFloat(style.height) + extra('Top') + extra('Bottom');
+  return [v.x + width/2, v.y + height/2];
+}
+/*}else{*//*}tap*/
+
 function touchActionCss(mask) {
   const m = mask & 0x3f;
   if (m === 0) return 'none';
@@ -22,6 +54,11 @@ function defaultInertAncestor(el) {
     if (cur.inert || cur.getAttribute?.('inert') != null) return true;
   }
   return false;
+}
+
+function transformValues({style}) {
+  return [style?.translate || '0px 0px', parseFloat(style?.scale) || 1, parseFloat(style?.rotate) || 0,
+    parseFloat(style?.opacity) || 1, style?.transition || null, null];
 }
 
 function translationAxis(px, percent) {
@@ -102,9 +139,9 @@ export async function engine({
     if (b.length > 0) new Uint8Array(w.memory.buffer, p, b.length).set(b);
     return b.length;
   };
-  const putF64 = (arr) => {
-    if (!w.m_in_f64) return 0;
-    const p = w.m_in_f64(arr.length);
+  const putF64 = (arr, allocate = w.m_in_f64) => {
+    if (!allocate) return 0;
+    const p = allocate(arr.length);
     if (!p && arr.length > 0) return 0;
     if (arr.length > 0) new Float64Array(w.memory.buffer, p, arr.length).set(arr);
     return arr.length;
@@ -156,6 +193,17 @@ export async function engine({
       else if (op.op === 'retire-motion') api.retire?.(op.id, op.property, op.token, op.runtime);
     }
   };
+
+  const setStill = (still) => {
+    if (!w.m_set_still) return;
+    w.m_set_still(still ? 1 : 0);
+    if (still) applyBatch(lower());
+  };
+  const preference = w.m_set_still && globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const motionChanged = () => setStill(preference.matches);
+  if (preference?.addEventListener) preference.addEventListener('change', motionChanged);
+  else preference?.addListener?.(motionChanged);
+  if (preference?.matches) w.m_set_still(1);
 
   const num = (v, d) => {
     const n = typeof v === 'number' ? v : parseFloat(v);
@@ -243,12 +291,14 @@ export async function engine({
 
   const applyLiveProp = (el, prop, val) => {
     if (!el?.style) return;
-    if (prop === 'translate') el.style.translate = `${val[0]}px ${val[1]}px`;
+    if (prop === 'translate') el.style.translate = `${translationAxis(val[0], val[2])} ${translationAxis(val[1], val[3])}`;
     else if (prop === 'scale') el.style.scale = `${val[0]}`;
     else if (prop === 'rotate') el.style.rotate = `${val[0]}deg`;
     else if (prop === 'opacity') el.style.opacity = `${val[0]}`;
     else if (prop === 'height') el.style.height = `${val[0]}px`;
   };
+
+  const gpResult = (status = 0) => ({ status, events: status & 2 ? readGpEvents() : [] });
 
   const gestureProgram = {
     registerDsl(node, dsl) {
@@ -269,29 +319,25 @@ export async function engine({
     /*photo{*/registerPhotoDrag(node) { return w.m_gp_register_photo_drag(node); },
     cancelPointer(id) { w.m_gp_cancel_pointer(id); },/*}else{*//*}photo*/
     remove(programId) {
-      const status = w.m_gp_remove?.(programId) ?? 0;
-      return { status, events: status & 2 ? readGpEvents() : [] };
+      return gpResult(w.m_gp_remove?.(programId));
     },
     touchAction(node) {
       return touchActionCss(w.m_gp_touch_action?.(node) ?? 0x3f);
     },
     pointer(pointerId, phase, x, y, timeS, hitChain = [], edgeLeading = Infinity, edgeTrailing = Infinity) {
-      if (!w.m_gp_pointer) return { status: 0, events: [] };
-      const hitLen = phase === 0 ? putF64(hitChain) : 0;
-      const status = w.m_gp_pointer(pointerId, phase, x, y, timeS, edgeLeading, edgeTrailing, hitLen);
-      return { status, events: status & 2 ? readGpEvents() : [] };
+      if (!w.m_gp_pointer) return gpResult();
+      const hitLen = phase === 0 ? putF64(hitChain) : /*tap{*/phase === 2 && hitChain.length ? putF64(hitChain, w.m_gp_tap_positions) : /*}else{*//*}tap*/0;
+      return gpResult(w.m_gp_pointer(pointerId, phase, x, y, timeS, edgeLeading, edgeTrailing, hitLen));
     },
     advance(timeS) {
-      const status = w.m_gp_advance?.(timeS) ?? 0;
-      return { status, events: status & 2 ? readGpEvents() : [] };
+      return gpResult(w.m_gp_advance?.(timeS));
     },
     nextDeadline() {
       const d = w.m_gp_next_deadline?.() ?? -1;
       return d < 0 ? null : d;
     },
     cancelNode(node) {
-      const status = w.m_gp_cancel_node?.(node) ?? 0;
-      return { status, events: status & 2 ? readGpEvents() : [] };
+      return gpResult(w.m_gp_cancel_node?.(node));
     },
     attachProgram(el, programId, { onEvent, onPresent, onHaptic, onCommit, ancestorScrollAxes, cancelNodeOnDetach, handleBinding } = {}) {
       const id = handleBinding?.node ?? viewId(el);
@@ -321,8 +367,12 @@ export async function engine({
             if (ev.kind === 'began') {
               if (move?.isTrusted && ev.node === id) el.setPointerCapture(move.pointerId);
               api.animate?.({ op: 'animate', id: ev.node, property: ev.property, delay: 0, duration: 0, values: [] });
-            } else if (ev.kind === 'ended' && ev.committedTarget && targetEl) {
-              applyLiveProp(targetEl, ev.property, ev.committedTarget);
+            } else if (targetEl && (ev.kind === 'ended' || ev.kind === 'cancelled')) {
+              if (ev.property === 'translate' && w.m_gp_translate_target(ev.node)) {
+                applyLiveProp(targetEl, ev.property, [0, 1, 2, 3].map(i => w.m_scratch(i)));
+              } else if (ev.committedTarget) {
+                applyLiveProp(targetEl, ev.property, ev.committedTarget);
+              }
             }
             onEvent?.(ev, { ancestorScrollAxes });
           } else if (ev.type === 'present') {
@@ -331,7 +381,7 @@ export async function engine({
           } else if (ev.type === 'haptic') {
             onHaptic?.(ev);
           } else if (ev.type === 'commit') {
-            const ok = targetEl?.isConnected && !inertAncestor(targetEl) && !targetEl.closest?.('[disabled]');
+            const ok = targetEl?.isConnected && !inertAncestor(targetEl) && !targetEl.closest?.(':is([disabled],:disabled):not(fieldset)');
             if (ok) {
               const v = ev.values;
               if (ev.wireKind === 9) targetEl.$swipe?.();
@@ -342,7 +392,13 @@ export async function engine({
                 const receiver = ev.node === id && handleBinding ? handleBinding.receiver() : targetEl;
                 receiver?.$trelease?.(...v);
               }
-              else if (ev.wireKind === 14) targetEl.$dblclick?.();
+              else if (ev.wireKind === 14 && targetEl.$dblclick) {
+                targetEl.$dblclick(/*tap{*/v[0],v[1]/*}else{*//*}tap*/);
+                if (targetEl.isConnected && views.get(ev.node) === targetEl) {
+                  targetEl.style.touchAction ||= gestureProgram.touchAction(ev.node);
+                  observe(ev.node, transformValues(targetEl));
+                }
+              }
               else if (ev.wireKind === 15) targetEl.$longpress?.();
               else if (ev.wireKind === 16 && Number.isFinite(v[0]) && Number.isFinite(v[1])) targetEl.$panrelease?.(v[0], v[1]);
               onCommit?.(ev);
@@ -394,6 +450,16 @@ export async function engine({
         const timeS = (typeof e.timeStamp === 'number' && Number.isFinite(e.timeStamp) && e.timeStamp >= 0 ? e.timeStamp : now()) / 1000;
         const [lead, trail] = phase === 0 ? edgeDistances(e) : [Infinity, Infinity];
         const chain = phase === 0 ? hitChainOf(el) : [];
+        /*tap{*/
+        if (phase === 2 && !handleBinding) {
+          for (const key of hitChainOf(el)) {
+            const box = views.get(key);
+            if (box?.dataset?.exactTap !== undefined) {
+              chain.push(key, ...tapPosition(box, e));
+            }
+          }
+        }
+        /*}else{*//*}tap*/
         const batch = gestureProgram.pointer(pointer, phase, point.clientX ?? 0, point.clientY ?? 0, timeS, chain, lead, trail);
         dispatchBatch(batch, phase === 1 ? e : null);
         handleBinding?.afterSample(e, phase);
@@ -429,7 +495,7 @@ export async function engine({
     gestureProgram,
     /*order{*/order(root) { return bindReorder(w, root); },/*}else{*//*}order*/
     setVisible(id, visible) { w.m_set_visible?.(id, visible ? 1 : 0); },
-    setStill(still) { w.m_set_still?.(still ? 1 : 0); },
+    setStill,
     flush() { applyBatch(lower()); },
     height(id, v) { heights.set(id, v); observeHeight(id, v); },
     gone(id) {
@@ -477,6 +543,8 @@ export async function engine({
       }
     },
     close() {
+      if (preference?.removeEventListener) preference.removeEventListener('change', motionChanged);
+      else preference?.removeListener?.(motionChanged);
       for (const id of [...gpDetachers.keys()]) {
         for (const d of [...(gpDetachers.get(id) ?? [])]) d();
       }
@@ -554,7 +622,7 @@ function bindPhotoHandle(motion, node, handle, target, clip, owners, isCurrent) 
   }
   const disconnect = observePhotoGeometry(handle, target, clip, stop);
   function current() {
-    return isCurrent() && handle.isConnected && target.parentElement === clip && !handle.closest('[inert],[disabled],[hidden]');
+    return isCurrent() && handle.isConnected && target.parentElement === clip && !handle.closest('[inert],:is([disabled],:disabled):not(fieldset),[hidden]');
   }
   function takes(event) {
     return event.button === 0 && event.target.closest('[data-transformdragfor]') === handle &&
@@ -638,9 +706,6 @@ export async function mountMotion(root, options = {}) {
       records.get(el) === record && el.getAttribute('data-k') === key && el.getAttribute('data-transformdragfor') === target.id &&
       target.contains(el) && target.getAttribute('data-k') === targetKey && clip.getAttribute('data-k') === clipKey);
   }/*}else{*//*}photo*/
-  function observeTransform(el, id) {
-    mo.observe(id, [el.style?.translate || '0px 0px', parseFloat(el.style?.scale) || 1, parseFloat(el.style?.rotate) || 0, parseFloat(el.style?.opacity) || 1, el.style?.transition || null, null]);
-  }
   /*release{*/function photoActions(el, record) {
     const current = () => records.get(el) === record && root.contains(el) &&
       el.getAttribute('data-k') === record.key && el.getAttribute('data-exact-gesture') === record.dsl;
@@ -660,7 +725,7 @@ export async function mountMotion(root, options = {}) {
       onCommit({node, wireKind}) {
         if (node !== record.id || wireKind !== 13 || !current()) return;
         el.style.touchAction ||= mo.gestureProgram.touchAction(node);
-        observeTransform(el, node);
+        mo.observe(node, transformValues(el));
       },
     };
   }/*}else{*//*}release*/
@@ -682,7 +747,7 @@ export async function mountMotion(root, options = {}) {
     if (!record) record = register(el, el, dsl, key);
     const h = parseFloat(el.style?.height);
     if (Number.isFinite(h)) mo.height(record.id, [h, el.style?.transition || null]);
-    observeTransform(el, record.id);
+    mo.observe(record.id, transformValues(el));
     mo.gesture(el, dsl /*release{*/, el.$trelease ? photoActions(el, record) : undefined/*}else{*//*}release*/);
   }
   function sync() {
@@ -771,19 +836,128 @@ function bindReorder(w, root) {
     values.length = 1;
     w.m_order_reset(0);
   }
-  function measure() {
+  /*tiles{*/
+  // The list engine works in key order. One slot spans 100 units so its
+  // spring gives the percentage travelled to the adjacent measured box.
+  function tileGrid({row,from}, down) {
+    const pitch = 100;
+    const start = row.getBoundingClientRect();
+    const zoom = row.currentCSSZoom || 1;
+    const tiles = [...from.children];
+    const keys = tiles.map(key);
+    const index = new Map(tiles.map((el,i)=>[el,i]));
+    const source = index.get(row);
+    const ranges = new Map();
+    let current = source, boxes, moved;
+    // A flex line can divide its spare pixel unevenly among equal tiles.
+    const near = (a,b)=>Math.abs(a-b)<1;
+
+    function measure(list, rows) {
+      if (source===undefined || !list.clientWidth || !list.clientHeight || rows.length!==tiles.length) return false;
+      boxes = rows.map(el=>el.getBoundingClientRect());
+      // The preview can extend a scroller past its last resting tile.
+      if (drag.pointer!=null) {
+        for (let el=list; el; el=el.parentElement) {
+          ranges.set(el,[el.scrollWidth-el.clientWidth,el.scrollHeight-el.clientHeight]);
+          if (el===root && root!==document.body) break;
+        }
+      }
+      moved = true;
+      const extent = pitch*rows.length;
+      w.m_order_list(intern(list), 0, rows.length, 0, 0, start.width, extent, 0, extent);
+      for (const [i,el] of rows.entries()) {
+        // A replaced key or a changed order invalidates the measured path.
+        if (el!==tiles[i] || keys[i]===undefined || keys[i]!==key(el) ||
+            !near(boxes[i].width,start.width) || !near(boxes[i].height,start.height)) return false;
+        w.m_order_row(intern(el), i, intern(keys[i]), i*pitch, pitch, i===source);
+      }
+      return true;
+    }
+
+    // Choose the row first. A short last row owns the space past its last tile.
+    function nearest(axis, value, top) {
+      const size = axis==='y' ? start.height : start.width;
+      const hysteresis = Math.min(5, .12*size);
+      let best = current;
+      let distance = Infinity;
+      for (const [i,box] of boxes.entries()) {
+        if (top!==undefined && !near(box.y,top)) continue;
+        const prior = near(boxes[current][axis],box[axis]);
+        const d = Math.abs(box[axis]-value) - (prior ? 2*hysteresis : 0);
+        if (d<distance) {
+          best = i;
+          distance = d;
+        }
+      }
+      return best;
+    }
+
+    function step(kind, now, e) {
+      const send = (event,y=0) => w.m_order_sample(event,intern(row),0,y,now);
+      if (kind>=5 && kind<=8) {
+        const {x,y} = boxes[current];
+        const sign = kind===5 || kind===7 ? -1 : 1;
+        const candidates = boxes.filter(p=>kind<7 ? !near(p.y,y) && (p.y-y)*sign>0 :
+          near(p.y,y) && (p.x-x)*sign>0);
+        candidates.sort((a,b)=>near(a.y,b.y) ? Math.abs(a.x-x)-Math.abs(b.x-x) : (a.y-b.y)*sign);
+        if (!candidates.length) return send(0);
+        const next = boxes.indexOf(candidates[0]);
+        const direction = Math.sign(next-current);
+        let count;
+        while (current!==next) {
+          count = send(direction<0 ? 5 : 6);
+          current += direction;
+        }
+        return count;
+      }
+      if (kind===2 || kind===3 || (kind===0 && moved && drag.pointer!=null)) {
+        const dx = (e?.clientX ?? drag.x)-down.clientX;
+        const dy = (e?.clientY ?? drag.y)-down.clientY;
+        // Let the session test radial travel once, even if the first move
+        // arrives with the release. Project the gap on the next frame or up.
+        if (drag.pressed===undefined) {
+          const count = send(2,Math.min(Math.hypot(dx,dy),pitch/4));
+          if (kind===2) return count;
+          if (count<=1) return 0;
+        }
+        const band = nearest('y',start.y+dy);
+        current = nearest('x',start.x+dx,boxes[band].y);
+        moved = false;
+        return send(kind===3 ? 3 : 2,(current-source)*pitch);
+      }
+      return send(kind);
+    }
+
+    function draw(data) {
+      const translate = (x,y)=>x/zoom+'px '+y/zoom+'px';
+      const target = boxes[current], origin = boxes[source];
+      const lift = drag.pointer==null ? translate(target.x-origin.x,target.y-origin.y) :
+        translate(start.x+drag.x-down.clientX-origin.x,start.y+drag.y-down.clientY-origin.y);
+      // Keep the lifted tile in flow so the grid never closes the gap itself.
+      paint(row,{translate:lift,scale:String(data[4]),zIndex:'2147483647',boxShadow:'0 4px 20px #0003',pointerEvents:'none'});
+      for (let i=6;i<data.length;i+=2) {
+        const sibling = values[data[i]], pos = index.get(sibling);
+        const progress = data[i+1]/pitch;
+        const here = boxes[pos], there = boxes[pos+Math.sign(progress)] || here;
+        paint(sibling,{translate:translate((there.x-here.x)*Math.abs(progress),(there.y-here.y)*Math.abs(progress))});
+      }
+    }
+    return {measure,step,draw,ranges};
+  }
+  /*}else{*//*}tiles*/function measure() {
     clear();
     dirty = false;
     const {from, group, row:origin} = drag;
     const lists = group ? root.querySelectorAll('[data-reordergroup]') : [from];
     for (const n of lists) {
       if (!n.$reorderdrop || (n.dataset.reordergroup || '') !== group || !n.id || n.closest('[inert]')) continue;
-      const rail = [...n.children].find(el=>el._windowRail);
+      /*tiles{*/if (drag.grid) return drag.grid.measure(n, [...n.children]);
+      /*}else{*//*}tiles*/const rail = [...n.children].find(el=>el._windowRail);
       if (!n.getClientRects().length) continue;
-      const box = n.getBoundingClientRect(), rows = [...(rail || n).children];
+      const box = n.getBoundingClientRect(), rows = [...(rail || /*sections{*/drag.card || /*}else{*//*}sections*/n).children];
       const top = box.y + n.clientTop;
       w.m_order_list(intern(n), group ? 1 : 0, rail ? rows[0]?.getAttribute('aria-setsize') ?? 0 : rows.length,
-        box.x+n.clientLeft, top, n.clientWidth, n.clientHeight, n.scrollTop, n.scrollHeight);
+        /*sections{*/drag.card ? origin.getBoundingClientRect().left : /*}else{*//*}sections*/box.x+n.clientLeft, top, n.clientWidth, n.clientHeight, n.scrollTop, n.scrollHeight);
       for (const [index, row] of rows.entries()) {
         const item = key(row);
         if (item === undefined) return false;
@@ -812,8 +986,11 @@ function bindReorder(w, root) {
       const scrollX=!movedX && width<el.scrollWidth, scrollY=!movedY && height<el.scrollHeight;
       if (!scrollX && !scrollY) continue;
       const page=el===document.scrollingElement, box=el.getBoundingClientRect();
-      const x=drag.x-(page ? 0 : box.left+el.clientLeft);
-      const y=drag.y-(page ? 0 : box.top+el.clientTop);
+      /*tiles{*/const zoom=page ? 1 : el.currentCSSZoom || 1;
+      /*}else{*//*}tiles*/const x=/*tiles{*/zoom!==1 ? (drag.x-box.left)/zoom-el.clientLeft :
+        /*}else{*//*}tiles*/drag.x-(page ? 0 : box.left+el.clientLeft);
+      const y=/*tiles{*/zoom!==1 ? (drag.y-box.top)/zoom-el.clientTop :
+        /*}else{*//*}tiles*/drag.y-(page ? 0 : box.top+el.clientTop);
       if (x<0 || x>width || y<0 || y>height) continue;
       const style=getComputedStyle(el);
       const allowed=overflow=>overflow==='auto' || overflow==='scroll' || page && overflow==='visible';
@@ -822,7 +999,16 @@ function bindReorder(w, root) {
       if (dx*drag.directionX<0) dx=0;
       if (dy*drag.directionY<0) dy=0;
       if (!dx && !dy) continue;
-      const {scrollLeft,scrollTop}=el;
+      /*tiles{*/if (drag.grid) {
+        const [maxX,maxY] = drag.grid.ranges.get(el) || [0,0];
+        const sign = style.direction==='rtl' ? -1 : 1;
+        // The range is rounded to CSS pixels. Let the browser clamp the
+        // last step against the untransformed content at its own precision.
+        const room = (delta,offset,max) => delta>0 ? Math.round(offset)<max : delta<0 && offset>0;
+        if (!room(sign*dx,sign*el.scrollLeft,maxX) && !room(dy,el.scrollTop,maxY)) continue;
+        clear();
+      }
+      /*}else{*//*}tiles*/const {scrollLeft,scrollTop}=el;
       el.scrollBy({left:dx,top:dy,behavior:'instant'});
       movedX ||= scrollLeft!==el.scrollLeft;
       movedY ||= scrollTop!==el.scrollTop;
@@ -838,11 +1024,14 @@ function bindReorder(w, root) {
       drag.x=e.clientX;
       drag.y=e.clientY;
     }
-    if (!root.contains(grip) || key(row)!==item || grip.dataset.reorderfor!==from.id ||
-        (from.dataset.reordergroup||'')!==group || grip.closest('[inert],:disabled,[aria-disabled="true"]')) return stop();
-    if ((dirty || kind===3 || kind===9) && !measure()) return stop();
+    /*sections{*/if (drag.card && (!grip.getClientRects().length || grip.parentElement!==row || row.parentElement!==drag.card ||
+        drag.card.parentElement!==drag.section || drag.section.parentElement!==from)) return stop();
+    /*}else{*//*}sections*/if (!root.contains(grip) || key(row)!==item || grip.dataset.reorderfor!==from.id ||
+        (from.dataset.reordergroup||'')!==group || grip.closest('[inert],:disabled:not(fieldset),[aria-disabled="true"]')) return stop();
+    /*tiles{*/if (drag.grid && kind===0 && drag.pointer!=null) edgeScroll(from,performance.now()/1000-last);
+    /*}else{*//*}tiles*/if ((dirty || kind===3 || kind===9) && !measure()) return stop();
     const now = performance.now()/1000;
-    const count = w.m_order_sample(kind,intern(row),e?.clientX??0,e?.clientY??0,now);
+    const count = /*tiles{*/drag.grid ? drag.grid.step(kind,now,e) : /*}else{*//*}tiles*/w.m_order_sample(kind,intern(row),e?.clientX??0,e?.clientY??0,now);
     if (count===0) return stop();
     if (count===1) return; // Armed, below slop.
     const data = new Float64Array(w.memory.buffer,w.m_out(),Math.abs(count));
@@ -850,7 +1039,8 @@ function bindReorder(w, root) {
     const to = values[target];
     if (count<0) {
       const neighbor = values[before];
-      stop();
+      /*sections{*/if (drag.card && new TextEncoder().encode(JSON.stringify([item,neighbor,from.id,to.id])).length > REORDER_DROP_MAX_PAYLOAD_BYTES) return stop();
+      /*}else{*//*}sections*/stop();
       if (root.contains(to)) to.$reorderdrop(item,neighbor,{from:from.id,to:to.id});
       return;
     }
@@ -858,21 +1048,24 @@ function bindReorder(w, root) {
       drag.pressed = grip.getAttribute('aria-pressed');
       grip.setAttribute('aria-pressed','true');
     }
-    paint(row,{position:'fixed',left:x+'px',right:'auto',top:y+'px',width:drag.width+'px',
+    /*tiles{*/if (drag.grid) drag.grid.draw(data);
+    else {
+    /*}else{*//*}tiles*/paint(row,{position:'fixed',left:x+'px',right:'auto',top:y+'px',width:drag.width+'px',
       scale:String(scale),zIndex:'2147483647',boxShadow:'0 4px 20px #0003',pointerEvents:'none'});
     for (let i=6;i<count;i+=2) {
       const sibling=values[data[i]];
       if (sibling!==row) paint(sibling,{translate:'0 '+data[i+1]+'px'});
     }
-    if (kind===0 && drag.pointer!=null) {
-      edgeScroll(to,now-last);
+    /*tiles{*/}
+    /*}else{*//*}tiles*/if (kind===0 && drag.pointer!=null) {
+      /*tiles{*/if (!drag.grid) /*}else{*//*}tiles*/edgeScroll(to,now-last);
       last=now;
     }
     if (!frame) frame=requestAnimationFrame(()=>{frame=0;if (drag) sample(0);});
   }
   function begin(e, kind) {
     const grip=e.target.closest('[data-reorderfor]');
-    if (drag || !grip?.dataset.reorderfor || grip.closest('[inert],:disabled,[aria-disabled="true"]')) return;
+    if (drag || !grip?.dataset.reorderfor || grip.closest('[inert],:disabled:not(fieldset),[aria-disabled="true"]')) return;
     let row=grip, from;
     while (row.parentElement && row!==root) {
       from=row.parentElement._windowRail ? row.parentElement.parentElement : row.parentElement;
@@ -880,12 +1073,20 @@ function bindReorder(w, root) {
       row=from;
     }
     if (row===root) return;
-    if (!from?.$reorderdrop || grip.dataset.reorderfor!==from.id || key(row)===undefined) return;
+    /*sections{*/let section, card;
+    if (row.localName==='section' && from?.dataset.exactListStyle) {
+      section=row;
+      row=grip.parentElement;
+      card=row.parentElement;
+      if (card?.parentElement!==section || from.dataset.reordergroup) return;
+    }
+    /*}else{*//*}sections*/if (!from?.$reorderdrop || grip.dataset.reorderfor!==from.id || key(row)===undefined) return;
     e.stopPropagation();
     e.preventDefault();
     w.m_order_reset(matchMedia('(prefers-reduced-motion:reduce)').matches);
-    drag={grip,row,from,item:key(row),group:from.dataset.reordergroup||'',width:row.getBoundingClientRect().width,pointer:e.pointerId};
-    last=performance.now()/1000;
+    drag={grip,row,from,/*sections{*/section,card,/*}else{*//*}sections*/item:key(row),group:from.dataset.reordergroup||'',width:row.getBoundingClientRect().width,pointer:e.pointerId};
+    /*tiles{*/if (!drag.card && from.dataset.exactList!=='true') drag.grid = tileGrid(drag,e);
+    /*}else{*//*}tiles*/last=performance.now()/1000;
     dirty=true;
     if (kind===1) root.setPointerCapture(e.pointerId);
     sample(kind,e);
@@ -915,7 +1116,9 @@ function bindReorder(w, root) {
   });
   on(root,'focusout',e=>{if (e.target===drag?.grip && drag.pointer==null) stop();});
   on(root,'scroll',()=>{dirty=true;});
-  on(window,'resize',stop);
+  /*tiles{*/const view = root.ownerDocument?.defaultView;
+  if (view && view!==root) on(view,'scroll',()=>{dirty=true;});
+  /*}else{*//*}tiles*/on(window,'resize',stop);
   on(window,'blur',e=>{if (e.target===window) stop();});
   return ()=>{stop();abort.abort();};
 }

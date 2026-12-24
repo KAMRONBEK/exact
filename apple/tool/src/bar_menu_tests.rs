@@ -136,6 +136,40 @@ fn bar_menu_checks_the_header_of_a_route_shared_by_two_parents() {
 }
 
 #[test]
+fn an_inline_heading_alone_can_select_navigation_chrome() {
+    let source = r#"routes nav:
+  home "/"
+component App:
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            h2 "Notes" text-align="start"
+"#;
+    let (dir, plan) = compile_ios_plan(source);
+    assert!(!crate::selection::navigation_chrome(&plan));
+    assert!(crate::selection::leading_titles(&plan));
+    assert!(crate::selection::uikit_navigation_chrome(&plan));
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
+    let selects = |header: &str| {
+        let fixture = source.replace("header:\n            h2", header);
+        let (_, plan) = compile_ios_plan(&fixture);
+        crate::selection::uikit_navigation_chrome(&plan)
+    };
+    assert!(selects(
+        "head title=\"History\"\n          header:\n            h2"
+    ));
+    assert!(selects(
+        "if e.name == \"home\":\n            header:\n              h2"
+    ));
+    let other = ["column", "dialog id=\"sheet\""]
+        .map(|parent| selects(&format!("{parent}:\n            header:\n              h2")));
+    assert_eq!(other, [false, false]);
+    assert!(!selects("text \"Body\"\n          header:\n            h2"));
+}
+
+#[test]
 fn bar_menu_needs_a_local_target_and_actionable_rows() {
     let source = BAR_MENU;
     let (dir, plan) = compile_ios_plan(source);
@@ -155,7 +189,30 @@ fn bar_menu_needs_a_local_target_and_actionable_rows() {
         "h2 \"Page\"",
         "h2 \"Page\"\n            if checked:\n              input type=\"search\" aria-label=\"Search\"",
     );
-    for fixture in [history, conditional, search] {
+    let rich = source
+        .replace("for i in", "hr\n            for i in")
+        .replace(
+            "text i",
+            "image (checked ? \"symbol:heart\" : \"symbol:star\")\n                text i\n                text \"Details\"",
+        );
+    assert!(!crate::selection::leading_titles(&plan));
+    let large = source.replace("h2 ", r#"h1 text-align="start" "#);
+    assert!(!crate::selection::leading_titles(&compile(&large)));
+    for (attr, selected) in [
+        (r#""left""#, true),
+        (r#"(checked ? "start" : "center")"#, true),
+        (r#""right""#, false),
+    ] {
+        let fixture = source.replace("h2 ", &format!("h2 text-align={attr} "));
+        assert_eq!(
+            crate::selection::leading_titles(&compile(&fixture)),
+            selected,
+            "{attr}"
+        );
+    }
+    let empty = source.split_once("for i in").unwrap().0.to_owned() + "hr\n";
+    assert!(admit_ios_plan(&compile(&empty), dir.path(), false).is_err());
+    for fixture in [history, conditional, search, rich] {
         let plan = compile(&fixture);
         admit_ios_plan(&plan, dir.path(), false).unwrap();
     }
@@ -192,7 +249,7 @@ fn bar_menu_needs_a_local_target_and_actionable_rows() {
             "button popovertarget=",
             "button press=toggle popovertarget=",
         ),
-        ("text i", "text i\n                text i"),
+        ("text i", "text i\n                text i\n                text i"),
     ] {
         let plan = compile(&source.replace(from, to));
         assert!(
@@ -264,6 +321,11 @@ fn bar_menu_checks_retained_spacers_and_slot_fills() {
         .replace("column id=", "Space()\n          column id=")
         + space;
     check_mounts(&both, 2, false);
+    check_mounts(
+        &header("column visibility=\"hidden\":\n              text \"Space\""),
+        0,
+        true,
+    );
     let hidden = header(r#"text "Space" visibility="hidden""#);
     for child in [
         "text \"Visible\"",

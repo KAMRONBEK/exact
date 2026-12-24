@@ -19,10 +19,12 @@ from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED
 
 BUNDLETOOL = "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29"
 LIB = "lib/arm64-v8a/libexact_android.so"
+UPDATES = "lib/arm64-v8a/libexact_delivery.so"
 SURFACE = "lib/arm64-v8a/libexact_surface.so"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 DOMAINS = "com.apple.developer.associated-domains"
 APPLE_SIGN_IN = "com.apple.developer.applesignin"
+HEALTH = "com.apple.developer.healthkit"
 KEYCHAIN = "keychain-access-groups"
 EXPRESSION_RECORD = "linked-expressions.json"
 
@@ -65,6 +67,7 @@ def encode(value):
 def inventory(root, source=False):
     check(root.is_dir() and not root.is_symlink(), "expected a directory without links")
     result = {}
+    feedback = root / ".exact3/feedback"
 
     def walk(folder):
         for path in sorted(folder.iterdir()):
@@ -72,6 +75,8 @@ def inventory(root, source=False):
                 continue
             check(not path.is_symlink(), f"links are not allowed in inputs ({path.name})")
             if path.is_dir():
+                if source and path == feedback:
+                    continue
                 walk(path)
             else:
                 check(path.is_file(), "expected regular files")
@@ -189,6 +194,10 @@ def publish(out):
         stage = Path(tmp) / "ready"
         stage.mkdir(mode=0o700)
         yield stage
+        if os.name == "nt":
+            # A Windows rename refuses an existing name, even an empty directory.
+            stage.rename(out)
+            return
         # Reserve the name exclusively before replacing the empty directory.
         out.mkdir(mode=0o700)
         try:
@@ -220,8 +229,9 @@ def elf(data, symbols):
     return note[16:].hex(), digest(content[b".text"])
 
 
-def android_libraries(world):
-    return {"native": LIB, "surface": SURFACE} if world else {"native": LIB}
+def android_libraries(world, updates):
+    optional = [("surface", SURFACE, world), ("updates", UPDATES, updates)]
+    return {"native": LIB} | {key: lib for key, lib, used in optional if used}
 
 
 def symbol_path(lib):
@@ -231,7 +241,7 @@ def symbol_path(lib):
 def android_input(root, world):
     base = root / "base.zip"
     names = members(base)
-    libraries = android_libraries(world)
+    libraries = android_libraries(world, "assets/delivery.json" in names)
     required = {"manifest/AndroidManifest.xml", "resources.pb", "assets/app.plan", "dex/classes.dex",
                 *libraries.values()}
     if world:
@@ -241,6 +251,8 @@ def android_input(root, world):
     # The compiler omits the launch manifest for plans without launch requests.
     if "assets/launch.exls" in names:
         required.add("assets/launch.exls")
+    if "updates" in libraries:
+        required.update({"assets/delivery.json", "assets/delivery-assets.json"})
     missing = required - names
     check(not missing, f"base module lacks {', '.join(sorted(missing))}")
     for name in names - required:
@@ -262,6 +274,38 @@ def android_input(root, world):
                   f"native symbol mismatch for {lib}")
             result[key] = identity[0]
         return result
+
+
+def takes_updates(app):
+    """An app has one delivery.json, which can be for its iOS build."""
+    path = app / "delivery.json"
+    return path.is_file() and json.loads(path.read_bytes()).get("target") == "android-arm64"
+
+
+def check_updates(base, own):
+    """The bundle holds the app's own delivery.json, and names the files of the plan it carries."""
+    with ZipFile(base) as z:
+        packaged = json.loads(z.read("assets/delivery.json"))
+        embedded = json.loads(z.read("assets/delivery-assets.json"))
+        names = [n for n in ("app.plan", "app.ibc", "vectors.bin") if "assets/" + n in z.namelist()]
+        files = {n: z.read("assets/" + n) for n in names}
+    digests = {n: {"sha256": list(hashlib.sha256(d).digest()), "bytes": len(d)} for n, d in files.items()}
+    check(embedded == digests, "delivery-assets.json does not name the bundle's plan files")
+    # The build writes these two. It also writes the defaults of the fields that the app leaves out.
+    linked, built = "linked_capabilities", "embedded_bundle_id"
+    plan = {"host.android.v1.plan:" + ("" if n == "app.plan" else n + "#") + digest(d) for n, d in files.items()}
+    check({"host.android.v1", *plan, *own.get(linked, [])} <= set(packaged.get(linked, [])),
+          "the bundle's delivery.json does not list the app's host features and plan files")
+    check(re.fullmatch("[0-9a-f]{64}", str(packaged.get(built))), "the bundle's delivery.json does not name its build")
+    check(str(packaged.get("origin")).startswith("https://"), "the bundle takes updates without https")
+    defaults = {"grants": [], "targets_seq_floor": 0, "time_floor": 0}
+
+    def field(source, key):
+        value = source.get(key, defaults.get(key))
+        return sorted(value) if isinstance(value, list) else value
+
+    for key in sorted((own.keys() | packaged.keys()) - {linked, built}):
+        check(field(own, key) == field(packaged, key), f"{key} in the bundle's delivery.json is not the app's")
 
 
 def android_manifest(xml, meta):
@@ -287,17 +331,23 @@ def android_manifest(xml, meta):
             and int(feature.get(ANDROID + "version", "0"), 0) == 0x401000
             for feature in manifest.findall("uses-feature")),
             "Require Vulkan 1.1 for the world renderer.")
+    if "updates" in meta:
+        check(app.get(ANDROID + "name") == "exact.android.ExactDeliveryApplication",
+              "Rebuild the Play base module. Its manifest does not start the update client.")
 
 
 def android_product(root, meta):
     files = set(meta["files"])
     world = meta.get("world")
-    required = {"base.zip", *(symbol_path(lib) for lib in android_libraries(world).values())}
+    required = {"base.zip", *(symbol_path(lib) for lib in android_libraries(world, "updates" in meta).values())}
     check(required <= files, "expected base.zip and arm64 symbols")
     reject_extra_files(files - required - {"symbols/mapping.txt"})
     check("-" not in meta["id"], "invalid Android application ID")
     measured = android_input(root, world)
-    check(all(meta[key] == value for key, value in measured.items()), "worker plan or native mismatch")
+    claimed = {key: meta[key] for key in ("plan", "native", "surface", "updates") if key in meta}
+    check(claimed == measured, "worker plan or native mismatch")
+    if "updates" in meta:
+        check_updates(root / "base.zip", meta["delivery"])
 
 
 # A certificate listing cannot establish that the effective key password works.
@@ -375,7 +425,7 @@ def sign_android(root, meta, work, out):
             if name.startswith(("assets/", "lib/", "dex/")):
                 check(before.read(name) == after.read("base/" + name), "bundle payload changed")
     with ZipFile(out / "symbols.zip", "x", ZIP_DEFLATED) as archive:
-        for lib in android_libraries(meta.get("world")).values():
+        for lib in android_libraries(meta.get("world"), "updates" in meta).values():
             archive.write(root / symbol_path(lib), lib.removeprefix("lib/"))
     mapping = root / "symbols/mapping.txt"
     if mapping.exists():
@@ -437,6 +487,10 @@ def profile_grants(profile, meta):
               "Enable Sign in with Apple for the App ID. Regenerate the distribution "
               f'provisioning profile with {APPLE_SIGN_IN} = ["Default"] and build again.')
         grants[APPLE_SIGN_IN] = ["Default"]
+    if meta.get("healthkit"):
+        check(permissions.get(HEALTH) is True,
+              "Enable HealthKit for the App ID and regenerate the distribution profile.")
+        grants[HEALTH] = True
     if permissions.get("beta-reports-active"):
         grants["beta-reports-active"] = True
     if meta[KEYCHAIN]:
@@ -518,6 +572,7 @@ def distribution(app, meta):
         check(ent.get(DOMAINS) == meta["associated_domains"],
               f"Rebuild the archive with {DOMAINS} matching host.ios.associatedDomains.")
     if allowed is not None:
+        check(ent.get(HEALTH) is allowed.get(HEALTH), f"Rebuild with the approved {HEALTH} entitlement.")
         for key in ("aps-environment", APPLE_SIGN_IN, KEYCHAIN):
             check(ent.get(key) == allowed.get(key), f"Rebuild with the approved {key} entitlement.")
         check(all(k in allowed and value == allowed[k] for k, value in ent.items()),
@@ -535,11 +590,29 @@ def nonempty(path):
     check(path.is_file() and path.stat().st_size > 0, f"missing or empty {path.name}")
 
 
-def require_simple_app(info, signed, entries):
+def linked_capabilities(bundle):
+    record = bundle / "ExactModules.json"
+    if not record.exists():
+        return set()
+    return {item["name"] for item in json.loads(record.read_bytes())["grants"]
+            if item["kind"] == "capability"}
+
+
+def require_simple_app(info, signed, entries, selected=()):
     if not signed:
         check(not any(n.startswith("_CodeSignature/") or n == "embedded.mobileprovision"
                       for n in entries), "expected an unsigned archive")
-    check(not any(info.get(k) for k in ("UIBackgroundModes", "NSExtension", "WKCompanionAppBundleIdentifier")),
+    calls = "device.calls" in selected
+    expected = ["audio", "voip"] if calls else []
+    check(not any(key.startswith(("UIBackgroundModes~", "UIBackgroundModes-")) for key in info)
+          and info.get("UIBackgroundModes", []) == expected,
+          "Only a device.calls provider can add audio and voip to UIBackgroundModes. "
+          "Rebuild the app or use an externally signed archive for additional capabilities.")
+    if calls:
+        purpose = info.get("NSMicrophoneUsageDescription")
+        check("media.microphone" in selected and isinstance(purpose, str) and purpose.strip(),
+              "Rebuild the device.calls provider with media.microphone and NSMicrophoneUsageDescription.")
+    check(not any(info.get(k) for k in ("NSExtension", "WKCompanionAppBundleIdentifier")),
           "use an externally signed archive for additional capabilities")
     check(not any(n.startswith(("PlugIns/", "Watch/", "Frameworks/", "AppClips/"))
                   or n.endswith(".dylib") or any(p.endswith((".framework", ".appex", ".app"))
@@ -567,7 +640,7 @@ def apple_files(app, meta, signed):
     if launch.exists():
         nonempty(launch)
     if meta.get("product") == "ios":
-        require_simple_app(info, signed, inventory(app))
+        require_simple_app(info, signed, inventory(app), linked_capabilities(app))
     if signed or meta.get("product") == "ios":
         check(info.get("CFBundleIcons"), "missing application icon")
         nonempty(app / "Assets.car")
@@ -625,23 +698,33 @@ def apple_archive(archive, meta, signed=True):
     return native, plan
 
 
-def apple_purposes(bundle):
+def apple_declarations(bundle):
     info = plistlib.loads((bundle / "Info.plist").read_bytes())
-    return {key: value for key, value in info.items() if key.endswith("UsageDescription")}
+    return {key: value for key, value in info.items()
+            if key.endswith("UsageDescription") or key == "UIBackgroundModes"}
 
 
-def check_apple_purposes(archive, config):
+def check_apple_declarations(archive, config, product):
     declared = config.get("apple", {}).get("permissions", {})
     check(isinstance(declared, dict), "Use an object for app.json apple.permissions.")
-    if not declared:
+    modes = config.get("host", {}).get("ios", {}).get("backgroundModes", [])
+    check(isinstance(modes, list), "Use an array for host.ios.backgroundModes.")
+    audio = "audio" in modes
+    if not declared and not audio:
         return
-    purposes = apple_purposes(only(archive / "Products/Applications", "*.app"))
+    check(not audio or product == "ios-archive",
+          "For background audio, use ios-archive to import an externally signed archive with audio in UIBackgroundModes.")
+    info = apple_declarations(only(archive / "Products/Applications", "*.app"))
+    if audio:
+        actual = info.get("UIBackgroundModes")
+        check(isinstance(actual, list) and "audio" in actual,
+              "Rebuild the archive with UIBackgroundModes containing audio as requested in host.ios.backgroundModes.")
     for key, text in declared.items():
         field = f"app.json apple.permissions.{key}"
         check(isinstance(text, str) and text.strip(), f"Supply a nonblank purpose in {field}.")
-        actual = purposes.get(key)
+        actual = info.get(key)
         if not isinstance(actual, str) or actual.strip() != text.strip():
-            reason = "differs from" if key in purposes else "is missing the purpose from"
+            reason = "differs from" if key in info else "is missing the purpose from"
             raise ValueError(f"The archived app's Info.plist {reason} {field}. "
                              "Rebuild with that purpose. For a dependency without a provider, "
                              "use ios-archive to import a signed archive that includes it.")
@@ -649,8 +732,9 @@ def check_apple_purposes(archive, config):
 
 def apple_resources(app):
     launch = app / "launch.exls"
+    receipt = app / "ExactModules.json"
     return (sha(app / "PrivacyInfo.xcprivacy"), sha(launch) if launch.exists() else None,
-            apple_purposes(app))
+            apple_declarations(app), sha(receipt) if receipt.exists() else None)
 
 
 def sign_apple(root, meta, work, out):
@@ -689,7 +773,7 @@ def sign_apple(root, meta, work, out):
     (app / binary).chmod(0o755)
     check(apple_product(app, meta, True) == expected, "export changed native identity or plan")
     check(apple_resources(app) == approved,
-          "export changed approved launch data, privacy manifest or usage descriptions")
+          "export changed approved launch data, privacy manifest, background modes, usage descriptions or module receipt")
     if unsigned:
         shutil.make_archive(str(out / "signed.xcarchive"), "zip", root, archive.name)
     shutil.make_archive(str(out / "symbols"), "zip", archive, "dSYMs")
@@ -719,11 +803,15 @@ def approve(app, root, approval, platform, version, build):
         check(world == meta.get("world"), "worker world differs from app.json")
         if world:
             fields.update({"world", "surface"})
+        if takes_updates(app):
+            fields.add("updates")
     check(set(meta) == fields and re.fullmatch(r"[0-9a-f]{40}", meta["compiler"])
           and re.fullmatch(r"[0-9a-f]{64}", meta["plan"]), "invalid worker metadata")
     check(meta["rehearsal"] or not meta["id"].startswith("com.example."),
           "example IDs require a rehearsal")
     if platform == "android":
+        if "updates" in meta:
+            meta["delivery"] = json.loads((app / "delivery.json").read_bytes())
         android = config.get("host", {}).get("android", {})
         if "minSdkVersion" in android:
             minimum = android["minSdkVersion"]
@@ -739,7 +827,7 @@ def approve(app, root, approval, platform, version, build):
         reject_extra_files(extra)
         check(re.fullmatch(r"[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", meta["native"]),
               "invalid archive UUID")
-        check_apple_purposes(root / "App.xcarchive", config)
+        check_apple_declarations(root / "App.xcarchive", config, meta["product"])
         domains = config.get("host", {}).get("ios", {}).get("associatedDomains", False)
         if not isinstance(domains, bool):
             check(isinstance(domains, list) and all(isinstance(v, str) and v for v in domains),
@@ -750,13 +838,19 @@ def approve(app, root, approval, platform, version, build):
             grants = config.get("grants", [])
             if "notifications.push" in grants:
                 meta["push"] = True
-            record = only(root / "App.xcarchive/Products/Applications", "*.app") / "ExactModules.json"
-            if record.exists():
-                selected = json.loads(record.read_bytes())["grants"]
-                if {"kind": "capability", "name": "signin.apple"} in selected:
-                    check(isinstance(grants, list) and "signin.apple" in grants,
-                          "Approve signin.apple in app.json grants or remove the provider and rebuild.")
-                    meta["apple_sign_in"] = True
+            selected = linked_capabilities(only(root / "App.xcarchive/Products/Applications", "*.app"))
+            for name, flag in (("signin.apple", "apple_sign_in"), ("device.health-read", "healthkit"),
+                               ("device.health-write", "healthkit")):
+                if name in selected:
+                    check(isinstance(grants, list) and name in grants,
+                          f"Approve {name} in app.json grants or remove the provider and rebuild.")
+                    meta[flag] = True
+            if "device.calls" in selected or "device.calls" in grants:
+                check(isinstance(grants, list) and "device.calls" in selected
+                      and "device.calls" in grants and "media.microphone" in grants,
+                      "Require device.calls and media.microphone in one provider and approve both in app.json.")
+                check("NSMicrophoneUsageDescription" in config.get("apple", {}).get("permissions", {}),
+                      "Explain calls in app.json apple.permissions.NSMicrophoneUsageDescription.")
     origin = "local-unattested"
     if os.getenv("EXACT_WORKER_PUBLIC_KEY") or os.getenv("EXACT_WORKER_SIGNATURE"):
         run("openssl", "dgst", "-sha256", "-verify", require("EXACT_WORKER_PUBLIC_KEY"),

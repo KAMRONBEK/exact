@@ -2,12 +2,14 @@ import Foundation
 import UIKit
 
 struct ExactSceneRemoval { let table: UInt32, key: UInt64 }
+struct ExactSceneLabel {}
 enum SceneTable: UInt32 {
   case node = 0
   case chrome = 1
   case chromeitem = 2
   case covered = 3
   case paint = 4
+  case label = 5
 }
 enum SceneKind: UInt32 { case button, field, box, image, text }
 enum SceneFlag { static let disabled: UInt32 = 1 << 1 }
@@ -25,9 +27,12 @@ enum ScenePresentation: UInt32 {
 }
 
 struct ExactSceneHeader {
+  var session: UInt64 = 7
   var revision: UInt64 = 1
+  var generation: UInt32 = 1
   var whole: UInt32 = 0
 }
+typealias ExactSceneAcknowledgement = ExactSceneHeader
 struct ExactSceneEntry {
   var visit: UInt64
   var node: UInt32
@@ -46,7 +51,7 @@ struct ExactSceneChrome {
   var node: UInt32
   var bar: UInt32 = 1
   var mode: UInt32 = 0
-  var large: UInt32 = 0
+  var title_mode: UInt32 = 0
   var scroll: UInt32 = 0
   var header: UInt32 = 0
   var back: UInt32 = 0
@@ -91,6 +96,27 @@ func exact_session_set_modal_bounds(
 func exact_session_dismiss_modal(
   _ session: UnsafeMutableRawPointer?, _ visit: UInt64, _ group: UInt32
 ) -> Bool { true }
+@MainActor func settleBarSelection(_ host: SessionView, _ accepted: Bool) {
+  if !accepted { host.cleared += 1 }
+}
+func exact_session_url(_ raw: UnsafeMutableRawPointer, _ count: UnsafeMutablePointer<Int>)
+  -> UnsafePointer<UInt8>?
+{ nil }
+final class Witness {
+  var posts = 0
+  func delivered() { posts += 1 }
+}
+func exact_session_traverse(
+  _ raw: UnsafeMutableRawPointer?, _ shown: ExactSceneAcknowledgement, _ outlet: UInt32,
+  _ source: UInt64, _ destination: UInt64
+) -> Bool {
+  guard let raw else { return false }
+  let store = Unmanaged<FakeSideTextStore>.fromOpaque(raw).takeUnretainedValue()
+  store.traversals.append([
+    shown.session, shown.revision, UInt64(shown.generation), UInt64(outlet), source, destination,
+  ])
+  return true
+}
 func exact_session_back(_ session: UnsafeMutableRawPointer?) -> Bool { true }
 func exact_snapshot_entries(
   _ raw: UnsafeMutableRawPointer?, _ count: UnsafeMutablePointer<Int>
@@ -100,6 +126,7 @@ func exact_snapshot_entries(
 }
 
 final class FakeSideTextStore {
+  var traversals: [[UInt64]] = []
   var texts: [UInt64: String] = [:]
 }
 func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String {
@@ -199,12 +226,23 @@ final class SessionView: UIView {
   var interactiveReconcileOutlets: [UInt32: ObjectIdentifier] = [:]
   var interactiveReconcileModals: [UInt32: ObjectIdentifier] = [:]
   var postedPops: [ObjectIdentifier: ObjectIdentifier] = [:]
+  var historyPops: [ObjectIdentifier: HistoryPop] = [:]
   var interactiveDivergedNavs: [ObjectIdentifier: ObjectIdentifier] = [:]
   var interactiveChromeCoords: [ObjectIdentifier: ObjectIdentifier] = [:]
 
   func take() {}
   var posts = 0
-  func runPosted() { posts += 1 }
+  var operationWork = [String: Int]()
+  var navigationTrace = [[String: Any]]()
+  let hostWitness = Witness()
+  var backSink: ((UInt32) -> Void)?
+  var usesBackGuards = true
+  var cleared = 0
+  var complete: ((Bool) -> Void)?
+  func runPosted(completion: ((Bool) -> Void)? = nil) {
+    posts += 1
+    complete = completion
+  }
   func sessionError() -> String { "err" }
   func refuse(_ msg: String) {}
   func worked(_ name: String, _ id: UInt32) {}
@@ -339,7 +377,7 @@ struct PrePushAndInsetProbeMain {
       scene.entries = [home, detail]
       scene.names[20] = "Places"
       scene.chromes[10] = ExactSceneChrome(node: 10)
-      scene.chromes[20] = ExactSceneChrome(node: 20, large: large ? 1 : 0)
+      scene.chromes[20] = ExactSceneChrome(node: 20, title_mode: large ? 1 : 0)
       session.snapshot = scene
       try! session.presentEntries()
       check(nav.viewControllers.count == 2, "missing restored history")
@@ -365,7 +403,7 @@ struct PrePushAndInsetProbeMain {
       sheet.modal_group = 5
       scene.entries = [home, sheet]
       scene.names[20] = "Places"
-      scene.chromes[20] = ExactSceneChrome(node: 20, large: 1)
+      scene.chromes[20] = ExactSceneChrome(node: 20, title_mode: 1)
       session.snapshot = scene
       let stack = PopNav()
       session.entryByNode = [home.node: home, sheet.node: sheet]
@@ -520,9 +558,9 @@ struct PrePushAndInsetProbeMain {
       let status = UILabel()
       session.views[28] = status
       scene.nodes[22] = ExactSceneNode(node: 22, flags: SceneFlag.disabled)
+      let edge = nav.interactivePopGestureRecognizer!
+      let stock = edge.delegate
       func canSwipe() -> Bool {
-        nav.updatePopGuard()
-        guard let edge = nav.interactivePopGestureRecognizer else { return true }
         return edge.delegate?.gestureRecognizerShouldBegin?(edge) != false
       }
       session.applyNavigationChrome(changed: true, coverage: [])
@@ -552,6 +590,14 @@ struct PrePushAndInsetProbeMain {
       scene.nodes[22]?.flags = SceneFlag.disabled
       session.applyNavigationChrome(changed: false, coverage: [], gates: [22])
       check(item.routeBackAction === action, "a button rebuild discarded the Back guard")
+      item.routeBackAction = nil
+      check(edge.delegate !== stock, "disabled Back did not own its swipe")
+      nav.updatePopGuard()
+      scene.chromes[20] = ExactSceneChrome(node: 20, title_weight: 500)
+      session.applyNavigationChrome(changed: false, coverage: [], itemRoutes: [20])
+      check(
+        !item.hidesBackButton && edge.delegate === stock,
+        "removing disabled Back kept UIKit's swipe blocked")
     }
 
     func nextMainTurn() async {
@@ -559,6 +605,63 @@ struct PrePushAndInsetProbeMain {
         DispatchQueue.main.async { next.resume() }
       }
     }
+    enum HistoryCase: CaseIterable { case selected, stale, guarded, dropped, sink }
+    for selection in HistoryCase.allCases {
+      let session = SessionView()
+      let scene = Snapshot()
+      let library = UIViewController()
+      let card = UIViewController()
+      let nav = PopNav(rootViewController: library)
+      session.navigation[100] = nav
+      session.session = scene.raw
+      session.snapshot = scene
+      session.controllers = [1: library, 2: UIViewController(), 3: card]
+      scene.entries = [home, detail, ExactSceneEntry(visit: 3, node: 30, outlet: 100)]
+      var deliveries: [UInt32] = []
+      if selection == .sink { session.backSink = { deliveries.append($0) } }
+      scene.chromes[10] = ExactSceneChrome(node: 10, bar: 2)
+      scene.chromes[30] = ExactSceneChrome(node: 30, bar: 1)
+      if selection == .guarded { scene.entries[1].back_guarded = 1 }
+      let change = BackTransition(from: card, to: library, interactive: false)
+      nav.transition = change
+      session.navigationController(nav, willShow: library, animated: true)
+      check(session.posts == 0, "history posted before UIKit completed")
+      if selection == .stale {
+        scene.header.revision += 1
+        session.applyNavigationChrome(changed: true, coverage: [])
+        check(nav.isNavigationBarHidden, "publication undid the history destination bar")
+      }
+      change.complete()
+      nav.transition = nil
+      session.navigationController(nav, didShow: library, animated: true)
+      session.navigationController(nav, didShow: library, animated: true)
+      if selection == .sink {
+        check(deliveries == [100] && session.posts == 0, "history bypassed the Back sink")
+        continue
+      }
+      if selection == .selected {
+        check(session.hostWitness.posts == 1, "resident missed the traversal")
+        check(session.navigationTrace.count == 1, "development missed the traversal")
+        scene.entries = [home]
+      }
+      // A successful run can drop its input and leave the last publication unchanged.
+      session.complete?(true)
+      if selection == .dropped {
+        check(session.cleared == 1, "dropped history retained a bar choice")
+      }
+      let expected: [[UInt64]] =
+        selection == .selected || selection == .dropped ? [[7, 1, 1, 100, 3, 1]] : []
+      check(
+        scene.sideTexts.traversals == expected && session.posts == expected.count,
+        "history delivered the wrong traversal for \(selection)")
+      if selection == .selected {
+        check(
+          session.cleared == 0 && nav.topViewController === library, "accepted history rolled back")
+      } else {
+        check(nav.topViewController === card, "rejected history did not restore the current page")
+      }
+    }
+
     func checkNativeBack(
       interactive: Bool, switchTab: Bool, rootHidden: Bool, cancel: Bool = false,
       publish: Bool = true, retry: Bool = false, present: Bool = false, removeChrome: Bool = false,
@@ -614,7 +717,7 @@ struct PrePushAndInsetProbeMain {
         if cancel && !replace { nav.setViewControllers([page, leaving], animated: false) }
       }
       nav.edgeRestored = false
-      change.completions.forEach { $0(change) }
+      change.complete()
       nav.transition = nil
       // Delay the scene revision until both delegate callbacks have run.
       session.navigationController(nav, didShow: cancel ? leaving : page, animated: true)
@@ -696,7 +799,7 @@ struct PrePushAndInsetProbeMain {
       if replaceModal { nav.setViewControllers([UIViewController()], animated: false) }
       change.isCancelled = true
       change.changes.forEach { $0(change) }
-      change.completions.forEach { $0(change) }
+      change.complete()
       nav.transition = nil
       await nextMainTurn()
       check(
@@ -733,7 +836,7 @@ struct PrePushAndInsetProbeMain {
       replaced.setViewControllers([UIViewController()], animated: false)
       change.isCancelled = cancel
       change.changes.forEach { $0(change) }
-      change.completions.forEach { $0(change) }
+      change.complete()
       nav.transition = nil
       modal.transition = nil
       await nextMainTurn()

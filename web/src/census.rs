@@ -14,6 +14,7 @@ type ActionSite = (exact_plan::ActionsId, Option<usize>);
 
 #[derive(Default)]
 pub(crate) struct Census {
+    pub(crate) prepare_requests: bool,
     /// Optional session-owned compiler context (for overlays & Layer 1 incremental cache, `LLP 1243.003`).
     pub(crate) compile_session: Option<contract::CompileSession>,
     pub(crate) additional_refusals: Vec<exact_diag::Diagnostic>,
@@ -21,14 +22,17 @@ pub(crate) struct Census {
     pub(crate) test_hooks: bool,
     pub(crate) drawings: crate::drawing::Drawings,
     pub(crate) worlds: crate::world::Worlds,
-    pub(crate) tooltips: crate::tooltip::Policy,
+    pub(crate) tooltips: contract::TooltipSettings,
     pub(crate) shortcuts: Option<crate::shortcuts::Policy>,
     pub(crate) modules: crate::modules::Modules,
     pub(crate) motion: crate::motion::Motion,
     pub(crate) media: crate::media::Media,
     pub(crate) length_stops: crate::bindings::stops::Stops,
     pub(crate) authored_tab_keys: BTreeSet<u32>,
+    pub(crate) frame_sizing: crate::preview::FrameSizing,
     pub control_paint: BTreeMap<usize, String>,
+    /// The rules that the current page's script added to `control_paint`, in order.
+    pub(crate) press_rules: Vec<(usize, String)>,
     pub layout_defaults: crate::projection::styles::LayoutDefaults,
     pub editable_button_layout: bool,
     pub input: bool,
@@ -43,7 +47,7 @@ pub(crate) struct Census {
     pub events_multiple: bool,
     pub(crate) list_windows: crate::list_window::Selection,
     pub(crate) activation_cache:
-        Option<std::rc::Rc<std::cell::RefCell<crate::activation_cache::ActivationCache>>>,
+        Option<std::sync::Arc<crate::activation_cache::SharedActivationCache>>,
     pub regions: Option<serde_json::Value>,
     pub split_regions: bool,
     pub(crate) tx_split: bool,
@@ -51,8 +55,16 @@ pub(crate) struct Census {
     /// Every document's activation runs as a route module its inline boot opens
     /// (LLP 1191 D2.3, the data split).
     pub(crate) data_regions: bool,
+    /// A split client shell shares the opening URL reader with its activation.
+    pub(crate) shell_codec: Option<String>,
     /// A route module hands the loader a continuation after preparing its first view.
     pub(crate) cooperative_boot: bool,
+    /// What the early input and media events of each document of a data split need.
+    pub(crate) cold_documents: BTreeMap<String, crate::control::ColdControls>,
+    /// The documents being projected all keep a log, and whether it has the edits of a choice.
+    pub(crate) shared_log: Option<bool>,
+    /// The documents being projected keep their scripts, although others share modules.
+    pub(crate) own_scripts: bool,
     pub(crate) route_targets: crate::regions::RouteTargets,
     /// The region that emitted each (test, arm function) pair.
     pub(crate) route_selectors: BTreeMap<(String, String), usize>,
@@ -72,14 +84,17 @@ pub(crate) struct Census {
     pub development: bool,
     pub(crate) session_selection: bool,
     pub emitted_live: bool,
-    pub live_style: bool,
+    pub local_turn: bool,
     pub(crate) image_sites: Vec<usize>,
     pub(crate) decorative_images: BTreeMap<usize, bool>,
+    pub(crate) unmapped_images: BTreeSet<(String, usize)>,
     pub refusals: BTreeMap<(String, String, Option<ActionSite>), exact_diag::Diagnostic>,
     pub native: bool,
     pub fragment_mode: Option<String>,
     pub title: String,
     pub app_id: Option<String>,
+    /// The document language app.json names.
+    pub(crate) lang: Option<String>,
     pub(crate) mounted_refs: bool,
     pub(crate) settings: Option<crate::web_persist::Settings>,
     /// The manifest's `auth.web`, with its issuer, for a page with web sign-in (`auth.rs`).
@@ -100,6 +115,8 @@ pub(crate) struct Census {
     pub(crate) pointer: crate::viewport_pointer::Sheet,
     pub(crate) css_sheet: crate::css_sheet::Sheet,
     pub(crate) css_sheet_used: Option<BTreeSet<usize>>,
+    /// The canvas observer reads this root's inline paint on initial and live rows.
+    pub(crate) inline_ground: Option<exact_plan::NodesId>,
     pub mode_css: BTreeMap<(String, usize), String>,
     pub ink_order: &'static str,
     pub mode_children: bool,
@@ -144,7 +161,7 @@ pub(crate) struct WorkerCensusDelta {
     css_sheet: crate::css_sheet::Sheet,
     mixed: bool,
     emitted_live: bool,
-    live_style: bool,
+    local_turn: bool,
     input: bool,
     events_multiple: bool,
     mode_children: bool,
@@ -152,6 +169,7 @@ pub(crate) struct WorkerCensusDelta {
     emitted_handlers: usize,
     route_selectors: BTreeMap<(String, String), usize>,
     decorative_images: BTreeMap<usize, bool>,
+    unmapped_images: BTreeSet<(String, usize)>,
     refusals: BTreeMap<(String, String, Option<ActionSite>), exact_diag::Diagnostic>,
     emitted: BTreeMap<String, BTreeSet<&'static str>>,
     row_tables: BTreeSet<u32>,
@@ -161,10 +179,6 @@ pub(crate) struct WorkerCensusDelta {
     row_label_scans: usize,
     #[cfg(test)]
     native_route_invariants: usize,
-    #[cfg(test)]
-    activation_cache_hits: usize,
-    #[cfg(test)]
-    activation_cache_misses: usize,
 }
 
 #[derive(Default)]
@@ -179,7 +193,9 @@ impl Census {
             length_stops: self.length_stops.clone(),
             row_markup: self.row_markup.clone(),
             scheme_cookie: self.scheme_cookie.clone(),
+            lang: self.lang.clone(),
             control_paint: self.control_paint.clone(),
+            frame_sizing: self.frame_sizing.clone(),
             pointer: self.pointer.clone(),
             sdui_document: self.sdui_document,
             #[cfg(test)]
@@ -205,12 +221,13 @@ impl Census {
         manifest: &serde_json::Value,
         plan: &Plan,
     ) -> Result<(), Box<exact_diag::Diagnostic>> {
-        use crate::{diagnostic::input_error, shortcuts, tooltip, web_persist};
+        use crate::{diagnostic::input_error, shortcuts, web_persist};
         self.mounted_refs = manifest["web_mounted_references"] == true;
         self.settings = web_persist::Settings::read(manifest, plan).map_err(input_error(
             "Declare root persisted states in web_settings.slots in app.json",
         ))?;
-        self.tooltips = tooltip::Policy::from_manifest(manifest)?;
+        self.tooltips = contract::TooltipSettings::from_manifest(manifest)
+            .map_err(input_error("Check the web_tooltips settings in app.json"))?;
         self.shortcuts = shortcuts::read(manifest, plan).map_err(input_error(
             "Declare web_shortcuts with optional in_editors and repeat chord lists",
         ))?;
@@ -227,7 +244,7 @@ impl Census {
         self.keep_omitted_style_reader || self.has_omitted_styles()
     }
 
-    pub(crate) fn worker(&self) -> impl Fn(usize) -> Self + Copy + Send + '_ {
+    pub(crate) fn worker(&self) -> impl Fn() -> Self + Copy + Send + '_ {
         let inputs = crate::route_documents::worker_inputs!(
             self,
             agent_manifest,
@@ -239,6 +256,7 @@ impl Census {
             motion,
             media,
             length_stops,
+            frame_sizing,
             control_paint,
             literal_regions,
             split_regions,
@@ -251,6 +269,7 @@ impl Census {
             development,
             session_selection,
             title,
+            lang,
             app_id,
             mounted_refs,
             settings,
@@ -262,29 +281,23 @@ impl Census {
             mixed,
         );
         let sheet = &self.css_sheet;
-        let cache = self.activation_cache.is_some();
-        move |thread| {
+        let shared_cache = self.activation_cache.as_ref();
+        move || {
             let mut local = inputs();
-            local.css_sheet = sheet.for_thread(thread);
-            local.activation_cache = cache.then(Default::default);
+            local.css_sheet = sheet.for_thread();
+            local.activation_cache = shared_cache.cloned();
             local
         }
     }
 
     /// Extract the `Send` accumulated delta produced by a worker `Census`.
     pub(crate) fn into_worker_delta(self) -> WorkerCensusDelta {
-        #[cfg(test)]
-        let (activation_cache_hits, activation_cache_misses) =
-            self.activation_cache.as_ref().map_or((0, 0), |c| {
-                let c = c.borrow();
-                (c.hits, c.misses)
-            });
         WorkerCensusDelta {
             boots: self.boots,
             css_sheet: self.css_sheet,
             mixed: self.mixed,
             emitted_live: self.emitted_live,
-            live_style: self.live_style,
+            local_turn: self.local_turn,
             input: self.input,
             events_multiple: self.events_multiple,
             mode_children: self.mode_children,
@@ -292,6 +305,7 @@ impl Census {
             emitted_handlers: self.emitted_handlers,
             route_selectors: self.route_selectors,
             decorative_images: self.decorative_images,
+            unmapped_images: self.unmapped_images,
             refusals: self.refusals,
             emitted: self.emitted,
             row_tables: self.row_tables,
@@ -301,10 +315,6 @@ impl Census {
             row_label_scans: self.publication_work.row_label_scans.get(),
             #[cfg(test)]
             native_route_invariants: self.publication_work.native_route_invariants.get(),
-            #[cfg(test)]
-            activation_cache_hits,
-            #[cfg(test)]
-            activation_cache_misses,
         }
     }
 
@@ -314,13 +324,14 @@ impl Census {
         self.css_sheet.merge(other.css_sheet, offset);
         self.mixed |= other.mixed;
         self.emitted_live |= other.emitted_live;
-        self.live_style |= other.live_style;
+        self.local_turn |= other.local_turn;
         self.input |= other.input;
         self.events_multiple |= other.events_multiple;
         self.mode_children |= other.mode_children;
         self.editable_button_layout |= other.editable_button_layout;
         self.emitted_handlers += other.emitted_handlers;
         self.route_selectors.extend(other.route_selectors);
+        self.unmapped_images.extend(other.unmapped_images);
         for (site, hidden) in other.decorative_images {
             self.record_image(site, hidden);
         }
@@ -338,11 +349,6 @@ impl Census {
             work.native_route_invariants
                 .update(|n| n + other.native_route_invariants);
             work.row_label_scans.update(|n| n + other.row_label_scans);
-            if let Some(cache) = &self.activation_cache {
-                let mut cache = cache.borrow_mut();
-                cache.hits += other.activation_cache_hits;
-                cache.misses += other.activation_cache_misses;
-            }
         }
     }
 
@@ -519,7 +525,7 @@ impl Census {
                             if crate::bindings::length(&b) {
                                 d.fixes[0].title = "Bind a number or choose between literal lengths with a condition".into();
                             }
-                            if active::walk(plan, vec![b.expr]).iter().any(|i| i.op == exact_plan::Opcode::LoadResource) {
+                            if plan.any_instruction(vec![b.expr], |i| i.op == exact_plan::Opcode::LoadResource) {
                                 d.fixes.push(exact_diag::Fix::command(
                                     "Move style values out of `app.ts`/resources into a Contract `derive` with literal arms or theme tokens",
                                     exact_diag::Applicability::None,
@@ -600,6 +606,14 @@ impl Census {
         }
         self.emitted.entry(key).or_default().insert(class);
     }
+    /// Keeps the rule of a pressed style that a script can select.
+    pub(crate) fn press_rule(&mut self, site: usize, rule: &str) {
+        let rules = self.control_paint.entry(site).or_default();
+        if !rules.contains(rule) {
+            rules.push_str(rule);
+        }
+        self.press_rules.push((site, rule.to_owned()));
+    }
     pub fn drops(&self, _key: &str) -> bool {
         #[cfg(test)]
         return self.omit.as_deref() == Some(_key);
@@ -626,11 +640,15 @@ impl Census {
     }
     pub fn finish(&mut self, plan: &Plan, live: bool) -> Result<(), Box<exact_diag::Diagnostic>> {
         if !live || self.mixed {
-            for id in plan.nodes.iter().flat_map(|node| node.bindings.iter()) {
-                let key = format!("binding {}", id.0);
-                if !self.emitted.contains_key(&key) && !active::depends(plan, plan.binding(id).expr)
-                {
-                    self.record(key, "build");
+            for (site, node) in plan.nodes.iter().enumerate() {
+                for id in node.bindings.iter() {
+                    let key = format!("binding {}", id.0);
+                    if !self.emitted.contains_key(&key)
+                        && (!active::depends(plan, plan.binding(id).expr)
+                            || !crate::focus::reachable(plan, site))
+                    {
+                        self.record(key, "build");
+                    }
                 }
             }
         }

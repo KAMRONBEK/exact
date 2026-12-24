@@ -40,6 +40,18 @@ extension ExactMacAppDelegate {
     let native = NSSplitViewItem(inspectorWithViewController: NSViewController())
     precondition(abs(pane.bounds.width - native.minimumThickness) < 1)
     pane.additionalSafeAreaInsets = NSEdgeInsets(top: 13, left: 7, bottom: 17, right: 11)
+    func checkArea(_ owner: NSView) {
+      guard checksChain else { return }
+      until("screen area did not follow the inspector") {
+        guard let w = owner.window, let screen = w.screen,
+          let readout = find("reported").flatMap({ host.snapshot?.text($0) })
+        else { return false }
+        guard let area = screen.auxiliaryTopLeftArea else { return readout.hasSuffix("/0,0") }
+        let rect = owner.convert(w.convertFromScreen(area), from: nil)
+        let top = owner.isFlipped ? rect.minY : owner.bounds.maxY - rect.maxY
+        return readout.hasSuffix("/\(Int((rect.minX * 2).rounded())),\(Int((top * 2).rounded()))")
+      }
+    }
     func checkPane() {
       window.layoutIfNeeded()
       until("inspector used document edges") {
@@ -53,12 +65,13 @@ extension ExactMacAppDelegate {
       if checksChain {
         until("native chain disagreed with inspector safe area") {
           let values = [pane.safeAreaInsets.top, window.contentView!.safeAreaInsets.top]
-          return host.snapshot?.text(find("reported")!)
-            == values.map { String(Int($0.rounded())) }.joined(separator: ",")
+          let expected = values.map { String(Int($0.rounded())) }.joined(separator: ",")
+          return host.snapshot?.text(find("reported")!).hasPrefix(expected + "/") == true
         }
       }
     }
     checkPane()
+    checkArea(pane)
     let toolbar = window.toolbar
     window.toolbar = NSToolbar(identifier: "Inspector")
     checkPane()
@@ -127,6 +140,7 @@ extension ExactMacAppDelegate {
     resize(390, 430)
     checkSheet(panel)
     let compactSheet = host.routeSheets.front!
+    checkArea(compactSheet.contentView!)
     for height: CGFloat in [635, 430] {
       resize(390, height)
       until("large inspector did not follow its presenter") {
@@ -139,6 +153,7 @@ extension ExactMacAppDelegate {
     chooseWithArrow(compactSheet, left: true)
     resize(1024)
     until("picker did not return", attached)
+    checkArea(panel.superview!)
     chooseWithArrow(window, left: false)
     guard let draft = (view("draft") as? SceneTextAreaScroll)?.textArea,
       window.makeFirstResponder(draft)

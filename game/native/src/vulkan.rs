@@ -107,22 +107,37 @@ enum Target {
     Window(Result<SurfacePlatform, String>),
 }
 
-pub(crate) struct Here<M = BuildManifest>(Target, PhantomData<fn() -> M>);
+pub(crate) struct Here<M = BuildManifest> {
+    target: Target,
+    pub(crate) timed: bool,
+    manifest: PhantomData<fn() -> M>,
+}
 
 impl<M> Clone for Here<M> {
     fn clone(&self) -> Self {
-        Self(self.0.clone(), PhantomData)
+        Self {
+            target: self.target.clone(),
+            ..Self::offscreen(self.timed)
+        }
     }
 }
 
 #[cfg(feature = "wgpu")]
 impl Default for Here {
     fn default() -> Self {
-        Self(Target::Offscreen, PhantomData)
+        Self::offscreen(false)
     }
 }
 
 impl<M> Here<M> {
+    pub(crate) fn offscreen(timed: bool) -> Self {
+        Self {
+            target: Target::Offscreen,
+            timed,
+            manifest: PhantomData,
+        }
+    }
+
     pub(crate) fn window(window: &Window) -> Self {
         let platform = window
             .display_handle()
@@ -132,7 +147,10 @@ impl<M> Here<M> {
                 RawDisplayHandle::Wayland(_) => Ok(SurfacePlatform::Wayland),
                 _ => Err("the Vulkan screen needs an Xlib or Wayland display".into()),
             });
-        Self(Target::Window(platform), PhantomData)
+        Self {
+            target: Target::Window(platform),
+            ..Self::offscreen(false)
+        }
     }
 }
 
@@ -142,11 +160,14 @@ impl<M: Manifest> System for Here<M> {
     type Layer = Layer;
     type Screen = VulkanScreen<M>;
     fn select(&self) -> Result<(VulkanAdapter, String), String> {
-        let platform = match &self.0 {
+        let platform = match &self.target {
             Target::Offscreen => None,
             Target::Window(platform) => Some(platform.clone()?),
         };
-        let adapter = VulkanAdapter::select(Capabilities::BASE_INSTANCE, platform)?;
+        let adapter =
+            crate::display::optional_timestamps(self.timed, Capabilities::BASE_INSTANCE, |caps| {
+                VulkanAdapter::select(caps, platform)
+            })?;
         let name = adapter.name();
         Ok((adapter, name))
     }
@@ -247,6 +268,9 @@ impl Executor for Vulkan {
     fn offscreen(pixels: [u32; 2]) -> Result<Gpu<Self::Screen>, String> {
         VulkanWith::<BuildManifest>::offscreen(pixels)
     }
+    fn timed_offscreen(pixels: [u32; 2]) -> Result<Gpu<Self::Screen>, String> {
+        VulkanWith::<BuildManifest>::timed_offscreen(pixels)
+    }
 }
 
 impl<M: Manifest> Executor for VulkanWith<M> {
@@ -265,7 +289,11 @@ impl<M: Manifest> Executor for VulkanWith<M> {
             .map_err(|(why, window)| (why, window.expect("the window given"))))
     }
     fn offscreen(pixels: [u32; 2]) -> Result<Gpu<Self::Screen>, String> {
-        let here = Here::<M>(Target::Offscreen, PhantomData);
+        let here = Here::<M>::offscreen(false);
+        Ok(Gpu::on(alone(&here, None, pixels).map_err(|e| e.0)?, None))
+    }
+    fn timed_offscreen(pixels: [u32; 2]) -> Result<Gpu<Self::Screen>, String> {
+        let here = Here::<M>::offscreen(true);
         Ok(Gpu::on(alone(&here, None, pixels).map_err(|e| e.0)?, None))
     }
 }

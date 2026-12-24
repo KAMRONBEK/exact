@@ -1,18 +1,20 @@
 //! Pin a provider and its static and lazy dependencies in one publication asset.
 use super::*;
-use exact_module_schema::{local, Target};
+use exact_module_schema::{local, FieldDecl, ModuleSchema, Target, TypeRef};
 use sha2::{Digest, Sha256};
 use std::{fs, process::Command};
 
 pub(super) fn bundle(
+    plan: &Plan,
     app: &Path,
     pkg: &str,
     views: &mut BTreeMap<String, (String, String)>,
     assets: &mut BTreeMap<String, Vec<u8>>,
     grants: &mut BTreeSet<String>,
-) -> Result<(String, bool), String> {
+) -> Result<(String, bool), Refused> {
     let slug = local::slug(pkg)?;
     let schema = local::load(app, pkg, Target::Web)?;
+    local::check_operation_modes(plan, &schema)?;
     for grant in &schema.slices[0].grants {
         if let exact_module_schema::GrantSpec::Capability { name } = grant {
             grants.insert(name.clone());
@@ -23,7 +25,8 @@ pub(super) fn bundle(
         .ok_or("missing web provider")?[0];
     let app = app.canonicalize().map_err(|e| e.to_string())?;
     let file = format!("modules/{slug}/{entry}");
-    let tools = exact_js_ts_build::Tools::resolve().map_err(|e| format!("{pkg}: {e}"))?;
+    let in_package = |e| Refused::build(e, |e| format!("{pkg}: {e}"));
+    let tools = crate::app_data::types::required(&app).map_err(in_package)?;
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let meta = dir.path().join("graph.json");
     let output = dir.path().join("index.mjs");
@@ -43,12 +46,9 @@ pub(super) fn bundle(
         .arg(format!("--metafile={}", meta.display()))
         .arg(format!("--outfile={}", output.display()))
         .output()
-        .map_err(|e| format!("{pkg}: {e}"))?;
+        .map_err(|e| exact_js_ts_build::cannot_start(tools.bundler(), e))?;
     if !result.status.success() {
-        return Err(format!(
-            "{file}: {}",
-            String::from_utf8_lossy(&result.stderr)
-        ));
+        return Err(format!("{file}: {}", String::from_utf8_lossy(&result.stderr)).into());
     }
     let meta: Value = serde_json::from_slice(&fs::read(meta).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
@@ -59,14 +59,14 @@ pub(super) fn bundle(
     {
         let path = app.join(name).canonicalize().map_err(|e| e.to_string())?;
         if !path.starts_with(&app) {
-            return Err(format!("{file}: dependency {name} is outside the app"));
+            return Err(format!("{file}: dependency {name} is outside the app").into());
         }
     }
     let outputs = meta["outputs"]
         .as_object()
         .ok_or("missing provider output")?;
     if outputs.len() != 1 {
-        return Err(format!("{file}: package styles and assets separately"));
+        return Err(format!("{file}: package styles and assets separately").into());
     }
     let out = outputs.values().next().unwrap();
     let exports = out["exports"]
@@ -82,15 +82,14 @@ pub(super) fn bundle(
             .chain(schema.published_values.iter().map(|op| &op.name))
         {
             if !has(name) {
-                return Err(format!(
-                    "{file}: missing export {} or implementation(context)",
-                    name
-                ));
+                return Err(
+                    format!("{file}: missing export {} or implementation(context)", name).into(),
+                );
             }
         }
     }
     if !schema.views.is_empty() && !has("roster") {
-        return Err(format!("{file}: export a roster for the declared views"));
+        return Err(format!("{file}: export a roster for the declared views").into());
     }
     for view in &schema.views {
         if let Some(row) = views.get_mut(&local::view_tag(pkg, &view.name)) {
@@ -103,45 +102,12 @@ pub(super) fn bundle(
     if !parsed.module_record.requested_modules.is_empty()
         || !parsed.module_record.dynamic_imports.is_empty()
     {
-        return Err(format!(
-            "{file}: use static paths to bundle every imported dependency"
-        ));
+        return Err(format!("{file}: use static paths to bundle every imported dependency").into());
     }
     if has("__exact") {
-        return Err(format!(
-            "{file}: __exact is reserved for generated bindings"
-        ));
+        return Err(format!("{file}: __exact is reserved for generated bindings").into());
     }
-    let fields = |fields: &[exact_module_schema::FieldDecl]| {
-        fields
-            .iter()
-            .map(|f| (&f.name, &f.ty))
-            .map(|(name, ty)| (name.clone(), serde_json::json!(ty)))
-            .collect::<BTreeMap<_, _>>()
-    };
-    let mut api = serde_json::json!({"ops":{},"events":{},"commands":{},"streams":{},"props":{},"values":{},"types":{},"grants":schema.slices[0].grants});
-    for op in &schema.operations {
-        api["ops"][&op.name] =
-            serde_json::json!([fields(&op.args), op.result, op.requires_user_activation]);
-    }
-    for shape in &schema.shapes {
-        api["types"][&shape.name] = serde_json::json!(fields(&shape.fields));
-    }
-    for st in &schema.streams {
-        api["streams"][&st.name] = serde_json::json!([st.item, st.contract]);
-    }
-    for value in &schema.published_values {
-        api["values"][&value.name] = serde_json::json!(value.ty);
-    }
-    for view in &schema.views {
-        api["props"][&view.name] = serde_json::json!(fields(&view.props));
-        for event in &view.events {
-            api["events"][&view.name][&event.name] = serde_json::json!(event.payload);
-        }
-        for command in &view.commands {
-            api["commands"][&view.name][&command.name] = serde_json::json!(fields(&command.args));
-        }
-    }
+    let api = provider_api(&schema);
     let bytes = format!("{bytes}\nexport const __exact = {api};\n");
     let digest = Sha256::digest(bytes.as_bytes());
     let name = format!("exact-pkg/local/{slug}/{digest:x}.mjs");
@@ -155,25 +121,106 @@ pub(super) fn bundle(
     ))
 }
 
-pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, String> {
-    let initial = crate::resource::sources::resource(plan, row)?;
-    let gates = crate::resource::sources::gates(plan, row)?;
-    let gate = crate::mutation::resource_gate(&gates, &initial);
-    let name = plan.str(row.source);
+// Contract has already checked the entity. Use the browser's string codec
+// even when the ID is nested in a list or option.
+fn wire_type(ty: &TypeRef) -> TypeRef {
+    let mut wire = ty.clone();
+    let mut leaf = &mut wire;
+    while let TypeRef::Option { inner } | TypeRef::List { item: inner, .. } = leaf {
+        leaf = inner;
+    }
+    if matches!(leaf, TypeRef::Id { .. }) {
+        *leaf = TypeRef::String { max_bytes: None };
+    }
+    wire
+}
+
+pub(super) fn provider_api(schema: &ModuleSchema) -> Value {
+    fn fields(fields: &[FieldDecl]) -> BTreeMap<&str, TypeRef> {
+        fields
+            .iter()
+            .map(|f| (f.name.as_str(), wire_type(&f.ty)))
+            .collect()
+    }
+    let mut api = serde_json::json!({"ops":{},"events":{},"commands":{},"streams":{},"props":{},"values":{},"types":{},"grants":schema.slices[0].grants});
+    for op in &schema.operations {
+        api["ops"][&op.name] = serde_json::json!([
+            fields(&op.args),
+            wire_type(&op.result),
+            op.requires_user_activation
+        ]);
+    }
+    for shape in &schema.shapes {
+        api["types"][&shape.name] = serde_json::json!(fields(&shape.fields));
+    }
+    for st in &schema.streams {
+        api["streams"][&st.name] = serde_json::json!([wire_type(&st.item), st.contract]);
+    }
+    for value in &schema.published_values {
+        api["values"][&value.name] = serde_json::json!(wire_type(&value.ty));
+    }
+    for view in &schema.views {
+        api["props"][&view.name] = serde_json::json!(fields(&view.props));
+        for event in &view.events {
+            api["events"][&view.name][&event.name] = serde_json::json!(wire_type(&event.payload));
+        }
+        for command in &view.commands {
+            api["commands"][&view.name][&command.name] = serde_json::json!(fields(&command.args));
+        }
+    }
+    api
+}
+
+/// Families and scalar page observers pass their identity inputs to dispatch.
+/// A page request instead evaluates the expressions with the current cursor.
+pub(crate) fn request(plan: &Plan, row: &ResourcesRow, indexed: bool) -> Result<String, String> {
     let args = row
         .args
         .iter()
-        .map(|id| crate::expr::request_expr(plan, plan.arg(id).expr))
-        .collect::<Result<Vec<_>, _>>()?;
+        .enumerate()
+        .map(|(i, id)| {
+            let value = if indexed {
+                format!("args[{i}]")
+            } else {
+                crate::expr::request_expr(plan, plan.arg(id).expr)?
+            };
+            Ok(if plan.resource_pages.is_empty() {
+                value
+            } else {
+                format!("pageArgument({value})")
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     let call = plan
         .facts
         .modules
-        .call(plan, name, &args)?
+        .call(plan, plan.str(row.source), &args)?
         .ok_or("missing provider binding")?;
+    Ok(format!("moduleRequest({call})"))
+}
+
+pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, String> {
+    use crate::resource::sources;
+    if sources::keyed(plan) && (plan.resource_pages.is_empty() || !row.each.is_empty()) {
+        return sources::keyed_row(plan, row);
+    }
+    let initial = sources::resource(plan, row)?;
+    let gates = sources::gates(plan, row)?;
+    let gate = crate::mutation::resource_gate(&gates, &initial);
+    let paged = !plan.resource_pages.is_empty();
+    let (inputs, parameter) = if !paged {
+        (String::new(), "()")
+    } else {
+        (
+            format!("inputs:()=>[{}],", sources::arguments(plan, row)?),
+            "args",
+        )
+    };
+    let request = request(plan, row, paged)?;
     let decode = crate::resource::decode(plan, row.ty, "v", Some(plan.str(row.name)))?;
     Ok(format!(
-        "{{value:{initial},pending:false,failed:false,failure:null,active:null,gate:{gate},request:()=>moduleRequest({call}),decode:v=>{decode},source:{},origin:'module'}}",
-        quote(name)
+        "{{value:{initial},pending:false,failed:false,failure:null,active:null,gate:{gate},{inputs}request:{parameter}=>{request},decode:v=>{decode},source:{},origin:'module'}}",
+        quote(plan.str(row.source))
     ))
 }
 

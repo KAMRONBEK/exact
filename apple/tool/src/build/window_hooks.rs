@@ -3,7 +3,7 @@
 use super::SwiftSource;
 use crate::build::SwiftFiles;
 use crate::selection;
-use exact_core_plan::BindingKey;
+use exact_core_plan::{AdmissionHost, BindingKey};
 use std::fmt::Write;
 use std::path::PathBuf;
 
@@ -79,6 +79,23 @@ pub(super) fn emit_initial_detent_hook(
 }
 
 pub(super) fn emit_sheet_options(out: &mut String, hooks: &super::SwiftHooks) {
+    if hooks.live_routes()
+        || hooks.window_host && hooks.route_sheet_sizes.iter().any(|s| s.2.is_some())
+    {
+        out.push_str(
+            r#"@MainActor func updateFormSheetHeights(_ view: SessionView) {
+  let height = view.bounds.height
+  guard height > 0 else { return }
+  for nav in view.modals.navigation.values where nav.modalPresentationStyle == .formSheet {
+    let size = nav.preferredContentSize
+    if size.width > 0 && size.height != height {
+      nav.preferredContentSize.height = height
+    }
+  }
+}
+"#,
+        );
+    }
     if hooks.selected_stop && !hooks.live_routes() {
         out.push_str(r#"@MainActor func requestedSheetStop(_ view: SessionView, _ root: ExactSceneEntry) -> UISheetPresentationController.Detent.Identifier? {
   guard let row: ExactSceneChrome = view.snapshot?.row(root.node, .chrome), row.selected_detent > 0 else { return nil }
@@ -228,8 +245,9 @@ impl super::SwiftHooks {
         let root = crate::root();
         if self.window_host {
             sources.group("swift", &["Navigation", "ModalPresent"]);
+            sources.swift(self.back_history, "swift/HistoryPop");
             sources.swift(!self.account_view, "swift/WindowHost");
-            sources.swift(self.route_split, "swift/SplitHost");
+            sources.swift(self.route_split, "panes/SplitHost");
         }
         sources.swift(
             self.window_split_acceptance,
@@ -413,27 +431,27 @@ func destroySharedExactApp(_ delegate: AppDelegate, _ slot: inout UnsafeMutableR
 pub(crate) struct OwnerPolicy {
     pub arrangement: bool,
     pub route_bar: bool,
+    pub edge_bar: bool,
     pub enabled: bool,
     pub keep_height: bool,
     pub owner_keyboard: bool,
     pub keyboard_guide: bool,
     pub keyboard_tracking: bool,
     pub chain: bool,
-    pub reserved: bool,
+    pub insets: selection::inset_readers::InsetReaders,
     pub reloadable: bool,
     pub vertical_bar: bool,
     pub sidebar: bool,
     pub bar_width: bool,
     pub view_geometry: bool,
-    pub regions: bool,
     pub document_regions: bool,
     pub inspector: bool,
     pub search_detail: bool,
-    pub inset_padding: bool,
-    pub dynamic_inset_padding: bool,
-    pub scroll_credit: bool,
+    pub search_controls: bool,
     pub reorder_credit: bool,
+    pub section_reorder: bool,
     pub element_scroll: bool,
+    pub smooth_end: bool,
     pub scroll_policy: bool,
     pub scroll_content_inset: bool,
     pub view_margins: bool,
@@ -443,7 +461,6 @@ pub(crate) struct OwnerPolicy {
     pub scroll_drag_start: bool,
     pub scroll_changes: bool,
     pub scroll_completion: bool,
-    pub routed: bool,
 }
 
 impl OwnerPolicy {
@@ -472,7 +489,11 @@ impl OwnerPolicy {
     }
 
     fn owner_band(self) -> bool {
-        self.reserved || self.bar_width || self.vertical_bar || self.sidebar || self.keyboard_guide
+        self.insets.reserved || self.vertical_edge() || self.sidebar || self.keyboard_guide
+    }
+
+    fn vertical_edge(self) -> bool {
+        self.vertical_bar || self.bar_width
     }
 }
 
@@ -484,54 +505,48 @@ fn fitted_routes(specs: &[(u32, Vec<String>)]) -> impl Iterator<Item = u32> + '_
 }
 
 pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
-    use exact_schema::{safe_area, PropId};
+    use exact_schema::{safe_area, PropId, StyleId};
     let has = |prop| selection::native_property(plan, &[prop]);
     let listens = |event| selection::listens(plan, event);
     let widget = selection::property_values(plan, PropId::InteractiveWidget)
         .next()
         .and_then(|code| selection::literal_string(plan, code));
     let insets = selection::inset_readers::inset_readers(plan);
-    let routed = insets.routed;
-    let regions = insets.regions;
-    let scroll_content_inset = has(PropId::ScrollContentInset);
-    let scroll_credit = insets.scroll_credit;
-    let reorder_credit = scroll_credit && has(PropId::ReorderFor);
     let hatch = |name: &str| {
-        routed
+        insets.routed
             && selection::property_values(plan, PropId::Hatch)
                 .any(|code| selection::literal_string(plan, code) == Some(name))
     };
     let arrangement = hatch("arranged-panes");
-    let route_bar = hatch("navigation-bar");
     let inspector = !plan.route_inspectors.is_empty();
     let keyboard_reader = exact_core_plan::geometry_keyboard(plan);
     let owner_keyboard = inspector
-        || routed
+        || insets.routed
             && (selection::header_search(plan)
-                || plan
-                    .bindings
-                    .iter()
-                    .any(|b| b.is_style(exact_schema::StyleId::SafeArea)));
+                || plan.bindings.iter().any(|b| b.is_style(StyleId::SafeArea)));
     let chain = selection::native_chain(plan);
     let bar_width = exact_core_plan::geometry_bar(plan)
         || selection::style_reads(plan, |_, _, s| {
             exact_kernel_style::style::env::reads_bar_inset(s)
         });
     let (vertical_bar, sidebar) = exact_core_plan::geometry_chrome(plan);
-    let scroll_policy = selection::native_property(plan, &safe_area::SCROLL_PROPERTIES);
     OwnerPolicy {
         chain,
-        reserved: insets.reserved,
+        insets,
         reloadable: false,
         bar_width,
         vertical_bar,
         sidebar,
         view_geometry: exact_core_plan::geometry_view(plan) || selection::view_region_styles(plan),
         arrangement,
-        route_bar,
-        scroll_policy,
-        scroll_content_inset,
-        controller_margins: has(PropId::RespectsSystemMinimumLayoutMargins),
+        route_bar: hatch("navigation-bar"),
+        edge_bar: selection::scroll_edge_bar(plan),
+        scroll_policy: selection::native_property(plan, &safe_area::SCROLL_PROPERTIES),
+        scroll_content_inset: has(PropId::ScrollContentInset),
+        controller_margins: has(PropId::RespectsSystemMinimumLayoutMargins)
+            || selection::style_reads(plan, |id, _, s| {
+                id == StyleId::SafeArea as u16 && s.starts_with("controller ")
+            }),
         view_margins: selection::native_property(plan, &safe_area::MARGIN_PROPERTIES),
         enabled: chain
             || bar_width
@@ -544,35 +559,47 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
             || keyboard_reader
             // Fitted sheets need the controller's safe area before their content resizes.
             || fitted_routes(&route_detent_specs(plan)).next().is_some(),
-        regions,
-        document_regions: regions
+        document_regions: insets.regions
             || selection::style_reads(plan, |_, _, s| selection::reads_layout_region(s)),
-        routed,
         owner_keyboard: owner_keyboard || keyboard_reader,
         keyboard_guide: exact_core_plan::geometry_keyboard_guide(plan),
         keyboard_tracking: exact_core_plan::geometry_keyboard_tracking(plan),
         inspector,
+        search_controls: selection::search_controls(plan),
         search_detail: owner_keyboard && has(PropId::SearchResultsPlacement),
         scroll_geometry: selection::geometry_scroll(plan),
         scroll_indicators: selection::scroll_indicators(plan),
         scroll_drag_start: selection::scroll_drag_start(plan),
         scroll_changes: listens(exact_plan::EventKind::Scroll),
         scroll_completion: listens(exact_plan::EventKind::Scrollend),
-        inset_padding: insets.padding,
-        dynamic_inset_padding: insets.dynamic_padding,
-        scroll_credit,
-        reorder_credit,
+        reorder_credit: insets.scroll_credit && has(PropId::ReorderFor),
+        section_reorder: exact_core_plan::lists::uses_section_reorder(plan),
         element_scroll: exact_core_link::plan_uses_element_scroll(plan),
+        smooth_end: selection::smooth_end_reveal(plan),
         keep_height: owner_keyboard
-            || (routed && keyboard_reader)
+            || (insets.routed && keyboard_reader)
             || matches!(widget, Some("overlays-content" | "resizes-visual")),
     }
 }
 
 pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     // Only the native scene catalogue declares the margin tables these writers read.
-    let reloaded_margins = hooks.native_hints && (hooks.resident || hooks.development);
+    let universal = hooks.resident || hooks.development;
+    let reloaded_margins = hooks.native_hints && universal;
     let policy = hooks.owner;
+    let insets = policy.insets;
+    let live = hooks.live_routes();
+    fn reader(name: &str, value: impl std::fmt::Display) -> String {
+        format!("@MainActor func {name}(_ view: SessionView) -> Bool {{ {value} }}\n")
+    }
+    let inset_reader = |name, field, fixed| {
+        if live {
+            let value = format!("loadedRoutes(view)?.insets.{field} == true");
+            reader(name, value)
+        } else {
+            reader(name, fixed)
+        }
+    };
     swift_sources! { out;
         hooks.window_host && (policy.controller_margins || reloaded_margins) => [include_str!("../../../swift/ControllerMargins.swift")];
         policy.view_margins || reloaded_margins => [include_str!("../../../swift/ViewMargins.swift")];
@@ -599,42 +626,16 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         ];
     }
     if policy.samples_bands() {
-        if hooks.live_routes() {
-            out.push_str(
-                r#"@MainActor func wantsReserved(_ view: SessionView) -> Bool {
-  loadedRoutes(view)?.insets.reserved == true
-}
-"#,
-            );
-        } else {
-            writeln!(
-                out,
-                "@MainActor func wantsReserved(_ view: SessionView) -> Bool {{ {} }}",
-                policy.reserved
-            )
-            .unwrap();
-        }
-        if policy.reloadable {
-            out.push_str(r#"@MainActor func readsNativeHierarchy(_ view: SessionView, routed: Bool = false) -> Bool {
+        out.push_str(&inset_reader("wantsReserved", "reserved", insets.reserved));
+        swift_sources! { out;
+            policy.reloadable => [r#"@MainActor func readsNativeHierarchy(_ view: SessionView, routed: Bool = false) -> Bool {
   guard let session = view.session else { return false }
   return exact_session_reads_native_hierarchy(session, routed)
 }
-"#);
-        } else {
-            writeln!(
-                out,
-                "@MainActor func readsNativeHierarchy(_ view: SessionView) -> Bool {{ {} }}",
-                policy.chain
-            )
-            .unwrap();
+"#] else &reader("readsNativeHierarchy", policy.chain);
         }
-        writeln!(
-            out,
-            "let readsOwnerBand = {}\nlet readsVerticalBarEdge = {}",
-            policy.owner_band(),
-            policy.vertical_bar || policy.bar_width
-        )
-        .unwrap();
+        writeln!(out, "let readsOwnerBand = {}", policy.owner_band()).unwrap();
+        writeln!(out, "let readsVerticalBarEdge = {}", policy.vertical_edge()).unwrap();
     }
     if !hooks.chrome_badges {
         no_chrome_badges(out);
@@ -667,10 +668,23 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         ] else "@inline(__always) func bindLinkDestination(_ host: SessionView, _ view: UIView) {}\n";
         hooks.hrefs && hooks.spring_links => [include_str!("../../../swift/SpringLinks.swift")]
             else "@inline(__always) func bindSpringLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n";
-        arranged || detail => [include_str!("../../../swift/ContentPane.swift")];
-        arranged || route_bar => [include_str!("../../../swift/ArrangementBar.swift")];
-        route_bar => [include_str!("../../../swift/RouteBar.swift")];
-        arranged => [include_str!("../../../swift/ArrangementHost.swift")];
+        arranged || detail => [include_str!("../../../panes/ContentPane.swift")];
+        arranged || route_bar => [include_str!("../../../panes/ArrangementBar.swift")];
+        hooks.window_host && (policy.chain || policy.reloadable) => [r#"// UIKit can change the stack's own safe area without moving the visible page.
+class RouteStack: UINavigationController {
+  override func viewSafeAreaInsetsDidChange() {
+    super.viewSafeAreaInsetsDidChange()
+    guard let content = topViewController?.viewIfLoaded as? SceneContent,
+      content.window != nil, let host = content.host, readsNativeHierarchy(host)
+    else { return }
+    host.scheduleOwnerReport(content)
+  }
+}
+"#] else "typealias RouteStack = UINavigationController\n";
+        route_bar => [include_str!("../../../panes/RouteBar.swift")]
+            else "typealias WindowScreen = LaunchScreen\n";
+        policy.edge_bar && hooks.window_host && hooks.scroll => [include_str!("../../../swift/ScrollEdgeBar.swift")];
+        arranged => [include_str!("../../../panes/ArrangementHost.swift")];
     }
     let owner = policy.reports_owners();
     let live_only = policy.reloadable && !policy.enabled;
@@ -685,24 +699,17 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
 "#);
     }
     let mounted = hooks.window_host || hooks.alerts;
-    let live = hooks.live_routes();
     swift_sources! { out;
         live => [r#"@MainActor func usesLoadedOwners(_ view: SessionView, routed: Bool = false) -> Bool {
   if readsNativeHierarchy(view, routed: routed) { return true }
   guard let routes = loadedRoutes(view) else { return false }
   return !routes.fitted.isEmpty || (routes.insets.controller && (!routed || routes.insets.routed))
 }
-@MainActor func usesOwnerRegions(_ view: SessionView) -> Bool {
-  loadedRoutes(view)?.insets.regions == true
-}
-@MainActor func usesOwnerViewport(_ view: SessionView) -> Bool { usesLoadedOwners(view, routed: true) }
 "#];
-        !live && owner && hooks.window_host && policy.routed =>
-            ["@MainActor func usesOwnerViewport(_ view: SessionView) -> Bool { true }\n"];
-        hooks.fold_env && policy.document_regions =>
-            ["@MainActor func usesDocumentRegions(_ view: SessionView) -> Bool { true }\n"];
-        !live && policy.regions && mounted =>
-            ["@MainActor func usesOwnerRegions(_ view: SessionView) -> Bool { true }\n"];
+        live || (owner && hooks.window_host && insets.routed) =>
+            [&reader("usesOwnerViewport", super::swift(live, "usesLoadedOwners(view, routed: true)", "true"))];
+        hooks.fold_env && policy.document_regions => [&reader("usesDocumentRegions", true)];
+        live || (insets.regions && mounted) => [&inset_reader("usesOwnerRegions", "regions", true)];
         owner && hooks.window_host => [
             "@MainActor func refreshMountedOwners(_ view: SessionView) {\n",
             super::swift(live_only, "  guard usesLoadedOwners(view) else { return }\n", ""),
@@ -717,21 +724,21 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
 "#
         ];
         policy.owner_keyboard && mounted =>
-            ["@MainActor func usesOwnerKeyboard(_ view: SessionView) -> Bool { true }\n"];
+            [&reader("usesOwnerKeyboard", true)];
         policy.owner_keyboard && hooks.window_host => [r#"@MainActor func refreshOwnerKeyboards(_ view: SessionView) {
   refreshMountedOwners(view)
 }
 "#];
-        policy.keep_height => ["@MainActor func keepsViewportHeight(_ view: SessionView) -> Bool { true }\n"];
+        policy.keep_height => [&reader("keepsViewportHeight", true)];
         hooks.snap => [include_str!("../../../swift/SnapAreas.swift")];
     }
     let needs_credit = live
         || (hooks.gestures && policy.reorder_credit)
-        || ((hooks.snap || hooks.field) && policy.scroll_credit)
-        || (policy.element_scroll && (policy.inset_padding || policy.scroll_credit));
+        || ((hooks.snap || hooks.field) && insets.scroll_credit)
+        || (policy.element_scroll && (insets.padding || insets.scroll_credit));
     let viewport = hooks.scroll && hooks.viewport;
     let credit = needs_credit && viewport;
-    let reader =
+    let credit_reader =
         hooks.gestures || policy.element_scroll || hooks.snap || (hooks.field && hooks.scroll);
     swift_sources! { out;
         credit => [r#"struct ReorderClearance: Equatable { let edges: UIEdgeInsets }
@@ -740,39 +747,54 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
 }
 "#];
         !credit && viewport => ["struct ReorderClearance: Equatable { @inline(__always) init(edges: UIEdgeInsets) {} }\n"];
-        !credit && reader => ["@inline(__always) func reorderCredit(_ view: SessionView, _ id: UInt32) -> UIEdgeInsets { .zero }\n"];
+        !credit && credit_reader => ["@inline(__always) func reorderCredit(_ view: SessionView, _ id: UInt32) -> UIEdgeInsets { .zero }\n"];
     }
-    if (policy.inset_padding || live) && viewport {
+    let padding = insets.padding || live;
+    if padding && viewport {
         let apply = "(_ view: SessionView) {\n  view.applyScrollInsets(cover: view.viewportCover, barChanges: [])\n}\n";
         swift_sources! { out;
             !owner => ["@MainActor func refreshScrollTerms", apply];
-            policy.dynamic_inset_padding && !live => ["@MainActor func refreshUnpublishedPadding", apply];
-            live => [r#"@MainActor func usesScrollPadding(_ view: SessionView) -> Bool {
-  loadedRoutes(view)?.insets.padding == true
-}
-@MainActor func refreshUnpublishedPadding(_ view: SessionView) {
+            insets.dynamic_padding && !live => ["@MainActor func refreshUnpublishedPadding", apply];
+            live => [r#"@MainActor func refreshUnpublishedPadding(_ view: SessionView) {
   guard loadedRoutes(view)?.insets.dynamic_padding == true else { return }
   view.applyScrollInsets(cover: view.viewportCover, barChanges: [])
 }
-"#] else "@MainActor func usesScrollPadding(_ view: SessionView) -> Bool { true }\n";
+"#];
         }
-        out.push_str(r#"@MainActor func stripBacking(_ view: UIView, _ frame: CGRect) -> CGRect {
+        out.push_str(&inset_reader("usesScrollPadding", "padding", true));
+    }
+    let editor = hooks.textarea && !hooks.worker_engine && hooks.native_hints;
+    let scroll_policy = viewport && !hooks.canvas && (policy.scroll_policy || universal);
+    swift_sources! { out;
+        padding && viewport => [r#"@MainActor func stripBacking(_ view: UIView, _ frame: CGRect) -> CGRect {
   (view as? ViewportScroll)?.stripFrame(frame) ?? frame
 }
 @MainActor func stripClipWidth(_ view: UIView, _ width: CGFloat) -> CGFloat {
   guard let strip = view as? ViewportScroll else { return width }
   return width - strip.stripInsets.left - strip.stripInsets.right
 }
-@MainActor func scrollPaddingHook(_ view: SessionView, _ revision: UInt64, _ node: UInt32) -> ExactScrollClearance? {
+"#];
+        padding && (viewport || editor) => [r#"@MainActor func scrollPaddingHook(_ view: SessionView, _ revision: UInt64, _ node: UInt32) -> ExactScrollClearance? {
   guard let session = view.session else { return nil }
   var insets = ExactScrollClearance()
   return exact_session_scroll_clearance(session, revision, node, &insets) ? insets : nil
 }
-"#);
-    }
-    let universal = hooks.resident || hooks.development;
-    let scroll_policy = viewport && !hooks.canvas && (policy.scroll_policy || universal);
-    swift_sources! { out;
+"#];
+        padding && editor => [r#"@MainActor func creditTextPadding(_ view: SessionView, _ field: UITextView, _ edges: inout UIEdgeInsets) {
+  guard let revision = view.snapshot?.header.revision,
+    let paid = scrollPaddingHook(view, revision, UInt32(clamping: field.tag))?.credit else { return }
+  // Automatic adjustment can switch off when deducting the band makes the text fit.
+  let covered = max(paid.top, paid.left, paid.bottom, paid.right) > 0
+  let policy: UIScrollView.ContentInsetAdjustmentBehavior = covered ? .always : .automatic
+  if field.contentInsetAdjustmentBehavior != policy { field.contentInsetAdjustmentBehavior = policy }
+  let adjusted = field.adjustedContentInset
+  let own = field.contentInset
+  edges.top -= min(CGFloat(paid.top), max(0, adjusted.top - own.top))
+  edges.left -= min(CGFloat(paid.left), max(0, adjusted.left - own.left))
+  edges.bottom -= min(CGFloat(paid.bottom), max(0, adjusted.bottom - own.bottom))
+  edges.right -= min(CGFloat(paid.right), max(0, adjusted.right - own.right))
+}
+"#];
         scroll_policy => [include_str!("../../../swift/ScrollPolicy.swift")];
         scroll_policy && (policy.scroll_content_inset || universal) => [r#"@MainActor func appliedScrollMarginWidth(_ view: SessionView, _ id: UInt32) -> CGFloat {
   guard let margin = view.scrollInsets.applied[id]?.policy?.content else { return 0 }
@@ -781,18 +803,12 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
 "#];
     }
     if owner && hooks.scroll {
-        let active = if live_only && live {
-            "usesLoadedOwners(view)"
-        } else if live_only {
-            "readsNativeHierarchy(view)"
-        } else {
-            "true"
+        let active = match (live_only, live) {
+            (false, _) => "true",
+            (true, true) => "usesLoadedOwners(view)",
+            (true, false) => "readsNativeHierarchy(view)",
         };
-        writeln!(
-            out,
-            "@MainActor func usesScrollTerms(_ view: SessionView) -> Bool {{ {active} }}"
-        )
-        .unwrap();
+        out.push_str(&reader("usesScrollTerms", active));
         out.push_str(r#"@MainActor func refreshScrollTerms(_ view: SessionView, within owner: UIView? = nil) {
   if usesScrollTerms(view) {
     view.applyReportedInsets(within: owner)
@@ -901,7 +917,7 @@ impl super::SwiftHooks {
             sources.push(crate::root().join("apple/swift/ChromeBadge.swift"));
             sources.swift(
                 self.owner.inspector && self.window_host,
-                "swift/InspectorPaint",
+                "panes/InspectorPaint",
             );
         }
     }
@@ -941,12 +957,16 @@ impl super::SwiftHooks {
             self.appearance && (dynamic || exact_core_plan::presentation::has_grouped_rows(plan));
         sources.swift(self.pinned_headers, "list-placement/SectionPinning");
         sources.swift(self.pinned_headers, "swift/SectionHeaders");
+        self.swipe_actions =
+            self.snap && (dynamic || exact_core_plan::presentation::has_swipe_groups(plan));
+        sources.swift(self.swipe_actions, "list-placement/SwipeRow");
+        sources.swift(self.swipe_actions, "swift/SwipeActions");
         if self.grouped_rows {
             sources.push(crate::root().join("apple/swift/GroupedLines.swift"));
             self.delete_rows =
                 self.snap && (dynamic || exact_core_plan::presentation::has_grouped_delete(plan));
             sources.swift(self.delete_rows, "swift/DeleteDismissal");
-            sources.swift(self.sidebar_lists(), "swift/SidebarList");
+            sources.swift(self.sidebar_lists(), "panes/SidebarList");
         }
     }
 
@@ -997,9 +1017,19 @@ public func exactUIKitGroupedInsets(
 }
 "#);
         }
+        if self.gestures && (self.owner.section_reorder || self.owner.reloadable) {
+            out.push_str(
+                r#"@MainActor func hasReorderGrips(_ scroll: SceneScroll) -> Bool {
+  let list: ExactSceneReorder? = scroll.host?.snapshot?.row(UInt32(scroll.tag), .reorder)
+  return list?.flags == 1
+}
+"#,
+            );
+        }
         let mut base = scroll;
         for (name, selected) in [
             ("DeleteScroll", self.delete_rows),
+            ("SwipeScroll", self.swipe_actions),
             ("SectionScroll", self.pinned_headers),
         ] {
             if selected {
@@ -1119,8 +1149,10 @@ pub(crate) fn attach_effect_hosts(
 ) {
     let enabled = |uses: fn(&exact_plan::Plan) -> bool| !canvas && (reloadable || uses(plan));
     if enabled(exact_core_plan::uses_text_selection) {
-        if reloadable || exact_core_plan::uses_selectable_paragraph(plan) {
-            let links = reloadable || exact_core_plan::presentation::uses_paragraph_links(plan);
+        if reloadable || exact_core_plan::uses_selectable_paragraph(plan, AdmissionHost::UIKit) {
+            sources.swift(hooks.tier2_text, "selection/MeasuredParagraph");
+            let links = reloadable
+                || exact_core_plan::presentation::uses_paragraph_links(plan, AdmissionHost::UIKit);
             let file = super::swift(links, "ParagraphLinks", "NoParagraphLinks");
             sources.group(
                 "selection",

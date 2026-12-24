@@ -10,6 +10,7 @@ use exact_core::{
     scene_delta::Field,
     CoreFault, SlotId, Turn,
 };
+use exact_core_data::Members;
 use exact_core_eval::{routes::Routes, Scope, Step, Trap};
 use exact_core_regions::template;
 use exact_plan::{Plan, Value};
@@ -26,9 +27,11 @@ pub struct SourceLinks {
     page: bool,
     pub(crate) accounts: bool,
     pub(crate) public_account: bool,
-    pub(crate) members: bool,
+    pub(crate) members: Members,
+    pub(crate) visit_inputs: Option<state::visits::Reader>,
     pub(crate) paginated: bool,
     pub(crate) failures: bool,
+    pub(crate) mutation_owners: bool,
     pub(crate) lower: exact_core_data::DataLink,
     pub(crate) sends: bool,
     pub(crate) calls: bool,
@@ -48,6 +51,13 @@ impl SourceLinks {
     pub const fn with_viewport(&self) -> Self {
         Self {
             viewport: Some(exact_core_data::viewport::project),
+            ..*self
+        }
+    }
+
+    pub const fn with_split_reads(&self) -> Self {
+        Self {
+            viewport: Some(exact_core_data::viewport::project_splits),
             ..*self
         }
     }
@@ -111,26 +121,50 @@ impl SourceLinks {
         }
     }
 
-    const fn select(mut self) -> Self {
-        use exact_core_data::{paginated, sends_link, MEMBER_READS, READS};
+    const fn select(self) -> Self {
+        if self.mutation_owners {
+            self.select_book::<1>()
+        } else {
+            self.select_book::<0>()
+        }
+    }
+
+    const fn select_book<const OWNERS: usize>(mut self) -> Self {
+        use exact_core_data::selected_link;
         self.lower = match (self.failures, self.paginated) {
-            (true, true) => sends_link::<true, 1>(self.calls, self.members),
-            (true, false) => sends_link::<false, 1>(self.calls, self.members),
-            (false, true) => paginated(self.sends, self.calls, self.members),
-            _ if self.sends => sends_link::<false, 0>(self.calls, self.members),
-            _ if self.members => MEMBER_READS,
-            _ => READS,
+            (true, true) => selected_link::<true, 1, OWNERS>(true, self.calls, self.members),
+            (true, false) => selected_link::<false, 1, OWNERS>(true, self.calls, self.members),
+            (false, true) => selected_link::<true, 0, OWNERS>(self.sends, self.calls, self.members),
+            (false, false) => {
+                selected_link::<false, 0, OWNERS>(self.sends, self.calls, self.members)
+            }
         };
         self
     }
 
-    pub const fn with_members(mut self) -> Self {
-        self.members = true;
+    pub const fn with_http_members(mut self) -> Self {
+        self.members = Members::Http;
         self.select()
+    }
+
+    pub const fn with_members(mut self) -> Self {
+        self.members = Members::Calls;
+        self.select()
+    }
+
+    /// Resolve a keyed route request in the owning visit's frame.
+    pub const fn with_visit_inputs(mut self) -> Self {
+        self.visit_inputs = Some(state::visits::frame);
+        self
     }
 
     pub const fn with_pages(mut self) -> Self {
         self.paginated = true;
+        self.select()
+    }
+
+    pub const fn with_mutation_owners(mut self) -> Self {
+        self.mutation_owners = true;
         self.select()
     }
 
@@ -152,9 +186,11 @@ pub const READS: &SourceLinks = &SourceLinks {
     page: false,
     accounts: false,
     public_account: false,
-    members: false,
+    members: Members::None,
+    visit_inputs: None,
     paginated: false,
     failures: false,
+    mutation_owners: false,
     lower: exact_core_data::READS,
     sends: false,
     calls: false,
@@ -176,9 +212,11 @@ pub const SOURCES: &SourceLinks = &SourceLinks {
     ..*CALL_SENDS
 };
 pub const DYNAMIC_SOURCES: &SourceLinks = &SourceLinks {
-    members: true,
+    members: Members::Calls,
+    visit_inputs: Some(state::visits::frame),
     paginated: true,
     failures: true,
+    mutation_owners: true,
     lower: exact_core_data::DYNAMIC,
     ..*SOURCES
 };
@@ -206,14 +244,15 @@ pub struct ThemeLink {
     /// A dynamic parser may prepare one table for the declarations in a pass.
     pub batch: Option<fn(&Plan, &mut dyn FnMut())>,
     pub colour: for<'p> fn(&'p Plan, &str) -> Option<&'p str>,
-    pub rows: fn(&Plan, &mut [Node<Value>]),
-    pub themed: fn(&Plan, Field, Value) -> Value,
+    /// Order the plan's rows by name for a session to search.
+    pub open: fn(&Plan) -> theme::SessionTheme,
+    pub themed: fn(&Plan, &[u32], Field, Value) -> Value,
     pub contextual: bool,
 }
 pub const THEME: ThemeLink = ThemeLink {
     batch: None,
     colour: theme::colour,
-    rows: theme::rows::<false>,
+    open: theme::SessionTheme::open::<false>,
     themed: theme::themed::<false>,
     contextual: false,
 };
@@ -282,7 +321,12 @@ pub type BodyLink = fn(&[u8]) -> Result<Vec<Step>, String>;
 pub type RunLink = fn(&[Step], &Plan, &mut dyn Scope) -> Result<Value, Trap>;
 pub type RegionShape = fn(
     &Plan,
-    Option<&(crate::AdmissionHost, StyleUnit)>,
+    Option<&(
+        crate::AdmissionHost,
+        StyleUnit,
+        exact_core::keyed::tree::StyleOf<Value>,
+        Option<crate::StyleColumn>,
+    )>,
     Option<&'static crate::ColumnLink>,
 ) -> Result<(), &'static str>;
 
@@ -330,27 +374,39 @@ pub(crate) fn held(a: &Value, b: &Value) -> bool {
     a == b || exact_core_eval::equivalent(a, b)
 }
 
-pub(crate) const REGION_ROWS: u32 = UNREAD_ROWS | GUARD_CALLS | COMPONENTS | HIDDEN_TEXT;
+pub(crate) const REGION_ROWS: u32 = UNREAD_ROWS | GUARD_CALLS | COMPONENTS | HIDDEN_TEXT | TIMERS;
+
+pub(super) const fn tree<const INLINE: bool, const ROWS: u32>() -> &'static regions::RegionTree {
+    const {
+        &regions::RegionTree {
+            paragraphs: if INLINE {
+                Some(regions::paragraphs::<ROWS>)
+            } else {
+                None
+            },
+            attach: exact_core::keyed::tree::attach,
+            reconcile: |turn, parent, rows, old, live, siblings, publish, literals| {
+                exact_core::keyed::tree::reconcile_siblings(
+                    siblings,
+                    turn,
+                    parent,
+                    rows,
+                    old,
+                    live,
+                    Value::text,
+                    held,
+                    publish,
+                    literals,
+                )
+            },
+        }
+    }
+}
 
 pub const REGIONS: regions::RegionLinks = regions::RegionLinks {
     #[cfg(not(exact_core_product))]
     hostless_lists: false,
-    tree: &regions::RegionTree {
-        attach: exact_core::keyed::tree::attach,
-        reconcile: |turn, parent, rows, old, live, siblings, publish| {
-            exact_core::keyed::tree::reconcile_siblings(
-                siblings,
-                turn,
-                parent,
-                rows,
-                old,
-                live,
-                Value::text,
-                held,
-                publish,
-            )
-        },
-    },
+    tree: tree::<true, REGION_ROWS>(),
     shape: regions::check::<false, REGION_ROWS>,
     interval: template::interval,
     lower: regions::lower::<REGION_ROWS>,
@@ -466,9 +522,10 @@ pub const OPTIONAL_DISPLAY: u32 = 1 << 25;
 /// The bit of a plan that sets a navigation key, bar mode or bar scroller, from which a
 /// native host draws a bar. An entry compiled without it never asks what a bar covers.
 pub const NATIVE_BAR: u32 = 1 << 14;
-/// The bit of a plan that declares a tab among its routes. An entry compiled without it reads
-/// no route declaration to learn which entries its scrollers are under.
+/// Tab admission and host chrome use the property mask. In the executable
+/// selection the source link uses this position for conditional mutations.
 pub const TABS: u32 = 1 << 13;
+pub const MUTATION_OWNERS: u32 = 1 << 13;
 /// The plan needs subtree stacking ranks in the scene.
 pub const PAINT_ORDER: u32 = 1 << 12;
 /// Absolute children of a full viewport root with zero minimum dimensions.
@@ -483,7 +540,6 @@ pub(crate) const PROPERTY_SELECTION: u32 = {
         UNREAD_ROWS,
         crate::DELIVERED,
         PAINT_ORDER,
-        TABS,
         NATIVE_BAR,
         GUARD_CALLS,
         WINDOWS,
@@ -514,12 +570,13 @@ pub(crate) const PROPERTY_SELECTION: u32 = {
         | WAKELOCK
         | TEXT_ROOT
         | IMAGE_ERRORS
-        | ORIENTATIONLOCK;
-    assert!(admission.count_ones() == 7);
+        | ORIENTATIONLOCK
+        | TABS;
+    assert!(admission.count_ones() == 8);
     assert!(mask & admission == 0);
-    assert!(
-        mask & (CARRIED | SCHEDULED | STATEFUL | STYLED | BOUND_STYLE | MOUNTED_STYLE | BORDERS)
-            == 0
-    );
+    let executable =
+        CARRIED | SCHEDULED | STATEFUL | STYLE_MASK | MOUNTED_STYLE | BORDERS | MUTATION_OWNERS;
+    assert!(executable.count_ones() == 8);
+    assert!(mask & executable == 0);
     mask
 };

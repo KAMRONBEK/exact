@@ -34,11 +34,28 @@ private final class WatchModel: ObservableObject {
       guard let self, failure == nil else { return }
       do {
         if let update = try await driver.send(event) { frame = update }
+        #if WATCH_SYNC
+          if phone == nil { listen() }
+        #endif
       } catch {
         failure = String(describing: error)
       }
     }
   }
+
+  #if WATCH_SYNC
+    private var phone: PhoneLink?
+
+    /// The session opens first, so that a state has somewhere to land.
+    private func listen() {
+      guard Bundle.main.object(forInfoDictionaryKey: "WKCompanionAppBundleIdentifier") != nil
+      else { return }
+      phone = PhoneLink { [weak self] states in
+        // The main queue keeps the order of the phone's updates.
+        DispatchQueue.main.async { MainActor.assumeIsolated { self?.post(.state(states)) } }
+      }
+    }
+  #endif
 }
 
 private struct WatchContent: View {
@@ -61,7 +78,11 @@ private struct WatchContent: View {
                   .font(.system(size: item.font))
                   .accessibilityLabel(Text(verbatim: item.name.isEmpty ? item.title : item.name))
                   .accessibilityHidden(item.hidden)
-                  .frame(width: item.frame.width, height: item.frame.height, alignment: .leading)
+                  // watchOS sets a button's height and greatest width. Centre it in its box.
+                  .frame(
+                    width: item.frame.width, height: item.frame.height,
+                    alignment: item.target == nil ? .leading : .center
+                  )
                   .offset(x: item.frame.minX, y: item.frame.minY)
               }
             }

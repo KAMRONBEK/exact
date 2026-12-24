@@ -144,7 +144,7 @@ fn two_shapes_with_the_same_fields_are_told_a_shape_is_its_name() {
     let e = contract::compile_path(&dir.join("app.contract")).unwrap_err();
     assert_eq!(
         e.message,
-        "`rows` expects `PortRow[]`, given `Port[]`; `PortRow` and `Port` have the same fields, but a shape matches only itself, by name: write `PortRow` for `Port`, naming `PortRow` in the `use` of the file that declares it, and delete `shape Port`"
+        "`rows` expects `PortRow[]`, given `Port[]`; `PortRow` and `Port` have the same fields, but a shape matches only itself, by name: write `PortRow` for `Port`, naming `PortRow` in the `use` of the file that declares it, and delete `type Port`"
     );
     std::fs::write(dir.join("app.contract"), app("", ", PortRow")).unwrap();
     contract::compile_path(&dir.join("app.contract")).unwrap_or_else(|e| panic!("{e}"));
@@ -573,7 +573,7 @@ fn child_resource_errors_name_the_component_at_its_declaration() {
     let main = app.write("app.contract", "use Comments as Viewer from \"./ui.contract\"\ncomponent App\n  view\n    column\n      for x in [1] key=x\n        Viewer()\n      Comments()\ncomponent Comments\n  view\n    text \"Hi\"\n");
     for (body, id, message) in [
         ("resource now = exactTime() as shape Time", "type-child-resource", "`Comments` is a child"),
-        ("state count = 0\n  action tick\n    count = count + 1\n  task timer mount\n    every(1000, tick)", "syntax-child-request-place", "`Comments` owns task `timer`"),
+        ("state count = 0\n  action tick\n    count = count + 1\n  task timer mount\n    every(1000, tick, wait=idle)", "syntax-child-request-place", "`Comments` owns task `timer`"),
     ] {
         app.write("ui.contract",&format!("type Time = {{\n  epochAtZero: number,\n}}\ncomponent Comments\n  {body}\n  view\n    text \"Hi\"\n"));
         let issue = contract::compile_path(&main).unwrap_err();

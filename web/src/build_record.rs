@@ -38,6 +38,9 @@ pub(crate) struct Receipt {
     /// Sorted concrete URLs enumerated by `pages="@static"` routes (`LLP 1235` D2).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     enumerated_urls: Vec<String>,
+    /// SHA-256 of each published file.
+    #[serde(default)]
+    files: BTreeMap<String, String>,
     #[serde(skip)]
     started: Option<Instant>,
 }
@@ -68,19 +71,21 @@ pub fn refusal(message: impl Into<String>) -> Diagnostic {
         ))
 }
 
-fn read(out: &Path, app: Option<&Path>, toolchain: &str) -> Result<Receipt, String> {
+fn read(out: &Path, app: Option<&Path>, toolchain: Option<&str>) -> Result<Receipt, String> {
     // The output rename commits a staged receipt and its artifacts together.
     let out = out
         .canonicalize()
         .map_err(|_| "The output has no build record")?;
     let actual = directory(&out).map_err(|_| "The output has no build record")?;
     let bytes = fs::read(sidecar(&out, actual)).map_err(|error| match error.kind() {
-        io::ErrorKind::NotFound => "The output has no build record".into(),
+        io::ErrorKind::NotFound => {
+            "The output has no build record, or files were added or removed since the build".into()
+        }
         _ => format!("Cannot read the build record: {error}"),
     })?;
     let receipt: Receipt =
         serde_json::from_slice(&bytes).map_err(|_| "The build record is truncated or invalid")?;
-    if receipt.toolchain != toolchain {
+    if toolchain.is_some_and(|toolchain| receipt.toolchain != toolchain) {
         return Err("The build record belongs to a different toolchain revision".into());
     }
     if let Some(app) = app {
@@ -105,7 +110,31 @@ fn read(out: &Path, app: Option<&Path>, toolchain: &str) -> Result<Receipt, Stri
 }
 
 pub fn why(out: &Path, app: Option<&Path>, toolchain: &str) -> Result<BuildRecord, String> {
-    Ok(read(out, app, toolchain)?.build)
+    Ok(read(out, app, Some(toolchain))?.build)
+}
+
+/// The first entry under `dir` that is not a file published with these bytes.
+fn unpublished(
+    dir: &Path,
+    prefix: &str,
+    files: &BTreeMap<String, String>,
+) -> io::Result<Option<String>> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = format!("{prefix}{}", entry.file_name().to_string_lossy());
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            let found = unpublished(&entry.path(), &format!("{name}/"), files)?;
+            if found.is_some() {
+                return Ok(found);
+            }
+        } else if !kind.is_file()
+            || files.get(&name) != Some(&format!("{:x}", Sha256::digest(fs::read(entry.path())?)))
+        {
+            return Ok(Some(name));
+        }
+    }
+    Ok(None)
 }
 
 impl Receipt {
@@ -122,7 +151,7 @@ impl Receipt {
     ) -> Result<Self, Box<Diagnostic>> {
         let previous = recording
             .previous
-            .map(|out| read(out, Some(&app), recording.toolchain))
+            .map(|out| read(out, Some(&app), Some(recording.toolchain)))
             .transpose()
             .map_err(refusal)?;
         if let Some(before) = &previous {
@@ -207,14 +236,32 @@ impl Receipt {
             inputs,
             app_data_wasm_sha256: app_data_wasm_sha256.map(str::to_owned),
             enumerated_urls,
+            files: BTreeMap::new(),
             started: Some(Instant::now()),
         })
+    }
+
+    /// Checks that `out` holds only what an earlier build of this app published there, from any
+    /// toolchain. Returns that build's sidecar.
+    pub(crate) fn check_replaceable(&self, out: &Path) -> Result<PathBuf, String> {
+        // Collecting the components drops a trailing slash, which would follow the link.
+        let entry: PathBuf = out.components().collect();
+        if entry.is_symlink() {
+            return Err("The output is a symbolic link".into());
+        }
+        let before = read(out, Some(&self.app), None)?;
+        match unpublished(out, "", &before.files) {
+            Ok(None) => Ok(sidecar(Path::new(&before.build.target), before.directory)),
+            Ok(Some(name)) => Err(format!("The last build did not write {name} as it is now")),
+            Err(error) => Err(format!("Cannot read the output: {error}")),
+        }
     }
 
     pub(crate) fn stage(
         mut self,
         out: &Path,
         stage: &Path,
+        files: BTreeMap<String, String>,
     ) -> Result<tempfile::TempPath, Box<Diagnostic>> {
         #[cfg(not(target_os = "ios"))]
         if let (Some(started), Some(step)) = (self.started, self.build.steps.first_mut()) {
@@ -234,6 +281,7 @@ impl Receipt {
             .ok_or_else(|| write_refusal("use a UTF-8 output path"))?
             .into();
         self.directory = directory(stage).map_err(write_refusal)?;
+        self.files = files;
         let mut staged = tempfile::NamedTempFile::new_in(parent).map_err(write_refusal)?;
         let mut writer = BufWriter::new(&mut staged);
         serde_json::to_writer(&mut writer, &self).map_err(write_refusal)?;

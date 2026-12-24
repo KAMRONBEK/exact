@@ -306,8 +306,14 @@ component Choice(id: string, choose: action):
                 .unwrap();
             assert_eq!(live.slot_by_name("chosen"), Some(&Value::str("two")));
         }
-        live.dispatch(one, EventKind::Press, None).unwrap();
-        assert_eq!(live.slot_by_name("chosen"), Some(&Value::str("one0/0/0")));
+        // A key activation must not inherit a click, even at the viewport origin.
+        let mut key_opens_chat = |payload| {
+            live.dispatch(one, EventKind::Press, payload).unwrap();
+            live.slot_by_name("chosen") == Some(&Value::str("one0/0/0"))
+        };
+        assert!(key_opens_chat(None));
+        let seeded_click = mouse_record(0, 0., 0., 1.);
+        assert!(!key_opens_chat(Some(seeded_click)));
     }
 }
 
@@ -547,7 +553,7 @@ component Panel(id: string, select: action(number)):
   state count = 0
   action add(n: number):
     count = n
-    select(n)
+    select(id == "a" ? 0 / 0 : n)
   view:
     column:
       text count.toString() testId=`${id}-count`
@@ -566,6 +572,11 @@ component Key(id: string, hit: action(number)):
     let plan = contract::compile_at_tier(source, contract::ComponentTier::Frames).unwrap();
     assert_eq!(plan.component_defs.len(), 2);
     let mut live = boot_components(&plan);
+    let before = live.core().outcomes().len();
+    let refused = live.dispatch(live.target("a").unwrap(), EventKind::Press, None);
+    assert!(matches!(refused, Err(ActionError::Trap(_))));
+    assert_eq!(live.core().outcomes().len(), before + 1);
+    assert_eq!(live.slot_by_name("chosen"), Some(&Value::str("")));
     for expected in ["two:1", "two:2"] {
         live.dispatch(live.target("b").unwrap(), EventKind::Press, None)
             .unwrap();
@@ -592,4 +603,37 @@ component Key(id: string, hit: action(number)):
             }
         }
     }
+}
+
+#[test]
+fn handlerless_rows_fire_in_mount_order() {
+    let plan = contract::compile(
+        r#"component App:
+  state names = ["z", "a"]
+  view:
+    column:
+      for name in names key=name:
+        Avatar(name=name)
+component Avatar(name: string):
+  state late = false
+  task fallback mount:
+    after(600, show)
+  action show:
+    late = true
+  view:
+    text (late ? name : "-") testId=name
+"#,
+    )
+    .unwrap();
+    let mut live = boot_components(&plan);
+    live.advance(600.).unwrap();
+    live.run_due().unwrap();
+    let text = |id| {
+        live.reader()
+            .get(live.target(id).unwrap())
+            .unwrap()
+            .text
+            .to_owned()
+    };
+    assert_eq!([text("z"), text("a")], ["z", "-"]);
 }

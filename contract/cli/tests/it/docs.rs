@@ -26,6 +26,8 @@ pub(crate) fn documents() -> Vec<PathBuf> {
         .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
         .collect();
     docs.push(site_page("contract-grammar.md"));
+    docs.push(site_page("pitfalls.md"));
+    docs.push(site_page("porting.md"));
     docs.push(site_page("testing.md"));
     docs.push(site_page("platforms/ios.md"));
     docs.sort();
@@ -88,6 +90,40 @@ fn testing_guide_covers_hostless_steps_and_each_example_parses() {
     for example in examples {
         contract::tests(&format!("test \"example\":\n  {example}\n"))
             .unwrap_or_else(|e| panic!("testing.md: `{example}`: {e}"));
+    }
+}
+
+#[test]
+fn grammar_reference_shows_every_authored_test_step() {
+    let examples = examples::authored_tests();
+    let mut shown = std::collections::BTreeSet::new();
+    for source in std::iter::once(examples.opening)
+        .chain(examples.hostless)
+        .chain(examples.unsupported)
+    {
+        let tests = contract::tests(&source).unwrap_or_else(|e| panic!("{e}\n{source}"));
+        shown.extend(tests.iter().flat_map(|t| &t.steps).map(|step| step.kind()));
+    }
+    for kind in contract_syntax::Step::KINDS {
+        assert!(shown.contains(kind), "missing {kind} in Authored tests");
+    }
+
+    for example in examples.properties {
+        let sources = if example.ends_with(':') {
+            vec![format!("{example}\n  expect state count == 1\n")]
+        } else if example.starts_with("never ") {
+            vec![format!("{example}\n")]
+        } else {
+            ["always", "after \"add\""]
+                .map(|kind| format!("{kind} \"example\"\n  {example}\n"))
+                .into()
+        };
+        assert!(
+            sources
+                .iter()
+                .any(|s| contract::properties(s).is_ok_and(|p| p.len() == 1)),
+            "`{example}` is no property form"
+        );
     }
 }
 
@@ -351,7 +387,7 @@ fn intersect_help_and_paging_guide_match_native_admission() {
     let guide = entries[2]["recipe"]["text"].as_str().unwrap();
     for help in [note, guide] {
         for term in [
-            "The web and macOS deliver `intersect`",
+            "The web, macOS and standalone iOS apps deliver `intersect`",
             "iOS",
             "`reachend=`",
             "`list virtualized=true`",
@@ -372,7 +408,7 @@ fn intersect_help_and_paging_guide_match_native_admission() {
             .unwrap();
         assert_eq!(
             admission.missing.get("handlers.event.intersect"),
-            (host != AdmissionHost::AppKit).then_some(&1),
+            (!matches!(host, AdmissionHost::AppKit | AdmissionHost::UIKit)).then_some(&1),
             "{name}"
         );
     }
@@ -526,7 +562,7 @@ fn every_contract_example_in_the_guides_compiles_and_every_test_parses() {
     let mut termination = std::collections::BTreeMap::new();
     let all_blocks = blocks();
     examples::write_data(&dir, &all_blocks);
-    for block in &all_blocks {
+    for (index, block) in all_blocks.iter().enumerate() {
         // A diagnostic's line is the block's, so the document line is the
         // fence's plus it.
         let at = |line: u32| format!("{}:{}", block.doc.display(), block.line + line as usize);
@@ -535,7 +571,13 @@ fn every_contract_example_in_the_guides_compiles_and_every_test_parses() {
                 compiled += 1;
                 block.write_assets(&dir, &block.body);
                 let packages = block.write_modules(&dir, &all_blocks, &block.body);
-                if !packages.is_empty() {
+                // A manifest belongs only to the example immediately before it.
+                let manifest = all_blocks
+                    .get(index + 1)
+                    .filter(|next| next.doc == block.doc && next.info == "json app.json");
+                if let Some(manifest) = manifest {
+                    examples::write(&dir, "app.json", &manifest.body);
+                } else if !packages.is_empty() {
                     let manifest = serde_json::json!({
                         "app": {"id": "org.example.recipe", "name": "Recipe"},
                         "packages": packages,
@@ -570,7 +612,7 @@ fn every_contract_example_in_the_guides_compiles_and_every_test_parses() {
                         }
                     }
                 }
-                if !packages.is_empty() {
+                if manifest.is_some() || !packages.is_empty() {
                     std::fs::remove_file(dir.join("app.json")).unwrap();
                 }
             }

@@ -14,6 +14,12 @@ use exact_engine_api::{
 pub use record::*;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::io::{self, BufRead};
+
+/// Why a test that names a host cannot use `burst`.
+pub fn burst_refusal(host: &str) -> String {
+    format!("{host} tests do not support `burst`. Remove any `on` list and run `exact test` without a host to hold replies between inputs.")
+}
+
 /// A request on one connection. `seq` is one more than the connection's last; any other is
 /// refused unread, so a carrier that reorders or repeats is caught where it happens.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -42,6 +48,8 @@ pub enum TestValue {
 #[serde(rename_all = "snake_case")]
 pub enum TestComparison {
     Equal(TestValue),
+    SameAs(String),
+    Sent(TestValue),
     In(Vec<TestValue>),
     AtLeast(f64),
     AtMost(f64),
@@ -113,11 +121,19 @@ pub enum Op {
     State(exact_session_host::StateRead),
     /// Only available in an authored test session.
     TestValue(String),
+    /// Keep replies pending through the next sequence of authored inputs.
+    TestBurst,
+    TestSend {
+        slot: String,
+        defer: bool,
+    },
+    TestDismissBrowser,
+    TestPointerMount(u32),
     TestPreference {
         name: String,
         value: String,
     },
-    /// Read the next deadline without advancing the authored test's clock.
+    /// Read the next deadline and any held replies without advancing the test clock.
     TestDeadline,
     /// Advance through the next release or the end of the authored interval.
     TestClock(TestClock),
@@ -168,6 +184,11 @@ pub enum Op {
     Refuse(Acknowledgement),
     Open(String),
     StartOpen {
+        host: String,
+        url: String,
+    },
+    /// A distinct request keeps an older session from ignoring a live clock flag.
+    StartLiveOpen {
         host: String,
         url: String,
     },
@@ -349,7 +370,7 @@ pub enum Answer {
     PublishedSite(Result<(String, exact_engine_api::Site, String), String>),
     State(Result<Vec<String>, String>),
     TestValue(Result<TestValue, String>),
-    TestDeadline(Result<Option<exact_engine_api::Deadline>, String>),
+    TestDeadline(Result<TestSchedule, String>),
     TestClock(Result<Option<TestClock>, String>),
     TestMatches(Result<(), String>),
     TestFailures(Result<Vec<TestFailure>, String>),
@@ -359,6 +380,7 @@ pub enum Answer {
     Named(Result<Vec<u32>, String>),
     TestName(Result<String, String>),
     TestFocus(Result<bool, String>),
+    TestPointerMount(Option<u32>),
     DragOffer(Result<Vec<DragFormat>, String>),
     Shown(Result<Option<(Vec<String>, selection::Selection)>, String>),
     Handle(WorkHandle),
@@ -462,6 +484,12 @@ pub struct Ended {
 
 fn is_zero(n: &usize) -> bool {
     *n == 0
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct TestSchedule {
+    pub next: Option<exact_engine_api::Deadline>,
+    pub held_sends: std::collections::BTreeMap<String, usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

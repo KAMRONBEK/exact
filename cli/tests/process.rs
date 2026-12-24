@@ -6,6 +6,15 @@
 mod android;
 #[path = "process/android_host_pack.rs"]
 mod android_host_pack;
+#[path = "process/android_updates.rs"]
+mod android_updates;
+#[cfg(unix)]
+#[path = "process/app_folder.rs"]
+mod app_folder;
+#[path = "process/stdin.rs"]
+mod stdin;
+#[path = "process/windows.rs"]
+mod windows;
 
 use std::process::Command;
 
@@ -85,30 +94,6 @@ fn exact(args: &[&str]) -> (i32, String, String) {
         text(out.stdout),
         text(out.stderr),
     )
-}
-
-#[test]
-fn seeded_windows_plan_reports_a_blocker_without_claiming_a_package() {
-    let (status, stdout, _) = exact(&["build", "windows", "--plan", "--json"]);
-    let plan: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(status, 0, "{plan}");
-    assert_eq!(plan["verdict"], "pass");
-    let result = &plan["result"];
-    assert_eq!(result["state"], "blocked");
-    assert_eq!(result["target"], "windows");
-    assert_eq!(result["distributable"], false);
-    let blocker = result["blockers"][0].as_str().unwrap();
-    assert!(blocker.contains("exact-windows"));
-    let (status, stdout, _) = exact(&["build", "windows", "--release", "--json"]);
-    let refusal: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(status, 1, "{refusal}");
-    let finding = &refusal["findings"][0];
-    assert_eq!(finding["id"], "build.producer-unavailable");
-    let retry = "exact build windows --plan --json --release --profile direct";
-    let argv = serde_json::json!(retry.split_whitespace().collect::<Vec<_>>());
-    assert_eq!(finding["fixes"][0]["action"]["argv"], argv);
-    let foreign = ["build", "windows", "--plan", "--host-pack", "ios"];
-    assert_eq!(exact(&foreign).0, 2);
 }
 
 #[test]
@@ -656,7 +641,7 @@ test "Fail one query":
         "title: string, summary: string",
         "summary: string, title: string",
     );
-    refuse(&swapped, "field order");
+    refuse(&swapped, "Rust inputs changed");
     fs::write(app.join("rust/src/lib.rs"), "").unwrap();
     refuse(source, "Rust inputs changed");
 }
@@ -941,24 +926,7 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
     #[cfg(unix)]
     assert!(direct_build_warnings(scratch.path()).is_empty());
 
-    std::fs::write(scratch.path().join("delivery.json"), "{}").unwrap();
-    let plan = prepared();
-    let [warning] = plan["findings"].as_array().unwrap().as_slice() else {
-        panic!("expected one warning: {plan}");
-    };
-    assert_eq!(warning["id"], "check.warning");
-    assert_eq!(warning["actual"], "delivery.json");
-    let message = warning["message"].as_str().unwrap();
-    assert!(message.contains("signed updates") && message.contains("app.md"));
-
-    let (status, refused) = run(&["build", "android", "--strict"]);
-    assert_eq!(status, 1, "{refused}");
-    assert_eq!(refused["findings"], plan["findings"]);
-    assert_eq!(refused["artifacts"], serde_json::json!([]));
-    assert!(!scratch.path().join(".exact").exists());
-    assert!(!scratch.path().join("jdk/invoked").exists());
-    #[cfg(unix)]
-    assert_eq!(direct_build_warnings(scratch.path()), [message]);
+    android_updates::left_out(scratch.path(), &command, &prepared);
 }
 
 #[cfg(unix)]
@@ -1034,6 +1002,22 @@ fn android_builder_prerequisites(
         std::fs::rename(path.with_extension("off"), path).unwrap();
         #[cfg(unix)]
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    #[cfg(unix)]
+    for (file, fix) in [
+        ("kotlin/bin/kotlinc", "put kotlinc on PATH"),
+        (
+            "kotlin/lib/kotlin-stdlib.jar",
+            "set KOTLINC and KOTLIN_STDLIB",
+        ),
+        ("bin/python3", "install python3"),
+    ] {
+        let path = root.join(file);
+        std::fs::rename(&path, path.with_extension("off")).unwrap();
+        let missing = remedy();
+        assert!(missing.contains(fix), "{missing}");
+        assert_android_blocked(run, &missing);
+        std::fs::rename(path.with_extension("off"), path).unwrap();
     }
 }
 

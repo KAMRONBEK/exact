@@ -71,7 +71,7 @@ fn designed(source: &str, design: Option<&str>) -> contract_syntax::File {
 fn kept(file: &contract_syntax::File) -> (Vec<String>, AdmissionWork) {
     let checked = contract_types::check(file, crate::is_module_tag).unwrap();
     let mut work = AdmissionWork::default();
-    let prepared = prepare(&checked, false, &mut work);
+    let prepared = prepare(&checked, true, &mut work);
     let kept = prepared.map_or_else(Vec::new, |p| {
         p.defs
             .into_keys()
@@ -176,6 +176,44 @@ fn admission_checks_each_distinct_expanded_style_value_once() {
     let small = "(match Size.Small { case Small => 4, case Large => 8 })";
     let large = "(match Size.Small { case Large => 4, case Small => 8 })";
     assert_eq!(checks(&[small, small, large]), 2);
+}
+
+#[test]
+fn expanded_styles_share_checks_only_within_a_declaration() {
+    let source = r#"type Viewport = { width: number }
+component App
+  state gap = 1
+  view
+    column
+      Badge(n=gap)
+      Card()
+      Card()
+      Tile()
+      Tile()
+component Card
+  state gap = 2
+  resource vp = exactViewport() when gap > 0 as shape Viewport
+  mutation save as shape number
+  view
+    column
+      Badge(n=gap)
+      Badge(n=vp.width)
+      Badge(n=(match save { case some(n) => n, case none => 0 }))
+component Tile
+  state gap = 3
+  view
+    column
+      Badge(n=gap)
+component Badge(n: number)
+  view
+    text "Badge" margin-top=n margin-bottom=(n + 1)
+"#;
+    let (names, work) = kept(&contract_syntax::parse(source).unwrap());
+    assert_eq!(names, ["Badge"]);
+    assert_eq!(
+        work.style_checks, 10,
+        "two attributes read three states, a resource and a mutation"
+    );
 }
 
 #[test]
@@ -440,6 +478,215 @@ component Badge(label: string)
     assert_eq!(lower(&synthetic).component_defs.len(), 1);
 }
 
+/// The plan of a routed app, and how many elements carry a `navigationKey`.
+fn routed(source: &str) -> (exact_plan::Plan, usize) {
+    let plan = lower_with_census(source, None, crate::ComponentTier::Frames, false).0;
+    let keys = (plan.bindings.iter())
+        .filter(|b| b.kind == exact_plan::BindingKind::Prop)
+        .filter(|b| b.id == exact_kernel_style::PropId::NavigationKey as u16)
+        .count();
+    (plan, keys)
+}
+
+/// The root element of a page carries its visit's key. A body that several pages share
+/// would lose it.
+#[test]
+fn the_root_of_a_page_stays_out_of_a_shared_body() {
+    let routes = |home: &str, far: &str| {
+        format!(
+            "routes nav\n  home \"/\" {home}\n  far \"/far\" {far}\n  notfound Lost\n\
+             component App\n  view\n    column\n      outlet\n\
+             component Lost\n  view\n    text \"Lost\"\n"
+        )
+    };
+    let page = "component Page\n  view\n    column\n      text \"Page\"\n      text \"Text\"\n";
+    let frame =
+        "component Frame\n  slot\n  view\n    column\n      text \"Title\"\n      children\n\
+                 component Badge\n  view\n    column\n      text \"One\"\n      text \"Two\"\n";
+    let using = |name: &str, body: &str| format!("component {name}\n  view\n    {body}\n");
+    let home = using("Home", "Page()");
+    let far = using("Far", "Page()");
+    let fill = "Frame()\n      Badge()\n      Badge()";
+    let filled = [using("Home", fill), using("Far", fill)].concat();
+    // Eight calls of one component let the checks keep it unexpanded.
+    let many = "Frame()\n      Badge()\n      Badge()\n      Badge()\n      Badge()";
+    let often = [using("Home", many), using("Far", many)].concat();
+    let shell = "component Shell\n  slot\n  view\n    Pass()\n      children\n\
+                 component Pass\n  slot\n  view\n    children\n";
+    let passed = [
+        using("Home", "Shell()\n      Page()"),
+        using("Far", "Shell()\n      Page()"),
+    ];
+    let named = "component Panel\n  slot\n  slot body\n  view\n    @body\n";
+    let body = "Panel()\n      @body\n        Page()";
+    let bodies = [using("Home", body), using("Far", body)].concat();
+    for (source, uses) in [
+        (format!("{}{page}", routes("Page", "Page")), 0),
+        (format!("{}{page}{home}{far}", routes("Home", "Far")), 0),
+        (format!("{}{frame}{filled}", routes("Home", "Far")), 4),
+        (format!("{}{frame}{often}", routes("Home", "Far")), 8),
+        (
+            format!("{}{page}{shell}{}", routes("Home", "Far"), passed.concat()),
+            0,
+        ),
+        (format!("{}{page}{named}{bodies}", routes("Home", "Far")), 0),
+    ] {
+        let (plan, keys) = routed(&source);
+        // One on each of the three pages, and one on the app's root.
+        assert_eq!(keys, 4, "{source}");
+        assert_eq!(plan.component_uses.len(), uses, "{source}");
+    }
+}
+
+/// Neither a keyed frame, a field called `stack` nor a list of the visits is a page.
+#[test]
+fn only_a_page_leaves_its_shared_body() {
+    let keyed = r#"routes nav
+  home "/" Home
+  item "/items/:id" Item
+  far "/far/:id" Far
+component App
+  view
+    column
+      outlet
+component Home
+  view
+    text "Home"
+component Item(id: string)
+  view
+    Editor() key=id
+component Far(id: string)
+  view
+    Editor() key=id
+component Editor
+  state count = 0
+  view
+    column
+      text `${count}`
+"#;
+    assert_eq!(routed(keyed).0.component_uses.len(), 2);
+    let listed = r#"type Deck = { stack: string[] }
+routes nav
+  home "/" Home
+  far "/far" Far
+component App
+  state deck: Deck = Deck(stack=["a", "b"])
+  view
+    column
+      for card in deck.stack key=card
+        Crumb(name=card)
+      row
+        for e in stack(nav) key=e.id
+          Crumb(name=e.name)
+      outlet
+component Crumb(name: string)
+  view
+    column
+      text name
+component Home
+  view
+    text "Home"
+component Far
+  view
+    text "Far"
+"#;
+    assert_eq!(routed(listed).0.component_uses.len(), 2);
+}
+
+/// A page component that does not read the router can be copied into a keyed frame.
+#[test]
+fn a_page_component_stands_in_a_keyed_frame() {
+    let source = r#"routes nav
+  home "/" Home
+  notfound Lost
+component App
+  state selected = "a"
+  view
+    column
+      Card(name=selected) key=selected
+      outlet
+component Home
+  view
+    text "Home"
+component Lost
+  view
+    column role="note"
+      text "Lost"
+component Card(name: string)
+  state count = 0
+  view
+    column
+      text `${name} ${count}`
+      Lost()
+"#;
+    assert_eq!(routed(source).0.component_uses.len(), 1);
+}
+
+/// A record's field called `stack` is not the router's, also around an inline component.
+#[test]
+fn a_field_called_stack_draws_no_pages() {
+    let source = r#"type Deck = { stack: string[] }
+routes nav
+  home "/" Home
+  far "/far" Far
+component App
+  state deck: Deck = Deck(stack=["a", "b"])
+  view
+    column
+      for card in deck.stack key=card
+        Crumb(name=card)
+      outlet
+component Crumb(name: string)
+  view
+    column
+      text name
+component Home
+  view
+    with style(color="red")
+      Crumb(name="Home")
+component Far
+  view
+    text "Far"
+"#;
+    // One on each page, and one on the app's root.
+    assert_eq!(routed(source).1, 3);
+}
+
+/// A component that a route names reads the app's router wherever it stands, also in the
+/// label that a shared caller merges from it.
+#[test]
+fn a_page_component_reads_the_router_at_its_other_uses() {
+    let source = r#"routes nav
+  home "/" Name
+  both "/both" Both
+  notfound Name
+component App
+  view
+    column
+      outlet
+component Both
+  view
+    column
+      Name()
+      Name()
+      Summary()
+      Summary()
+component Summary
+  view
+    column a11y-merge=true
+      Name()
+component Name
+  STATE
+  view
+    column
+      text top(nav).name
+"#;
+    for state in ["", "state count = 0"] {
+        let (plan, _) = routed(&source.replace("STATE", state));
+        assert_eq!(plan.component_uses.len(), 0, "{state}");
+    }
+}
+
 #[test]
 fn framing_census_is_off_by_default_and_reports_stages_reasons_and_counts() {
     let design = "forma app\n\ntheme\n  brand = #2563eb\n";
@@ -666,8 +913,8 @@ fn selective_nested_parent_fallback_preserves_siblings_and_depth_boundary() {
   state dyn_tint = "#ef4444"
   view
     column
-      BadButtonParent(label="bad1")
-      BadButtonParent(label="bad2")
+      Wrapper(label="bad1")
+      Wrapper(label="bad2")
       BadTintParent(tint=dyn_tint)
       BadTintParent(tint="#2563eb")
       GoodCard(title="one")
@@ -690,6 +937,11 @@ component ShellIcon
   view
     svg width=size height=size viewBox="0 0 24 24" color=color
       path d="M2 2h20v20H2z" fill="currentColor"
+
+component Wrapper(label: string)
+  view
+    row
+      BadButtonParent(label=label)
 
 component BadButtonParent
   props
@@ -722,6 +974,10 @@ component GoodCard
     let census = census.unwrap();
     assert_eq!(census.final_defs, vec!["Badge", "GoodCard", "ShellIcon"]);
     let by_name = |name: &str| census.components.iter().find(|c| c.name == name).unwrap();
+    assert_eq!(
+        by_name("Wrapper").rejection_reason.as_deref(),
+        Some("nested-dag-pruned")
+    );
     assert_eq!(
         by_name("BadButtonParent").rejection_reason.as_deref(),
         Some("nested-parent-uncovered-body-site")
@@ -763,4 +1019,271 @@ component GoodCard
     let d0 = c17.components.iter().find(|c| c.name == "D0").unwrap();
     assert_eq!(d0.stage, crate::FramingStage::Fallback);
     assert_eq!(d0.rejection_reason.as_deref(), Some("nested-dag-pruned"));
+}
+
+#[test]
+fn expanded_style_refusals_deduplicates_lifted_identifiers_across_instances() {
+    let src = r#"component App
+  view
+    column
+      Chip(label="a")
+      Chip(label="b")
+      Chip(label="c")
+      Chip(label="d")
+      Chip(label="e")
+      Chip(label="f")
+
+component Chip
+  props
+    label: string
+  state active = false
+  derive w = active ? 120 : 80
+  action toggle
+    active = !active
+  view
+    button appearance="none" press=toggle width=(w + 4)
+      text label
+"#;
+    let file = contract_syntax::parse(src).unwrap();
+    let checked = contract_types::check(&file, crate::is_module_tag).unwrap();
+    let mut work = AdmissionWork::default();
+    let prepared = prepare_with_expanded_tier(
+        &file,
+        &checked.types,
+        &checked.expanded,
+        true,
+        true,
+        None,
+        &mut work,
+    );
+    assert_eq!(prepared.unwrap().defs.len(), 1);
+    assert_eq!(work.style_checks, 1);
+}
+
+#[test]
+fn local_id_belongs_to_one_component() {
+    let source = r#"component App:
+  view:
+    column:
+      Entry(title="Front")
+      Entry(title="Back")
+
+component Entry(title: string):
+  derive fieldID = localId("field")
+  action edit:
+    focus(fieldID)
+  view:
+    column:
+      input id=fieldID aria-label=title
+      button "Edit" press=edit
+"#;
+    let (plan, _) = lower_with_census(source, None, crate::ComponentTier::Frames, false);
+    assert_eq!(plan.component_uses.len(), 2);
+    lower_with_census(source, None, crate::ComponentTier::Inline, false);
+    let keyed = source.replace(r#"Entry(title="Back")"#, r#"Entry(title="Back") key="b""#);
+    lower_with_census(&keyed, None, crate::ComponentTier::Frames, false);
+    let routed = source.replace(
+        "component App:",
+        r#"routes nav:
+  home "/" HomePage
+
+component App:
+  view:
+    column:
+      outlet
+
+component HomePage:"#,
+    );
+    lower_with_census(&routed, None, crate::ComponentTier::Frames, false);
+    let tools = format!(
+        r#"{source}
+preview "Entry":
+  for row in ["a", "b"] key=row:
+    Entry(title="Front")
+assert Entry(title="Front"):
+  expect title === "Front"
+"#
+    );
+    lower_with_census(&tools, None, crate::ComponentTier::Frames, false);
+    let placeholders = routed.replace(
+        "routes nav:\n  home \"/\" HomePage",
+        r#"routes nav pending=HomePage:
+  home "/" split HomePage width=240 minWidth=600 empty=HomePage:
+    child "/c" Detail
+component Detail:
+  view:
+    text "Detail""#,
+    );
+    lower_with_census(&placeholders, None, crate::ComponentTier::Frames, false);
+    for (from, to, hint) in [
+        ("localId(\"field\")", "localId(title)", "literal"),
+        ("localId(\"field\")", "localId(\"\")", "nonempty"),
+        (
+            "  action edit:",
+            "  derive other = localId(\"field\")\n  action edit:",
+            "once",
+        ),
+        ("id=fieldID ", "", "id=fieldID"),
+        (
+            "input id=fieldID",
+            "for key in [1, 2] key=key:\n        input id=fieldID",
+            "loop",
+        ),
+        (
+            "input id=fieldID aria-label=title\n      button \"Edit\" press=edit",
+            r#"Frame():
+        input id=fieldID aria-label=title
+      button "Edit" press=edit
+component Frame:
+  slot
+  view:
+    text "Loading""#,
+            "id=fieldID",
+        ),
+        (
+            "input id=fieldID aria-label=title\n      button \"Edit\" press=edit",
+            r#"Frame():
+        input id=fieldID aria-label=title
+component Frame:
+  slot
+  view:
+    column:
+      children
+      children"#,
+            "slot",
+        ),
+        (
+            "input id=fieldID aria-label=title\n      button \"Edit\" press=edit",
+            r#"Frame():
+        @body(id=fieldID):
+          input aria-label=title
+component Frame(@body: view):
+  view:
+    column:
+      @body"#,
+            "private",
+        ),
+        ("button \"Edit\"", "button \"Edit\" id=fieldID", "once"),
+        (
+            "button \"Edit\" press=edit",
+            "Other(target=fieldID)\n\ncomponent Other(target: string):\n  view:\n    text target",
+            "private",
+        ),
+        (
+            "  action edit:",
+            "  derive copy = fieldID\n  action edit:",
+            "private",
+        ),
+    ] {
+        let changed = source.replace(from, to);
+        let error = contract_syntax::parse(&changed).unwrap_err();
+        assert!(
+            error.message.contains("localId") && error.message.contains(hint),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
+fn local_id_keeps_list_row_roots() {
+    let source = r#"component App:
+  state marked = ""
+  action move(item: string, before: string?):
+    marked = item
+  action remove(id: string):
+    marked = id
+  view:
+    column:
+      list virtualized=true height=200:
+        for x in ["a", "b"] key=x:
+          column:
+            Entry(title=x)
+      list id="tiles" display="grid" grid-template-columns="100px 100px" reorderdrop=move:
+        for x in ["a", "b"] key=x:
+          column width=100 height=100 reorderFor="tiles":
+            Entry(title=x)
+      list flex=1:
+        for x in ["a", "b"] key=x:
+          row delete=remove(x):
+            Entry(title=x)
+
+component Entry(title: string):
+  derive fieldID = localId("field")
+  view:
+    input id=fieldID aria-label=title
+"#;
+    let (plan, _) = lower_with_census(source, None, crate::ComponentTier::Frames, false);
+    assert!(plan.strings.iter().any(|s| s == "exact-swipe-delete"));
+}
+
+#[test]
+fn local_id_keeps_a_keyed_wrapper_and_independent_slots() {
+    let src = r#"component App:
+  state selected = "a"
+  view:
+    column:
+      Frame() key=selected:
+        Entry()
+component Frame:
+  slot
+  view:
+    column:
+      children
+component Entry:
+  derive fieldID = localId("field")
+  view:
+    Layout():
+      @head:
+        text "Title"
+      @body:
+        input id=fieldID aria-label="Title"
+component Layout(@head: view, @body: view):
+  view:
+    column:
+      @head
+      @body
+"#;
+    lower_with_census(src, None, crate::ComponentTier::Frames, false);
+    for change in ["", "      @body\n      @body\n"] {
+        let err = contract_syntax::parse(&src.replace("      @body\n", change)).unwrap_err();
+        assert_eq!(err.id, "syntax-local-id");
+    }
+}
+
+#[test]
+fn local_id_does_not_capture_an_action_or_record() {
+    for src in [
+        r#"component App:
+  state label = ""
+  action localId(x: string):
+    label = x
+  view:
+    button "Save" press=localId("x")
+"#,
+        r#"type localId = { value: string }
+component App:
+  derive item = localId(value="hello")
+  view:
+    text item.value
+"#,
+    ] {
+        lower_with_census(src, None, crate::ComponentTier::Frames, false);
+    }
+}
+
+#[test]
+fn preview_checks_the_key_in_the_row_scope() {
+    for key in ["missing", "[row]"] {
+        let src = format!(
+            r#"component App:
+  view:
+    text "Here"
+preview "List":
+  for row in ["a"] key={key}:
+    text row
+"#
+        );
+        let file = contract_syntax::parse(&src).unwrap();
+        assert!(contract_types::check(&file, crate::is_module_tag).is_err());
+    }
 }

@@ -214,9 +214,12 @@ pub fn encode_program_events_with_status(
                 let (v0, v1, v2, v3, v4, v5) = match &commit.kind {
                     GestureCommitKind::SwipeRight
                     | GestureCommitKind::SwipeLeft
-                    | GestureCommitKind::DoubleTap
                     | GestureCommitKind::LongPress
                     | GestureCommitKind::ReorderDrop(_) => (0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+                    #[cfg(not(feature = "tap-position"))]
+                    GestureCommitKind::DoubleTap { .. } => (0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+                    #[cfg(feature = "tap-position")]
+                    GestureCommitKind::DoubleTap { x, y } => (*x, *y, 0.0, 0.0, 0.0, 0.0),
                     GestureCommitKind::DetentRelease { target, velocity } => {
                         (*target, *velocity, 0.0, 0.0, 0.0, 0.0)
                     }

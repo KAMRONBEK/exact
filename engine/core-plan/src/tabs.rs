@@ -59,6 +59,7 @@ pub const TAB_REGIONS: crate::RegionLinks = crate::RegionLinks {
 pub const fn tab_regions_with<const ROWS: u32>() -> crate::RegionLinks {
     let regions = crate::REGIONS.with_rows::<ROWS>();
     crate::RegionLinks {
+        tree: regions.tree,
         shape: regions.shape,
         lower: lower::<ROWS, true>,
         ..TAB_REGIONS
@@ -303,7 +304,7 @@ impl<'a> Blocks<'a> {
 fn lower<const ROWS: u32, const WINDOWS: bool>(
     p: &Plan,
     body: crate::BodyLink,
-    styles: Option<&'static crate::StyleUnit>,
+    styles: Option<crate::regions::RegionStyles<'static>>,
     columns: Option<&'static crate::ColumnLink>,
     template: Option<crate::regions::RegionTemplate>,
 ) -> Result<Box<dyn Any>, String> {

@@ -83,12 +83,25 @@ test('mounted gestures preserve photo paging and child clicks through keyed and 
         await ready('photo');
         await checkPhotoPaging(page, counter);
         await ready('always');
-        await taps('always',2); await counter(1,'always');
+        await page.getByTestId('always').evaluate(el => {
+          el.parentElement.style.scale = '1.5';
+          el.style.translate = '40px 10px';
+          el.style.scale = '2';
+          const rect = el.getBoundingClientRect();
+          for (const x of [72,73,74,75]) {
+            const type = x%2 ? 'pointerup' : 'pointerdown';
+            el.firstElementChild.dispatchEvent(new PointerEvent(type, {
+              pointerId:1, clientX:rect.left+x, clientY:rect.top+45, bubbles:true,
+            }));
+          }
+          el.parentElement.style.scale = '';
+        });
+        await counter(1,'always 25,15');
         await page.getByRole('button',{name:'Toggle'}).click(); await ready('later');
         await taps('later',1);
         await page.getByRole('button',{name:'Toggle'}).click();
         await page.getByRole('button',{name:'Toggle'}).click(); await ready('later');
-        await taps('later',1); await counter(1,'always');
+        await taps('later',1); await counter(1,'always 25,15');
         await taps('later',1); await counter(2,'later');
         await taps('b',1);
         await page.getByRole('button',{name:'Swap'}).evaluate(button => button.click());
@@ -119,8 +132,49 @@ test('mounted gestures preserve photo paging and child clicks through keyed and 
         // The first move can already be outside the container.
         await drag(400,510);
         await counter(9,'swipe');
+        const results = await page.evaluate(async () => {
+          const box = id => document.querySelector('[data-testid="'+id+'"]');
+          function twice(el, collapse = false) {
+            const r = el.getBoundingClientRect();
+            for (let i=0;i<4;i++) {
+              if (i===3 && collapse) el.style.scale = '0';
+              el.dispatchEvent(new PointerEvent(i%2 ? 'pointerup' : 'pointerdown', {
+                pointerId:1, bubbles:true, clientX:r.left+r.width/4, clientY:r.top+r.height/4,
+              }));
+            }
+            return box('last').textContent;
+          }
+          const el = box('always');
+          const labels = ['x 60deg','y 60deg','.25turn'].map(rotate => {
+            el.style.cssText = 'width:100px;height:40px;rotate:'+rotate;
+            return twice(el).split(' ')[1]?.split(',').map(n => Math.round(n*1000)/1000);
+          });
+          labels.push(twice(box('c'), true));
+
+          // An ancestor without an action still participates in recognition.
+          const {engine} = await import('/exact-motion.mjs');
+          const parent = document.createElement('div'), child = document.createElement('div');
+          document.body.append(parent);
+          parent.append(child);
+          child.style.cssText = 'width:200.5px;height:80.5px';
+          const views = new Map([[1,child],[2,parent]]);
+          const ids = new Map([[child,1],[parent,2]]);
+          const m = await engine({views,viewId:n => ids.get(n)});
+          const commits = [];
+          child.dataset.exactTap = '';
+          child.$dblclick = (x,y) => labels.push([x,y]);
+          m.gestureProgram.registerDsl(2,'tap(taps=2)');
+          const detach = m.gesture(child,'tap(taps=2)',{onCommit:e => commits.push(e.node)});
+          twice(child);
+          detach();
+          parent.remove();
+          return {labels,commits:commits.sort()};
+        });
+        expect(results).toEqual({
+          labels:[[25,10],[25,10],[25,30],'c',[50.125,20.125]], commits:[1,2],
+        });
         await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide')));
-        await taps('always',2); await counter(9,'swipe');
+        await taps('always',2); await counter(13,'c');
         expect(errors).toEqual([]);
       } finally { await page.close(); }
     }
@@ -140,6 +194,7 @@ test('preview publication checks origin and sandbox before emitting a page', () 
       ['src="https://preview.example/"', undefined, 'literal sandbox'],
       ['src="https://preview.example/" sandbox="allow-top-navigation"', undefined, 'sandbox tokens'],
       ['src=url sandbox="allow-scripts" message=ready', {origin}, 'readiness messages need'],
+      ['src=url sandbox="" navigate=went', {origin}, 'Remove `navigate=`'],
       ['src="https://other.example/" sandbox=""', {origin}, 'origin declared'],
       ['src=url sandbox=""', {origin:origin + '/path'}, 'canonical HTTPS'],
       ['src=url sandbox=""', {origin, ...list}, 'manifest'],
@@ -154,9 +209,15 @@ test('preview publication checks origin and sandbox before emitting a page', () 
       ['src="https://other.example/" sandbox=""', list, null, other],
       ['src=url sandbox=""', {origin}, null, origin],
       ['src="http://preview.example/" sandbox=""', undefined, 'absolute HTTPS'],
+      ['src="data:text/html,hi" sandbox="" frame-sizing="content-height"', undefined, 'absolute HTTPS'],
+      ['src="https://preview.example/" sandbox="" frame-sizing="fit"', undefined, 'frame-sizing'],
+      ['src="https://preview.example/" sandbox="" frame-sizing=url', undefined, 'frame-sizing'],
+      ['"Message" frame-sizing="auto"', undefined, 'iframe', null, 'text'],
+      ['src="https://preview.example/" sandbox="" frame-sizing="content-height"', list, null, origin],
+      ['src=url sandbox="" frame-sizing="auto"', {origin}, null, origin],
       ['src="https://preview.example/" sandbox="allow-scripts" title="Proof"', undefined, null],
     ];
-    for (const [index, [attrs, policy, refusal, expectedOrigin]] of cases.entries()) {
+    for (const [index, [attrs, policy, refusal, expectedOrigin, tag = 'iframe']] of cases.entries()) {
       const site = resolve(app, 'out-' + index);
       writeFileSync(resolve(app, 'app.json'), JSON.stringify({...manifest,
         ...(policy && {web_previews:policy})}));
@@ -165,8 +226,10 @@ test('preview publication checks origin and sandbox before emitting a page', () 
   state value = ""
   action ready(payload: string):
     value = payload
+  action went(e: FrameNavigation):
+    value = e.destination
   view:
-    iframe ${attrs}
+    ${tag} ${attrs}
 `);
       const result = Bun.spawnSync([cli,'--static-web','build',app,'--out',site,'--json'], {cwd:root});
       const record = JSON.parse(result.stdout.toString());
@@ -185,6 +248,13 @@ test('preview publication checks origin and sandbox before emitting a page', () 
         expect(html).toContain('frame-src ' + (expectedOrigin ?? origin) + '"');
         const bound = attrs.startsWith('src=url ');
         expect(html).toContain(bound ? '<exact-preview' : '<iframe');
+        if (attrs.includes('frame-sizing="content-height"')) {
+          expect(html).toContain('frame-sizing:content-height');
+          expect(html).not.toContain('<script');
+        } else {
+          expect(html).not.toContain('frame-sizing');
+          if (bound) expect(readFileSync(resolve(site,'exact-preview.mjs'), 'utf8')).not.toContain('.part.add(');
+        }
         if (!policy) {
           expect(html).toContain('title="Proof"');
           expect(html).toContain('sandbox="allow-scripts"');
@@ -197,7 +267,7 @@ test('preview publication checks origin and sandbox before emitting a page', () 
   }
 });
 
-test('two sandboxed previews deliver readiness only from their current documents', async () => {
+test('sandboxed previews size and deliver readiness only from the current document', async () => {
   const app = mkdtempSync(resolve(tmpdir(), 'exact-previews-'));
   let site = resolve(app, 'out');
   let browser, editor, preview, secondPreview, unlisted;
@@ -208,6 +278,13 @@ test('two sandboxed previews deliver readiness only from their current documents
     }});
     const servePreview = () => Bun.serve({hostname:'127.0.0.1', port:0, fetch(request) {
       const path = new URL(request.url).pathname;
+      if (['/initial', '/selected', '/message', '/bare'].includes(path)) {
+        const parent = path === '/selected' ? 'https://other.example' : editor.url.origin;
+        const permission = path === '/bare' ? '' : `content="allow-origins=${parent}"`;
+        return new Response(`<!doctype html><meta name="responsive-embedded-sizing" ${permission}>
+          <body style="height:480px;margin:0"><script>document.body.style.height="900px"</script>`,
+          {headers:{'content-type':'text/html'}});
+      }
       return new Response(`<!doctype html><script>
         addEventListener('message', e => {
           if (e.origin !== ${JSON.stringify(editor.url.origin)} || e.source !== parent ||
@@ -283,25 +360,83 @@ test('two sandboxed previews deliver readiness only from their current documents
 
       await page.goto('about:blank');
       site = resolve(app, 'scalar');
-      writeFileSync(resolve(app,'app.contract'), `component App:
+      writeFileSync(resolve(app,'app.contract'), `type Viewport = { pointer: string }
+component App:
+  resource vp = exactViewport() as shape Viewport
   state url = "${origin}/initial"
   action next:
     url = "${secondOrigin}/selected"
   view:
     column:
-      iframe src=url sandbox=""
       button "Switch project" press=next
+      iframe src=url sandbox="" frame-sizing="content-height" max-height=240
+      iframe src=url sandbox="" frame-sizing="content-height" display=(url == "${origin}/initial" ? "block" : "none") max-height=190
+      column height=200:
+        iframe src=url sandbox="" frame-sizing="content-height" height="40%"
+        iframe src=url sandbox="" frame-sizing="content-height" display="flex" max-height="40%"
+      iframe src="${origin}/message" sandbox="" frame-sizing="content-height"
+      iframe src="${origin}/message" sandbox="" frame-sizing="content-height" max-height=210
+      iframe src="${origin}/message" sandbox="" frame-sizing="auto"
+      iframe src="${origin}/bare" sandbox="" frame-sizing="content-height"
+      iframe src="${origin}/selected" sandbox="" frame-sizing="content-height"
+      box display="block":
+        iframe src=url sandbox="" frame-sizing="content-height" display="unset" width=140 max-height=105
+        iframe src=url sandbox="" frame-sizing="content-height" display=(url == "${origin}/initial" ? "unset" : "none") width=140 max-height=105
+      column height=200:
+        iframe src=url sandbox="" frame-sizing="content-height" display=(vp.pointer == "coarse" ? "block" : "none") max-height="40%"
 `);
       publish();
+      await page.setViewportSize({width:640, height:2100});
       const at = url => frame => frame.parentFrame() === page.mainFrame() && frame.url() === url;
       await Promise.all([
         page.waitForEvent('framenavigated', at(origin + '/initial')),
         page.goto(editor.url.href),
       ]);
+      const heights = expected => page.waitForFunction(expected => {
+        const frames = document.querySelectorAll('iframe,exact-preview');
+        return frames.length === expected.length && expected.every((height, i) => {
+          const host = frames[i];
+          const frame = host.shadowRoot?.querySelector('iframe') ?? host;
+          return frame.clientHeight === height && host.clientHeight === height &&
+            frame.getAttribute('sandbox') === '';
+        });
+      }, expected, {timeout:5000});
+      await heights([240, 190, 80, 80, 480, 210, 150, 150, 150, 105, 105, 0]);
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+      await page.waitForFunction(() => matchMedia('(pointer: coarse)').matches);
+      expect(await page.locator('exact-preview').evaluateAll(frames => {
+        const [first, second, touch] = frames.slice(-3);
+        return [first.offsetTop === second.offsetTop, touch.clientHeight,
+          touch.shadowRoot.querySelector('iframe').clientHeight];
+      })).toEqual([true, 80, 80]);
+      await cdp.send('Emulation.setTouchEmulationEnabled', {enabled:false});
       await Promise.all([
         page.waitForEvent('framenavigated', at(secondOrigin + '/selected')),
         page.getByRole('button',{name:'Switch project'}).click(),
       ]);
+      await heights([150, 0, 80, 80, 480, 210, 150, 150, 150, 105, 0, 0]);
+
+      site = resolve(app, 'reader');
+      writeFileSync(resolve(app,'app.contract'), `routes nav:
+  home "/" render=client
+  mail "/mail" render=client
+component App:
+  state url = "${origin}/message"
+  action visit(path: string):
+    nav = push(nav, path)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=visit:
+      button "Read" press=visit("/mail")
+      if top(nav).name == "mail":
+        iframe src="${origin}/message" sandbox="" frame-sizing="content-height"
+        iframe src=url sandbox="" frame-sizing="content-height" display="block" max-height=235
+`);
+      publish();
+      await page.goto(editor.url.href);
+      expect(await page.locator('iframe').count()).toBe(0);
+      await page.getByRole('button',{name:'Read'}).click();
+      await heights([480, 235]);
     } finally { await page.close(); }
   } finally {
     await browser?.close();
@@ -311,4 +446,108 @@ test('two sandboxed previews deliver readiness only from their current documents
     editor?.stop(true);
     rmSync(app, {recursive:true, force:true});
   }
+}, 60000);
+
+async function withPhoto(source, check) {
+  const app = mkdtempSync(resolve(tmpdir(), 'exact-photo-'));
+  const out = resolve(app, 'out');
+  let browser;
+  try {
+    copyFileSync(resolve(root,'apps/hello/app.json'),resolve(app,'app.json'));
+    writeFileSync(resolve(app,'app.contract'), source);
+    const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN),'--static-web','build',app,'--out',out,'--json'], {cwd:root});
+    expect(build.exitCode, build.stdout.toString()).toBe(0);
+    browser = await suiteBrowser();
+    const page = await browser.newPage({hasTouch:true});
+    await page.route('http://localhost/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      return route.fulfill({path:resolve(out,path === '/' ? 'index.html' : path.slice(1))});
+    });
+    await page.goto('http://localhost/');
+    const photo = page.locator('[data-exact-gesture]').first();
+    await page.waitForFunction(el => !!el.$gestureDetach, await photo.elementHandle(), {timeout:5000});
+    await check(page, photo);
+  } finally {
+    await browser?.close();
+    rmSync(app,{recursive:true,force:true});
+  }
+}
+
+for (const position of [true, false]) {
+  test('a standalone dblclick ' + (position ? 'reports the lift' : 'runs without arguments'), async () => {
+    await withPhoto(`component App:
+  state label = "waiting"
+  action zoom${position ? '(e: TapEvent)' : ''}:
+    label = ${position ? 'e.offsetX.toString() + "," + e.offsetY.toString()' : '"done"'}
+  view:
+    column width="100%" height="100%" justify-content="center" align-items="center":
+      column width="100%" height="100%" gesture="tap(taps=2)" dblclick=zoom testId="photo":
+        text label
+`, async (page, photo) => {
+      expect(await photo.evaluate(el => el.hasAttribute('data-exact-tap'))).toBe(position);
+      const {x,y} = await photo.boundingBox();
+      await page.touchscreen.tap(x+100,y+75);
+      expect(await photo.textContent()).toBe('waiting');
+      await page.touchscreen.tap(x+100,y+75);
+      expect(await photo.textContent()).toBe(position ? '100,75' : 'done');
+    });
+  }, 60000);
+}
+
+test('a standalone dblclick zooms around the tapped point', async () => {
+  await withPhoto(`component App:
+  state x = 0
+  state y = 0
+  state scale = 1
+  action zoom(e: TapEvent):
+    x = (200 - e.offsetX) * 1.6
+    y = (100 - e.offsetY) * 1.6
+    scale = 2.6
+  view:
+    column width=400 height=200 gesture="tap(taps=2)" dblclick=zoom scale=scale translate=\`\${x}px \${y}px\`:
+      text "Photo"
+`, async (page, photo) => {
+    const {x,y} = await photo.boundingBox();
+    await page.touchscreen.tap(x+100,y+75);
+    await page.touchscreen.tap(x+100,y+75);
+    const box = await photo.boundingBox();
+    expect([box.width,box.height]).toEqual([1040,520]);
+    expect([box.x+260,box.y+195]).toEqual([x+100,y+75]);
+  });
+}, 60000);
+
+test('framed photos pass the lift to bare and curried actions', async () => {
+  const source = readFileSync(resolve(root,'contract/tests/fixtures/tap-positions.contract'),'utf8');
+  await withPhoto(source, async page => {
+    const photos = page.locator('[data-exact-tap]');
+    expect(await photos.count()).toBe(2);
+    for (const [i, expected] of ['100','107'].entries()) {
+      const {x,y} = await photos.nth(i).boundingBox();
+      await page.touchscreen.tap(x+100,y+40);
+      await page.touchscreen.tap(x+100,y+40);
+      expect(await page.getByTestId('result').textContent()).toBe(expected);
+    }
+  });
+}, 60000);
+
+test('the motion guide zooms at the panned centre and keeps the scale on the next drag', async () => {
+  const guide = readFileSync(resolve(root,'docs/site/pages/motion.md'),'utf8');
+  const [source] = guide.match(/component Photo:\n[^]*?(?=\n```)/);
+  await withPhoto(source.replace('component Photo:', 'component App:')+'\n', async (page, photo) => {
+    const drag = async () => {
+      await page.mouse.move(70,76);
+      await page.mouse.down();
+      await page.mouse.move(86,76);
+      await page.mouse.move(106,76);
+      await page.mouse.up();
+      await photo.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+      const {x,width} = await photo.boundingBox();
+      return [x+width/2,width];
+    };
+    expect(await drag()).toEqual([136,200]);
+    await page.touchscreen.tap(136,76);
+    await page.touchscreen.tap(136,76);
+    const {x,width} = await photo.boundingBox();
+    expect([[x+width/2,width],await drag()]).toEqual([[136,520],[156,520]]);
+  });
 }, 60000);

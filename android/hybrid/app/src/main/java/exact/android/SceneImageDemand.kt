@@ -16,6 +16,7 @@ internal fun syncSceneImageDemands(
     vpH: Float,
     isDialogOpen: (Int) -> Boolean = { false },
 ) {
+    if (IMAGE_EVENTS && scene.revision == 0L) return
     if (scene.imageNodesByUrl.isEmpty()) {
         images.syncSceneNodes(emptyList())
         return
@@ -36,8 +37,8 @@ internal fun syncSceneImageDemands(
             var depth = 0
             while (pid != 0 && depth < MAX_SCENE_DEPTH) {
                 val p = scene.nodes[pid]
-                // A load handler can reveal a parent whose opacity starts at zero.
-                if (p == null || p.isCovered || (!IMAGE_EVENTS && p.opacity <= 0f)) {
+                // A load handler can reveal a parent whose opacity starts at zero. A timed parent can still be fading.
+                if (p == null || p.isCovered || (!IMAGE_EVENTS && p.opacity <= 0f && p.motion?.opacityTiming == null)) {
                     hidden = true
                     break
                 }
@@ -74,8 +75,8 @@ internal fun syncSceneImageDemands(
             specs.add(
                 ImageDemandSpec(
                     url = url,
-                    widthPx = ceil(n.width * density).toInt(),
-                    heightPx = ceil(n.height * density).toInt(),
+                    widthPx = ceil((scene.keyboardMotion.imageWidth(n) ?: n.width) * density).toInt(),
+                    heightPx = ceil((scene.keyboardMotion.imageHeight(n) ?: n.height) * density).toInt(),
                     fit = n.objectFit,
                     priority = if (visible) HTTP_PRIORITY_HIGH else HTTP_PRIORITY_NORMAL,
                 ),

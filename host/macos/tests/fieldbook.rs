@@ -163,6 +163,12 @@ fn fieldbook_app_declares_the_workspace_and_receives_storage_calls() {
     config.validate_workspace(plan).unwrap();
     assert_eq!(config.store_sources.len(), 6);
     assert!(!config.store_sources.iter().any(|s| s == "writingStats"));
+}
+
+#[test]
+fn the_typescript_source_is_admitted_with_the_pinned_tools() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/fieldbook");
+    let plan = FIELDBOOK.0.as_ref();
     let admitted = exact_macos::admit_plan(plan, &app, false);
     if exact_js_ts_build::Tools::resolve().is_ok() {
         admitted.unwrap();
@@ -388,6 +394,11 @@ fn edit_save_recover_a_stale_draft_and_reopen_through_the_real_contract() {
     reopened.event("delete-btn", None);
     reopened.event("delete-confirm-btn", None);
     assert_eq!(page(&mut reopened.store, "", 0, 0.)[2], Number(1.));
+}
+
+#[test]
+fn library_pages_search_and_edit_without_truncation() {
+    check_library(2);
 }
 
 #[test]
@@ -904,6 +915,29 @@ component App:
 }
 
 #[test]
+fn a_live_read_links_the_page_that_says_when_the_window_is_away() {
+    let config = exact_macos::MacosAppConfig::defaults_for("Room");
+    let live = r#"
+source title() -> string:
+  url "https://rooms.example/title"
+  live
+component App:
+  resource room = title()
+  view:
+    text room
+"#;
+    for (source, expected) in [
+        (live.to_owned(), true),
+        (live.replace("  live\n", ""), false),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        let selected = exact_macos::select::select_for_plan(&plan, &config, true);
+        let (header, _) = exact_macos::links::emit_links(&selected);
+        assert_eq!(header.contains("exact_mac_window_page("), expected);
+    }
+}
+
+#[test]
 fn glass_link_covers_each_native_button_style_and_leaves_plain_boxes_alone() {
     let config = exact_macos::MacosAppConfig::defaults_for("Glass");
     let emit = |source: &str| {
@@ -919,6 +953,58 @@ fn glass_link_covers_each_native_button_style_and_leaves_plain_boxes_alone() {
     assert!(!plain.contains("SceneTable.dialog"));
     assert!(!plain.contains("view is MacMaterialView"));
     assert!(!plain.contains("NSGlassEffectContainerView"));
+    let ordinal = |name: &str| {
+        exact_schema::BUTTON_STYLES
+            .iter()
+            .position(|s| *s == name)
+            .unwrap()
+            + 1
+    };
+    let check_accent = |links: &str, expected: bool, case: &str| {
+        assert_eq!(links.contains("face.applyAccent("), expected, "{case}");
+        assert_eq!(links.contains("return .accent"), expected, "{case}");
+    };
+    for attr in [
+        "",
+        r#"buttonStyle="bordered""#,
+        r#"-exact-control-size="small""#,
+    ] {
+        let links = emit(&format!(
+            "component App:\n  view:\n    button \"Go\" {attr}\n"
+        ));
+        check_accent(&links, false, attr);
+        assert!(!links.contains("NSGlassEffectView"));
+    }
+    for (name, bezel) in [
+        ("filled", "accent"),
+        ("bordered-prominent", "accent"),
+        ("plain", "borderless"),
+        ("borderless", "borderless"),
+    ] {
+        let links = emit(&format!(
+            "component App:\n  view:\n    button \"Go\" buttonStyle=\"{name}\"\n"
+        ));
+        check_accent(&links, bezel == "accent", name);
+        let mapping = links.split_once("func macButtonBezel(").expect(name).1;
+        let mapping = mapping.split_once("default: return .push").expect(name).0;
+        assert!(
+            mapping.contains(&format!("case {}: return .{bezel}", ordinal(name))),
+            "{name}"
+        );
+        assert!(!links.contains("NSGlassEffectView"));
+    }
+    for (style, accent) in [("plain", false), ("filled", true)] {
+        let links = emit(&format!(
+            r#"component App:
+  state active = false
+  action toggle:
+    active = !active
+  view:
+    button "Go" buttonStyle=(active ? "{style}" : "bordered") press=toggle
+"#
+        ));
+        check_accent(&links, accent, style);
+    }
     let dialog = r#"component App:
   action show:
     showModal("sheet")
@@ -958,16 +1044,13 @@ fn glass_link_covers_each_native_button_style_and_leaves_plain_boxes_alone() {
 "#
         );
         let links = emit(&source);
+        check_accent(&links, false, name);
         assert!(!links.contains(panel));
         assert!(!links.contains(field_effect));
         let clip = links.split_once("struct MacMaterialCapture").expect(name).1;
         assert!(clip.contains("view is MacMaterialView"), "{name}");
         let buttons = links.split_once("switch row.style").expect(name).1;
-        let ordinal = exact_schema::BUTTON_STYLES
-            .iter()
-            .position(|s| *s == name)
-            .unwrap()
-            + 1;
+        let ordinal = ordinal(name);
         assert!(
             buttons.contains(&format!(
                 "case {ordinal}: return .glass(clear: {clear}, prominent: {prominent})"

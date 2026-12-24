@@ -191,6 +191,32 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.state.as_ref()?.live_times.as_ref()?.reservation(id)
     }
 
+    /// The next due component task and its mounted owners, including earlier fires.
+    pub fn pending_component_timer(&self) -> Option<(&str, &str, usize)> {
+        let (_, crate::Due::Timer(i)) = self.task_due(false)? else {
+            return None;
+        };
+        let rows = &self.plan.component_def_timers;
+        // A popover can have a separate definition for the same authored task.
+        let task = |index: usize| {
+            let at = rows.partition_point(|r| r.timers.start as usize <= index);
+            let row = rows.get(at.checked_sub(1)?)?;
+            Some((
+                self.plan.component_name(row.def),
+                self.plan.str(self.plan.timers[index].name),
+            ))
+        };
+        let name = task(i)?;
+        let instances = self
+            .state
+            .as_ref()?
+            .instance_timers
+            .keys()
+            .filter(|(id, _)| task(*id) == Some(name))
+            .count();
+        Some((name.0, name.1, instances))
+    }
+
     /// Armed timers and their next firing timestamp in milliseconds.
     pub fn armed_timers(&self) -> Vec<(usize, f64)> {
         let Some(state) = self.state.as_ref() else {
@@ -283,6 +309,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Some((pending, failure.is_some(), current, value, failure))
     }
 
+    /// The committed option record for a view that reads `failure(resource)`.
+    pub fn resource_failure(&self, index: usize) -> Value {
+        self.state
+            .as_ref()
+            .and_then(|s| {
+                s.failure_cell(index)
+                    .map(|cell| s.graph.slots[cell].value.clone())
+            })
+            .unwrap_or(Value::NONE)
+    }
+
     /// The projection reads (pending, placeholder, current, value, failure).
     /// A released value stays in the plan until the projection reads it.
     pub fn resource_snapshot_at(
@@ -308,6 +345,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let placeholder = failure.is_none()
             && (flag(Failed) || (pending && value.as_ref() == Some(data.stand_in(i))));
         Some((pending, placeholder, flag(Current), value, failure))
+    }
+
+    #[cfg(not(exact_core_product))]
+    pub fn sent(&self, source: StrId) -> Option<(u64, &[Value])> {
+        let (count, args) = self.state.as_ref()?.sent.as_ref()?.get(&source.0)?;
+        Some((*count, args))
     }
 
     /// Return `(pending, failure_value)` for mutation `name` from the committed state graph.
@@ -524,9 +567,22 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let changes = BTreeMap::new();
         let mut updates = Vec::new();
         let mut dynamic = Vec::new();
+        let mut prepared = BTreeMap::new();
+        let mut rows = Vec::new();
+        let theme = crate::theme::SessionTheme::of(links.theme, p);
+        let datasets = core::cell::OnceCell::new();
         let mut labels = Vec::new();
+        #[cfg(exact_positions)]
+        let moving = self.state.as_ref().and_then(|s| s.moving_region());
         // Limit the reader to the walk so the turn can reclaim the old projection.
         for (_, slot) in preorder(&self.core.reader(), roots) {
+            // Replay moving leaves together so their expressions have an item scope.
+            #[cfg(exact_positions)]
+            if moving.is_some_and(|(_, _, _, base)| {
+                (slot.slot.wrapping_sub(base.first) as usize) < base.values.len()
+            }) {
+                continue;
+            }
             let resolved = self
                 .mounted_context(slot)
                 .filter(|(id, _)| id.0 != crate::lists::VIEW);
@@ -583,6 +639,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     }
                 } else if matches!(rule.style(), Some(P::GRID_COLUMNS | P::DISPLAY))
                     || crate::presentation::rotates(&b)
+                    || b.is_style(crate::vocab::StyleId::Filter)
                 {
                     // Design edits preserve the mounted choices and their operands.
                     // Replaying a guard here would lose its caller or item scope.
@@ -590,6 +647,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 } else if let (Some(field), Some(eval), Some(state)) =
                     (rule.field(b.written), run, self.state.as_ref())
                 {
+                    // Handler-free rows retain the result but have no item scope to run again.
+                    let cached = crate::regions::computed_field(b.id, field);
+                    if let Some((_, value)) =
+                        self.row_fields(slot).iter().rfind(|(f, _)| *f == cached)
+                    {
+                        rows.push((slot, cached, value.clone()));
+                        continue;
+                    }
                     let body = lower(&p.code_at(b.expr))?;
                     let mut image = Image::<DATA>::new(state, &changes);
                     if let Some(ctx) = ctx {
@@ -599,26 +664,46 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         Err(e) if e.refused() && field.unsets_on_refusal() => None,
                         v => Some(v.map_err(|e| format!("binding {}: {e:?}", b_id.0))?),
                     };
-                    let forms = if SELECT & crate::BOUND_STYLE != 0
+                    let style = if SELECT & crate::BOUND_STYLE != 0
+                        && matches!(field, Field::Style(..) | Field::HostStyle(_))
                         && self.core.declaration(slot).is_none()
                     {
                         let paint = matches!(field, Field::HostStyle(_));
-                        links.styles.and_then(|u| u.prepare(p, &b, paint))
+                        let at = crate::Mounted {
+                            node: &node,
+                            datasets: &datasets,
+                        };
+                        let forms = mount::prepare_style(&links, p, &b, paint, at)?;
+                        let target = StyleTarget(slot, field, forms, slot.slot + 1, b_id);
+                        Some((target, !image.reads.is_empty()))
                     } else {
                         None
                     };
-                    let value = match links.theme {
-                        Some(t) if forms.is_none() => value.map(|v| (t.themed)(p, field, v)),
+                    let value = match &theme {
+                        Some(t) if style.is_none() => value.map(|v| t.themed(p, field, v)),
                         _ => value,
                     };
-                    dynamic.push((slot, field, value, forms));
+                    dynamic.push((slot, field, value, style));
                 }
             }
         }
         let baked = styles.and_then(|s| s.values());
         let columns = links.selected_columns::<SELECT>();
+        let refused = crate::field::RefusedStyle::default();
+        let publish_row = crate::field::repeated::<SELECT>(
+            p,
+            columns,
+            styles,
+            theme.as_ref(),
+            self.state
+                .as_ref()
+                .and_then(|s| s.region.as_ref()?.descriptions),
+            &refused,
+        );
         let mounted = &mut self.mounted;
         let mut journal = Vec::new();
+        #[cfg(exact_positions)]
+        let mut replacement = None;
         self.core
             .turn(|turn| {
                 turn.with_baked_styles(baked, |turn| {
@@ -634,18 +719,24 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     for (slot, prop, val) in updates {
                         turn.set_style_value(slot, prop, val)?;
                     }
-                    for (slot, field, val, forms) in dynamic {
-                        match forms {
-                            Some(forms) => forms.publish(
-                                p,
-                                next_paint,
-                                turn,
-                                slot,
-                                field,
-                                val.as_ref().ok_or(CoreFault::TypeMismatch)?,
-                                &mut journal,
-                                slot.slot + 1,
-                            )?,
+                    for (slot, field, value) in rows {
+                        publish_row(field, turn, slot, value.as_ref())?;
+                    }
+                    for (slot, field, val, style) in dynamic {
+                        match style {
+                            Some((target, subscribed)) => {
+                                target.publish(
+                                    p,
+                                    next_paint,
+                                    turn,
+                                    val.as_ref(),
+                                    &mut journal,
+                                    &refused,
+                                )?;
+                                if subscribed {
+                                    prepared.insert((slot, target.4), target.2);
+                                }
+                            }
                             None => crate::field::publish::<SELECT>(
                                 p,
                                 columns,
@@ -658,10 +749,41 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             )?,
                         }
                     }
+                    #[cfg(exact_positions)]
+                    if let Some((state, region, kept, _)) = moving {
+                        let program = rows::Program::new::<SELECT>(
+                            state,
+                            kept,
+                            region.program::<SELECT>(),
+                            region.positions,
+                            &publish_row,
+                        );
+                        let mut image = Image::<DATA>::new(state, &changes);
+                        let (change, _) = region
+                            .render_whole::<DATA, SELECT>(
+                                p,
+                                Some(&program),
+                                &mut image,
+                                &LocalWrites::new(),
+                                turn,
+                                None,
+                                &publish_row,
+                            )
+                            .map_err(|e| match e {
+                                rows::Failure::Fault(f) => f,
+                                rows::Failure::Trap(_) => CoreFault::InvalidPlan,
+                            })?;
+                        replacement = Some(change);
+                    }
                     Ok(())
                 })
             })
-            .map_err(|verdict| format!("replace_design_plan refused: {verdict:?}"))?;
+            .map_err(|verdict| {
+                refused.get().map_or_else(
+                    || format!("replace_design_plan refused: {verdict:?}"),
+                    |id| crate::style_refusal(p, id.0),
+                )
+            })?;
         self.journal.append(&mut journal);
         if let Some((paint, link)) = paint_link {
             link(paint, p, &mut self.core, &order);
@@ -673,8 +795,22 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             self.styles = styles;
         }
         if let Some(state) = self.state.as_mut() {
-            state.theme = links.theme;
+            // Install inactive alternatives too, but only after every write has committed.
+            if !prepared.is_empty() {
+                for binding in &mut state.graph.bindings {
+                    if let Destination::Style(style) = &mut binding.target {
+                        if let Some(forms) = prepared.remove(&(style.0, style.4)) {
+                            style.2 = forms;
+                        }
+                    }
+                }
+            }
+            state.theme = theme;
             if let Some(region) = &mut state.region {
+                #[cfg(exact_positions)]
+                if let Some(change) = replacement {
+                    region.install_region(change);
+                }
                 region.reads.invalidate();
             }
         }
@@ -917,6 +1053,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     for ((i, address), t) in &state.instance_timers {
                         out.extend_from_slice(&(*i as u64).to_le_bytes());
                         blob(out, address.as_bytes());
+                        out.extend_from_slice(&t.order.to_le_bytes());
                         timer(out, &t.slot);
                     }
                 }

@@ -1,6 +1,6 @@
 //! What admission reads of a plan's boxes before a session is built: declarations a
-//! box cannot carry, parents that cannot hold children, borders without a colour and
-//! the depth limit. Which geometry a box takes is the solvers' question, not admission's.
+//! box cannot carry, parents that cannot hold children and borders without a colour.
+//! Which geometry a box takes is the solvers' question, not admission's.
 use crate::style_ir::{ComputedStyle, StyleOperand, StylePropId as P, StyleRule, StyleValue as V};
 
 #[derive(Default)]
@@ -164,10 +164,6 @@ impl BoxStyle {
         self.style.apply_box(property, value);
     }
 
-    pub fn sized_image(&self) -> bool {
-        matches!(self.style.width, V::Length(_)) && matches!(self.style.height, V::Length(_))
-    }
-
     // Inlining keeps products without the zero-minimum rule at their existing size.
     #[inline(always)]
     fn fills_viewport(&self) -> bool {
@@ -212,11 +208,10 @@ const DIRECTED: u16 = 1 << 7;
 const BLOCK_OFFSET: u16 = 1 << 8;
 const RELATIVE: u16 = 1 << 9;
 const AUTO_HEIGHT: u16 = 1 << 10;
-const SELF_ALIGNED: u16 = 1 << 11;
-const CONSTRAINED: u16 = 1 << 12;
-const FILLS_VIEWPORT: u16 = 1 << 13;
-const ZERO_MINIMA: u16 = 1 << 14;
-const CURRENT_BORDER: u16 = 1 << 15;
+const CONSTRAINED: u16 = 1 << 11;
+const FILLS_VIEWPORT: u16 = 1 << 12;
+const ZERO_MINIMA: u16 = 1 << 13;
+const CURRENT_BORDER: u16 = 1 << 14;
 
 impl BoxStyle {
     #[inline]
@@ -248,7 +243,6 @@ impl BoxStyle {
             (BLOCK_OFFSET, self.computed_block_offset),
             (RELATIVE, s.relative),
             (AUTO_HEIGHT, s.height == V::Auto),
-            (SELF_ALIGNED, !matches!(s.align_self, 0 | 1 | 7)),
             (CONSTRAINED, constrained),
             (FILLS_VIEWPORT, self.fills_viewport()),
             (ZERO_MINIMA, zero_minima && self.viewport_with_zero_minima()),
@@ -273,6 +267,9 @@ impl BoxSummary {
     }
     fn has(&self, flag: u16) -> bool {
         self.flags & flag != 0
+    }
+    pub fn is_leaf(&self) -> bool {
+        self.has(LEAF)
     }
     pub fn button(&self) -> bool {
         self.has(BUTTON)
@@ -305,8 +302,9 @@ pub fn caption_gaps(
         if !b.has(INHERITS_CAPTION) || text == u32::MAX {
             continue;
         }
+        // A component and its caller each have their own site depth limit.
         let mut at = layout_parent(id);
-        for _ in 0..=super::MAX_LAYOUT_DEPTH {
+        for _ in 0..boxes.len() {
             let Some(j) = at else { break };
             if boxes[j].has(DIRECTED) {
                 gap(id, text as usize);
@@ -369,7 +367,7 @@ fn viewport_containing_block(
         return None;
     }
     let mut at = parent(node);
-    for _ in 0..=super::MAX_LAYOUT_DEPTH {
+    for _ in 0..boxes.len() {
         let id = at?;
         let root = &boxes[id];
         if root.has(RELATIVE) {
@@ -389,9 +387,8 @@ fn viewport_containing_block(
 
 /// The boxes a solver refuses, where the plan states them, under the key the
 /// solver's refusal carries across the seam: a grid whose auto-placement exceeds an
-/// axis's track limit, and an absolutely positioned box with its own
-/// block-axis alignment in a block, which no block frame aligns. Children a region
-/// repeats are counted when they are made, by the solver.
+/// axis's track limit. Children a region repeats are counted when they are made, by
+/// the solver.
 pub fn solver_gaps(
     boxes: &[BoxSummary],
     layout_parent: impl Fn(usize) -> Option<usize>,
@@ -407,7 +404,6 @@ pub fn solver_gaps(
     for (node, b) in boxes.iter().enumerate() {
         let parent = layout_parent(node);
         let choices = positions(node);
-        let absolute = choices.map_or(b.position == 2, |mask| mask & 4 != 0);
         if choices.map_or(b.position == 1, |mask| mask & 2 != 0)
             && b.has(BLOCK_OFFSET)
             && parent.is_some_and(|p| boxes[p].has(AUTO_HEIGHT))
@@ -415,17 +411,11 @@ pub fn solver_gaps(
             gap("layout.positioned-percent-block-offset");
         }
         if has_grid {
-            let may_flow = choices.map_or(!absolute, |mask| mask != 4);
+            // Absolute and fixed boxes take no grid track.
+            let may_flow = choices.unwrap_or(1 << b.position) & !(4 | 16) != 0;
             if let Some(p) = parent.filter(|_| may_flow && b.display != Display::None) {
                 in_flow[p] += 1;
             }
-        }
-        // Automatic, normal and stretch ask for no alignment.
-        if absolute
-            && b.has(SELF_ALIGNED)
-            && parent.is_none_or(|p| boxes[p].display == Display::Block)
-        {
-            gap(Key::PositionedBlockAlignment.key());
         }
     }
     if has_grid {
@@ -452,54 +442,44 @@ fn grid_track_limit(children: usize, mut tracks: [usize; 2], minor: usize) -> bo
         .any(|count| count > super::GRID_TRACK_LIMIT)
 }
 
-/// Check a validated acyclic tree, including parents with repeated children.
+/// Check the direct children of a validated acyclic tree.
 pub fn tree_gaps(
     boxes: &[BoxSummary],
     parent: impl Fn(usize) -> Option<usize>,
-    repeated_parents: impl Iterator<Item = usize>,
     role_paint: bool,
     mut gap: impl FnMut(&str),
 ) {
-    use super::MAX_LAYOUT_DEPTH;
-    use alloc::{vec, vec::Vec};
-    for id in repeated_parents {
-        if boxes[id].has(LEAF) {
-            gap("regions.container");
-        }
-    }
+    use alloc::vec::Vec;
     for (node, b) in boxes.iter().enumerate() {
         if let Some(i) = parent(node) {
-            if boxes[i].has(LEAF) && !(boxes[i].has(PLAIN_TEXT) && b.has(PLAIN_TEXT)) {
+            if boxes[i].is_leaf() && !(boxes[i].has(PLAIN_TEXT) && b.has(PLAIN_TEXT)) {
                 gap("nodes.parent.non-container");
             }
         }
     }
-    let mut depths = vec![0; boxes.len()];
-    let mut colours = vec![false; usize::from(!role_paint) * boxes.len()];
+    let mut borders = (0..boxes.len())
+        .filter(|&i| boxes[i].has(CURRENT_BORDER))
+        .peekable();
+    if role_paint || borders.peek().is_none() {
+        return;
+    }
+    let mut colours: Vec<_> = boxes
+        .iter()
+        .map(|b| b.has(HAS_COLOUR).then_some(b.has(LITERAL_COLOUR)))
+        .collect();
     let mut path = Vec::new();
-    for (i, style) in boxes.iter().enumerate() {
+    for i in borders {
         let mut at = Some(i);
-        while let Some(j) = at.filter(|&j| depths[j] == 0) {
+        while let Some(j) = at.filter(|&j| colours[j].is_none()) {
             path.push(j);
             at = parent(j);
         }
-        let mut depth = at.map_or(0, |j| depths[j]);
-        while let Some(j) = path.pop() {
-            depth += 1;
-            depths[j] = depth;
-            if !role_paint {
-                colours[j] = if boxes[j].has(HAS_COLOUR) {
-                    boxes[j].has(LITERAL_COLOUR)
-                } else {
-                    parent(j).is_some_and(|p| colours[p])
-                };
-            }
+        let literal = at.is_some_and(|j| colours[j] == Some(true));
+        for j in path.drain(..) {
+            colours[j] = Some(literal);
         }
-        if !role_paint && !colours[i] && style.has(CURRENT_BORDER) {
+        if !literal {
             gap("paint.border-current-colour");
-        }
-        if depths[i] > MAX_LAYOUT_DEPTH {
-            gap("layout.depth");
         }
     }
 }
@@ -539,6 +519,17 @@ mod tests {
     }
 
     #[test]
+    fn a_component_caption_inherits_direction_across_the_call() {
+        let mut boxes = vec![boxed(&[]); 260];
+        boxes[0].flags |= DIRECTED;
+        boxes[258].flags |= BUTTON | INHERITS_CAPTION;
+        boxes[259].flags |= TEXT;
+        let mut gaps = Vec::new();
+        caption_gaps(&boxes, |id| id.checked_sub(1), |b, t| gaps.push((b, t)));
+        assert_eq!(gaps, [(258, 259)]);
+    }
+
+    #[test]
     fn only_selected_products_check_zero_minima() {
         let mut root = BoxStyle::default();
         root.apply(P::WIDTH, V::Percent(10_000));
@@ -565,29 +556,34 @@ mod tests {
     }
 
     #[test]
+    fn a_grid_child_that_is_always_out_of_flow_takes_no_track() {
+        use crate::style_ir::Display;
+        let limit = crate::layout_seam::GRID_TRACK_LIMIT;
+        let mut boxes = vec![boxed(&[(P::DISPLAY, V::Display(Display::Grid))])];
+        boxes.extend((0..=limit).map(|_| boxed(&[])));
+        let keys = |choices: u8| {
+            let mut keys = Vec::new();
+            solver_gaps(
+                &boxes,
+                |node| (node != 0).then_some(0),
+                |_| None,
+                |node| (node == 1).then_some(choices),
+                |key| keys.push(key),
+            );
+            keys
+        };
+        let [relative, absolute, fixed] = [2, 4, 16];
+        assert!(keys(absolute | fixed).is_empty());
+        assert_eq!(keys(relative | fixed), ["layout.grid-track-limit"]);
+    }
+
+    #[test]
     fn auto_placement_wraps_on_the_explicit_tracks_of_the_minor_axis() {
         let limit = super::super::GRID_TRACK_LIMIT;
         for (tracks, minor) in [([2, 0], 0), ([0, 2], 1)] {
             assert!(!grid_track_limit(limit * 2, tracks, minor));
             assert!(grid_track_limit(limit * 2 + 1, tracks, minor));
         }
-    }
-
-    #[test]
-    fn a_positioned_boxs_own_alignment_in_a_block_is_refused_at_admission() {
-        use crate::style_ir::Display;
-        let end = [(P::POSITION, V::Keyword(2)), (P::ALIGN_SELF, V::Keyword(3))];
-        let within = |parent: &[(P, V)], child: &[(P, V)]| {
-            let boxes = [boxed(parent), boxed(child)];
-            solver_keys(&boxes, |node| (node != 0).then_some(0))
-        };
-        assert_eq!(within(&[], &end), ["layout.positioned-block-alignment"]);
-        // A flex container aligns its positioned children itself.
-        let flex = [(P::DISPLAY, V::Display(Display::Flex))];
-        assert!(within(&flex, &end).is_empty());
-        // In flow, or with no alignment of its own, a box asks a block for nothing.
-        assert!(within(&[], &[(P::ALIGN_SELF, V::Keyword(3))]).is_empty());
-        assert!(within(&[], &[(P::POSITION, V::Keyword(2))]).is_empty());
     }
 
     #[test]

@@ -34,9 +34,8 @@ pub use calc::Comparison;
 pub mod env;
 pub use env::link as link_segments;
 pub use env::{uses_env, Edge, Env, EnvRefusal, Rect, Region, SegmentVar, TitleBarVar};
-/// Link the wide colour forms (`lab()`, `lch()`, `oklab()`, `oklch()`,
-/// `color()`) into every colour row's grammar: native hosts and the compiler
-/// at start, a web artifact by use (LLP 1047 D2, LLP 1056 §8.2).
+/// The compiler calls this to read wide colours as motion values.
+/// Canvas drawers read them directly.
 pub use exact_motion::color::css::link_wide as link_wide_colors;
 mod viewport;
 pub use viewport::ViewportUnit;
@@ -734,7 +733,7 @@ fn absolute_length(token: &str) -> Option<Dimension> {
         return parse_css_f32(n).map(Dimension::Percent);
     }
     let split = token.len().checked_sub(2)?;
-    let (n, unit) = (token.get(..split)?, token.get(split..)?);
+    let (mut n, unit) = (token.get(..split)?, token.get(split..)?);
     let scale = if unit.eq_ignore_ascii_case("in") {
         96.0
     } else if unit.eq_ignore_ascii_case("cm") {
@@ -746,9 +745,13 @@ fn absolute_length(token: &str) -> Option<Dimension> {
     } else if unit.eq_ignore_ascii_case("pc") {
         16.0
     } else {
-        return None;
+        // `Q`, a quarter-millimetre, is the one single-letter unit (CSS Values 4 §6.2).
+        n = token.strip_suffix(['q', 'Q'])?;
+        96.0 / 101.6
     };
-    parse_css_f32(n).map(|v| Dimension::Points(v * scale))
+    // Scaled before it is narrowed, as `calc()` does, so both give one length.
+    let value = parse_css_number(n)? * scale;
+    (value.abs() <= f32::MAX as f64).then_some(Dimension::Points(value as f32))
 }
 
 pub(crate) fn parse_css_f32(number: &str) -> Option<f32> {
@@ -911,7 +914,7 @@ impl ColorValue {
     /// `light-dark()` of two legacy colours; a reference is not valid inside
     /// one (LLP 1095 D1).
     pub(crate) fn parse_pair(text: &str) -> Option<ColorValue> {
-        let inner = text.trim().strip_prefix("light-dark(")?.strip_suffix(')')?;
+        let inner = light_dark_args(text.trim())?;
         let comma = top_level_comma(inner)?;
         Some(ColorValue::LightDark(
             Color::parse(&inner[..comma])?,
@@ -920,10 +923,7 @@ impl ColorValue {
     }
 }
 
-/// The comma between two colours, not one inside an `rgb()`.
-pub(crate) fn top_level_comma(inner: &str) -> Option<usize> {
-    exact_svg_parse::color::top_level_comma(inner)
-}
+pub(crate) use exact_svg_parse::color::{light_dark_args, top_level_comma};
 
 impl From<Color> for ColorValue {
     fn from(c: Color) -> ColorValue {

@@ -12,7 +12,7 @@ final class SceneImageView: UIImageView {
       return super.point(inside: point, with: event)
     }
   #endif
-  weak var edgeBinding: NSLayoutConstraint?
+  var edgeBindings: [NSLayoutConstraint] = []
   private var backdrop: (UIView, UIImageView)?
   var imageEdges: UInt32 = 0 {
     didSet { if imageEdges != oldValue { remountEdges() } }
@@ -46,6 +46,9 @@ final class SceneImageView: UIImageView {
     if imageEdges != 0 { remountEdges() }
   }
   private func remountEdges() {
+    // Offset anchors can outlive the old backdrop during a navigation transition.
+    NSLayoutConstraint.deactivate(edgeBindings)
+    edgeBindings = []
     backdrop?.0.removeFromSuperview()
     backdrop = mountImageEdges(self, imageEdges)
     backdrop?.1.preferredSymbolConfiguration = preferredSymbolConfiguration
@@ -65,7 +68,9 @@ final class SceneImageView: UIImageView {
   private weak var loader: ImageLoader?
   private var interest: (URL, UUID)?
   private var assetInterest: (NSString, UUID)?
-  var hasActiveImageInterest: Bool { interest != nil }
+  var hasActiveImageInterest: Bool {
+    interest != nil || (cacheOnlyImage(kind) && assetInterest != nil)
+  }
   var hasDeferredLazyLoad: Bool { deferredLazySize != nil }
   private var deferredLazySize: CGSize?
   private var lazyLoading = false
@@ -187,6 +192,8 @@ final class SceneImageView: UIImageView {
     loadPriority = priority
     if let (url, ticket) = interest {
       loader?.updatePriority(url, ticket, to: priority)
+    } else if cacheOnlyImage(kind), let (key, ticket) = assetInterest {
+      loader?.updateAssetPriority(key, ticket, to: priority)
     } else if let sz = deferredLazySize, priority != .behind, kind != 2 {
       deferredLazySize = nil
       requestIfSized(true, in: sz)
@@ -219,7 +226,8 @@ final class SceneImageView: UIImageView {
     if changed {
       let previous = displayedImage
       let previousSize = natural
-      let retain = !wasRenewed && !source.isEmpty && self.kind != 2 && kind != 2
+      let retain =
+        !wasRenewed && !source.isEmpty && self.kind != 2 && kind != 2 && !cacheOnlyImage(kind)
       cancelImage()
       self.source = source
       self.kind = kind
@@ -259,7 +267,7 @@ final class SceneImageView: UIImageView {
     }
   }
   override func layoutSubviews() {
-    if backdrop != nil && edgeBinding?.isActive != true { remountEdges() }
+    if edgeBindings.contains(where: { !$0.isActive }) { remountEdges() }
     super.layoutSubviews()
     #if VECTORS
       if kind == 2, !source.isEmpty, let icon = template(bounds.size), displayedImage !== icon {
@@ -329,6 +337,13 @@ final class SceneImageView: UIImageView {
         guard (error as? URLError)?.code != .cancelled,
           (error as NSError).code != NSURLErrorCancelled
         else { return }
+        if cacheOnlyImage(self.kind) {
+          self.clearLoadFailure()
+          self.displayedImage = nil
+          self.natural = .zero
+          self.onNatural?(nil)
+          return
+        }
         self.onNatural?(nil)
         #if DEVELOPMENT
           self.loadFailure = error.localizedDescription
@@ -345,6 +360,14 @@ final class SceneImageView: UIImageView {
       loader.load(
         url, pixels: size, fit: fit, scale: scale, priority: loadPriority, ticket: expected,
         done: finish)
+    } else if cacheOnlyImage(kind) {
+      if let (key, ticket) = assetInterest { loader.cancelAsset(key, ticket) }
+      guard let url = URL(string: source) else {
+        return finish(.failure(URLError(.badURL)))
+      }
+      let read = loader.loadCachedRemote(
+        url, pixels: size, fit: fit, scale: scale, priority: loadPriority, done: finish)
+      if identity == expected { assetInterest = read }
     } else if kind == 1 {
       if let (key, ticket) = assetInterest { loader.cancelAsset(key, ticket) }
       assetInterest = loader.loadAsset(source, pixels: size, priority: loadPriority, done: finish)

@@ -10,6 +10,7 @@ On a Mac or Linux computer, follow [Install Exact](../start.md#install-exact), t
 - The `zip` command on your `PATH`.
 - The Android SDK with platform 36 or later, platform-tools for `adb`, build-tools 37.0.0 and NDK 27.1.12297006. Set `ANDROID_HOME` to the SDK directory. Without it, the build looks in `$HOME/Library/Android/sdk` on macOS and `$HOME/Android/Sdk` on Linux.
 - A Kotlin compiler. On macOS the build uses the one in Android Studio. Otherwise put `kotlinc` on your `PATH` or set `KOTLINC` to it.
+- Python 3, as `python3` on your `PATH`.
 - The Rust target for Android, added from the clone so that it matches the pinned Rust version.
 
 ```sh
@@ -17,7 +18,7 @@ sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;37.0.0' 'ndk;27.
 rustup target add aarch64-linux-android
 ```
 
-Run `exact setup --check` to check the SDK platform, build tools, NDK, JDK and `zip`. For a build from the clone, it also checks Cargo and the Android target for the pinned Rust version. If a tool is missing, setup tells you how to install or select it. The build checks Kotlin separately.
+Run `exact setup --check` to check the SDK platform, build tools, NDK, JDK, Kotlin, Python and `zip`. For a build from the clone, it also checks Cargo and the Android target for the pinned Rust version. If a tool is missing, setup tells you how to install or select it.
 
 An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools), including `exact-ts-build`.
 
@@ -41,9 +42,10 @@ The first build compiles the Android host, which takes a few minutes. After an e
 
 ## Diagnose a style refusal
 
+For `animation` and `-exact-exit-animation`, check and build require a complete literal or a [choice between complete strings](../motion.md#play-a-sequence-with-keyframes). For a fixed delay, write `animation="wiggle 5000ms ease-in-out 1200ms infinite"`.
+
 Run `adb logcat -s Exact:W` with a development build. Each refusal below logs one warning naming `launch` or the action, the property and the fix.
 
-- A computed `animation` must return only strings the app also spells out as literal `animation` values or as arms of a [closed choice](../motion.md#play-a-sequence-with-keyframes). For a fixed delay, write `animation="wiggle 5000ms ease-in-out 1200ms infinite"`.
 - For `background-image`, write a complete gradient such as `background-image="linear-gradient(red, blue)"`. To switch gradients, put a complete literal in each arm of a choice. Interpolating the angle or computing the whole string can leave Android without a gradient to draw.
 - For `border-width`, write a number such as `border-width=0.5` or include the unit in the string, as in `border-width="0.5px"`. A nonzero width like `"0.5"` lacks a unit.
 - For `z-index`, write an integer such as `z-index=2` or use `z-index="auto"`. A fractional level such as `"0.5"` is invalid.
@@ -63,11 +65,12 @@ Exact draws most of an Android app itself, on one canvas: boxes, text, buttons, 
 
 - Text fields
 - Alerts and action sheets, and the window that holds a sheet or popover
+- The menu that a `select` opens (`PopupMenu`)
 - Pickers that a package opens, such as the photo picker
 - Web views and video
-- Haptic feedback for gestures, predictive back, dynamic color and scroll physics
+- Haptic feedback for gestures and the `haptic` command, predictive back, dynamic color and scroll physics
 
-Checkboxes, switches, radio buttons, selects, date and time inputs and progress bars do not appear on Android yet, and `exact check android` does not report them. It refuses a slider (`input type="range"`, `input.range`): use buttons that set the value or change it by one step. Which controls Android draws next is decided by measurement on phones.
+The canvas draws progress bars and spinners in the accent colour. Checkboxes, switches, radio buttons and date and time inputs do not appear on Android yet, and `exact check android` does not report them. It refuses a slider (`input type="range"`, `input.range`): use buttons that set the value or change it by one step. Which controls Android draws next is decided by measurement on phones.
 
 ### Popovers and menus
 
@@ -86,8 +89,8 @@ Give a `role="menu"` popover an `aria-label`. Android exposes the menu as a list
 `exact check android` refuses these, which other platforms accept:
 
 - `input type="file"`: Android has no document picker for it yet.
-- A `transition` that animates `translate`, `opacity` or `rotate`. Keep only the `scale` entry or omit `transition` for an immediate change.
-- A `rotate` that reads its angle directly from state, rotates outside the z axis or sits on an element with children. On a painted leaf (`view`, `text`, `image` or `button` with no children), state can choose between literal angles, as in `rotate=(picked ? "90deg" : "0deg")`.
+- A `transition` that animates `rotate`, or that animates `opacity` or `translate` on a box with a `gesture` or beside an entry Android cannot play. Remove `transform-origin` from a box that slides. See [Motion](../motion.md).
+- A `rotate` that turns outside the display plane or moves an element with children. On a painted leaf (`view`, `text`, `image` or `button` with no children), use a number of degrees such as `rotate=(distance * 5)` or choose between literal angles with `rotate=(picked ? "90deg" : "0deg")`.
 - `-exact-layout-transition` on a container or native control. Android animates layout changes only on painted leaves.
 - `copyText` unless clipboard write access is granted in `app.json`.
 - An SVG `path` whose `d` changes with state. Bind its fill, stroke or color instead.

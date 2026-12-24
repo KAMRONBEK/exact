@@ -1,42 +1,6 @@
 //! Project only the app approvals used by a selected Apple provider.
 use super::*;
 
-const NOTIFICATIONS: &str = "@exact/notifications";
-const SCHEDULE: &str = "scheduleLocal";
-const SUBSCRIBE: &str = "subscribePush";
-const UNSUBSCRIBE: &str = "unsubscribePush";
-
-/// A scoped name after `local/` is reserved for a linked Swift provider.
-/// It cannot collide with an app-owned slug. Keep the declaration identity
-/// for target checks and exclude the provider from app source discovery.
-pub fn provider_interface(id: &str) -> &str {
-    match id.strip_prefix("local/") {
-        Some(name @ (media::PACKAGE_ID | NOTIFICATIONS)) => name,
-        _ => id,
-    }
-}
-
-pub fn bind_apple_calls(file: &mut contract_syntax::File, ios: bool) {
-    for m in &mut file.modules {
-        let Some((slice, _)) = m
-            .request
-            .strip_prefix("schema:")
-            .and_then(|s| s.split_once(':'))
-        else {
-            continue;
-        };
-        let linked = match (m.package.as_str(), slice, m.declared.as_str()) {
-            (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP) => ios,
-            (NOTIFICATIONS, "local", SCHEDULE) => true,
-            (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => ios,
-            _ => false,
-        };
-        if linked {
-            m.package.insert_str(0, "local/");
-        }
-    }
-}
-
 #[derive(Default, serde::Serialize)]
 pub struct AppleAccess {
     pub names: Vec<String>,
@@ -61,28 +25,38 @@ impl From<String> for AppleAccessError {
     }
 }
 
+pub(super) const CALLS: &str = "device.calls";
+pub(super) const PUSH: &str = "device.calls-push";
+pub(super) const NO_PUSH: &str =
+    "Remove device.calls-push. Exact cannot wake the app for a VoIP push. \
+    On iOS, use device.calls only for calls while the app is running.";
 const RECORDING: &str = "geolocation.background-updates";
 const PURPOSE: &str = "NSLocationWhenInUseUsageDescription";
 
-pub(super) fn check_recording(grants: &[GrantSpec], target: Target) -> Result<(), String> {
+pub(super) fn check_background_requirements(
+    grants: &[GrantSpec],
+    target: Target,
+) -> Result<(), String> {
     let requires = |key| {
         grants
             .iter()
             .any(|grant| matches!(grant, GrantSpec::Capability { name } if name == key))
     };
-    if !requires(RECORDING) {
-        return Ok(());
-    }
-    if target != Target::Ios {
-        return Err(format!(
-            "{RECORDING} is iOS only. Select a foreground provider on {}.",
-            target.as_str()
-        ));
-    }
-    if !requires("geolocation") {
-        return Err(format!(
-            "Declare requires geolocation alongside requires {RECORDING} in module.contract."
-        ));
+    for (capability, base) in [(RECORDING, "geolocation"), (CALLS, "media.microphone")] {
+        if !requires(capability) {
+            continue;
+        }
+        if target != Target::Ios {
+            return Err(format!(
+                "{capability} is iOS only. Select a provider without {capability} on {}.",
+                target.as_str()
+            ));
+        }
+        if !requires(base) {
+            return Err(format!(
+                "Declare requires {base} alongside requires {capability} in module.contract."
+            ));
+        }
     }
     Ok(())
 }
@@ -106,24 +80,107 @@ fn location_keys(manifest: &Value) -> Result<(), String> {
             return Err(refuse(&format!("apple.permissions.{key}")));
         }
     }
-    if manifest["host"]["ios"]["backgroundModes"]
-        .as_array()
-        .is_some_and(|modes| modes.iter().any(|mode| mode == "location"))
+    if background_modes(manifest)
+        .iter()
+        .any(|mode| mode == "location")
     {
         return Err(refuse("location from host.ios.backgroundModes"));
     }
     Ok(())
 }
 
-/// App approvals cover the union of selected providers, including an empty selection.
-pub fn check_ios_location(manifest: &Value, recording: bool) -> Result<(), String> {
-    location_keys(manifest)?;
-    if !recording
-        && manifest["grants"]
-            .as_array()
-            .is_some_and(|items| items.iter().any(|v| v == RECORDING))
+fn background_modes(manifest: &Value) -> &[Value] {
+    manifest["host"]["ios"]["backgroundModes"]
+        .as_array()
+        .map_or(&[], Vec::as_slice)
+}
+
+pub fn requests_background_audio(manifest: &Value) -> bool {
+    background_modes(manifest)
+        .iter()
+        .any(|mode| mode == "audio")
+}
+
+/// Standard Swift providers also use the local/ prefix. Only an app-owned
+/// package or an element of the app can play for its background audio request.
+pub fn ios_background_audio<'a>(
+    manifest: &Value,
+    providers: impl IntoIterator<Item = &'a str>,
+    elements: bool,
+) -> Result<bool, String> {
+    if !requests_background_audio(manifest) {
+        return Ok(false);
+    }
+    if let Some(other) = background_modes(manifest)
+        .iter()
+        .find(|mode| *mode != "audio")
     {
-        return Err(format!("Remove {RECORDING} from app.json grants or select a provider that requires it alongside geolocation."));
+        location_keys(manifest)?;
+        return Err(format!("Remove {other} from host.ios.backgroundModes. Only audio can be set here. Declare scheduled work in background_tasks."));
+    }
+    if !elements && !providers.into_iter().any(app_owned) {
+        return Err("Remove audio from host.ios.backgroundModes, link a local/ package that plays audio, or use audio or a video with audiovisualBackgroundPlaybackPolicy.".into());
+    }
+    Ok(true)
+}
+
+fn call_modes() -> &'static [&'static str] {
+    exact_plan_analysis::device::DEVICES
+        .iter()
+        .find(|device| device.name == "calls")
+        .expect("calls device row")
+        .ios_modes
+}
+
+pub fn ios_calls_requested(manifest: &Value) -> Result<bool, String> {
+    let mut requested = false;
+    for line in manifest["grants"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        let Some(name) = line.split_whitespace().next() else {
+            continue;
+        };
+        if name == PUSH {
+            return Err(NO_PUSH.into());
+        }
+        if name == CALLS && line != CALLS {
+            return Err(format!(
+                "Use {CALLS} without a purpose key. Explain microphone use in \
+                 apple.permissions.NSMicrophoneUsageDescription."
+            ));
+        }
+        requested |= name == CALLS;
+    }
+    if requested && requests_background_audio(manifest) {
+        return Err("Remove audio from host.ios.backgroundModes. The device.calls provider already supplies audio and voip.".into());
+    }
+    Ok(requested)
+}
+
+/// App approvals cover the union of selected providers, including an empty selection.
+pub fn check_ios_background(
+    manifest: &Value,
+    selected: &BTreeSet<GrantSpec>,
+) -> Result<(), String> {
+    location_keys(manifest)?;
+    if background_modes(manifest).iter().any(|mode| mode == "voip") {
+        return Err("Remove voip from host.ios.backgroundModes. Require media.microphone and device.calls in the iOS provider and approve both in app.json grants.".into());
+    }
+    let recording = manifest["grants"]
+        .as_array()
+        .is_some_and(|grants| grants.iter().any(|grant| grant == RECORDING));
+    for (name, requested) in [
+        (RECORDING, recording),
+        (CALLS, ios_calls_requested(manifest)?),
+    ] {
+        if requested && !selected.contains(&GrantSpec::Capability { name: name.into() }) {
+            return Err(format!(
+                "Remove {name} from app.json grants or select a provider that requires it."
+            ));
+        }
     }
     Ok(())
 }
@@ -138,6 +195,7 @@ pub fn apple_access(
     if required.is_empty() {
         return Ok(result);
     }
+    check_background_requirements(required, target)?;
     let manifest = release::read_manifest(app)?;
     let permissions = &manifest["apple"]["permissions"];
     for grant in required {
@@ -189,8 +247,13 @@ pub fn apple_access(
                 location_keys(&manifest)?;
                 PURPOSE
             }
+            CALLS => {
+                result
+                    .background_modes
+                    .extend(call_modes().iter().copied().map(String::from));
+                continue;
+            }
             RECORDING => {
-                check_recording(required, target)?;
                 result.background_modes.insert("location".into());
                 continue;
             }
@@ -223,8 +286,10 @@ pub struct AppleProvider {
     pub schema: ModuleSchema,
     pub access: AppleAccess,
     pub temporary_files: bool,
+    pub picked_files: bool,
     pub directory: PathBuf,
     pub sources: Vec<PathBuf>,
+    pub implementations: BTreeMap<String, String>,
 }
 
 /// Select sources and grants from the same slice. The tool supplies the
@@ -235,23 +300,72 @@ pub fn apple_provider(
     plan: &exact_plan::Plan,
     id: &str,
     root: &Path,
-    (media_schema, notification_schema): (
+    (media_schema, notification_schema, browser_schema): (
+        impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
     ),
 ) -> Result<AppleProvider, AppleAccessError> {
-    let recording = target == Target::Ios && provider_interface(id) == media::PACKAGE_ID;
+    let recording = matches!(target, Target::Ios | Target::Macos)
+        && provider_interface(id) == media::PACKAGE_ID;
     let (schema, folder, sources) = if recording {
+        let schema = recording_schema(plan, id, media_schema(), target)?;
+        let folder = root.join("modules/packages/media/swift");
+        let mut sources = vec![
+            folder.join("ExactMedia.swift"),
+            folder.join("RecordingProvider.swift"),
+        ];
+        let audio = schema.slice(media::AUDIO).is_some();
+        if audio {
+            sources.push(folder.join("Voice.swift"));
+            sources.push(folder.join("VoiceProvider.swift"));
+        }
+        if schema.slice(media::VIDEO).is_some() {
+            sources.push(folder.join("Movie.swift"));
+            sources.push(folder.join("VideoProvider.swift"));
+            if !audio {
+                sources.push(folder.join("MovieProvider.swift"));
+            }
+        } else {
+            sources.push(folder.join("AudioProvider.swift"));
+        }
+        if !schema.streams.is_empty() {
+            sources.push(folder.join("RecordingLevel.swift"));
+        }
+        (schema, folder, sources)
+    } else if provider_interface(id) == browser::PACKAGE_ID {
+        let schema = browser_provider(plan, id, browser_schema())?;
+        let folder = root.join("modules/packages/in-app-browser");
+        if fs::read(folder.join("swift/Browser.swift")).as_deref().ok()
+            != Some(
+                include_bytes!("../../../packages/in-app-browser/swift/Browser.swift").as_slice(),
+            )
+        {
+            return Err(format!("openBrowser needs the matching Browser.swift. Reinstall the Apple toolchain with {}.", browser::PACKAGE_ID).into());
+        }
+        let paths = schema.slices[0]
+            .adapter_sources(target)
+            .ok_or_else(|| format!("No browser provider for {}", target.as_str()))?;
+        let sources = paths.iter().map(|path| folder.join(path)).collect();
+        (schema, folder, sources)
+    } else if matches!(target, Target::Ios | Target::Macos)
+        && provider_interface(id) == translation::PACKAGE_ID
+    {
         let schema = linked_slice(
             plan,
             id,
-            media_schema(),
-            &[(media::AUDIO, &[media::START, media::STOP])],
-            include_bytes!("../../../registry/declarations/media.json"),
+            translation::schema(),
+            translation::CALLS,
+            include_bytes!("../../../registry/declarations/translation.json"),
         )?;
-        let folder = root.join("modules/packages/media/swift");
-        let sources = ["ExactMedia.swift", "RecordingProvider.swift"].map(|name| folder.join(name));
-        (schema, folder, sources.into())
+        let folder = root.join("modules/packages/translation");
+        let sources = schema
+            .slices
+            .iter()
+            .flat_map(|s| s.adapter_sources(target).unwrap())
+            .map(|name| folder.join(name))
+            .collect::<BTreeSet<_>>();
+        (schema, folder, sources.into_iter().collect())
     } else if matches!(target, Target::Ios | Target::Macos)
         && provider_interface(id) == NOTIFICATIONS
     {
@@ -280,8 +394,29 @@ pub fn apple_provider(
         }
         (schema, folder, sources)
     } else {
-        let schema = load(app, id, target)?;
-        let folder = app.join("modules").join(slug(id)?);
+        let (schema, folder) = if id == MAPS_PROVIDER {
+            use sha2::{Digest, Sha256};
+            let digest = Sha256::digest(include_bytes!("../../../registry/declarations/maps.json"));
+            let expected = format!("schema:core:{digest:x}");
+            let mut views = plan.views.iter().filter(|v| plan.str(v.package) == id);
+            if views
+                .next()
+                .is_none_or(|v| plan.str(v.extension) != expected)
+                || views.next().is_some()
+            {
+                return Err(format!("Recompile {MAPS} with the installed camera schema").into());
+            }
+            let folder = root.join("modules/packages/maps");
+            let source = fs::read(folder.join("swift/MapProvider.swift"));
+            if source.as_deref().ok() != Some(maps::SWIFT) {
+                return Err(format!(
+                    "{MAPS} needs the matching MapProvider.swift. Reinstall the Apple toolchain with the MapKit provider."
+                ).into());
+            }
+            (maps::schema(), folder)
+        } else {
+            (load(app, id, target)?, app.join("modules").join(slug(id)?))
+        };
         let sources = schema.slices[0]
             .adapter_sources(target)
             .ok_or_else(|| format!("{id} needs Swift sources for {}", target.as_str()))?
@@ -296,59 +431,38 @@ pub fn apple_provider(
         .flat_map(|s| s.grants.iter().cloned())
         .collect();
     let access = apple_access(app, &schema.package_id, target, &grants)?;
-    let temporary_files = recording
-        || (target == Target::Ios
-            && access
-                .names
-                .iter()
-                .any(|g| matches!(g.as_str(), "fs.read" | "fs.write")));
+    let mut implementations = BTreeMap::new();
+    if !app_owned(id) && id != MAPS_PROVIDER {
+        let package = &schema.package_id;
+        let purposes = serde_json::to_vec(&access.purposes).map_err(|e| e.to_string())?;
+        implementations.insert(package.clone(), crate::digest::sha256_hex(&purposes));
+        // Pin files separately so an update can drop a slice and its sources.
+        for file in &sources {
+            let name = file
+                .strip_prefix(&folder)
+                .map_err(|e| e.to_string())?
+                .display();
+            let bytes = fs::read(file).map_err(|e| {
+                format!("{package} needs {name} ({e}). Reinstall the Apple toolchain.")
+            })?;
+            implementations.insert(
+                format!("{package}/{name}"),
+                crate::digest::sha256_hex(&bytes),
+            );
+        }
+    }
+    let picked_files = target == Target::Ios
+        && access
+            .names
+            .iter()
+            .any(|g| matches!(g.as_str(), "fs.read" | "fs.write"));
     Ok(AppleProvider {
+        implementations,
         schema,
         access,
-        temporary_files,
+        temporary_files: recording || picked_files,
+        picked_files,
         directory: folder.join(target.as_str()),
         sources,
     })
-}
-
-/// Verify the declaration before generating a decoder. A stored plan can only
-/// link operations from the selected slice of the installed package.
-fn linked_slice(
-    plan: &exact_plan::Plan,
-    id: &str,
-    mut schema: ModuleSchema,
-    allowed: &[(&str, &[&str])],
-    declaration: &[u8],
-) -> Result<ModuleSchema, String> {
-    use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(declaration);
-    let mut selected = BTreeSet::new();
-    for row in plan.modules.iter().filter(|m| plan.str(m.package) == id) {
-        let Some(&(slice, _)) = allowed
-            .iter()
-            .find(|(_, names)| names.contains(&plan.str(row.declared)))
-        else {
-            return Err(format!(
-                "{id} has no provider for {}",
-                plan.str(row.declared)
-            ));
-        };
-        if !row.send || row.live || plan.str(row.request) != format!("schema:{slice}:{digest:x}") {
-            return Err(format!("Recompile {id} with the installed {slice} schema"));
-        }
-        selected.insert(slice);
-    }
-    schema.slices.retain(|s| selected.contains(s.name.as_str()));
-    schema.operations.retain(|op| {
-        selected.contains(op.slice.as_str())
-            && allowed
-                .iter()
-                .any(|(slice, names)| *slice == op.slice && names.contains(&op.name.as_str()))
-    });
-    if schema.slices.is_empty() {
-        return Err(format!("No linked operations in {id}"));
-    }
-    schema.streams.clear();
-    schema.views.clear();
-    Ok(schema)
 }

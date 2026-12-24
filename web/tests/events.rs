@@ -41,7 +41,8 @@ fn every_generated_event_has_one_disposition() {
             ),
         }
     }
-    assert_eq!(kinds.len(), 92);
+    assert_eq!(kinds.len(), 93);
+    assert_eq!(admit(E::Compositionend).unwrap().dom, "compositionend");
     assert!(admit(E::Dragstart).is_err());
     assert!(admit(E::Dragend).is_err());
     assert!(admit(E::Dragover).is_err());
@@ -108,6 +109,77 @@ fn plain_toggle_button_passes_web_admission() {
     let entry = root().join("apps/web-fixture/events/app.contract");
     let findings = exact_static_web::check_source(&entry, TOGGLE_BUTTON);
     assert!(findings.is_empty(), "{findings:?}");
+}
+
+#[test]
+fn one_picture_in_picture_listener_publishes_media_without_commands() {
+    for (event, argument, value) in [
+        ("enterpictureinpicture", "", "\"entered\""),
+        ("leavepictureinpicture", "", "\"left\""),
+        ("pictureinpictureerror", "(reason: string)", "reason"),
+    ] {
+        let html = published_html(&format!(
+            r#"component App:
+  state status = ""
+  action update{argument}:
+    status = {value}
+  view:
+    column:
+      video "/clip.webm" {event}=update
+      text status
+"#
+        ));
+        assert!(html.contains(event), "{event}");
+        assert!(html.contains("mediaSync("), "{event}");
+        assert!(html.contains("closePicture("), "{event}");
+        assert!(!html.contains("requestPictureInPicture("), "{event}");
+    }
+}
+
+#[test]
+fn seeded_picture_in_picture_requires_a_video_and_no_window_options() {
+    let entry = root().join("apps/web-fixture/events/app.contract");
+    let source = r#"component App:
+  state status = "Inline"
+  action start:
+    requestPictureInPicture("clip")
+  action entered:
+    status = "Floating"
+  view:
+    column:
+      video "/clip.webm" id="clip" enterpictureinpicture=entered
+      button "Start" press=start
+      text status
+"#;
+    let findings = exact_static_web::check_source(&entry, source);
+    assert!(findings.is_empty(), "{findings:?}");
+    let audio = source.replace("video ", "audio ");
+    let player = audio.replace(" enterpictureinpicture=entered", "");
+    let exit = player.replace(
+        r#"requestPictureInPicture("clip")"#,
+        "exitPictureInPicture()",
+    );
+    for (invalid, detail) in [
+        (audio, "enterpictureinpicture"),
+        (player, "requestPictureInPicture"),
+        (exit, "exitPictureInPicture() on a page with a video"),
+        (
+            source.replace("video ", "for id in [\"a\", \"b\"] key=id:\n        video "),
+            "ambiguous",
+        ),
+        (
+            source.replace("\"clip\")", "\"clip\", presentation=\"window\", width=400)"),
+            "window",
+        ),
+    ] {
+        let findings = exact_static_web::check_source(&entry, &invalid);
+        assert!(
+            findings
+                .iter()
+                .any(|d| d.message.contains(detail) && d.range.is_some()),
+            "{findings:?}"
+        );
+    }
 }
 
 #[test]
@@ -202,10 +274,10 @@ fn seeded_missing_or_duplicate_event_hook_is_refused() {
     let runtime = include_str!("../src/resource.js");
     let anchor = "node.onclick=row.press||null;";
     let multi = plan.nodes.iter().any(|node| node.handlers.len > 1);
-    assert!(events::wire(&plan, multi, runtime, anchor).is_ok());
+    assert!(events::wire(&plan, multi, runtime, anchor, String::new(), false).is_ok());
     for replacement in [String::new(), anchor.repeat(2)] {
         let seeded = events::replace_once(runtime, anchor, &replacement).unwrap();
-        assert!(events::wire(&plan, multi, &seeded, anchor).is_err());
+        assert!(events::wire(&plan, multi, &seeded, anchor, String::new(), false).is_err());
     }
 }
 
@@ -432,24 +504,36 @@ fn root_all_published_artifacts_keep_main_bytes() {
         .iter()
         .flat_map(|app| publication_hashes(app))
         .collect();
-    let expected = if recording { actual.clone() } else { pinned };
     assert!(
         actual.len() >= 25 && actual.values().map(|files| files.len()).sum::<usize>() >= 80,
         "retain at least 25 accepted apps and 80 published artifacts"
     );
-    for file in [
-        "index.html",
-        "docs/index.html",
-        "404.html",
-        "assets/hero.svg",
-        "assets/object.svg",
-    ] {
-        assert_eq!(
-            actual["apps/web-fixture"][file], expected["apps/web-fixture"][file],
-            "static fixture identity: {file}"
-        );
+    let fixture = &actual["apps/web-fixture"];
+    let assets: Vec<_> = fixture
+        .keys()
+        .map(String::as_str)
+        .filter(|file| file.starts_with("assets/"))
+        .collect();
+    assert_eq!(assets.len(), 2, "{assets:?}");
+    for (&file, stem) in assets.iter().zip(["hero", "object"]) {
+        assert_eq!(file, format!("assets/{stem}.{}.svg", &fixture[file][..12]));
     }
-    let mut expected = expected;
+    for file in ["index.html", "docs/index.html", "404.html"]
+        .into_iter()
+        .chain(assets)
+    {
+        let hash = fixture
+            .get(file)
+            .unwrap_or_else(|| panic!("missing static fixture file: {file}"));
+        if !recording {
+            assert_eq!(
+                pinned["apps/web-fixture"].get(file),
+                Some(hash),
+                "static fixture identity: {file}"
+            );
+        }
+    }
+    let mut expected = if recording { actual.clone() } else { pinned };
     let current: PageHashes = serde_json::from_value(recorded::json("events-baseline")).unwrap();
     if std::env::var("EXACT_ROOT_DEVELOPMENT").as_deref() != Ok("1") {
         expected.insert(
@@ -847,8 +931,8 @@ fn seeded_events_same_trace_refuses_wrong_value_and_extra_frame_work() {
         ),
         (
             "beforeinput cancels typing",
-            "n.onbeforeinput=()=>{n._ending=false;};",
-            "n.onbeforeinput=()=>n._ending=false;",
+            "n.oninput=e=>{",
+            "n.onbeforeinput=()=>false;n.oninput=e=>{",
         ),
     ];
     let mut pages = vec![html.to_string()];
@@ -924,7 +1008,7 @@ fn check_mechanism_costs(html: &str, plan: &exact_plan::Plan) {
         let mut single = plan.clone();
         single.handlers.retain(|h| h.event == kind);
         let multi = single.nodes.iter().any(|node| node.handlers.len > 1);
-        let helper = events::runtime_for_plan(&single, multi, input);
+        let helper = events::runtime_for_plan(&single, multi, input, String::new(), false);
         let (raw, brotli) = bytes(helper.as_bytes());
         assert!(
             raw as i64 <= limits[name]["raw"].as_integer().unwrap(),

@@ -95,19 +95,17 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         "event": "entry", "via": "willConnectTo", "url": location == nil ? "" : (url ?? ""),
       ])
     #endif
-    let rooted =
-      (activity?.userInfo?["rooted"] as? Bool) ?? (activity?.userInfo?["exactUrl"] != nil)
-    controller.rootedLaunch = rooted
-    controller.isPrimaryScene = !rooted && UIApplication.shared.connectedScenes.count <= 1
+    let info = activity?.userInfo
+    var rooted = info?["rooted"] as? Bool ?? (info?["exactUrl"] != nil)
     if restorable, incoming == nil || location == nil {
       controller.restorationActivity = session.stateRestorationActivity
-      if controller.restorationActivity?.userInfo?["rooted"] as? Bool == true {
-        controller.rootedLaunch = true
-        controller.isPrimaryScene = false
-      } else if incoming == nil, controller.restorationActivity == nil {
+      rooted = rooted || controller.restorationActivity?.userInfo?["rooted"] as? Bool == true
+      if incoming == nil, controller.restorationActivity == nil {
         controller.location = freshWindowLocation(controller)
       }
     }
+    controller.rootedLaunch = rooted
+    controller.isPrimaryScene = !rooted && UIApplication.shared.connectedScenes.count <= 1
     prepareAppTransport(controller)
     observeWallClock(controller)
     #if FIELD_KEYS
@@ -121,11 +119,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     #endif
     window.rootViewController = controller
     self.window = window
+    observeFrameHealth(window)
     window.makeKeyAndVisible()
   }
   func stateRestorationActivity(for scene: UIScene) -> NSUserActivity? {
-    (window?.rootViewController as? ScreenController)?.sessions.first?
-      .exportWindowRestorationActivity()
+    guard let controller = window?.rootViewController as? ScreenController else { return nil }
+    guard supportsWindowRestoration(controller) else { return nil }
+    guard let session = controller.sessions.first else { return controller.restorationActivity }
+    return session.exportWindowRestorationActivity()
   }
   func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
     guard let controller = window?.rootViewController as? ScreenController else { return }
@@ -142,6 +143,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     refreshWallClock(screen)
     screen.sessions.forEach { $0.syncWindowAuthFence() }
     observeLaunchForeground(screen)
+    receiveSharedText(screen, foreground: true)
   }
   func sceneDidDisconnect(_ scene: UIScene) {
     (window?.rootViewController as? ScreenController)?.sessions.forEach { $0.dispose() }
@@ -221,13 +223,15 @@ func openKeyboardMinY(in host: UIView) -> CGFloat? {
 }
 
 @MainActor private func observeWallClock(_: some UIViewController) {}
+@MainActor private func observeFrameHealth(_: some UIView) {}
 @MainActor private func refreshWallClock(_: some UIViewController) {}
+@MainActor private func receiveSharedText(_: some UIViewController, foreground: Bool) {}
 
 @MainActor private func makeWindowScreen<T: UIScene>(_: T) -> ScreenController {
   ScreenController()
 }
 
-class ScreenController: LaunchScreen {
+class ScreenController: WindowScreen {
   var location = "exact3:///"
   var isPrimaryScene = true
   var rootedLaunch = false
@@ -320,6 +324,7 @@ class ScreenController: LaunchScreen {
       attachScreenAcceptanceSuites(in: area)
     #endif
     handled(location)
+    receiveSharedText(self, foreground: false)
     #if NOTES && DEVELOPMENT && !RESIDENT
       if CommandLine.arguments.contains("--notes-suite"), let first = sessions.first {
         notes = NotesDrive(first)

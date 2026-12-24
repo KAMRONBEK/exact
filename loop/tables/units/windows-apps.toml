@@ -1,9 +1,8 @@
-check = "cargo test -p exact-windows --features files,sheet,player,chat,local-chat --bin exact-chat --bin exact-sheet -- --test-threads=2"
-measured_ms = 2359
-budget_ms = 4800
-readings_ms = [2359, 2233, 2197, 2172, 2152]
+check = "cargo test -p exact-windows --features files,sheet,player,chat,local-chat --bin exact-chat -- --test-threads=2"
+measured_ms = 1837
+budget_ms = 3700
+readings_ms = [1734, 1837, 1736, 1636, 1594]
 
 gate = true
-package = "exact-windows"
-paths = ["host/windows", "host/linux/src", "host/linux/Cargo.toml", "host/linux/tests/split.contract", "host/linux/tests/support/panes.rs", "apps/files", "apps/sheet", "apps/player", "apps/chat", "apps/local-chat", "apps/hello/app.contract", "apps/web-fixture/requests/scalar.contract", "apps/web-fixture/routes/links/app.contract"]
-reason = "Run the scripted Windows applications against their Contract plans, compiled scripts and desktop adapters."
+paths = ["host/windows", "host/linux/src", "host/linux/Cargo.toml", "apps/files", "apps/sheet", "apps/player", "apps/chat", "apps/local-chat"]
+reason = "Run the scripted Chat window against its Contract plan, compiled script and desktop adapters."

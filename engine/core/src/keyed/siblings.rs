@@ -121,6 +121,11 @@ fn has_write_under(writes: &[String], path: &str) -> bool {
 }
 
 impl<V: Clone + Default> Siblings<V> {
+    /// Before the first row, the site has read just its subject and keys.
+    pub fn can_select(&self, reads: &BTreeSet<usize>) -> bool {
+        self.changed.is_disjoint(reads) && self.parts.first().is_some_and(|p| !p.volatile)
+    }
+
     fn part(path: &str) -> Part<V> {
         Part {
             path: Rc::from(path),
@@ -165,10 +170,12 @@ impl<V: Clone + Default> Siblings<V> {
         }
     }
 
-    /// A different arm has its own container and sibling list.
-    pub fn enter_choice(&mut self, prefix: &str) {
+    /// A handler can capture an arm's locals without reading them for display.
+    /// A write in a deeper frame invalidates only the child that owns it.
+    pub fn enter_arm(&mut self, prefix: &str) {
         let suffix = self.parts.first().and_then(|p| p.path.strip_prefix(prefix));
-        if !suffix.is_some_and(|s| s.starts_with('/')) {
+        let written = self.writes.binary_search_by(|w| w.as_str().cmp(prefix));
+        if written.is_ok() || !suffix.is_some_and(|s| s.starts_with('/')) {
             self.parts.clear();
         }
     }
@@ -215,12 +222,7 @@ impl<V: Clone + Default> Siblings<V> {
             part.merge_reads(reads);
             return Some(part.bytes);
         }
-        // Even an enclosing local may be captured by a child's event handler.
-        let children = if part.item.is_some() && !self.writes.is_empty() {
-            Vec::with_capacity(part.child_slice().len())
-        } else {
-            part.child_slice().to_vec()
-        };
+        let children = part.child_slice().to_vec();
         self.stack.push(Frame {
             parents: core::mem::replace(&mut self.parts, children),
             earlier: core::mem::take(reads),
@@ -293,7 +295,8 @@ impl<V> Part<V> {
     }
 
     pub(super) fn below(&self) -> &[Self] {
-        if self.is_loop() || (self.item.is_some() && !self.partial) {
+        // A complete replacement must also retire the old arm's bindings.
+        if self.is_loop() || !self.partial {
             &[]
         } else {
             self.child_slice()

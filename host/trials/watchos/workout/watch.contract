@@ -1,0 +1,25 @@
+data reps: number[] from "./routine.json"
+
+component Workout:
+  state routine = reps persist
+  state doing = reps persist
+  state step = 0 persist
+  // A workout under way keeps the targets it started with.
+  derive current = step == 0 ? routine : doing
+  derive title = match current.at(step) {
+    case some(n) => `Set ${step + 1} · ${n} ${n == 1 ? "rep" : "reps"}`,
+    case none => "Complete"
+  }
+  action advance:
+    if step == 0:
+      doing = routine
+    step = step + 1
+  action restart:
+    step = 0
+  view:
+    column gap=18 padding=6:
+      text title
+      button press=advance disabled=(step >= current.length) height=44:
+        text "Done"
+      button press=restart disabled=(step == 0) height=44:
+        text "Restart"

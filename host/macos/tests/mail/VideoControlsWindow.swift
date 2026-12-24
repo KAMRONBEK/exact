@@ -47,6 +47,23 @@ extension ExactMacAppDelegate {
     guard transport(plain) == nil, plain.controls == nil, hit(plain) == nil,
       plain.playerLayer.superlayer === plain.layer, plain.playerLayer.player === plain.player
     else { fatalError("a video without controls shows a transport") }
+    until("first volume, speed and time") {
+      guard let player = plain.player else { return false }
+      return player.volume == 0.5 && player.defaultRate == 2 && player.rate == 0
+        && abs(player.currentTime().seconds - 3) < 0.1
+    }
+    // Change loop in the same turn as a seek, while the old item still reports three seconds.
+    for loop: UInt32 in [0, 2] {
+      plain.configure(
+        source: plain.source, flags: 1 | 4 | 16 | loop, fit: 0, label: "", volume: 0.5,
+        rate: 2, position: 6)
+    }
+    until("loop after a seek to six seconds, at \(plain.player?.currentTime().seconds ?? -1)") {
+      guard let player = plain.player, player.currentItem?.status == .readyToPlay else {
+        return false
+      }
+      return player.actionAtItemEnd == .advance && abs(player.currentTime().seconds - 6) < 0.1
+    }
 
     // A video without pointer events, a disabled one and one in an inert subtree hand the
     // transport no click, and the last takes clicks while its ancestor is not inert.
@@ -278,6 +295,31 @@ extension ExactMacAppDelegate {
     until("authored pause and mute, \(live())") { survives(.advance, rate: 0, muted: false) }
     changeLoop(1 | 16, 1 | 16 | 2)
     until("loop off and on, \(live())") { survives(.advance, rate: 0, muted: false) }
+    press("tune")
+    until("authored volume and time while paused, \(live())") {
+      player.volume == 0.5 && player.rate == 0 && abs(player.currentTime().seconds - 2) < 0.1
+    }
+    press("play")
+    until("playback at the authored speed, \(live())") { player.rate == 2 }
+    until("playback past the authored time") { player.currentTime().seconds > 2.5 }
+    press("play")
+    until("a pause that keeps the playhead, \(live())") { player.rate == 0 }
+    let pausedAt = player.currentTime().seconds
+    press("loop")
+    until("loop change after playback advanced to \(pausedAt), \(live())") {
+      player.actionAtItemEnd == .pause && player.currentItem?.status == .readyToPlay
+        && abs(player.currentTime().seconds - pausedAt) < 0.05
+    }
+    press("untime")
+    let settled = Date().addingTimeInterval(0.2)
+    until("the main loop") { Date() > settled }
+    guard player.currentTime().seconds > 2.5 else {
+      fatalError("an unchanged or cleared currentTime moved the playhead, \(live())")
+    }
+    press("play")
+    until("playback again, \(live())") { player.rate == 2 }
+    press("tune")
+    until("a new speed during playback, \(live())") { player.rate == 3 && player.volume == 0.25 }
 
     // A retiring session releases a transport that is still showing.
     press("toggle")

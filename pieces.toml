@@ -47,6 +47,7 @@ grow = [
   [126, "Validate finite route domains and match their slugs, literal neighbors and retired redirects."],
   [9, "Keep literal path reservations opt-in for dynamic routes."],
   [32, "Check literal reservations in the compiler and route table and omit a shadowed ancestor on cold entry (LLP 1212 D1)."],
+  [4, "A multi-window Mac app can deliver links in order to one matching window, including a window still opening, and bring it forward after the engine accepts the destination."],
 ]
 
 [[piece]]
@@ -60,6 +61,7 @@ grow = [
   [591, "Add separated offline DevPreflightSession MCP surface, exact-agent-mcp dev-preflight subcommand, and 6 end-to-end containment/budget/normalization integration tests (LLP 1238.001 D1-D4)."],
   [18, "Keep the local web check command in size-limited editor reports"],
   [9, "Own a contract::CompileSession in DevPreflightSession to reuse Layer 1 parsed-file, Forma, and static-data caches across preflight calls (LLP 1243.003 D3)."],
+  [252, "Mac apps can bundle a stdio helper and serve local MCP calls over a private socket with separate consent for connections and approval for writes."],
 ]
 
 [[piece]]
@@ -110,6 +112,7 @@ grow = [
   [400, "LLP 1210.000 auto-emitting SDUI web publisher, strict CSP style hoisting/CSSOM, and live chart/remote DOM projection"],
   [100, "LLP 1210.000 opt-in exact-sdui/surface-host auto-hydrating Web runtime"],
   [60, "Reconcile web ceiling after merging main and extracting surface attribute helper from resource.rs (LLP 1210.000)."],
+  [-1519, "web/sdui owns the browser host for server-driven screens, its JavaScript emitter and the stream and webview tests."],
   [882, "Add @container + ResizeObserver Web splits with zero-CLS cold SSR and opt-in minPane/maxPane resizing, link target/window rel=noopener parity, and first-class --embed ES-module builder (LLP 1212.002 D2-D4)."],
   [1, "Add EventKind::Longpress disposition arm in web/src/events.rs (LLP 1215.003)."],
   [1146, "Split routed apps that send data, or read data their route addresses, into content-addressed route modules behind an inline boot and import-map integrity: the runtime module publishes the code every route repeats once, each route's module carries every branch of the view only it selects by name, a deferred visit yields to a later one, and held presses keep their order with edits (LLP 1191 D2.3)."],
@@ -382,6 +385,104 @@ grow = [
   [34, "Share one observer across selected document edges and preserve fractional CSS insets (LLP 1263.000 D2)."],
   [99, "Clip covered route panes and restore focus and pointer input on traversal (LLP 1172.007.000 D6)."],
   [-169, "Share activation flags, input checks and route emitters. Retain 150 of the 319 lines saved (LLP 1177.010 W5)."],
+  [126, "The page canvas takes the opaque background of a web root, so that colour shows behind the status bar, below short pages and in overscroll, and follows state, local mode and development edits."],
+  [7, "Reads, writes and served collections report the first GraphQL error's own code, with errorCode as the fallback, on every host."],
+  [86, "Panes of a split web page keep their identity: one pane root carries the visit, cached panels follow navigation, and a selected tab draws one list."],
+  [31, "A web check or build takes the TypeScript compiler, its declarations and esbuild from the pinned toolchain archive, so that neither needs tools on the PATH."],
+  [41, "A menu shown as an automatic popover takes the keyboard focus from its button and closes when Tab leaves it, so that Enter never presses a control the menu covers."],
+  [24, "Keep a web context menu open through the release of its press. WebKit and Firefox hide an automatic popover on the release of the right button that opened it, just before they send `pointerup`."],
+  [79, "Size sandboxed web previews to the guest document. A message reader can set frame-sizing=\"content-height\" without letting the guest run scripts."],
+  [23, "Keep drafts with nested list rows on web routes. When an inner list shares its parent element with other outer rows, its keys can repeat in that parent."],
+  [43, "A web player can show its own element full screen and reset its controls when that ends."],
+  [39, "Apps can open source links in Safari or a Custom Tab and resume on dismissal while apps that never open links omit the provider and browser queries."],
+  [65, "Publish inline SVG filters on the web. Let the browser draw highlights and shadows inside a stroke."],
+  [3, "An app can choose its layout from whether a split pane is collapsed, with the same window sample that places the panes."],
+  [4, "The script of a web page defines the comparison of lists and records before the first values and route guards that use it."],
+  [21, "Apps can omit fields with literal defaults in constructors, imported data and replies while apps without defaults leave the reader out of their fixed products."],
+  [3, "Web pages pass the marker of a sandboxed preview through the style escaper before it enters the page."],
+  [23, "The publisher asks whether the small script holds each action of a page and selects the script with turns otherwise."],
+  [29, "A split web route keeps the keyed list renderer and separate cache entries whenever one of its reachable loops is not a plain range, so a fetched list beside a fixed range still draws and keeps its drafts and focus."],
+  [648, "Anonymous request routes can serve styled HTML with settled data while CoreEngine checks guards and bounds upstream reads without mounting a native scene."],
+  [16, "A route can search with its own draft and keep the earlier visit’s results when the user goes Back."],
+  [98, "Move a Markdown block from a web field shortcut. Let an app bind its keys to moveBlockUp and moveBlockDown through format."],
+  [1, "A macOS message reader reports clicked web links in order while keeping the message visible, retrying a busy worker and discarding links when the document retires."],
+  [53, "The publisher decides which pages keep the records that an answer repeats, and emits the function for them."],
+  [130, "Let web users reorder mounted tiles across rows. Reuse reorderFor and reorderdrop on wrapping flex rows and grids."],
+  [1, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
+  [342, "Web token fields preserve the draft, caret and undo history as labels load and replies change the text."],
+  [205, "Apps can quote one original Markdown range across rendered paragraphs and app-drawn blocks while keeping hidden destinations and clearing stale selections."],
+  [6, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
+  [219, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
+  [137, "A site split by routes loads the reader for a page's data with the first page that needs it, and pages that only show text publish without it, so a person who opens such a page downloads about a fifth of the script."],
+  [26, "Static sites close account files and clear private replies when the first OAuth token expires and explain missing or mismatched UserInfo subjects without exposing their values."],
+  [7, "Web forms receive autofilled values without running key actions or starting a deferred session on a browser event that carries no key."],
+  [156, "Web lists keep typed text and local state with each row when a shared component displays its caller's children."],
+  [30, "Split web pages remember the focused control while the router loads so Back restores the right link even when static rows share a key or another link interrupts navigation."],
+  [28, "Draw live routes and areas below tappable prices on the web. Install a local MapLibre view with an app-supplied style."],
+  [169, "Run `on failed` handlers of mutations on the web once for each accepted failure, and keep the error with its send so that a retry cannot replace it."],
+  [165, "A single-stack web app can slide between adjacent visits while releasing the departing page, preserving focus and scroll at repeated URLs and keeping rapid navigation in order."],
+  [36, "Voice note apps can show the live peak from the active microphone and stop sampling when the view unsubscribes."],
+  [257, "Web activation keeps drafts, focus and early actions with their controls when live page facts change branches or reorder keyed rows."],
+  [4, "The route checks verify that a full app opens every route at startup and matches cold entries across timer updates and history traversal."],
+  [16, "Move blocks out of six contract and web files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
+  [34, "Allocate web scope collections on first use. Start each retained scope empty."],
+  [205, "A web app can shrink a departing composer independently on each axis while preserving its contents and native hosts with one scale track reject the first unequal stop."],
+  [22, "Web pages keep styled menus hidden until opened and omit the rule when the browser already handles visibility."],
+  [193, "The static web publisher checks computed image URLs against published assets and routes so an app can catch missing images at build time while keeping working redirects."],
+  [231, "Web sign-in fields share a form for saved logins and preserve each field’s Enter action through page activation, navigation, repeated rows and embedded views."],
+  [140, "Routed pages keep the first button press through script loading, including browser commands and presses on icons drawn by shared components."],
+  [636, "Deliver early image, frame and player events in order with presses and edits while preserving the user's playback choices."],
+  [17, "Publish toFixed, case mapping, replaceAll and encodeURIComponent over changing web state. A small release page refused these five calls when their value could change, although pages with a route or a text field already publish them."],
+  [27, "Move three stages of the web mutation script to a file of their own. web/src/mutation.rs is near the 1,500-line limit, and several waiting changes add to it."],
+  [95, "The web did not honour the AccentColor of a design; its controls, links and fills now take it, in each colour scheme and in a live fragment."],
+  [1, "A standalone web app can remember a reader’s language and update labels, the clock and the document language together across navigation and retries, while Windows explains how to let the host choose the language."],
+  [49, "If the TypeScript tools cannot be installed or started, a web check or build says so and exits with the code for the environment, whether app data, a module or an account page needed them."],
+  [225, "The web publisher follows the results of arithmetic through a page, so that an action refuses a record, a list or an option with a number that is not finite and pages without such a value carry no check."],
+  [26, "Web pages update button, text field and progress attributes from state and select the full script for other changing properties on standalone pages and build routes."],
+  [56, "Web controls, fills and the page canvas follow local accents across scheme and mode changes, and a resource reply preserves the accent of a live fragment."],
+  [71, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
+  [79, "The web keeps the caret's line in view when a focused textarea wraps its text anew. The browser reports no caret position in a textarea, so the script measures the line in a copy of the text."],
+  [59, "Give fixed web panel tabs one Tab stop. On the Settings page in Navigation and Forms, the first Tab reached Items."],
+  [11, "An editor can close while the session finishes its save without sending results or handlers to a reopened editor, and static web directs authors to a root mutation when that lifetime is unavailable."],
+  [37, "Links, presses, typed text and loops on web sites with several pages show the right page and rows."],
+  [16, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
+  [116, "Prerendered pages update their title and metadata after local actions, preserve the previous input on a refused edit and leave unrelated pages free of script."],
+  [40, "Web apps keep drafts, focus and selection with their keyed controls across startup and retries, initialize components from the first accepted sample and deliver early actions once with their original arguments."],
+  [79, "Translated web pages and embedded views keep their language and reading direction in sync with the text on screen."],
+  [68, "A static web build records what it published and replaces only that output on a rebuild."],
+  [37, "Apps can display Web Push notifications and receive clicks on ordinary and server-driven pages while local reminders ship without a worker."],
+  [55, "Apps can share a repeated arithmetic function across Contract calls while native builds include the reader only when needed and small web rows avoid a per-row cache."],
+  [1, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
+  [70, "A shared web component hands its handler's event to the action its caller gave it, so the action can cancel the event."],
+  [133, "A routed form can request a width, fit its content when the window narrows and regain the requested width when space returns while respecting a manual resize on macOS."],
+  [4, "The web publisher leaves the position of a dialog to the browser, also under a progressive blur."],
+  [16, "Gesture sessions follow the system motion preference so a swipe tracks the finger and reaches its release target immediately when reduced motion is on."],
+  [46, "Apps can disable a group of controls while keeping the first legend usable and applying each control’s enabled state to styles, keyboard navigation and submission."],
+  [17, "Routed pages share removed row paths when they have no local state and include the saved reply scan only when a cold patch needs it."],
+  [46, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
+  [25, "Each built page keeps values written only on other pages in its HTML and chooses a script that can update its own labels after a press."],
+  [102, "A shared library screen can switch between its list and sidebar shortcuts as the web outlet changes size while keeping the selected detail."],
+  [15, "Web pages keep the components of a column current and draw those of a pointer condition in their place."],
+  [1, "The web host reserves the data word that carries a routed form's preferred width."],
+  [22, "Move blocks out of six engine and web files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
+  [31, "Split web pages keep edited fields and continue to report focus, scrolling, visibility and list edges when navigation takes over a virtualized list."],
+  [29, "An app can place a scroll box itself on Back and Forward, so a carousel with a bound offset does not jump to an earlier card."],
+  [25, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
+  [25, "Reading charts count calendar days across clock changes, show full or narrow weekday labels and display percentages at the requested precision on native and web hosts."],
+  [144, "A resource over a `live` source shows other people's changes by asking again from the browser, unseen until an answer differs, and a page without one keeps its bytes."],
+  [106, "Web popups can stay open when focus moves between their controls, even when those controls have no IDs."],
+  [189, "Responsive pages paint the matching layout and colors before activation and share static styles across live links, theme changes and parallel route publications."],
+  [20, "The frame that places a routed page leaves the boxes that a command has scrolled since the page opened."],
+  [64, "Keyed lists keep timers with each mounted child, run simultaneous callbacks in mount order and present the results in one frame."],
+  [24, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
+  [92, "A conditional editor can close while accepted saves finish and refresh their resources without changing a reopened editor."],
+  [29, "A route file brings the style rules of the slider and swatch parts in its view, and the code that keeps a slider's fill at its value."],
+  [92, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
+  [159, "Apps keep first-legend controls and links usable in disabled fieldsets during click replay, route slides, keyboard navigation and gestures, including in shared components and slots."],
+  [62, "A Contract resource can repeat a local query when inputs change or a page advances, discard stale replies and reject a provider that would repeat a write."],
+  [5, "The web publisher gives each row of a repeated slot its own state and declares the kept state of every embed that reads it."],
+  [24, "The web publisher finds the page of a visit at any depth below the loop over the stack, and runs an action that writes again after it opens a page in one turn."],
+  [1, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
 ]
 
 [[piece]]
@@ -390,12 +491,20 @@ exception = "copied"
 reason = "Relocated from host/web-js/motion (LLP 1241 D4); held to its ABI and parity checks in copied/web.toml."
 
 [[piece]]
+path = "web/sdui"
+check = "cargo test -p exact-web-sdui"
+seeded = "cargo test -p exact-web-sdui --lib seeded_"
+interface = "web/sdui/src/lib.rs"
+ceiling = 1519
+
+[[piece]]
 path = "cli"
 check = "cargo test -p exact-cli -p exact-governs"
 seeded = "cargo test -p exact-governs --test pieces seeded_"
 interface = "cli/op/src/lib.rs"
 ceiling = 7750
 grow = [
+  [1, "Give the warning about a field that shows nothing on iOS its own diagnostic id."],
   [37, "Report Windows packaging blockers and share the command for inspecting a build plan (LLP 1209.002 D1)."],
   [-46, "Fit Windows Android resource staging within the existing CLI budget (LLP 1209.002 D1)."],
   [46, "Stage Windows Android resources and check host compatibility before packaging (LLP 1209.002 D1)."],
@@ -515,6 +624,46 @@ grow = [
   [178, "Record a native drawing release and prepare signed content against it without a compiler (LLP 1231.000 D30)."],
   [11, "Link the artwork compositor separately from the button projector (LLP 1231.000 D30)."],
   [3, "Check Android URL commands against the APK builder’s product and reply rules (LLP 1247.000 D2)."],
+  [25, "The command line refuses an iOS build or store export that Windows cannot finish before it downloads a host, and names the offline check of the same archive."],
+  [169, "Exact build windows packs Hello and its plan into one executable and lets it admit the plan before it replaces the previous one."],
+  [273, "Check, develop, build and archive an app for Windows by stamping an installed program (LLP 1271.001)."],
+  [20, "Share the development loop between the Linux and Windows hosts (LLP 1271.001 D5)."],
+  [2, "A web player can show its own element full screen and reset its controls when that ends."],
+  [17, "Native paragraphs wrap and clamp conditional and repeated links together, and admission identifies invalid mount parents and non-text runs at their declarations."],
+  [4, "Publish inline SVG filters on the web. Let the browser draw highlights and shadows inside a stroke."],
+  [22, "Move a Markdown block from a web field shortcut. Let an app bind its keys to moveBlockUp and moveBlockDown through format."],
+  [39, "Hostless tests catch a lost key when focus moves before a reply arrives."],
+  [14, "The command that creates or installs a local module checks the app's manifest through the handle that locks it and replaces it by a rename, which is what lets app authors use it on Windows."],
+  [7, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
+  [49, "The iOS builder records generated style cases and selected readers so delivery can refuse incompatible updates before publication."],
+  [7, "A standalone iOS app can receive plain text through the share sheet, keep it in a shared App Group and open its declared route on foreground entry."],
+  [11, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
+  [18, "Apps get the source location and remedy for each unsupported video setting while Mac builds preserve other linker errors and iOS plans distinguish a missing player from an unsupported setting."],
+  [24, "The Windows Hello source build locates Cargo offline and rechecks the source after staging so an edit cannot replace the previous executable with a stale build."],
+  [17, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
+  [45, "The Windows CLI reports iOS source errors before host requirements, redacts signing inputs and preserves release constraints in offline archive checks."],
+  [9, "Direct Android APKs carry the app’s version and build number, and Android checks, build plans and signed package verification enforce the same values before publication."],
+  [195, "Building an app for Windows replaces only folders and archives that an earlier build made, keeps the last release when an archive fails, refuses names that Windows reserves, and follows every file an app imports."],
+  [11, "The Apple builder and module inspector record the same linked Swift calls so updates cannot use operations missing from the installed app."],
+  [18, "The iOS development launcher warns when the prebuilt host omits a declared split and gives the app’s standalone build command without repeating it on every reload."],
+  [29, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
+  [1, "Android setup checks Kotlin and Python as the build does, and the build uses the JDK that setup accepted."],
+  [22, "A failed Android build quotes the first compiler error instead of trailing warnings."],
+  [9, "An iOS Simulator build in a source clone without a host pack names the command that works."],
+  [2, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
+  [199, "The edit loop of Windows and Linux desktop apps ends when the person closes the window, prints each reason for an invalid edit once and keeps a window whose app did not change."],
+  [105, "An app with local Swift providers can reuse its iOS simulator executable across compatible Contract edits and see which native input requires a new link."],
+  [67, "The CLI names openBrowser when a chosen host cannot present a source link and preserves build requirements for apps that only list the package."],
+  [1, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
+  [17, "The iOS check compiles named TypeScript sources as the standalone build does and warns when the tools are missing."],
+  [42, "Linux apps with the delivery grant can post, replace and withdraw session reminders through the desktop portal while other apps keep their existing presenter and dependencies."],
+  [11, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
+  [5, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
+  [7, "Apps can inspect ordinary form changes while engine screen reads, turn records and CLI receipts keep password edits and transformed copies private."],
+  [21, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
+  [10, "`exact check ios` warns at the source line about each text style that a standalone app draws and `exact dev ios` refuses."],
+  [22, "Take the app's folder in `exact check` and `exact verify` as `exact test` does, refuse a folder without an app by name, and say where the replay commands of a false claim run."],
+  [13, "The iOS builder requests HealthKit only for selected providers with approved health grants and validates and bundles named Home Screen icons before signing."],
 ]
 
 [[piece]]
@@ -643,6 +792,20 @@ grow = [
   [226, "Derive PRODUCT_NAME and NFC Unicode XID Swift module names, ICU case-folded APFS checks, XML 1.0 plist validation for linked and stamped bundles, manifest_display_entry, and parameterized UISceneDelegateClassName."],
   [199, "Validate manifest background_tasks once to derive UIBackgroundModes and deduplicated physical BGTaskSchedulerPermittedIdentifiers slots while leaving plain apps unchanged (LLP 1266.003)."],
   [14, "Emit the development or production APS environment for push registration (LLP 1209.003 D1)."],
+  [30, "The iOS development hosts load an app’s gestures, images, SVG and fonts without relinking, and the stamper identifies plans that need a source build."],
+  [1, "A full-screen iOS app can count late UIKit updates without drawing over its content and copy the report on demand."],
+  [1, "An app can choose its layout from whether a split pane is collapsed, with the same window sample that places the panes."],
+  [32, "A standalone iOS app can receive plain text through the share sheet, keep it in a shared App Group and open its declared route on foreground entry."],
+  [11, "The iOS builder and installed SDK include background audio for linked app-owned players, explain incompatible requests and show the selected mode in module inspection."],
+  [1, "A card can tilt and move from one drag sample while the Windows checker tells authors to omit rotation where it cannot be drawn."],
+  [20, "Apps get the source location and remedy for each unsupported video setting while Mac builds preserve other linker errors and iOS plans distinguish a missing player from an unsupported setting."],
+  [8, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
+  [22, "Check that an iOS app selects one approved call transport and keeps the recorder and video player from taking over its audio session."],
+  [7, "Standalone UIKit apps can request icons as rows enter a scroll view or sheet, discard readings from recycled rows and retry busy workers while shared hosts explain which build supports the handler."],
+  [7, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
+  [25, "Apps catch custom links their router cannot open before installation and reserve Apple authentication callbacks for selected providers."],
+  [11, "The iOS development host accepts `overflow-wrap=\"anywhere\"` on the text that owns a paragraph and refuses it where a run would need its own wrapping."],
+  [135, "The iOS builder requests HealthKit only for selected providers with approved health grants and validates and bundles named Home Screen icons before signing."],
 ]
 
 [[piece]]
@@ -1451,6 +1614,107 @@ grow = [
   [1, "Resolve the default pane arrangement before comparing UIKit updates (LLP 1245.000)."],
   [21, "Select the APNs delegate and dispatch local reminders and push operations independently (LLP 1209.003 D1)."],
   [15, "Keep scroll indicators on the current display while their page resizes during a fold (LLP 1123 D14)."],
+  [7, "Apply signed route insets without replacing other contributions to the controller (LLP 1123 D11)."],
+  [69, "Bind overlay controls to the page’s content scroll view for native scroll edge effects (LLP 1123 D12)."],
+  [10, "Let a list inside a coasting pager follow the same touch through one gesture-delegate method (LLP 1172.002)."],
+  [9, "Let focus() reach an editor inside a pointer-events=\"none\" wrapper, while hidden, inert and disabled ancestors still refuse."],
+  [7, "Refresh the pop guard when leading bar items change, through a stub that links nothing in apps without Back guards."],
+  [131, "An iOS app can present a picker from the sheet that received the press and discard the reply when its draft goes away."],
+  [5, "5 lines tell a build whether an app can ever set navigationBar to none, so that other apps link no code for it. host/macos: 20 lines leave the Back item out of the toolbar while the page in front hides its bar, in windows, sheets and splits inside a tab."],
+  [49, "UIKit keeps VoiceOver hints current on controls in the scene and on native tabs without changing names, values or badges."],
+  [60, "The iOS development hosts load an app’s gestures, images, SVG and fonts without relinking, and the stamper identifies plans that need a source build."],
+  [32, "Keep the native tab bar in its place while a docked keyboard covers it, and end the pages of every tab at the keyboard (LLP 1172.007)."],
+  [69, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
+  [9, "An app can play a video or a sound that it saved in its own folders, with the same path checks as a saved photo."],
+  [131, "A full-screen iOS app can count late UIKit updates without drawing over its content and copy the report on demand."],
+  [147, "Apps can distinguish provisional text from a confirmed word on UIKit and get a build-time remedy on hosts without a completion signal."],
+  [1, "Headings in a bundled or generic font are drawn on iOS at the weight they are measured with."],
+  [25, "TypeScript mutations on iOS and macOS can send headers and binary bodies and read response fields within their byte limits."],
+  [33, "An iOS app can handle or refuse a tap outside a native dialog sheet with closedby=\"any\"."],
+  [455, "A header can blur the content that scrolls beneath it, strongest at its top edge and fading to nothing at its bottom; neither UIKit, Android's canvas nor CSS offers a public blur of varying radius, so each host builds one, and only for an app that names the material."],
+  [34, "On iOS and Mac, Back follows the interface direction and uses the system’s localized name or the app’s current accessibility label."],
+  [28, "Move a docked field and its list with the iOS keyboard, in routed pages and after a focus action, by taking the new layout inside the keyboard's animation (LLP 1172.012 E10)."],
+  [25, "Apps can open source links in Safari or a Custom Tab and resume on dismissal while apps that never open links omit the provider and browser queries."],
+  [16, "Apps can omit fields with literal defaults in constructors, imported data and replies while apps without defaults leave the reader out of their fixed products."],
+  [125, "UIKit asks about an edit before it makes it and reports a composition only afterwards, so the host keeps the extents outside the edit, settles marked text that ends without a callback, and trims to the limit without splitting a character."],
+  [70, "A macOS app can switch text and regional formats together in each window and restore the system settings even when a local collection supplies the content."],
+  [11, "These lines run an app on the simulator's own clock from its first frame, so its timers and time readings are real while a tool drives it. session: these lines keep each iOS host on the clock it was opened with, check waits while the app runs by itself, and refuse the commands that need a replay."],
+  [19, "A macOS message reader reports clicked web links in order while keeping the message visible, retrying a busy worker and discarding links when the document retires."],
+  [18, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
+  [184, "Apps can select wrapping text, reserve hidden space beside navigation items, animate scroll offsets and blur solid indicators on UIKit."],
+  [41, "Shows the text after a page's heading as the subtitle of the Mac window or sheet, where the title bar covers the header, and links that code only for an app that may have such a text."],
+  [6, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
+  [38, "An iOS editor can pull the keyboard down from inside a short or scrolling textarea and reverse the drag without losing the caret."],
+  [46, "The iOS builder records generated style cases and selected readers so delivery can refuse incompatible updates before publication."],
+  [353, "A standalone iOS app can receive plain text through the share sheet, keep it in a shared App Group and open its declared route on foreground entry."],
+  [32, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
+  [3, "Voice note apps can show the live peak from the active microphone and stop sampling when the view unsubscribes."],
+  [39, "A virtualized UIKit list can release offscreen rows as a fling slows while keeping its full buffer for fast movement and avoiding repeated reports for unchanged rows."],
+  [10, "A named image keeps its hint when the image companion supplies its artwork, and a container releases its old accessibility children when a native view takes over."],
+  [5, "Browser tests can compare a visible region before and after an interaction at a fixed scale, and native development hosts direct authors to the browser for pixel checks."],
+  [1, "Let empty iOS header search scroll away unless pinned. Use the sticky position and zero top inset to pin search below the title."],
+  [147, "UIKit keeps the editor’s selection and composition intact when its container flattens, and Core identifies which dialog must wait for the requested blur."],
+  [6, "Mac apps follow the outer corners of buttons and materials, keep motion continuous when a scale keyframe changes and include focus, navigation and paste handling only where needed."],
+  [20, "The iOS builder and installed SDK include background audio for linked app-owned players, explain incompatible requests and show the selected mode in module inspection."],
+  [48, "An iOS or macOS app can accept input while a live query snapshot encodes and retire the subscription without waiting for the provider to produce another value."],
+  [264, "Apple providers and the Mac release host can import Swift packages that depend on C libraries by using the selected destination’s module maps, header paths and system links."],
+  [246, "iOS apps can keep a live heading beside Back and show accessible menu sections with symbols and subtitles while macOS omits the UIKit presenter."],
+  [1, "Link UIKit glass and blur in the stampable iOS device host. Both development templates can load a plan that uses materials even when the placeholder does not."],
+  [8, "A UIKit link menu rejects commands from a replaced page even when the new page reuses the same link and destination."],
+  [60, "After a list refresh, a sheet can return VoiceOver to the current control or the list heading for a deleted item while preserving keyboard focus and text selection."],
+  [7, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
+  [21, "An iOS file input keeps its selection and cancellation across redraws and prevents a reused button from receiving a late reply or copy error."],
+  [16, "An iOS app can open a picker from full-screen page content or a painted popover on a sheet and receive the result on the originating page."],
+  [19, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
+  [62, "A multi-window Mac app can deliver links in order to one matching window, including a window still opening, and bring it forward after the engine accepts the destination."],
+  [7, "A virtualized list keeps selection in collection order through scrolling and edits so AppKit gestures, accessibility, resource requests and batch actions use the same keys."],
+  [10, "The Apple builder and module inspector record the same linked Swift calls so updates cannot use operations missing from the installed app."],
+  [335, "Apps can present named iPad menus whose groups, enabled states and keyboard shortcuts follow the visible buttons in the active window or dialog."],
+  [63, "An empty Apple time input shows a clock and keeps its suggested minute in a native editor until the user accepts it."],
+  [32, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
+  [62, "A label or paragraph in a font with a line gap measures and draws at the font's ascent, descent and gap, as it does with an authored line height, and an app without its own fonts links none of it."],
+  [6, "The iOS development launcher warns when the prebuilt host omits a declared split and gives the app’s standalone build command without repeating it on every reload."],
+  [16, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
+  [43, "UIKit keeps commands and URL openings with the frame that presents them and restores link actions when an app repairs a failed projection."],
+  [129, "Lets a phone app send chosen saved states to its watch app, and lets the watch app take each one in a single turn when it can hold it."],
+  [2, "A full swipe keeps Delete visible until the write finishes or the next horizontal drag dismisses it."],
+  [200, "Apps can switch search scopes with a button or native selector while keeping the mounted editor and its marked text on iOS and macOS."],
+  [8, "Apps can share a repeated arithmetic function across Contract calls while native builds include the reader only when needed and small web rows avoid a per-row cache."],
+  [193, "A streaming chat can keep its growing last line in view while yielding to a drag or a jump and preserving the settled position across inset changes."],
+  [71, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
+  [147, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
+  [115, "UIKit clips bordered scrollers at the padding edge without moving a mask during a bounce and keeps material-backed rows, negative margins, paging and keyboard clearance aligned."],
+  [11, "Apps keep a retiring sheet visible during page transfers and receive one dismissal for the original visit even when UIKit retries or a dialog reopens."],
+  [33, "A routed form can request a width, fit its content when the window narrows and regain the requested width when space returns while respecting a manual resize on macOS."],
+  [8, "A hidden run inside a paragraph is neither measured, drawn nor spoken on any native host."],
+  [11, "Publish a macOS line's baseline where its glyphs stand. A label on one line published the fraction that its fonts report: 16.29 points for 14-point text in a 22-point line, and 15.47 for 16-point text with no line height."],
+  [184, "An app with local Swift providers can reuse its iOS simulator executable across compatible Contract edits and see which native input requires a new link."],
+  [25, "Gesture sessions follow the system motion preference so a swipe tracks the finger and reaches its release target immediately when reduced motion is on."],
+  [235, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
+  [2, "Record a front-camera take with microphone audio on iOS. Write both tracks to one MP4 on the capture clock."],
+  [14, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
+  [136, "Keyed iOS stacks can return to the selected Back menu visit with its scroll position intact while respecting shared Back controls and leaving the UIKit handler out of Mac apps."],
+  [3, "Check that an iOS app selects one approved call transport and keeps the recorder and video player from taking over its audio session."],
+  [414, "Standalone UIKit apps can request icons as rows enter a scroll view or sheet, discard readings from recycled rows and retry busy workers while shared hosts explain which build supports the handler."],
+  [203, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
+  [92, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
+  [13, "An app with a `live` source gets its own Core archive, and other apps keep theirs."],
+  [166, "Apple apps can show cached remote images offline, report misses after a resize and fetch the same URL when ordinary loading resumes."],
+  [17, "Apps catch custom links their router cannot open before installation and reserve Apple authentication callbacks for selected providers."],
+  [92, "The iOS builder admits an app's plan in one function that names what it reads and what it decides."],
+  [286, "An iOS app can drive keyframes from a named scroll offset with point or percentage ranges and piecewise linear easing without sending scroll events to app code."],
+  [13, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
+  [90, "An Apple alert can assign Return to one action independently of its title, order and style and stay open when a pending edit disables that action."],
+  [43, "An iOS app can filter a file input without registering as a document opener and let a Swift provider read its selection for one cancellable operation."],
+  [204, "A reader shares a Safari page or a link into an iOS app, which gets the page's canonical address and title, and the address alone for a link that was held down."],
+  [26, "Hold a bare macOS field's text still while it is edited. A field with `outline: none` and no bezel moved its text by 3 points while it was edited."],
+  [297, "An iOS app's audio player reports its position and its stops to the app, moves to a time the app gives, and stays silent after the system has stopped it."],
+  [1, "A Contract resource can repeat a local query when inputs change or a page advances, discard stale replies and reject a provider that would repeat a write."],
+  [19, "The iOS development host names the line, value and remedy for each style it refuses, and an origin app's check refuses the text styles its build cannot link."],
+  [67, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
+  [181, "An anchored popover can open beside a word and keep its full width when the available space changes."],
+  [5, "A virtualized iOS list of tall rows brings in one row at a time and lets the row the reader has passed hand its views to it, so that no scroll frame builds several cards."],
+  [51, "The iOS builder requests HealthKit only for selected providers with approved health grants and validates and bundles named Home Screen icons before signing."],
 ]
 
 [[piece]]
@@ -1522,6 +1786,17 @@ grow = [
   [29, "Validate and install stored root settings before an authored test first opens its app (LLP 1172.025.000 §1.1)."],
   [93, "Type-check authored source and module replies, apply a notification permission per test, and send explicit setup requests to the selected loopback listener (LLP 1172.025.000 §1.8)."],
   [48, "Rotate an authored hinge with its safe edges and preserve unequal panes on reload (LLP 1245.000 S1)."],
+  [255, "Hostless tests can inspect committed sends, compare state paths, reveal controls, drive pointer handlers and dismiss a pending browser call."],
+  [212, "Design checks can compare text lines with nearby elements in one presented browser frame without drawing the text again."],
+  [137, "Hostless tests can keep a mutation pending while the app handles a second press and then deliver the original reply."],
+  [7, "Apps can omit fields with literal defaults in constructors, imported data and replies while apps without defaults leave the reader out of their fixed products."],
+  [162, "Apple: these lines run an app on the simulator's own clock from its first frame, so its timers and time readings are real while a tool drives it. session: these lines keep each iOS host on the clock it was opened with, check waits while the app runs by itself, and refuse the commands that need a replay."],
+  [158, "Hostless tests catch a lost key when focus moves before a reply arrives."],
+  [1, "Let `exact why` explain test ids that look like another session's ticket. Look up the whole subject as a mounted test id before refusing a ticket from another session."],
+  [24, "Authored tests for apps with origin collections share one compilation across cases and reloads while each case opens its own store."],
+  [187, "Browser tests can compare a visible region before and after an interaction at a fixed scale, and native development hosts direct authors to the browser for pixel checks."],
+  [1, "Compile state waits inside the root component. Place the temporary derives for `exact wait --state` at the start of the root body, using the indentation of its first member."],
+  [20, "`exact verify` walks with the settings of the command that asks and finds the app in the folder it is given, and a test says when its target is in the source but not on screen."],
 ]
 
 [[piece]]
@@ -1529,7 +1804,7 @@ path = "engine"
 check = "cargo test -p exact-core-engine -p exact-engine-slice -p exact-core-route"
 seeded = "cargo test -p exact-core-route seeded_"
 interface = "engine/api/src/lib.rs"
-ceiling = 63500
+ceiling = 62600
 grow = [
   [41, "Keep compact input on the live sidebar search source while preserving the selected route (LLP 1263.002 D1)."],
   [11, "Retain shown-target checks on primary press replay in the integrated engine (LLP 1231 D11, LLP 1197 D1)."],
@@ -2274,6 +2549,118 @@ grow = [
   [23, "Select public account reads and sends for the Android host without enabling private account partitions (LLP 1172.009 E5)."],
   [1, "Select the shared Markdown label producer independently of the Apple host (LLP 1186.005 D1)."],
   [5, "Include standalone rows when comparing restored scenes and select Markdown labels within the integrated engine budget (LLP 1186.005 D1)."],
+  [38, "Mount new rows in one order and keep the rows under a condition that still holds (LLP 1190)."],
+  [54, "Direct item-0 key evaluation, pre-sized std duplicate numbering, and SizeIndex ReplaceSummary for keyed virtualized list filtering."],
+  [22, "Resolve automatic safe-area padding for Apple and share it with the style inspector (LLP 1123 D11)."],
+  [91, "Hostless tests can inspect committed sends, compare state paths, reveal controls, drive pointer handlers and dismiss a pending browser call."],
+  [88, "Android inputs and textareas draw their cursor in the app's caret-color, follow the colour scheme and return to the system cursor for auto."],
+  [45, "A form label reserves only the lines it paints and stays inside its padding, so a long word leaves no gap below a one-line label."],
+  [11, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
+  [17, "Resolve computed px terms added to a fixed length or percentage in offsets and sizes on native products."],
+  [273, "Android apps can keep a drag on its original control across sheet movement and finish it once when a dialog covers that control."],
+  [111, "Host/macos: 167 lines hand files and pictures pasted into a text field to the app's paste handler, copy them off the main thread, keep one field's pastes in order, and offer the Paste command for them."],
+  [93, "Native apps can use Forma number tokens for opacity, flex growth and press feedback even when a conditional action or component argument supplies the token."],
+  [47, "UIKit blur follows named inputs and component arguments through their evaluation frames, and a replaced label gets its frame, order and accessible name back in a recycled row."],
+  [4, "The engine decides from the node a style is mounted at whether the host needs a size that moves no layout box, so that launching an app does not search its whole plan for each computed width and height."],
+  [17, "Hold a reload's visits and the send counter of development engines in one named allocation, so that an engine without them stays within the terminal host's size (LLP 1172.006)."],
+  [124, "Apps can distinguish provisional text from a confirmed word on UIKit and get a build-time remedy on hosts without a completion signal."],
+  [1, "The shipping iOS session builds without warnings: the shared spacing reader is compiled only where something reads it."],
+  [44, "Headings in a bundled or generic font are drawn on iOS at the weight they are measured with."],
+  [7, "IOS accepts a grouped list that fills a flex row again: its default bottom padding cannot change its width."],
+  [34, "Android previews use the natural image ratio when a percentage height has no definite basis."],
+  [64, "Let a desktop host opt in to checkbox state, symbol colours and sizes, dialog facts, web links and scroll spacing (LLP 1271.000 D1)."],
+  [87, "A scrolling grid reuses unchanged thumbnail paths between replies while HTTP-only lists omit the array writer."],
+  [35, "A header can blur the content that scrolls beneath it, strongest at its top edge and fading to nothing at its bottom; neither UIKit, Android's canvas nor CSS offers a public blur of varying radius, so each host builds one, and only for an app that names the material."],
+  [39, "A read-only date or time input keeps its value on iOS and macOS."],
+  [57, "The engine decides from the changed rows whether a native navigation, tool or tab bar reads any of them, so that changing one text in an app with bars does not compare the whole scene."],
+  [24, "Native paragraphs wrap and clamp conditional and repeated links together, and admission identifies invalid mount parents and non-text runs at their declarations."],
+  [32, "Apps can update a label beside a snap pager without rebuilding unrelated snap targets."],
+  [59, "An app can choose its layout from whether a split pane is collapsed, with the same window sample that places the panes."],
+  [70, "Apps can omit fields with literal defaults in constructors, imported data and replies while apps without defaults leave the reader out of their fixed products."],
+  [21, "The scene, plan and wire carry an optional limit, so a plan without one links and sends nothing."],
+  [227, "A macOS app can switch text and regional formats together in each window and restore the system settings even when a local collection supplies the content."],
+  [6, "Move the terminal links out of core-link's crate root. The crate root passed 1,500 lines when two landings met."],
+  [171, "Anonymous request routes can serve styled HTML with settled data while CoreEngine checks guards and bounds upstream reads without mounting a native scene."],
+  [268, "A route can search with its own draft and keep the earlier visit’s results when the user goes Back."],
+  [47, "A Badge on iOS follows the surrounding colour scheme when the app supplies label ink and restores its default scheme when the app removes the ink."],
+  [70, "A macOS message reader reports clicked web links in order while keeping the message visible, retrying a busy worker and discarding links when the document retires."],
+  [50, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
+  [113, "Apps can select wrapping text, reserve hidden space beside navigation items, animate scroll offsets and blur solid indicators on UIKit."],
+  [50, "Android apps draw progress, keep button captions legible as backgrounds change, inherit requested fonts and detect unreadable animation bindings before launch."],
+  [49, "Hostless tests catch a lost key when focus moves before a reply arrives."],
+  [253, "A product links every length its source writes, whatever condition chooses it, and a check refuses a computed length that the product cannot read, at the property that computes it."],
+  [46, "Android apps include the localized link label only when a control can be a link, even when its role and destination depend on the same state."],
+  [38, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
+  [17, "Web lists keep typed text and local state with each row when a shared component displays its caller's children."],
+  [130, "The iOS builder records generated style cases and selected readers so delivery can refuse incompatible updates before publication."],
+  [26, "Android checks transition lists, gesture ownership, scale pivots and the packaged controller so apps can tell before launch which fades and slides will play."],
+  [52, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
+  [1, "Keep the workspace table in dynamic core products. The development hosts of iOS and macOS did not compile."],
+  [3, "Android apps can receive custom links in the current session and open independent document windows with matching display and input settings."],
+  [17, "A virtualized UIKit list can release offscreen rows as a fling slows while keeping its full buffer for fast movement and avoiding repeated reports for unchanged rows."],
+  [22, "Moving boxes retain only their displacements, and Linux windows fit scroll layers to the document, attach buttons with their names and requested state, and reuse virtual list captions in collection sessions."],
+  [245, "Routed editors can switch Cancel to a discard prompt while Back, Escape and interactive dismissal follow the same live button and dialog."],
+  [6, "A named image keeps its hint when the image companion supplies its artwork, and a container releases its old accessibility children when a native view takes over."],
+  [2, "A web app can shrink a departing composer independently on each axis while preserving its contents and native hosts with one scale track reject the first unequal stop."],
+  [4, "Let empty iOS header search scroll away unless pinned. Use the sticky position and zero top inset to pin search below the title."],
+  [37, "UIKit keeps the editor’s selection and composition intact when its container flattens, and Core identifies which dialog must wait for the requested blur."],
+  [17, "Mac apps follow the outer corners of buttons and materials, keep motion continuous when a scale keyframe changes and include focus, navigation and paste handling only where needed."],
+  [47, "A card can tilt and move from one drag sample while the Windows checker tells authors to omit rotation where it cannot be drawn."],
+  [90, "Apps get the source location and remedy for each unsupported video setting while Mac builds preserve other linker errors and iOS plans distinguish a missing player from an unsupported setting."],
+  [20, "Android apps receive one load or error for the bitmap still requested after a timer, dialog change, file retry or scene recovery."],
+  [32, "Keyed rows keep their own line heights, widths and borders through list and theme edits, and a refused edit preserves the last committed style choices."],
+  [20, "Check queued image presses and plain text edits against the live route so a push cannot send input to a covered page before the next frame."],
+  [197, "Existing labels and newly shown rows resolve helper-selected line heights in the active platform scale and keep their layout and saved setting when a write fails."],
+  [72, "After a list refresh, a sheet can return VoiceOver to the current control or the list heading for a deleted item while preserving keyboard focus and text selection."],
+  [97, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
+  [34, "Windows follows component calls and slot fills to find a reachable shortcut button and preserves the first change a screen reader needs to report."],
+  [15, "Move blocks out of four engine and Android files near the limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
+  [242, "Apps retain line heights assembled from optional values and shared action writes."],
+  [272, "An editor can close while the session finishes its save without sending results or handlers to a reopened editor, and static web directs authors to a root mutation when that lifetime is unavailable."],
+  [5, "An Android select opens the system menu and delivers the choice."],
+  [7, "Desktop apps can highlight a matching word across wrapped lines and writing directions while preserving each text run’s colour, opacity and spacing."],
+  [44, "A multi-window Mac app can deliver links in order to one matching window, including a window still opening, and bring it forward after the engine accepts the destination."],
+  [505, "A virtualized list keeps selection in collection order through scrolling and edits so AppKit gestures, accessibility, resource requests and batch actions use the same keys."],
+  [9, "Move the run-time link tables out of the core link library file. A source file holds at most 1,500 lines. engine/core-link/src/lib.rs had 1,497 on main, so the next change to it could not land."],
+  [106, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
+  [140, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
+  [219, "The core keeps the text of password fields out of the turn record on every way an action can copy it, and drops edits to a field that the app has made read-only."],
+  [16, "Lets a host settle root states that arrive from another device in one turn, and leaves every state alone when the turn is refused."],
+  [39, "A host can list every literal that a page may give a style, and ask whether a list holds only the rows near its port."],
+  [22, "Apps can switch search scopes with a button or native selector while keeping the mounted editor and its marked text on iOS and macOS."],
+  [79, "Apps can share a repeated arithmetic function across Contract calls while native builds include the reader only when needed and small web rows avoid a per-row cache."],
+  [35, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
+  [16, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
+  [23, "An app can read the final value of a native macOS alert checkbox on confirmation while an enabled action still runs if the checkbox becomes unavailable."],
+  [246, "Android apps follow device and local colours in editable fields, keep valid paint after refused updates and read current motion preferences when reopening a window."],
+  [29, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
+  [8, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
+  [5, "A shared library screen can switch between its list and sidebar shortcuts as the web outlet changes size while keeping the selected detail."],
+  [9, "Modal routes with declared heights open as Material bottom sheets on Android."],
+  [78, "Keyed iOS stacks can return to the selected Back menu visit with its scroll position intact while respecting shared Back controls and leaving the UIKit handler out of Mac apps."],
+  [2, "Standalone UIKit apps can request icons as rows enter a scroll view or sheet, discard readings from recycled rows and retry busy workers while shared hosts explain which build supports the handler."],
+  [218, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
+  [109, "Native apps resolve fixed Forma colours in both appearances, update text and paint together and preserve sharp transitions in gradients with wide-colour stops."],
+  [43, "Move blocks out of six engine and web files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
+  [2, "The core's plan admission names the two new kinds of field default, none and the empty list."],
+  [58, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
+  [35, "Reading charts count calendar days across clock changes, show full or narrow weekday labels and display percentages at the requested precision on native and web hosts."],
+  [5, "Say what app.ts returned when its reply is not the declared type. A function in `app.ts` that returned a wrong type failed with \"Truncated { needed: 1, available: 0 }\", whatever the mistake was."],
+  [493, "A resource over a `live` source shows other people's changes on every native host by asking again, unseen until an answer differs, and an app without one links none of it."],
+  [39, "Apple apps can show cached remote images offline, report misses after a resize and fetch the same URL when ordinary loading resumes."],
+  [69, "Hostless tests send Back to the active dialog before navigation and respect its dismissal policy even in a recycled list row."],
+  [158, "Keyed lists keep timers with each mounted child, run simultaneous callbacks in mount order and present the results in one frame."],
+  [201, "An iOS app can drive keyframes from a named scroll offset with point or percentage ranges and piecewise linear easing without sending scroll events to app code."],
+  [67, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
+  [3, "Let apps with a game world build for release again. A release product leaves out the workspace table's code unless the app has such a table."],
+  [183, "Apps can inspect ordinary form changes while engine screen reads, turn records and CLI receipts keep password edits and transformed copies private."],
+  [139, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
+  [13, "An Apple alert can assign Return to one action independently of its title, order and style and stay open when a pending edit disables that action."],
+  [1, "Android apps draw in the light or dark scheme they choose with setScheme, in every window."],
+  [105, "An iOS app's audio player reports its position and its stops to the app, moves to a time the app gives, and stays silent after the system has stopped it."],
+  [10, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
+  [30, "An anchored popover can open beside a word and keep its full width when the available space changes."],
+  [56, "A virtualized iOS list of tall rows brings in one row at a time and lets the row the reader has passed hand its views to it, so that no scroll frame builds several cards."],
 ]
 
 [[piece]]
@@ -2303,6 +2690,7 @@ grow = [
   [25, "Allow retiring a top-level pieces.toml row when every tracked file under its directory is deleted in the same change."],
   [115, "Key gate receipts by symlink targets and blocking package directories (unit-inputs-v21), enforce per-unit undeclared-input paths, purge leaked ignored files in queue integration, pass -ww to ps, harden file:// and // comment privacy scanning, and decode diff-tree lossily."],
   [9, "Distinguish unavailable external privacy categories from stale rows while requiring the full list in the queue (LLP 1172.025 B4)."],
+  [11, "Simulator checks for apps with worker calls or HTTP grants compile each app’s generated core links and archive in a private directory isolated from other builds."],
 ]
 
 [[piece]]
@@ -2592,6 +2980,8 @@ grow = [
   [112, "Prepare reproducible typed answers under the bounded interpreter (LLP 1231.000 D26)."],
   [5, "Compile packed Windows web modules against the evaluator's Wasm sysroot and check the compiler argument."],
   [4, "Carry a changed border pattern through the painted display list without altering solid paint rows."],
+  [50, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
+  [4, "If the TypeScript tools cannot be installed or started, a web check or build says so and exits with the code for the environment, whether app data, a module or an account page needed them."],
 ]
 
 [[piece]]
@@ -2831,6 +3221,12 @@ grow = [
     [174, "Share the audio stream controller between Android and Linux (LLP 1227 D3)."],
     [285, "Host Plant Life from pinned Vulkan and artwork bundles with keys, stereo output and tap feedback (LLP 1231.000 D11)."],
     [19, "Distinguish intact incompatible saves from damaged ones in the Linux provider (LLP 1231.000 D14)."],
+    [192, "Freeze a standalone game, verify its baked shaders and package a signed Metal app on macOS (LLP 1183.009 O4)."],
+  [7, "A standalone game can be packaged as a signed Mac app whose shaders and first picture were checked, and its development page shows the picture above its canvas and recovers from a failed start."],
+  [14, "When a game refuses an old save, the engine compares the shape in the save with the shape in the build to name the type and the field, so that a developer adds the field in the place that keeps players' saved values."],
+  [124, "Games can query static level boxes in array order without creating entities or storing overlapping pairs."],
+  [49, "A web game can reload a batch of edits on command and keep serving the last working page if the build fails."],
+    [236, "Report the GPU time of each pass in held native runs, matching late replies by generation, submission and pass."],
 ]
 
 [[piece]]
@@ -2873,6 +3269,7 @@ grow = [
   [29, "Report each producer’s resource pool use, lifetime peak and refusals independently."],
   [88, "Validate immutable RGBA8 mip chains, upload them once per device generation and check frame range overflow (LLP 1183.007 L7)."],
   [42, "Describe pending pipeline handles in priority order without removing them from the renderer."],
+  [27, "Report the GPU time of each pass in held native runs, matching late replies by generation, submission and pass."],
 ]
 
 [[piece]]
@@ -3260,6 +3657,20 @@ grow = [
   [220, "Take the synchronous flex fast path for bounded and minimum-sized items, static-position and childless positioned boxes, and text that clips its overflow, and refuse up front what it would decline (LLP 1186.001)."],
   [92, "Record no observations below a root's first layout until it settles between turns, and find an unobserved box's accepted fragment through its observed ancestor (LLP 1186.006)."],
   [158, "Take the cold grid fast path for min-content columns, hidden-overflow and min-height items and intrinsic questions, and reuse a grid item's natural height under a fixed min-height (LLP 1186.001)."],  [543, "Answer intrinsic questions on the cold flex and grid paths without frames, widen the natural-height proof, and cut first-layout lookups and growth (LLP 1186.001)."],  [1312, "Take the cold block and flex paths for scroll containers, wrapping rows, flex-basis columns and plain-block intrinsic questions, memoize cold intrinsics, pack interned spaces, and walk first-layout receipts directly (LLP 1186.001)."],  [520, "Route cold flex intrinsic probes through one module that also answers grid and block children, share stateless cold frames, keep small child lists inline, and reuse inflexible column items' measured fragments (LLP 1186.001)."],
+  [186, "Keep in a box's record what every run of its parent asked, so an edit stops at a box whose answers hold (LLP 1186.006)."],
+  [10, "Keep a resize's records until an edit needs them, so that a drag records only its last frame (LLP 1186.006 D6)."],
+  [6, "Lay out reversed and scrolling flex containers on the fast path, which a resize then keeps to (LLP 1186.000)."],
+  [120, "Lay the only growing item of a column out once, at its final height, so that a resize does not repeat the chain of such items (LLP 1186.007 E10)."],
+  [154, "Put an edited box's new layout in the answers of the boxes above it, and keep from one resize to the next what a search below a box found (LLP 1186.006, 1186.007 E11)."],
+  [25, "Size a contained image from the sizes its style gives, once its host has measured it, without passing the image's own ratio to the boxes around it (LLP 1186.000)."],
+  [414, "Place blocks under legacy text alignment, and find the gap between floats that Chromium takes for a box or a line, including floats whose edges cross and floats without height (LLP 1186.000 S4.2, S4.4, S7.2)."],
+  [119, "Keep per box whether its style suits the cold flex path, so that a first layout does not ask again, and store what a resize replaces once for its root and in smaller records (LLP 1186.006 D6)."],
+  [170, "Release, compare and store the layouts a resize replaces with fewer steps and allocations, and keep the rows of a list as places where an edit can stop (LLP 1186, 1186.006)."],
+  [3, "Hold a stretched item with a preferred ratio at the width of its content in a row of definite height, as Chromium does (LLP 1186.000 S5.7)."],
+  [212, "Choose the breaks of balanced flex lines, and resolve the gaps and limits of ordinary wrapping at the fitted width as Chromium does (LLP 1186.000 S5.3)."],
+  [11, "Pass, on a text edit, the boxes that only add up the heights of their children, and write a changed pixel size without deriving what cannot change (LLP 1186.006)."],
+  [52, "Lay out only the changed items of a long column of given height after an edit, answer an automatic size where a flex item's box is read, and keep the former answer of a held box without a copy (LLP 1186.006)."],
+  [26, "Tables size captions against the used columns, padding, borders and spacing so percentage margins stay aligned when the table changes width."],
 ]
 
 [[piece]]
@@ -3362,6 +3773,15 @@ grow = [
   [37, "Carry the view reader edge mask and generation through the layout driver (LLP 1263.000 D2)."],
   [12, "Track changes to the reporting axis in the existing layout flags (LLP 1172.002 E7)."],
   [2, "Carry the host’s local list margin with the controller allocation (LLP 1263.004 D6)."],
+  [7, "Android previews use the natural image ratio when a percentage height has no definite basis."],
+  [7, "Native text-transform: capitalize finds words as browsers do, so an app shows Don't rather than Don'T."],
+  [25, "Let empty iOS header search scroll away unless pinned. Use the sticky position and zero top inset to pin search below the title."],
+  [5, "Mac apps follow the outer corners of buttons and materials, keep motion continuous when a scale keyframe changes and include focus, navigation and paste handling only where needed."],
+  [3, "Move blocks out of four engine and Android files near the limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
+  [14, "An editor can close while the session finishes its save without sending results or handlers to a reopened editor, and static web directs authors to a root mutation when that lifetime is unavailable."],
+  [3, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
+  [10, "Keyed lists keep timers with each mounted child, run simultaneous callbacks in mount order and present the results in one frame."],
+  [24, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
 ]
 
 [[piece]]
@@ -3447,6 +3867,10 @@ grow = [
   [72, "Apply local AppKit safe areas to WebKit viewport limits and retire heights measured at obsolete widths (LLP 1253.002 D6)."],
   [77, "Keep fixed WebKit content inside the local iOS safe area and preserve full-bleed pages (LLP 1263.000 D2)."],
   [59, "Refresh the iOS embed height on WebKit reflow and discard superseded document readings (LLP 1263.000 D2)."],
+  [109, "Maps keep the camera, credits and controls above a bottom card as the map scrolls, resizes or crosses a safe edge."],
+  [118, "An iOS app can filter a file input without registering as a document opener and let a Swift provider read its selection for one cancellable operation."],
+  [116, "A Contract resource can repeat a local query when inputs change or a page advances, discard stale replies and reject a provider that would repeat a write."],
+  [206, "The optional audio provider lets apps schedule overlapping samples on one playback clock and read the current take on standalone iOS, Android and web."],
 ]
 
 [[piece]]
@@ -3493,6 +3917,7 @@ grow = [
   [27, "Validate gestureTakeCommits array lengths with checked_mul/jint::try_from and delete per-commit JNI local references in android/session."],
   [13, "Make ExactDelivery.close() atomic via AtomicLong and preserve primary stageBlobStream IOExceptions via try-with-resources."],
   [3, "Discard the retired node’s native gesture feedback and motion values."],
+  [193, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
 ]
 
 [[piece]]
@@ -3571,6 +3996,30 @@ grow = [
   [37, "Release URL commands after a successful frame acknowledgement or a command-only turn (LLP 1247.000 D2)."],
   [92, "Send the active gradient ramp to Android when the gradient or its colour scheme changes (LLP 1066)."],
   [109, "Project Table::ButtonFace wire tag 7, glass/corner fallbacks, RTL alignment/placement, and stacked/padded button captions on Android (LLP 1069.011.001)."],
+  [59, "Android inputs and textareas draw their cursor in the app's caret-color, follow the colour scheme and return to the system cursor for auto."],
+  [6, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
+  [5, "An app can play a video or a sound that it saved in its own folders, with the same path checks as a saved photo."],
+  [123, "Android apps can keep a drag on its original control across sheet movement and finish it once when a dialog covers that control."],
+  [5, "The Android library links on a Mac again: the thread affinity call is compiled only where the system has it."],
+  [50, "Android apps read the Remove animations setting before their first frame and follow it when it changes."],
+  [8, "Android follows the visible page's status bar style and draws a box's outer shadow, each linked only into an app that declares it."],
+  [48, "Mark the tab list that a host with the optional controls can show as platform tabs, take the drawn one off the page there, and decide the room under the bar again with each page, scroll extent and padding (LLP 1209.005 D1)."],
+  [41, "A header can blur the content that scrolls beneath it, strongest at its top edge and fading to nothing at its bottom; neither UIKit, Android's canvas nor CSS offers a public blur of varying radius, so each host builds one, and only for an app that names the material."],
+  [7, "Android content moves with the software keyboard frame by frame."],
+  [15, "Android has no callback for a composition that ends without replacing text, so the field filter follows what the composition typed and trims only that when it ends."],
+  [83, "Android apps draw progress, keep button captions legible as backgrounds change, inherit requested fonts and detect unreadable animation bindings before launch."],
+  [14, "An app's haptic(kind) actions play touch feedback on Android, through a class, a JNI call and a package check that only an app with such an action carries."],
+  [17, "Android apps receive one load or error for the bitmap still requested after a timer, dialog change, file retry or scene recovery."],
+  [5, "Compile Android apps that show no image. An Android app without images did not compile."],
+  [3, "Keep the Android motion encoder in a file of its own. android/hybrid/src/delta.rs is at the 1,500-line limit, so the next change to it cannot land."],
+  [79, "An Android select opens the system menu and delivers the choice."],
+  [41, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
+  [113, "Android apps follow device and local colours in editable fields, keep valid paint after refused updates and read current motion preferences when reopening a window."],
+  [39, "Gesture sessions follow the system motion preference so a swipe tracks the finger and reaches its release target immediately when reduced motion is on."],
+  [28, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
+  [227, "Modal routes with declared heights open as Material bottom sheets on Android."],
+  [30, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
+  [82, "Android apps draw in the light or dark scheme they choose with setScheme, in every window."],
 ]
 
 [[piece]]
@@ -3593,6 +4042,29 @@ grow = [
   [13, "Give the release wrapper and staged plan precedence in Cargo."], [42, "Bind the wrapper and handle both Cargo plan settings in 41 lines, with one line from the integrated catalogue check."], [14, "Read the Cargo plan setting from the resolved env table as JSON."], [2, "Take the app and ceiling an APK is built from, and the manifest its library is exported for."], [30, "Sign an APK only when Hello's build script admitted the plan it stages."], [2, "Enable android+relr dynamic relocation packing in android/tool/src/build.rs."], [215, "Link opt-in delivery through exact-android-hello, measure it against its own ledger row, and build it hourly, per LLP 1172.014."], [14, "Link the manifest the app's resolved module slices contribute to, per LLP 1172.008 E10."], [568, "Package the game: ExactSurfaceActivity, libexact_surface.so linked for Android, and each game's baked Vulkan bundle as an asset, signed with a development key kept outside the tree, made owner-only and never the published package, and verified from the signed package's own entries by name, storage, the Activity's class, bundle framing and the host's decode, load alignment, exports and needed libraries, badging with target API 35, and signature, per LLP 1183.014 N11, N12, N13."], [1, "Pass --cfg=exact_baked_shaders when building release libexact_surface.so (LLP 1221.000 D3.1)."], [594, "Add two-stage, race-free, non-circular verify-hybrid command and W1 tests for hybrid and embedded-world APKs (LLP 1224.000 D3)."], [16, "Hold the game's sole Activity in the display's natural orientation and refuse a signed package with missing/rotating orientation or duplicate activity/application elements, read through one manifest-tree attribute reader shared with the native-extraction check (LLP 1183.014 N7)."], [9, "Admit the local-dev origin rewrite asset in a hybrid APK only with --allow-cleartext (LLP 1224.000 D3)."], [413, "Add canonical fail-closed app.json worlds parser, gen-world-table generator, cross-world symbol isolation checks, and W1 tests (LLP 1225.001 D2)."], [85, "LLP 1226.001 D3: Android world_table and hybrid_verify support for opt-in EXASBND1 world assets"], [14, "LLP 1227 D3: wire open_aaudio_stream into generated exact-android-world-table Library::open_audio"], [1, "Name libaaudio.so among the libraries the platform provides to the game package, which links it since AAudio landed (LLP 1183.014 N13)."], [2, "LLP 1232.002 D2: refuse raw @compute and @workgroup_size WGSL markers in Android hybrid release binaries in android/tool/src/hybrid_verify.rs."], [10, "Widen Android hybrid_verify.rs WGSL markers with 10 high-specificity binding and helper tokens (LLP 1233.000 D1.6)."], [50, "Allow hybrid APK verification to fall back from Android platform TARGET_SDK to the highest installed platforms/android-N (N >= TARGET_SDK) while preserving the strict pin for Hello and game builds."], [40, "Allow bundled local image assets under assets/app_assets/ in hybrid APK verification with preserved <=16 non-image entry bound, uncompressed-size empty check, and path traversal/extension validation."], [19, "LLP 1239 D3: support [package.metadata.exact.world] capabilities = true in android/tool/src/world_table.rs."], [7, "LLP 1239 D3: dispatch vector-swarm Vulkan shader bundle verification in android/tool/src/hybrid_verify.rs."], [37, "Add gen-launch-exls CLI and hybrid_verify.rs EXLS v1 allowlist, digest verification, and P9 zero-launch enforcement (LLP 1240.002 D3)."], [7, "LLP 1244 D1: verify P9 zero-world DEX isolation for ExactWorldGlyphs in android/tool/src/hybrid_verify.rs."], [1, "Dispatch chronobounce Vulkan shader bundle verification in android/tool/src/hybrid_verify.rs."], [38, "Allow uncompressed bundled .mp4/.m4v assets under assets/app_assets/ with per-clip and total size caps and seeded tests in android/tool/src/hybrid_verify.rs (LLP 1042)."], [48, "Allow uncompressed bundled .ttf/.otf font assets and JSON-validated assets/font-stacks.json with per-file/total caps and seeded tests in android/tool/src/hybrid_verify.rs (LLP 1019)."], [8, "Require uncompressed storage for assets/app.plan and assets/font-stacks.json in verify-hybrid so JSON and EXLS plan-digest validation always run."], [24, "Unify all 5 built-in worlds in check_surface_world_isolation and switch verify-hybrid check_cleartext to a fail-closed allowlist."], [97, "Bake and verify SVG assets against the compiled plan (LLP 1115.003)."], [92, "Check plan, bytecode and Android native entry points together (LLP 1208)."], [238, "Check palette selection against the Android package and source plan (LLP 1095)."], [13, "Refuse missing project directories and unreadable or non-file app manifests in hybrid verification."],
   [2, "Verify P9 WallClockNative class and JNI export parity against exactTime() plans (LLP 1027.000.000)."],
   [18, "Stage Android URL grants and verify both sides of the selected JNI bridge (LLP 1247.000 D2)."],
+  [1, "Android content moves with the software keyboard frame by frame."],
+  [14, "Apps can open source links in Safari or a Custom Tab and resume on dismissal while apps that never open links omit the provider and browser queries."],
+  [7, "Apps can omit fields with literal defaults in constructors, imported data and replies while apps without defaults leave the reader out of their fixed products."],
+  [2, "The package check names the stub that a build without a limit compiles."],
+  [6, "Android apps draw progress, keep button captions legible as backgrounds change, inherit requested fonts and detect unreadable animation bindings before launch."],
+  [67, "Android apps can use a library’s raw resources and ship each license text once, with APK verification that catches missing or changed notices."],
+  [369, "Android apps share one locked library runtime and package only the features, queries, metadata and private activities they approve."],
+  [6, "An app's haptic(kind) actions play touch feedback on Android, through a class, a JNI call and a package check that only an app with such an action carries."],
+  [1, "Android checks transition lists, gesture ownership, scale pivots and the packaged controller so apps can tell before launch which fades and slides will play."],
+  [45, "Android apps can receive custom links in the current session and open independent document windows with matching display and input settings."],
+  [95, "Voice note apps can show the live peak from the active microphone and stop sampling when the view unsubscribes."],
+  [1, "Android text fields use their local colour scheme for the cursor and selection while apps without scoped fields omit the editor tint code."],
+  [21, "Apps that speak text can discover Android speech engines without granting visibility to unrelated services."],
+  [133, "Direct Android APKs carry the app’s version and build number, and Android checks, build plans and signed package verification enforce the same values before publication."],
+  [1, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
+  [2, "An Android select opens the system menu and delivers the choice."],
+  [30, "Android setup checks Kotlin and Python as the build does, and the build uses the JDK that setup accepted."],
+  [2, "Apps can share a repeated arithmetic function across Contract calls while native builds include the reader only when needed and small web rows avoid a per-row cache."],
+  [1, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
+  [533, "Android apps can approve SDK components, keep their entry points through shrinking and verify the signed package and manifest against those approvals."],
+  [4, "An app with a `live` source links the decoder that reads it."],
+  [343, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
+  [2, "A Contract resource can repeat a local query when inputs change or a page advances, discard stale replies and reject a provider that would repeat a write."],
 ]
 
 [[piece]]
@@ -3628,6 +4100,7 @@ grow = [
   [74, "Bind selection to the observed activation and admit verified staged data before publication (LLP 1172.014 E3 and E5)."],
   [49, "Verify the content addressed Linux packages before invoking the presenter check (LLP 1209.002.000 D3)."],
   [100, "Check caller input against the pinned selection before recording a boot attempt (LLP 1172.014 E3)."],
+  [120, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
 ]
 
 [[piece]]
@@ -3717,6 +4190,7 @@ seeded = "cargo test -p exact-windows-form seeded_"
 interface = "host/windows/form/src/lib.rs"
 ceiling = 2854
 grow = [
+  [13, "Bring a pending save forward when leaving a document app and keep failed saves paused (LLP 1197 D6)."],
   [57, "Enable text drops on a writable Windows document outside modal operations and reserve edit capacity (LLP 1197 D6)."],
   [66, "Validate a filtered set of note names before reading any child, reuse the pinned directory and stop on close (LLP 1197 D6)."],
   [3, "Order Markdown names for display after the folder limits and before assigning selection keys (LLP 1197 D6)."],
@@ -3784,6 +4258,10 @@ grow = [
   [19, "Build the Notes executable with its matching editor and search plans while retaining separate plans for the form runner (LLP 1197 D6)."],
   [17, "Restore the original note names with their directory handle after a group search without reopening the folder (LLP 1197 D6)."],
   [82, "Search saved text on the directory worker and keep only the confirmed group of matching snapshots and the next position (LLP 1197 D6)."],
+  [17, "A form label reserves only the lines it paints and stays inside its padding, so a long word leaves no gap below a one-line label."],
+  [318, "A Windows form lists its fixed commands in a native menu bar, where they share shortcuts with the focused field and with the standard Edit commands."],
+  [9, "Set the opt-in features that the shared field editor now requires (LLP 1271.002 D1)."],
+  [2, "Desktop apps can highlight a matching word across wrapped lines and writing directions while preserving each text run’s colour, opacity and spacing."],
 ]
 
 [[piece]]
@@ -3803,6 +4281,8 @@ seeded = "cargo test -p exact-windows-editor seeded_"
 interface = "host/windows/editor/src/lib.rs"
 ceiling = 4989
 grow = [
+  [2, "Map link editing to the shared Markdown command (LLP 1197 D2)."],
+  [5, "Join inline markers and list prefixes in a single undoable split (LLP 1197 D2)."],
   [4, "Map both indentation commands to shared Markdown edits (LLP 1197 D2)."],
   [3, "Refuse a text drop while the editor has undelivered changes (LLP 1197 D2)."],
   [36, "Locate the insertion marker in a visible editor without moving the selection during a drag (LLP 1197 D2)."],
@@ -3872,7 +4352,30 @@ grow = [
   [40, "Continue one short Markdown list item with a bounded parse and an atomic text store edit (LLP 1197 D2)."],
   [66, "Apply one UTF-16 replacement to the accepted Windows draft and restore its selection on undo and redo (LLP 1197 D2)."],
   [46, "Check a Windows edit target and byte limit and select the next original match in the same undo group (LLP 1197 D2)."],
+  [353, "Reconcile typing with app writes by revision and give fields the page's fonts, colours and scale (LLP 1271.002 D3 and D4)."],
+  [1, "The editor over a field follows the text size chosen in the system's settings."],
 ]
+
+[[piece]]
+path = "host/windows/api"
+check = "cargo test -p exact-windows-api"
+seeded = "cargo test -p exact-windows-api seeded_"
+interface = "host/windows/api/src/lib.rs"
+ceiling = 1065
+
+[[piece]]
+path = "host/windows/app"
+check = "cargo test -p exact-windows-app --features script"
+seeded = "cargo test -p exact-windows-app --features script seeded_"
+interface = "host/windows/app/src/lib.rs"
+ceiling = 445
+
+[[piece]]
+path = "host/windows/raster"
+check = "cargo test -p exact-windows-raster"
+seeded = "cargo test -p exact-windows-raster seeded_"
+interface = "host/windows/raster/src/lib.rs"
+ceiling = 153
 
 [[piece]]
 path = "host/windows"
@@ -3881,6 +4384,11 @@ seeded = "cargo test -p exact-windows seeded_"
 interface = "host/windows/src/lib.rs"
 ceiling = 500
 grow = [
+  [2, "Allow horizontal root navigation with per-button keys and enable it for Player (LLP 1197 D1)."],
+  [-3, "Share the Markdown command table between the menus and format bar (LLP 1197 D2)."],
+  [2, "Expose Markdown link editing in both menus and on Ctrl+K (LLP 1197 D2)."],
+  [1, "Let Files use the full-screen shortcut for folder and picture previews (LLP 1197 D1)."],
+  [94, "Let an opted-in window fill its monitor and restore its previous placement with F11 or Escape (LLP 1197 D1)."],
   [2, "Let a document change indentation from the Format menu (LLP 1197 D2)."],
   [298, "Receive a bounded Unicode copy at the marked insertion point of an opted-in Windows field (LLP 1197 D2)."],
   [142, "Offer a blank document in the Windows Open dialog and start Sheet without reading a file (LLP 1197 D1)."],
@@ -4010,6 +4518,30 @@ grow = [
   [147, "Publish visible slider values and deliver validated adjustments through the window command queue (LLP 1197 D5)."],
   [148, "Expose Windows slider ranges, edits and value changes to UI Automation (LLP 1197 D5)."],
   [57, "Keep optional playback clock updates from expiring queued Windows accessibility commands (LLP 1197 D5)."],
+  [236, "Load declared GET sources and follow one native input through tabs and branches in the plain runner (LLP 1197 D1 and D2)."],
+  [135, "Fetch, decode and keep pictures named by URL in the plain runner (LLP 1197 D1)."],
+  [66, "Files opens HEIC and AVIF photos through the decoder installed in Windows, with a size limit before any pixel is copied."],
+  [156, "One optional system-wide shortcut: which button may own it, its registration with Windows and its route to that button's command (LLP 1197 D5)."],
+  [21, "The window and the fixed form copy a CPU frame through one function that checks its size first."],
+  [11, "Exact build windows packs Hello and its plan into one executable and lets it admit the plan before it replaces the previous one."],
+  [6, "A Rust host can link one consented still of every display through an optional feature."],
+  [329, "A Windows app can draw its page into the title bar, where its buttons keep their clicks, the space beside them moves the window and the system buttons stay visible."],
+  [10, "A Windows form lists its fixed commands in a native menu bar, where they share shortcuts with the focused field and with the standard Edit commands."],
+  [1161, "Publish the page as a UI Automation tree and run its actions (LLP 1271.006)."],
+  [890, "Edit plain, password and search fields in one shared editor over the page (LLP 1271.002 D1 to D4)."],
+  [430, "Measure and draw mixed runs, families, spacing and clamped lines with DirectWrite, and keep visible layouts (LLP 1271.007 D1 to D3)."],
+  [390, "Open, place, title and close an app's window, and report its first frame (LLP 1271.001 D3 and LLP 1271.005 D1)."],
+  [250, "Show an app's packaged pictures, symbols and vectors (LLP 1271.003)."],
+  [160, "Follow the system's text size, contrast theme, clock and zone (LLP 1271.004 D2 and LLP 1271.005 D4)."],
+  [108, "Keep an app's sample rows on this computer (LLP 1271.004 D4)."],
+  [94, "Offer a select's options in a system menu (LLP 1271.002 D5)."],
+  [70, "Windows follows component calls and slot fills to find a reachable shortcut button and preserves the first change a screen reader needs to report."],
+  [40, "Password fields keep their length limit and read-only state, menus tell a screen reader whether they are open, and a window finishes saving before the session ends."],
+  [49, "Desktop apps can highlight a matching word across wrapped lines and writing directions while preserving each text run’s colour, opacity and spacing."],
+  [4, "A Windows app opens each window from the plan it inspected when it loaded, and text drawn by the system still finds every pixel of a frame that was one colour."],
+  [17, "The plan runner checks a plan, and a field's label, length limit and first value, without opening a window. A web picture that finishes loading wakes the window of an app without data requests."],
+  [4, "Leave hidden text out of names and button captions. On Windows, a list row takes its name from the text inside it when it has no label."],
+  [7, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
 ]
 
 [[piece]]
@@ -4287,6 +4819,32 @@ grow = [
   [53, "Share numeric slider values and explicit adjustments with desktop accessibility clients (LLP 1197 D1, LLP 1231.000 D22)."],
   [117, "Keep bounded Undo and Redo history in direct Wayland text fields and restore the selection with each edit (LLP 1231.000 D3)."],
   [6, "Focus enabled sliders by keyboard from desktop accessibility commands (LLP 1197 D5)."],
+  [17, "Share the declared read workers with a display that has no desktop presenter (LLP 1197 D1)."],
+  [22, "Ask a still picture provider once while its source stays mounted (LLP 1197 D1)."],
+  [35, "Follow one touch contact from its start in the direct window (LLP 1231.000 D3)."],
+  [2318, "Draw pictures, scrolling areas and the window frame in the direct Wayland presenter, the default for plans it can show whole (LLP 1231.000 D3, LLP 1197 D1)."],
+  [107, "Direct CPU presenters soften visible content beneath glass while keeping borders and labels sharp as the box scrolls."],
+  [14, "Linux averages the pixels of a picture drawn much smaller than its size, so photo thumbnails do not shimmer."],
+  [28, "Place GTK text at the size the engine measured, so scrolling and resizing do not measure it again (LLP 1231.000 D3)."],
+  [377, "Paint a dialog's surface, and give each part of the shared painter its own entry for a host to select (LLP 1271.005 D2)."],
+  [460, "Follow the mouse over scroll bars, hover styles, sticky boxes and snap points (LLP 1271.002 D5 and LLP 1271.005 D4)."],
+  [330, "Draw and change checkboxes, switches, sliders, selects and progress bars (LLP 1271.002 D5)."],
+  [370, "Ask for, measure and paint pictures, symbols and vectors, and report each result once (LLP 1271.003 D1 and D2)."],
+  [205, "Give a field its place, colours and hint (LLP 1271.002 D1 and D2)."],
+  [186, "Name every painted colour once, for light, dark and contrast themes (LLP 1271.005 D4)."],
+  [103, "Contain focus in a dialog and answer Escape (LLP 1271.005 D2)."],
+  [93, "Read the date, zone, locale and platform for an app (LLP 1271.004 D2)."],
+  [206, "A server can compile a Contract once and export stills or video frames with matching pixels and accessibility trees without opening a display."],
+  [37, "Moving boxes retain only their displacements, and Linux windows fit scroll layers to the document, attach buttons with their names and requested state, and reuse virtual list captions in collection sessions."],
+  [11, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
+  [62, "A dialog opened by an action gives the focus back to its button, focus stays inside an open dialog, and blur leaves any control."],
+  [210, "Desktop apps can highlight a matching word across wrapped lines and writing directions while preserving each text run’s colour, opacity and spacing."],
+  [65, "Scroll bars, keys and the wheel move the scroller on top and rest on the next snap position when the scroller holds all of them, and a button's symbol stands where the page puts it."],
+  [3, "A hidden run inside a paragraph is neither measured, drawn nor spoken on any native host."],
+  [8, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
+  [1, "An app with a `live` source is admitted with the decoder that reads it."],
+  [198, "Linux apps with the delivery grant can post, replace and withdraw session reminders through the desktop portal while other apps keep their existing presenter and dependencies."],
+  [74, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
 ]
 
 [[piece]]
@@ -4364,6 +4922,12 @@ grow = [
   [10, "Validate each distinct PNG once and charge each path against both bundle limits (LLP 1231.000 D3)."],
   [11, "Expand PNG rows into the final pixel buffer while preserving interlace order (LLP 1231.000 D3)."],
   [50, "Expand checked opaque PNGs into native pixels and preserve RGBA for catalogue callers (LLP 1231.000 D3)."],
+  [2, "An app can choose its layout from whether a split pane is collapsed, with the same window sample that places the panes."],
+  [3, "A macOS app can switch text and regional formats together in each window and restore the system settings even when a local collection supplies the content."],
+  [1, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
+  [13, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
+  [12, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
+  [13, "Linux apps with the delivery grant can post, replace and withdraw session reminders through the desktop portal while other apps keep their existing presenter and dependencies."],
 ]
 
 [[piece]]
@@ -4752,6 +5316,51 @@ grow = [
   [53, "Apply AppKit list placements from the scene and send gesture notices and answers before scroll reports (LLP 1172.002.001 D2, D3)."],
   [348, "Apply AppKit range edits, report field and document selections, and measure visible glyphs (LLP 1252 D3 and LLP 1258.001 D3.1)."],
   [-110, "Share Swift source selection with UIKit and reserve 250 recovered lines for AppKit changes (LLP 1252 D1)."],
+  [5, "Five lines let a click in an empty toolbar strip under a transparent title bar reach the content that draws there."],
+  [10, "Gives a Mac app the standard Hide, Hide Others and Show All commands and returns their shortcuts when an app's own command for the same keys cannot act."],
+  [17, "18 lines draw the focus ring in the shape a button shows, read a glass button's radius, and ask AppKit for a new ring when a focused button changes shape."],
+  [63, "69 lines pack an app's own template icons into its build and draw them, in their tint, wherever an image, button, toolbar item or menu bar item names a symbol."],
+  [34, "Play scale keyframes on AppKit about the centre of the placed view, and start an exit from the scale on screen (LLP 1252 D3)."],
+  [26, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
+  [209, "167 lines hand files and pictures pasted into a text field to the app's paste handler, copy them off the main thread, keep one field's pastes in order, and offer the Paste command for them."],
+  [74, "Gives a Mac app that declares Japanese the standard menus in Japanese, and finds a standard menu by a fixed identifier so that a translated title never decides where a command goes."],
+  [11, "On iOS and Mac, Back follows the interface direction and uses the system’s localized name or the app’s current accessibility label."],
+  [1, "Keep Mac draft text visible across appearance changes. AppKit can refresh the session while the editor still reports its previous appearance."],
+  [1, "The table of selected features names each one, also those that macOS does not have."],
+  [24, "A macOS app can switch text and regional formats together in each window and restore the system settings even when a local collection supplies the content."],
+  [82, "A macOS message reader reports clicked web links in order while keeping the message visible, retrying a busy worker and discarding links when the document retires."],
+  [104, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
+  [22, "Shows the text after a page's heading as the subtitle of the Mac window or sheet, where the title bar covers the header, and links that code only for an app that may have such a text."],
+  [63, "Mac apps can emphasize a primary action in the system accent and keep native button feedback, selection and keyboard behavior."],
+  [170, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
+  [1, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
+  [124, "Mac apps follow the outer corners of buttons and materials, keep motion continuous when a scale keyframe changes and include focus, navigation and paste handling only where needed."],
+  [146, "Mac apps can bundle a stdio helper and serve local MCP calls over a private socket with separate consent for connections and approval for writes."],
+  [16, "Apps get the source location and remedy for each unsupported video setting while Mac builds preserve other linker errors and iOS plans distinguish a missing player from an unsupported setting."],
+  [32, "Stores where a window opened with a target name was closed, and keeps a window's top edge when its page covers the title bar or attaches a toolbar, so that the window reopens in the same place."],
+  [1, "iOS apps can keep a live heading beside Back and show accessible menu sections with symbols and subtitles while macOS omits the UIKit presenter."],
+  [155, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
+  [137, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
+  [11, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
+  [166, "A multi-window Mac app can deliver links in order to one matching window, including a window still opening, and bring it forward after the engine accepts the destination."],
+  [1, "A virtualized list keeps selection in collection order through scrolling and edits so AppKit gestures, accessibility, resource requests and batch actions use the same keys."],
+  [118, "An empty Apple time input shows a clock and keeps its suggested minute in a native editor until the user accepts it."],
+  [1, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
+  [1, "Names the watch state switch among those that a macOS build leaves off."],
+  [92, "Apps can switch search scopes with a button or native selector while keeping the mounted editor and its marked text on iOS and macOS."],
+  [1, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
+  [67, "An app can read the final value of a native macOS alert checkbox on confirmation while an enabled action still runs if the checkbox becomes unavailable."],
+  [70, "A routed form can request a width, fit its content when the window narrows and regain the requested width when space returns while respecting a manual resize on macOS."],
+  [2, "A hidden run inside a paragraph is neither measured, drawn nor spoken on any native host."],
+  [28, "Publish a macOS line's baseline where its glyphs stand. A label on one line published the fraction that its fonts report: 16.29 points for 14-point text in a 22-point line, and 15.47 for 16-point text with no line height."],
+  [12, "Gesture sessions follow the system motion preference so a swipe tracks the finger and reaches its release target immediately when reduced motion is on."],
+  [28, "Press a macOS control with the click that activates its window. A click on a button in an inactive window only activated the window, so the button needed a second click."],
+  [183, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
+  [140, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
+  [1, "Keyed iOS stacks can return to the selected Back menu visit with its scroll position intact while respecting shared Back controls and leaving the UIKit handler out of Mac apps."],
+  [6, "Keep thin AppKit box borders visible on small boxes and across display and zoom changes while avoiding redraws when the painted width stays the same."],
+  [57, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
+  [54, "An anchored popover can open beside a word and keep its full width when the available space changes."],
 ]
 
 [[piece]]
@@ -4829,7 +5438,7 @@ path = "engine/origin-state"
 check = "cargo test -p exact-origin-state"
 seeded = "cargo test -p exact-origin-state seeded_"
 interface = "engine/origin-state/src/lib.rs"
-ceiling = 3200
+ceiling = 3253
 
 [[piece]]
 path = "game/fixtures/vector-swarm"
@@ -4852,6 +5461,13 @@ check = "cargo test --manifest-path game/Cargo.toml -p chronobounce"
 seeded = "cargo test --manifest-path game/Cargo.toml -p chronobounce seeded_"
 interface = "game/fixtures/chronobounce/src/lib.rs"
 ceiling = 2000
+
+[[piece]]
+path = "engine/list-index"
+check = "cargo test -p exact-list-index"
+seeded = "cargo test -p exact-list-index seeded_measurement_for_a_replaced_row_is_refused"
+interface = "engine/list-index/src/lib.rs"
+ceiling = 900
 
 [[piece]]
 path = "engine/scroll-placement"

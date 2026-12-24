@@ -26,7 +26,10 @@ mod ledger;
 mod native_views;
 #[path = "../../hybrid/compile/plan.rs"]
 mod plan;
-pub use plan::{needs_child_order, read_plan};
+pub use plan::{
+    needs_child_order, needs_gestures, needs_material_backdrop, read_plan, reads_viewport_scheme,
+    uses_ime,
+};
 mod verify;
 mod world_table;
 
@@ -76,6 +79,29 @@ pub fn preflight() -> Result<()> {
     sdk::Sdk::resolve(&workspace()?, true).map(drop)
 }
 
+/// An `exactTime()` record carries `utcOffset` by default, so look for a read of that field or of the whole record.
+pub fn reads_utc_offset(plan: &exact_plan::Plan) -> bool {
+    use exact_plan::Opcode;
+    let mut found = false;
+    plan.each_code(&mut |code| {
+        let mut ops = exact_plan::bytecode::instructions_of(plan.code_at(code))
+            .flatten()
+            .peekable();
+        while let Some(op) = ops.next().filter(|_| !found) {
+            if op.op != Opcode::LoadResource {
+                continue;
+            }
+            let row = &plan.resources[op.args[0] as usize];
+            let offset = plan.field_index(row.ty, "utcOffset");
+            let field = ops.peek().filter(|next| next.op == Opcode::Field);
+            found = plan.str(row.source) == exact_origin_state::time::SOURCE
+                && offset.is_some()
+                && field.is_none_or(|field| Some(field.args[0] as usize) == offset);
+        }
+    });
+    found
+}
+
 pub fn uses_single_line_inputs(plan: &exact_plan::Plan) -> bool {
     use exact_core_plan::{node_bindings, vocab::NodeType, vocab::PropId, BindingKey};
     plan.nodes.iter().any(|node| {
@@ -86,14 +112,15 @@ pub fn uses_single_line_inputs(plan: &exact_plan::Plan) -> bool {
 }
 
 pub use build::build;
+pub use delivery::stage_delivery;
 pub use game::{
     build_game, build_game_with_key, game_signer, verify_bundles, verify_game_apk, GameSizes,
 };
 #[cfg(windows)]
 pub use hybrid_verify::{bundled_image, check_resource_plan, package_hybrid, package_hybrid_to};
 pub use hybrid_verify::{
-    check_hybrid_entries, minimum_sdk, parse_verify_hybrid_args, verify_hybrid_apk, HybridSizes,
-    HybridVerifyOptions,
+    check_hybrid_entries, check_play_input, hybrid_settings, minimum_sdk, parse_verify_hybrid_args,
+    verify_hybrid_apk, HybridSizes, HybridVerifyOptions,
 };
 pub use native_views::{check_manifests, stage_android_native_views, stage_hybrid};
 pub use world_table::{

@@ -172,7 +172,7 @@ component App
     .unwrap();
     let mut request = support::options(&app, &temp.path().join("release"));
     let entry = app.join("app.contract");
-    let navigation = ("property navigationKey needs its structural projection", 8);
+    let navigation = ("property disabled is not supported on main", 8);
     let row = ("property disabled is not supported on div", 16);
     let check = |input: &str, expected: &[(&str, usize)]| {
         std::fs::write(&entry, input).unwrap();
@@ -199,15 +199,21 @@ component App
         }
     };
 
-    // The snapshot projects the authored row directly (LLP 1230, Wave 5C).
-    check(source, &[navigation, row]);
-    check(&source.replace(" disabled=true", ""), &[navigation]);
+    check(
+        &source.replace("main navigationKey", "main disabled=true navigationKey"),
+        &[navigation, row],
+    );
+    check(source, &[row]);
 
-    request.development = true;
-    request.out = temp.path().join("development");
-    let development = exact_static_web::build(&request);
-    assert_eq!(development.exit_code, 0, "{:?}", development.findings);
-    assert!(request.out.join("index.html").is_file());
+    std::fs::write(&entry, source.replace(" disabled=true", "")).unwrap();
+    for development in [false, true] {
+        request.development = development;
+        request.out = temp.path().join(development.to_string());
+        let result = exact_static_web::build(&request);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+        assert!(html.contains(">Open detail</div>"));
+    }
 }
 
 /// A seed is refused when it adds a difference its unseeded case does not have.

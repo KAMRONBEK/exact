@@ -49,7 +49,9 @@ fn menu_interaction_predicate_only_scans_when_a_provider_is_selected() {
         );
         let mut routed = String::new();
         sources.clear();
-        hooks.select_menus(&mut routed, &mut sources, true, true, false, false);
+        hooks.select_menus(&mut routed, &mut sources, true, true, false, true);
+        assert!(routed.contains("host.buttonSymbol"));
+        assert!(!plain.contains("host.buttonSymbol"));
         assert!(routed.contains("BarPop.settle(host, accepted)"));
         for file in ["BarMenu.swift", "BarSelection.swift", "ButtonMenu.swift"] {
             assert!(sources.iter().any(|s| s.ends_with(file)), "{file}");
@@ -156,7 +158,7 @@ fn invoker_code_is_selected_independently_of_dialogs() {
             ..Default::default()
         };
         archive
-            .emit_links(&plan, false, Some(true), false, &mut Vec::new())
+            .emit_links(&plan, false, Some(true), false, &mut Default::default())
             .unwrap();
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
         assert_eq!(

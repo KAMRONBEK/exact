@@ -106,3 +106,329 @@ fn seeded_text_export_checks_the_overload_name_and_utf8_byte_limit() {
     ])
     .is_none());
 }
+
+#[cfg(not(exact_host_appkit))]
+mod modal_blur {
+    use super::*;
+    use crate::failure_tests::{Host, Op};
+    #[cfg(exact_native)]
+    use exact_engine_api::DialogCommands;
+
+    fn open(action: &str) -> Host {
+        let plan = contract::compile(&format!(
+            r#"source fetch() -> number:
+  url "https://data.example/value"
+
+component App:
+  state requested = false
+  resource value = fetch() when requested as shape number else empty()
+  task ready when current(value):
+    after(1, pick)
+  action load:
+    requested = true
+  mutation result as shape number then pick
+  action request:
+    send result = fetch()
+  action pick:
+    {action}
+  task later mount:
+    after(16, pick)
+  view:
+    column:
+      input id="query" aria-label="Query" testId="query"
+      button "Open" testId="open" press=pick
+      button "Load" testId="load" press=load
+      button "Request" testId="request" press=request
+      dialog id="pick" testId="pick":
+        text "Pick"
+"#
+        ))
+        .unwrap();
+        let mut inputs = crate::failure_tests::test_host(Viewport {
+            width: 320.,
+            height: 640.,
+            font: 16.,
+        });
+        inputs.column = exact_core_plan::StyleColumn::Ios;
+        let mut links = exact_core_link::dynamic(inputs.column);
+        links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
+        let mut host = Host {
+            engine: CoreEngine::selected(&plan, 1, inputs, links).unwrap(),
+            scene: Default::default(),
+            last: None,
+        };
+        #[cfg(exact_native)]
+        assert!(host.engine.select_dialog_commands().unwrap());
+        host.engine.open("/").unwrap();
+        #[cfg(not(exact_native))]
+        host.engine
+            .session
+            .as_mut()
+            .unwrap()
+            .select_dialog_commands(&links);
+        assert!(host.apply(&Op::Present).starts_with("taken"));
+        host
+    }
+
+    #[cfg(exact_native)]
+    fn commands(host: &mut Host) -> Vec<HostCommand> {
+        let target = host.node("pick");
+        let h = host
+            .engine
+            .take_revision()
+            .unwrap()
+            .expect("modal frame")
+            .header;
+        let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+        let dialogs = host.engine.acknowledge_dialogs(ack).unwrap();
+        assert_eq!(dialogs.len(), 1);
+        assert_eq!(dialogs[0].target, target);
+        host.engine.take_acknowledged_host_commands(ack)
+    }
+
+    #[cfg(not(exact_native))]
+    fn commands(host: &mut Host) -> Vec<HostCommand> {
+        host.engine.take_host_commands()
+    }
+
+    const PICK: &str = "blur()\n    showModal(\"pick\")";
+
+    #[test]
+    fn timer() {
+        let mut host = open(PICK);
+        assert_eq!(host.engine.clock_due(Some(16.)), Some(Verdict::Accepted));
+        let target = host.node("pick");
+        assert_eq!(commands(&mut host), [BlurBeforeModal(target)]);
+    }
+
+    #[test]
+    fn reply() {
+        for button in ["request", "load"] {
+            let mut host = open(PICK);
+            host.apply(&Op::Press(button));
+            let work = host.engine.take_work();
+            assert_eq!(work.len(), 1);
+            assert_eq!(
+                host.engine.deliver(
+                    &work[0].capability,
+                    Reply::Response {
+                        status: 200,
+                        headers: vec![],
+                        body: b"1".to_vec(),
+                    }
+                ),
+                Verdict::Accepted
+            );
+            if button == "load" {
+                assert_eq!(host.engine.clock_due(Some(1.)), Some(Verdict::Accepted));
+            }
+            let target = host.node("pick");
+            assert_eq!(commands(&mut host), [BlurBeforeModal(target)]);
+        }
+    }
+
+    #[test]
+    fn press_pairs_only_the_last_blur_before_the_modal() {
+        let mut host = open("blur()\n    blur()\n    showModal(\"pick\")\n    blur()");
+        host.apply(&Op::Press("open"));
+        let target = host.node("pick");
+        assert_eq!(commands(&mut host), [Blur, BlurBeforeModal(target), Blur]);
+    }
+
+    #[test]
+    fn window_focus_and_selection_do_not_refocus_a_blurred_editor() {
+        for call in ["focus()", r#"setSelectionRange("query", 0, 1)"#] {
+            let mut host = open(&format!("blur()\n    {call}\n    showModal(\"pick\")"));
+            host.apply(&Op::Press("open"));
+            let target = host.node("pick");
+            let result = commands(&mut host);
+            assert_eq!(result[0], BlurBeforeModal(target), "{call}: {result:?}");
+        }
+    }
+
+    #[test]
+    fn intervening_editor_command() {
+        for call in [
+            r#"focus("query")"#,
+            r#"selectText("query")"#,
+            r#"setRangeText("query", "x")"#,
+        ] {
+            let mut host = open(&format!("blur()\n    {call}\n    showModal(\"pick\")"));
+            host.apply(&Op::Press("open"));
+            let result = commands(&mut host);
+            assert_eq!(result[0], Blur, "{call}: {result:?}");
+            assert_eq!(result.len(), 2);
+        }
+    }
+}
+
+#[test]
+fn local_id_focuses_back_from_the_second_entry() {
+    use crate::failure_tests::{Host, Op};
+    let source = r#"component App:
+  view:
+    column:
+      Entry(title="Front")
+      Entry(title="Back")
+
+component Entry(title: string):
+  derive fieldID = localId("field")
+  action edit:
+    focus(fieldID)
+  view:
+    column:
+      input id=fieldID aria-label=title testId=title
+      button "Edit" press=edit testId=`edit${title}`
+"#;
+    for (id, target) in [("\"field\"", "Front"), ("localId(\"field\")", "Back")] {
+        let plan = contract::compile(&source.replace("localId(\"field\")", id)).unwrap();
+        let mut host = Host::new(&plan);
+        host.apply(&Op::Open("/"));
+        host.apply(&Op::Present);
+        let field = host.node(target);
+        host.apply(&Op::Press("editBack"));
+        assert_eq!(
+            host.engine.take_host_commands(),
+            [HostCommand::Focus(field)]
+        );
+    }
+}
+
+#[test]
+fn local_id_follows_the_mounted_row_and_expires_on_removal() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  state rows = ["a", "b"]
+  action swap:
+    rows = ["b", "a"]
+  action remove:
+    rows = ["a"]
+  view:
+    column:
+      button "Swap" press=swap testId="swap"
+      for row in rows key=row:
+        Entry(tag=row, remove=remove)
+
+component Entry(tag: string, remove: action()):
+  derive fieldID = localId("field")
+  action edit:
+    focus(fieldID)
+  action discard:
+    remove()
+    focus(fieldID)
+  view:
+    column:
+      input id=fieldID aria-label="Same" testId=tag
+      button "Edit" press=edit testId=`edit${tag}`
+      button "Discard" press=discard testId=`discard${tag}`
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.apply(&Op::Open("/"));
+    host.apply(&Op::Present);
+    let b = host.node("b");
+    for button in ["swap", "discardb"] {
+        host.apply(&Op::Press("editb"));
+        assert_eq!(host.engine.take_host_commands(), [HostCommand::Focus(b)]);
+        host.apply(&Op::Press(button));
+        host.apply(&Op::Present);
+        assert!(host.engine.take_host_commands().is_empty());
+    }
+    host.apply(&Op::Press("edita"));
+    assert_eq!(
+        host.engine.take_host_commands(),
+        [HostCommand::Focus(host.node("a"))]
+    );
+}
+
+#[test]
+fn local_id_follows_each_slot_yield() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      Pair(tag="front"):
+        Entry()
+      Pair(tag="back"):
+        Entry()
+
+component Pair(tag: string):
+  slot
+  view:
+    column testId=tag:
+      for row in ["a", "b"] key=row:
+        for row in [1] key=row:
+          children
+          children
+
+component Entry:
+  derive fieldID = localId("field")
+  action edit:
+    focus(fieldID)
+  view:
+    column:
+      input id=fieldID aria-label="Same"
+      button "Edit" press=edit
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.apply(&Op::Open("/"));
+    host.apply(&Op::Present);
+    for name in ["front", "back"] {
+        let pair = host.node(name);
+        let entries = host.scene.item(pair).unwrap().children.clone();
+        assert_eq!(entries.len(), 4);
+        for entry in entries {
+            let controls = &host.scene.item(entry).unwrap().children;
+            let (field, edit) = (controls[0], controls[1]);
+            host.apply(&Op::PressNode(edit));
+            assert_eq!(
+                host.engine.take_host_commands(),
+                [HostCommand::Focus(field)]
+            );
+        }
+    }
+}
+
+#[test]
+fn local_id_distinguishes_equal_keys() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  state rows = ["a", "a"]
+  action remove:
+    rows = ["a"]
+  view:
+    column:
+      for row, i in rows key=row:
+        Entry(tag=`${i}`, remove=remove)
+component Entry(tag: string, remove: action()):
+  derive fieldID = localId("field")
+  action edit:
+    focus(fieldID)
+  action discard:
+    remove()
+    focus(fieldID)
+  view:
+    column:
+      input id=fieldID aria-label="Same" testId=tag
+      button "Edit" press=edit testId=`edit${tag}`
+      button "Discard" press=discard testId=`discard${tag}`
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.apply(&Op::Open("/"));
+    host.apply(&Op::Present);
+    let second = host.node("1");
+    host.apply(&Op::Press("edit1"));
+    let focus = host.engine.take_host_commands();
+    host.apply(&Op::Press("discard1"));
+    host.apply(&Op::Present);
+    let stale = host.engine.take_host_commands();
+    assert_eq!((focus, stale), (vec![HostCommand::Focus(second)], vec![]));
+}

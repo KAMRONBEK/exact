@@ -716,7 +716,7 @@ fn seeded_url_links_cover_indirect_global_access() {
     let selected = |body: &str| {
         let source = format!("export function check(key) {{ {body} }}");
         let module = compile_module("use.js", &source).unwrap();
-        exact_js_ibex::links::for_module(&module.bytes) != code_links::NO_URL
+        !exact_js_ibex::links::for_module(&module.bytes).contains(code_links::NO_URL)
     };
     assert!(!selected("return String(key)"));
     assert_eq!(exact_js_ibex::links::for_module(b""), "");
@@ -726,4 +726,55 @@ fn seeded_url_links_cover_indirect_global_access() {
     assert!(selected(
         "const scope = globalThis; return new scope[key]('a')"
     ));
+}
+
+#[test]
+fn seeded_digest_links_require_a_granted_call() {
+    use exact_plan::code_links::{NO_DIGEST, NO_URL};
+    let links = |body: &str, grants| {
+        let source = format!("export function check(key) {{ {body} }}");
+        let module = compile_module("digest.js", &source)
+            .unwrap()
+            .with_grants(grants);
+        exact_js_ibex::links::for_module(&module.bytes)
+    };
+    let crypto = StatelessGrants::CRYPTO_RANDOM;
+    let digest = "return crypto.subtle.digest(key, new Uint8Array(1))";
+    assert!(links(digest, StatelessGrants::CLOCK).contains(NO_DIGEST));
+    assert_eq!(links(digest, crypto), NO_URL);
+    assert_eq!(links("return new URL(key).href", crypto), NO_DIGEST);
+    let random = links("return crypto.randomUUID()", crypto);
+    assert!(random.contains(NO_DIGEST) && random.contains(NO_URL));
+    assert_eq!(links("return globalThis[key]", crypto), "");
+}
+
+#[test]
+fn seeded_view_name_reads_and_crypto_probe() {
+    let source = r#"
+        const c = typeof globalThis === 'object' && 'crypto' in globalThis ? globalThis.crypto : void 0;
+        function isBytes(a) {
+            return a instanceof Uint8Array || ArrayBuffer.isView(a) && a.constructor.name === 'Uint8Array';
+        }
+        export function run() {
+            let trace = '';
+            const view = new Uint16Array(1);
+            const ordinary = isBytes(view);
+            Object.defineProperty(view, 'constructor', { get() {
+                trace += 'c';
+                return { get name() { trace += 'n'; return 'Uint8Array' } };
+            } });
+            function next() { trace += 'v'; return view }
+            return [isBytes(new Uint8Array(1)), isBytes({}), ordinary, isBytes(next()), trace,
+                c && typeof c.getRandomValues].join();
+        }
+    "#;
+    exact_js_ibex_compile::compile_app_entry(source).unwrap();
+    let module = compile_module("view.js", source).unwrap();
+    let mut engine = IbexEngine::new(EngineConfig::default()).unwrap();
+    let out = engine.call_stateless(&module, "run", &[], None).unwrap();
+    assert_eq!(
+        Value::from_bytes(&out.value_bytes).unwrap(),
+        Value::str("true,false,false,true,vcn,function")
+    );
+    assert_eq!(out.entropy_draws, 0);
 }

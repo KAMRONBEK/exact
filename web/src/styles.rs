@@ -7,6 +7,8 @@
 //! `web/tests/styles-browser.test.mjs`; its recorded verdicts are
 //! `web/tests/styles-chrome.json`.
 
+use crate::control_emission::{choose, when};
+use crate::events::Template;
 use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget};
 use cssparser::{Parser, ParserInput, Token};
 use exact_kernel_style::style::env::{Edge, InlineInset, Region, KEYBOARD_BOTTOM, LOCAL_PREFIX};
@@ -194,7 +196,13 @@ fn comparison_css(
 // The browser lifts these elements out of a container that may have cleared its edges.
 const TOP_LAYER: &str = ":where(:modal,:popover-open)";
 
-pub(crate) fn local_insets(css: &mut String, selector: &str, selected: u32, sheets: bool) {
+/// Returns whether a selector reads direction from the inline style.
+pub(crate) fn local_insets(
+    css: &mut String,
+    selector: &str,
+    selected: u32,
+    sheet: Option<&str>,
+) -> bool {
     use std::fmt::Write;
     write!(css, "{selector},{TOP_LAYER}{{").unwrap();
     for edge in Edge::ALL.map(Edge::name) {
@@ -202,9 +210,9 @@ pub(crate) fn local_insets(css: &mut String, selector: &str, selected: u32, shee
     }
     region_aliases(css, selected);
     write!(css, "{KEYBOARD_BOTTOM}:env(keyboard-inset-height,0px);}}").unwrap();
-    if sheets {
+    if let Some(sheet) = sheet {
         // The compact sheet starts below the unsafe band. The centered card clears all edges.
-        css.push_str(":where([data-route-modal][navigationpresentation=modal]){");
+        write!(css, ":where([data-route-modal]{sheet}){{").unwrap();
         write!(css, "{LOCAL_PREFIX}top:0px;").unwrap();
         for edge in ["right", "bottom", "left"] {
             write!(
@@ -216,18 +224,20 @@ pub(crate) fn local_insets(css: &mut String, selector: &str, selected: u32, shee
         region_aliases(css, selected);
         css.push('}');
     }
-    if selected >= INLINE {
-        inline_insets(css, selector, selected, sheets);
+    let logical = selected >= INLINE;
+    if logical {
+        inline_insets(css, selector, selected, sheet);
     }
+    logical
 }
 
 // A sheet may inherit direction but supply a different safe area. A child
 // can do the reverse. Rebind aliases only at those two kinds of boundary.
-fn inline_insets(css: &mut String, root: &str, selected: u32, sheets: bool) {
+fn inline_insets(css: &mut String, root: &str, selected: u32, sheet: Option<&str>) {
     use std::fmt::Write;
     let mut boundaries = root.to_string();
-    if sheets {
-        boundaries.push_str(",[data-route-modal][navigationpresentation=modal]");
+    if let Some(sheet) = sheet {
+        write!(boundaries, ",[data-route-modal]{sheet}").unwrap();
     }
     for style in [false, true] {
         for (dir, rtl) in [("ltr", 0), ("rtl", 1)] {
@@ -354,14 +364,24 @@ pub(crate) fn control_paint(
         Ok(None)
     };
     for look in plan.looks.iter() {
+        let site = look.node.0 as usize;
         let selector = match look.state {
             1 => ":hover",
             2 => ":focus-visible",
-            _ => return Err((look.node.0 as usize, "a supported control state".into())),
+            _ => return Err((site, "a supported control state".into())),
         };
+        // After a tap, a touch screen leaves `:hover` on the control until the next one.
+        let hover = when(selector == ":hover");
+        let open = hover("@media (any-hover:hover){");
+        census.control_paint.entry(site).or_default().push_str(open);
         for id in look.bindings.iter() {
-            paint(census, look.node.0 as usize, selector, plan.binding(id))?;
+            paint(census, site, selector, plan.binding(id))?;
         }
+        census
+            .control_paint
+            .entry(site)
+            .or_default()
+            .push_str(hover("}"));
     }
     for (site, node) in plan.view_nodes() {
         let mut slop = std::collections::BTreeMap::new();
@@ -391,8 +411,12 @@ pub(crate) fn control_paint(
                 }
             } else if super::props::dataset(&b) {
                 for (property, value) in
-                    crate::expr::dataset::surface_colors(plan, b.expr).map_err(|why| (site, why))?
+                    crate::expr::dataset::surface_parts(plan, b.expr).map_err(|why| (site, why))?
                 {
+                    if property == contract_lower::dataset::FRAME_SIZING {
+                        census.frame_sizing.record(plan, site, &node);
+                        continue;
+                    }
                     super::props::surface_paint(plan, census, site, b, property, value)
                         .map_err(|why| (site, why))?;
                 }
@@ -417,12 +441,32 @@ pub(crate) fn control_paint(
     Ok(())
 }
 
-/// SVG pattern tiles take geometry from XML length attributes.
-pub(crate) fn pattern_length(id: StyleId) -> bool {
+/// SVG tiles and filter regions take their bounds from XML attributes.
+pub(crate) fn svg_region(kind: exact_kernel_style::NodeType) -> bool {
+    use exact_kernel_style::NodeType::*;
+    matches!(kind, SvgPattern | SvgFilter | SvgFe)
+}
+
+pub(crate) fn region_length(id: StyleId) -> bool {
     matches!(
         id,
         StyleId::X | StyleId::Y | StyleId::Width | StyleId::Height
     )
+}
+
+pub(crate) fn region_value(
+    tag: &str,
+    style: &StyleProps,
+    id: StyleId,
+    plan: &crate::plan::Plan,
+) -> Result<String, String> {
+    // A numeric filter binding writes SVG user units on each update.
+    if tag != "pattern" && style.relative.get(id).is_none() {
+        if let RowValue::Dimension(Dimension::Points(n)) = style.get(id) {
+            return Ok(crate::css_sheet::fmt_css_num(n));
+        }
+    }
+    value(style, id, Printer::Length, plan)
 }
 
 pub(crate) fn node_styles(
@@ -454,7 +498,7 @@ pub(crate) fn node_styles(
         census.want(key.clone());
         if part(id).is_some()
             || census.pointer.supplies_default(site, id)
-            || (node.node_type == exact_kernel_style::NodeType::SvgPattern && pattern_length(id))
+            || (svg_region(node.node_type) && region_length(id))
         {
             census.record(key, "markup");
             continue;
@@ -464,19 +508,17 @@ pub(crate) fn node_styles(
         let declaration = if let Some(((_, value), binding)) =
             token.and_then(|token| Some((token, binding()?)))
         {
-            let tuples = (0..exact_plan_kernel_helpers::bridge::tuples(plan)).collect();
-            crate::mode::leaf(
-                plan,
-                &binding,
-                &exact_plan::Value::str(&value),
-                &tuples,
-                census,
-            )
-            .map(|(css, _)| css.text)
+            let site = exact_plan::NodesId(site);
+            let scope = crate::expr::Scope::at_arm(plan, plan.node(site).arm);
+            let value = exact_plan::Value::str(&value);
+            crate::mode::view_mode(plan, site, &scope)
+                .and_then(|(_, tuples)| crate::mode::leaf(plan, &binding, &value, &tuples, census))
+                .map(|(css, _)| css.text)
         } else {
             declaration(node.style, id, plan)
         };
-        let declaration = match declaration {
+        let mut declaration = match declaration {
+            Ok(css) if id == StyleId::Display => census.frame_sizing.display(site as usize, css),
             Ok(css) => css,
             Err(reason) => {
                 let owner =
@@ -489,6 +531,12 @@ pub(crate) fn node_styles(
                 continue;
             }
         };
+        if id == StyleId::ColorScheme
+            && !node.style.written.has(StyleId::AccentColor)
+            && crate::tint::enabled(plan)
+        {
+            declaration.push_str(crate::tint::AGAIN);
+        }
         if split_dyn.is_some_and(|s| s.contains(&id)) {
             dyn_css.push_str(&declaration);
         } else {
@@ -511,8 +559,26 @@ pub(crate) fn node_styles(
     (css, dyn_css)
 }
 
+impl super::Page {
+    pub(super) fn note_popover(&mut self, plan: &crate::plan::Plan, site: usize) {
+        use super::props;
+        use exact_kernel_style::PropId::*;
+        let node = plan.node(exact_plan::NodesId(site as u32));
+        self.tooltip |= props::literal(plan, site, AccessibilityRole).as_deref() == Some("tooltip")
+            && props::literal(plan, site, Popover).as_deref() == Some("manual");
+        self.dialog_popover |= props::direct(plan, site, SemanticTag) == Some("dialog");
+        // Clamped text, windowed rows and preview frames can supply their own display.
+        self.popover_display |= [StyleId::Display, StyleId::LineClamp]
+            .into_iter()
+            .any(|id| crate::plan::first_style(plan, &node, id).is_some())
+            || crate::preview::managed(plan, &node)
+            || super::nodes::plan_element(plan, &node)
+                .is_ok_and(|(tag, _)| crate::list_window::block_row(plan, site, &tag));
+    }
+}
+
 /// Collected from cold elements and live templates for one publication.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct LayoutDefaults {
     pub(crate) markdown: crate::markup::Markers,
     heading: bool,
@@ -521,6 +587,14 @@ pub(crate) struct LayoutDefaults {
 }
 
 impl LayoutDefaults {
+    pub(crate) fn include(&mut self, other: &Self) {
+        self.markdown.outside |= other.markdown.outside;
+        self.markdown.inside |= other.markdown.inside;
+        self.heading |= other.heading;
+        self.button |= other.button;
+        self.rule |= other.rule;
+    }
+
     pub fn mark(
         &mut self,
         tag: &str,
@@ -550,18 +624,16 @@ impl LayoutDefaults {
 
     pub fn css(&self) -> String {
         let mut css = String::new();
-        if self.heading {
-            css.push_str(":where([data-exact-layout=h]){margin-block:0}");
-        }
-        if self.button {
-            css.push_str(":where([data-exact-layout=b]){box-sizing:content-box}");
-        }
-        if self.rule {
-            css.push_str(":where([data-exact-layout=r]){width:100%}");
-        }
-        if self.markdown.outside {
-            css.push_str("[data-exact-layout=m]>li::marker{font-variant-numeric:inherit;color:color-mix(in srgb,currentColor 62%,transparent)}");
-        }
+        css.push_if(
+            self.heading,
+            ":where([data-exact-layout=h]){margin-block:0}",
+        );
+        css.push_if(
+            self.button,
+            ":where([data-exact-layout=b]){box-sizing:content-box}",
+        );
+        css.push_if(self.rule, ":where([data-exact-layout=r]){width:100%}");
+        css.push_if(self.markdown.outside, "[data-exact-layout=m]>li::marker{font-variant-numeric:inherit;color:color-mix(in srgb,currentColor 62%,transparent)}");
         // An outside marker stays at the margin when the line is centred.
         // Hang one marker on the line, sharing the item's existing counter.
         if self.markdown.inside {
@@ -661,8 +733,8 @@ pub(crate) enum Disposition {
     Print(Printer),
     /// Printing it would not reproduce what it does; the reason says what does.
     Behaviour(&'static str),
-    /// Accepted on ordinary elements without playback during the beta.
-    IgnoredMotion,
+    /// Checked by motion admission. The row patcher plays eligible exits.
+    RemovalOrLayout,
     /// Part of the declaration printed by another row.
     MergedInto(StyleId),
     /// Not printed yet; the reason says what printing it waits on.
@@ -705,7 +777,7 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         S::PositionArea => Print(Keyword),
         S::PositionTryFallbacks => Print(Text),
         S::Transition | S::Animation => Print(Text),
-        S::ExitAnimation | S::LayoutTransition => IgnoredMotion,
+        S::ExitAnimation | S::LayoutTransition => RemovalOrLayout,
         S::DragTimeline | S::TranslateVelocity => Behaviour(MOTION),
         S::PressScale | S::PressOpacity | S::PressOpacityTo | S::PressBackgroundColor | S::PressColor | S::PressCursor => Behaviour(PRESS),
         S::PressHaptic => Print(Keyword),
@@ -788,9 +860,6 @@ pub(crate) const fn css_name(id: StyleId) -> &'static str {
         StyleId::TextStrokeWidth => return "-webkit-text-stroke-width",
         StyleId::TextStrokeColor => return "-webkit-text-stroke-color",
         StyleId::ColumnRuleWidth => return "column-rule-width",
-        StyleId::OutlineWidth => return "outline-width",
-        StyleId::OutlineOffset => return "outline-offset",
-        StyleId::OutlineColor => return "outline-color",
         _ => {}
     }
     // Resolve each row once at compile time. The first
@@ -839,8 +908,19 @@ pub(crate) fn declaration(
     id: StyleId,
     plan: &crate::plan::Plan,
 ) -> Result<String, String> {
-    use Disposition::{IgnoredMotion, MergedInto};
-    if matches!(disposition(id), MergedInto(_) | IgnoredMotion) {
+    let mut css = own_declaration(style, id, plan)?;
+    crate::tint::apply(plan, id, &mut css);
+    Ok(css)
+}
+
+/// A single declaration before resolving the accent across modes.
+pub(crate) fn own_declaration(
+    style: &StyleProps,
+    id: StyleId,
+    plan: &crate::plan::Plan,
+) -> Result<String, String> {
+    use Disposition::{MergedInto, RemovalOrLayout};
+    if matches!(disposition(id), MergedInto(_) | RemovalOrLayout) {
         return Ok(String::new());
     }
     let Disposition::Print(printer) = disposition(id) else {
@@ -907,12 +987,7 @@ pub(crate) fn value(
     plan: &crate::plan::Plan,
 ) -> Result<String, String> {
     if !style.mask.has(id) {
-        return Ok(if id == StyleId::PressHaptic {
-            "none"
-        } else {
-            "unset"
-        }
-        .into());
+        return Ok(choose(id == StyleId::PressHaptic, "none", "unset").into());
     }
     if let Some((relative, value)) = style.relative.get(id) {
         let mut out = String::new();

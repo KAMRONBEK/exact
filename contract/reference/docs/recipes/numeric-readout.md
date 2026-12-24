@@ -53,3 +53,38 @@ test "the total grows":
 - Tabular digits keep the same width as the value changes from `98` to `99`.
   The jump to `100` needs room for another digit. If every digit matters, check
   the widest value at the largest text size and give it enough space.
+
+## Show a loading placeholder
+
+Size the number and unit separately so each follows its own text style.
+The Load button stands in for a reply. In an app, use the pending state
+of the request for `loading` and its result for `value`.
+
+**Targets** Web, iOS, Android, macOS
+
+```contract
+component Distance:
+  state value = ""
+  derive loading = value == ""
+  action load:
+    value = "42"
+  view:
+    column gap=12:
+      row align-items="baseline" gap=6:
+        text "Distance"
+        if loading:
+          column background-color="-exact-tertiary-fill" border-radius=4:
+            text "888" font="-exact-large-title" visibility="hidden"
+          column background-color="-exact-tertiary-fill" border-radius=4:
+            text "km" font="-exact-body" visibility="hidden"
+        else:
+          text value font="-exact-large-title"
+          text "km" font="-exact-body"
+      button "Load" press=load
+```
+
+Only the two passive text leaves are hidden. Their columns paint the fills,
+and a screen reader can read “Distance” without reading the sample. Once
+loaded, the row exposes “42” and “km”. The real number takes its own width.
+Linux and Windows refuse `visibility`. Replace the two columns with
+`progress aria-label="Loading distance"` on those hosts.

@@ -33,7 +33,9 @@ pub(crate) use eligibility::{
 };
 use loader::*;
 use name_guards::*;
-pub(crate) use name_guards::{route_candidates, selection, unmatched_name_guard, NameGuards};
+pub(crate) use name_guards::{
+    every_page_lists, one_page, route_candidates, selection, unmatched_name_guard, NameGuards,
+};
 
 type Files = BTreeMap<String, Vec<u8>>;
 pub(crate) struct Document {
@@ -41,6 +43,9 @@ pub(crate) struct Document {
     pub shape_bytes: usize,
     pub cold: crate::control::ColdControls,
     pub rebind_controls: bool,
+    pub stamp_keys: bool,
+    /// The markup holds the first rows of a virtualized list.
+    pub window_baked: bool,
     pub view: std::ops::Range<usize>,
     pub edits: Vec<Edit>,
     pub sites: BTreeMap<exact_plan::NodesId, bool>,
@@ -493,7 +498,15 @@ fn inline(value: &Value) -> String {
 
 pub(crate) fn fixed_reads(plan: &Plan, runner: &DevStyleSnapshot) -> Result<String, String> {
     let ops = active::reached(plan);
-    if !(ops.tab || ops.record || ops.stack || ops.depth) {
+    // A component can key a sheet by visit without reading the stack itself.
+    let sheet = crate::routes::split::has_form_width(plan)
+        && !crate::routes::split::top_only(plan)
+        && plan.view_nodes().any(|(site, node)| {
+            emitted_node(plan, &node) && crate::routes::split::owns_modal_presentation(plan, site)
+        });
+    let record = ops.record || sheet && crate::routes::expanded(plan);
+    let stack = ops.stack || sheet && !record;
+    if !(ops.tab || record || stack || ops.depth) {
         return if ops.top {
             fixed_entry(runner, None)
         } else {
@@ -505,17 +518,17 @@ pub(crate) fn fixed_reads(plan: &Plan, runner: &DevStyleSnapshot) -> Result<Stri
     if ops.depth {
         js.push_str(&format!("const visitCount={};", tab.stack.len()));
     }
-    if ops.record {
+    if record {
         js.push_str(&format!("const nav={};", inline(tab.router)));
-        if ops.stack || ops.top {
+        if stack || ops.top {
             js.push_str(&format!("nav.stack=nav[1][{}][1];", tab.index));
         }
-    } else if ops.stack || ops.tab {
+    } else if stack || ops.tab {
         let mut fields = Vec::new();
         if ops.tab {
             fields.push(format!("0:{}", inline(tab.name)));
         }
-        if ops.stack || ops.top {
+        if stack || ops.top {
             fields.push(format!("stack:{}", inline(&Value::List(tab.stack.clone()))));
         }
         js.push_str(&format!("const nav={{{}}};", fields.join(",")));
@@ -795,12 +808,16 @@ pub(crate) fn emitted_node(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
         || included(plan, node.parent, node.arm) && !crate::bindings::dead_length_site(plan, node)
 }
 
+pub(crate) fn emitted_handlers<'a>(
+    plan: &'a Plan<'_>,
+) -> impl Iterator<Item = exact_plan::HandlersId> + 'a {
+    let nodes = plan.nodes.iter().filter(|n| emitted_node(plan, n));
+    nodes.flat_map(|n| n.handlers.iter())
+}
+
 fn handler_events<'a>(plan: &'a Plan<'_>) -> impl Iterator<Item = exact_plan::EventKind> + 'a {
     let cold = plan.facts.cold_region.is_some();
-    plan.nodes
-        .iter()
-        .filter(|n| emitted_node(plan, n))
-        .flat_map(|n| n.handlers.iter())
+    emitted_handlers(plan)
         .map(|h| plan.handler(h).event)
         .filter(move |&e| !cold || e != exact_plan::EventKind::Navigate)
 }
@@ -852,8 +869,7 @@ fn node_codes(plan: &Plan, cold: bool, stack_views: &BTreeSet<usize>) -> Vec<Cod
             .map(|h| plan.handler(h))
             .filter(|h| !cold || h.event != exact_plan::EventKind::Navigate)
         {
-            codes.push(plan.action(h.action).body);
-            codes.extend(h.args.iter().map(|a| plan.arg(a).expr));
+            codes.extend(active::handler_codes(plan, &h));
         }
     }
     for (id, region) in plan.regions.iter().enumerate() {
@@ -885,14 +901,14 @@ fn node_codes(plan: &Plan, cold: bool, stack_views: &BTreeSet<usize>) -> Vec<Cod
 
 pub(crate) fn has_multi_route_guards(plan: &Plan) -> bool {
     let guards = name_guards(plan);
-    guards.by_name.len() >= 2 || guards.indexed.len() + guards.other.len() >= 2
+    guards.names.len() + guards.other.len() >= 2
 }
 
 pub(crate) fn route_guard_regions(plan: &Plan) -> Vec<u32> {
     let guards = name_guards(plan);
     guards
-        .indexed
-        .iter()
+        .names
+        .keys()
         .copied()
         .chain(guards.other.iter().copied())
         .collect()
@@ -902,9 +918,6 @@ pub(crate) fn route_guard_regions(plan: &Plan) -> Vec<u32> {
 #[path = "regions_continuation_tests.rs"]
 mod continuation_tests;
 
-#[cfg(test)]
-#[path = "shared_document_tests.rs"]
-mod shared_document_tests;
 #[cfg(test)]
 #[path = "regions_tests.rs"]
 mod tests;

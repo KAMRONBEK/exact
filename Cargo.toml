@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "agent/mcp",
+    "android/delivery",
     "android/hello",
     "android/hybrid",
     "android/session",
@@ -91,9 +92,12 @@ members = [
     "host/terminal",
     "host/tui-stub",
     "host/windows",
+    "host/windows/api",
+    "host/windows/app",
     "host/windows/editor",
     "host/windows/form",
     "host/windows/password",
+    "host/windows/raster",
     "web/motion",
     "js/admit",
     "js/api",
@@ -123,13 +127,16 @@ members = [
     "modules/packages/background",
     "modules/packages/clipboard",
     "modules/packages/device",
+    "modules/packages/in-app-browser",
     "modules/packages/keyboard",
     "modules/packages/local-auth",
     "modules/packages/local-server",
+    "modules/packages/maps",
     "modules/packages/media",
     "modules/packages/notifications",
     "modules/packages/oauth",
     "modules/packages/photos",
+    "modules/packages/screen-capture",
     "modules/packages/sign-in",
     "modules/packages/webview",
     "modules/receipts",
@@ -165,6 +172,7 @@ members = [
     "engine/partition-writer",
     "engine/origin-start",
     "engine/origin-state",
+    "engine/list-index",
     "engine/scroll-placement",
     "store/collection-host",
     "store/conformance",
@@ -204,6 +212,7 @@ members = [
     "trust",
     "vector",
     "web",
+    "web/sdui",
     "web/tests/routes",
     "sdui/wire",
     "sdui/host",
@@ -270,6 +279,11 @@ strip = false
 inherits = "release"
 opt-level = "z"
 lto = "fat"
+
+# Presenters inside Linux apps. An app waits for the disk to read this code
+# on its first launch, and none of it runs hot enough to repay more.
+[profile.linux]
+inherits = "web"
 
 [profile.dev]
 opt-level = 0

@@ -8,6 +8,8 @@
 //! - Uses JSON-array occurrence keys (`JSON.stringify([...JSON.parse(k||'[]'),['u',<use>]])`)
 //!   when `scope.qualified_keys` is true, or `k+':u<use>'` otherwise, matching
 //!   `web/src/resource.rs` and `web/src/route-instances.js`.
+//! - A repeated fill replaces the component step with its slot site. Its row keys stay in
+//!   order and the last component step still names the caller.
 //! - Supports dynamic numeric/length/px/color/text/prop bindings fed by component value props
 //!   (`$p[idx]`) and def-local derives.
 
@@ -18,7 +20,9 @@ use crate::{
     plan::Plan,
     projection::styles::{css_name, disposition, Disposition, Printer},
     resource::quote,
+    visit_writes::finite_writes,
 };
+use exact_core_engine::style_snapshot::SsrOccurrence;
 use exact_kernel_style::StyleId;
 use exact_plan::{BindingsRow, Code, ComponentUsesId, DerivesId, Opcode, TypeKind};
 
@@ -173,8 +177,13 @@ fn def_timers(
             _ => (t.interval_ms.to_string(), "null".into()),
         };
         let action = census.action_expression(plan, t.action, &action_scope, &site);
+        let name = quote(&format!(
+            "{}.{}",
+            plan.component_name(def),
+            plan.str(t.name)
+        ));
         out.push_str(&format!(
-            "clockTask($o,k+':t{index}',{interval},{},{},()=>({gate})?[{key}]:null,{delay},()=>{{{sample}{action}}});",
+            "clockTask($o,k+':t{index}',{name},{interval},{},{},()=>({gate})?[{key}]:null,{delay},()=>{{{sample}{action}}});",
             !t.once && !t.frame,
             t.frame
         ));
@@ -186,7 +195,7 @@ fn def_timers(
 ///
 /// The callback runs inside the caller's existing `turn(...)` started by the child's event
 /// handler (so nested turns are never opened) and receives any remaining parameters from
-/// the child (`p<k>, ...`).
+/// the child (`p<k>, ...`), then the event when a callback acts on it.
 fn emit_action_prop_arg(
     plan: &Plan,
     act_id: exact_plan::ComponentUseActionsId,
@@ -204,22 +213,34 @@ fn emit_action_prop_arg(
     let rem_params: Vec<String> = (0..remaining)
         .map(|i| format!("p{}", curried_count + i))
         .collect();
+    // The handler that calls the prop refuses an event that cannot be acted on.
+    let event = |action| crate::commands::callback_event(plan, action, None).unwrap_or_default();
+    let acts = event(ua.target);
+    // A key handler leaves the event to a prop that acts on it for some use. The callback of
+    // another use stops the key, as the handler does by itself.
+    let prop = plan
+        .def_frame(plan.component_use(use_id).def)
+        .map(|frame| exact_plan::ActionsId(frame.action_props.start + index as u32));
+    let stops = acts.is_none() && prop.and_then(event).is_some();
+    let event = acts.clone().or_else(|| stops.then(|| "e".to_owned()));
     let mut curried_vals = Vec::with_capacity(curried_count);
+    // The caller evaluates every argument before it checks one.
+    let mut checks = String::new();
     for (ci, arg_id) in ua.curried.iter().enumerate() {
         let expr: Code = plan.arg(arg_id).expr;
         let arg_site = format!("{site}:c{ci}");
         let mut expr_scope = scope.clone();
         expr_scope.ordered = true;
         let mut val = census.expression(plan, expr, &expr_scope, &arg_site);
-        if let Some(param_id) = target.params.iter().nth(ci) {
-            let param = plan.param(param_id);
-            let name = plan.str(param.name);
-            if !name.starts_with('@')
-                && crate::active::numeric(plan, param.ty)
-                && crate::resource::guarded(plan, Some(expr))
-            {
-                plan.facts.expr_finite.set(true);
-                val = format!("finite({val},{})", crate::resource::quote(name));
+        if let Some(param) = target.params.iter().nth(ci) {
+            let place = finite_writes::Site::Argument(expr);
+            if let Some(check) = finite_writes::argument_check(plan, ua.target, param, place) {
+                let name = quote(plan.str(plan.param(param).name));
+                if curried_count == 1 {
+                    val = format!("{check}({val},{name})");
+                } else {
+                    checks.push_str(&format!("{check}(p{ci},{name});"));
+                }
             }
         }
         curried_vals.push(val);
@@ -230,18 +251,73 @@ fn emit_action_prop_arg(
             for ci in 0..curried_count {
                 passed.push(format!("p{ci}"));
             }
-            passed.extend(rem_params.iter().cloned());
+            passed.extend(rem_params.iter().cloned().chain(acts));
             format!("$f[{caller_action_idx}]({});", passed.join(","))
         } else {
             let mut action_scope = scope.clone();
             action_scope.ordered = true;
+            action_scope.callback_event = acts.is_some();
             census.action_expression(plan, ua.target, &action_scope, &site)
         };
-    let mut inner = call_body;
+    for (index, param) in target.params.iter().enumerate().skip(curried_count) {
+        let place = finite_writes::Site::Passed(act_id.0, index);
+        if let Some(check) = finite_writes::argument_check(plan, ua.target, param, place) {
+            let name = quote(plan.str(plan.param(param).name));
+            checks.push_str(&format!("{check}(p{index},{name});"));
+        }
+    }
+    let mut inner = checks + &call_body;
+    if stops {
+        inner.insert_str(0, "e?.stopPropagation();");
+    }
     for (ci, val) in curried_vals.into_iter().enumerate().rev() {
         inner = format!("((p{ci})=>{{{inner}}})({val});");
     }
-    format!("({})=>{{{inner}}}", rem_params.join(","))
+    let params: Vec<_> = rem_params.into_iter().chain(event).collect();
+    let callback = format!("({})=>{{{inner}}}", params.join(","));
+    if let Some(test) = plan.event_field_read(ua.target, crate::events::WITHIN) {
+        format!("Object.assign({callback},{{within:{test}}})")
+    } else {
+        callback
+    }
+}
+
+/// The fill reads state in its caller. Replace the innermost use with the outlet so that
+/// state lookup finds the caller and repeated outlets still have distinct keys.
+pub(crate) fn fill_key(plan: &Plan, census: &mut Census, scope: &Scope, slot: usize) -> String {
+    if !plan.keyed_fills().contains(&plan.component_slots[slot].def) {
+        return String::new();
+    }
+    if !scope.qualified_keys {
+        return format!("k+':s{slot}'");
+    }
+    let fill = census.view_functions.declare(
+        "k,i",
+        "const p=JSON.parse(k);p[p.findLastIndex(s=>s[0]==='u')]=['s',i];return JSON.stringify(p)",
+    );
+    format!("{fill}(k,{slot})")
+}
+
+/// Match the factory and `fill_key` when the document publishes qualified keys.
+pub(crate) fn qualified_step(plan: &Plan, step: SsrOccurrence<'_>) -> Option<String> {
+    match step {
+        SsrOccurrence::Component(id) => Some(format!(r#"["u",{}]"#, id.0)),
+        SsrOccurrence::Row(region, key, ordinal) => {
+            let key = crate::resource::row_key(key);
+            Some(serde_json::to_string(&(region.0, format!("{key}:{ordinal}"))).unwrap())
+        }
+        SsrOccurrence::Fill(slot, shown) => plan
+            .keyed_fills()
+            .contains(&plan.component_slot(slot).def)
+            .then(|| {
+                let outlet = format!(r#"["s",{}]"#, slot.0);
+                let tail = shown
+                    .into_iter()
+                    .skip(1)
+                    .filter_map(|s| qualified_step(plan, s));
+                crate::resource::comma(std::iter::once(outlet).chain(tail))
+            }),
+    }
 }
 
 /// Emit one `component_uses` call site (`<= 96 B` for typical pure-display uses) with
@@ -333,6 +409,8 @@ pub(crate) fn emit_use_call(
                 // and item bindings) and hoist to a top-level view function when `scope.flat` is
                 // active so nested closures never accumulate across deep slot-wrapper chains.
                 let slot_body = emit_body(plan, slot_arm, census, scope, split)?;
+                let param =
+                    crate::control_emission::choose(plan.keyed_fills().contains(&u.def), "k", "()");
                 if scope.flat {
                     let env = crate::shapes::environment(plan, scope);
                     let params = crate::resource::comma(
@@ -341,16 +419,25 @@ pub(crate) fn emit_use_call(
                     let helper = census
                         .view_functions
                         .declare(&params, &format!("return {slot_body}"));
-                    format!("()=>{helper}({params})")
+                    format!("{param}=>{helper}({params})")
                 } else {
-                    format!("()=>{slot_body}")
+                    format!("{param}=>{slot_body}")
                 }
             }
             None => "null".into(),
         };
         call_args.push(slot_expr);
     }
-    Ok(format!("...{factory}({})", call_args.join(",")))
+    let call = format!("{factory}({})", call_args.join(","));
+    if let Some(depth) = crate::routes::split::visit_depth(plan, u).filter(|_| split) {
+        let visit = scope.row_item(plan, depth).ok_or("missing split visit")?;
+        let pane = census.view_functions.declare(
+            "id,rows",
+            "const top=id===routeTop()[0];return rows.map(row=>({...row,inert:!top,attrs:{...row.attrs,'data-route-top':top,'data-exact-visit':id}}))",
+        );
+        return Ok(format!("...{pane}({visit}[0],{call})"));
+    }
+    Ok(format!("...{call}"))
 }
 
 #[cfg(test)]
@@ -417,7 +504,7 @@ pub(crate) mod tests {
     }
 
     #[track_caller]
-    fn component_page(manifest: &str, source: &str) -> String {
+    pub(super) fn component_page(manifest: &str, source: &str) -> String {
         let (dir, result) = build_app(manifest, source, false);
         assert_eq!(result.exit_code, 0, "{result:?}");
         std::fs::read_to_string(dir.path().join("out/index.html")).unwrap()

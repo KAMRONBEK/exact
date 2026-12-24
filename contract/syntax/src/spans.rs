@@ -91,6 +91,8 @@ leaves!(
     f64,
     u16,
     [u16; 2],
+    [u32; 4],
+    u8,
     u32,
     usize,
     BinOp,
@@ -120,6 +122,9 @@ impl VisitSpans for VNextSyntax {
         self.api_settings.visit_spans(visit);
         for expr in self.prop_defaults.values_mut() {
             expr.visit_spans(visit);
+        }
+        for value in self.field_defaults.values_mut() {
+            visit(&mut value.span);
         }
         for v in self.enum_vocabs.values_mut() {
             v.span.visit_spans(visit);
@@ -248,7 +253,8 @@ structs! {
     ViewMatchArm { pattern, body, span }
     StmtMatchArm { pattern, body, span }
     Field { name, ty, span }
-    Component { name, props, injects, provides, slot, states, persist, derives, resources,
+    BindingPair { value, edit, span }
+    Component { name, props, binding, injects, provides, slot, unnamed_slot, exposes, states, persist, derives, resources,
         mutations, actions, tools, requires, properties, tasks, sequences, view, params, anatomy, members, span }
     RequiresClause { expr, span }
     Tool { name, consequence, additive, idempotent, closed, description, action, returns, fails,
@@ -266,7 +272,7 @@ structs! {
     Sequence { name, gate, key, tracks, options, ended, span }
     Persist { name, span }
     Binding { name, expr, span }
-    ResourceDecl { name, source, args, identity, shape, placeholder, each, pages, transient, keep, gate, span }
+    ResourceDecl { name, source, args, identity, shape, placeholder, each, pages, transient, keep, gate, tests_idle, span }
     ResourcePages { cursor, cursor_ty, page, params, prev, next, max_pages, span }
     ResourceEach { item, list, key, span }
     Placeholder { source, args, span }
@@ -312,17 +318,21 @@ record_variants! {
         Stored { name, value, span },
         Locale { tag, span }, Prefer { name, value, span }, Seed { seed, span }, Fresh { seed, span }, BeforeData { span },
         AnswerCall { source, body, span },
+        DeferSend { slot, span }, ReleaseSend { slot, span },
         AnswerFetch { prefix, method, status, headers, body, span }, FailFetch { prefix, kind, times, span }, FailCall { source, kind, times, span }, PassFetch { prefix, span }, Request { method, path, body, persona, status, span }, Type { target, text, append, span }, TypeRefusal { target, text, append, span }, Key { target, key, phase, duration, span },
         Pick { target, paths, span }, Authorize { cancel, span }, Clipboard { target, edit, text, span },
         Clock { arg, span }, Reload { span }, Close { span }, Back { span }, Resize { width, height, span }, Screenshot { path, span }, ExpectRefusal { target, span }, ExpectTree { target, present, span }, ExpectDisabled { target, disabled, span }, ExpectFocused { target, span },
         Fold { degrees, span }, Rotate { orientation, span }, KeyboardHeight { points, span }, AwaitKeyboard { overlap, span },
+        ScreenshotRegion { target, rect, name, within, span },
         ExpectLayout { target, dimension, comparison, value, tolerance, span },
         ExpectDrag { target, kind, present, value, name, span },
+        DismissBrowser { span }, Scroll { target, span }, ExpectSent { path, value, span },
         ExpectName { target, value, span },
         ExpectText { target, value, span }, ExpectState { name, comparison, value, span },
         ExpectSound { src, present, at, gain, ends, playback_rate, pan, by, span },
         ExpectMediaSession { field, value, span }, ExpectMediaSessionAction { action, present, span },
         Midi { step, span }, ExpectWakelock { held, span },
+        Burst { steps, span },
         Perf { steps, span }, ExpectPerf { subject, target, at_most, value, span }, ExpectFetch { assertion, span },
         ExpectRequest { method, url, body, span }, ExpectNoRequests { span }, ExpectNoFailures { span },
     }
@@ -591,7 +601,8 @@ impl Step {
     /// Where: the step's line.
     pub fn span(&self) -> Span {
         match self {
-            Step::Tap { span, .. }
+            Step::Burst { span, .. }
+            | Step::Tap { span, .. }
             | Step::TapRefusal { span, .. }
             | Step::Drag { span, .. }
             | Step::Size { span, .. }
@@ -608,6 +619,8 @@ impl Step {
             | Step::FailFetch { span, .. }
             | Step::AnswerCall { span, .. }
             | Step::FailCall { span, .. }
+            | Step::DeferSend { span, .. }
+            | Step::ReleaseSend { span, .. }
             | Step::PassFetch { span, .. }
             | Step::Request { span, .. }
             | Step::Type { span, .. }
@@ -627,12 +640,16 @@ impl Step {
             | Step::ExpectLayout { span, .. }
             | Step::Resize { span, .. }
             | Step::Screenshot { span, .. }
+            | Step::ScreenshotRegion { span, .. }
             | Step::ExpectRefusal { span, .. }
             | Step::ExpectTree { span, .. }
             | Step::ExpectDisabled { span, .. }
             | Step::ExpectFocused { span, .. }
             | Step::ExpectDrag { span, .. }
             | Step::ExpectText { span, .. }
+            | Step::DismissBrowser { span, .. }
+            | Step::Scroll { span, .. }
+            | Step::ExpectSent { span, .. }
             | Step::ExpectName { span, .. }
             | Step::ExpectState { span, .. }
             | Step::ExpectWakelock { span, .. }

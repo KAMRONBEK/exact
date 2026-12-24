@@ -3,7 +3,7 @@ use crate::api::{Claim, Evidence, Merge, Outcome, Replayed, Walked};
 use crate::child::Journal;
 use contract_syntax::TestDecl;
 use exact_session::api::{Handler, Input};
-use exact_session::test_driver::{self, CompileMode, TestApp};
+use exact_session::test_driver::{self, messages, CompileMode, TestApp};
 use std::path::Path;
 use std::time::Instant;
 
@@ -15,6 +15,21 @@ pub fn read(app: &Path) -> Result<Vec<TestDecl>, String> {
     };
     test_driver::parse(app, &text, CompileMode::Verification)
         .map_err(|e| format!("app.test.contract: {e}"))
+}
+
+fn require_handler(input: &Input, handler: &Handler) -> Result<(), String> {
+    if matches!(
+        input,
+        Input::Press { .. }
+            | Input::Type { .. }
+            | Input::Paste { .. }
+            | Input::Key { .. }
+            | Input::Enter { .. }
+    ) && !matches!(handler, Handler::Action { .. })
+    {
+        return Err(format!("{input} did not run its input handler"));
+    }
+    Ok(())
 }
 
 pub fn check(
@@ -29,28 +44,19 @@ pub fn check(
         }
         let requests = test_driver::checks_requests(&test.steps);
         let run = || {
-            let (result, _) = app.authored(test)?;
+            let (result, _) = app.authored(test).map_err(|(_, why)| why)?;
             if let Some((_, reason)) = result.unknown {
                 return Err(reason);
             }
             let checkpoint = result.checkpoint.ok_or("the test has no checkpoint")?;
             let turns = result.turns;
             if !result.failures.is_empty() {
-                return Err(result.failures.join("; "));
+                return Err(messages(result.failures).join("; "));
             }
             // A tap with no handler can otherwise satisfy a negative request assertion.
             if requests {
                 for turn in &turns {
-                    if matches!(
-                        turn.input,
-                        Input::Press { .. }
-                            | Input::Type { .. }
-                            | Input::Paste { .. }
-                            | Input::Enter { .. }
-                    ) && !matches!(turn.handler, Handler::Action { .. })
-                    {
-                        return Err(format!("{} did not run its input handler", turn.input));
-                    }
+                    require_handler(&turn.input, &turn.handler)?;
                 }
             }
             let Some(Input::Open { url }) = turns.first().map(|turn| &turn.input) else {
@@ -58,7 +64,8 @@ pub fn check(
             };
             let root = url.clone();
             let inputs: Vec<_> = turns.into_iter().map(|turn| turn.input.to_string()).collect();
-            Ok((root, inputs, (result.assertions, result.request_mismatches), checkpoint))
+            let observed = (messages(result.assertions), result.request_mismatches);
+            Ok((root, inputs, observed, checkpoint))
         };
 
         let start = Instant::now();

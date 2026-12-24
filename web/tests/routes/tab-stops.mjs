@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {createHash} from 'node:crypto';
 import {brotliCompressSync, constants} from 'node:zlib';
 import {siteFor} from '../routes-browser.mjs';
 import {serveStatic} from '../../serve/serve.mjs';
@@ -368,6 +369,101 @@ const second = {
   }
 };
 
+// Tab enters an open menu from its button. The browser picks the destination of each Tab, and
+// then every menu that lost the focus closes.
+async function menus(p) {
+  const open = () => p.evaluate("[...document.querySelectorAll(':popover-open')].map(n=>n.id)");
+  // The opened menu gets its Tab stop in the toggle event, which the browser queues.
+  const show = id => p.evaluate(`new Promise(done=>{
+    const opened=e=>{if(e.newState==='open'){removeEventListener('toggle',opened,true);done()}};
+    addEventListener('toggle',opened,true);
+    ${node(id)}.focus({preventScroll:true});${node(id)}.click();
+  })`);
+  for (const [buttons, from, modifiers, to, left] of [
+    [['menu-button'], 'menu-button', 0, 'cut', ['menu']],
+    [['single-button'], 'single-button', 0, 'only', ['single']],
+    [['menu-button'], 'cut', 0, 'single-button', []],
+    [['menu-button'], 'cut', 8, 'menu-button', []],
+    [['menu-button','more-button'], 'paste', 0, 'single-button', []],
+    [['menu-button','more-button'], 'paste', 8, 'more-button', ['menu']],
+    [['menu-button','find-button'], 'find-button', 0, 'next', ['menu','find']],
+    [['menu-button','find-button'], 'next', 0, 'single-button', []],
+    [['single-button'], 'only', 0, 'pinned-button', []],
+    [['menu-button','note-button'], 'note-button', 0, 'write', ['menu','note']],
+    [['menu-button','note-button'], 'write', 0, 'single-button', ['note']],
+    [['pinned-button'], 'kept', 0, 'own-button', ['pinned']],
+    [['own-button'], 'held', 0, 'after', []],
+  ]) {
+    await p.evaluate("document.querySelectorAll(':popover-open').forEach(n=>n.hidePopover())");
+    for (const id of buttons) await show(id);
+    await focus(p, from);
+    await key(p, 'Tab', to, modifiers);
+    assert.deepEqual(await open(), left, `open popovers after Tab from ${from} (${modifiers})`);
+  }
+  await show('menu-button');
+  await focus(p, 'cut');
+  await p.evaluate("window.addEventListener('keydown',e=>e.preventDefault(),{once:true})");
+  await key(p, 'Tab', 'cut');
+  await focus(p, 'after');
+  assert.deepEqual(await open(), ['menu'], 'a canceled Tab closes nothing');
+  await focus(p, 'cut');
+  await p.evaluate(`window.addEventListener('keydown',e=>{${node('after')}.focus();e.preventDefault()},{once:true})`);
+  await key(p, 'Tab', 'after');
+  assert.deepEqual(await open(), ['menu'], 'an action that moves the focus closes nothing');
+  await focus(p, 'cut');
+  await p.evaluate(`for(const type of ['keydown','keyup'])${node('cut')}.dispatchEvent(new KeyboardEvent(type,{key:'Tab',bubbles:true}));${node('after')}.focus()`);
+  assert.deepEqual(await open(), ['menu'], 'a Tab that moved nothing is forgotten');
+  // Alt+Tab switches windows, but moves the focus to a button in Safari.
+  for (const [init, target, left] of [
+    ['altKey:true', null, ['menu']],
+    ['isComposing:true', 'after', ['menu']],
+    ['altKey:true', 'after', []],
+  ]) {
+    await focus(p, 'cut');
+    await p.evaluate(`${node('cut')}.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true,${init}}));
+      ${target ? node(target)+'.focus()' : node('cut')+'.blur()'}`);
+    assert.deepEqual(await open(), left, `${init}, then focus on ${target}`);
+  }
+  await show('own-button');
+  await focus(p, 'held');
+  await p.evaluate(`${node('after')}.tabIndex=-1`);
+  await key(p, 'Tab');
+  assert.deepEqual(await open(), [], 'Tab off the page closes the menu');
+}
+
+// The routes share one script, whichever of them loaded first.
+async function menuKeys(p) {
+  const menu = async () => {
+    await focus(p, 'menu-button');
+    await key(p, 'Enter');
+    await focus(p, 'cut');
+    await key(p, 'ArrowDown', 'cut');
+    assert.equal(await p.evaluate(`${node('seen')}.textContent`), 'ArrowDown', 'the app handles the key');
+    await key(p, 'Tab', 'copy');
+    await key(p, 'Tab', 'after');
+    assert.equal(await p.evaluate("document.querySelector(':popover-open')"), null, 'Tab closes the menu');
+  };
+  const radios = async () => {
+    await focus(p, 'small');
+    await key(p, 'ArrowRight', 'large');
+  };
+  const visit = async (link, shown) => {
+    await click(p, link);
+    await fixtureReady(p, shown, `!!${node(shown)}`);
+  };
+  await p.evaluate('self.firstDocument = true');
+  if (await p.evaluate("location.pathname==='/'")) {
+    await menu();
+    await visit('other-link', 'small');
+  }
+  await radios();
+  await visit('home-link', 'cut');
+  await menu();
+  await visit('other-link', 'small');
+  await radios();
+  assert.equal(await p.evaluate('self.firstDocument'), true, 'every visit stays in one document');
+}
+
 async function overflow(p, two) {
   await p.evaluate(`Object.assign(${node('tabs')}.style,{width:'120px',overflow:'auto',display:'block'});
     Object.assign(${node('one')}.style,{width:'900px'});
@@ -627,17 +723,72 @@ export function tabStopTests({test,tab,afterAll}) {
       assert.equal(scripts.length,1,`${kind} emits one arrow helper`);
       const [script]=scripts[0];
       const baseline=once(page,script,'');
-      const growth=body=>brotli(body)-brotli(baseline);
-      const check=body=>assert.ok(growth(body)<=ceiling,`${kind} helper Brotli growth ${growth(body)} > ${ceiling}`);
-      check(page);
+      // A module's name is a hash of its text. The growth of one helper differs by over 50 bytes from name to name, so take the median over fixed names.
+      const names=[...new Set([...page.matchAll(/regions\/([\w-]{43})\.js/g)].map(match=>match[1]))];
+      assert.equal(names.length,kind==='routed-history'?1:0,`${kind} names its modules`);
+      // The padded spelling of an integrity goes first: a path can be the same text without the padding.
+      const named=(body,i)=>names.reduce((text,name,n)=>['base64','base64url'].reduce((text,form)=>
+        text.replaceAll(Buffer.from(name,'base64url').toString(form),createHash('sha256').update(`${n}/${i}`).digest(form)),text),body);
+      const growth=body=>Array.from({length:names.length?31:1},(_,i)=>brotli(named(body,i))-brotli(named(baseline,i)))
+        .sort((a,b)=>a-b).at(names.length?15:0);
+      const check=body=>{
+        const bytes=growth(body);
+        assert.ok(bytes<=ceiling,`${kind} helper Brotli growth ${bytes} > ${ceiling}`);
+        return bytes;
+      };
+      const bytes=check(page);
       const extra=Array.from({length:64},(_,i)=>Bun.hash(i.toString()).toString(16)).join('');
       const seeded=once(page,script,once(script,'</script>',`/*${extra}*/</script>`));
       assert.throws(()=>check(seeded),
         {code:'ERR_ASSERTION',message:/helper Brotli growth/});
-      console.info(`TAB_ARROW_BYTES ${kind}: ${Buffer.byteLength(page)}/${brotli(page)} (+${Buffer.byteLength(script)}/${growth(page)})`);
+      console.info(`TAB_ARROW_BYTES ${kind}: ${Buffer.byteLength(page)}/${brotli(page)} (+${Buffer.byteLength(script)}/${bytes})`);
     }
   },300000);
   for (const mode of ['release','dev']) {
+    test(`tab lists only share a stop for panel references/${mode}`,()=>serve('local-panels',mode,async p=>{
+      await walk(p,'before','two','choose','three','four','five','six');
+      await key(p,'Tab','two');
+      await key(p,'ArrowLeft','one');
+      await key(p,'Tab','choose');
+    }),300000);
+    test(`tab lists outside selection moves the resting stop/${mode}`,()=>serve('local-panels',mode,async p=>{
+      await key(p,'Tab','before');
+      await key(p,'Tab','two');
+      await key(p,'Tab','choose');
+      await key(p,'Enter','choose');
+      await key(p,'Tab','one',8);
+    }),300000);
+    test(`tab lists panel mounts and changes role/${mode}`,()=>serve('local-mounted-panels',mode,async p=>{
+      await walk(p,'change','one','two','after');
+      await click(p,'toggle');
+      await walk(p,'change','two','after');
+      await click(p,'change');
+      await walk(p,'change','one','two','after');
+      await click(p,'change');
+      await walk(p,'change','two','after');
+      await click(p,'toggle');
+      await walk(p,'change','one','two','after');
+    }),300000);
+    test(`tab lists panel links can disappear and return/${mode}`,()=>serve('local-panels',mode,async p=>{
+      await p.evaluate(`${node('one')}.removeAttribute('aria-controls');${node('two')}.setAttribute('aria-controls','hint')`);
+      await walk(p,'before','one','two','choose');
+      await p.evaluate(`${node('two')}.setAttribute('aria-controls','two')`);
+      await walk(p,'before','two','choose');
+      await p.evaluate("document.getElementById('two').id='other'");
+      await walk(p,'before','one','two','choose');
+      await p.evaluate("document.getElementById('other').id='two'");
+      await walk(p,'before','two','choose');
+      await p.evaluate("self.panel=document.getElementById('two');panel.remove()");
+      await walk(p,'before','one','two','choose');
+      await p.evaluate("document.body.append(panel)");
+      await walk(p,'before','two','choose');
+    }),300000);
+    test(`tab lists panel entry after focus moves to a nested list/${mode}`,()=>serve('local-panels',mode,async p=>{
+      await p.evaluate(`${node('one')}.parentNode.append(${node('three')}.parentNode)`);
+      await focus(p,'one');
+      await key(p,'Tab','three');
+      await key(p,'Tab','two',8);
+    }),300000);
     for(const [name,run] of Object.entries(recovery)){
       test(`tab lists recovery ${name}/${mode}`,()=>serve('local-recovery',mode,run),300000);
     }
@@ -703,6 +854,7 @@ export function tabStopTests({test,tab,afterAll}) {
         test(`tab lists arrow work/${kind}/${count}`,()=>serve(kind,mode,p=>arrowWork(p,count,kind,mode)),300000);
       }
     }
+    test(`tab lists menu popovers close behind Tab/${mode}`,()=>serve('local-menus',mode,menus),300000);
     test(`tab lists history and reload/${mode}`,()=>serve('routed-history',mode,history),300000);
     test(`tab lists authored key and live hiding/${mode}`,()=>serve('local-live',mode,async p=>{
       await focus(p,'key-tab');
@@ -720,6 +872,14 @@ export function tabStopTests({test,tab,afterAll}) {
       await arrow(p,'one','ArrowRight','two');
       await walk(p,'show','one','two');
     }),300000);
+    for (const path of ['/','/other']) {
+      test(`tab lists leave authored menu keys alone from ${path}/${mode}`,
+        ()=>serve('routed-menu-keys',mode,async(p,origin)=>{
+          await p.navigate(origin+path);
+          await settle(p);
+          await menuKeys(p);
+        },false),300000);
+    }
     for (const kind of ['local-dead','local-dead-live','local-fixed-roles','routed-tab-elsewhere-deferred']) {
       test(`tab lists repair excludes ${kind}/${mode}`,()=>serve(kind,mode,async p=>{
         assert.equal(await p.evaluate("document.querySelector('[role=tablist]')"),null);

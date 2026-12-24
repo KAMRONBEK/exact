@@ -2,11 +2,8 @@
 use super::*;
 #[cfg(exact_native)]
 use exact_plan::{BindingKind, NodesId};
-use exact_plan::{EventKind, Value};
 #[cfg(exact_native)]
 use exact_scene::{flag, NativeEvent, Text};
-#[cfg(exact_native)]
-use exact_schema::{NodeType, PropId};
 
 pub(super) fn focus_events(entering: bool) -> (EventKind, EventKind) {
     if entering {
@@ -28,11 +25,19 @@ pub enum ExternalHrefOutcome {
     NotExternal,
 }
 
+type FocusListener = (exact_core::SlotId, EventKind, Option<Value>);
+
 pub(super) struct Receiver {
+    #[cfg(exact_mac_focus)]
+    focus_out: Option<(exact_core::SlotId, Vec<FocusListener>)>,
     #[cfg(exact_geometry_observers)]
     pub readings: input::observations::Readings,
     pub(super) epoch: reply_authority::ReplyEpoch,
     pub captured: bool,
+    #[cfg(exact_dispatch_receipt)]
+    pub dispatched: Verdict,
+    #[cfg(all(exact_native, exact_canvas_pans))]
+    pub pan: Option<(Target, exact_core::SlotId)>,
     #[cfg(exact_native)]
     pub refused: Vec<u64>,
     #[cfg(all(test, debug_assertions, exact_native))]
@@ -49,6 +54,12 @@ impl Receiver {
             readings: Default::default(),
             epoch,
             captured: false,
+            #[cfg(exact_mac_focus)]
+            focus_out: None,
+            #[cfg(exact_dispatch_receipt)]
+            dispatched: Verdict::Idle,
+            #[cfg(all(exact_native, exact_canvas_pans))]
+            pan: None,
             #[cfg(exact_native)]
             refused: Vec::new(),
             #[cfg(all(test, debug_assertions, exact_native))]
@@ -108,17 +119,60 @@ pub(super) fn text_record<const SELECT: u32>(
         && site.node_type == NodeType::Text as u8
         && site.declaration != exact_core_plan::lists::VIEW
     {
-        text.selectable =
-            exact_core_plan::selectable_text::<SELECT>(&sites.plan, NodesId(site.declaration))
-                as u32;
+        let id = NodesId(site.declaration);
+        if exact_core_plan::selectable_text::<SELECT>(
+            &sites.plan,
+            id,
+            exact_core_plan::AdmissionHost::CURRENT,
+        ) {
+            text.selectable = 1;
+            if cfg!(exact_host_appkit)
+                && exact_core_plan::PARAGRAPH_MENUS
+                && exact_core_plan::paragraph_menu_veto(&sites.plan, &sites.plan.node(id))
+                    .expect("conditional context menu veto refused at admission")
+            {
+                text.selectable = 2;
+            }
+        }
     }
     text
 }
 
 #[cfg(exact_native)]
-pub(super) fn native_flags<const SELECT: u32>(
+pub(super) fn focus_flags<const SELECT: u32>(
     sites: &publication::Sites<SELECT>,
     core: &exact_core::CoreSession,
+    id: exact_core::SlotId,
+    mut flags: u32,
+) -> u32 {
+    if sites.focus_bubbles {
+        core.reader().ancestor(id, |slot| {
+            if let Some((_, site)) = sites
+                .site(core, slot)
+                .filter(|(_, s)| s.declaration != exact_core_plan::lists::VIEW)
+            {
+                for handler in sites.plan.node(NodesId(site.declaration)).handlers.iter() {
+                    flags |= match sites.plan.handler(handler).event {
+                        EventKind::Focusin => flag::FIELDFOCUS,
+                        // A surviving listener needs the original route if the target retires.
+                        EventKind::Focusout if cfg!(exact_mac_focus) => {
+                            flag::FIELDFOCUS | flag::FIELDBLUR
+                        }
+                        EventKind::Focusout => flag::FIELDBLUR,
+                        _ => 0,
+                    };
+                }
+            }
+            let both = flag::FIELDFOCUS | flag::FIELDBLUR;
+            flags & both == both
+        });
+    }
+    flags
+}
+
+#[cfg(exact_native)]
+pub(super) fn native_flags<const SELECT: u32>(
+    sites: &publication::Sites<SELECT>,
     site: exact_core_plan::Site,
     row: &exact_core::scene_delta::TextNode,
     mut flags: u32,
@@ -126,24 +180,6 @@ pub(super) fn native_flags<const SELECT: u32>(
     let mut preview = [0; 3];
     if sites.field_policy && flags & flag::EDITABLE != 0 {
         flags |= field_flags(&sites.plan, site, &row.properties, sites.submit);
-        if sites.focus_bubbles {
-            core.reader().ancestor(row.id, |slot| {
-                if let Some((_, site)) = sites
-                    .site(core, slot)
-                    .filter(|(_, s)| s.declaration != exact_core_plan::lists::VIEW)
-                {
-                    for handler in sites.plan.node(NodesId(site.declaration)).handlers.iter() {
-                        flags |= match sites.plan.handler(handler).event {
-                            EventKind::Focusin => flag::FIELDFOCUS,
-                            EventKind::Focusout => flag::FIELDBLUR,
-                            _ => 0,
-                        };
-                    }
-                }
-                let both = flag::FIELDFOCUS | flag::FIELDBLUR;
-                flags & both == both
-            });
-        }
     }
     if site.declaration != exact_core_plan::lists::VIEW {
         let node = sites.plan.node(NodesId(site.declaration));
@@ -199,6 +235,7 @@ pub(super) fn field_flags(
         };
     }
     flags |= match props.flag(PropId::Editable as u16) {
+        None if site.composition_end => flag::FIELDEDITABLE,
         None => 0,
         Some(true) => flag::FIELDEDITABLE,
         Some(false) => flag::FIELDREADONLY,
@@ -330,12 +367,21 @@ where
         id: exact_core::SlotId,
         entering: bool,
         writes: &mut Vec<Write>,
-        mut verdict: Verdict,
+        verdict: Verdict,
     ) -> Verdict {
         let route = match self.focus_route(id, entering) {
             Ok(route) => route,
             Err(verdict) => return verdict,
         };
+        self.deliver_focus_route(route, writes, verdict)
+    }
+
+    fn deliver_focus_route(
+        &mut self,
+        route: impl IntoIterator<Item = FocusListener>,
+        writes: &mut Vec<Write>,
+        mut verdict: Verdict,
+    ) -> Verdict {
         for (slot, kind, payload) in route {
             if !self.focus_listener_live(slot) {
                 continue;
@@ -344,6 +390,58 @@ where
             if verdict != Verdict::Accepted {
                 return verdict;
             }
+        }
+        verdict
+    }
+
+    // A disabled or inert mount may finish only its own responder visit.
+    #[cfg(exact_mac_focus)]
+    pub(super) fn recorded_blur(&self, target: Target, kind: NativeEvent) -> Option<SlotId> {
+        if kind != NativeEvent::Blur {
+            return None;
+        }
+        let (owner, _) = self.receiver.focus_out.as_ref()?;
+        let (_, id) = self.shown_node(target.node, target.generation)?;
+        (id == *owner).then_some(id)
+    }
+
+    // AppKit resigns a removed view after the scene has lost its target.
+    // Retain the exit path for this mount so surviving groups still hear the loss.
+    #[cfg(exact_mac_focus)]
+    pub(super) fn observe_focus(
+        &mut self,
+        id: exact_core::SlotId,
+        entering: bool,
+    ) -> Result<(), Verdict> {
+        if entering {
+            let route = self.focus_route(id, false)?.collect();
+            self.receiver.focus_out = Some((id, route));
+        } else if self
+            .receiver
+            .focus_out
+            .as_ref()
+            .is_some_and(|(owner, _)| *owner == id)
+        {
+            self.receiver.focus_out = None;
+        }
+        Ok(())
+    }
+
+    #[cfg(exact_mac_focus)]
+    pub(super) fn flush_removed_focus(
+        &mut self,
+        verdict: Verdict,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        if verdict == Verdict::Accepted
+            && self
+                .receiver
+                .focus_out
+                .as_ref()
+                .is_some_and(|(id, _)| !self.focus_listener_live(*id))
+        {
+            let (_, route) = self.receiver.focus_out.take().unwrap();
+            return self.deliver_focus_route(route, writes, verdict);
         }
         verdict
     }
@@ -358,41 +456,40 @@ where
         &self,
         id: exact_core::SlotId,
         entering: bool,
-    ) -> Result<impl Iterator<Item = (exact_core::SlotId, EventKind, Option<Value>)>, Verdict> {
-        use exact_core::scene_delta::StringProperty;
+    ) -> Result<impl Iterator<Item = FocusListener>, Verdict> {
         let (direct, bubble) = focus_events(entering);
         let session = self.session.as_ref().expect("mounted focus target");
+        let listener = |slot, kind| {
+            let handler = session.handler_row(slot, kind)?;
+            let wants = handler.args.len < self.plan.action(handler.action).params.len;
+            Some((slot, kind, wants))
+        };
+        let first = listener(id, direct);
         let mut route = Vec::new();
         // Capture the original path and id before a direct handler can edit the tree.
         if self.view.sites.focus_bubbles {
             session.reader().ancestor(id, |slot| {
-                if let Some(handler) = session.handler_row(slot, bubble) {
-                    route.push((
-                        slot,
-                        handler.args.len < self.plan.action(handler.action).params.len,
-                    ));
-                }
+                route.extend(listener(slot, bubble));
                 false
             });
         }
         let mut record = None;
-        if route.iter().any(|(_, wants)| *wants) {
-            let Some(row) = session.reader().get(id) else {
-                return Err(Verdict::Dropped);
-            };
-            let Ok(name) = row.properties.owned(StringProperty::Id) else {
-                return Err(Verdict::AppRefused);
-            };
+        if first.iter().chain(&route).any(|(_, _, wants)| *wants) {
+            let row = session.reader().get(id).ok_or(Verdict::Dropped)?;
+            let name = row
+                .properties
+                .owned(StringProperty::Id)
+                .map_err(|_| Verdict::AppRefused)?;
             let target = Value::str(name.as_deref().unwrap_or(""));
-            record = Some(Value::record(vec![target, Value::Option(None)]));
+            record = Some(Value::record(vec![target, Value::NONE, Value::Bool(false)]));
         }
-        let first = session.handler(id, direct).map(|_| (id, direct, None));
         Ok(first
             .into_iter()
-            .chain(route.into_iter().map(move |(slot, wants)| {
+            .chain(route)
+            .map(move |(slot, kind, wants)| {
                 let payload = if wants { record.clone() } else { None };
-                (slot, bubble, payload)
-            })))
+                (slot, kind, payload)
+            }))
     }
 
     // A single shown event keeps password masking and worker completion tied to
@@ -518,6 +615,10 @@ where
         value: &str,
         target: Option<Target>,
     ) -> Option<Verdict> {
+        #[cfg(any(not(exact_core_product), exact_composition))]
+        if kind == NativeEvent::MarkedInput && request > 1 {
+            return Some(Verdict::AppRefused);
+        }
         if kind == NativeEvent::Key && value.len() > MAX_NATIVE_KEY_BYTES {
             return Some(Verdict::AppRefused);
         }
@@ -578,7 +679,8 @@ where
             .ok_or(Verdict::StaleGeneration)
     }
 
-    /// Dispatch an input already checked against a companion scene publisher.
+    /// The companion checks its published target. For presses and text edits,
+    /// the engine also checks the live mount and any unpublished route change.
     pub fn dispatch_published_shown(
         &mut self,
         identity: ShownIdentity,
@@ -594,7 +696,9 @@ where
         }
         match &event {
             Event::Shown { .. } => return Verdict::Dropped,
-            Event::Press { node } if *node != target.node => return Verdict::Dropped,
+            Event::Press { node } | Event::Text { node, .. } if *node != target.node => {
+                return Verdict::Dropped
+            }
             #[cfg(exact_native)]
             Event::Submit { .. } if !self.view.sites.submit => return Verdict::AppRefused,
             #[cfg(exact_native)]
@@ -618,7 +722,13 @@ where
             }
             _ => {}
         }
-        if !accepts(self, target) {
+        let eligible = match event {
+            Event::Press { .. } | Event::Text { .. } => self
+                .displayed_by(target, accepts, exact_scene::Snapshot::accepts_target)
+                .is_some(),
+            _ => accepts(self, target),
+        };
+        if !eligible {
             return Verdict::Dropped;
         }
         let posted = self.enqueue(event, false, true);
@@ -744,12 +854,19 @@ where
             } => (revision == target.revision && generation == target.generation)
                 .then_some(*input)
                 .ok_or(Verdict::Dropped),
+            // An account origin posts its counted activation with the displayed target.
             #[cfg(exact_native)]
             Event::Native {
                 target,
                 ref mut kind,
+                ref value,
+                request: _request,
                 ..
-            } if captured => {
+            } if captured
+                || cfg!(exact_press_detail)
+                    && *kind == NativeEvent::Activate
+                    && !value.is_empty() =>
+            {
                 if !self.native_receiver(*kind) {
                     return Err(Verdict::AppRefused);
                 }
@@ -762,6 +879,10 @@ where
                     return Ok(*input);
                 }
                 if self.navigable(target, *kind).is_some() {
+                    return Ok(*input);
+                }
+                #[cfg(exact_canvas_pans)]
+                if _request == 0 && self.finishing_pan(target, *kind).is_some() {
                     return Ok(*input);
                 }
                 // A worker may have disabled a previewed target since release.
@@ -783,6 +904,29 @@ where
             }),
         }
     }
+    #[cfg(all(exact_native, any(not(exact_core_product), exact_composition)))]
+    pub(super) fn composition_end(
+        &mut self,
+        id: SlotId,
+        request: u64,
+        value: &str,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        // The low bit marks secure text. The rest counts the UTF-8 bytes before the whole value.
+        let Some((data, settled)) = usize::try_from(request >> 1)
+            .ok()
+            .and_then(|n| value.split_at_checked(n))
+        else {
+            return Verdict::AppRefused;
+        };
+        self.deliver_action_args(
+            id,
+            EventKind::Compositionend,
+            &[Value::str(settled), Value::record(vec![Value::str(data)])],
+            writes,
+        )
+    }
+
     #[cfg(exact_native)]
     pub(super) fn field_observation(
         &mut self,
@@ -853,6 +997,9 @@ where
             }
             if start == settled {
                 return Verdict::Accepted;
+            }
+            if self.locked_field(id) {
+                return Verdict::Dropped;
             }
             return self.deliver_action(id, EventKind::Change, Some(Value::str(text)), writes);
         }

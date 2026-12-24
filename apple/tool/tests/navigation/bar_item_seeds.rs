@@ -1,6 +1,26 @@
 //! Single changes that the bar item walk must detect.
 pub(super) const SEEDS: &[(&str, &str, &str)] = &[
         (
+            "updateLeadingTitleFont(item)",
+            "",
+            "leading title missed a change in text size",
+        ),
+        (
+            "prepareLeadingTitle(c, arranged ? nil : row)",
+            "",
+            "missing leading heading",
+        ),
+        (
+            "arranged ? nil : row",
+            "row",
+            "arrangement kept a second heading beside its large title",
+        ),
+        (
+            "let hidden = page.toolbarItems?.isEmpty != false",
+            "let hidden = true",
+            "bottom tools must appear once below a page with a hidden title",
+        ),
+        (
             "nav.setNavigationBarHidden(hidden, animated: animated)",
             "nav.setNavigationBarHidden(hidden, animated: false)",
             "pop left the Back button over the root",
@@ -216,3 +236,36 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "removed badge retained a stale image",
         ),
     ];
+
+pub(super) const MENU_SEEDS: &[(&str, &str, &str)] = &[
+    (
+        "screen.inShortcutPresentation(scene, id),",
+        "",
+        "dialog left its presenter active",
+    ),
+    (
+        "let target = targets[String(host.identity)]",
+        "let target = targets.values.first",
+        "replacement session inherited a command",
+    ),
+    (
+        "node.generation == target[1],",
+        "true,",
+        "replacement button inherited a command",
+    ),
+    (
+        "guard host === soleSession, resolve(command) == button else { return }",
+        "",
+        "composition rebound a placed command",
+    ),
+    (
+        "if usesShortcutMenu { UIMenuSystem.main.setNeedsRebuild() }",
+        "",
+        "discarded session kept its menu",
+    ),
+    (
+        "|| exact_snapshot_native_chrome_control_exposed(scene.raw, id)",
+        "",
+        "missing placed bar command",
+    ),
+];

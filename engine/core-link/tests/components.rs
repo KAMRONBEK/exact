@@ -545,12 +545,11 @@ component ShellIcon(size: number, color: string):
 
 #[test]
 fn component_timers_link_on_native_hosts() {
-    let plan = contract::compile(
-        r#"component App:
+    let source = r#"component App:
   view:
     column:
-      Beat()
-      Beat()
+      for id in range(2) key=id:
+        Beat()
 component Beat:
   state n = 0
   action tick:
@@ -559,11 +558,96 @@ component Beat:
     every(100, tick)
   view:
     text n.toString()
+"#;
+    let plan = contract::compile(source).unwrap();
+    let plain =
+        contract::compile(&source.replace("  task beat mount:\n    every(100, tick)\n", ""))
+            .unwrap();
+    for (p, timed) in [(&plan, true), (&plain, false)] {
+        let links = exact_core_link::emit(p).unwrap();
+        let (_, mask) = links.split_once("keyed_regions_with::<").unwrap();
+        let rows = mask.split_once('>').unwrap().0.parse::<u32>().unwrap();
+        assert_eq!(rows & exact_core_plan::TIMERS != 0, timed);
+    }
+    let region = exact_core_plan::keyed_regions_with::<0>();
+    (region.lower)(&plain, exact_core_eval::lower, None, None, None).unwrap();
+    let fixed = contract::compile(&source.replace(
+        "      for id in range(2) key=id:\n        Beat()",
+        "      Beat()\n      Beat()",
+    ))
+    .unwrap();
+    for plan in [fixed, plan] {
+        assert_eq!(plan.component_def_timers.len(), 1);
+        exact_core_link::emit_appkit(&plan, false, false, true, true).unwrap();
+        exact_core_link::emit_uikit(&plan, false, false, true, true).unwrap();
+        exact_core_link::emit_native(&plan, false, false, true, true).unwrap();
+    }
+}
+
+#[test]
+fn admission_names_invalid_mount_parents_with_or_without_paragraphs() {
+    use exact_core_plan::{
+        keyed_regions_with, regions_with, vocab::NodeType, AdmissionSite, Links,
+    };
+    let mut plan = contract::compile_at_tier(
+        r#"component App:
+  state show = false
+  view:
+    column:
+      view:
+        if show:
+          text "Title"
+      Wrap():
+        text "First"
+      view:
+        Wrap():
+          text "Second"
+component Wrap:
+  slot
+  view:
+    view:
+      children
 "#,
+        contract::ComponentTier::Frames,
     )
     .unwrap();
-    assert_eq!(plan.component_def_timers.len(), 1);
-    exact_core_link::emit_appkit(&plan, false, false, true, true).unwrap();
-    exact_core_link::emit_uikit(&plan, false, false, true, true).unwrap();
-    exact_core_link::emit_native(&plan, false, false, true, true).unwrap();
+    // The outer column stays valid as each nested mount loses its container.
+    let region = plan.regions.iter().find_map(|r| r.parent).unwrap();
+    let call = plan.component_uses[1].parent.unwrap();
+    let outlet = plan.component_slots[0].parent.unwrap();
+    let dynamic = exact_core_link::DYNAMIC;
+    dynamic.admit(&plan).unwrap().require_supported().unwrap();
+    let mut check = |id: exact_plan::NodesId, kind, regions| {
+        let index = id.0 as usize;
+        let original = plan.node(id).node_type;
+        plan.nodes.to_mut()[index].node_type = kind as u8;
+        let mut sites = Vec::new();
+        let links = Links { regions, ..dynamic };
+        let report = links
+            .admit_with_sites(&plan, |site, key| {
+                if key == "regions.container" {
+                    sites.push(site);
+                }
+            })
+            .unwrap();
+        plan.nodes.to_mut()[index].node_type = original;
+        assert!(
+            report.missing.contains_key("regions.container"),
+            "{id:?} {kind:?}: {:?}",
+            report.missing
+        );
+        assert_eq!(sites, [AdmissionSite::Node(id)]);
+    };
+    check(region, NodeType::Image, None);
+    for parent in [call, outlet] {
+        for kind in [NodeType::Image, NodeType::TextInput, NodeType::Head] {
+            check(parent, kind, dynamic.regions);
+        }
+        for link in [
+            regions_with::<COMPONENTS>(),
+            keyed_regions_with::<COMPONENTS>(),
+        ] {
+            check(parent, NodeType::Text, Some(link));
+        }
+    }
 }

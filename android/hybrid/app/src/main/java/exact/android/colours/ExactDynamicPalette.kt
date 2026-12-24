@@ -152,7 +152,7 @@ internal object ExactDynamicPalette {
  * `ExactActivity`, `ExactCanvasView`, and `ExactDialogHost`. Replaced by the zero-field stub in
  * `ExactDynamicPaletteStub.kt` when `--has-colour-roles == 0` (`P9`).
  */
-class ExactThemeState {
+class ExactThemeState : WindowScheme() {
     @Volatile
     private var palette: IntArray = ExactDynamicPalette.baseline()
 
@@ -171,6 +171,8 @@ class ExactThemeState {
         if (handle == 0L) return false
         return DynamicPaletteNative.setDynamicPalette(handle, palette)
     }
+
+    internal fun primaryArgb(dark: Boolean): Int = palette[if (dark) ExactDynamicPalette.ROLES_PER_SCHEME else 0]
 
     fun surfaceArgb(dark: Boolean): Int =
         palette[(if (dark) ExactDynamicPalette.ROLES_PER_SCHEME else 0) + ExactDynamicPalette.IDX_SURFACE]

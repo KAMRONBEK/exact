@@ -86,6 +86,7 @@ component LocalChat:
   derive canReuse = readable && fullQuestion && draft != shown.question && (draft == "" || (complete && !edited && draft == question))
   derive showingPartial = streamed && age == 0 && !complete && partial != ""
   derive showingReply = readingReply || showingPartial
+  derive canSaveDraft = leaving == "close" && (!sent || edited) && draft != "" && !draft.includes("\u{0}")
   derive canKeep = readingReply && shown.reply.length <= 20000 && !shown.reply.includes("\u{0}")
   derive canFormat = canKeep && shown.reply.length <= 4096
   derive canExport = sent && !busy && !reviewing && (complete || history.length > 0)
@@ -188,6 +189,9 @@ component LocalChat:
       if leaving == "":
         leaving = "close"
       focus("stay")
+  action saveDraft:
+    if canSaveDraft:
+      saveFile("draft", text=draft, suggestedName="Draft.md")
   action stay:
     leaving = ""
     focus("draft")
@@ -284,9 +288,10 @@ component LocalChat:
       asked = true
       send result = catalogue()
   view:
-    column keydown=cancelLeave beforeunload=requestClose width="100%" height="100%" padding=16 gap=12 box-sizing="border-box" background-color="light-dark(#f5f6fb, #171822)":
+    column keydown=cancelLeave beforeunload=requestClose width="100%" height="100%" padding="8px 16px 16px" gap=12 box-sizing="border-box" background-color="light-dark(#f5f6fb, #171822)":
       head title=(sent && age == 0 && !exporting && !reviewing ? replyTitle : "Local Chat")
-      row height=36 align-items="center" gap=10 flex-shrink=0:
+      // This row shares the title bar with the system buttons, which take about 140 pixels at the right.
+      row height=36 align-items="center" gap=10 flex-shrink=0 padding-right=132:
         column justify-content="center" gap=4 width=26 height=26:
           column width=22 height=10 border-radius=5 background-color="light-dark(#514ab7, #bfb8ff)"
           row justify-content="flex-end":
@@ -304,6 +309,8 @@ component LocalChat:
           text (leaving == "models" ? "Your draft will stay in the editor. This conversation will be cleared." : busy ? "Closing disconnects and clears the chat and draft. The service may continue working." : sent ? "Closing clears this conversation and your draft. Files you saved will stay on disk." : "Closing clears the message below without sending it.") font-size=16 color="light-dark(#454960, #c5c9df)"
           row height=38 gap=12:
             button (sent ? "Keep chat" : "Keep writing") id="stay" testId="stay" aria-keyshortcuts="Escape" press=stay width=130 height=38 appearance="none" display="flex" align-items="center" justify-content="center" font-size=15 font-weight=600 background-color="light-dark(#514ab7, #bfb8ff)" color="light-dark(#ffffff, #282455)" border-radius=6
+            if canSaveDraft:
+              button "Save draft…" testId="save-draft" press=saveDraft width=132 height=38 appearance="none" display="flex" align-items="center" justify-content="center" font-size=15 font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
             button (leaving == "models" ? "Clear and switch" : "Discard and close") testId="discard" press=discard width=164 height=38 appearance="none" display="flex" align-items="center" justify-content="center" font-size=15 font-weight=600 background-color="light-dark(#fbe8e2, #51302b)" color="light-dark(#8c301d, #ffb7ac)" border-radius=6
       elif model == "":
         row background-color="light-dark(#ffffff, #242633)" padding=16 border-radius=10 align-items="center" gap=10 flex-shrink=0:

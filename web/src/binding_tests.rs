@@ -242,6 +242,177 @@ fn live_text_predicates_publish_with_the_runners_labels() {
     }
 }
 
+const BUILD_ROUTES: &str =
+    "routes nav:\n  home \"/\" render=build\n  about \"/about\" render=build\n";
+
+fn counter(routes: &str, attribute: &str, sibling: &str, fragment: bool) -> String {
+    let source = format!(
+        r#"{routes}component App:
+  state count = 3
+  state total = 10
+  action dec:
+    count = count - 1
+  view:
+    column:
+      button "Minus" press=dec {attribute}
+      text count.toString()
+      {sibling}
+"#
+    );
+    let (_dir, mut request) = crate::regressions_tests::fixture(&source);
+    request.development = false;
+    request.fragment = fragment.then(|| "host".into());
+    let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{source}\n{e:?}"));
+    let path = if routes.is_empty() {
+        "index.html"
+    } else {
+        "about/index.html"
+    };
+    String::from_utf8(site.files[path].clone()).unwrap()
+}
+
+fn press_counter(html: &str, check: &str) {
+    assert!(!html.contains("function turn("));
+    let js = crate::component_factories::component_dom::extract_scripts(html);
+    let output = crate::tests::bun::run(&format!(
+        r#"import assert from 'node:assert/strict';
+const nodes = new Map(), root = {{querySelector: key => nodes.get(key)}};
+const script = {{parentElement:root, parentNode:root, replaceWith(){{}}}};
+const document = {{currentScript:script, head:{{querySelector(){{}}}}, title:'Host'}};
+new HTMLRewriter().on('[data-x]', {{element(e) {{
+  const attrs = new Map(e.attributes);
+  nodes.set('[data-x="' + attrs.get('data-x') + '"]', {{
+    firstChild:{{}},
+    getAttribute: key => attrs.get(key),
+    setAttribute: (key, value) => attrs.set(key, String(value))
+  }});
+}}}}).transform({html});
+{js}
+const [button, label, progress] = nodes.values();
+for (const count of [2,1]) {{
+  button.onclick({{stopPropagation(){{}}}});
+  assert.equal(label.firstChild.data, String(count));
+  {check}
+}}"#,
+        html = crate::resource::quote(html),
+    ));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn counter_title_uses_turns_when_the_scalar_emitter_cannot_format_it() {
+    use crate::component_factories::component_dom;
+    let title = "title=count.toFixed(2)";
+    let plain = counter("", title, "", false);
+    press_counter(
+        &plain,
+        "assert.equal(button.getAttribute('title'), count.toFixed(2))",
+    );
+    let routed = counter(BUILD_ROUTES, title, "", false);
+    assert!(routed.contains("function turn("));
+    component_dom::run(
+        &component_dom::extract_scripts(&routed),
+        r#"
+for (const title of ['2.00', '1.00']) {
+  buttons(root)[0].onclick(ev());
+  if (buttons(root)[0].getAttribute('title') !== title) throw Error(title);
+}"#,
+    );
+}
+
+#[test]
+fn counter_progress_keeps_a_fixed_maximum_in_the_markup() {
+    let html = counter("", "", "progress value=count max=total", false);
+    assert_eq!(html, counter("", "", "progress value=count max=10", false));
+    press_counter(
+        &html,
+        r#"
+  assert.equal(progress.getAttribute('value'), String(count));
+  assert.equal(progress.getAttribute('max'), '10');"#,
+    );
+}
+
+#[test]
+fn counter_skips_a_binding_in_an_unreachable_arm() {
+    let html = counter(
+        "",
+        "",
+        "if false:\n        input aria-label=\"Note\" disabled=(count > 2)",
+        false,
+    );
+    assert!(!html.contains("<input") && !html.contains("toggleAttribute"));
+    press_counter(&html, "");
+}
+
+#[test]
+fn counter_updates_its_own_title_and_leaves_a_host_title_alone() {
+    let head = "head title=count.toString()";
+    let html = counter("", "", head, true);
+    assert_eq!(html, counter("", "", "", true));
+    press_counter(&html, "assert.equal(document.title, 'Host')");
+    press_counter(
+        &counter("", "", head, false),
+        "assert.equal(document.title, String(count))",
+    );
+}
+
+#[test]
+fn a_scalar_press_can_update_each_control_property_on_its_own() {
+    for (attribute, sibling) in [
+        ("disabled=(count == 0)", ""),
+        ("aria-expanded=(count > 0)", ""),
+        ("aria-label=count.toString()", ""),
+        ("title=count.toString()", ""),
+        (
+            "",
+            r#"input aria-label="Note" placeholder=count.toString()"#,
+        ),
+        ("", r#"input aria-label="Note" disabled=(count == 0)"#),
+        ("", "progress value=count max=10"),
+    ] {
+        for routes in ["", BUILD_ROUTES] {
+            let html = counter(routes, attribute, sibling, false);
+            assert!(html.contains("<script"), "{attribute} {sibling}");
+            assert!(!html.contains("function turn("), "{attribute} {sibling}");
+        }
+    }
+}
+
+#[test]
+fn a_reference_outside_the_small_script_needs_a_finite_target() {
+    let source = r#"component App:
+  state id = "a"
+  action change:
+    id = "b"
+  view:
+    column:
+      text "Alpha" id="a"
+      text "Beta" id="b"
+      button "Change" press=change aria-controls=id
+"#;
+    let (_dir, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    let d = crate::regressions_tests::refused(&request, "id reference is not constant");
+    let range = d.range.unwrap();
+    assert_eq!(&source[range.start..range.end], "aria-controls");
+
+    let finite = source.replace(
+        "aria-controls=id",
+        r#"aria-controls=(id == "a" ? "a" : "b")"#,
+    );
+    let (_dir, mut request) = crate::regressions_tests::fixture(&format!("{BUILD_ROUTES}{finite}"));
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    for path in ["index.html", "about/index.html"] {
+        let html = std::str::from_utf8(&site.files[path]).unwrap();
+        assert!(html.contains("function turn("), "{path}");
+    }
+}
+
 #[test]
 fn scalar_handlers_check_the_division_once_before_writing() {
     let (_dir, mut request) = crate::regressions_tests::fixture(
@@ -390,6 +561,61 @@ assert.throws(() => links('blue'), /Expected #RRGGBB/);
 "#
     );
     let output = crate::tests::bun::run(&probe);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn rows_of_a_shared_component_follow_its_parameters() {
+    let compiled = contract::compile(
+        r#"component App:
+  state n = 0
+  action add(by: number):
+    n = n + by
+  view:
+    column:
+      Card(label=`p${n}`, add=add(n)):
+        Caption(value=`c${n}`)
+      Card(label="x", add=add(1)):
+        Caption(value="y")
+component Caption(value: string):
+  view:
+    text value
+component Card(label: string, add: action):
+  slot
+  view:
+    column:
+      text label
+      button "Add" press=add
+      children
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.binding_graph.set(true);
+    let mut census = Default::default();
+    let view = crate::resource::children(&plan, None, None, &mut census).unwrap();
+    let functions = census.view_functions.take();
+    let output = crate::tests::bun::run(&format!(
+        r#"import assert from 'node:assert/strict';
+{EQUALITY}{RUNTIME}{functions}
+const k='',turn=run=>run();
+let s0=0;
+const rows=()=>{view};
+const leaves=row=>row.children ? row.children.flatMap(leaves) : [row];
+const read=()=>rows().flatMap(leaves);
+const text=rows=>rows.map(row=>row.text).join(' ');
+const first=read();
+assert.equal(text(first), 'p0 Add c0 x Add y');
+s0=3;
+const next=read();
+assert.equal(text(next), 'p3 Add c3 x Add y');
+assert.strictEqual(next.at(-1), first.at(-1), 'reuse the unchanged caption');
+"#
+    ));
     assert!(
         output.status.success(),
         "{}",

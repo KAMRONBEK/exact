@@ -62,21 +62,24 @@ impl Canvas {
             ("transparent", "node.bgColor == 0 && ", ""),
             (
                 "overflow",
-                "if (!inside && (node.isScrollable || node.clipEnabled || node.id !in scene.gestureAncestors)) return false",
-                "if (!inside && !node.isScrollable && (node.clipEnabled || node.id !in scene.gestureAncestors)) return false",
+                "outsideColumn || !inBounds && !allowOverflow &&",
+                "outsideColumn || !inBounds && !allowOverflow && !node.isScrollable &&",
             ),
             ("exposed", "node.isCovered || ", ""),
         ] {
             assert_eq!(source.matches(from).count(), 1, "{name} hit-test seed");
             let staged = canvas.directory.join(format!("{name}.kt"));
-            let body = source.strip_prefix("package exact.android\n").unwrap();
+            // Share the result type with the inline control hit tester.
+            let body = &source[source.find("internal fun hitTestScene(").unwrap()..];
             let mut mutated = body.replacen(from, to, 1);
             if name == "exposed" {
                 // A covered route is also inert, including during parent hit assignment.
-                assert_eq!(mutated.matches("node.inert").count(), 3);
-                mutated = mutated.replace("node.inert", "false");
+                for check in ["if (node.inert &&", "if (!node.inert)", "if (node.inert ||"] {
+                    assert_eq!(mutated.matches(check).count(), 1, "{check}");
+                    mutated = mutated.replacen(check, &check.replace("node.inert", "false"), 1);
+                }
             }
-            let package = format!("package exact.android.{name}\nimport exact.android.*");
+            let package = format!("package exact.android.{name}\nimport exact.android.*\nimport kotlin.math.*");
             fs::write(&staged, format!("{package}\n{mutated}")).unwrap();
             compile.arg(staged);
         }

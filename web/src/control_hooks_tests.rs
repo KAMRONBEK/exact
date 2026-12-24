@@ -11,12 +11,12 @@ fn seeded_control_hooks_require_each_anchor_exactly_once() {
     let mut hooks = Hooks::for_plan(&plan, &plan, false, false);
     // A `for` holds the checkbox, so a removal retires it.
     assert!(hooks.removable);
-    let rows = hooks.rows("dropPins(node);", false);
+    let rows = hooks.rows("dropPins(node);");
     assert!(rows
         .remove()
         .contains("controlDrop(node);dropPins(node);node.remove();"));
     hooks.removable = false;
-    let rows = hooks.rows("dropPins(node);", false);
+    let rows = hooks.rows("dropPins(node);");
     assert!(rows.remove().contains("dropPins(node);node.remove();"));
     assert!(!rows.remove().contains("controlDrop("));
     for template in ["before", "/*control.visit*//*control.visit*/"] {
@@ -56,6 +56,94 @@ fn published(state: &str, actions: &str, view: &str) -> (String, Vec<String>) {
         .unwrap_or_default();
     let html = std::fs::read_to_string(dir.path().join("site/index.html")).unwrap();
     (html, needs)
+}
+
+#[test]
+fn seeded_login_form_needs_both_roles_and_a_password_submit() {
+    let fields = r#"      input autocomplete="username" aria-label="User"
+      input type="password" autocomplete="current-password" submit=send aria-label="Password"
+      text count.toString()
+"#;
+    let check = |view: &str, paired| {
+        let (html, _) = published(
+            "  state count = 0\n",
+            "  action send\n    count = count + 1\n",
+            view,
+        );
+        assert_eq!(html.contains(" form=\""), paired, "{view}");
+        assert_eq!(html.contains("<button"), paired, "{view}");
+        assert_eq!(
+            html.contains("getRootNode().activeElement"),
+            paired,
+            "{view}"
+        );
+    };
+    check(fields, true);
+    check(&fields.replace("username", "email"), true);
+    check(
+        &fields.replace("input autocomplete", "input submit=send autocomplete"),
+        true,
+    );
+    check(
+        &fields.replace("input type", "column\n        input type"),
+        true,
+    );
+    for unrelated in [
+        fields.replace("username", "off"),
+        fields.replace("current-password", "new-password"),
+        fields.replace("username", "section-other username"),
+        fields.replace("input type", "if count == 0\n        input type"),
+        fields.replace(" submit=send", ""),
+    ] {
+        check(&unrelated, false);
+    }
+}
+
+#[test]
+fn snapshot_without_login_ships_no_listener() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let manifest = serde_json::json!({
+        "app": {"id": "dev.exact.login", "name": "Login"},
+        "web": {"url_states": ["/", "/counter", "/login"], "snapshots": {}}
+    });
+    std::fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    std::fs::write(
+        app.join("app.contract"),
+        r#"routes nav:
+  home "/" render=build
+  login "/login" render=build
+  counter "/counter" render=build
+component App:
+  state count = 0
+  action send:
+    count = count + 1
+  view:
+    column:
+      if top(nav).name == "login":
+        input autocomplete="username" aria-label="User"
+        input type="password" autocomplete="current-password" submit=send aria-label="Password"
+        text count.toString()
+      elif top(nav).name == "counter":
+        button "Add" press=send
+        text count.toString()
+      else:
+        text "Home"
+"#,
+    )
+    .unwrap();
+    let out = app.join("site");
+    let result = crate::build_unmeasured(&crate::Build {
+        app: app.into(),
+        out: out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = |path: &str| std::fs::read_to_string(out.join(path)).unwrap();
+    assert!(html("login/index.html").contains(" form=\""));
+    assert!(!html("index.html").contains("<script"));
+    assert!(!html("counter/index.html").contains("getRootNode().activeElement"));
 }
 
 /// The control writer is linked by a control that writes and by nothing else
@@ -112,6 +200,81 @@ fn seeded_writer_is_linked_only_by_a_control_that_writes() {
     assert_eq!(writer(&turned), [1, 1], "{turned}");
     assert!(turned.contains(" readonly"));
     assert!(needs.iter().any(|p| p == "readonly"), "{needs:?}");
+}
+
+/// A bound sibling links the writer. Only a reader or a binding on the first
+/// field gives that field a record (LLP 1172.011.000 §1).
+#[test]
+fn seeded_constant_text_nothing_reads_is_not_managed() {
+    let states = "  state draft = \"kept\"\n  state last = \"\"\n";
+    let actions = "  action note(text: string)\n    last = text\n";
+    for tag in ["input", "textarea"] {
+        let managed = |field: &str| {
+            let (html, needs) = published(
+                states,
+                actions,
+                &format!(
+                    "      {tag} {field} aria-label=\"Field\"\n      input value=draft aria-label=\"Bound\"\n      text last\n"
+                ),
+            );
+            assert!(html.contains("function controlRepair("), "{html}");
+            // The row writer marks a managed field in its row, the direct writer on its node.
+            let marked = html.contains(&format!("{{tag:'{tag}',control:2,key:'n1'"))
+                || html.contains("n1._control=2");
+            assert_eq!(needs.iter().any(|p| p == "settle"), marked, "{tag} {field}");
+            marked
+        };
+        assert!(!managed("value=\"set\" keydown=note"));
+        assert!(managed("value=\"set\" input=note"));
+        assert!(managed("value=\"set\" change=note"));
+        assert!(managed("value=draft keydown=note"));
+    }
+}
+
+/// Only the first control has a handler. Its sibling always links the writer,
+/// so the report must follow the first control's own row (LLP 1172.011.000 §7).
+#[test]
+fn seeded_settle_is_reported_only_for_a_managed_choice() {
+    let states = "  state draft = \"2024-02-29T12:30\"\n  state on = false\n  state pick = \"a\"\n  state last = \"\"\n";
+    let actions = "  action note(text: string)\n    last = text\n  action bump\n    last = \"p\"\n";
+    let options = ":\n        option \"a\" value=\"a\"\n        option \"b\" value=\"b\"";
+    for (tag, kind, constant, bound, body) in [
+        (
+            "input",
+            " type=\"checkbox\"",
+            "checked=true",
+            "checked=on",
+            "",
+        ),
+        ("select", "", "value=\"b\"", "value=pick", options),
+        (
+            "input",
+            " type=\"datetime-local\"",
+            "value=\"2024-02-29T12:30\"",
+            "value=draft",
+            "",
+        ),
+    ] {
+        let settles = |field: &str| {
+            let (html, needs) = published(
+                states,
+                actions,
+                &format!(
+                    "      {tag}{kind} {field} aria-label=\"Choice\"{body}\n      input value=draft aria-label=\"Bound\"\n      text last\n"
+                ),
+            );
+            assert!(html.contains("function controlRepair("), "{html}");
+            let marked = html.contains(&format!("{{tag:'{tag}',control:1,key:'n1'"))
+                || html.contains("n1._control=1");
+            let settles = needs.iter().any(|part| part == "settle");
+            assert_eq!(settles, marked, "{tag}{kind} {field}");
+            settles
+        };
+        assert!(!settles("keydown=note"));
+        assert!(!settles(&format!("{constant} keydown=note blur=bump")));
+        assert!(settles(&format!("{constant} press=bump")));
+        assert!(settles(&format!("{bound} keydown=note")));
+    }
 }
 
 #[test]
@@ -363,7 +526,7 @@ fn fixture(name: &str) -> (String, exact_plan::Plan) {
 /// What a page outside admission links for its controls under `hooks`: the reference writer,
 /// its history return and its rows.
 fn writer(hooks: &Hooks) -> String {
-    let rows = hooks.rows("", false);
+    let rows = hooks.rows("");
     [
         hooks.activation().unwrap(),
         hooks.bootstrap(true, false).unwrap(),
@@ -405,12 +568,21 @@ fn admitted(plan: &Plan, render: Render) -> Hooks {
 /// What an admitted page of `plan` links for its controls in one rendering: the recorder and
 /// the drain, the writer, its history return and its rows, which all take the same facts.
 fn admitted_writer(plan: &Plan, hooks: &Hooks, render: Render) -> String {
-    let rows = hooks.rows("", false);
+    let rows = hooks.rows("");
     let mut recorder = String::new();
     let mut cold = ColdControls::default();
     (cold.press, cold.reader) = (render.press, true);
     cold.cut(plan, hooks);
-    cold_doors(&mut recorder, cold, &[], true, false);
+    cold_doors(
+        &mut recorder,
+        cold,
+        &Default::default(),
+        &[],
+        true,
+        false,
+        false,
+        None,
+    );
     [
         recorder,
         cold.activation(),
@@ -606,7 +778,16 @@ fn recorder_samples_the_kinds_of_field_its_plan_has() {
     let mut cold = ColdControls::default();
     (cold.press, cold.reader) = (true, true);
     let mut uncut = String::new();
-    cold_doors(&mut uncut, cold, &[], true, false);
+    cold_doors(
+        &mut uncut,
+        cold,
+        &Default::default(),
+        &[],
+        true,
+        false,
+        false,
+        None,
+    );
     assert_eq!(sampled(&uncut), format!("{NOT_TEXT},textarea"));
     assert!(
         uncut.contains("if(n===active)last=n;else edit(n);"),
@@ -843,7 +1024,7 @@ fn seeded_reference_writer_adopts_only_what_its_cold_document_mounts() {
         let mut cold = ColdControls::default();
         (cold.mounted, cold.mounted_reader) = (mounted, mounted_reader);
         hooks.fresh_only(known, cold);
-        let script = writer(&hooks) + &hooks.rows("", false).record;
+        let script = writer(&hooks) + &hooks.rows("").record;
         (hooks.activates_early(), adopts(&script))
     };
     let both = held.replace("input=edit", "input=edit change=edit");
@@ -959,8 +1140,8 @@ fn every_page_without_retirement_holds_its_controls_unconditionally() {
     );
 }
 
-/// Bound single-line `<input>` controls link `writeTextarea` with a selectable-type guard so
-/// controlled updates preserve the caret without throwing on `email`/`number`/`date` (LLP 1245).
+/// An input without a declared type supports selection. Explicit types can include
+/// fields on which setRangeText throws (LLP 1245).
 #[test]
 fn single_line_controlled_input_links_caret_preserving_writer() {
     let state = "  state draft = \"abcdef\"\n";
@@ -972,10 +1153,12 @@ fn single_line_controlled_input_links_caret_preserving_writer() {
         html.contains("function writeTextarea(") && html.contains("writeTextarea(n,n.model);"),
         "controlled single-line <input> must use writeTextarea: {html}"
     );
-    assert!(
-        html.contains("/^(text|search|url|tel|password)$/.test(n.type)"),
-        "writeTextarea must guard selection APIs to selectable input types"
-    );
+    let types = "/^(text|search|url|tel|password)$/.test(n.type)";
+    assert!(html.contains("n.selectionStart==null") && !html.contains(types));
+    let mixed =
+        format!("{view}      input type=\"email\" value=draft input=edit aria-label=\"Email\"\n");
+    let (html, _) = published(state, actions, &mixed);
+    assert!(html.contains(types), "guard selection on a mixed form");
 }
 
 #[test]
@@ -1063,6 +1246,77 @@ fn a_lowered_input_hands_over_the_value_of_its_control() {
             "const p0=controlNumber(e.target.value,e.target.step,e.target.min,e.target.max);",
         ] {
             assert_eq!(html.matches(payload).count(), 1, "{payload}: {html}");
+        }
+    }
+}
+
+fn keeps_focus(source: &str, development: bool) -> bool {
+    let (_temp, mut request) = crate::regressions_tests::fixture(source);
+    request.development = development;
+    let result = crate::build(&request);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    std::fs::read_to_string(request.out.join("index.html"))
+        .unwrap()
+        .contains(crate::control_emission::FOCUSED_PLACEMENT)
+}
+
+#[test]
+fn only_a_changing_list_pays_to_keep_focus_in_place() {
+    let publish = |rows: &str| {
+        let source = format!(
+            "component App:\n  state n = 0\n  state rows = [\"a\", \"b\"]\n  action press(key: string):\n    n = n + 1\n    rows = rows.concat([key])\n  view:\n    column:\n      input keydown=press aria-label=\"Name\"\n      for row in {rows} key=row:\n        text `${{row}}`\n      text `${{n}}`\n      text `${{rows.length}}`\n"
+        );
+        keeps_focus(&source, true)
+    };
+    assert!(publish("rows"));
+    assert!(!publish("[\"a\", \"b\"]"));
+    assert!(!publish("range(3)"));
+}
+
+#[test]
+fn focus_placement_follows_the_argument_that_controls_each_shared_row() {
+    let source = r#"component App:
+  state shown = true
+  action hide(key: string):
+    shown = false
+  view:
+    column:
+      Card(visible=true, marked=shown)
+      Card(visible=false, marked=false)
+      input aria-label="Name" keydown=hide
+component Card(visible: bool, marked: bool):
+  view:
+    column:
+      if visible:
+        text (marked ? "Marked" : "Plain")
+"#;
+    for dev in [false, true] {
+        assert!(!keeps_focus(source, dev));
+        assert!(keeps_focus(
+            &source.replace("visible=false", "visible=shown"),
+            dev
+        ));
+    }
+}
+
+#[test]
+fn focus_placement_skips_display_only_pages() {
+    let source = include_str!("../tests/fixtures/viewport/presence.contract");
+    for dev in [false, true] {
+        assert!(!keeps_focus(source, dev));
+        for target in [
+            "column tabindex=0",
+            "column overflow-y=\"auto\"",
+            "scroll",
+            "scroll scroll-restoration=\"manual\"",
+            "button \"Keep\"",
+            "link href=\"https://example.org/\":\n        text \"Home\"",
+        ] {
+            let page = source.replace(
+                "      column:\n        text \"Content\" testId=\"content\"",
+                &format!("      {target}"),
+            );
+            assert!(keeps_focus(&page, dev), "{target}");
         }
     }
 }

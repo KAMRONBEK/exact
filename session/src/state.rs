@@ -36,6 +36,7 @@ pub(crate) struct Asked {
 enum Entry {
     Open(String),
     Event(Event, Option<Arrival>),
+    SecureInput,
     Clock(Box<exact_engine_api::ClockFiring>),
     /// `None`: the turn was a delivery the session did not make, so it cannot replay it.
     Deliver(Ticket, Option<Reply>),
@@ -273,8 +274,10 @@ pub(crate) struct State<E: Engine> {
     /// Released and cancelled since an engine client's last take.
     work: Vec<Seen>,
     test_work: Option<Vec<Seen>>,
-    /// Some until the first data wait in a test that opens with `before data`.
-    deferred: Option<Vec<(CapabilityInfo, Reply)>>,
+    browsers: BTreeSet<Ticket>,
+    sends: crate::test_faults::DeferredSends,
+    /// Held until the next data wait after `before data` or `burst`.
+    deferred: Option<replies::Deferred>,
     pending_failures: Option<Result<Vec<api::TestFailure>, String>>,
     cancelled: Vec<Ticket>,
     /// The session's name, which qualifies its tickets for `why`.
@@ -338,6 +341,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             authorization_counts: std::cell::Cell::new([0; 4]),
             work: vec![],
             test_work: None,
+            browsers: BTreeSet::new(),
+            sends: Default::default(),
             deferred: None,
             pending_failures: None,
             cancelled: vec![],
@@ -490,10 +495,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Op::State(read) => Answer::State(self.read_state(&read)),
             Op::TestValue(path) => return Ok(Answer::TestValue(self.read_test_value(&path))),
             Op::TestPreference { .. } | Op::TestViewport(..) => return Ok(self.configure_test(op)),
-            Op::TestDeadline => {
-                let engine = self.require_test().map(|()| self.engine.read_engine());
-                return Ok(Answer::TestDeadline(engine.map(Deadlines::deadline)));
-            }
+            Op::TestDeadline => return Ok(Answer::TestDeadline(self.test_schedule())),
             Op::TestClock(step) => Answer::TestClock(
                 self.require_test()
                     .and_then(|()| self.engine.test_clock(step)),
@@ -504,6 +506,31 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                         .and_then(|()| self.engine.test_matches(&path, &comparison)),
                 ));
             }
+            Op::TestBurst
+            | Op::TestPointerMount(_)
+            | Op::TestDismissBrowser
+            | Op::TestSend { .. }
+                if self.require_test().is_err() =>
+            {
+                return Ok(Answer::Verdict(Verdict::AppRefused));
+            }
+            Op::TestBurst => {
+                self.deferred.get_or_insert_default().burst = true;
+                return Ok(Answer::Verdict(Verdict::Accepted));
+            }
+            Op::TestSend { slot, defer } => {
+                self.test_send(slot, defer)
+                    .map_err(|why| Refused::new(Code::Malformed, why))?;
+                return Ok(Answer::Verdict(Verdict::Accepted));
+            }
+            Op::TestPointerMount(node) => {
+                return Ok(self
+                    .engine
+                    .read_engine()
+                    .pointer_mount(node)
+                    .map_or_else(Answer::Verdict, Answer::TestPointerMount));
+            }
+            Op::TestDismissBrowser => Answer::Verdict(self.dismiss_browser()),
             Op::TestFailures => return Ok(Answer::TestFailures(self.test_failures())),
             Op::Screen => Answer::Screen(self.engine.screen()),
             Op::ImageNodes => {
@@ -581,6 +608,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Op::Studio { .. }
             | Op::Wait { .. }
             | Op::StartOpen { .. }
+            | Op::StartLiveOpen { .. }
             | Op::WaitHandle { .. }
             | Op::Handles
             | Op::StartVerify(_)
@@ -756,8 +784,17 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         #[cfg(not(test))]
         let generation = None;
         let work = self.test_work.as_mut().unwrap_or(&mut self.work);
+        let cancelled = self.cancelled.len();
         let sinks = Some((work, &mut self.cancelled, &mut self.asked));
         self.books.take(&mut self.engine, generation, sinks);
+        if self.cancelled.len() > cancelled {
+            self.sends
+                .retain_live(&self.books.outstanding, |ticket, reply| {
+                    if self.books.is_call(&ticket) {
+                        self.saved_calls.insert(ticket, reply);
+                    }
+                });
+        }
         let turns = self.engine.turns(self.turns());
         let moved = !turns.is_empty();
         for turn in turns {
@@ -766,6 +803,15 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 && matches!(&turn.cause, Cause::Event(event) if !matches!(event, Event::Clock { .. }));
             let entry = match turn.cause {
                 Cause::Open(url) => Entry::Open(url),
+                Cause::Event(_)
+                    if self
+                        .engine
+                        .read_engine()
+                        .detail(turn.index)
+                        .is_some_and(|d| d.secure_input) =>
+                {
+                    Entry::SecureInput
+                }
                 Cause::Event(event) => Entry::Event(event, turn.arrival),
                 Cause::ClockFired(firing) => Entry::Clock(firing),
                 Cause::Deliver(ticket) => {
@@ -827,41 +873,12 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             })
             .collect()
     }
-    /// Only a test inspecting the initial screen may read through outstanding calls.
-    pub fn waiting_for_calls(&self) -> bool {
-        self.deferred.is_none() && self.books.outstanding.iter().any(|t| self.books.is_call(t))
-    }
-    /// Deliver only to the verified release the carrier was asked for.
-    pub fn called(&mut self, epoch: u64, ticket: Ticket, reply: Reply) -> bool {
-        let Some((capability, seen)) = self.books.held.get(&ticket) else {
-            return false;
-        };
-        if seen.capability.generation != epoch
-            || seen.method != CALL
-            || !self.dispatched_calls.contains(&ticket)
-        {
-            return false;
-        }
-        let live = self.books.outstanding.contains(&ticket);
-        #[cfg(test)]
-        let live = live || self.seed == Some(crate::calls_tests::Seed::AppliesLate);
-        if !live {
-            if self.books.retired.contains(&ticket) {
-                // This is the carrier's completed execution. Keep its outcome for a
-                // rewind of that release. A retired answer has no delivery journal entry.
-                self.saved_calls.entry(ticket).or_insert(reply);
-            }
-            return false;
-        }
-        if let Some(pending) = &mut self.deferred {
-            pending.push((seen.capability.clone(), reply));
-            return false;
-        }
-        self.land(ticket, capability.clone(), reply);
-        true
-    }
     /// Deliver what the partition's writer answered, and journal the turns it caused.
     pub fn collected(&mut self) {
+        if let Some(held) = self.deferred.as_mut().filter(|d| d.burst) {
+            held.collected = true;
+            return;
+        }
         self.engine.collected();
         self.absorb(None);
     }
@@ -1156,6 +1173,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         }
         self.dispatched_calls
             .retain(|ticket| books.held.contains_key(ticket));
+        self.browsers
+            .retain(|ticket| books.outstanding.contains(ticket));
+        self.sends.retain_live(&books.outstanding, |_, _| {});
         self.asked = books
             .outstanding
             .iter()
@@ -1321,6 +1341,11 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 Entry::Open(url) => {
                     let _ = engine.open(url);
                 }
+                Entry::SecureInput => {
+                    return Err(format!(
+                        "turn {i} is secure field input. Reopen a checkpoint before it"
+                    ));
+                }
                 Entry::Event(event, arrival) => {
                     let admitted_observation = matches!(event, Event::Observed { .. })
                         && original_turns.get(i).is_some_and(|turn| {
@@ -1450,45 +1475,6 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Ok(Answered::Texts(texts)) => Err(format!("{texts:?}")),
             _ => Err(format!("no node has test id {test_id}")),
         }
-    }
-
-    fn style_trace(
-        &mut self,
-        target: &str,
-        property: &str,
-    ) -> Result<exact_style_api::StyleTrace, String> {
-        exact_style::style_property(property)?;
-        let node = target
-            .strip_prefix("node ")
-            .unwrap_or(target)
-            .parse::<u32>()
-            .ok()
-            .or_else(|| record::shown_node(&self.engine.scene(), target).map(|(node, _)| node))
-            .ok_or_else(|| format!("no node has test id `{target}`"))?;
-        self.engine.style_trace(node, property)
-    }
-
-    /// The value `property` resolves to on the first node with `test_id`, in the engine's
-    /// resolved scene: none where no node has it.
-    fn style(&mut self, test_id: &str, property: &str) -> Result<Answer, Refused> {
-        let found = self.engine.sync(Question::Find {
-            test_id: test_id.into(),
-        });
-        // A question drains posted input, so it may have run turns.
-        self.absorb(None);
-        let Ok(Answered::Node(Some(node))) = found else {
-            return Ok(Answer::Style(Ok(None)));
-        };
-        if property == "row_gap" {
-            // A length is read from the scene laid out at the viewport the engine stands at,
-            // which nothing else lays out until a client takes a revision.
-            let viewport = self.engine.read_engine().viewport_sample().viewport();
-            self.engine.resize(viewport);
-        }
-        let refused = |e: String| Refused::new(Code::Malformed, format!("the scene: {e}"));
-        let scene = self.engine.resolved().map_err(refused)?;
-        let read = |s: exact_scene::Tables| crate::resolved(&s, node, property);
-        Ok(Answer::Style(scene.map_or(Ok(None), read)))
     }
 }
 

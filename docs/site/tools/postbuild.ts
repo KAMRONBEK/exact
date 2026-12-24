@@ -6,6 +6,7 @@ import { ogSiteName, ogTitle, site } from '../constants/site.ts';
 import { archivedNotice, archivedVersions, LATEST_VERSION } from '../constants/versions.ts';
 import { ASK_PATH } from '../worker/ask.ts';
 import { SERVER, SERVER_CARD_PATH } from '../worker/mcp.ts';
+import { agentInstructions } from './agent-instructions.ts';
 import { bySection, checkSitemapSectionTypes, SITEMAP_SECTION_TYPES, siteOverview, versionOverview } from './page-lists.ts';
 import type { AnchorTarget } from './headings.ts';
 
@@ -155,30 +156,6 @@ const frontmatter = (p: Page) => {
   return `---\n${fields.map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join('\n')}\n---\n\n`;
 };
 
-const agentInstructions = (p: Page) => !isArchived(p) ? `<AgentInstructions>
-
-## Submitting feedback
-
-Check \`exact feedback status\` before recording a note. If feedback is set to \`never\`, skip it.
-Keep notes local unless the user agrees to send them. Omit personal information and secrets.
-Include this page in the note with \`exact feedback note --kind rough --summary "Exact docs: ${ORIGIN + p.path}: <what was wrong or missing>"\`.
-
-</AgentInstructions>
-` : `<AgentInstructions>
-
-## Submitting feedback
-
-From the app's directory, read \`bun exact.mjs feedback status\`. Under \`never\`, keep no note.
-Respect \`EXACT_FEEDBACK=0\` and do not change the policy.
-
-Otherwise record specific, actionable feedback with:
-\`bun exact.mjs feedback note "Exact docs: ${ORIGIN + p.path}: <what was wrong or missing>"\`
-
-The note goes to Expo only as that status allows. Include no secrets or personal data.
-
-</AgentInstructions>
-`;
-
 const markdownCallout = (p: Page) =>
   archivedNotice(p.path, ORIGIN) ||
   `> ## Documentation index\n> Fetch the complete documentation index at: ${ORIGIN}/llms.txt\n> Use this file to discover all available pages before exploring further.\n\n`;
@@ -186,7 +163,7 @@ const markdownCallout = (p: Page) =>
 for (const p of pages) {
   const markdown = join(DIST, 'assets/markdown', `${p.route}.md`);
   if (!existsSync(markdown)) throw new Error(`${markdown} is missing: run tools/gen.ts before build`);
-  const body = readFileSync(markdown, 'utf8').replace(/^(# .*\n)\n?/, (_, line: string) => `${line}\n${agentInstructions(p)}\n`);
+  const body = readFileSync(markdown, 'utf8').replace(/^(# .*\n)\n?/, (_, line: string) => `${line}\n${agentInstructions(ORIGIN + p.path, versionOf(p))}\n`);
   const out = join(DIST, p.path === '/' ? 'index.md' : `${p.path.slice(1)}.md`);
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, `${frontmatter(p)}${markdownCallout(p)}${body}`);
@@ -209,7 +186,7 @@ const EXPO = {
   '@id': 'https://expo.dev/#organization',
   name: 'Expo',
   legalName: '650 Industries, Inc.',
-  description: 'Expo is an open-source platform for making universal native apps for Android, iOS, and the web with JavaScript and React.',
+  description: 'Expo builds open-source tools for creating apps for Android, iOS and the web.',
   url: 'https://expo.dev',
   contactPoint: { '@type': 'ContactPoint', contactType: 'customer support', url: 'https://expo.dev/contact' },
   address: {
@@ -389,6 +366,7 @@ const READ_BEFORE: Record<string, string[]> = {
     '/docs/reference/replay',
     '/docs/reference/game-effects',
     '/docs/reference/game-crates',
+    '/docs/reference/game-pitfalls',
   ],
   '/docs/platforms/ios': ['/docs/learn/ios-haptics'],
   '/docs/platforms/terminal': ['/docs/examples/terminal-harness'],

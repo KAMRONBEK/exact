@@ -447,8 +447,31 @@ pub fn verify_head(
     ))
 }
 
+fn feature_host(envelope: &BinaryEnvelope) -> Option<&'static FeatureHost> {
+    let mut hosts = FEATURE_HOSTS.iter();
+    hosts.find(|host| envelope.linked_capabilities.contains(host.name))
+}
+
+/// Checks a manifest with its assets, which the receipt of an installed release leaves out.
 fn check_envelope(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Result<()> {
-    let mac = envelope.linked_capabilities.get(MAC_HOST);
+    check_needs(manifest, envelope)?;
+    let host = feature_host(envelope);
+    let lacks = |file: &&HostFile| {
+        let kept = file.kept && envelope.linked_capabilities.contains(file.feature);
+        let needs = kept || manifest.linked_capabilities.contains(file.feature);
+        needs && !manifest.assets.contains_key(file.asset)
+    };
+    if let Some(file) = host.and_then(|host| host.files.iter().find(lacks)) {
+        return Err(Error::Envelope(format!(
+            "capability {} without {}",
+            file.feature, file.asset
+        )));
+    }
+    Ok(())
+}
+
+fn check_needs(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Result<()> {
+    let host = feature_host(envelope);
     if manifest.target != envelope.target {
         return Err(Error::Envelope(format!(
             "manifest target {:?}",
@@ -470,11 +493,13 @@ fn check_envelope(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Resul
     if let Some(grant) = manifest.grants.difference(&envelope.grants).next() {
         return Err(Error::Envelope(format!("grant {grant}")));
     }
+    let unlisted = host.filter(|host| !manifest.linked_capabilities.contains(host.name));
     if let Some(cap) = manifest
         .linked_capabilities
         .difference(&envelope.linked_capabilities)
-        .find(|cap| mac.is_none() || !cap.starts_with(MAC_PLAN))
-        .or(mac.filter(|host| !manifest.linked_capabilities.contains(*host)))
+        .map(String::as_str)
+        .find(|cap| !host.is_some_and(|host| cap.starts_with(host.plan)))
+        .or(unlisted.map(|host| host.name))
     {
         return Err(Error::Envelope(format!("capability {cap}")));
     }
@@ -579,6 +604,80 @@ fn validated_blobs(assets: &BTreeMap<String, Blob>) -> Result<Vec<&Blob>> {
     Ok(seen)
 }
 
-/// Mac host features a build linked. Its updates carry the list; the signer checks the plan entry.
+/// A host whose build lists the features it linked. Its updates carry the list too, and the
+/// signer checks that the list describes the plan they bring.
+pub struct FeatureHost {
+    /// Marks a list, and begins each feature in it.
+    pub name: &'static str,
+    /// Begins the entry with the digest of the plan the list describes.
+    pub plan: &'static str,
+    /// The asset with that plan.
+    pub asset: &'static str,
+    /// The assets an update must bring.
+    pub files: &'static [HostFile],
+    /// Whether a new binary starts with the release it embeds, and not with an update that the
+    /// binary before it selected.
+    pub starts_embedded: bool,
+}
+
+impl FeatureHost {
+    /// The capabilities that bind a build's list to the files it made from its plan: the digest
+    /// of the plan, and the name and digest of each other file. They are never a need.
+    pub fn plan_files(&self, assets: &BTreeMap<String, Blob>) -> BTreeSet<String> {
+        let names = self.files.iter().map(|file| file.asset);
+        let names = names.chain([self.asset]);
+        let digest = |name| Some((name, encode_hex(assets.get(name)?.sha256)));
+        let files = names.filter_map(digest);
+        let name = |(name, digest)| match name == self.asset {
+            true => format!("{}{digest}", self.plan),
+            false => format!("{}{name}#{digest}", self.plan),
+        };
+        files.map(name).collect()
+    }
+}
+
+/// An asset that the updates of a [`FeatureHost`] need for one of its features.
+pub struct HostFile {
+    pub feature: &'static str,
+    pub asset: &'static str,
+    /// Whether every update needs it once the installed binary has the feature.
+    pub kept: bool,
+}
+
 pub const MAC_HOST: &str = "host.macos.v1";
 pub const MAC_PLAN: &str = "host.macos.v1.plan:";
+pub const ANDROID_HOST: &str = "host.android.v1";
+pub const ANDROID_PLAN: &str = "host.android.v1.plan:";
+pub const FEATURE_HOSTS: [FeatureHost; 2] = [
+    FeatureHost {
+        name: MAC_HOST,
+        plan: MAC_PLAN,
+        asset: "plan.bin",
+        files: &[],
+        starts_embedded: false,
+    },
+    FeatureHost {
+        name: ANDROID_HOST,
+        plan: ANDROID_PLAN,
+        asset: "app.plan",
+        files: &[
+            HostFile {
+                feature: ANDROID_HOST,
+                asset: "app.plan",
+                kept: true,
+            },
+            // The installed host opens the bytecode whether or not a plan calls it.
+            HostFile {
+                feature: "host.android.v1.app-sources",
+                asset: "app.ibc",
+                kept: true,
+            },
+            HostFile {
+                feature: "host.android.v1.vectors",
+                asset: "vectors.bin",
+                kept: false,
+            },
+        ],
+        starts_embedded: true,
+    },
+];

@@ -32,9 +32,9 @@ pub(crate) fn requirement(plan: &Plan, snapshot: bool) -> Option<&'static str> {
 }
 
 pub(crate) fn reads(plan: &Plan, body: exact_plan::Code) -> bool {
-    crate::active::walk(plan, vec![body])
-        .iter()
-        .any(|op| op.op == Opcode::Call && op.args[0] == Stdlib::PerformanceNow as u64)
+    plan.any_instruction(vec![body], |op| {
+        op.op == Opcode::Call && op.args[0] == Stdlib::PerformanceNow as u64
+    })
 }
 
 pub(crate) fn action_sample(reads_clock: bool, frame: bool) -> &'static str {
@@ -55,7 +55,7 @@ pub(crate) fn action_clock(plan: &Plan) -> bool {
         }
         plan.view_handlers()
             .map(|h| h.action)
-            .chain(plan.mutations.iter().filter_map(|m| m.then))
+            .chain(plan.mutation_actions())
             .any(|id| reads(plan, plan.action(id).body))
     })
 }
@@ -195,17 +195,29 @@ pub(crate) fn wire(
         .replace(HOOKS[2], &release)
         .replace(HOOKS[3], retire(frames))
         .replace(HOOKS[1], &prepare);
-    let mut helper = if plan.timers.iter().any(|t| !t.once && !t.change && !t.frame) {
-        interval(include_str!("clock.js"))?
-    } else {
-        include_str!("clock.js").into()
-    };
+    let mut helper = String::from(include_str!("clock.js"));
+    if instances {
+        helper.before("const t=T.reduce", "if(clockRunning)return;")?;
+        helper.patch(
+            "t.at=Infinity;turn(t.f);",
+            "clockRun(t,t=>{t.at=Infinity;turn(t.f);});",
+        )?;
+        helper.push_str(&format!(
+            "const clockFireLimit={};",
+            exact_plan_analysis::TIMER_FIRE_LIMIT
+        ));
+    }
+    if plan.timers.iter().any(|t| !t.once && !t.change && !t.frame) {
+        helper = interval(&helper)?;
+    }
     helper.push_if(computed, include_str!("clock-delay.js"));
     if frames {
         helper.before("t.k=k;", "if(t.frame)t.epoch++;")?;
         helper.before("const t=T.reduce", "syncFrames();")?;
         let mut frame = String::from(include_str!("clock-frame.js"));
         if plan.timers.iter().skip(root).any(|t| t.frame) {
+            frame.before("for (const [task, epoch] of due)", "let fired = 0;")?;
+            frame.patch("turn(task.f);", "{clockLimit(task,fired++);turn(task.f);}")?;
             // Instances arm and drop their frame rows, so read them from T at each frame.
             frame.patch(
                 "const frameTasks = T.filter(task => task.frame);",

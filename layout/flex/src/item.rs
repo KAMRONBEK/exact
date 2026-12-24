@@ -1,8 +1,28 @@
+mod cross_fit;
+
 use crate::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
+use cross_fit::CrossLimit;
 use exact_layout::*;
+
+/// The height of a table's captions, which its own height and flex basis leave out: what
+/// its first row is moved down by.
+#[cold]
+fn captions_height(ctx: &StepContext<'_>, table: FragmentId, style: &BoxStyle) -> U {
+    ctx.arena.with(table, |f| {
+        let row = f.children.iter().find(|child| {
+            let node = ctx.arena.with(child.fragment, |f| f.node);
+            ctx.tree.style(node).part != Some(BoxPart::TableCaption)
+        });
+        let gap = resolve_length(style.gap[1], None, ctx.tree.calc_table());
+        let gap = gap.ok().flatten().unwrap_or_default();
+        row.map_or(ZERO, |row| {
+            row.offset.y - f.border.top - f.padding.top - gap
+        })
+    })
+}
 
 pub(crate) fn intrinsic_input(
     tree: &dyn LayoutTree,
@@ -14,14 +34,6 @@ pub(crate) fn intrinsic_input(
         ignore_inline_bounds: space.ignore_own_bounds[0] || space.orthogonal_flow,
         ..space.intrinsic_input(tree.epoch(node))
     }
-}
-
-/// Before `Item::new` merges preferred sizes with flex-specific keywords,
-/// both representations can require intrinsic measurement.
-pub(crate) fn has_item_keywords(s: &BoxStyle) -> bool {
-    s.flex_item_keywords != FlexItemKeywords::default()
-        || s.uses_intrinsic_keyword(0)
-        || s.size[1].is_intrinsic_keyword()
 }
 
 pub(crate) struct Item {
@@ -50,7 +62,7 @@ pub(crate) struct Item {
     pub max_content_only: bool,
     pub cross: Option<U>, // border box
     cross_size_suggestion: Option<U>,
-    fitted_cross_max: Option<U>,
+    cross_limit: CrossLimit,
     pub natural: U,
     pub natural_cross: bool,
     pub relative: bool,
@@ -143,8 +155,10 @@ impl Item {
         let auto_basis = s.flex_basis == LengthValue::Auto && keywords.basis().is_none();
         let base = explicit.or(specified.filter(|_| auto_basis));
         let measure_cross = leaf_fits_bounds(s, other);
+        // A table's height does not cover its caption, or cells that need more.
+        let sizes_itself = other == 1 && s.display == Display::Table;
         let cross = metrics.size[other]
-            .filter(|_| !measure_cross)
+            .filter(|_| !measure_cross && !sizes_itself)
             .map(|v| metrics.clamp(other, v));
         let transfer_cross = cross.or_else(|| {
             let line = stretch_line(c, stretch && !measure_cross, single_line)?;
@@ -155,7 +169,10 @@ impl Item {
         // automatic main minimum stays zero (LLP 1186.000 S5.2).
         let automatic = s.size_containment().is_none() && s.automatic_content_minimum(axis);
         let no_ratio = s.aspect_ratio.is_none() && !s.leaf_sizing.is_replaced();
+        // A table in a column is measured for its caption too.
+        let captioned = axis == 1 && s.display == Display::Table;
         let deferred = automatic
+            && !captioned
             && base.is_some_and(|b| {
                 specified.is_some_and(|sp| sp == b || (no_ratio && sp <= b))
                     || (no_ratio && metrics.max[axis].is_some_and(|m| m - metrics.edges[axis] <= b))
@@ -203,7 +220,7 @@ impl Item {
             max_content_only: false,
             cross,
             cross_size_suggestion: transfer_cross,
-            fitted_cross_max: None,
+            cross_limit: CrossLimit::None,
             natural: ZERO,
             natural_cross: false,
             relative: s.position == Position::Relative,
@@ -235,9 +252,24 @@ impl Item {
         Ok(item)
     }
 
+    /// Whether a row's item has a height of its own, or one that stretching gives it before the
+    /// row is laid out.
+    pub fn has_definite_height(&self) -> bool {
+        self.metrics.size[1].is_some() || self.cross_size_suggestion.is_some()
+    }
+
     fn preferred_ratio_width(&self, s: &BoxStyle) -> Option<U> {
         let m = &self.metrics;
         m.ratio(s, 0, m.clamp(1, m.size[1]?))
+    }
+
+    /// The height and ratio of a row's item give it one width, which its content can raise to
+    /// its narrowest (CSS Sizing 4 §5.1).
+    pub fn ratio_sizes(&self, s: &BoxStyle, sizes: MinMaxSizes) -> MinMaxSizes {
+        self.cross_size_suggestion
+            .filter(|_| !s.leaf_sizing.is_replaced())
+            .and_then(|height| self.metrics.ratio(s, 0, height))
+            .map_or(sizes, |w| MinMaxSizes::fixed(w.max(sizes.min_content)))
     }
 
     // Fit the cross size to the bounds supplied by the orthogonal item's
@@ -292,7 +324,14 @@ impl Item {
         } else if self.minimum.is_none() {
             let replaced = s.leaf_sizing.is_replaced();
             let cross = 1 - a;
-            let mut suggestion = min;
+            // A percentage width or maximum makes a replaced item's least contribution zero,
+            // not its automatic minimum.
+            let cyclic = !s.size[0].is_non_basis() || !s.max_size[0].is_non_basis();
+            let mut suggestion = if replaced && a == 0 && cyclic {
+                max
+            } else {
+                min
+            };
             if let Some(lower) = self.metrics.ratio(s, a, self.metrics.min[cross]) {
                 suggestion = suggestion.max(lower);
             }
@@ -303,8 +342,12 @@ impl Item {
             } else {
                 a != 0 || self.cross_size_suggestion.is_none()
             };
+            let fitted = match self.cross_limit {
+                CrossLimit::RatioMaximum(max) => Some(max),
+                _ => None,
+            };
             if let Some(upper) = self.metrics.max[cross]
-                .or(self.fitted_cross_max)
+                .or(fitted)
                 .filter(|_| cross_max_caps_content)
                 .and_then(|max| self.metrics.ratio(s, a, max.max(self.metrics.min[cross])))
             {
@@ -335,6 +378,14 @@ impl Item {
             shrink: s.flex_shrink,
         }
     }
+    pub fn main_extras(&self, c: &Container) -> i64 {
+        self.margin_sum(c, c.main) + i64::from(self.metrics.edges[self.axis].raw())
+    }
+
+    pub fn outer(&self, c: &Container, target: &crate::distribution::Target) -> i64 {
+        self.main_extras(c) + i64::from(target.hypothetical().raw())
+    }
+
     pub fn margin_sum(&self, c: &Container, a: usize) -> i64 {
         let [i, j] = c.sides(a);
         i64::from(self.margin[i].raw()) + i64::from(self.margin[j].raw())
@@ -414,7 +465,8 @@ impl Item {
         env: EnvRevision,
         minimum_only: bool,
     ) -> Option<(U, Question, bool)> {
-        if self.axis != 1 || leaf_fits_bounds(s, 0) {
+        // A replaced leaf fits its own width, which can follow its flexed height.
+        if self.axis != 1 || s.leaf_sizing.is_replaced() {
             return None;
         }
         let fixed =
@@ -427,7 +479,7 @@ impl Item {
         let probe = !intrinsic_main
             && self.metrics.has_ratio()
             && (self.metrics.size[1].is_some() || fit && (fixed || self.stretch));
-        if !intrinsic_main && !fit && (fixed || self.stretch && !probe) {
+        if !intrinsic_main && !fit && (fixed || self.stretch && self.single_line && !probe) {
             return None;
         }
         // A definite main preference still needs a content measurement
@@ -437,13 +489,39 @@ impl Item {
                 || c.main == 1 && fit
                 || s.has_intrinsic_bounds(1)
                 || self.needs_base_measurement(s);
-            if s.leaf_sizing.is_replaced() || !needed {
+            if !needed {
                 return None;
             }
         } else if minimum_only {
             return None;
         }
-        self.ask_inline_fit(s, c, ctx, env, intrinsic_main, probe)
+        self.ask_inline_fit(s, c, ctx, env, [intrinsic_main, probe, minimum_only])
+    }
+    /// The widths a column's item fits for its content minimum, if the width it has was fitted
+    /// with its own height, which that minimum does not read (CSS Flexbox 1 §4.5).
+    pub fn refit_question(
+        &self,
+        s: &BoxStyle,
+        c: &Container,
+        ctx: &StepContext<'_>,
+        env: EnvRevision,
+    ) -> Option<(U, Question, bool)> {
+        if c.main == 0
+            || self.axis == 0
+            || self.cross.is_none()
+            || self.metrics.size[0].is_some()
+            || self.metrics.has_ratio()
+            || s.has_intrinsic_bounds(0)
+            || s.leaf_sizing.is_replaced()
+            || ctx.tree.hints(self.node).intrinsic_depends_on_block == 0
+        {
+            return None;
+        }
+        let mut space = self.base_space(s, c, env);
+        space.ignore_own_size = [true; 2];
+        let input = intrinsic_input(ctx.tree, self.node, &space);
+        let question = self.question(s, QuestionKind::Intrinsic(input));
+        Some((self.cross_offer(c).unwrap_or(U::MAX), question, false))
     }
     #[cold]
     #[inline(never)]
@@ -453,8 +531,7 @@ impl Item {
         c: &Container,
         ctx: &StepContext<'_>,
         env: EnvRevision,
-        intrinsic_main: bool,
-        probe: bool,
+        [intrinsic_main, probe, minimum_only]: [bool; 3],
     ) -> Option<(U, Question, bool)> {
         let mut space = self.base_space(s, c, env);
         let measure_minimum = self.metrics.has_ratio() && self.uses_inline_content_minimum(s);
@@ -462,7 +539,11 @@ impl Item {
             intrinsic_main || probe || self.needs_inline_fit || measure_minimum;
         // The preferred height can cap the automatic minimum, but cannot
         // size the content used to measure that minimum or the basis.
-        space.ignore_own_size[1] = c.main == 1 && self.needs_base_measurement(s);
+        space.ignore_own_size[1] = c.main == 1 && (minimum_only || self.needs_base_measurement(s));
+        // A deferred minimum needs the same line breaks as a content basis.
+        if c.main == 1 && (self.base.is_none() || probe) && wraps_as_column(s) {
+            space.percent_basis[1] = None;
+        }
         space.ignore_own_bounds[0] = measure_minimum || self.needs_inline_fit;
         // A fit-content bound uses the cross space between the item's
         // margins even when the item has a fixed inline size.
@@ -471,11 +552,15 @@ impl Item {
         } else {
             match space.available[0] {
                 Available::Definite(offer) => offer,
-                Available::MaxContent if intrinsic_main => U::MAX,
+                Available::MaxContent if intrinsic_main || self.widens_before_line(c, ctx.tree) => {
+                    U::MAX
+                }
                 _ => return None,
             }
         };
-        let input = intrinsic_input(ctx.tree, self.node, &space);
+        let mut input = intrinsic_input(ctx.tree, self.node, &space);
+        input.fits_nested_table =
+            !intrinsic_main && c.main == 1 && s.part == Some(BoxPart::NestedTable);
         Some((
             offer,
             self.question(s, QuestionKind::Intrinsic(input)),
@@ -509,6 +594,16 @@ impl Item {
             }
         }
         self.metrics.size[0].unwrap_or_else(|| self.inline_preference(offer, sizes))
+    }
+    /// Whether a wrapping column that finds its max-content width lays this item out at
+    /// the item's own (CSS Flexbox 1 §9.9.2): its height reads its width through a maximum
+    /// or a percentage.
+    fn widens_before_line(&self, c: &Container, tree: &dyn LayoutTree) -> bool {
+        c.main == 1
+            && !self.single_line
+            && c.inner[0].is_none()
+            && self.metrics.size[0].is_none()
+            && (self.metrics.max[0].is_some() || tree.deps(self.node).reads_basis(0, false))
     }
     fn orthogonal_main_keyword(&self, s: &BoxStyle, c: &Container) -> bool {
         self.axis == 1
@@ -593,6 +688,9 @@ impl Item {
             return Ok(self.inline_preference(available, sizes));
         }
         if !self.metrics.has_ratio() {
+            if self.keeps_column_minimum(s, c, calc) {
+                self.cross_limit = CrossLimit::ColumnMinimum(sizes.min_content);
+            }
             let width = self.cross_preference(s, available, sizes);
             return Ok(self.metrics.clamp(0, width));
         }
@@ -645,19 +743,23 @@ impl Item {
                 inline = m.constrain_ratio_inline(s, inline);
             }
             if s.max_size[0].is_intrinsic_keyword() {
-                self.fitted_cross_max = Some(max);
+                self.cross_limit = CrossLimit::RatioMaximum(max);
             }
             if let Some(cross) = self.cross_size_suggestion {
                 inline = cross.min(max).max(min);
                 self.basis_definite |= self.base.is_none() && self.keywords.basis().is_none();
                 self.cross_size_suggestion = Some(inline);
             } else {
-                self.cross_size_suggestion = Some(if self.transfers_inline_minimum(s) {
+                inline = inline.min(max).max(min);
+                // A wrapping column can fit several lines across the offer.
+                // Their combined width transfers to its automatic minimum.
+                self.cross_size_suggestion = Some(if c.main == 1 && wraps_as_column(s) {
+                    inline
+                } else if self.transfers_inline_minimum(s) {
                     min
                 } else {
                     sizes.min_content.min(max).max(min)
                 });
-                inline = inline.min(max).max(min);
             }
             if let Some(content) = self.fit_block_limits(s, inline) {
                 // A ratio can give descendants a definite height even
@@ -737,7 +839,8 @@ impl Item {
         fitted_inline: Option<U>,
     ) -> Question {
         let mut space = self.base_space(s, c, env);
-        space.ignore_own_bounds[self.axis] = self.base.is_none()
+        // A maximum that reaches a replaced item through its ratio and back can lose 1/64 px.
+        space.ignore_own_bounds[self.axis] = (self.base.is_none() || s.leaf_sizing.is_replaced())
             && (s.min_size[self.axis] != LengthValue::Auto
                 || s.max_size[self.axis] != LengthValue::Auto);
         if let Some(inline) = fitted_inline {
@@ -749,12 +852,11 @@ impl Item {
                 || self.metrics.size[0].is_some()
                 || s.size[0].is_intrinsic_keyword();
             space.ignore_own_bounds[0] = space.ignore_own_bounds[0] || s.has_intrinsic_bounds(0);
-            // A ratio-only replaced item needs the available main size to
-            // resolve its content basis (CSS Flexbox 1 §9.2, step 3E).
+            // A replaced item without a natural size fills the row, for its content basis
+            // and for its automatic minimum (CSS Flexbox 1 §4.5, §9.2 step 3E).
             if let Some(width) = c.inner[0].filter(|_| {
                 c.main == 0
                     && c.definite[0]
-                    && self.base.is_none()
                     && s.leaf_sizing.is_replaced()
                     && !s.has_intrinsic_bounds(0)
             }) {
@@ -769,7 +871,11 @@ impl Item {
             // the leaf’s intrinsic block minimum through its ratio.
             space.ignore_own_bounds[1] |= leaf_fits_bounds(s, 1);
             space.ignore_own_size[1] = true;
-            if c.main == 0 {
+            // A definite basis can still need the content minimum.
+            // Break its lines before the parent applies percentage limits.
+            if c.main == 1 && wraps_as_column(s) {
+                space.percent_basis[1] = None;
+            } else if c.main == 0 {
                 if let Some(size) = self.metrics.size[1] {
                     space.available[1] = Available::Definite(self.metrics.clamp(1, size));
                 }
@@ -784,10 +890,16 @@ impl Item {
     pub fn max_content_suffices(&self, s: &BoxStyle, c: &Container) -> bool {
         (c.main == 1 || self.axis == 0 && self.base.is_none()) && self.reads_sizes_alone(s)
     }
-    /// Without a ratio, keyword or wrapping-column fit, an inline fit reads
-    /// min-content only where max-content overflows the offer.
-    pub fn fit_reads_max_content_first(&self, s: &BoxStyle) -> bool {
-        !self.needs_inline_fit && self.reads_sizes_alone(s)
+    /// Whether the fit can defer min-content until max-content overflows the offer.
+    pub fn fit_reads_max_content_first(
+        &self,
+        s: &BoxStyle,
+        c: &Container,
+        calc: &CalcTable,
+    ) -> bool {
+        !self.needs_inline_fit
+            && self.reads_sizes_alone(s)
+            && !self.keeps_column_minimum(s, c, calc)
     }
     fn reads_sizes_alone(&self, s: &BoxStyle) -> bool {
         !self.metrics.has_ratio()
@@ -840,8 +952,21 @@ impl Item {
             }
             FrameAnswer::Layout(id) => {
                 let a = self.axis;
-                let measured = logical_size(s.writing, ctx.arena.with(id, |f| f.size))[a];
+                let border = logical_size(s.writing, ctx.arena.with(id, |f| f.size));
+                let mut measured = border[a];
+                if a == 1 && !s.leaf_sizing.is_replaced() {
+                    // The item was measured without the height its ratio gives.
+                    let transferred = self.metrics.ratio(s, 1, border[0]);
+                    measured = measured.max(transferred.unwrap_or(ZERO));
+                }
                 let mut size = measured;
+                if let Some(base) = self
+                    .base
+                    .as_mut()
+                    .filter(|_| a == 1 && s.display == Display::Table)
+                {
+                    *base = *base + captions_height(ctx, id, s);
+                }
                 if self.measures_main_limits(s) {
                     let m = &mut self.metrics;
                     // Keep the target the descendants read before the content
@@ -867,77 +992,6 @@ impl Item {
         // Even a shrink-to-fit row has assigned its inline size by now.
         // An orthogonal item uses its share as a block percentage basis.
         c.definite[c.main] || self.basis_definite || c.main == 0 && self.axis == 1
-    }
-
-    fn width_reads_height(&self, tree: &dyn LayoutTree) -> bool {
-        tree.deps(self.node).available_block != 0
-            || tree.hints(self.node).intrinsic_depends_on_block != 0
-    }
-    // Distribution can give descendants a block basis in a parallel
-    // column item or an orthogonal row item. Refit the item's inline size.
-    pub fn refits_inline_size(&self, c: &Container, tree: &dyn LayoutTree) -> bool {
-        self.axis == 1
-            && self.cross.is_some()
-            && self.definite_main(c)
-            && (self.needs_inline_fit || !self.stretch && self.metrics.size[0].is_none())
-            && !self.metrics.has_ratio()
-            && self.width_reads_height(tree)
-    }
-
-    /// The hypothetical cross size of a flex item (Flexbox §9.4).
-    pub fn cross_fit(
-        &self,
-        style: &BoxStyle,
-        c: &Container,
-        tree: &dyn LayoutTree,
-        parent: &ConstraintSpace,
-        kind: &mut QuestionKind,
-    ) -> Option<Available> {
-        if self.axis != 1 || self.single_line && !self.refits_inline_size(c, tree) {
-            return None;
-        }
-        let measure_stretch = self.stretch && matches!(kind, QuestionKind::Measure(_));
-        let (QuestionKind::Measure(space) | QuestionKind::Layout(space)) = kind else {
-            unreachable!()
-        };
-        let offer = if c.main == 1
-            && c.inner[0].is_none()
-            && parent.available[0] == Available::MaxContent
-            && (self.fits_column_width(style, c) || self.width_reads_height(tree))
-        {
-            self.use_preferred_height(style, space);
-            Available::MaxContent
-        } else if leaf_fits_bounds(style, 0) {
-            return None;
-        } else if style.aspect_ratio.is_none()
-            && (self.needs_inline_fit || !self.stretch && style.size[0] == LengthValue::Auto)
-        {
-            let offer = match self.cross_offer(c) {
-                Some(room) => Available::Definite(room),
-                None if c.main == 0 && self.fits_inline_bounds() => Available::MaxContent,
-                None => return None,
-            };
-            space.ignore_own_size[0] = true;
-            space.ignore_own_bounds[0] |= self.needs_inline_fit;
-            offer
-        } else if measure_stretch
-            && space.fixed[0].is_none()
-            && matches!(space.available[0], Available::Definite(_))
-        {
-            space.available[0]
-        } else {
-            return None;
-        };
-        // The hypothetical width reads the distributed height even when
-        // the flex basis does not make descendant percentages definite.
-        if let Some((_, definite)) = &mut space.fixed[1] {
-            *definite = Definite(true);
-        }
-        // Keep the unconstrained fit for placement. The line can relax a
-        // maximum that constrained this first measurement.
-        space.ignore_own_bounds[0] |= self.stretch_bound;
-        *kind = QuestionKind::Intrinsic(intrinsic_input(tree, self.node, space));
-        Some(offer)
     }
 
     /// The distributed height can supply a column item's automatic or
@@ -1039,8 +1093,11 @@ impl Item {
         space.fixed[a] = Some((main, Definite(self.definite_main(c))));
         space.available[a] = Available::Definite(main);
         let transferred_min = self.transfers_inline_minimum(s);
-        // A stretched line must not change limits already used for distribution.
-        space.ignore_own_bounds[a] = s.has_intrinsic_bounds(a);
+        // The parent has enforced the intrinsic bounds. A refit breaks
+        // at the assigned height while child percentages stay indefinite.
+        let refit = self.fits_column_at_height();
+        space.ignore_own_size[a] = refit;
+        space.ignore_own_bounds[a] = s.has_intrinsic_bounds(a) || refit;
         if a == 1 && c.main == 0 && s.has_content_block_limits() {
             // Replay the original basis only when the intrinsic limit
             // determined the distributed size. Flexing can change it.
@@ -1116,7 +1173,7 @@ impl Item {
         let cross = 1 - self.axis;
         s.aspect_ratio.is_some()
             && !self.transfers_flexed_height(s)
-            && s.size[cross] == LengthValue::Auto
+            && s.size[cross].is_auto_or_intrinsic()
             && s.automatic_content_minimum(cross)
     }
 
@@ -1272,11 +1329,7 @@ fn natural_width_flex(
     *budget -= children.len() as u16;
     let calc = tree.calc_table();
     let is_block = s.display == Display::Block;
-    let is_row = !is_block
-        && matches!(
-            s.flex_direction,
-            FlexDirection::Row | FlexDirection::RowReverse
-        );
+    let is_row = !is_block && !s.flex_direction.is_column();
     for &c in children {
         let cs = tree.style(c);
         if cs.display == Display::None {
@@ -1297,7 +1350,7 @@ fn natural_width_flex(
             || cs.float != FloatSide::None
             || cs.writing.mode != WritingMode::HorizontalTb
             || cs.aspect_ratio.is_some()
-            || has_item_keywords(cs)
+            || cs.has_item_keywords()
             || !non_scrolling_overflow(cs)
             || cs.block.is_some()
             || (is_row && cs.flex_basis != LengthValue::Auto)

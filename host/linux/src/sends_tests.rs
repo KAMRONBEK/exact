@@ -9,6 +9,12 @@ use std::{
 
 const LIMIT: Duration = Duration::from_secs(4);
 
+fn to(sender: futures_channel::mpsc::UnboundedSender<Notice>) -> impl Fn(Notice) + Send {
+    move |notice| {
+        let _ = sender.unbounded_send(notice);
+    }
+}
+
 fn receive(server: &TcpListener, path: &str) -> TcpStream {
     let mut events = [PollFd::new(server, PollFlags::IN)];
     assert_eq!(
@@ -54,6 +60,14 @@ component App:
     .unwrap()
 }
 
+fn open_sends(
+    path: &std::path::Path,
+    plan: &Plan,
+    notices: impl Fn(Notice) + Send + 'static,
+) -> Result<Sends, String> {
+    Service::open(path, plan)?.window(1, notices, Arc::default(), || {})
+}
+
 fn save(host: &mut Host<(), Sends>) {
     host.frame().unwrap();
     host.press(host.find("save").unwrap()).unwrap();
@@ -65,8 +79,8 @@ fn seeded_submission_rechecks_the_lease_after_a_held_send() {
     let plan = plan(&server);
     let root = tempfile::tempdir().unwrap();
     let (tx, mut notices) = futures_channel::mpsc::unbounded();
-    let sends = Sends::open(root.path(), &plan, tx.clone()).unwrap();
-    assert!(Sends::open(root.path(), &plan, tx).is_err());
+    let sends = open_sends(root.path(), &plan, to(tx.clone())).unwrap();
+    assert!(open_sends(root.path(), &plan, to(tx)).is_err());
     let mut host: Host<(), Sends> = Host::boot(plan, "/", (), sends, (400, 480)).unwrap();
     save(&mut host);
     let mut first = receive(&server, "1");
@@ -129,18 +143,18 @@ fn seeded_guarded_windows_reset_retires_a_waiting_submission() {
     let plan = contract::compile(&source).unwrap();
     let root = tempfile::tempdir().unwrap();
     let service = Service::open(root.path(), &plan).unwrap();
-    let app = crate::host::ExactApp::new(plan);
+    let admitted = Host::<(), Sends>::admit(plan, exact_linux_api::desktop_links()).unwrap();
+    let app = crate::host::ExactApp::new(admitted.selection().0);
     let window = |id| {
         let (tx, _) = futures_channel::mpsc::unbounded();
-        let sends = service.window(id, tx, Arc::default(), || {}).unwrap();
-        let host: Host<(), Sends> = Host::boot_window(
-            &app,
-            id,
-            "/note",
+        let sends = service.window(id, to(tx), Arc::default(), || {}).unwrap();
+        let host: Host<(), Sends> = Host::boot_window_measured(
+            (&app, &admitted),
+            (id, "/note"),
             ((), sends),
             (540, 480),
-            exact_linux_api::desktop_links(),
             || {},
+            Box::new(crate::font::Measurer),
         )
         .unwrap();
         host
@@ -169,7 +183,7 @@ fn seeded_submission_windows_share_one_marker_and_transfer_the_warning() {
         let (tx, notices) = futures_channel::mpsc::unbounded();
         let (wake, ready) = mpsc::channel();
         let sends = service
-            .window(id, tx, Arc::default(), move || {
+            .window(id, to(tx), Arc::default(), move || {
                 let _ = wake.send(());
             })
             .unwrap();
@@ -225,7 +239,7 @@ fn seeded_submission_windows_share_one_marker_and_transfer_the_warning() {
     drop(closing);
     drop(service);
     let (tx, mut notices) = futures_channel::mpsc::unbounded();
-    let sends = Sends::open(root.path(), &plan, tx).unwrap();
+    let sends = open_sends(root.path(), &plan, to(tx)).unwrap();
     let mut restored: Host<(), Sends> = Host::boot(plan, "/", (), sends, (400, 480)).unwrap();
     restored.settle().unwrap();
     assert!(notices.try_recv().unwrap().detail.contains("attempt 3"));

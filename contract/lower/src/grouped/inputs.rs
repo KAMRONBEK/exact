@@ -63,8 +63,11 @@ pub(super) fn field_kind(node: &Node) -> Option<Field> {
 /// A row of a label and the field after it, written as such: its first
 /// shown part a `text`, and a text, date or time `input` or a `select` among
 /// the rest.
-pub(super) fn field_beside_label(children: &[Node]) -> Option<Field> {
+pub(super) fn field_beside_label(tag: &str, children: &[Node]) -> Option<Field> {
     let mut shown = children.iter().filter(|c| !hidden(c));
+    if tag == "label" {
+        return shown.find_map(field_kind);
+    }
     if !matches!(shown.next(), Some(Node::Element { tag, .. }) if tag == "text") {
         return None;
     }
@@ -83,4 +86,36 @@ pub(super) fn text_field(node: &Node) -> bool {
 pub(super) fn hidden(node: &Node) -> bool {
     matches!(node, Node::Element { attrs, .. }
         if attrs.iter().rev().find(|a| a.name == "display").is_some_and(|a| matches!(&a.value, Expr::Str(v, _) if v == "none")))
+}
+
+pub(super) fn automatic_switch(parts: &mut [Node], labelled: bool) {
+    for part in parts {
+        let Node::Element {
+            tag,
+            attrs,
+            positional,
+            children,
+            span,
+            ..
+        } = part
+        else {
+            continue;
+        };
+        if tag == "input" {
+            if labelled
+                && contract_syntax::input_control(tag, attrs) == Some("checkbox")
+                && positional.is_empty()
+            {
+                if let Some(role) = attrs.iter_mut().find(|a| a.name == "role") {
+                    if matches!(&role.value, Expr::Str(v, _) if v == "checkbox") {
+                        role.value = Expr::Str("switch".into(), role.span);
+                    }
+                } else {
+                    positional.push(Expr::Ident("switch".into(), *span));
+                }
+            }
+        } else {
+            automatic_switch(children, labelled || tag == "label");
+        }
+    }
 }

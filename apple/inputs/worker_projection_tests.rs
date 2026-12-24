@@ -9,6 +9,123 @@ unsafe fn settle_ack(s: *mut c_void) {
     session.worker.as_ref().unwrap().turns(0).unwrap();
 }
 
+#[test]
+fn a_full_worker_wakes_protocol_delivery_after_a_quiet_turn() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Ready\" width=\"100%\"\n")
+        .unwrap()
+        .encode();
+    unsafe {
+        let guard = WorkerGuard(grid_worker(&plan, 12, 16.));
+        let s = guard.0;
+        let wake = attach_wake(s);
+        wait_revision(s, &wake);
+        settle_ack(s);
+        let (hold, _) = hold_full_queue(s, &wake);
+        let before = *hold;
+        let open = |out| exact_worker_protocol_open(s, b"/".as_ptr(), 1, out);
+        let mut waiting = 0;
+        let full = open(&mut waiting);
+        drop(hold);
+        settle_ack(s);
+        let wakes = *wake.count.lock().unwrap() - before;
+        assert_eq!(full, 0, "an open used the acknowledgement slot");
+        assert!(wakes >= 2, "missing retry wake after the held resize");
+        assert!(exact_worker_take(s).is_null());
+        assert_eq!(open(&mut waiting), 1);
+        assert_ne!(waiting, 0);
+        settle_ack(s);
+        let mut accepted = false;
+        assert!(exact_worker_take_protocol(s, &mut waiting, &mut accepted).is_null());
+        assert!(accepted && waiting == 0);
+    }
+}
+
+#[cfg(all(exact_mac_reader, exact_reader_links))]
+#[test]
+fn reader_link_retries_only_for_the_current_document() {
+    use exact_scene::NativeEvent;
+    let plan = contract::compile(
+        r#"component App
+  state message = "data:text/html,First"
+  state last = ""
+  action replace
+    message = "data:text/html,Next"
+  action went(e: FrameNavigation)
+    last = e.destination
+  view
+    column
+      button "Next" press=replace
+      iframe src=message sandbox="" navigate=went width=240
+      text last
+"#,
+    )
+    .unwrap()
+    .encode();
+    unsafe {
+        let guard = WorkerGuard(grid_worker(&plan, 12, 16.));
+        let s = guard.0;
+        let wake = attach_wake(s);
+        let first = wait_revision(s, &wake);
+        let button = node(&first, exact_scene::flag::PRESSABLE);
+        let target = Target::new(first.header.revision, button.node, button.generation);
+        let page = first
+            .nodes
+            .iter()
+            .find(|n| n.kind == exact_scene::Kind::WebView as u32)
+            .unwrap();
+        let shown = visible(s).shown.unwrap();
+        assert!(exact_worker_press(s, &target, &shown, ptr::null_mut()));
+        wait_revision(s, &wake);
+        let post = |target, kind: NativeEvent, value: &str| {
+            let mut queued = true;
+            let ok = exact_worker_native(
+                s,
+                &target,
+                &shown,
+                kind as u32,
+                1,
+                value.as_ptr(),
+                value.len(),
+                &mut queued,
+            );
+            assert_eq!(ok, queued);
+            ok
+        };
+        let reader = |rev| Target::new(rev, page.node, page.generation);
+        assert!(post(
+            reader(first.header.revision),
+            NativeEvent::Navigate,
+            "https://example.com/old"
+        ));
+        settle_ack(s);
+        assert!(exact_worker_take(s).is_null());
+
+        let (hold, revision) = hold_full_queue(s, &wake);
+        let current = reader(revision);
+        let url = "https://example.com/new";
+        let link = || post(current, NativeEvent::Navigate, url);
+        let deferred = !link();
+        let error = take_worker_error(s);
+        let other = [NativeEvent::Load, NativeEvent::Message, NativeEvent::Close]
+            .map(|kind| (post(current, kind, ""), take_worker_error(s)));
+        let button = Target::new(revision, button.node, button.generation);
+        let unrelated = post(button, NativeEvent::Navigate, url);
+        let blocked = !link();
+        let prior = take_worker_error(s);
+        drop(hold);
+        assert!(deferred && blocked && !unrelated);
+        assert_eq!(error, "");
+        assert!(
+            other.iter().all(|(ok, err)| !ok && err.is_empty()),
+            "{other:?}"
+        );
+        assert_eq!(prior, "worker input QueueFull");
+        settle_ack(s);
+        assert!(link());
+        assert!(revision_texts(&wait_revision(s, &wake)).contains(&url.to_owned()));
+    }
+}
+
 #[cfg(all(exact_host_appkit, exact_native))]
 #[test]
 fn a_dropped_click_after_a_probe_group_is_not_a_missed_repeat() {
@@ -318,6 +435,61 @@ fn command_only_edits_settle_before_their_window_updates() {
         assert_eq!(commands(), selection);
         assert!(settled());
         assert!(exact_worker_take(s).is_null());
+    }
+}
+
+#[cfg(all(exact_host_appkit, exact_native, exact_composition))]
+#[test]
+fn composition_waits_for_its_projection_even_without_a_new_frame() {
+    let plan = contract::compile(
+        r#"component App:
+  state word = "server"
+  action accept(value: string):
+    word = value
+  view:
+    input value=word input=accept compositionend=accept aria-label="Word"
+"#,
+    )
+    .unwrap()
+    .encode();
+    unsafe {
+        let guard = WorkerGuard(grid_worker(&plan, 17, 16.));
+        let s = guard.0;
+        let wake = attach_wake(s);
+        let frame = take_unsettled(s, &wake);
+        let field = node(&frame, exact_scene::flag::FIELDINPUT);
+        let settled = || exact_worker_field_settled(s, field.node, field.generation);
+        let finish = |frame: &Revision| {
+            let target = Target::new(frame.header.revision, field.node, field.generation);
+            let value = "かなかな";
+            let mut queued = false;
+            assert!(exact_worker_native(
+                s,
+                &target,
+                ptr::null(),
+                exact_scene::NativeEvent::CompositionEnd as u32,
+                12,
+                value.as_ptr(),
+                value.len(),
+                &mut queued,
+            ));
+            settle_ack(s);
+            assert!(queued && !settled(), "the editor must retain its candidate");
+            assert!(exact_worker_acknowledge(s, &receipt(frame)));
+        };
+        finish(&frame);
+        let updated = take_unsettled(s, &wake);
+        assert!(revision_texts(&updated).contains(&"かな".into()));
+        assert!(settled());
+        settle_ack(s);
+        let before = *wake.count.lock().unwrap();
+        finish(&updated);
+        settle_ack(s);
+        assert!(
+            *wake.count.lock().unwrap() > before,
+            "release the held write"
+        );
+        assert!(settled() && exact_worker_take(s).is_null());
     }
 }
 

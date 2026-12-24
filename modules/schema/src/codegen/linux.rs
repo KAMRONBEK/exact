@@ -28,10 +28,16 @@ pub(super) fn results(schema: &ModuleSchema, out: &mut String) -> Result<(), Str
             if f.optional
                 || !matches!(
                     f.ty,
-                    TypeRef::Bool | TypeRef::String { .. } | TypeRef::Float { .. }
+                    TypeRef::Bool
+                        | TypeRef::Id { .. }
+                        | TypeRef::String { .. }
+                        | TypeRef::Float { .. }
                 )
             {
-                return Err(format!("unsupported Linux result field {name}.{}", f.name));
+                return Err(format!(
+                    "unsupported Linux result field {name}.{} for {}. Use required bool, number, string or Id<T> fields",
+                    f.name, op.name
+                ));
             }
             writeln!(
                 out,
@@ -122,7 +128,7 @@ pub(super) fn emit(schema: &ModuleSchema, out: &mut String) -> Result<(), String
         let mut values = String::new();
         for field in &view.props {
             let ty = match field.ty {
-                TypeRef::String { .. } => "String",
+                TypeRef::Id { .. } | TypeRef::String { .. } => "String",
                 TypeRef::Bool => "bool",
                 TypeRef::Float { .. } => "f64",
                 _ => return Err(format!("unsupported Linux view property {}", field.name)),
@@ -152,7 +158,9 @@ pub(super) fn emit(schema: &ModuleSchema, out: &mut String) -> Result<(), String
         for event in &view.events {
             let (arg, payload) = match event.payload {
                 TypeRef::Unit => ("", "None"),
-                TypeRef::String { .. } => (", value: String", "Some(value.into())"),
+                TypeRef::Id { .. } | TypeRef::String { .. } => {
+                    (", value: String", "Some(value.into())")
+                }
                 TypeRef::Bool => (", value: bool", "Some(value.into())"),
                 TypeRef::Float { .. } => (", value: f64", "Some(value.into())"),
                 _ => return Err(format!("unsupported Linux view event {}", event.name)),
@@ -269,13 +277,17 @@ fn signature(
         || !matches!(
             op.result,
             TypeRef::Bool
+                | TypeRef::Id { .. }
                 | TypeRef::String { .. }
                 | TypeRef::Float { .. }
                 | TypeRef::Unit
                 | TypeRef::Named { .. }
         )
     {
-        return Err(format!("unsupported Linux operation {}", op.name));
+        return Err(format!(
+            "unsupported Linux operation {}. Return a scalar or a record of required scalar fields and reserve grants for present",
+            op.name
+        ));
     }
     let mut result = rust_type(&op.result, false);
     let params = if let Some(access) = present {
@@ -314,17 +326,17 @@ fn arguments_into(out: &mut String, operation: &str, args: &[FieldDecl]) -> Resu
         let read = match field.ty {
             TypeRef::Bool => "as_bool()",
             TypeRef::Float { .. } => "as_f64()",
-            TypeRef::String { .. } => "as_str().map(str::to_owned)",
+            TypeRef::Id { .. } | TypeRef::String { .. } => "as_str().map(str::to_owned)",
             _ => {
                 return Err(format!(
-                    "unsupported Linux argument {}.{}",
+                    "unsupported Linux argument {}.{}. Use bool, number, string or Id<T>",
                     operation, field.name
                 ))
             }
         };
         if field.optional {
             return Err(format!(
-                "optional Linux argument {}.{} is unsupported",
+                "optional Linux argument {}.{} is unsupported. Make it required",
                 operation, field.name
             ));
         }

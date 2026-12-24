@@ -4,7 +4,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Pure ChaCha20 agent stream, SHA-2 digest, and UUID v4 primitives shared by data and js/ibex without runner/fs dependencies"
+description = "ChaCha20 agent stream, SHA-1 and SHA-2 digests, and UUID v4 for Ibex"
 
 [dependencies]
+sha1 = "0.10"
 sha2 = "0.10"

@@ -8,15 +8,22 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct SessionArchive {
+    pub field_defaults: bool,
+    pub functions: bool,
+    pub live_reads: bool,
     pub gestures: bool,
     pub ibex_carrier: bool,
     pub app_http: bool,
     pub select_control: bool,
+    pub live_options: bool,
     pub switch_control: bool,
     pub grouped_rows: bool,
     pub key_routes: bool,
     pub shortcuts: bool,
     pub button_hints: bool,
+    pub press_detail: bool,
+    pub popover_side: bool,
+    pub localized: bool,
     pub wall_clock: bool,
     pub markdown_runs: bool,
     pub bundle_version: bool,
@@ -51,17 +58,24 @@ impl SessionArchive {
                         && plan.field_index(row.ty, PRODUCTION).is_some()
                 }) || app.join("delivery.json").is_file()
             }),
+            field_defaults: !plan.declared_defaults().is_empty(),
+            functions: !plan.functions.is_empty(),
+            live_reads: plan.has_live_sources(),
             gestures: swift_hooks::needs_gesture_bridge(plan),
             ibex_carrier,
             app_http: false,
             select_control: crate::selection::select_control(plan, false, false),
+            live_options: exact_core_plan::select_mounts(plan).next().is_some(),
             switch_control: crate::selection::switch_control(plan, false, false),
             grouped_rows: exact_core_plan::presentation::has_grouped_rows(plan),
             key_routes: crate::selection::window_keys(plan),
             shortcuts: crate::selection::shortcuts(plan),
-            button_hints: crate::selection::button_hints(plan),
+            button_hints: crate::selection::control_hints(plan),
+            press_detail: plan.takes_mouse_record(),
+            popover_side: crate::selection::popover_side(plan),
             markdown_runs: crate::selection::markdown_labels(plan),
             bundle_version: exact_core_plan::host_facts::reads_bundle_version(plan),
+            localized: plan.locale.is_some(),
             wall_clock: exact_origin_state::time::reads_wall_clock(plan),
         };
         (archive != Self::default()).then_some(archive)
@@ -89,19 +103,34 @@ impl SessionArchive {
             features.push(format!("{prefix}ibex-carrier"));
         }
 
-        // Computed timers select a per-app core before session archive selection.
-        let mut flags = vec!["--cfg", "exact_literal_timers"];
+        let mut flags =
+            super::session_readers(self.field_defaults, self.functions, self.live_reads);
+        if self.functions {
+            dir.push_str("-functions");
+        }
+        if self.field_defaults {
+            dir.push_str("-defaults");
+        }
+        if self.field_defaults || self.functions {
+            flags.extend_from_slice(super::release_size_flags(target, self.development));
+        }
+        if self.live_reads {
+            dir.push_str("-live");
+        }
         catalogue_flags(&mut flags, catalogue, false);
         let shortcuts = self.shortcuts && !flags.contains(&"exact_native");
         for (needed, suffix, flag) in [
             (shortcuts, "-shortcuts", "exact_shortcuts"),
             (self.button_hints, "-advisory", "exact_advisory"),
+            (self.press_detail, "-press-detail", "exact_press_detail"),
+            (self.popover_side, "-popover-side", "exact_popover_side"),
             (catalogue.ends_with("-images"), "", "exact_vector_images"),
             (self.app_http, "-http", "exact_app_http"),
             (self.markdown_runs, "-markdown", "exact_apple_markdown"),
             (self.development, "-development", super::IOS_DEVELOPMENT),
             (self.key_routes, "-keys", "exact_key_routes"),
             (self.select_control, "-select", "exact_select_control"),
+            (self.live_options, "-live-options", "exact_live_options"),
             (self.switch_control, "-switch", "exact_switch_control"),
             (self.grouped_rows, "-grouped", "exact_grouped_rows"),
             (
@@ -109,6 +138,7 @@ impl SessionArchive {
                 "-bundle-version",
                 "exact_bundle_version",
             ),
+            (self.localized, "-localized", "exact_localized"),
             (self.wall_clock, "-wall-clock", "exact_wall_clock"),
         ] {
             if needed {

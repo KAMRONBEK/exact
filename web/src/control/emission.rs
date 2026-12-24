@@ -9,6 +9,10 @@ pub(crate) fn choose<'a>(enabled: bool, yes: &'a str, no: &'a str) -> &'a str {
     }
 }
 
+#[path = "alternatives.rs"]
+mod alternatives;
+pub(crate) use alternatives::select_template;
+
 pub(crate) fn pick<T: Default>(enabled: bool, fragment: T) -> T {
     if enabled {
         fragment
@@ -25,9 +29,26 @@ pub(crate) fn when(enabled: bool) -> impl Fn(&str) -> &str {
     move |body| pick(enabled, body)
 }
 
+// Only controls inherit a fieldset's disabled state. Keep explicit disabled
+// attributes on other gesture owners, and specialize only static templates.
+pub(crate) fn disabled_guard(template: &str, fieldset: bool) -> Cow<'_, str> {
+    if fieldset {
+        return template.into();
+    }
+    template
+        .replace(":is([disabled],:disabled):not(fieldset)", "[disabled]")
+        .replace(":not(fieldset)", "")
+        .into()
+}
+
 const AUDIT: bool = option_env!("EXACT_CONTROL_AUDIT").is_some();
 pub(crate) const ROW_PLACEMENT: &str =
     "if(node!==cursor)parent.insertBefore(node,cursor);else cursor=cursor.nextElementSibling;";
+/// A browser drops focus from a node that is moved. Leave the row that holds focus in
+/// place and move the others around it.
+pub(crate) const FOCUSED_PLACEMENT: &str =
+    "if(node===cursor||!fresh&&node.contains(focus===undefined?focus=document.activeElement:focus))cursor=node.nextElementSibling;else parent.insertBefore(node,cursor);";
+pub(crate) const FOCUSED_CURSOR: &str = "let cursor=parent.firstElementChild,focus;";
 pub(crate) const PAYLOAD: &str = if AUDIT {
     "e.target./*control*/value"
 } else {
@@ -96,9 +117,15 @@ row_hooks! {
     retire: String = String::new(),
     retired_events: bool = false,
     root_capture: bool = false,
+    modal_keys: bool = false,
+    focus_path: bool = false,
     client_shell: bool = false,
     menu_pointer: bool = false,
+    /// Delivers the document's early media events, where no log of early presses does.
+    early_media: String = String::new(),
     layout_pan: bool = false,
+    fieldset: bool = false,
+    source_selection: bool = false,
     retain_events: bool = false,
     control_dispatch: Option<bool> = None,
     window_rows: bool = false,
@@ -109,6 +136,7 @@ row_hooks! {
     window_margin: (bool, Option<crate::events::reach::EdgeMargin>) = (false, None),
     contained_reach: bool = true,
     row_input: bool = true,
+    file_input: bool = false,
     unbound_multi_input: bool = false,
     settle_cancelled_input: bool = false,
     text_input: bool = false,
@@ -130,7 +158,7 @@ row_hooks! {
 impl RowHooks {
     pub(crate) fn placement(&self) -> &'static str {
         if self.stable_focus {
-            "if(node===cursor||!fresh&&node.contains(focus===undefined?focus=document.activeElement:focus))cursor=node.nextElementSibling;else parent.insertBefore(node,cursor);"
+            FOCUSED_PLACEMENT
         } else {
             ROW_PLACEMENT
         }
@@ -210,8 +238,11 @@ pub(crate) fn row_runtime() -> String {
         .unwrap()
 }
 
-pub(crate) fn parts(template: &str, values: &[(&str, &str)]) -> Result<String, String> {
-    let mut text = template.to_owned();
+pub(crate) fn parts(
+    template: impl Into<String>,
+    values: &[(&str, &str)],
+) -> Result<String, String> {
+    let mut text = template.into();
     for (name, body) in values {
         text.patch(&format!("/*control.{name}*/"), body)?;
     }

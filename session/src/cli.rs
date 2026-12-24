@@ -19,8 +19,10 @@ use std::process::{Command, Stdio};
 mod lookup;
 pub use lookup::{lookup, provenance};
 mod selection;
+mod unsaved;
 mod web_test;
 pub use selection::{deselect, select};
+pub(crate) use unsaved::not_saved;
 
 type Done = Result<Outcome, Diagnostic>;
 
@@ -64,6 +66,19 @@ fn app(request: &Request) -> Result<PathBuf, Diagnostic> {
     found.then(|| request.cwd.clone()).ok_or_else(missing)
 }
 
+/// The request as made from the app folder its target names.
+pub fn in_folder(request: &Request) -> Result<Request, Diagnostic> {
+    let mut request = request.clone();
+    if let Some(folder) = request.target.take() {
+        request.cwd.push(&folder);
+        app(&request).map_err(|mut missing| {
+            missing.message = format!("no app.contract in `{folder}`");
+            missing
+        })?;
+    }
+    Ok(request)
+}
+
 /// Runs an authored Contract test in its own hostless session.
 pub fn authored_test(request: &Request) -> Outcome {
     run_tests(request, None, None)
@@ -99,7 +114,7 @@ pub fn web_test(request: &Request, hosts: crate::Hosts) -> Outcome {
 }
 
 fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Hosts>) -> Outcome {
-    use crate::test_driver;
+    use crate::test_driver::{self, messages};
     let mut file = PathBuf::from(request.target.as_deref().unwrap_or("app.test.contract"));
     if request.cwd.join(&file).is_dir() {
         file.push("app.test.contract");
@@ -137,59 +152,70 @@ fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Ho
         Ok(text) => text,
         Err(why) => return refused(why),
     };
-    let parse = || {
-        if web.is_some() {
-            return contract::tests(&text).map_err(|e| e.to_string());
-        }
-        if let Some(root) = root {
-            test_driver::standalone(&root, &mode.engine(&app)?)?;
-        }
-        test_driver::parse(&app, &text, mode)
-    };
-    let tests = match parse() {
+    let tests = match contract::app_tests(&text, &test_driver::entry(&app)) {
         Ok(tests) if tests.is_empty() => return refused("declare at least one test".into()),
         Ok(tests) => tests,
-        Err(why) => return refused(why),
+        Err(why) => return refused(why.to_string()),
     };
-    let hostless = std::cell::LazyCell::new(|| {
-        let shared = tests.len() > 1 || tests.iter().any(test_driver::reloads);
-        let suite =
-            crate::startup::SuitePlan::new(shared, build).with_offline_images(offline_images());
-        (crate::built_carrier(), suite)
-    });
+    let mut findings = Vec::new();
+    let needs_host = |test| test_driver::host_requirement_at(test).is_some();
+    let hostless = if web.is_some() || tests.iter().all(needs_host) {
+        None
+    } else {
+        match crate::startup::suite_source(&app, mode) {
+            Err(error) if root.is_some() => return refused(error.to_string()),
+            Err(error) => {
+                findings.push(compile_finding(&request.cwd, &app, error));
+                None
+            }
+            Ok(compiled) => {
+                let plan = match &compiled {
+                    contract::PortCompiled::Ordinary(plan, _) => plan,
+                    contract::PortCompiled::Collection(app) => app.plan.plan(),
+                };
+                if let Some(name) = &root {
+                    if let Err(why) = test_driver::standalone(name, plan) {
+                        return refused(why);
+                    }
+                }
+                if let Err(why) = test_driver::check_calls(&tests, &app, mode, Some(plan)) {
+                    return refused(why);
+                }
+                let shared = tests.len() > 1 || tests.iter().any(test_driver::reloads);
+                let suite = test_driver::SuitePlan::new(compiled, shared, build)
+                    .with_offline_images(offline_images());
+                Some((crate::built_carrier(), suite))
+            }
+        }
+    };
+    let mut range = contract::edits::diagnostic_ranges(file.display().to_string(), &text);
     let mut rows = Vec::with_capacity(tests.len());
     let mut failed = 0;
     let mut unknown = 0;
-    let mut findings = Vec::new();
     for test in &tests {
         let explain = |id, why: &str| explained(id, format!("{}: {why}", test.name));
         let mut inputs = Vec::new();
-        let run = if let Some(hosts) = &web {
-            web_test::run(hosts, &app, &text, test, &mut inputs)
-                .map(|result| (result, vec![]))
-                .map_err(|(span, why)| (span, format!("{}:{span}: {why}", file.display())))
+        let (mut result, mut said) = (test_driver::TestResult::default(), vec![]);
+        if let Some(hosts) = &web {
+            if let Err((span, why)) =
+                web_test::run(hosts, &app, &text, test, &mut inputs, &mut result)
+            {
+                result.unknown = Some((span, format!("{}:{span}: {why}", file.display())));
+            }
         } else if let Some(reason) = test_driver::host_requirement_at(test) {
-            Err(reason)
-        } else {
+            result.unknown = Some(reason);
+        } else if let Some((carrying, suite)) = &hostless {
             let cases = test_driver::TestApp {
                 path: &app,
                 fixtures,
-                carrying: &hostless.0,
-                suite: Some(&hostless.1),
+                carrying,
+                suite: Some(suite),
             };
-            Ok(cases.authored(test).unwrap_or_else(|why| {
-                let mut refused = test_driver::TestResult::default();
-                refused.failures.push(why);
-                (refused, vec![])
-            }))
-        };
-        let (mut result, said) = run.unwrap_or_else(|reason| {
-            let result = test_driver::TestResult {
-                unknown: Some(reason),
-                ..Default::default()
-            };
-            (result, vec![])
-        });
+            match cases.authored(test) {
+                Ok(ran) => (result, said) = ran,
+                Err(failure) => result.failures.push(failure),
+            }
+        }
         inputs.extend(result.turns.into_iter().map(|turn| turn.input.to_string()));
         let hits: Vec<_> = result
             .hits
@@ -207,8 +233,9 @@ fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Ho
         // A launch preference can fail at the initial checkpoint, before any input.
         let end = result.checkpoint.as_deref().filter(|_| !inputs.is_empty());
         let trace = |checkpoint| format!("{} -> checkpoint {checkpoint}", inputs.join("; "));
-        for (index, why) in result.failures.iter().enumerate() {
+        for (index, (span, why)) in result.failures.iter().enumerate() {
             let mut finding = explain(ids::VERIFY_FALSE, why);
+            finding.range = range(*span);
             if let Some(checkpoint) = end {
                 finding = finding.lost("The test failed.");
                 if index == 0 {
@@ -217,32 +244,32 @@ fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Ho
             }
             findings.push(finding);
         }
+        let failures = messages(result.failures);
         let mut row = json!({
-            "name": test.name, "failures": result.failures, "injected": hits,
+            "name": test.name, "failures": failures, "injected": hits,
             "carrier_asks": result.carrier_asks, "inputs": inputs, "checkpoint": result.checkpoint,
         });
+        if !result.held_sends.is_empty() {
+            row["held_sends"] = json!(result.held_sends);
+        }
         if let Some((span, reason)) = result.unknown {
             unknown += 1;
             let mut finding = explain(ids::VERIFY_INCOMPLETE, &reason);
             if let Some(checkpoint) = end {
                 finding = finding.lost("The test did not finish.");
-                if result.failures.is_empty() {
+                if failures.is_empty() {
                     finding = finding.actual(trace(checkpoint));
                 }
             } else if !inputs.is_empty() {
                 finding = finding.lost("The browser test did not finish.");
             }
-            if let Some((start, end)) = contract::edits::span_byte_range(&text, span) {
-                finding = finding.range(exact_diag::Range::in_text(
-                    file.display().to_string(),
-                    &text,
-                    start,
-                    end,
-                ));
-            }
+            finding.range = range(span);
             findings.push(finding);
             row["unknown"] = json!(reason);
-        } else if !result.failures.is_empty() {
+        } else if web.is_none() && hostless.is_none() {
+            unknown += 1;
+            row["unknown"] = json!("The app did not compile.");
+        } else if !failures.is_empty() {
             failed += 1;
         }
         if !said.is_empty() {
@@ -257,6 +284,24 @@ fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Ho
     let mut result = Outcome::new(json!({ "tests": rows }), summary);
     result.findings = findings;
     result
+}
+
+fn compile_finding(cwd: &Path, app: &Path, error: contract::CompileError) -> Diagnostic {
+    let entry = crate::test_driver::entry(app);
+    let file = error.file.as_deref().unwrap_or(&entry);
+    let relative = file
+        .strip_prefix(cwd)
+        .ok()
+        .or_else(|| file.strip_prefix(cwd.canonicalize().ok()?).ok())
+        .unwrap_or(file);
+    let fix = Fix::command("Check the app", Applicability::None, ["exact", "check"]);
+    let message = format!("[{}] {}", error.id, error.message);
+    let mut finding = record(ids::SESSION_REFUSED, message, fix);
+    if let Ok(text) = std::fs::read_to_string(file) {
+        finding.range =
+            contract::edits::diagnostic_ranges(relative.display().to_string(), &text)(error.span);
+    }
+    finding
 }
 
 fn attach(app: &Path) -> Result<Client, Diagnostic> {
@@ -568,6 +613,12 @@ fn target(request: &Request) -> &str {
 }
 
 pub fn open(request: &Request) -> Outcome {
+    let live = request.flag("live");
+    if live && !request.host.is_some_and(crate::is_ios) {
+        return conflicting(
+            "Use `exact open ios / --live` or omit --live for a replayable session.",
+        );
+    }
     if request.flag("handle") && request.host.is_none() {
         return conflicting("--handle needs a named host, such as web or ios");
     }
@@ -576,11 +627,13 @@ pub fn open(request: &Request) -> Outcome {
     acted(request, connected, |client| {
         let url = target(request).to_string();
         if let Some(host) = request.host {
-            let op = Op::StartOpen {
-                host: host.into(),
-                url,
+            let host = host.to_owned();
+            let op = if live {
+                Op::StartLiveOpen { host, url }
+            } else {
+                Op::StartOpen { host, url }
             };
-            let info = asked(client, Some(host), op, pick!(Answer::Handle, h => h))?;
+            let info = asked(client, request.host, op, pick!(Answer::Handle, h => h))?;
             if request.flag("handle") {
                 return Ok(handle_outcome(info, client.checkpoint()));
             }
@@ -901,7 +954,12 @@ pub fn wait(request: &Request) -> Outcome {
 pub fn inspect(request: &Request) -> Outcome {
     run(request, |r, client| {
         let subject = selection::subject(r, client)?;
-        let (file, site, sources) = lookup::site(r, client, &subject)?;
+        let lookup::SiteResult {
+            file,
+            site,
+            sources,
+            geometry,
+        } = lookup::site(r, client, &subject, r.flag("text-lines"))?;
         let source = sources.text(&file).ok_or_else(|| {
             explained(
                 ids::SESSION_REFUSED,
@@ -946,6 +1004,12 @@ pub fn inspect(request: &Request) -> Outcome {
                 instance["col"],
             );
             result["instance"] = instance;
+        }
+        if let Some(geometry) = geometry {
+            result["geometry"] = json!(geometry);
+            if !r.flag("json") {
+                let _ = writeln!(shown, "{:#}", result["geometry"]);
+            }
         }
         Ok(Outcome::new(result, shown))
     })
@@ -1160,88 +1224,6 @@ pub fn close(request: &Request) -> Outcome {
     })
 }
 
-/// The edits the app took that its origin collection did not save as the session ended,
-/// one finding for each way: refused by the writer (during the end, or before it and still
-/// shown), answered by a writer that could not confirm them, and not answered within the
-/// end's wait. Then, as warnings, since nothing the person did is lost: the served replies
-/// not known stored, and the store's refusal of its close.
-pub(crate) fn not_saved(left: &api::Ended) -> Vec<Diagnostic> {
-    let mut findings = edits_not_saved(left);
-    let warning = |message: String, lost: &str| {
-        let mut finding = Diagnostic::new(ids::SESSION_REFUSED, message).lost(lost);
-        finding.severity = exact_diag::Severity::Warning;
-        finding
-    };
-    if left.unstored_replies > 0 {
-        let n = left.unstored_replies;
-        let (replies, was) = if n == 1 {
-            ("reply", "was")
-        } else {
-            ("replies", "were")
-        };
-        findings.push(warning(
-            format!("{n} {replies} of the collection's source {was} not known stored when the session ended"),
-            "A reply is not an edit the app took: the next launch shows what the store holds and asks the source again.",
-        ));
-    }
-    if let Some(why) = &left.store_close {
-        findings.push(warning(
-            format!("the collection's store refused its close: {why}"),
-            "What the writer answered as saved stays saved; the next launch recovers the store.",
-        ));
-    }
-    findings
-}
-
-/// The edits the app took that its origin collection did not save, one finding a way.
-fn edits_not_saved(left: &api::Ended) -> Vec<Diagnostic> {
-    let unanswered = left.unsaved - left.refused - left.unconfirmed;
-    let within = match left.within_ms % 1000 {
-        0 => format!("{} s", left.within_ms / 1000),
-        _ => format!("{} ms", left.within_ms),
-    };
-    let ways = [
-        (
-            left.refused,
-            ("was", "were"),
-            "refused by the collection's writer".to_string(),
-            "The app's data holds none of them.",
-        ),
-        (
-            left.unconfirmed,
-            ("", ""),
-            "may or may not be saved: the writer could not confirm".into(),
-            "Open the app again to see which its data holds.",
-        ),
-        (
-            unanswered,
-            ("", ""),
-            format!("had no answer from the collection's writer within {within}"),
-            "The app's data holds none of them, unless the writer finished one as it stopped.",
-        ),
-    ];
-    let finding = |(count, verb, what, lost): (usize, (&str, &str), String, &str)| {
-        let (edits, verb) = if count == 1 {
-            ("edit", verb.0)
-        } else {
-            ("edits", verb.1)
-        };
-        let verb = if verb.is_empty() {
-            String::new()
-        } else {
-            format!("{verb} ")
-        };
-        let message = format!("{count} {edits} the app took {verb}{what}");
-        let title = format!("Read the rule for {}", ids::SESSION_REFUSED.name);
-        let explain = ["exact", "explain", ids::SESSION_REFUSED.name];
-        let fix = Fix::command(title, Applicability::None, explain);
-        Diagnostic::new(ids::SESSION_REFUSED, message)
-            .lost(lost)
-            .fix(fix)
-    };
-    ways.into_iter().filter(|w| w.0 > 0).map(finding).collect()
-}
-
 /// The session's name: its directory's, which qualifies its tickets for `why`.
 fn session_name(r: &Request) -> String {
     let dir = crate::default_dir(&r.cwd).ok();
@@ -1324,6 +1306,7 @@ pub fn verify(request: &Request) -> Outcome {
             states: request.integer("states").map(|n| n as u64),
             merge: request.string("merge").map(String::from),
             offline_images: offline_images(),
+            settings: contract::environment_settings(&request.cwd),
         });
         let info = ask(client, op, pick!(Answer::Handle, h => h))?;
         if request.flag("handle") {
@@ -1391,8 +1374,10 @@ pub(crate) fn open_host(
     hosts: &mut crate::hosts::Running,
     host: &str,
     url: String,
+    live: bool,
     dir: &Path,
 ) -> crate::api::OpenVerdict {
+    let first_live = live && !hosts.live(host);
     let mut on = |r| -> Result<Hosted, Diagnostic> {
         let answer = hosts.drive(host, r).map_err(|r| {
             let d = refused(r);
@@ -1405,12 +1390,20 @@ pub(crate) fn open_host(
         answer.result.map_err(|d| *d)
     };
     let result = (|| {
-        let Hosted::Requests(before) = on(Record::Requests)? else {
+        // A read launches a held host. A new live host has no prior requests.
+        let before = if first_live {
+            vec![]
+        } else if let Hosted::Requests(work) = on(Record::Requests)? {
+            work
+        } else {
             return Err(internal("no requests"));
         };
         exact_session_host::stage::write(dir, "first scene").map_err(|e| internal(&e))?;
-        if let Hosted::Opened(Err(r)) = on(Record::Open(url))? {
-            return Err(unrouted(r));
+        let open = if live { Record::OpenLive } else { Record::Open };
+        match on(open(url))? {
+            Hosted::Opened(Ok(_)) => {}
+            Hosted::Opened(Err(r)) => return Err(unrouted(r)),
+            answer => return Err(other(answer)),
         }
         let Hosted::Requests(after) = on(Record::Requests)? else {
             return Err(internal("no requests"));

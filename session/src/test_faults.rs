@@ -1,9 +1,11 @@
 //! Test-only selectors and the typed replies they deliver to the session.
 use contract_syntax::{
-    CallFailure as CallWord, FetchAssertion, FetchCheck, FetchFailure as FetchWord, Step,
+    CallFailure as CallWord, FetchAssertion, FetchCheck, FetchFailure as FetchWord, Span, Step,
 };
-use exact_engine_api::{CallFailure, CallFailureKind, CapabilityInfo, FailureKind, Reply, Work};
-use std::collections::{BTreeMap, HashMap};
+use exact_engine_api::{
+    CallFailure, CallFailureKind, CapabilityInfo, FailureKind, Reply, Ticket, Work,
+};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy)]
@@ -72,7 +74,7 @@ pub enum Release<'a> {
 
 struct Armed {
     word: String,
-    unmet_line: Option<u32>,
+    unmet: Option<Span>,
     reply: Result<Reply, Failure>,
     // None means every release; Some(0) means exhausted.
     left: Option<u32>,
@@ -89,12 +91,13 @@ impl Armed {
 
     fn accept(&mut self) {
         self.left = self.left.map(|n| n - 1);
-        self.unmet_line = None;
+        self.unmet = None;
     }
 
-    fn unmet(&self) -> Option<String> {
-        let line = self.unmet_line?;
-        Some(format!("line {line}: `{}` matched no release", self.word))
+    fn unmet(&self) -> Option<(Span, String)> {
+        let span = self.unmet?;
+        let why = format!("line {}: `{}` matched no release", span.line, self.word);
+        Some((span, why))
     }
 }
 
@@ -200,6 +203,55 @@ pub(super) fn module_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = Stri
 #[derive(Clone, Default)]
 pub(crate) struct Faults(Arc<Mutex<Table>>);
 
+/// Unlike source fixtures, these replies belong to one engine launch. Only the
+/// session thread can hold or release an answer against its live capabilities.
+#[derive(Default)]
+pub(crate) struct DeferredSends(BTreeMap<String, Vec<(CapabilityInfo, Reply)>>);
+
+impl DeferredSends {
+    pub fn defer(&mut self, slot: String) -> Result<(), String> {
+        if self.0.contains_key(&slot) {
+            return Err(format!(
+                "Already deferring `{slot}`. Use `release send {slot}` first."
+            ));
+        }
+        self.0.insert(slot, Vec::new());
+        Ok(())
+    }
+
+    pub fn release(&mut self, slot: &str) -> Result<Vec<(CapabilityInfo, Reply)>, String> {
+        self.0.remove(slot).ok_or_else(|| {
+            format!("No deferral for `{slot}`. Use `defer send {slot}` before the send.")
+        })
+    }
+
+    pub fn replies(&mut self, slot: &str) -> Option<&mut Vec<(CapabilityInfo, Reply)>> {
+        self.0.get_mut(slot)
+    }
+
+    pub fn holds(&self, work: &Work<CapabilityInfo>) -> bool {
+        self.0
+            .get(&work.target)
+            .is_some_and(|ready| ready.iter().any(|(cap, _)| cap == &work.capability))
+    }
+
+    pub fn retain_live(&mut self, live: &BTreeSet<Ticket>, mut retire: impl FnMut(Ticket, Reply)) {
+        for ready in self.0.values_mut() {
+            for (cap, reply) in ready.extract_if(.., |(cap, _)| !live.contains(&cap.ticket)) {
+                retire(cap.ticket, reply);
+            }
+        }
+    }
+
+    pub fn counts(&self) -> BTreeMap<String, usize> {
+        self.0
+            .iter()
+            .filter(|(_, ready)| !ready.is_empty())
+            .map(|(slot, ready)| (slot.clone(), ready.len()))
+            .collect()
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Table {
     fetch: Prefixes,
@@ -212,20 +264,22 @@ pub(crate) struct Table {
     modules: Vec<String>,
     calls: HashMap<String, Armed>,
     pub hits: Vec<Hit>,
-    pub active_step: Option<contract_syntax::Span>,
+    pub active_step: Span,
     pub unpresented_command: Option<String>,
     pub watch_failures: bool,
     pub before_data: bool,
+    pub hold_browser: bool,
     pub carrier_asks: usize,
-    pub errors: Vec<String>,
+    pub errors: Vec<(Span, String)>,
     #[cfg(test)]
     counts: tests::Counts,
 }
 
 impl Faults {
-    pub fn watching(steps: &[Step]) -> Self {
+    pub fn watching(test: &contract_syntax::TestDecl) -> Self {
         let mut table = Table::default();
-        for step in steps {
+        for step in &test.steps {
+            table.hold_browser |= matches!(step, Step::DismissBrowser { .. });
             if let Step::AnswerCall { source, .. } = step {
                 table.call_shapes.insert(source.clone(), None);
             }
@@ -241,6 +295,7 @@ impl Faults {
                 table.watch_failures = true;
             }
         }
+        table.active_step = test.span;
         Self(Arc::new(Mutex::new(table)))
     }
 
@@ -250,9 +305,14 @@ impl Faults {
 }
 
 impl Table {
+    /// An error belongs to the step running when it arises.
+    pub fn error(&mut self, why: String) {
+        self.errors.push((self.active_step, why));
+    }
+
     fn missing_module(&mut self, source: &str) -> String {
         let why = format!("No double for {source:?}. Add an answer call or fail call step.");
-        self.errors.push(why.clone());
+        self.error(why.clone());
         why
     }
 
@@ -290,6 +350,20 @@ impl Table {
     }
 
     pub fn prepare_calls(&mut self, plan: &exact_plan::Plan) -> Result<(), String> {
+        use exact_js_value::Shape;
+        self.hold_browser = self.hold_browser
+            && plan.sources.iter().any(|s| {
+                let result = plan.type_(s.ty);
+                plan.str(s.name) == "openBrowser"
+                    && plan.str(result.name) == "BrowserResult"
+                    && s.params.len == 1
+                    && plan
+                        .type_(plan.source_params[s.params.start as usize].ty)
+                        .kind
+                        == exact_plan::TypeKind::String
+                    && Shape::from_plan(plan, s.ty)
+                        == Ok(Shape::record(vec![("action".into(), Shape::String)]))
+            });
         self.permission = contract::test_permission::permission(plan);
         self.modules = module_calls(plan).collect();
         self.accounts = offline_account(plan)?;
@@ -311,8 +385,7 @@ impl Table {
                     "granted" => Some(true),
                     "denied" => Some(false),
                     _ => {
-                        self.errors
-                            .push(format!("{span}: {name} takes granted or denied"));
+                        self.error(format!("{span}: {name} takes granted or denied"));
                         None
                     }
                 };
@@ -321,7 +394,7 @@ impl Table {
         }
         let armed = |word, reply, left: Option<u32>| Armed {
             word,
-            unmet_line: left.map(|_| step.span().line),
+            unmet: left.map(|_| step.span()),
             reply,
             left,
         };
@@ -336,15 +409,13 @@ impl Table {
         let prior = match step {
             Step::AnswerCall { source, body, span } => {
                 let Some(Some(shape)) = self.call_shapes.get(source) else {
-                    self.errors
-                        .push(format!("{span}: no ordinary source for {source}"));
+                    self.error(format!("{span}: no ordinary source for {source}"));
                     return true;
                 };
                 let value = match exact_js_value::from_json_text(body, shape) {
                     Ok(value) => value,
                     Err(why) => {
-                        self.errors
-                            .push(format!("{span}: answer call {source:?}: {why}"));
+                        self.error(format!("{span}: answer call {source:?}: {why}"));
                         return true;
                     }
                 };
@@ -420,11 +491,11 @@ impl Table {
         self.fetch.release(work);
     }
 
-    /// A held response records its hit on delivery. A refused fault stays armed.
+    /// `before data` records a held response on delivery. A refused fault stays armed.
     pub fn deliver(
         &mut self,
         release: Release<'_>,
-        door: impl FnOnce(Reply) -> Result<Option<Work<CapabilityInfo>>, String>,
+        door: impl FnOnce(Reply, bool) -> Result<Option<Work<CapabilityInfo>>, String>,
     ) -> bool {
         #[cfg(test)]
         if self.counts.seed {
@@ -442,45 +513,47 @@ impl Table {
                                 permission.denial,
                             ))
                         };
-                        if let Err(why) = door(Reply::Called(answer)) {
-                            self.errors.push(why);
+                        if let Err(why) = door(Reply::Called(answer), false) {
+                            self.error(why);
                         }
                         return true;
                     }
                 }
                 if let Some(reply) = self.accounts.get(source) {
-                    if let Err(why) = door(reply.clone()) {
-                        self.errors.push(why);
+                    if let Err(why) = door(reply.clone(), false) {
+                        self.error(why);
                     }
                     return true;
                 }
                 if self.modules.iter().any(|n| n == source) {
                     let why = self.missing_module(source);
-                    let _ = door(Reply::Called(Err(CallFailure::new(
-                        CallFailureKind::Unavailable,
-                        why,
-                    ))));
+                    let _ = door(
+                        Reply::Called(Err(CallFailure::new(CallFailureKind::Unavailable, why))),
+                        false,
+                    );
                     return true;
                 }
             }
             if let (Release::Fetch(work), true) = (release, self.active_answers > 0) {
                 let (method, url) = (&work.method, &work.url);
-                self.errors.push(format!(
+                self.error(format!(
                     "No reply for {method} {url}. Add `answer fetch` or `fail fetch`."
                 ));
             }
             return false;
         };
         let reply = armed.reply(name);
-        match door(reply.clone()) {
-            Ok(None) => {}
-            Ok(Some(work)) => {
+        match door(reply.clone(), true) {
+            Ok(work) => {
+                // Reserve a counted fault once, even if delivery waits for the last input.
                 armed.accept();
-                self.hits.push(Hit { work, reply });
+                if let Some(work) = work {
+                    self.hits.push(Hit { work, reply });
+                }
             }
             Err(why) => {
                 let refusal = format!("{}: {why}", armed.word);
-                self.errors.push(refusal);
+                self.error(refusal);
             }
         }
         true
@@ -495,12 +568,12 @@ impl Table {
         }
     }
 
-    pub fn unmet(&self) -> Vec<String> {
+    pub fn unmet(&self) -> Vec<(Span, String)> {
         let filters = self.fetch.entries.iter().flat_map(BTreeMap::values);
         let fetches = filters.filter_map(|filter| filter.rule.as_ref());
         let rules = fetches.chain(self.calls.values());
         let mut out: Vec<_> = rules.filter_map(Armed::unmet).collect();
-        out.sort();
+        out.sort_by(|a, b| a.1.cmp(&b.1));
         out
     }
 }

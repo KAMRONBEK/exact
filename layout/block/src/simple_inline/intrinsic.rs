@@ -37,7 +37,6 @@ pub(super) fn try_answer_cold_block_intrinsic(
     if s.display != Display::Block
         || s.writing != Writing::default()
         || s.block.is_some()
-        || s.size_containment().is_some()
         || s.aspect_ratio.is_some()
         || s.uses_intrinsic_keyword(0)
         || info.has_text
@@ -58,9 +57,9 @@ pub(super) fn try_answer_cold_block_intrinsic(
     }
     let basis = [
         metrics.inner(0),
-        sp.block_measurement_target()
-            .map(|target| (target - metrics.edges[1]).max(Z))
-            .or_else(|| metrics.inner(1).filter(|_| metrics.definite[1])),
+        metrics
+            .child_block_basis(&sp)
+            .or_else(|| metrics.cell_height(s, calc)),
     ];
     let avail = [
         basis[0].map_or(sp.available[0], Available::Definite),
@@ -87,14 +86,18 @@ pub(super) fn try_answer_cold_block_intrinsic(
     for &ch in kids {
         let cinfo = tree.node_info(ch);
         let cs = cinfo.style;
+        // A box that is not made has no position either.
+        if cs.display == Display::Contents {
+            return None;
+        }
         if cs.display == Display::None || positioned(cs) {
             continue;
         }
-        if cs.display == Display::Contents
+        if cs.block.is_some()
             || is_inline(cs)
             || cs.float != FloatSide::None
             || cs.writing != Writing::default()
-            || cs.rendered_legend
+            || cs.part == Some(BoxPart::RenderedLegend)
             || cs.display == Display::Table
             || cs.uses_intrinsic_keyword(0)
             || cs.leaf_sizing.is_replaced()
@@ -146,8 +149,9 @@ pub(super) fn try_answer_cold_block_intrinsic(
                 if !matches!(
                     cs.display,
                     Display::Block | Display::Flex | Display::Grid | Display::GridLanes
-                ) || cs.aspect_ratio.is_some()
-                    || cs.size_containment().is_some()
+                ) || sized_by_tracks(cs)[0]
+                    || cs.aspect_ratio.is_some()
+                    || cs.block.is_some()
                     || tree.text_style(ch).properties.is_some()
                 {
                     return None;
@@ -175,7 +179,7 @@ pub(super) fn try_answer_cold_block_intrinsic(
                         return None;
                     }
                     let qk = QuestionKind::Intrinsic(child_inp);
-                    match cold.try_answer(solver, &qk, &ctx.cold_child(ch), None, budget)? {
+                    match cold.try_answer(solver, &qk, &ctx.cold_child(ch), None, depth, budget)? {
                         Ok(FrameAnswer::Intrinsic(v)) => v,
                         _ => return None,
                     }

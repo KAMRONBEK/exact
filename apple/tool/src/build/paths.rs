@@ -8,6 +8,16 @@ pub fn catalogue_archive(simulator: bool, directory: &str, piece: &str) -> Resul
         .join(format!("libexact_apple_{piece}.a")))
 }
 
+pub(super) fn cargo_home(
+    workspace: &Path,
+    env: &BTreeMap<std::ffi::OsString, std::ffi::OsString>,
+) -> Option<PathBuf> {
+    let home = |key: &str| env.get(std::ffi::OsStr::new(key)).map(PathBuf::from);
+    home("CARGO_HOME")
+        .or_else(|| home("HOME").map(|p| p.join(".cargo")))
+        .map(|path| workspace.join(path))
+}
+
 /// Preserve readable locations without embedding checkout or generated-directory names.
 pub(super) fn source_paths(args: &mut Vec<String>, out: &Path, sdk: &str) {
     for (from, to) in [
@@ -53,7 +63,7 @@ pub fn fold_sdk_source(sdk: &str) -> Result<PathBuf> {
     } else {
         "FoldContinuous.swift"
     };
-    Ok(root().join("apple/swift").join(source))
+    Ok(root().join("apple/fold").join(source))
 }
 
 /// The list fixture's answers for its in-process check: each page and the search, from the
@@ -78,4 +88,22 @@ pub(super) fn list_fixtures(app_dir: &Path) -> Result<String> {
 #[doc(hidden)]
 pub fn build_scroll_only_automation_seed(app: &str, source: &Path) -> Result<Product> {
     Options::release(true).link_standalone(app, source, BuildAction::LinkScrollOnlyAutomationSeed)
+}
+
+pub(super) trait SwiftFiles {
+    fn swift(&mut self, enabled: bool, source: &str);
+    fn group(&mut self, directory: &str, files: &[&str]);
+}
+
+impl SwiftFiles for Vec<PathBuf> {
+    fn swift(&mut self, enabled: bool, source: &str) {
+        if enabled {
+            self.push(root().join(format!("apple/{source}.swift")));
+        }
+    }
+
+    fn group(&mut self, directory: &str, files: &[&str]) {
+        let base = root().join("apple").join(directory);
+        self.extend(files.iter().map(|name| base.join(format!("{name}.swift"))));
+    }
 }

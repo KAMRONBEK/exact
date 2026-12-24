@@ -1243,8 +1243,8 @@ impl std::fmt::Display for FieldPath<'_> {
     }
 }
 
-#[cfg(test)]
-fn validate_json_value(
+/// Check a view payload against the same wire types as an operation.
+pub fn validate_json_value(
     schema: &ModuleSchema,
     field: &str,
     ty: &TypeRef,
@@ -1331,6 +1331,13 @@ fn validate_json_value_at(
             }
             Ok(())
         }
+        TypeRef::Id { .. } => val
+            .as_str()
+            .map(|_| ())
+            .ok_or_else(|| DoorError::InvalidArgument {
+                field: field.to_string(),
+                reason: "expected string identifier".into(),
+            }),
         TypeRef::String { max_bytes } => {
             let s = val.as_str().ok_or_else(|| DoorError::InvalidArgument {
                 field: field.to_string(),

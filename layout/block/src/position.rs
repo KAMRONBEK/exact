@@ -16,19 +16,27 @@ impl MeasuredBlockFrame {
             let contains = e.containing_block.is_some()
                 || self.space.layout_root
                 || ctx.tree.parent(ctx.node).is_none()
-                || (style.position != Position::Static && child.position != Position::Fixed);
+                || style.contains_positioned(child.position);
             // Column contents are a cut of the flow: the columns solver,
             // which knows the container's size, positions what they hold.
-            if !contains || self.column_content() || self.export_all_oof {
+            if !contains || self.column_content() {
                 self.extras().exported.push(e);
                 return FrameStep::Continue;
             }
-            let (cb, cl) = PositionedBox::containing_block(
+            let (mut cb, cl) = PositionedBox::containing_block(
                 e,
                 style,
                 style.padding_edge_inset(),
                 self.border_box_size(style.writing),
             );
+            // The viewport scrolls, except under a fixed box.
+            if ctx.tree.parent(ctx.node).is_none()
+                && e.containing_block.is_none()
+                && child.position != Position::Fixed
+            {
+                cb.scrolls
+                    .get_or_insert(style.writing.reversed_physical_axes());
+            }
             #[cfg(debug_assertions)]
             let e = self.seeded_static_entry(e, cb);
             match PositionedBox::new_with_clearance(
@@ -99,8 +107,7 @@ impl MeasuredBlockFrame {
         } else if !self.separate
             && !self.cleared_end_margin
             && self.metrics.can_collapse_end()
-            && (self.metrics.min[1] == self.metrics.edges[1]
-                || self.cursor.saturate_to_unit() >= self.metrics.min[1])
+            && self.metrics.ends_at(self.height, self.cursor)
         {
             self.pending
         } else {

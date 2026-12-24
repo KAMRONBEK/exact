@@ -91,3 +91,10 @@ unsafe fn exercise(desktop: &windows_core::HSTRING) -> Result<()> {
     assert!(open.Invoke().is_err());
     Ok(())
 }
+
+#[test]
+#[ignore = "requires a signed-in Windows session for a private desktop"]
+fn seeded_files_restores_the_window_after_full_screen() -> Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    super::check_full_screen(env!("CARGO_BIN_EXE_exact-files"), dir.path())
+}

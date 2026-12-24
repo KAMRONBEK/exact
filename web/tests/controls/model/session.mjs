@@ -44,6 +44,9 @@ export function norm(c, v) {
 export const has = (c, kind) => Object.hasOwn(c.on, kind);
 // A reader receives the control's value; a press, key or blur handler does not.
 export const read = (c) => has(c, 'input') || has(c, 'change');
+// The page keeps no record of a control with no value, or with a constant one that nothing reads. A press on a
+// checkbox, range or select still writes, and so does a select whose place in the page can change (§7).
+const plain = (c) => c.unbound || (c.literal !== undefined && !read(c) && (c.kind === 'text' || !has(c, 'press') && !(c.kind === 'select' && c.moves)));
 // The door every delivery passes: mounted, enabled, and in a pane that can act.
 export const usable = (c) => c.mounted && c.enabled && c.shown;
 // The app's value for a control: a slot, a literal, or a value derived from slots.
@@ -57,7 +60,7 @@ export function bound(w, c) {
 const shape = (c) => (c.kind === 'range' ? [c.min, c.max, c.step].join() : c.kind === 'select' ? c.options.join() : '');
 // A person cannot edit a bound text field that nothing can receive from (D5, 'readonly').
 // An authored `editable` decides it for its own field.
-const readonly = (w, c) => c.kind === 'text' && !read(c) && (c.editable === false || (w.rules.unreadText === 'readonly' && c.editable !== true));
+const readonly = (w, c) => c.kind === 'text' && !read(c) && (c.editable === false || (!plain(c) && w.rules.unreadText === 'readonly' && c.editable !== true));
 // An undelivered edit that something will still deliver: a change reader's draft, or the text of
 // a field that was focused at activation, which its next event accounts for.
 export const awaited = (c) => (c.pending && has(c, 'change')) || c.hold;
@@ -116,7 +119,7 @@ export function world({ slots = {}, controls = {}, rules: words = RULE, touch = 
 // The page writes the host value from the bound value and records what it published. An open
 // composition, or a field that may hold one, postpones the write to its end.
 function write(w, c, moment) {
-  if (!c.mounted || c.unbound) return;
+  if (!c.mounted || plain(c)) return;
   if (c.composing || c.hold) {
     // The accepted binding is recorded now; only the write to the control waits.
     if (w.rules.postpone) { Object.assign(c, { owed: true, published: bound(w, c), shape: shape(c) }); return; }
@@ -165,13 +168,14 @@ function turn(w, writes, origin) {
 
 // Moment 2: the origin shows the accepted value again, unless its edit is still to be delivered.
 function settle(w, c) {
-  if (!c.mounted || c.unbound || awaited(c)) return;
+  if (!c.mounted || plain(c) || awaited(c)) return;
   w.work.visits++; w.work.reads++;
   if (c.owed || c.host !== norm(c, bound(w, c))) write(w, c, 2);
 }
 
 // An edit nothing can receive has nothing to deliver: moment 3 at once (D5).
 function unread(w, c) {
+  if (plain(c)) return;
   const word = c.kind === 'text' ? w.rules.unreadText : w.rules.unread;
   if (word === 'keep' || c.editable === true) return; // A field its author made editable keeps its native draft.
   if (word === 'nextTurn') { c.stale = true; w.marked.add(c); return; }
@@ -323,7 +327,7 @@ function activate(w) {
     action(w, c, kinds, value, false, false);
   };
   for (const c of all(w)) {
-    if (!c.mounted || c.unbound) continue;
+    if (!c.mounted || plain(c)) continue;
     const b = bound(w, c), value = c.host;
     w.work.reads++; w.work.visits++;
     Object.assign(c, { published: b, shape: shape(c) });
@@ -353,7 +357,7 @@ function shown(w) {
   if (w.rules.returned === 'leave') { for (const c of all(w)) if (c.mounted && c.host !== norm(c, bound(w, c))) c.silent = true; return; }
   const deliveries = [];
   for (const c of all(w)) {
-    if (!c.mounted || c.unbound) continue;
+    if (!c.mounted || plain(c)) continue;
     w.work.reads++; w.work.visits++;
     if (c.host === norm(c, bound(w, c)) || c.pending || c.hold || c.composing || c.gesture) continue;
     if (w.rules.returned === 'write' || !read(c)) { write(w, c, 3); continue; }
@@ -590,7 +594,7 @@ export function broken(w) {
       if (c.pending || c.composing || c.owed || c.gesture || c.hold || queued) out.push(`C9 the removed ${c.name} keeps state`);
       continue;
     }
-    if (c.unbound) continue;
+    if (plain(c)) continue;
     const b = bound(w, c);
     const draft = c.editable === true && !read(c); // A field its author made editable keeps its native draft.
     const excused = c.composing || c.hold || awaited(c) || queued || c.silent || !c.shown || c.gesture || c.stale || draft;

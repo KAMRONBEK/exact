@@ -1,6 +1,6 @@
 //! Offline reference signer for app delivery (LLP 1172.014 E5).
 use exact_delivery::{host::SignedUpdateMetadata, verify_head, DeliveryBootstrap, Schema};
-use exact_delivery::{BundleManifest, MAC_HOST, MAC_PLAN};
+use exact_delivery::{BundleManifest, FEATURE_HOSTS};
 use exact_trust::*;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use std::fs;
@@ -136,7 +136,7 @@ pub(crate) fn sign(
             "manifest exceeds the metadata bound or differs from the approved digest".into(),
         );
     }
-    check_mac_plan(&app, &manifest)?;
+    check_host_plan(&app, &manifest)?;
     let lock = fs::File::open(dir.join("targets.pk8"))?;
     lock.try_lock()?;
     let sequence = dir.join("sequence");
@@ -211,26 +211,26 @@ pub(crate) fn sign(
     save(&path.with_file_name("update.json"), &update)
 }
 
-/// A Mac build's host features describe the `plan.bin` it built (LLP 1172.014 E2).
-fn check_mac_plan(app: &DeliveryBootstrap, manifest: &str) -> Result<()> {
-    if !app.linked_capabilities.contains(MAC_HOST) {
+/// A build's host features describe the plan it built (LLP 1172.014 E2).
+fn check_host_plan(app: &DeliveryBootstrap, manifest: &str) -> Result<()> {
+    let mut hosts = FEATURE_HOSTS.iter();
+    let Some(host) = hosts.find(|host| app.linked_capabilities.contains(host.name)) else {
         return Ok(());
-    }
+    };
+    let (name, asset) = (host.name, host.asset);
     let manifest: BundleManifest = serde_json::from_str(manifest)?;
-    if !manifest.linked_capabilities.contains(MAC_HOST) {
+    if !manifest.linked_capabilities.contains(name) {
         return Err(format!(
-            "copy linked_capabilities, with {MAC_HOST}, from the build of this plan.bin"
+            "copy linked_capabilities, with {name}, from the build of this {asset}"
         )
         .into());
     }
-    let digest = |blob: &exact_delivery::Blob| exact_delivery::encode_hex(blob.sha256);
-    let plan = manifest.assets.get("plan.bin").map(digest);
     let caps = manifest.linked_capabilities.iter();
-    let mut named = caps.filter_map(|cap| cap.strip_prefix(MAC_PLAN));
-    match (named.next(), named.next(), plan) {
-        (Some(named), None, Some(plan)) if named == plan => Ok(()),
-        _ => Err("the host features describe another plan.bin; copy linked_capabilities from the build of this plan.bin".into()),
+    let named = caps.filter(|cap| cap.starts_with(host.plan));
+    if !manifest.assets.contains_key(asset) || !named.eq(&host.plan_files(&manifest.assets)) {
+        return Err(format!("the host features describe another {asset} or a file built with it; copy linked_capabilities and assets from the build of this {asset}").into());
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -301,14 +301,22 @@ mod tests {
     }
 
     #[test]
-    fn a_mac_update_names_the_plan_its_host_features_describe() -> Result<()> {
+    fn an_update_names_the_plan_its_host_features_describe() -> Result<()> {
+        for (host, target) in FEATURE_HOSTS.iter().zip(["macos-arm64", "android-arm64"]) {
+            names_its_plan(host, target)?;
+        }
+        Ok(())
+    }
+
+    fn names_its_plan(host: &exact_delivery::FeatureHost, target: &str) -> Result<()> {
+        let (name, asset) = (host.name, host.asset);
         let temp = tempfile::tempdir()?;
         let config = temp.path().join("input.json");
-        let host = format!(r#""{MAC_HOST}","{MAC_HOST}.field""#);
+        let linked = format!(r#""{name}","{name}.field""#);
         fs::write(
             &config,
             format!(
-                r#"{{"domain":"example.app","channel":"stable","origin":"https://example.com","target":"macos-arm64","runtime_abi":1,"plan_format":7,"schema_version":1,"linked_capabilities":[{host}]}}"#
+                r#"{{"domain":"example.app","channel":"stable","origin":"https://example.com","target":"{target}","runtime_abi":1,"plan_format":7,"schema_version":1,"linked_capabilities":[{linked}]}}"#
             ),
         )?;
         let now = 10000;
@@ -319,14 +327,15 @@ mod tests {
         let bound = |digests: &[[u8; 32]]| {
             let names = digests
                 .iter()
-                .map(|d| format!(r#","{MAC_PLAN}{}""#, encode_hex(*d)));
+                .map(|d| format!(r#","{}{}""#, host.plan, encode_hex(*d)));
             let blob = format!(r#"{{"sha256":{:?},"bytes":4}}"#, plan.to_vec());
             format!(
-                r#"{{"target":"macos-arm64","runtime_abi":1,"plan_format":7,"grants":[],"linked_capabilities":[{host}{}],"schema":{{"min_read":1,"max_read":1,"writes":1}},"assets":{{"plan.bin":{blob}}}}}"#,
+                r#"{{"target":"{target}","runtime_abi":1,"plan_format":7,"grants":[],"linked_capabilities":[{linked}{}],"schema":{{"min_read":1,"max_read":1,"writes":1}},"assets":{{"{asset}":{blob}}}}}"#,
                 names.collect::<String>()
             )
         };
         let mut seq = 0;
+        let update = path.with_file_name("update.json");
         let mut issue = |manifest: String| {
             fs::write(&path, &manifest)?;
             seq += 1;
@@ -344,12 +353,34 @@ mod tests {
         let other = sha256_bytes(b"other");
         for refused in [&[][..], &[other], &[plan, other]] {
             let error = issue(bound(refused)).unwrap_err().to_string();
-            assert!(error.contains("another plan.bin"), "{error}");
+            assert!(error.contains(&format!("another {asset}")), "{error}");
         }
-        let unlisted = bound(&[plan]).replace(&format!(r#""{MAC_HOST}","#), "");
+        let unlisted = bound(&[plan]).replace(&format!(r#""{name}","#), "");
         let error = issue(unlisted).unwrap_err().to_string();
-        assert!(error.contains("with host.macos.v1"), "{error}");
+        assert!(error.contains(&format!("with {name}")), "{error}");
         issue(bound(&[plan]))?;
+        fs::remove_file(&update)?;
+        // The list also names each file built with the plan, so an older one is refused.
+        for file in host.files.iter().filter(|file| file.asset != asset) {
+            let named = format!(r#""{}{}#{}""#, host.plan, file.asset, encode_hex(plan));
+            let with = |cap: &str, digest: [u8; 32]| {
+                let blob = format!(
+                    r#""{}":{{"sha256":{:?},"bytes":4}}"#,
+                    file.asset,
+                    digest.to_vec()
+                );
+                bound(&[plan])
+                    .replace(r#"],"schema""#, &format!(r#"{cap}],"schema""#))
+                    .replace(r#""assets":{"#, &format!(r#""assets":{{{blob},"#))
+            };
+            let named = format!(",{named}");
+            for refused in [with("", plan), with(&named, other)] {
+                let error = issue(refused).unwrap_err().to_string();
+                assert!(error.contains("a file built with it"), "{error}");
+            }
+            issue(with(&named, plan))?;
+            fs::remove_file(&update)?;
+        }
         Ok(())
     }
 }

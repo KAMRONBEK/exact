@@ -13,6 +13,9 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+mod timings;
+pub use timings::{FrameTimes, Measurement, PassTimes};
+
 /// One script line. A held control describes the initial state. The remaining
 /// steps send device events or encoded game arguments, or draw at a phase.
 #[derive(Clone, Debug, PartialEq)]
@@ -23,7 +26,7 @@ pub enum Line {
     Draw(f32),
 }
 
-const GRAMMAR: &str = "write `<tick> key <Code> down|up`, `button <Name> down|up`, `pointer <x> <y> down|move|up|cancel`, `lock granted|lost`, `motion <x> <y>`, `wheel <x> <y>`, `pad <index> joined <player>|left`, `pad <index> button <Name> down|up`, `pad <index> axis <Name> <value>`, `focus lost|gained`, `size <W>x<H> <scale>`, `args <hex>` or `draw <phase>`. At the first tick, before any steps, you can also write `held key <Code>`, `held button <Name>`, `held pad <index> joined <player>`, `held pad <index> button <Name>` or `held pad <index> axis <Name> <value>`";
+const GRAMMAR: &str = "write `<tick> key <Code> down|up`, `button <Name> down|up`, `pointer <x> <y> down|move|up|cancel`, `lock granted|lost`, `motion <x> <y>`, `wheel <x> <y>`, `pad <index> joined <player>|left`, `pad <index> button <Name> down|up`, `pad <index> axis <Name> <value>`, `focus lost|gained`, `size <W>x<H> <scale>`, `args <hex>` or `draw <phase>`. `motion` and `wheel` act only after `lock granted`, until `lock lost`, `focus lost` or a pause. At the first tick, before any steps, you can also write `held key <Code>`, `held button <Name>`, `held pad <index> joined <player>`, `held pad <index> button <Name>` or `held pad <index> axis <Name> <value>`";
 
 const KEY: &str = "use a case-sensitive key code such as `KeyA`, `Digit1`, `ArrowLeft` or `Space`";
 
@@ -54,6 +57,7 @@ fn line(n: usize, words: &[&str]) -> Option<Line> {
     let down = |w: &str| ["up", "down"].iter().position(|d| *d == w).map(|i| i == 1);
     let names = ["down", "move", "up", "cancel"];
     let phase = |w| names.iter().position(|n| *n == w);
+    let pad = |i: &str, event| Some(Event::Pad(i.parse().ok()?, event));
     let event = match *words {
         ["key", code, d] => Event::Key(key(code)?, down(d)?),
         ["lock", "granted"] => Event::PointerLock(true),
@@ -65,7 +69,10 @@ fn line(n: usize, words: &[&str]) -> Option<Line> {
             let phase = [Phase::Down, Phase::Move, Phase::Up, Phase::Cancel][phase(p)?];
             Event::Pointer([signed(x)?, signed(y)?], phase)
         }
-        ["pad", index, ref pad @ ..] => Event::Pad(index.parse().ok()?, pad_event(pad)?),
+        ["pad", i, "joined", p] => pad(i, Pad::Joined(Player(p.parse().ok()?)))?,
+        ["pad", i, "left"] => pad(i, Pad::Left)?,
+        ["pad", i, "button", b, d] => pad(i, Pad::Button(PadButton::parse(b)?, down(d)?))?,
+        ["pad", i, "axis", a, v] => pad(i, Pad::Axis(Axis::parse(a)?, axis(v)?))?,
         ["focus", "lost"] => Event::Focus(false),
         ["focus", "gained"] => Event::Focus(true),
         ["size", size, scale] => {
@@ -75,7 +82,8 @@ fn line(n: usize, words: &[&str]) -> Option<Line> {
         }
         ["held", ref words @ ..] => return held_line(n, words),
         ["draw", phase] => return Some(Line::Draw(number(phase)? as f32)),
-        ["args", hex] if hex.len() % 2 == 0 => {
+        // `from_str_radix` alone would take a leading `+`.
+        ["args", hex] if hex.len() % 2 == 0 && hex.bytes().all(|b| b.is_ascii_hexdigit()) => {
             let byte = |at: usize| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok();
             let bytes: Option<Vec<u8>> = (0..hex.len()).step_by(2).map(byte).collect();
             return bytes.map(Line::Args);
@@ -83,17 +91,6 @@ fn line(n: usize, words: &[&str]) -> Option<Line> {
         _ => return None,
     };
     Some(Line::Event(event))
-}
-
-fn pad_event(words: &[&str]) -> Option<Pad> {
-    let down = |w: &str| ["up", "down"].iter().position(|d| *d == w).map(|i| i == 1);
-    Some(match *words {
-        ["joined", player] => Pad::Joined(Player(player.parse().ok()?)),
-        ["left"] => Pad::Left,
-        ["button", name, d] => Pad::Button(PadButton::parse(name)?, down(d)?),
-        ["axis", name, value] => Pad::Axis(Axis::parse(name)?, axis(value)?),
-        _ => return None,
-    })
 }
 
 fn axis(value: &str) -> Option<f32> {
@@ -104,6 +101,7 @@ fn axis(value: &str) -> Option<f32> {
 /// comment. A position is in pixels of the view; a size is in points at a scale.
 pub fn script(text: &str) -> Result<Vec<(u64, Line)>, String> {
     let mut out: Vec<(u64, Line)> = vec![];
+    let mut lock = false;
     for (n, text) in text.lines().enumerate() {
         let code = text.split('#').next().unwrap_or("");
         let words: Vec<&str> = code.split_whitespace().collect();
@@ -125,6 +123,13 @@ pub fn script(text: &str) -> Result<Vec<(u64, Line)>, String> {
             && !matches!(out.last(), None | Some((_, Line::Held { .. })))
         {
             return Err(misplaced(n + 1, "follows another step"));
+        }
+        // The session drops travel without the pointer lock, as it does for a
+        // mouse that is not captured. After any `lock` line that is the script's choice.
+        lock |= matches!(line, Line::Event(Event::PointerLock(_)));
+        if !lock && matches!(line, Line::Event(Event::Motion(_) | Event::Wheel(_))) {
+            let (n, text) = (n + 1, text.trim());
+            return Err(format!("script line {n}: `{text}` does nothing without the pointer lock; fix: write `{tick} lock granted` before it, or `{tick} lock lost` if the game must ignore it"));
         }
         out.push((tick, line));
     }
@@ -216,6 +221,8 @@ pub(crate) fn timed_input(lines: Vec<(u64, Line)>) -> Result<VecDeque<(u64, Even
 /// and its report; the world's hash.
 pub struct Drawn {
     pub frames: Vec<(u64, f32, u64)>,
+    /// One timing record per entry in frames when requested.
+    pub gpu_timings: Option<Vec<FrameTimes>>,
     pub picture: Option<Vec<u8>>,
     pub report: LookReport,
     /// Counts from the final draw when `--report` was requested.
@@ -361,7 +368,14 @@ pub fn run_on_with<E: crate::Executor, G: Game>(
     window: Option<(Box<dyn Display>, &Receiver<Event>)>,
     time: &mut dyn Time,
 ) -> Result<(World, Drawn), String> {
-    let offscreen = &mut |pixels| Ok(Box::new(E::offscreen(pixels)?) as Box<dyn Display>);
+    let offscreen = &mut |pixels| {
+        let gpu = if command.gpu_timings {
+            E::timed_offscreen(pixels)?
+        } else {
+            E::offscreen(pixels)?
+        };
+        Ok(Box::new(gpu) as Box<dyn Display>)
+    };
     run_on_by(options, command, window, time, offscreen)
 }
 
@@ -459,7 +473,19 @@ pub(crate) fn run_on_by<G: Game>(
             "script tick {at} has run; fix: start the script at tick {start}"
         ));
     }
-    let mut draw = |world: &mut World, phase: f32, read: bool, frames: &mut Vec<_>| {
+    struct History {
+        frames: Vec<(u64, f32, u64)>,
+        timings: Option<Vec<FrameTimes>>,
+    }
+    let mut history = History {
+        frames: vec![],
+        timings: command.gpu_timings.then(Vec::new),
+    };
+    if command.gpu_timings {
+        world.session.take_pass_names();
+        world.display.pass_times();
+    }
+    let mut draw = |world: &mut World, phase: f32, read: bool, history: &mut History| {
         let mut render_workload = None;
         let (mut frame, tick) = (None, now(world));
         let (deadline, skips) = (
@@ -477,7 +503,16 @@ pub(crate) fn run_on_by<G: Game>(
                 })?;
                 match shown {
                     Shown::Done(picture) => {
-                        frames.push((tick, phase, frame.unwrap_or_default()));
+                        if let Some(times) = &mut history.timings {
+                            FrameTimes::shown(
+                                times,
+                                world.session.take_pass_names(),
+                                world.display.pass_times(),
+                            );
+                        }
+                        history
+                            .frames
+                            .push((tick, phase, frame.unwrap_or_default()));
                         return Ok((picture, render_workload));
                     }
                     Shown::Again if events.is_some() => {}
@@ -500,12 +535,12 @@ pub(crate) fn run_on_by<G: Game>(
         }
         Err("the frame was not shown in a held run (one cause is a locked screen, which no public interface reports); fix: run it again in the console session, unlocked".to_string())
     };
-    let mut capture = |stop: u64, frames: &mut Vec<_>| -> Result<Drawn, String> {
+    let mut capture = |stop: u64, history: &mut History| -> Result<Drawn, String> {
         loop {
             while let Some((at, line)) = lines.next_if(|(at, _)| *at == now(&world)) {
                 match line {
                     Line::Draw(phase) => {
-                        draw(&mut world, phase, false, frames)?;
+                        draw(&mut world, phase, false, history)?;
                     }
                     Line::Held { line, .. } => return Err(misplaced(line, "follows another step")),
                     Line::Event(event) => world.apply(event).and_then(|()| world.follow())?,
@@ -545,10 +580,11 @@ pub(crate) fn run_on_by<G: Game>(
                 "script tick {at} is past the run's end at {end}; fix: raise --ticks to {ticks}"
             ));
         }
-        let (picture, render_workload) = draw(&mut world, 1.0, true, frames)?;
+        let (picture, render_workload) = draw(&mut world, 1.0, true, history)?;
         let (report, hash) = (world.session.report(VIEW, 1.0)?, world.session.hash()?);
         Ok(Drawn {
-            frames: std::mem::take(frames),
+            gpu_timings: history.timings.take(),
+            frames: std::mem::take(&mut history.frames),
             picture,
             report,
             render_workload,
@@ -556,14 +592,13 @@ pub(crate) fn run_on_by<G: Game>(
             sound: None,
         })
     };
-    let mut frames = vec![];
     #[cfg(debug_assertions)]
     for &tick in &command.capture_at {
         if tick == command.ticks {
             break;
         }
         // Each stop draws as a run's end does, after the script's events through its tick.
-        let drawn = capture(start + tick, &mut frames)?;
+        let drawn = capture(start + tick, &mut history)?;
         let suffix = |path: &Path| path.with_added_extension(tick.to_string());
         write_capture(
             &drawn,
@@ -572,11 +607,15 @@ pub(crate) fn run_on_by<G: Game>(
             seeded(Seed::ScreenshotFlipped),
         )?;
         println!("exact-inspect {} {:016x}", drawn.report.tick.0, drawn.hash);
-        frames = drawn.frames;
+        history.frames = drawn.frames;
+        history.timings = drawn.gpu_timings;
         // Keep the script's draws in every report. Each shot has its own final draw.
-        frames.pop();
+        history.frames.pop();
+        if let Some(times) = &mut history.timings {
+            times.pop();
+        }
     }
-    let mut drawn = capture(end, &mut frames)?;
+    let mut drawn = capture(end, &mut history)?;
     drawn.sound = world.finish();
     Ok((world, drawn))
 }
@@ -682,12 +721,20 @@ pub fn json(drawn: &Drawn) -> String {
         *counts.entry([p[0], p[1], p[2], p[3]]).or_insert(0u64) += 1;
     }
     let join = |items: Vec<String>| items.join(",");
-    let frames = drawn.frames.iter().map(|(tick, phase, digest)| {
-        format!(
-            "{{\"tick\":{tick},\"phase\":{},\"digest\":\"{digest:016x}\"}}",
-            json_f32(*phase)
-        )
-    });
+    let frames = drawn
+        .frames
+        .iter()
+        .enumerate()
+        .map(|(i, (tick, phase, digest))| {
+            let timing = drawn
+                .gpu_timings
+                .as_ref()
+                .map_or_else(String::new, |times| times[i].json());
+            format!(
+                "{{\"tick\":{tick},\"phase\":{},\"digest\":\"{digest:016x}\"{timing}}}",
+                json_f32(*phase)
+            )
+        });
     let colour = |(rgba, n)| format!("{{\"rgba\":{rgba:?},\"drawn\":{n}}}");
     let colours = counts.iter().map(colour);
     let records = drawn.report.seen.iter().map(|s| {
@@ -919,9 +966,12 @@ pub fn write(command: &Command, world: &mut World, drawn: &Drawn) -> Result<Stri
     )
 }
 
+fn write_error(path: &Path, error: std::io::Error) -> String {
+    format!("{}: {error}; fix: name a writable path", path.display())
+}
+
 fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    std::fs::write(path, bytes)
-        .map_err(|e| format!("{}: {e}; fix: name a writable path", path.display()))
+    std::fs::write(path, bytes).map_err(|e| write_error(path, e))
 }
 
 fn write_capture(
@@ -958,7 +1008,7 @@ fn write_with(
         let save = world.session.save()?;
         writer
             .replace(path, &save, |_| {})
-            .map_err(|error| format!("{}: {error}; fix: name a writable path", path.display()))?;
+            .map_err(|e| write_error(path, e))?;
     }
     world.persist()?;
     Ok(match (command.hash, &drawn.sound) {

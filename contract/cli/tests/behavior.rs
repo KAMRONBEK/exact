@@ -28,11 +28,115 @@ mod action_bodies;
 #[path = "behavior/duo_lab.rs"]
 mod duo_lab;
 
+#[path = "behavior/route_detents.rs"]
+mod route_detents;
+
+#[test]
+fn an_empty_path_segment_points_to_the_link_and_names_its_guard() {
+    let reader = r#"routes nav:
+  home "/"
+  read "/read/:chapter" ?from: string = ""
+component App:
+  state next = ""
+  action answer:
+    next = "2"
+  view:
+    column:
+      if top(nav).name == "read":
+        link "Next" href=path("read", next)
+        button "Answer" press=answer
+"#;
+    let check = |source: &str| {
+        let (plan, warnings) = contract::compile_warned(source);
+        plan.unwrap();
+        warnings
+    };
+    let warnings = check(reader);
+    let [warning] = warnings.as_slice() else {
+        panic!("expected one path warning, got {warnings:?}");
+    };
+    assert!(warning.is_warning());
+    assert_eq!(warning.id, "lower-empty-path-parameter");
+    assert_eq!((warning.span.line, warning.span.col), (11, 39));
+    assert!(warning.message.contains("`read`"));
+    assert!(warning.message.contains(r#"`if next != "":`"#));
+
+    let unconditional = reader.replace("      if top(nav).name == \"read\":\n", "");
+    assert_eq!(check(&unconditional).len(), 1);
+    for source in [
+        reader.replace("link ", "if next != \"\":\n          link "),
+        reader.replace("state next = \"\"", "state next = \"2\""),
+        reader.replace("state next = \"\"", "state next: string = \"2\""),
+        reader.replace("next)", "\"1\", from=next)"),
+        format!("fn path(route: string, value: string) -> string = \"/\"\n{reader}"),
+    ] {
+        assert!(check(&source).is_empty(), "{source}");
+    }
+
+    let blocks = "        view align-items=\"center\":\n          text \"Block\"\n"
+        .repeat(contract_lower::MAX_WARNINGS);
+    let crowded = check(&format!("{reader}{blocks}"));
+    assert_eq!(crowded.len(), contract_lower::MAX_WARNINGS);
+    assert_eq!(crowded[0].id, warning.id);
+    assert!(crowded[1..].iter().all(|w| w.id == "lower-flex-on-block"));
+}
+
+#[test]
+fn empty_path_segments_survive_annotations_view_bindings_and_url_suffixes() {
+    let (plan, warnings) = contract::compile_warned(
+        r##"routes nav:
+  home "/"
+  item "/item/:id"
+component App:
+  state typed: string = ""
+  state id = ""
+  view:
+    column:
+      link "Typed" href=path("item", typed)
+      link "Fragment" href=(path("item", id) + "#top")
+      link "Query" href=(path("item", id) + "?from=1")
+      with style(color="#6E6A63"):
+        link "Styled" href=path("item", id)
+      let label = "Next"
+      link label href=path("item", id)
+      if id != "":
+        link label href=(path("item", id) + "#top")
+"##,
+    );
+    plan.unwrap();
+    assert!(warnings
+        .iter()
+        .all(|w| w.id == "lower-empty-path-parameter"));
+    let lines: Vec<_> = warnings.iter().map(|w| w.span.line).collect();
+    assert_eq!(lines, [9, 10, 11, 13, 15]);
+}
+
 #[test]
 fn watch_buttons_can_disable_reset_at_zero() {
     let source = include_str!("../../../host/trials/watchos/Counter.contract");
     let counter = contract_syntax::parse(source).unwrap();
     contract::watch::check(&counter).unwrap();
+}
+
+#[test]
+fn only_the_phone_calls_the_workouts_typescript_source() {
+    let app = std::path::Path::new("../../host/trials/watchos/workout");
+    let phone = contract::compile_path(&app.join("app.contract")).unwrap();
+    assert_eq!(exact_core_plan::app_sources(&phone), ["totalReps"]);
+
+    let (manifest, entries) =
+        contract::snapshot::compile_entries_for_build(app, "watch", None).unwrap();
+    let entries = entries.unwrap();
+    let watch = &entries["watch"].plan;
+    assert_eq!(watch.app_id, phone.app_id);
+    assert!(!exact_core_plan::has_app_sources(watch));
+
+    let mut entry = manifest.watch().unwrap().unwrap();
+    entry.source = "app.contract".into();
+    entry.component = "App".into();
+    let errors = contract::compile_watch(app, &entry).unwrap_err();
+    assert_eq!(errors[0].id, "contract-typescript-unsupported");
+    assert!(errors[0].message.contains("totalReps"));
 }
 
 #[test]
@@ -110,9 +214,11 @@ component App:
                     let error = &errors[0];
                     assert_eq!(error.id, "contract-module-target-unsupported");
                     assert!(error.message.contains(target), "{error}");
-                    if target == "web" {
-                        assert!(error.message.contains("Remote push"), "{error}");
-                        assert!(error.message.contains("scheduleLocal"), "{error}");
+                    if target == "linux" {
+                        assert!(
+                            error.message.contains("Linux supports scheduleLocal only"),
+                            "{error}"
+                        );
                     }
                 }
             }
@@ -120,7 +226,13 @@ component App:
     }
     assert_eq!(
         admitted,
-        [("web", "scheduleLocal"), ("macos", "scheduleLocal")]
+        [
+            ("web", "scheduleLocal"),
+            ("macos", "scheduleLocal"),
+            ("linux", "scheduleLocal"),
+            ("web", "PushSubscription, subscribePush"),
+            ("web", "unsubscribePush"),
+        ]
     );
 }
 
@@ -340,4 +452,123 @@ fn labelled_controls_follow_their_row_titles() {
     let update = engine.take_revision().unwrap().unwrap();
     scene.apply(&update).unwrap();
     check(&scene, "Daily reminders", "Name");
+}
+
+#[test]
+fn textarea_keyboard_dismissal_requires_ios() {
+    let path = std::path::Path::new("app.contract");
+    let source = r#"component App:
+  state definition = "Acorn"
+  view:
+    textarea bind=definition keyboardDismissMode="interactive" aria-label="Definition"
+"#;
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(path, source);
+    for &host in contract::MODULE_TARGETS {
+        let result = session.check_target(path, Some(host), &mut Default::default());
+        if host == "ios" {
+            result.unwrap();
+        } else {
+            let errors = result.err().expect(host);
+            let error = &errors[0];
+            assert_eq!(error.span.line, 4);
+            for word in [host, "textarea", "keyboardDismissMode", "Omit", "blur()"] {
+                assert!(error.message.contains(word), "{error}");
+            }
+        }
+    }
+}
+
+#[test]
+fn keyed_child_reads_follow_the_key_until_removal() {
+    use exact_core_engine::CoreEngine;
+    use exact_engine_api::{Answered, Engine, Question, Reply, Verdict, Viewport};
+
+    let source = r#"source load() -> string:
+  url "https://example.invalid/item"
+
+component App:
+  state ids = [1, 2]
+  action swap:
+    ids = [2, 1]
+  action pop:
+    ids = [2]
+  action reopen:
+    ids = [1, 2]
+  view:
+    column:
+      for id in ids key=id:
+        Item(id=id)
+      button "Swap" press=swap testId="swap"
+      button "Pop" press=pop testId="pop"
+      button "Reopen" press=reopen testId="reopen"
+
+component Item(id: number):
+  resource name = load() as shape string
+  view:
+    text name testId=`item-${id}`
+"#;
+    let plan = contract::compile(source).unwrap();
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut engine = exact_runner::from_plan_viewport(plan, 1, viewport).unwrap();
+    let text = |engine: &mut CoreEngine, id: &str| {
+        let q = Question::Find { test_id: id.into() };
+        let Answered::Node(Some(node)) = engine.sync(q).unwrap() else {
+            panic!("missing {id}")
+        };
+        let Answered::Texts(words) = engine.sync(Question::Text { node }).unwrap() else {
+            panic!("missing text for {id}")
+        };
+        words.join("")
+    };
+    let press = |engine: &mut CoreEngine, id| {
+        engine
+            .dispatch_test_id_event(id, exact_plan::EventKind::Press, None)
+            .unwrap()
+    };
+    let reply = |value| Reply::Response {
+        status: 200,
+        headers: vec![],
+        body: format!(r#""{value}""#).into_bytes(),
+    };
+    engine.open("/").unwrap();
+    let work = engine.take_work();
+    let [one, two] = work.as_slice() else {
+        panic!("{work:?}")
+    };
+    assert_eq!(one.url, two.url);
+    press(&mut engine, "swap");
+    assert!(engine.take_work().is_empty());
+    assert_eq!(
+        engine.deliver(&two.capability, reply("two")),
+        Verdict::Accepted
+    );
+    assert_eq!(text(&mut engine, "item-2"), "two");
+    assert_eq!(text(&mut engine, "item-1"), "");
+    press(&mut engine, "pop");
+    assert_eq!(engine.take_cancelled(), [one.capability.ticket()]);
+    press(&mut engine, "reopen");
+    let fresh = engine.take_work();
+    let [new] = fresh.as_slice() else {
+        panic!("{fresh:?}")
+    };
+    assert_eq!(
+        engine.deliver(&one.capability, reply("late")),
+        Verdict::Cancelled
+    );
+    assert_eq!(text(&mut engine, "item-1"), "");
+    assert_eq!(
+        engine.deliver(&new.capability, reply("new")),
+        Verdict::Accepted
+    );
+    assert_eq!(text(&mut engine, "item-1"), "new");
+    assert_eq!(text(&mut engine, "item-2"), "two");
+    press(&mut engine, "pop");
+    press(&mut engine, "reopen");
+    assert_eq!(engine.take_work().len(), 1);
+    assert_eq!(text(&mut engine, "item-1"), "");
 }

@@ -16,6 +16,50 @@ fn drive_links((header, swift): &(String, String)) -> (bool, bool) {
 }
 
 #[test]
+fn viewport_updates_follow_the_publisher_that_queued_the_press() {
+    for (companion, prefix) in [
+        (true, "exact_images_clock_shown_"),
+        (false, "exact_clock_shown_"),
+    ] {
+        let (header, swift) = emit(
+            true,
+            LinkSelection {
+                native: true,
+                navigation: true,
+                back_history: true,
+                companion,
+                ..Default::default()
+            },
+        );
+        for entry in [
+            "press",
+            "traverse",
+            "update_owner",
+            "update_owner_with_keyboard",
+            "update_controller",
+            "update_controller_regions",
+            "update_controller_chain",
+            "update_controller_native",
+            "resize_with_insets",
+            "resize_with_sample",
+            "resize_placed",
+            "resize_placed_chain",
+            "resize_native",
+            "keyboard_settled",
+        ] {
+            assert!(header.contains(&format!(" {prefix}{entry}(")), "{entry}");
+            assert!(
+                swift.contains(&format!("let exact_session_{entry} = {prefix}{entry}\n")),
+                "{entry}"
+            );
+        }
+        assert!(
+            swift.contains("let exact_session_viewport_cover = exact_clock_shown_viewport_cover\n")
+        );
+    }
+}
+
+#[test]
 fn image_take_selects_paired_only_when_reports_selected() {
     for (reports, accessible, expected) in [
         (false, false, "exact_images_clock_shown_take"),
@@ -96,7 +140,7 @@ fn canvas_clock_links_do_not_emit_a_turn_record_reader() {
 }
 
 #[test]
-fn captured_dialog_links_only_sheet_measurement_without_navigation() {
+fn captured_dialog_links_measure_only_sheets_and_named_panels_without_navigation() {
     let plan = |role: &str| {
         contract::compile(&format!(
             r#"component App:
@@ -108,22 +152,41 @@ fn captured_dialog_links_only_sheet_measurement_without_navigation() {
         ))
         .unwrap()
     };
-    let links = |role: &str| {
+    let links = |plan: &exact_plan::Plan| {
         emit(
             true,
             LinkSelection {
                 native: true,
-                dialog_sheet: crate::selection::dialog_sheet(&plan(role)),
+                dialog_owner: crate::selection::dialog_sheet(plan)
+                    || exact_apple_stamp::popovers::has_panel(plan),
                 ..Default::default()
             },
         )
         .1
     };
-    let sheet = links("");
+    let sheet = links(&plan(""));
     assert!(sheet.contains("exact_session_update_controller ="));
     assert!(sheet.contains("exact_session_update_owner ="));
     assert!(!sheet.contains("exact_session_set_modal_bounds"));
-    assert!(!links("role=\"alertdialog\"").contains("exact_session_update_owner"));
+    assert!(!links(&plan("role=\"alertdialog\"")).contains("exact_session_update_owner"));
+    let panel = |role: &str| {
+        contract::compile(&format!(
+            r#"component App:
+  view:
+    column:
+      button "Open" popovertarget="details"
+      column id="details" popover="auto" {role}:
+        button "Done" role="menuitem" popovertarget="details" popovertargetaction="hide"
+"#
+        ))
+        .unwrap()
+    };
+    let adaptive = panel("navigationDetent=\"medium large\"");
+    assert!(crate::selection::alerts(&adaptive));
+    assert!(!crate::selection::dialog_sheet(&adaptive));
+    assert_eq!(links(&adaptive), sheet);
+    assert_eq!(links(&panel("")), sheet);
+    assert!(!links(&panel("role=\"menu\"")).contains("exact_session_update_owner"));
 }
 
 #[test]
@@ -143,6 +206,7 @@ fn captured_navigation_products_link_window_and_in_app_abi_only_when_selected() 
     };
     let (plain_h, plain_s) = links(false, false, false);
     assert!(!plain_h.contains("take_window_intent"));
+    assert!(!plain_h.contains("traverse") && !plain_s.contains("traverse"));
     assert!(!plain_h.contains("update_owner"));
     assert!(!plain_s.contains("exact_session_create_in_app"));
 
@@ -270,4 +334,40 @@ fn compile_clock_check_refuses_divergent_flags_and_archives() {
         .unwrap_err()
         .to_string()
         .contains("disagree with the plan clock selection"));
+}
+
+#[test]
+fn only_keyed_or_reloadable_windows_link_back_history() {
+    for (file, keyed) in [
+        ("apps/notes/release/app.contract", false),
+        ("apple/tool/tests/navigation/back_history.contract", true),
+    ] {
+        let compiled =
+            contract::compile_path_ported_for_target(&crate::root().join(file), "ios").unwrap();
+        let plan = match &compiled {
+            contract::PortCompiled::Ordinary(plan, _) => plan,
+            contract::PortCompiled::Collection(app) => app.plan.plan(),
+        };
+        assert!(plan.router.is_some());
+        for reloadable in [false, true] {
+            let mut hooks = super::super::swift_hooks::SwiftHooks::default();
+            hooks.account_view = matches!(compiled, contract::PortCompiled::Collection(_));
+            hooks.configure_window_hosts(plan, true, false, false, false, reloadable);
+            let mut sources = Vec::new();
+            hooks.attach_window_sources(&mut sources);
+            let linked = sources.iter().any(|p| p.ends_with("HistoryPop.swift"));
+            assert_eq!(
+                linked,
+                keyed || reloadable,
+                "{file} reloadable={reloadable}"
+            );
+            let mut swift = String::new();
+            hooks.emit(&mut swift);
+            assert_eq!(swift.contains("struct HistoryPops"), !linked);
+            assert_eq!(
+                swift.contains("exact_account_view_traverse"),
+                hooks.account_view && linked
+            );
+        }
+    }
 }

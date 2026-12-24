@@ -62,47 +62,30 @@ pub(super) fn compile(
     target: Target<'_>,
     compiler_error: impl Fn(Vec<CompileError>) -> Failure,
 ) -> Result<(Plan, SourceMap)> {
-    compile_in(None, source, target, compiler_error)
-}
-
-pub(super) fn compile_in(
-    session: Option<&mut contract::CompileSession>,
-    source: &Path,
-    target: Target<'_>,
-    compiler_error: impl Fn(Vec<CompileError>) -> Failure,
-) -> Result<(Plan, SourceMap)> {
-    compile_for_build_in(session, source, target, false, compiler_error)
-        .map(|(compiled, _)| compiled)
+    compile_for_build(None, source, target, false, compiler_error).map(|(compiled, _)| compiled)
 }
 
 pub(super) fn compile_for_build(
-    source: &Path,
-    target: Target<'_>,
-    qualify: bool,
-    compiler_error: impl Fn(Vec<CompileError>) -> Failure,
-) -> Result<((Plan, SourceMap), Option<Origin>)> {
-    compile_for_build_in(None, source, target, qualify, compiler_error)
-}
-
-pub(super) fn compile_for_build_in(
     session: Option<&mut contract::CompileSession>,
     source: &Path,
     target: Target<'_>,
     qualify: bool,
     compiler_error: impl Fn(Vec<CompileError>) -> Failure,
 ) -> Result<((Plan, SourceMap), Option<Origin>)> {
-    let compiled = match session {
-        Some(session) => session.compile_path_ported_for_target(source, "ios"),
-        None => contract::compile_path_ported_for_target(source, "ios"),
-    }
-    .map_err(&compiler_error)?;
+    // A one-shot build needs the same call and handler locations as the editor.
+    let compiled = session
+        .unwrap_or(&mut contract::CompileSession::new())
+        .compile_path_ported_for_target(source, "ios")
+        .map_err(&compiler_error)?;
     let (plan, map) = match &compiled {
         PortCompiled::Ordinary(plan, map) => (plan, map),
         PortCompiled::Collection(app) => (app.plan.plan(), &app.map),
     };
     if let Some((manifest, _)) = map.admitted_manifest() {
+        let standalone = !matches!(target, Target::Resident);
         manifest
-            .admit_data_actor(!matches!(target, Target::Resident), true)
+            .admit_data_actor(standalone, true)
+            .and_then(|_| manifest.admit_frame_health_host(standalone))
             .map_err(|why| Failure::finding(why, &["exact", "check", "ios"]))?;
     }
     contract::check_plan_target(plan, "ios", Some(map), source).map_err(compiler_error)?;
@@ -137,22 +120,25 @@ pub fn fixed_answers(app: &Path, plan: Plan) -> std::result::Result<Plan, String
     })
 }
 
-pub(super) fn admit_engine(
-    plan: &Plan,
+pub(super) fn admit_mapped(
+    (plan, map): &(Plan, SourceMap),
     origin: Option<&Origin>,
-) -> std::result::Result<(), String> {
-    admit_engine_with_sites(plan, origin, &mut Vec::new())
-}
-
-pub(super) fn admit_engine_with_sites(
-    plan: &Plan,
-    origin: Option<&Origin>,
-    sites: &mut Vec<exact_core_plan::AdmissionSite>,
-) -> std::result::Result<(), String> {
-    let account = origin.is_some_and(|o| o.account.is_some());
+    fallback: impl FnOnce(String) -> Failure,
+) -> Result<()> {
+    use exact_core_link::IosArchive::*;
+    let mut gaps = exact_core_link::ProductGaps::default();
+    let archive = match origin {
+        None => Standalone,
+        Some(o) if o.account.is_some() => Account,
+        Some(_) => Origin,
+    };
     let images = exact_core_link::plan_uses_images(plan)
-        || !account && crate::selection::native(plan, "Image");
-    exact_core_link::admit_ios_with_sites(plan, images, account, sites).map(drop)
+        || archive != Account && crate::selection::native(plan, "Image");
+    exact_core_link::admit_ios_with_sites(plan, images, archive, &mut gaps)
+        .map(drop)
+        .map_err(|reason| {
+            crate::admit::paint_failure(plan, map, &gaps).unwrap_or_else(|| fallback(reason))
+        })
 }
 
 /// Apply the ordinary standalone iOS build's collection selection to the editor's compiled source.
@@ -163,7 +149,9 @@ pub fn admit_ios_collection(
     let app = compiled.directory.clone();
     let (mapped, origin) =
         select_collection(source, Target::Standalone(&app, false), compiled, false)?;
-    admit_engine(&mapped.0, Some(&origin)).map_err(|why| refusal(source, origin.range, why))?;
+    admit_mapped(&mapped, Some(&origin), |why| {
+        refusal(source, origin.range.clone(), why)
+    })?;
     Ok(mapped)
 }
 
@@ -173,31 +161,43 @@ pub(super) fn select_collection(
     compiled: CompiledCollection,
     qualify: bool,
 ) -> Result<((Plan, SourceMap), Origin)> {
+    let at_collection = |why| refusal(source, collection_declaration_range(&compiled.map), why);
+    reject_if!(compiled.map.admitted_manifest().is_some_and(|(m, _)| m.frame_health_core()) =>
+        at_collection("The iOS collection host cannot collect frame_health. \
+            Set frame_health.mode to \"off\" in app.json.".into()));
     let account = super::account_origin::select_for(&compiled.directory, &compiled.plan, true)
-        .map_err(|why| refusal(source, collection_declaration_range(&compiled.map), why))?;
+        .map_err(at_collection)?;
     let (plan, mut origin) =
         Origin::select(source, target, compiled, collection_declaration_range)?;
-    origin.account = account.map(|account| account.record);
-    if qualify || origin.account.is_some() {
-        if origin.account.is_some() {
-            if super::native_views::local::has_calls(&plan.0) {
-                check_files(&plan.0, plan.1.compiled_app_root())
-                    .map_err(|why| refusal(source, origin.range.clone(), why))?;
-                origin.account_files = true;
-            }
-            origin.account_gestures = super::swift_hooks::needs_gesture_bridge(&plan.0);
-            origin.account_clipboard = exact_core_plan::clipboard_writer_required(&plan.0);
-            origin.account_images = crate::selection::native(&plan.0, "Image");
-            origin.account_sources = !exact_core_plan::app_sources(&plan.0).is_empty()
-                && plan.1.compiled_app_root().join("app.ts").is_file();
+    if let Some(account) = account {
+        origin.account = Some(account.record);
+        if super::native_views::local::has_calls(&plan.0) {
+            check_files(&plan.0, plan.1.compiled_app_root())
+                .map_err(|why| refusal(source, origin.range.clone(), why))?;
+            origin.account_files = true;
         }
-        if !origin.account_sources {
-            super::app_bytecode::admit_origin(&plan.0, &plan.1)?;
-        }
-        Ok((plan, origin))
+        origin.account_gestures = super::swift_hooks::needs_gesture_bridge(&plan.0);
+        origin.account_clipboard = exact_core_plan::clipboard_writer_required(&plan.0);
+        origin.account_images = crate::selection::native(&plan.0, "Image");
+        origin.account_sources = !exact_core_plan::app_sources(&plan.0).is_empty()
+            && plan.1.compiled_app_root().join("app.ts").is_file();
     } else {
-        Err(origin.account_required(source))
+        reject_if!(!qualify => origin.account_required(source));
+        reject_if!(unsupported_dialogs(&plan.0, false) =>
+            refusal(source, origin.range,
+                "The iOS origin qualification archive does not support alerts, dialogs or Back guards. \
+                 Remove them from the qualification app.".into()));
     }
+    if !origin.account_sources {
+        super::app_bytecode::admit_origin(&plan.0, &plan.1)?;
+    }
+    Ok((plan, origin))
+}
+
+pub(super) fn unsupported_dialogs(plan: &Plan, ios_account: bool) -> bool {
+    exact_core_plan::back_guards_required(plan)
+        || !ios_account
+            && (crate::selection::alerts(plan) || exact_core_plan::dialog_commands_required(plan))
 }
 
 impl Origin {
@@ -226,27 +226,23 @@ impl Origin {
         let declaration = compiled.plan.declaration();
         let name = &declaration.name;
         let range = locate(&compiled.map);
-        match declaration.authority {
-            SERVED => {
-                return Err(refusal(
-                    source,
-                    range,
-                    format!("Apple builds do not yet carry the served collection `{name}`."),
-                ));
-            }
-            ORIGIN => {}
-            other => {
-                return Err(format!("unexpected authority {other} for collection `{name}`").into())
-            }
+        let unavailable = exact_module_schema::local::standalone_ios_refusals(compiled.plan.plan())
+            .map(|(message, fix)| diagnostic(source, range.clone(), message).expected(fix))
+            .collect::<Vec<_>>();
+        if !unavailable.is_empty() {
+            return Err(Failure::Findings(unavailable));
         }
-        let message = match target {
-            Target::Resident => {
+        let message = match (declaration.authority, target) {
+            (SERVED, _) => {
+                format!("Apple builds do not yet carry the served collection `{name}`.")
+            }
+            (ORIGIN, Target::Resident) => {
                 format!("Apple's resident host does not yet carry the collection `{name}`.")
             }
-            Target::Core => {
+            (ORIGIN, Target::Core) => {
                 format!("The Apple incremental-core product does not yet carry the collection `{name}`.")
             }
-            Target::Standalone(app_dir, compile_only) => {
+            (ORIGIN, Target::Standalone(app_dir, compile_only)) => {
                 let plan = compiled.plan.plan();
                 if !crate::selection::app_drawers_requested(plan, app_dir, compile_only) {
                     let archive = OriginArchive::for_envelope(&compiled.envelope)
@@ -268,6 +264,9 @@ impl Origin {
                 }
                 format!("Apple Canvas products do not yet carry the collection `{name}`.")
             }
+            (other, _) => {
+                return Err(format!("unexpected authority {other} for collection `{name}`").into())
+            }
         };
         Err(refusal(source, range, message))
     }
@@ -280,6 +279,12 @@ impl Origin {
             diagnostic(source, self.range, message).expected(repair)
         ])
     }
+}
+
+/// The product's own entries for native interactions, under the names that the host calls.
+pub(super) fn native_entries(prefix: &str, header: &mut String, registry: &mut String) {
+    header.push_str(&format!("bool {prefix}native(void *, const ExactSceneTarget *, uint32_t, uint64_t, const uint8_t *, size_t);\nbool {prefix}native_decision(void *, ExactSceneNativeDecision *);\n"));
+    registry.push_str(&format!("let exact_session_native = {prefix}native\nlet exact_session_native_decision = {prefix}native_decision\n"));
 }
 
 /// The range of the collection declaration in the source bytes used for this build.

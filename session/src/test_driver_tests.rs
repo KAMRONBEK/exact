@@ -1,5 +1,4 @@
 use super::*;
-use crate::api::Range;
 use crate::test_faults::Release;
 use exact_engine_api::{FailureKind, Reply};
 use std::path::PathBuf;
@@ -18,6 +17,8 @@ impl Drop for Dir {
     }
 }
 
+#[path = "test_driver_tests/burst_tests.rs"]
+mod burst_tests;
 #[path = "test_driver_tests/clock_budget_tests.rs"]
 mod clock_budget_tests;
 #[path = "test_driver_tests/clock_real_tests.rs"]
@@ -26,10 +27,16 @@ mod clock_real_tests;
 mod clock_until_tests;
 #[path = "test_driver_tests/controls_tests.rs"]
 mod controls_tests;
+#[path = "test_driver_tests/defer_send_tests.rs"]
+mod defer_send_tests;
 #[path = "test_driver_tests/expect_no_failures_tests.rs"]
 mod expect_no_failures_tests;
+#[path = "test_driver_tests/live_read_tests.rs"]
+mod live_read_tests;
 #[path = "test_driver_tests/menu_tests.rs"]
 mod menu_tests;
+#[path = "test_driver_tests/off_screen_tests.rs"]
+mod off_screen_tests;
 #[path = "test_driver_tests/source_error_code_tests.rs"]
 mod source_error_code_tests;
 #[path = "test_driver_tests/state_literal_tests.rs"]
@@ -51,6 +58,8 @@ mod authored_scroll_tests;
 mod refusal_tests;
 #[path = "test_driver_tests/select_text_tests.rs"]
 mod select_text_tests;
+#[path = "test_driver_tests/setting_address_tests.rs"]
+mod setting_address_tests;
 #[path = "test_driver_tests/toggle_tap_tests.rs"]
 mod toggle_tap_tests;
 
@@ -197,40 +206,6 @@ fn text_assertions_keep_only_authored_spaces_between_runs() {
         failures(&outcome)[0].1,
         [r#"expected text "dose" to be "Protein  42 g ", got Some("Protein 42g")"#]
     );
-}
-
-#[test]
-fn collection_tests_mount_selectable_text() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.json"),
-        r#"{"app":{"id":"dev.exact.notes","name":"Notes"}}"#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
-        r#"type Note = { id: string, title: string }
-collection notes: Note key id origin:
-  order (id)
-component Notes:
-  view:
-    column:
-      text "Notes" user-select="text" testId="heading"
-      list virtualized=true height=200 estimated-item-height=40:
-        for n in notes:
-          text n.title
-"#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
-        r#"test "read the heading":
-  expect text "heading" == "Notes"
-"#,
-    )
-    .unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
-    assert_eq!(outcome.text, "1 tests, 0 failed", "{:?}", outcome.findings);
 }
 
 #[test]
@@ -384,23 +359,22 @@ test "ordinary release"
   expect tree missing "failure"
 "#;
     let tests = parse(&dir.0, script, CompileMode::Development).unwrap();
-    let suite = crate::startup::SuitePlan::new(true, None);
+    let plan = crate::startup::suite_source(&dir.0, CompileMode::Development).unwrap();
+    let suite = SuitePlan::new(plan, true, None);
+    let carrier = crate::built_carrier();
+    let app = TestApp {
+        suite: Some(&suite),
+        ..TestApp::new(&dir.0, &carrier)
+    };
     for (index, test) in tests.iter().enumerate() {
-        run_case(
-            (&dir.0, &dir.0),
-            crate::built_carrier(),
-            test,
-            CompileMode::Development,
-            Some(&suite),
-            |_, run| {
-                assert!(run.hits.is_empty() && run.assertions.is_empty(), "{run:?}");
-                assert_eq!(run.failures.len(), usize::from(index == 0), "{run:?}");
-                if index == 0 {
-                    assert!(run.failures[0].contains("matched no release"), "{run:?}");
-                }
-                Ok(())
-            },
-        )
+        app.run(test, CompileMode::Development, |_, run| {
+            assert!(run.hits.is_empty() && run.assertions.is_empty(), "{run:?}");
+            assert_eq!(run.failures.len(), usize::from(index == 0), "{run:?}");
+            if index == 0 {
+                assert!(run.failures[0].1.contains("matched no release"), "{run:?}");
+            }
+            Ok(())
+        })
         .unwrap();
         // An edit between cases belongs to the next invocation, not this suite.
         std::fs::write(dir.0.join("app.contract"), "invalid").unwrap();
@@ -431,7 +405,7 @@ fn a_foreign_capability_leaves_the_session_and_the_armed_failure_unchanged() {
             let faults = Faults::default();
             let mut table = faults.lock();
             assert!(table.arm(&Failure::Fetch(FailureKind::Timeout).step(work.url.clone())));
-            assert!(table.deliver(Release::Fetch(&work), |reply| {
+            assert!(table.deliver(Release::Fetch(&work), |reply, _| {
                 let mut foreign = work.capability.clone();
                 foreign.session += 1;
                 let verdict = call(
@@ -475,11 +449,11 @@ fn an_aborted_test_reports_its_unused_failure() {
         |client, result| {
             assert_eq!(result.failures.len(), 2, "{result:?}");
             assert!(
-                result.failures[0].contains("matched no release"),
+                result.failures[0].1.contains("matched no release"),
                 "{result:?}"
             );
             assert!(
-                result.failures[1].contains("no control \"missing\""),
+                result.failures[1].1.contains("no control \"missing\""),
                 "{result:?}"
             );
             assert!(
@@ -659,11 +633,10 @@ fn card_app(card: &str) -> Dir {
 
 /// The failures of each test the outcome reports, by name.
 fn failures(outcome: &exact_op::Outcome) -> Vec<(String, Vec<String>)> {
-    let rows = outcome.result["tests"]
+    outcome.result["tests"]
         .as_array()
-        .cloned()
-        .unwrap_or_default();
-    (rows.iter())
+        .into_iter()
+        .flatten()
         .map(|row| {
             let failed = row["failures"].as_array().unwrap().iter();
             let failed = failed.map(|f| f.as_str().unwrap().to_owned());
@@ -853,7 +826,7 @@ fn hostless_test_runs_type_and_request_assertions_on_notes() {
         "apps/notes tests must pass under exact test: {:?}",
         outcome.findings
     );
-    assert_eq!(outcome.text, "4 tests, 0 failed");
+    assert_eq!(outcome.text, "5 tests, 0 failed");
 }
 
 #[test]
@@ -949,13 +922,12 @@ component App:
                 assert_eq!(observed.assertions.len(), 1, "{condition}: {observed:?}");
                 if condition == "visits == \"1\"" {
                     assert_eq!(
-                        observed.assertions[0],
+                        observed.assertions[0].1,
                         r#"state visits: expected == "1", got 1"#
                     );
                 }
-                assert!(
-                    observed.assertions[0].contains(condition.split_whitespace().next().unwrap())
-                );
+                let path = condition.split_whitespace().next().unwrap();
+                assert!(observed.assertions[0].1.contains(path));
                 Ok(())
             },
         )
@@ -1018,7 +990,7 @@ component App:
         |_, observed| {
             assert!(observed.failures.is_empty(), "{observed:?}");
             assert_eq!(
-                observed.assertions,
+                messages(observed.assertions),
                 [
                     "state rows.length: expected == 3, got 2",
                     r#"state rows.length: expected == "2", got 2"#,
@@ -1112,7 +1084,7 @@ test "a container supplies no text baseline":
             assert!(result.failures.is_empty(), "{result:?}");
             if let Some(expected) = expected {
                 assert_eq!(result.assertions.len(), 1, "{result:?}");
-                assert!(result.assertions[0].contains(expected), "{result:?}");
+                assert!(result.assertions[0].1.contains(expected), "{result:?}");
             } else {
                 assert!(result.assertions.is_empty(), "{result:?}");
             }
@@ -1220,26 +1192,25 @@ test "second"
         typescript: |input| build(input.app, input.declarations, input.sources),
         rust: |_, _| Ok(None),
     };
-    let suite = crate::startup::SuitePlan::new(true, Some(build));
     let mode = CompileMode::Authored;
+    let plan = crate::startup::suite_source(&dir.0, mode).unwrap();
+    let suite = SuitePlan::new(plan, true, Some(build));
     let tests = parse(&dir.0, source, mode).unwrap();
     assert_eq!(tests.len(), 2);
+    let carrier = crate::built_carrier();
+    let app = TestApp {
+        suite: Some(&suite),
+        ..TestApp::new(&dir.0, &carrier)
+    };
     for (index, test) in tests.iter().enumerate() {
-        run_case(
-            (&dir.0, &dir.0),
-            crate::built_carrier(),
-            test,
-            mode,
-            Some(&suite),
-            |_, result| {
-                assert!(
-                    result.failures.is_empty() && result.assertions.is_empty(),
-                    "{result:?}"
-                );
-                assert_eq!(result.carrier_asks, 1);
-                Ok(())
-            },
-        )
+        app.run(test, mode, |_, result| {
+            assert!(
+                result.failures.is_empty() && result.assertions.is_empty(),
+                "{result:?}"
+            );
+            assert_eq!(result.carrier_asks, 1);
+            Ok(())
+        })
         .unwrap();
         if index == 0 {
             std::fs::remove_file(dir.0.join("app.ts")).unwrap();

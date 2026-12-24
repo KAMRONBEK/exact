@@ -255,9 +255,10 @@ component App
   over the screen is a sheet (`contract vocab modal`).
 - A fragment names a place on a screen, never another screen: `path("recipe", name) +
   "#steps"`, a `link href="#steps"` on the screen shown, or a deep link's `#steps` is the
-  same visit with `fragment(e) == "steps"`. Once the route's data has arrived each host
-  scrolls the route to its `id="steps"` (`top`, or no such id: its top; `logs` name a missing id); a
-  return by Back or a tab keeps its place. A test opens there with `at "/recipe/Ramen#steps"`.
+  same visit with `fragment(e) == "steps"`. A web session that reads `fragment(e)` looks
+  for `id="steps"` as content arrives. If the target is missing, a jump on the same visit
+  leaves the web page in place. Native hosts fall back to the top and log a missing id.
+  Back restores the reading position. A test opens there with `at "/recipe/Ramen#steps"`.
 - A welcome shown at first launch only is not a second route: the main screen is the root
   route and shows the welcome while a `persist` flag is unset (docs/recipes/first-launch.md).
   A stack's first visit keeps its root route: `replace` to another route is refused there.
@@ -498,13 +499,12 @@ More: docs/recipes/persisted-setting.md
 ## swipe: a list row's swipe actions
 names: delete, swipe-actions, swipeActions, swipe-to-delete, swipeleft, swipeContent, swipeLeading, swipeTrailing, swipe actions
 
-`delete=action` on a list row is its swipe to delete: a red Delete beside the row, which a
-full swipe performs. On iOS it is UIKit's own swipe action; on the web and the Mac the row
-scrolls to show it. `disabled` beside it keeps that row from deleting, and the row still
-opens. The swipe deletes without asking, as iOS does where a deletion is routine or
-recoverable (Mail, Notes, Reminders); an irreversible loss confirms, as a detail screen's
-Delete or a bulk clear does, its action opening an alert (`contract vocab confirm`). In tests, `tap "item-Milk-delete"` presses it (the row's `testId` and
-`-delete`).
+`delete=action` adds a red Delete button beside a list row. On iOS a full
+swipe on a grouped row runs the action. Set `disabled=true` beside `delete=`
+to disable deletion while keeping the row available. If the action needs
+confirmation, open an alert in the handler (`contract vocab confirm`).
+In tests, `tap "item-Milk-delete"` presses the generated button. Its test
+identifier is the row's `testId` followed by `-delete`.
 
 ```contract
 component App
@@ -527,44 +527,35 @@ component App
   finger and the one action runs when it lifts past 64 points, with no button revealed
   (a message's swipe to reply; `contract vocab swipeleft`). A row that shows Delete is
   `delete=`.
-- Other actions than Delete (Pin, Flag, a leading action, several) are the long form: a
-  horizontal snap `scroll` laid out as a row (`display="flex"`), naming its content
-  (`swipeContent`) and its actions (`swipeTrailing`, `swipeLeading`: buttons' `id`s, inside
-  the scroll after the content), each button with a `press` and a name. Or put them in the
-  long-press menu (`contract vocab menu`). A Delete that the platform draws is `delete=`,
-  not the long form; the long form is for a Delete you paint (below) or word otherwise, a
-  handler that reads the press's event (`delete=` passes none), or a scroll you drive.
+
+On iOS and macOS, name the actions on each edge of a horizontal snap
+scroll. Give the content and each button a distinct literal `id` inside
+the row. You can reuse those names in the next row. Each group lists
+the outermost button first. The edges follow the row's writing direction.
 
 ```contract
-component App
-  state items = ["Milk", "Eggs"]
-  state pinned = ""
-  action pin(item: string)
-    pinned = item
-  view
-    list listStyle="inset-grouped" flex=1
-      section
-        for i in items key=i
-          scroll swipeContent="row" swipeTrailing="pin" display="flex" padding-right=0
-            overflow-x="scroll" overflow-y="hidden" scrollbar-width="none" scroll-snap-type="x mandatory"
-            row id="row" width="100%" flex-shrink=0 scroll-snap-align="start" padding-right=16
-              box-sizing="border-box"
-              text i
-            button id="pin" press=pin(i) aria-label="Pin" flex-shrink=0
-              scroll-snap-align="start"
-              image "symbol:pin"
+component App:
+  state result = "Word"
+  action choose(name: string):
+    result = name
+  view:
+    list listStyle="inset-grouped" flex=1:
+      section:
+        scroll swipeContent="row"
+          swipeLeading=SwipeActions(ids=["pin"], allowsFullSwipe=true)
+          swipeTrailing=SwipeActions(ids=["reset", "delete"], allowsFullSwipe=false)
+          row id="row" width="100%" flex-shrink=0 scroll-snap-align="start":
+            text result
+          button "Pin" id="pin" press=choose("Pinned") flex-shrink=0
+          button "Reset" id="reset" press=choose("Reset") flex-shrink=0
+          button "Delete" id="delete" press=choose("Deleted") flex-shrink=0
 ```
 
-- An action is UIKit's grey unless you colour it: `accent-color` on its button (Flag's
-  `-exact-system-orange`, Archive's `-exact-system-indigo`; `destructive=true` is red). Its
-  visible text is the label UIKit draws under the glyph: `image` then `text "Flag"` shows
-  both, as Mail does; an image with only `aria-label` shows no label.
-- UIKit draws its swipe actions itself (rounded on iOS 26 and later), whatever you paint.
-  To keep painted actions (flush 76-point rectangles of your own colours), write
-  `appearance="none"` on every control the row names: on iOS the row then swipes by its own
-  scroll, as on the web, and keeps the swipe's behaviours: one row open at a time, a full
-  swipe (past half the row) presses the outermost action, and VoiceOver reads each action as
-  a custom action of the row's content.
+A full swipe on the leading edge presses Pin. A swipe on the trailing
+edge reveals both buttons and waits for a choice. Omitting `allowsFullSwipe`
+also waits for a choice. A string such as `swipeTrailing="reset delete"`
+keeps its reveal-only behavior. VoiceOver offers each enabled button as a
+custom action on the content.
 
 More: docs/recipes/list-rows.md (search, filter, the long-press menu)
 
@@ -572,8 +563,8 @@ More: docs/recipes/list-rows.md (search, filter, the long-press menu)
 names: every, after, timer, interval, setInterval, setTimeout, debounce
 
 `every(ms, action)` repeats, `after(ms, action)` fires once and `every(frame, action)`
-ticks each display frame. The action takes no parameters. Use literal milliseconds
-except for a gated or keyed `after`. `mount` starts at launch, `when cond` runs while
+ticks each frame. The action takes no parameters. Use literal milliseconds except
+for a gated or keyed `after`. `mount` starts at launch, `when cond` runs while
 `cond` holds and `key=x` restarts the task when `x` changes.
 
 ```contract
@@ -589,9 +580,10 @@ component App
 
 - Store `performanceNow()` in state. A derive does not update as time passes.
   Missed ticks fire once on resume. In tests, advance time with `clock +N`.
-- Each child use gets its own timer. An `if` or view `match` arm stops it
-  while hidden and keeps the child's state. In a `for` row, an optional
-  `match` arm, a tab panel or a route screen, keep the task in the root.
+- A new key in `Card() key=x` restarts state and timers. A keyed `for` row keeps
+  a stateful child's timers when it moves. Omit scheduling options in rows.
+  Hiding an unkeyed child with `if` or view `match` stops its timer but keeps
+  its state. Keep tasks outside option arms, tabs and routes.
 
 More: docs/recipes/timers.md, docs/recipes/timer-in-a-component.md
 
@@ -658,7 +650,7 @@ component App
 More: docs/recipes/fetch-loading-error.md
 
 ## source: one HTTP request declared in Contract (a GET, a GraphQL query), with no data module
-names: declared, http, get, rest, endpoint, url, api, graphql, json, pointer, refusal
+names: declared, http, get, rest, endpoint, url, api, graphql, json, pointer, refusal, live
 
 `source name(param: type) -> T` (or inside an `api` block) at the top of `app.contract` declares
 an HTTP read or write directly in Contract: `url` (required; `{param}` puts the argument in,
@@ -689,8 +681,14 @@ component App
   `code` and `reason`. Add `refusal "error"` to try `error` second. An `api` sets a default
   that a source can override or clear with `refusal none`. Without a matching string,
   `code` is `"error"` and `reason` is `""`.
-- `failure(now)` can also report `offline`, `timeout`, `refused`, a GraphQL error
-  (`extensions.code` supplies `reason`) or `shape` for an answer outside the shape.
+- `live`, alone on a line, keeps a resource's answer up to date: Exact asks again about once a
+  second, unseen unless the answer differs. The source only reads, and its resource has no `for`
+  or `pages`.
+- For a GraphQL error in a 2xx reply, check the first error's `extensions.code`,
+  then `extensions.errorCode`. The first nonempty string supplies both `code` and
+  `reason`. The same defaults apply if neither qualifies.
+- `failure(now)` can also report `offline`, `timeout`, `refused` or `shape` for an
+  answer outside the shape.
   Custom transforms, token refresh, pagination, and offline queues use named
   exports in `app.ts`, or Rust when TypeScript cannot express the work well.
 - A `send` may use one with `method "POST"` and `body json`; rename a field in a `derive`.
@@ -808,8 +806,8 @@ component App
 names: record, struct, interface, typedef, model
 
 `type Item = { field: type, ... }` declares a record; a type is `number`, `string`, `bool`,
-`T?`, `T[]` or another shape. A record is built with every field named, `Item(id="1", ...)`,
-and updated with postfix `item with { done: true }`. A resource's `as shape T` and a data
+`T?`, `T[]` or another shape. Build a record with named arguments, `Item(id="1", ...)`,
+and update it with postfix `item with { done: true }`. A resource's `as shape T` and a data
 source's answer are this type.
 
 ```contract
@@ -828,15 +826,21 @@ component App
       text `${item.title}: ${item.done ? "done" : "to buy"}`
 ```
 
-- A shape has no optional fields and declares no methods: a field that may be missing is an `option<T>`.
+- A constructor, JSON data file or source answer can omit a field with a literal default such as `done: bool = false`.
+  Use a matching boolean, finite number, string or enum member, `[]` for a list or `none` for `T?`. A supplied `null` requires `T?` and stays `none`.
+- A settled record has every field. Use `T?` for a field whose value can be absent.
 
 ## props: a component's inputs, and its children
-names: prop, children, slot, inject, provide, component
+names: prop, children, slot, component
 
 A child `component` declares `props` as indented `name: type` lines (a type `action` takes a
-handler) and is used with named arguments, `Tag(label="Tea", pick=choose("Tea"))`. The root is
-the file's first component. A `slot` line in a child (after its `props`) and `children` in its view place the nodes
-the caller indents under the use, as `Card` does. Props are read-only.
+handler) and is used with named arguments, as `Tag` is. The root is the file's first component.
+A `slot` line after a child's `props`, with `children` in its view, places the nodes the caller
+indents under the use. Props are read-only.
+
+`inject` shares values with those nodes. In `Card(id=x) key=x`, the suffix is the child's key,
+a string, finite number or Boolean. A new key starts the child and its descendants with fresh
+state; a new prop does not.
 
 ```contract
 component App
@@ -844,18 +848,18 @@ component App
   action choose(t: string)
     chosen = t
   view
-    column gap=8
+    column
       Card(title="Drinks")
         Tag(label="Tea", pick=choose("Tea"))
-      text chosen testId="chosen"
+      text chosen
 
 component Card
   props
     title: string
   slot
   view
-    column gap=4
-      text title font-weight=600
+    column
+      text title
       children
 
 component Tag
@@ -863,11 +867,50 @@ component Tag
     label: string
     pick: action
   view
-    button press=pick testId=`tag-${label}`
+    button press=pick
       text label
 ```
 
-- Pass results of root tasks, mutations and resources to children as props.
+- Pass results of root tasks, mutations and resources as props.
+
+## inject: values and actions a component shares with the components inside it
+names: provide
+
+A component's `provide:` answers the `inject:` of every component its own view uses. To reach
+the items its caller writes in the default slot, it lists the bindings in a `slot:` block. Give
+an action its parameter types in the group and in the `inject:`.
+
+```contract
+component App
+  view
+    Group()
+      Item(label="Tea")
+      Item(label="Milk")
+
+component Group
+  state current = "Tea"
+  action select(t: string)
+    current = t
+  slot
+    groupValue = current
+    groupSelect = select
+  view
+    row
+      children
+
+component Item
+  props
+    label: string
+  inject
+    groupValue: string
+    groupSelect: action(string)
+  view
+    button aria-pressed=(groupValue == label) press=groupSelect(label)
+      text label
+```
+
+- A plain `slot` keeps only the caller's providers. A slot cannot replace a provider or a
+  different component's slot binding. Nested uses of the same group read the nearest group.
 
 ## derive: a value computed from state
 names: computed, memo, useMemo, selector, getter
@@ -1058,9 +1101,9 @@ component App
                   text n
 ```
 
-- On iOS the field scrolls away with the content while it is empty, as UIKit's does;
-  `position="sticky" top=0` on the `input` keeps it shown (`hidesSearchBarWhenScrolling =
-  false`, `hideWhenScrolling={false}`).
+- When iOS places search below the title, the empty field scrolls away with the list.
+  Add `position="sticky" top=0` to the `input` to keep it visible. UIKit ignores this
+  setting when it integrates search into a bar.
 - `flex-wrap` and `width="100%"` give the field its own line on the web; iOS places it
   itself. A field in the content with a Search button beside it is a web form's, a tell.
 - While the person searches, iOS hides the bar and its buttons
@@ -1170,10 +1213,11 @@ component App
 
 More: docs/recipes/tabs.md
 
-## menubar: adding commands to the Mac menu bar
+## menubar: adding commands to the Mac and iPad menu bars
 names: -exact-menu, -exact-menu-remove, -exact-menu-keys
 
-Use `-exact-menu` on a button to place a command in the key window's Mac menu bar.
+Use `-exact-menu` on a button to place a command in the menu bar on macOS and
+iPadOS 26 or later. The front window supplies the button and its state.
 Choose `app`, `about`, `file`, `edit`, `view`, `go`, `window` or `help`. Use
 `none` to keep a shortcut without a menu item. A custom menu takes its literal
 title from `-exact-menu="menu(Move To…)"`. Custom menus appear before Window
@@ -1182,13 +1226,35 @@ in order of first use. Items follow document order. A button with
 The first item never gets a leading separator. Use standard ids for standard
 menus and keep parentheses and surrounding whitespace out of custom titles.
 
+For one command shared by two panes, give each pane a stable ID. On macOS
+and web, `column focusin=enter(paneId) focusout=leave(paneId):` observes
+focus on its rows with `tabindex=0` and on its controls. Set `active` on
+entry and clear it on exit only if it still names that pane. A move between
+children sends both events. In the window, declare one
+`button "Duplicate" -exact-menu="edit" aria-keyshortcuts="Meta+D" disabled=(!canDuplicate) press=duplicate(active)`.
+Derive `canDuplicate` from the active selection alone. A read-only note
+disables Duplicate even when a writable folder remains selected. On hosts
+without row focus events, select the pane explicitly with `press`. On iOS,
+Android and Linux a listener on a group that contains both fields and
+buttons receives events from its fields only. Put a listener on each
+pane for a separate check of its targets. Windows rejects both events.
+
 The button's accessible label or text names its item. A shortcut is optional.
-The first valid `aria-keyshortcuts` chord appears beside the item. A text editor
-keeps ordinary typing and undo or redo. A disabled or inert button cannot run.
+The first available `aria-keyshortcuts` chord appears beside the item. On Mac,
+a text editor keeps ordinary typing and undo or redo. A disabled or inert button
+cannot run.
 A true `aria-selected`, `aria-pressed` or `aria-checked` checks the item.
-The placement also accepts `dock` beside a menu id or alone. A `status` hint
-must stand alone (`lower-menu-status`, LLP 1133.025). Other hosts keep the ordinary button
-and ignore the hint. The agent taps the button. A root
+On iPad, `button "Grade" -exact-menu="menu(Study)" disabled=(!revealed) press=grade`
+keeps Grade dimmed in Study until Reveal enables it. Add
+`aria-keyshortcuts="Meta+Shift+K"` for ⇧⌘K. Additional available chords work from the
+keyboard without adding menu items. The system keeps its shortcuts.
+When Find Next owns ⌘G, Grade with `aria-keyshortcuts="Meta+G"` has no key
+equivalent. Earlier UIKit, iPhone and web keep the ordinary button and any
+supported shortcut.
+
+On Mac, the placement also accepts `dock` beside a menu id or alone. A `status` hint
+must stand alone (`lower-menu-status`, LLP 1133.025). iPad ignores these hints.
+The agent taps the button. On Mac a root
 `-exact-menu-remove="show-tab-bar autofill close-all"` removes selected
 standard items and their menu equivalents. The fixed ids are `close-all`, `autofill`, `show-tab-bar`, `show-all-tabs`, `enter-full-screen`,
 `minimize`, `zoom`, `bring-all-to-front`, `show-previous-tab`, `show-next-tab`,
@@ -1252,7 +1318,7 @@ component App
   a child (a `text`, an `image`).
 
 ## glass: Liquid Glass, a material or a blur behind a box
-names: Liquid Glass, liquid-glass, liquidGlass, material, materials, vibrancy, blur, frosted, UIVisualEffectView, UIGlassEffect, BlurView, GlassView, tintColor, glass tint, tinted glass, isInteractive, UIBlurEffect, dark blur, blur tint, blur intensity, intensity
+names: Liquid Glass, liquid-glass, liquidGlass, material, materials, vibrancy, blur, frosted, UIVisualEffectView, UIGlassEffect, BlurView, GlassView, tintColor, glass tint, tinted glass, isInteractive, UIBlurEffect, dark blur, blur tint, blur intensity, intensity, progressive blur, variable blur, fading blur
 
 Bars, tab bars, sheets and menus are the platform's, glass included: leave them unsaid. A
 surface of your own takes `backgroundMaterial`: `"glass"` or `"glass-clear"` is
@@ -1289,6 +1355,14 @@ component App
   box's own `background-color` is no way to do it, as each host differs: iOS paints it under
   the blur, so it colours what is blurred; the Mac's material covers it; the web and Linux
   paint it in place of the material's tint.
+- `backgroundMaterial="progressive-blur"` blurs what is behind the box most at its top edge and
+  not at all at its bottom, with no tint: a header that floats over a scrolling list.
+  `progressiveBlurRadius` is the blur at the top, a length as in `blur(16px)`, from 0 (none) to
+  100, and 16 when unset. iOS, Android 12 and later, and the web draw it; macOS and Linux refuse it, so choose a
+  uniform material there. System glass behind the box shows through it as a flat tint on iOS.
+  On the web the radius is a number or a choice between numbers, and the material goes on a box
+  around a control or image, not on the element itself. iOS and the web refuse it on a box that
+  scrolls: put it on a box around that one or over it.
 - A navigation bar's buttons share one glass capsule on iOS 26; `buttonStyle="glass"` on
   each gives it a capsule of its own (`contract vocab bar-buttons`).
 - `-exact-glass-tint="rgba(10,12,16,0.55)"` tints the glass itself (`UIGlassEffect.tintColor`);
@@ -1360,20 +1434,21 @@ Use `exact check web`, `exact check ios` or `exact check android` to check the a
 ## status-bar: the phone's status bar icons, and hiding the system bars
 names: status bar, statusbar, setStatusBarStyle, UIStatusBarStyle, preferredStatusBarStyle, system-bars-hidden, statusBarHidden, prefersStatusBarHidden, prefersHomeIndicatorAutoHidden, autoHideHomeIndicator, immersive
 
-`status-bar-style="light-content"` (light text, for a dark surface), `"dark-content"` or
-`"auto"` on any node, bound to state if it changes, sets the status bar on iOS and Android;
-of what the bar sits over, the declaration painted on top wins. `auto` follows the winner's
-scheme; no valid declaration follows the page's scheme. Android's navigation bar icons
-follow the page's scheme independently (LLP 1105 D7). Android's modal routes are covering
-pages, with no native sheet detent or transition completion; see host/android/README.md,
-Edge to edge. `status-bar-animation="fade"` fades a change on iOS alone. Other hosts ignore
-both properties.
+`status-bar-style="light-content"` requests light text on a dark surface.
+Use `"dark-content"` on a light surface or `"auto"` to follow the local
+colour scheme. Bind the value to state to change it with a header.
 
-`system-bars-hidden=true` (or `=toyOpen`) hides the status bar and auto-hides the home
-indicator on iOS, and hides the status and navigation bars on Android (a swipe from the edge
-shows them for a moment), while that node's screen is under them, resolved the same way: a
-`fullscreen` route's wins over the stack, a `medium` sheet's does not (iOS), and a
-descendant's `false` shows them again.
+On Android 11 and later, the last styled box painted at the status bar
+wins. On a page inside the safe area, the first row of content decides.
+The icons keep their contrast during predictive Back. Navigation icons
+follow the system theme, as do both bars on Android 10.
+
+On iOS, the top page controls the icons. A fullscreen presentation
+takes over from the stack. A medium sheet leaves the presenter in
+control. Two more options apply only on iOS (LLP 1105).
+`status-bar-animation="fade"` fades a change. `system-bars-hidden=true`
+requests status bar hiding and home indicator auto-hiding. A descendant’s
+`false` requests visibility.
 
 More: docs/contract-for-agents.md (`status-bar-style`, `system-bars-hidden`)
 
@@ -1414,7 +1489,7 @@ component App
   takes such an announcement (out of flow, `aria-live`, letting taps through) as lying over
   the page by design, so a test may end while it shows.
 - The action the task runs clears the message whatever it reads: a gated task is armed at
-  commits, not by the clock (docs/agent-pitfalls.md, "A gate reads state at commits").
+  commits, not by the clock.
 
 ## titlebar: a row beside the Mac's traffic lights
 names: titlebar-area, titlebar-area-x, titlebar-area-y, titlebar-area-width, titlebar-area-height, title-bar, traffic-lights, trafficLightPosition, window-controls-overlay, hiddenInset
@@ -1622,7 +1697,8 @@ its first box pads `var(--exact-safe-area-inset-top)` itself. A box may set
 - A scroller's last row sits its `padding-bottom` above UIKit's inset: subtract the inset
   from the original's gap rather than adding `env(safe-area-inset-bottom)`.
 
-More: docs/agent-pitfalls.md ("Native presentation and navigation (iOS)"), docs/contract-grammar.md (length strings)
+See https://exact.expo.dev/docs/reference/pitfalls/layout#a-safe-area-inset-is-zero-inside-a-route
+and https://exact.expo.dev/docs/learn/styles#safe-areas-and-layout-regions
 
 ## var: a design token by CSS's `var(--name)`, and a stylesheet's custom properties
 names: var(), custom-property, custom-properties, tokens.css
@@ -1800,8 +1876,10 @@ component NotFoundPage:
       h1("Missing")
 ```
 
-- Refuses impure expressions, invalid segments (`""`, `".."`, `"a/b"`), NFD case-folded duplicates,
-  collisions with literal routes or redirects, and values exceeding 4,096 per route / 16,384 per app.
+- The app can list up to 32,768 pages across all static `pages=` expressions.
+  One route can use the entire limit. Literal routes do not count.
+- Refuses impure expressions, invalid segments (`""`, `".."`, `"a/b"`), NFD case-folded duplicates
+  and collisions with literal routes or redirects.
 - Recorded builds with `--previous` enforce URL continuity (`web.url-continuity`): add a `redirect`
   before removing a previously published slug.
 

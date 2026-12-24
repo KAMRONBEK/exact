@@ -31,6 +31,11 @@ struct AppRouteOwners {
   var mounts: [UInt32: Mount] = [:]
   var hasMounts: Bool { !mounts.isEmpty }
 
+  mutating func mount(_ pane: AppRoutePane, for id: ExactContentOwnerId) {
+    mounts[id.node] = Mount(generation: id.generation, pane: pane)
+    pending[id.node] = nil
+  }
+
   func pane(_ id: UInt32, _ generation: UInt32) -> NSView? {
     guard let mount = mounts[id], mount.generation == generation else { return nil }
     return mount.pane
@@ -51,13 +56,8 @@ struct AppRouteOwners {
     admitted[id]?.generation == generation ? origin : .zero
   }
 
-  private struct Retry {
-    let id: ExactContentOwnerId
-    let source: Mount?
-  }
-
   private var admitted: [UInt32: (generation: UInt32, allocation: Allocation)] = [:]
-  private var pending: [UInt32: Retry] = [:]
+  private var pending: [UInt32: (id: ExactContentOwnerId, source: Mount?)] = [:]
   var clearing: Bool { pending.values.contains { $0.source == nil } }
 
   mutating func retainMounted(_ snapshot: Snapshot) {
@@ -80,17 +80,15 @@ struct AppRouteOwners {
     var allocation: Allocation?
     if let content {
       guard let window = host.window, content.belongs(to: window, owner: id) else { return nil }
-      let size = content.bounds.size
+      let bounds = content.bounds
+      guard !bounds.intersection(content.safeAreaRect).isEmpty else { return nil }
       let safe = content.safeAreaInsets
-      guard size.width > safe.left + safe.right, size.height > safe.top + safe.bottom else {
-        return nil
-      }
       let cover =
         content.dialog
         ? content.window?.styleMask.contains(.fullSizeContentView) == true : host.viewport.cover
       guard let hierarchy = content.source.sample(content, host, safe: safe) else { return nil }
       allocation = Allocation(
-        size: size, safe: safe, cover: cover, hierarchy: hierarchy)
+        size: bounds.size, safe: safe, cover: cover, hierarchy: hierarchy)
     }
     let previous = admitted[id.node]
     let last = previous?.generation == id.generation ? previous?.allocation : nil
@@ -105,7 +103,7 @@ struct AppRouteOwners {
     }
     if result == -2 {
       let source = content.map { Mount(generation: id.generation, pane: $0) }
-      pending[id.node] = Retry(id: id, source: source)
+      pending[id.node] = (id, source)
     } else if result >= 0 {
       admitted[id.node] = allocation.map { (id.generation, $0) }
       if let content { content.source.changed(content, host) }
@@ -141,6 +139,7 @@ struct AppRouteOwners {
 final class AppRoutePane: NSView {
   override var isFlipped: Bool { true }
   fileprivate let source = SheetSource()
+  var routeAdjustment = NSEdgeInsets()
   var onLayout: (() -> Void)?
 
   var dialog = false

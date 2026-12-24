@@ -84,6 +84,7 @@ pub(super) fn styles<'p>(
 pub(super) fn native_paragraph<const SELECT: u32>(
     mounts: &crate::Mounts<'_, SELECT>,
     id: NodesId,
+    uikit: bool,
     glyph_sites: &mut Option<alloc::collections::BTreeSet<u32>>,
 ) -> bool {
     use NodeType::{Control, Pressable, Text, TextInput};
@@ -98,7 +99,11 @@ pub(super) fn native_paragraph<const SELECT: u32>(
     });
     for at in mounts.ancestors_until(Some(id), None, None, |_, _, _| false) {
         let node = p.node(at);
-        if promoted.contains(&at.0)
+        // UIKit can wrap a long token in the frame the inline solver measured.
+        let native_wrap = uikit
+            && at == id
+            && crate::tier2::promotions(p, &node).all(|(style, _)| style == StyleId::OverflowWrap);
+        if (promoted.contains(&at.0) && !native_wrap)
             || (at != id
                 && matches!(
                     NodeType::from_wire(node.node_type),
@@ -119,14 +124,94 @@ pub(super) fn native_paragraph<const SELECT: u32>(
     true
 }
 
-/// A foreground text filter draws the label's own ink, including its font and colour.
-pub(super) fn foreground_text(
-    plan: &Plan,
-    id: NodesId,
-    opt_out: &impl Fn(exact_plan::BindingsId, &BindingsRow) -> Option<bool>,
+/// UIKit paints these fills directly on one box. A border or unequal
+/// radii would put part of the paint in a separate layer.
+fn foreground_box(p: &Plan, n: &NodesRow) -> bool {
+    use PropId::{AccessibilityElementsHidden, TestId};
+    use StyleId::*;
+    if !n.handlers.is_empty() {
+        return false;
+    }
+    let mut corner = None;
+    let mut count = 0;
+    for b in node_bindings(p, n).filter(|b| b.written) {
+        match b.style_id() {
+            None if b.is_prop(TestId) || b.is_prop(AccessibilityElementsHidden) => {}
+            Some(Filter) if b.direct_text(p).is_some() => {}
+            Some(Width | Height | BackgroundColor | AlignSelf | Opacity) => {}
+            Some(
+                BorderRadiusTopLeft
+                | BorderRadiusTopRight
+                | BorderRadiusBottomRight
+                | BorderRadiusBottomLeft,
+            ) => {
+                // Percentages resolve against each axis and can produce an ellipse.
+                let Some(radius) = crate::literal_value(p, &b) else {
+                    return false;
+                };
+                if radius
+                    .as_str()
+                    .is_some_and(|s| s.contains('%') || crate::theme::any_token(p, s).is_some())
+                    || corner.as_ref().is_some_and(|prev| prev != &radius)
+                {
+                    return false;
+                }
+                corner = Some(radius);
+                count += 1;
+            }
+            _ => return false,
+        }
+    }
+    count == 0 || count == 4
+}
+
+pub(crate) struct FilterChecks {
+    pub inputs: Option<fn(&Plan, &BindingsRow) -> Option<bool>>,
+    pub label: for<'p> fn(
+        &'p Plan,
+        Option<&'p crate::ComponentCache<'p>>,
+        NodesRow,
+        &dyn Fn(exact_plan::BindingsId, &BindingsRow) -> Option<bool>,
+    ) -> bool,
+}
+
+impl crate::paint::PaintUnit {
+    /// A literal needs only the label check. A choice can call a function
+    /// through a derive or local state initializer, which needs the input walk.
+    pub const fn filter_checks<
+        const COMPONENTS: bool,
+        const CHOICES: bool,
+        const INDIRECT: bool,
+    >(
+        mut self,
+    ) -> Self {
+        self.filter = Some(
+            &const {
+                FilterChecks {
+                    label: foreground_surface::<COMPONENTS>,
+                    inputs: match (CHOICES, INDIRECT) {
+                        (false, _) => None,
+                        (true, false) => Some(crate::paint::direct_filter_calls),
+                        (true, true) => Some(|p, b| Some(crate::paint::filter_calls(p, b))),
+                    },
+                }
+            },
+        );
+        self
+    }
+}
+
+/// A filter draws the box’s own fill or the label’s own ink.
+fn foreground_surface<'p, const COMPONENTS: bool>(
+    plan: &'p Plan,
+    index: Option<&'p crate::ComponentCache<'p>>,
+    mut node: NodesRow,
+    opt_out: &dyn Fn(exact_plan::BindingsId, &BindingsRow) -> Option<bool>,
 ) -> bool {
     use crate::vocab::StyleId as S;
-    let node = plan.node(id);
+    if node.node_type == NodeType::View as u8 {
+        return foreground_box(plan, &node);
+    }
     if node.node_type != NodeType::Text as u8 || !node.handlers.is_empty() {
         return false;
     }
@@ -180,12 +265,31 @@ pub(super) fn foreground_text(
     {
         return false;
     }
-    !core::iter::successors(enclosing(plan, id), |&n| enclosing(plan, n)).any(|n| {
+    let shares_ink = |n: &NodesRow| {
         matches!(
-            NodeType::from_wire(plan.node(n).node_type),
+            NodeType::from_wire(n.node_type),
             Some(NodeType::Control | NodeType::TextInput | NodeType::Text)
         )
-    })
+    };
+    while let Some(parent) = enclosing_row(plan, &node) {
+        node = plan.node(parent);
+        if shares_ink(&node) {
+            return false;
+        }
+    }
+    if node.arm.is_none() || plan.component_uses.is_empty() {
+        return true;
+    }
+    let mounts = crate::Mounts {
+        plan,
+        components: index,
+    };
+    COMPONENTS
+        && index.is_some()
+        && !mounts
+            .ancestors(&node)
+            .into_iter()
+            .any(|id| shares_ink(&plan.node(id)))
 }
 
 #[derive(Copy, Clone, Default)]
@@ -196,12 +300,15 @@ pub struct Site {
     pub control: Option<StrId>,
     pub root: bool,
     pub clips: bool,
+    pub hidden: bool,
     pub placeholder_colour: Option<[u32; 2]>,
     pub press: bool,
     #[cfg(exact_native)]
     pub content_sizing: bool,
     #[cfg(exact_native)]
     pub selection_change: bool,
+    #[cfg(exact_native)]
+    pub composition_end: bool,
 }
 impl Site {
     pub const SELECTION: bool = cfg!(any(not(exact_core_product), exact_selection_events));
@@ -263,12 +370,17 @@ impl Site {
         Self {
             declaration: id.0,
             node_type: node.node_type,
+            hidden: false,
             clips: axes(clips, p, &node) == [true, true],
             #[cfg(exact_native)]
             content_sizing: Self::growing_textarea(p, &node),
             #[cfg(exact_native)]
             selection_change: node.node_type == NodeType::TextInput as u8
                 && handles(p, &node, EventKind::Selectionchange),
+            #[cfg(exact_native)]
+            composition_end: cfg!(any(not(exact_core_product), exact_composition))
+                && node.node_type == NodeType::TextInput as u8
+                && handles(p, &node, EventKind::Compositionend),
             placeholder_colour: node_bindings(p, &node)
                 .filter(|b| b.is_style(StyleId::PlaceholderColor))
                 .last()
@@ -589,7 +701,7 @@ pub(super) fn literal_prop(p: &Plan, node: &NodesRow, prop: PropId) -> Option<St
 
 // Share the string pool lookup across control and semantic tag checks.
 #[inline(never)]
-pub(super) fn literal_text<'a>(p: &'a Plan, node: &NodesRow, prop: PropId) -> Option<&'a str> {
+pub fn literal_text<'a>(p: &'a Plan, node: &NodesRow, prop: PropId) -> Option<&'a str> {
     literal_prop(p, node, prop).map(|id| p.str(id))
 }
 
@@ -672,6 +784,21 @@ pub fn needs_switch(p: &Plan) -> bool {
     controls_of_kind(p, LayoutKind::Switch).next().is_some()
 }
 
+/// Shared by saved-plan admission and the AppKit suppression button link.
+pub fn alert_checkboxes(p: &Plan) -> bool {
+    let mut cache = crate::ComponentCache::default();
+    let mounts = crate::Mounts::new(p, &mut cache);
+    p.nodes.iter().any(|n| {
+        n.node_type == NodeType::Control as u8
+            && literal_text(p, &n, PropId::Type) == Some("checkbox")
+            && mounts.ancestors(&n).into_iter().any(|id| {
+                let owner = p.node(id);
+                dialog_block(p, &owner)
+                    && literal_text(p, &owner, PropId::AccessibilityRole) == Some("alertdialog")
+            })
+    })
+}
+
 /// Products with a date control need the native calendar picker.
 pub fn needs_date_picker(p: &Plan) -> bool {
     controls_of_kind(p, LayoutKind::Date).next().is_some()
@@ -693,6 +820,17 @@ pub fn needs_slider_text(p: &Plan) -> bool {
 
 pub fn range_input(p: &Plan, node: &NodesRow) -> bool {
     form_control(p, node) == Some(LayoutKind::Range)
+}
+
+/// Whether a `head` gives only a title and stays directly under a permanent root view.
+pub fn permanent_title(p: &Plan, head: &NodesRow) -> bool {
+    let root = head.parent.is_some_and(|id| {
+        let root = p.node(id);
+        root.parent.is_none() && root.arm.is_none() && root.node_type == NodeType::View as u8
+    });
+    let mut all = node_bindings(p, head);
+    let title = all.next().is_some_and(|b| b.is_prop(PropId::HeadTitle));
+    root && head.arm.is_none() && title && all.next().is_none()
 }
 
 pub fn button(p: &Plan, n: &NodesRow) -> bool {

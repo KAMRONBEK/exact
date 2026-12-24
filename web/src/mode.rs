@@ -442,6 +442,7 @@ pub(crate) fn boundary_ink(
 pub(crate) struct Declaration {
     pub text: String,
     pub root_height: bool,
+    pub opaque_background: bool,
     pub paired: bool,
 }
 
@@ -456,12 +457,14 @@ pub(crate) fn leaf(
     let (style, names) = read(plan, b, value, first_tuple)?;
     let id = StyleId::from_bit(b.id as u32).expect("validated style");
     let mut first = Declaration {
-        text: styles::declaration(&style, id, plan)?,
+        text: styles::own_declaration(&style, id, plan)?,
         root_height: styles::root_value(&style),
+        opaque_background: id == StyleId::BackgroundColor && crate::ground::opaque(&style),
         paired: styles::paired_value(style.get(id)),
     };
     census.local_insets |= plan.facts.local_insets.get();
     let Some(name) = names.first().filter(|_| tuples.len() > 1) else {
+        crate::tint::apply(plan, id, &mut first.text);
         return Ok((first, !names.is_empty()));
     };
     let refuse = || {
@@ -481,13 +484,19 @@ pub(crate) fn leaf(
         first.paired |= styles::paired_value(other.get(id));
         arms.push((
             tuple,
-            styles::declaration(&other, id, plan).map_err(|_| refuse())?,
+            styles::own_declaration(&other, id, plan).map_err(|_| refuse())?,
         ));
     }
     census.local_insets |= plan.facts.local_insets.get();
     if arms.iter().all(|(_, css)| *css == first.text) {
+        crate::tint::apply(plan, id, &mut first.text);
         return Ok((first, true));
     }
+    // A role can color controls without defining its own input. Give fills a
+    // separate variable that falls back to inheritance in those modes.
+    let mixed = id == StyleId::AccentColor
+        && crate::tint::enabled(plan)
+        && arms.iter().any(|(_, css)| css.contains("--exact-accent"));
     let token = token_index(plan, name).ok_or_else(refuse)?;
     let row = &plan.theme[token];
     let property = styles::css_name(id);
@@ -502,7 +511,7 @@ pub(crate) fn leaf(
             "-{property}-{}",
             crate::chunk_api::digest(value.text().as_bytes())
         )
-    } else if Kind::of(row.kind) == Some(Kind::Type) {
+    } else if mixed || Kind::of(row.kind) == Some(Kind::Type) {
         format!("-{property}")
     } else {
         String::new()
@@ -522,7 +531,7 @@ pub(crate) fn leaf(
         stride *= count;
     }
     let namespace = census.fragment_mode.as_deref().unwrap_or("--exact-mode-");
-    let literal_window = census.literal_window.is_some();
+    let literal_window = census.literal_window.is_some() && !mixed;
     let var = if literal_window && token == 0 {
         format!("{namespace}{suffix}")
     } else {
@@ -551,7 +560,13 @@ pub(crate) fn leaf(
         } else {
             selector
         };
-        let rule = format!("{selector}{{{var}:{value}}}");
+        let rule = if mixed {
+            let fill =
+                crate::control_emission::choose(value.contains("--exact-accent"), "initial", value);
+            format!("{selector}{{{var}:{value};{var}-fill:{fill}}}")
+        } else {
+            format!("{selector}{{{var}:{value}}}")
+        };
         let old = census
             .mode_css
             .insert((format!("{selector}{suffix}"), token), rule.clone());
@@ -560,5 +575,10 @@ pub(crate) fn leaf(
         }
     }
     first.text = format!("{property}:var({var}{fallback});");
+    if mixed {
+        first.text += &crate::tint::fill(&format!("var({var}-fill,inherit)"));
+    } else {
+        crate::tint::apply(plan, id, &mut first.text);
+    }
     Ok((first, true))
 }

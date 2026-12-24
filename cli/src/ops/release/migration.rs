@@ -1,23 +1,23 @@
 //! Exact 2 source migration (LLP 1209.008 D4).
+use super::super::check::located;
 use super::*;
 
 pub fn migrate(request: &Request) -> Outcome {
     let inventory = request.flag("stability-inventory");
     let write = request.flag("write");
     let from_exact2 = write || (!inventory && request.flag("from-exact2"));
-    let refuse = |reason| Outcome::refused(vec![Diagnostic::new(ids::CHECK_FINDING, reason)]);
     let mut checklist = Vec::new();
     if write {
-        checklist = match rewrite(request) {
-            Ok(lines) => lines,
-            Err(message) => return refuse(message),
-        };
+        if let Err(findings) = rewrite(request, &mut checklist) {
+            return Outcome::refused(findings);
+        }
     } else if !inventory {
         checklist.extend(include_str!("migration.txt").lines().map(String::from));
         if from_exact2 {
             let project = request.cwd.join(request.target.as_deref().unwrap_or("."));
             if let Err(error) = migration_checklist(&project, &mut checklist) {
-                return refuse(format!("Cannot inspect {}: {error}", project.display()));
+                let message = format!("Cannot inspect {}: {error}", project.display());
+                return Outcome::refused(vec![Diagnostic::new(ids::CHECK_FINDING, message)]);
             }
         }
     }
@@ -38,31 +38,34 @@ pub fn migrate(request: &Request) -> Outcome {
     )
 }
 
-fn rewrite(request: &Request) -> Result<Vec<String>, String> {
-    let usage = "Run `exact migrate <file.contract> --write` on one source file.";
-    let file = request.target.as_deref().ok_or(usage)?;
+fn rewrite(request: &Request, checklist: &mut Vec<String>) -> Result<(), Vec<Diagnostic>> {
+    let refuse = |reason| vec![Diagnostic::new(ids::CHECK_FINDING, reason)];
+    let usage = || refuse("Run `exact migrate <file.contract> --write` on one source file.".into());
+    let file = request.target.as_deref().ok_or_else(usage)?;
     if !file.ends_with(".contract") || request.flag("stability-inventory") {
-        return Err(usage.into());
+        return Err(usage());
     }
     let path = request.cwd.join(file);
-    let before = std::fs::read_to_string(&path).map_err(|e| format!("{file}: {e}"))?;
+    let io = |e| refuse(format!("{file}: {e}"));
+    let before = std::fs::read_to_string(&path).map_err(io)?;
     let mut session = contract::CompileSession::new();
-    let render = |error| format!("{file}:{error}");
-    let after = session
-        .migrate_path_source(&path, &before)
-        .map_err(|es| es.into_iter().map(render).collect::<Vec<_>>().join("\n"))?;
+    let after = session.migrate_path_source(&path, &before).map_err(|es| {
+        let mut finding = located(file, &before);
+        es.into_iter()
+            .map(|e| finding(&e.into()))
+            .collect::<Vec<_>>()
+    })?;
     let action = if before == after {
         "unchanged"
     } else {
-        super::super::fmt::write_atomic_source(&path, after.as_bytes())
-            .map_err(|e| format!("{file}: {e}"))?;
+        super::super::fmt::write_atomic_source(&path, after.as_bytes()).map_err(io)?;
         "migrated"
     };
-    let mut checklist = vec![format!("{file}: {action}")];
+    checklist.push(format!("{file}: {action}"));
     if before.contains("task") {
         checklist.extend(session.migration_task_warnings(&path, [(path.clone(), before, after)]));
     }
-    Ok(checklist)
+    Ok(())
 }
 
 pub(super) fn migration_checklist(root: &Path, steps: &mut Vec<String>) -> std::io::Result<()> {
@@ -80,11 +83,11 @@ pub(super) fn migration_checklist(root: &Path, steps: &mut Vec<String>) -> std::
         let after = match session.migrate_path_source(&path, &source) {
             Ok(after) => after,
             Err(errors) => {
-                steps.extend(errors.into_iter().map(|e| format!("{file}:{e}")));
+                steps.extend(contract::migration_refusals(&file, &source, errors));
                 continue;
             }
         };
-        let music = "the sampler, transport, MIDI and sequence playback are unavailable in the beta. Keep these features on Exact 2.";
+        let music = "the sampler, transport, MIDI and sequence playback are unavailable in the beta. For timed samples on standalone iOS, Android and web, run `exact module install audio` and use `scheduleSounds`.";
         let start = steps.len();
         session.set_contract_overlay(&path, after.as_str());
         match session.compile_path_all(&path, false) {

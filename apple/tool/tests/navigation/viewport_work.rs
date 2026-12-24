@@ -432,14 +432,6 @@ fn check_bars(device: &mut Simulator, app: &str, contract: &str) -> Result<()> {
 #[test]
 #[ignore = "checks the mounted Duo Lab scroll view and controller on a simulator"]
 fn duo_scroll_policies_follow_the_controller_guide() -> Result<()> {
-    let product = build::build_app(
-        Options {
-            simulator: true,
-            development: false,
-            reference: false,
-        },
-        "duo-lab",
-    )?;
     let route = "/safe-areas/scroll-policies";
     // Button, UIKit adjustment raw value, authored margin, automatic indicators.
     let samples = [
@@ -459,14 +451,7 @@ fn duo_scroll_policies_follow_the_controller_guide() -> Result<()> {
         .iter()
         .map(|(label, ..)| json!({"press": label}))
         .collect();
-    let mut device = Simulator::named(&format!(
-        "fs-ios-duo-safe-area-parity-{}",
-        std::process::id()
-    ))?;
-    let record = super::walk(&mut device, &product, route, &steps, "");
-    device.delete()?;
-    let record = record?;
-    let states = record["walk"].as_array().unwrap();
+    let states = duo_presentations("safe-area-parity", route, &steps)?;
     assert_eq!(states.len(), samples.len());
     for (state, (button, mode, extra, automatic)) in states.iter().zip(samples) {
         assert_eq!(state["url"], route);
@@ -546,14 +531,6 @@ fn duo_scroll_rejects_missing_or_repeated_clearance() {
 #[test]
 #[ignore = "checks a selected UIKit list under a large title and the iOS 27 navigation item policy"]
 fn moving_edge_applies_bar_settings_and_moves_the_first_row_once() -> Result<()> {
-    let product = build::build_app(
-        Options {
-            simulator: true,
-            development: false,
-            reference: false,
-        },
-        "duo-lab",
-    )?;
     let route = "/safe-areas/moving-edge";
     let steps = [
         json!({"press":"Minimize the bar on scroll"}),
@@ -565,11 +542,7 @@ fn moving_edge_applies_bar_settings_and_moves_the_first_row_once() -> Result<()>
         json!({"scroll":"50"}),
         json!({"scroll":"100"}),
     ];
-    let mut device = Simulator::named(&format!("fs-ios-moving-edge-{}", std::process::id()))?;
-    let record = super::walk(&mut device, &product, route, &steps, "");
-    device.delete()?;
-    let record = record?;
-    let states = record["walk"].as_array().unwrap();
+    let states = duo_presentations("moving-edge", route, &steps)?;
     assert_eq!(states.len(), steps.len() + 1);
     // UIKit raw values for never/onScrollDown and enabled/disabled.
     let runtime = exact_apple_tool::simulator::pin().runtime;
@@ -617,7 +590,11 @@ fn moving_edge_applies_bar_settings_and_moves_the_first_row_once() -> Result<()>
             "step {i} row {row} {port:?}"
         );
     }
-    duo_navigation::titles_follow_the_controller()
+    duo_navigation::titles_follow_the_controller()?;
+    duo_navigation::toolbar_follows_the_controller()?;
+    duo_navigation::vertical_bar_follows_the_controller()?;
+    duo_navigation::strips_follow_the_controller()?;
+    duo_navigation::regions_follow_the_controller()
 }
 
 #[test]
@@ -727,7 +704,7 @@ fn duo_nested_sheets_follow_the_immediate_presenter() -> Result<()> {
         assert_eq!(state["modalDepth"], depth);
         let suffix = ["", "/outer", "/outer/inner"][depth];
         assert_eq!(state["url"], format!("{route}{suffix}"));
-        let labels = state["labels"].as_array().unwrap();
+        let labels = compact_sheet::sheet_readings(state, "sheet-nested-");
         assert_eq!(
             labels.iter().filter(|l| l["text"] == "holds").count(),
             4 + depth * 6,
@@ -817,7 +794,7 @@ fn duo_page_sheet_keeps_the_document_allocation() -> Result<()> {
     assert_eq!(states.len(), 5);
     let document = &states[0]["stack"]["frame"];
     for (index, state) in states.iter().enumerate() {
-        let labels = state["labels"].as_array().unwrap();
+        let labels = compact_sheet::sheet_readings(state, "sheet-page-");
         let check_size = |title: &str, bounds: &super::Value| {
             let (width, height) = labels
                 .iter()
@@ -923,11 +900,10 @@ fn a_cancelled_page_drag_requires_motion_and_stable_document_bounds() {
 fn duo_form_sheet_follows_the_window_edge() -> Result<()> {
     let route = "/safe-areas/sheet-form";
     let open = "Open the form sheet";
-    let steps = [json!({"press": open}), json!({"press": "Done"})];
-    let states = duo_presentations("form", route, &steps)?;
+    let states = fitted_sheet::form_states(route, open)?;
     assert_eq!(states.len(), 3);
     for (index, state) in states.iter().enumerate() {
-        let labels = state["labels"].as_array().unwrap();
+        let labels = compact_sheet::sheet_readings(state, "sheet-form-");
         assert!(
             !labels.iter().any(|l| l["text"] == "differs"),
             "step {index}: {state}"
@@ -984,6 +960,9 @@ fn duo_form_sheet_follows_the_window_edge() -> Result<()> {
 #[path = "duo_navigation.rs"]
 mod duo_navigation;
 
+#[path = "native_views.rs"]
+mod native_views;
+
 #[path = "duo_status_bar.rs"]
 mod duo_status_bar;
 
@@ -1020,7 +999,7 @@ fn duo_sheet_detents_follow_the_live_presentation() -> Result<()> {
     let medium = 4..typing;
     compact_sheet::check_medium(&states[medium.clone()]);
     for (index, state) in states.iter().enumerate() {
-        let labels = state["labels"].as_array().unwrap();
+        let labels = compact_sheet::sheet_readings(state, "sheet-detents-");
         assert!(
             !labels.iter().any(|l| l["text"] == "differs"),
             "step {index}: {labels:?}"
@@ -1124,41 +1103,8 @@ fn duo_sheet_buttons_move_the_same_controller() -> Result<()> {
         assert_eq!(states.len(), 5);
         check_scroll_transitions(&states);
         for (i, s) in states.iter().enumerate() {
-            let check_regions = |prefix: &str, source: &str| {
-                let expected: Vec<String> = serde_json::from_value(s[source].clone()).unwrap();
-                let labels = s["labels"].as_array().unwrap();
-                let count = if expected == ["Unavailable"] {
-                    "Unavailable".to_owned()
-                } else {
-                    expected.len().to_string()
-                };
-                assert!(
-                    labels
-                        .iter()
-                        .any(|label| label["testId"] == format!("{prefix}-regions")
-                            && label["text"] == format!("Reserved regions {count}")),
-                    "{name} {i} {source}"
-                );
-                let mut actual: Vec<_> = labels
-                    .iter()
-                    .filter(|l| {
-                        l["testId"]
-                            .as_str()
-                            .is_some_and(|id| id.starts_with(&format!("{prefix}-region-")))
-                    })
-                    .map(|l| {
-                        let words: Vec<_> =
-                            l["text"].as_str().unwrap().split_whitespace().collect();
-                        format!("{} {}", words[0], words[2])
-                    })
-                    .collect();
-                actual.sort();
-                if expected == ["Unavailable"] {
-                    assert!(actual.is_empty());
-                } else {
-                    assert_eq!(actual, expected, "{name} {i} {source}");
-                }
-            };
+            let check_regions =
+                |prefix, source| duo_navigation::check_regions(s, name, i, prefix, source);
             check_regions("page", "pageRegions");
             if (1..=3).contains(&i) {
                 check_regions(scroll.strip_suffix("-scroll").unwrap(), "sheetRegions");
@@ -1203,8 +1149,19 @@ fn duo_sheet_buttons_move_the_same_controller() -> Result<()> {
                 custom && i != 2,
                 "{name} {i}"
             );
-            let labels = s["labels"].as_array().unwrap();
+            let labels = compact_sheet::sheet_readings(s, "sheet-detents-");
             assert!(!labels.iter().any(|l| l["text"] == "differs"), "{name} {i}");
+            for root in ["sheet-detents", scroll.strip_suffix("-scroll").unwrap()] {
+                for edge in ["top", "right", "bottom", "left"] {
+                    let id = format!("{root}-root-{edge}-verdict");
+                    let label = labels.iter().find(|l| l["testId"] == id);
+                    assert_eq!(
+                        label.and_then(|l| l["text"].as_str()),
+                        Some("holds"),
+                        "{name} {i} {id}"
+                    );
+                }
+            }
         }
         assert_eq!(states[4]["modalDepth"], 0);
     }
@@ -1272,6 +1229,39 @@ fn duo_presentations(name: &str, route: &str, steps: &[super::Value]) -> Result<
         &[],
         |device, shot, record, i, _| {
             let step = steps.get(i);
+            if let Some(which) = step.and_then(|s| s["check-reach"].as_str()) {
+                return duo_navigation::reach::capture(
+                    device,
+                    &product.identifier,
+                    record,
+                    i,
+                    shot,
+                    which == "access",
+                );
+            }
+            if step.is_some_and(|s| s["check-photo"].is_string()) {
+                let [x, y, w, h]: Frame = serde_json::from_value(
+                    record["walk"][i]["artLayout"]["sa-extend-picture"].clone(),
+                )
+                .unwrap();
+                let source = format!(
+                    r#"import XCTest
+final class Observe: XCTestCase {{
+  @MainActor func testDuoPhoto() {{
+    let app = XCUIApplication(bundleIdentifier: "{}")
+    let image = app.images["Alpine water"]
+    XCTAssertTrue(image.waitForExistence(timeout: 5))
+    XCTAssertEqual(image.frame.minX, {x}, accuracy: 0.5)
+    XCTAssertEqual(image.frame.minY, {y}, accuracy: 0.5)
+    XCTAssertEqual(image.frame.width, {w}, accuracy: 0.5)
+    XCTAssertEqual(image.frame.height, {h}, accuracy: 0.5)
+  }}
+}}"#,
+                    product.identifier
+                );
+                drag_ui::run_xctest(device, "testDuoPhoto", &source)?;
+                return device.screenshot(shot).map(Some);
+            }
             if step.is_some_and(|s| s["sheet-note"].is_string()) {
                 let before = device.screenshot(shot)?;
                 compact_sheet::type_note(device, &product.identifier)?;
@@ -1332,6 +1322,20 @@ final class Observe: XCTestCase {{
             Ok(None)
         },
     );
+    let result = result.and_then(|record| {
+        if steps
+            .first()
+            .is_some_and(|s| s["check-sheet-access"].is_string())
+        {
+            compact_sheet::replay_buttons(
+                &device,
+                &product.identifier,
+                record["walk"].as_array().unwrap(),
+                name == "custom",
+            )?;
+        }
+        Ok(record)
+    });
     device.delete()?;
     Ok(serde_json::from_value(result?["walk"].take()).unwrap())
 }

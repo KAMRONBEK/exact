@@ -82,11 +82,6 @@ where
         Ok(())
     }
 
-    /// Journal entries kept by the session across style snapshots.
-    pub fn session_journal(&self) -> &[String] {
-        self.session.as_ref().map_or(&[], Session::journal)
-    }
-
     /// Drain pending host commands emitted by committed actions.
     pub fn drain_session_commands(&mut self) -> Vec<(String, Vec<Value>)> {
         self.session
@@ -121,9 +116,9 @@ where
                 fix: "reload into a fresh session",
             });
         }
-        self.admitted.reload_router = Some(Box::new(router));
+        self.admitted.development.get_or_insert_default().router = Some(router);
         let opened = self.open_with_seed(url, None);
-        self.admitted.reload_router = None;
+        self.admitted.development.get_or_insert_default().router = None;
         opened
     }
 

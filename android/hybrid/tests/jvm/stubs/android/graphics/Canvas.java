@@ -55,6 +55,10 @@ public class Canvas {
         return false;
     }
 
+    public void concat(Matrix matrix) {}
+
+    public void drawRenderNode(RenderNode node) {}
+
     public int save() {
         int count = stack.size() + 1;
         stack.push(new Frame(matrix, clipL, clipT, clipR, clipB, null, 255));
@@ -84,6 +88,10 @@ public class Canvas {
         }
     }
 
+    public void getMatrix(Matrix out) {
+        out.set(matrix);
+    }
+
     public void translate(float dx, float dy) {
         matrix.preTranslate(dx, dy);
     }
@@ -106,8 +114,42 @@ public class Canvas {
         return clipR > clipL && clipB > clipT;
     }
 
+    public boolean clipRect(RectF rect) {
+        return clipRect(rect.left, rect.top, rect.right, rect.bottom);
+    }
+
     public boolean clipPath(Path path) {
         throw new UnsupportedOperationException("Use a recording canvas for path clips");
+    }
+
+    public void drawCircle(float cx, float cy, float radius, Paint paint) {
+        Matrix inv = new Matrix();
+        if (!matrix.invert(inv)) return;
+        RectF mapped = new RectF(cx - radius, cy - radius, cx + radius, cy + radius);
+        matrix.mapRect(mapped);
+        int x0 = Math.max(0, (int) Math.floor(Math.max(mapped.left, clipL)));
+        int y0 = Math.max(0, (int) Math.floor(Math.max(mapped.top, clipT)));
+        int x1 = Math.min(width, (int) Math.ceil(Math.min(mapped.right, clipR)));
+        int y1 = Math.min(height, (int) Math.ceil(Math.min(mapped.bottom, clipB)));
+        int solidColor = paint != null ? paint.getColor() : 0;
+        float r2 = radius * radius;
+        float[] pt = new float[2];
+        for (int y = y0; y < y1; y++) {
+            for (int x = x0; x < x1; x++) {
+                pt[0] = x + 0.5f;
+                pt[1] = y + 0.5f;
+                inv.mapPoints(pt);
+                float dx = pt[0] - cx;
+                float dy = pt[1] - cy;
+                if (dx * dx + dy * dy > r2) continue;
+                int idx = y * width + x;
+                activePixels[idx] = blendSrcOver(activePixels[idx], solidColor);
+            }
+        }
+    }
+
+    public void drawArc(float left, float top, float right, float bottom, float start, float sweep, boolean useCenter, Paint paint) {
+        throw new UnsupportedOperationException("Record arcs in the test canvas");
     }
 
     public void drawRect(float left, float top, float right, float bottom, Paint paint) {

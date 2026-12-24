@@ -3,6 +3,9 @@
 //! Consumed by `lex_raw`, `lexer`, `parser`, `cst`, and `contract_lower::editor_grammar`
 //! so keywords, physical units, operators, and pseudo-names never drift.
 
+/// The identity suffix on a `for` or a component call.
+pub(crate) const VIEW_KEY: &str = "key";
+
 /// Authoritative Contract Slate v1 structural, declaration, and expression keywords (`LLP 1248`).
 ///
 /// Excludes non-keywords (`null`) and retired keywords (`out`, `shape`, `and`, `or`, `not`).
@@ -15,6 +18,7 @@ pub const KEYWORDS: &[&str] = &[
     "as",
     "assert",
     "atom",
+    "bind",
     "by",
     "case",
     "chrome",
@@ -40,7 +44,7 @@ pub const KEYWORDS: &[&str] = &[
     "in",
     "inject",
     "is",
-    "key",
+    VIEW_KEY,
     "keyframes",
     "let",
     "limit",

@@ -429,7 +429,7 @@ fn specialize(
     Some(Code { offset, len })
 }
 
-fn is_prop(binding: &exact_plan::BindingsRow, id: PropId) -> bool {
+pub(crate) fn is_prop(binding: &exact_plan::BindingsRow, id: PropId) -> bool {
     binding.kind == BindingKind::Prop && binding.id == id as u16
 }
 
@@ -756,6 +756,21 @@ fn stylesheet(plan: &Plan) -> String {
     }
 
     css
+}
+
+// Row exclusion reads inline visibility. Separator placement needs the
+// original padding and gap expressions to prove that its offsets are fixed.
+pub(crate) fn needs_row_style(plan: &Plan, site: usize, style: StyleId) -> bool {
+    if !matches!(
+        style,
+        StyleId::Display | StyleId::Visibility | StyleId::PaddingBottom | StyleId::ColumnGap
+    ) {
+        return false;
+    }
+    let part = part(plan, site);
+    part.role == Some("listitem")
+        || part.wrapper.is_some()
+        || marked(plan, &plan.node(NodesId(site as u32)))
 }
 
 fn marked(plan: &Plan, node: &NodesRow) -> bool {

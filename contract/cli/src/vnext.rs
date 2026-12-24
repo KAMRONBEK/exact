@@ -84,19 +84,21 @@ impl EvalScope for PureAssertScope<'_> {
     }
 }
 
-/// Leave a delay that depends on session input to the turn that arms the task.
+/// Leave a delay that depends on session input to the turn that arms the task. `tasks` is
+/// [`contract_lower::LowerCapture::delays`].
 pub(crate) fn check_delays(
     plan: &Plan,
-    root: &Component,
+    tasks: &[contract_syntax::Task],
 ) -> Result<(), Vec<contract_lower::LowerError>> {
     let mut scope = PureAssertScope::new(plan);
     scope.delay_depth = Some(0);
-    for row in &plan.timer_delays {
+    debug_assert_eq!(plan.timer_delays.len(), tasks.len());
+    for (row, task) in plan.timer_delays.iter().zip(tasks) {
         let Ok(steps) = exact_core_eval::lower(plan.code(row.delay)) else {
             continue;
         };
         if let Ok(Value::Number(ms)) = exact_core_eval::run(&steps, plan, &mut scope) {
-            contract_lower::timer_interval(&root.tasks[row.timer.0 as usize], ms)?;
+            contract_lower::timer_interval(task, ms)?;
         }
     }
     Ok(())
@@ -273,11 +275,17 @@ pub fn previews_json(file: &File) -> serde_json::Value {
     serde_json::json!({ "previews": items })
 }
 
+fn checked_types(file: &File) -> Result<contract_types::Types, Vec<contract_types::TypeError>> {
+    contract_syntax::inline::or_shared(file, |file| {
+        contract_types::check_all(file, false, contract_lower::tags::style, None).map(|c| c.types)
+    })
+}
+
 /// Answer *"why does `<query>` have its value/type?"* with structured dependency provenance
 /// over a single already-parsed [`File`].
 pub fn why_json(file: &File, query: &str) -> serde_json::Value {
-    let checked = contract_types::check_all(file, false, contract_lower::tags::style, None).ok();
-    let matches = collect_why_matches(file, checked.as_ref().map(|c| &c.types), None, query);
+    let types = checked_types(file).ok();
+    let matches = collect_why_matches(file, types.as_ref(), None, query);
     serde_json::json!({
         "query": query,
         "matches": matches,
@@ -347,29 +355,22 @@ pub fn why_path_json(path: &Path, query: &str, stdin_src: Option<&str>) -> serde
                         .unwrap_or_else(|_| serde_json::json!({ "message": e.to_string() }))
                 })
                 .collect();
-            let checked =
-                match contract_types::check_all(&file, false, contract_lower::tags::style, None) {
-                    Ok(c) => Some(c),
-                    Err(te) => {
-                        for err in te {
+            let types =
+                checked_types(&file)
+                    .map_err(|refused| {
+                        for err in refused {
                             let ce = srcs.resolve(CompileError::from(err));
                             errors.push(serde_json::from_str(&ce.to_json()).unwrap_or_else(
                                 |_| serde_json::json!({ "message": ce.to_string() }),
                             ));
                         }
-                        None
-                    }
-                };
+                    })
+                    .ok();
             let prov = ProvenanceCtx {
                 sources: &srcs,
                 app_root: &app_root,
             };
-            let matches = collect_why_matches(
-                &file,
-                checked.as_ref().map(|c| &c.types),
-                Some(&prov),
-                query,
-            );
+            let matches = collect_why_matches(&file, types.as_ref(), Some(&prov), query);
             let partial = !errors.is_empty();
             let mut out = serde_json::json!({
                 "query": query,
@@ -440,6 +441,15 @@ fn attach_span(obj: &mut serde_json::Value, span: Span, prov: Option<&Provenance
     obj["end_col"] = serde_json::json!(span.end_col);
 }
 
+pub(crate) fn providers(
+    c: &Component,
+) -> impl Iterator<Item = (&'static str, &contract_syntax::Binding)> {
+    c.provides
+        .iter()
+        .map(|b| ("provide", b))
+        .chain(c.exposes.iter().map(|b| ("slot", b)))
+}
+
 fn collect_why_matches(
     file: &File,
     types: Option<&Types>,
@@ -452,7 +462,7 @@ fn collect_why_matches(
     let mut providers_of: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut injectors_of: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for c in &file.components {
-        for p in &c.provides {
+        for p in c.provider_bindings() {
             providers_of
                 .entry(p.name.clone())
                 .or_default()
@@ -671,6 +681,10 @@ fn collect_why_matches(
                 "actions": c.actions.iter().map(|a| a.name.clone()).collect::<Vec<_>>(),
                 "renderedBy": rendered_by,
             });
+            if !c.exposes.is_empty() {
+                item["exposes"] =
+                    serde_json::json!(c.exposes.iter().map(|b| &b.name).collect::<Vec<_>>());
+            }
             attach_span(&mut item, c.span, prov);
             matches.push(item);
         }
@@ -713,10 +727,10 @@ fn collect_why_matches(
                 matches.push(item);
             }
         }
-        for b in &c.provides {
+        for (kind, b) in providers(c) {
             if b.name == query || format!("{}.{}", c.name, b.name) == query {
                 let mut item = serde_json::json!({
-                    "kind": "provide",
+                    "kind": kind,
                     "component": c.name,
                     "name": b.name,
                     "reads": collect_ident_refs(&b.expr),
@@ -853,7 +867,7 @@ fn collect_why_matches(
                     "refreshes": refreshes.into_iter().collect::<Vec<_>>(),
                     "reads": reads.into_iter().collect::<Vec<_>>(),
                     "invokedBy": component_readers(c, &a.name),
-                    "injectedBy": c.provides.iter()
+                    "injectedBy": c.provider_bindings()
                         .filter(|b| collect_ident_refs(&b.expr).iter().any(|id| id == &a.name))
                         .flat_map(|b| injectors_of.get(&b.name).cloned().unwrap_or_default())
                         .collect::<Vec<_>>(),
@@ -1159,9 +1173,9 @@ fn component_blast_radius(
                 queue.push(r.name.clone());
             }
         }
-        for b in &c.provides {
+        for (kind, b) in providers(c) {
             if collect_ident_refs(&b.expr).iter().any(|n| n == &sym) {
-                blast.insert(format!("{}.provide:{}", c.name, b.name));
+                blast.insert(format!("{}.{kind}:{}", c.name, b.name));
                 if let Some(injs) = injectors_of.get(&b.name) {
                     for inj_comp in injs {
                         blast.insert(format!("{inj_comp}.inject:{}", b.name));
@@ -1222,9 +1236,9 @@ fn component_readers(c: &contract_syntax::Component, target: &str) -> Vec<String
             readers.push(format!("resource:{}", r.name));
         }
     }
-    for p in &c.provides {
+    for (kind, p) in providers(c) {
         if collect_ident_refs(&p.expr).iter().any(|n| n == target) {
-            readers.push(format!("provide:{}", p.name));
+            readers.push(format!("{kind}:{}", p.name));
         }
     }
     for t in &c.tasks {

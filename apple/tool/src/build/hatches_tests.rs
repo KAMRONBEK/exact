@@ -361,9 +361,9 @@ let exactModule: ExactModule.Type = DualLegacyModule.self
             let access_swift = dir.join("SceneAccessibility.swift");
             std::fs::write(&access_swift, exact_scene::ACCESSIBILITY_SWIFT).unwrap();
             sources.push(access_swift);
-            sources.push(r.join("apple/swift/Accessibility.swift"));
+            sources.push(r.join("apple/accessibility/Accessibility.swift"));
             sources.push(r.join("apple/swift/Dialogs.swift"));
-            sources.push(r.join("apple/swift/TestIdentifiers.swift"));
+            sources.push(r.join("apple/accessibility/TestIdentifiers.swift"));
             super::super::captured_inputs::emit_field_entries(
                 &mut sources,
                 &mut bridge,
@@ -499,4 +499,45 @@ let exactModule: ExactModule.Type = DualLegacyModule.self
             "removed legacy symbols must not exist ({tag})"
         );
     }
+}
+
+#[test]
+fn scroll_edge_bar_uses_a_hatch_without_an_app_module() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::write(app.join("app.json"),
+        r#"{"name":"Bars","app":{"id":"dev.exact.bars","name":"Bars"},"data":["edge"],"hatches":{"scroll-edge-bar":["ios"]}}"#).unwrap();
+    let entry = app.join("app.contract");
+    std::fs::write(
+        &entry,
+        r#"routes nav:
+  home "/"
+component App:
+  action goBack:
+    nav = back(nav)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="goBack":
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=`${entry.id}` navigationScroll="items":
+          header:
+            text "Bars" role="heading" aria-level=2
+          scroll id="items" height=200:
+            text "Body"
+          row hatch="scroll-edge-bar" data-edge="top":
+            text "Filters"
+"#,
+    )
+    .unwrap();
+    let plan = contract::compile_path(&entry).unwrap();
+    let mut own = Selected::of(&BuildAction::Link);
+    own.select_plan_providers(&plan, &serde_json::Value::Null, app, (false, false, false))
+        .unwrap();
+    assert!(!own.packages.has_hatches());
+    assert!(own.is_core());
+    assert!(
+        own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true)
+            .hatches
+    );
+    let (header, swift) = own.scene_headers(false, false, true, false, false);
+    assert!(header.contains("ExactSceneHatch") && swift.contains("case `hatch`"));
 }

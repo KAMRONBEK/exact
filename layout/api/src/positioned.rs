@@ -51,6 +51,50 @@ pub fn inset_modified_axis(bound: U, lo: U, hi: U, reverse: bool) -> (U, U) {
     (lo, (bound - lo - hi).max(Z))
 }
 
+impl GridAlignment {
+    /// Whether an absolute box that overflows the space between its insets moves back
+    /// towards its containing block: any alignment but `normal`, unless it is `safe` or `unsafe`.
+    fn limits_overflow(self) -> bool {
+        !matches!(
+            self,
+            Self::Standard(AlignSelf::Auto | AlignSelf::Normal)
+                | Self::Safe(_)
+                | Self::Unsafe(_)
+                | Self::SelfStart { safe: true }
+                | Self::SelfEnd { safe: true }
+                | Self::Left { safe: true }
+                | Self::Right { safe: true }
+        )
+    }
+}
+
+/// The aligned `shift` of a margin box from the low edge of its space between two
+/// insets, which leave `lo` and `hi` of the containing block outside it. A box larger
+/// than that space (negative `spare`) stays inside the space and the containing block
+/// taken together, and at their start edge if it is larger than both. It may pass the edge
+/// that a scroll container scrolls to: its low one if `scrolls` is true (CSS Align 3 §4.4).
+pub fn abspos_overflow_shift(
+    align: GridAlignment,
+    shift: U,
+    spare: U,
+    [lo, hi]: [U; 2],
+    reverse: bool,
+    scrolls: Option<bool>,
+) -> U {
+    if spare >= Z || !align.limits_overflow() {
+        return shift;
+    }
+    let first = (scrolls != Some(true)).then(|| lo.min(Z) - lo);
+    let last = (scrolls != Some(false)).then(|| spare - (hi.min(Z) - hi));
+    let after = |shift: U| first.map_or(shift, |first| shift.max(first));
+    let before = |shift: U| last.map_or(shift, |last| shift.min(last));
+    if reverse {
+        before(after(shift))
+    } else {
+        after(before(shift))
+    }
+}
+
 /// Return one of a pair of automatic margins. Pass `true` when measuring
 /// from the child's logical end. That end takes any remaining layout unit,
 /// including a negative one.
@@ -69,24 +113,36 @@ pub struct PositionedMargins {
 }
 
 impl BoxStyle {
+    /// The viewport handles any out-of-flow descendant exported past this box.
+    pub fn contains_positioned(&self, child: Position) -> bool {
+        self.contains_fixed || (child != Position::Fixed && self.position != Position::Static)
+    }
+
     /// Block and flex can fill the space between opposing insets directly
     /// only when neither axis needs a content fit or an alignment offset.
     pub fn has_simple_absolute_sizing(&self) -> bool {
+        self.is_simple_absolute_but_for_alignment()
+            && [0, 1]
+                .into_iter()
+                .all(|axis| match abspos_self_alignment(self, axis) {
+                    GridAlignment::Standard(AlignSelf::Auto | AlignSelf::Normal) => true,
+                    // Between two insets, a stretched box can overflow and move.
+                    GridAlignment::Standard(AlignSelf::Stretch) => {
+                        let [low, high] = [[3, 1], [0, 2]][axis];
+                        self.inset[low] == LengthValue::Auto
+                            || self.inset[high] == LengthValue::Auto
+                    }
+                    _ => false,
+                })
+    }
+
+    pub fn is_simple_absolute_but_for_alignment(&self) -> bool {
         self.position == Position::Absolute
             && self.writing == Writing::default()
             && self.aspect_ratio.is_none()
             && self.block.is_none()
             && !self.margin.contains(&LengthValue::Auto)
-            && [0, 1].into_iter().all(|axis| {
-                !self.uses_stretch(axis)
-                    && !self.uses_intrinsic_keyword(axis)
-                    && matches!(
-                        abspos_self_alignment(self, axis),
-                        GridAlignment::Standard(
-                            AlignSelf::Auto | AlignSelf::Normal | AlignSelf::Stretch
-                        )
-                    )
-            })
+            && (0..2).all(|axis| !self.uses_stretch(axis) && !self.uses_intrinsic_keyword(axis))
     }
 
     /// Resolve insets against the cleared padding box. Subtract clearance
@@ -274,8 +330,7 @@ impl PositionedFit {
                     .expect("measured positioned content");
                 space.fix_positioned_inline(style, size, fit.block);
             } else {
-                space.available[0] =
-                    Available::Definite(offer.min(sizes.max_content).max(sizes.min_content));
+                space.available[0] = Available::Definite(sizes.fit(space.available[0]));
             }
             return None;
         }

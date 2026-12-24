@@ -194,6 +194,7 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     // Apple, Swift, and Exact modules imported by the Apple host sources.
     "AVFoundation",
     "AVKit",
+    "Accelerate",
     "Accessibility",
     "AppKit",
     "AuthenticationServices",
@@ -250,8 +251,7 @@ fn apfs_fold(s: &str) -> String {
 
 /// Reject characters forbidden in XML 1.0 property lists (P13).
 pub fn validate_plist_xml_string(key: &str, value: &str) -> Result<(), String> {
-    for c in value.chars() {
-        let code = c as u32;
+    for code in value.chars().map(u32::from) {
         let allowed = matches!(
             code,
             0x09 | 0x0A | 0x0D | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
@@ -389,6 +389,7 @@ pub struct PlistOptions {
     pub multiple_scenes: bool,
     pub icon_files: Vec<String>,
     pub asset_icon: Option<String>,
+    pub alternate_icons: Vec<String>,
     pub app_fonts: Vec<String>,
     pub background_modes: Vec<String>,
     pub background_task_identifiers: Vec<String>,
@@ -423,12 +424,47 @@ pub(crate) fn strings(value: &Value) -> impl Iterator<Item = &str> {
     entries(value).iter().filter_map(Value::as_str)
 }
 
+fn invalid_manifest(message: impl Into<String>) -> StampError {
+    StampError::new("stamp.invalid-manifest", message)
+}
+
 impl PlistOptions {
-    /// Apply the app's iOS preferences in both linked and stamped bundles.
-    pub fn with_app_preferences(mut self, manifest: &contract::Manifest) -> Self {
-        self.status_bar_hidden = manifest.json["host"]["ios"]["statusBarHidden"]
+    /// Apply the manifest settings common to linked apps and stamped hosts.
+    pub fn with_manifest(mut self, manifest: &contract::Manifest) -> Result<Self, StampError> {
+        let ios = &manifest.json["host"]["ios"];
+        self.device_family = match entries(&ios["deviceFamily"]) {
+            [] => self.device_family,
+            family => family
+                .iter()
+                .map(|item| match item.as_str() {
+                    Some("iphone") => Ok(1),
+                    Some("ipad") => Ok(2),
+                    _ => Err(invalid_manifest(
+                        "Use iphone or ipad in host.ios.deviceFamily.",
+                    )),
+                })
+                .collect::<Result<_, _>>()?,
+        };
+        let ats = &ios["appTransportSecurity"];
+        self.local_network_usage = ios["localNetworking"].as_str().map(str::to_owned);
+        if let Some(text) = &self.local_network_usage {
+            validate_plist_xml_string("host.ios.localNetworking", text)
+                .map_err(invalid_manifest)?;
+        }
+        self.allows_local_networking = ats["allowsLocalNetworking"]
             .as_bool()
-            .unwrap_or(false);
+            .unwrap_or(self.local_network_usage.is_some());
+        self.allows_arbitrary_loads = ats["allowsArbitraryLoads"].as_bool().unwrap_or(false);
+        self.with_app_preferences(manifest)
+            .with_url_schemes(manifest)
+            .with_open_url_schemes(manifest)
+            .with_background_tasks(manifest)
+    }
+
+    /// Read the app's status bar, orientation and spoken names.
+    pub fn with_app_preferences(mut self, manifest: &contract::Manifest) -> Self {
+        let ios = &manifest.json["host"]["ios"];
+        self.status_bar_hidden = ios["statusBarHidden"].as_bool().unwrap_or(false);
         self.orientations = phone_orientations(manifest.json["orientation"].as_str())
             .iter()
             .map(|word| (*word).to_owned())
@@ -667,11 +703,22 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
         &opts.background_task_identifiers,
     );
     if let Some(name) = &opts.asset_icon {
-        let _ = writeln!(
-            w.0,
-            "<key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconName</key><string>{}</string></dict></dict>",
-            xml_escape(name)
-        );
+        let mut icons = XmlPlist("<dict><key>CFBundlePrimaryIcon</key><dict>".into());
+        icons.str_entry("CFBundleIconName", name);
+        icons.0.push_str("</dict>");
+        if !opts.alternate_icons.is_empty() {
+            icons.0.push_str("<key>CFBundleAlternateIcons</key><dict>");
+            for alternate in &opts.alternate_icons {
+                let _ = write!(icons.0, "<key>{}</key><dict>", xml_escape(alternate));
+                icons.str_entry("CFBundleIconName", alternate);
+                icons.0.push_str("</dict>");
+            }
+            icons.0.push_str("</dict>");
+        }
+        let _ = writeln!(w.0, "<key>CFBundleIcons</key>{}</dict>", icons.0);
+        if !opts.alternate_icons.is_empty() && opts.device_family.contains(&2) {
+            let _ = writeln!(w.0, "<key>CFBundleIcons~ipad</key>{}</dict>", icons.0);
+        }
     } else if !opts.icon_files.is_empty() {
         w.0.push_str("<key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array>");
         w.strings(&opts.icon_files);
@@ -679,11 +726,11 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
     }
     if opts.allows_local_networking || opts.allows_arbitrary_loads {
         w.0.push_str("<key>NSAppTransportSecurity</key><dict>");
-        if opts.allows_local_networking {
-            w.bool_entry("NSAllowsLocalNetworking", true);
-        }
+        // iOS ignores NSAllowsArbitraryLoads when NSAllowsLocalNetworking is present.
         if opts.allows_arbitrary_loads {
             w.bool_entry("NSAllowsArbitraryLoads", true);
+        } else {
+            w.bool_entry("NSAllowsLocalNetworking", true);
         }
         w.0.push_str("</dict>");
     }
@@ -704,6 +751,10 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
 
 pub const APPLE_SIGN_IN: &str = "signin.apple";
 
+pub fn requires_healthkit(name: &str) -> bool {
+    matches!(name, "device.health-read" | "device.health-write")
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct Entitlements {
@@ -718,14 +769,30 @@ pub struct Entitlements {
     #[serde(rename = "com.apple.developer.applesignin")]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     apple_sign_in: Vec<String>,
+    #[serde(
+        rename = "com.apple.developer.healthkit",
+        default,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub healthkit: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     aps_environment: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keychain_access_groups: Vec<String>,
+    #[serde(
+        rename = "com.apple.security.application-groups",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub application_groups: Vec<String>,
 }
 
 pub fn associated_domains(manifest: &contract::Manifest) -> impl Iterator<Item = &str> {
     strings(&manifest.json["host"]["ios"]["associatedDomains"])
+}
+
+pub fn share_group(identifier: &str) -> String {
+    format!("group.{identifier}.share")
 }
 
 impl Entitlements {
@@ -746,12 +813,33 @@ impl Entitlements {
         let group = (local_modules || account_origin).then(|| application_identifier.clone());
         Self {
             keychain_access_groups: group.into_iter().collect(),
+            application_groups: if manifest.json.get("share_target").is_some() {
+                vec![share_group(identifier)]
+            } else {
+                Vec::new()
+            },
             application_identifier,
             team: "$(TeamIdentifier)".into(),
             get_task_allow: device && development,
             apple_sign_in: Vec::new(),
+            healthkit: false,
             aps_environment: None,
             associated_domains: associated_domains(manifest).map(str::to_owned).collect(),
+        }
+    }
+
+    /// The extension can deliver text but cannot use the app's account or push grants.
+    pub fn share_extension(&self) -> Self {
+        Self {
+            application_identifier: format!("{}.share", self.application_identifier),
+            team: self.team.clone(),
+            get_task_allow: self.get_task_allow,
+            application_groups: self.application_groups.clone(),
+            associated_domains: Vec::new(),
+            apple_sign_in: Vec::new(),
+            healthkit: false,
+            keychain_access_groups: Vec::new(),
+            aps_environment: None,
         }
     }
 
@@ -785,7 +873,14 @@ impl Entitlements {
             w.str_entry("aps-environment", environment);
         }
         w.str_array("com.apple.developer.applesignin", &self.apple_sign_in);
+        if self.healthkit {
+            w.bool_entry("com.apple.developer.healthkit", true);
+        }
         w.str_array("keychain-access-groups", &self.keychain_access_groups);
+        w.str_array(
+            "com.apple.security.application-groups",
+            &self.application_groups,
+        );
         format!("{PLIST_HEADER}\n<dict>\n{}</dict>\n</plist>\n", w.0)
     }
 }
@@ -942,38 +1037,17 @@ pub(crate) fn options_from_manifest(
     let bundle_id = overrides
         .bundle_id
         .or_else(|| bundle_id_override(manifest))
-        .unwrap_or(&manifest.id)
-        .to_owned();
-    validate_bundle_id(&bundle_id)?;
+        .unwrap_or(&manifest.id);
+    validate_bundle_id(bundle_id)?;
     let (short_version, build_version) = overrides.versions(manifest)?;
 
     let ios = &manifest.json["host"]["ios"];
     let (display_key, display_raw) = manifest_display_entry(manifest);
-    validate_plist_xml_string(display_key, display_raw)
-        .map_err(|msg| StampError::new("stamp.invalid-manifest", msg))?;
+    validate_plist_xml_string(display_key, display_raw).map_err(invalid_manifest)?;
     validate_plist_xml_string(manifest_name_key(manifest), &manifest.name)
-        .map_err(|msg| StampError::new("stamp.invalid-manifest", msg))?;
-    validate_plist_xml_string("CFBundleExecutable", executable_name)
-        .map_err(|msg| StampError::new("stamp.invalid-manifest", msg))?;
-    let minimum_os = minimum_os(
-        manifest,
-        sdk.as_ref().map(|s| s.minimum_os_version.as_str()),
-    )?;
-
-    let device_family = match entries(&ios["deviceFamily"]) {
-        [] => vec![1, 2],
-        arr => arr
-            .iter()
-            .map(|item| match item.as_str() {
-                Some("iphone") => Ok(1u8),
-                Some("ipad") => Ok(2u8),
-                other => Err(StampError::new(
-                    "stamp.invalid-manifest",
-                    format!("invalid deviceFamily: {other:?}"),
-                )),
-            })
-            .collect::<Result<Vec<_>, _>>()?,
-    };
+        .map_err(invalid_manifest)?;
+    validate_plist_xml_string("CFBundleExecutable", executable_name).map_err(invalid_manifest)?;
+    let host_minimum = sdk.as_ref().map(|s| s.minimum_os_version.as_str());
 
     let user_interface_style = match manifest.json["userInterfaceStyle"].as_str() {
         Some("light") => Some("Light".into()),
@@ -984,33 +1058,20 @@ pub(crate) fn options_from_manifest(
     let game_mode = ios["gameMode"]
         .as_bool()
         .unwrap_or_else(|| category.as_deref().is_some_and(|c| c.contains("games")));
-    let ats = &ios["appTransportSecurity"];
-    let local_network_usage = ios["localNetworking"].as_str().map(str::to_owned);
-    let allows_local_networking = ats["allowsLocalNetworking"]
-        .as_bool()
-        .unwrap_or(local_network_usage.is_some());
-    let allows_arbitrary_loads = ats["allowsArbitraryLoads"].as_bool().unwrap_or(false);
     PlistOptions {
         display_name: Some(display_raw.to_owned()),
         executable_name: executable_name.into(),
         short_version,
         build_version,
-        minimum_os,
-        device_family,
+        minimum_os: minimum_os(manifest, host_minimum)?,
         user_interface_style,
         category,
-        allows_local_networking,
-        allows_arbitrary_loads,
-        local_network_usage,
         high_refresh: game_mode,
         game_mode,
         sdk,
         ..PlistOptions::minimal(bundle_id, &manifest.name)
     }
-    .with_app_preferences(manifest)
-    .with_url_schemes(manifest)
-    .with_open_url_schemes(manifest)
-    .with_background_tasks(manifest)
+    .with_manifest(manifest)
 }
 
 fn parse_ver(s: &str) -> [u32; 3] {

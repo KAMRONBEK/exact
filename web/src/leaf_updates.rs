@@ -1,5 +1,4 @@
 //! Scalar leaves update through the same prepared rows and DOM patcher.
-use crate::active::events::replace_once as hook;
 use crate::events::Template;
 use crate::{active, plan::Plan, projection::props};
 use exact_kernel_style::PropId;
@@ -148,8 +147,38 @@ pub(crate) fn slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
         eligible
     })
 }
+/// Whether the script updates leaves. The pages of a split share the answer.
 pub(crate) fn enabled(plan: &Plan) -> bool {
-    !crate::viewport_list::enabled(plan) && crate::bindings::scoped(plan) && !slots(plan).is_empty()
+    !crate::viewport_list::enabled(plan)
+        && crate::bindings::scoped(plan)
+        && !row_slots(plan).is_empty()
+}
+/// Whether the rows of this view leave a slot to its leaves. A view that gets leaf updates only
+/// because another page needs them still redraws its rows.
+pub(crate) fn left_to_leaves(plan: &Plan, slot: u32) -> bool {
+    enabled(plan)
+        && plan.facts.own_instances.get().is_none_or(|own| *own)
+        && row_slots(plan).contains(&slot)
+}
+/// The slots that some page leaves to its leaves. A row that several pages show must be a leaf on
+/// all of them or on none. If one of them would redraw it, the slots of such rows stay out.
+fn row_slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
+    plan.facts.leaf_row_slots.get_or_init(|| {
+        let mut left = slots(plan).clone();
+        let agree = |plan| {
+            crate::bindings::app_needs_instances(plan) || crate::regions::every_page_lists(plan)
+        };
+        if plan.facts.tx_split && !left.is_empty() && !agree(plan) {
+            let shared = plan.nodes.iter();
+            for node in shared.filter(|node| !crate::regions::one_page(plan, node.arm)) {
+                for binding in crate::plan::bindings(plan, &node) {
+                    let read = active::access(plan, binding.expr, Opcode::LoadSlot);
+                    left.retain(|slot| !read.contains(slot));
+                }
+            }
+        }
+        left
+    })
 }
 pub(crate) fn indices(plan: &Plan, codes: &[exact_plan::Code]) -> Vec<usize> {
     if !enabled(plan) {
@@ -159,34 +188,32 @@ pub(crate) fn indices(plan: &Plan, codes: &[exact_plan::Code]) -> Vec<usize> {
         .iter()
         .flat_map(|code| active::access(plan, *code, Opcode::LoadSlot))
         .collect::<BTreeSet<_>>();
-    slots(plan)
-        .intersection(&read)
+    read.into_iter()
+        .filter(|id| left_to_leaves(plan, *id))
         .map(|id| {
             crate::resource::slots(plan)
-                .binary_search(id)
+                .binary_search(&id)
                 .expect("a read scalar is reached")
         })
         .collect()
 }
-const HOOKS: &[(&str,&str)] = &[
-    ("bindingCache.set(identity,{inputs,value,scope:captured.scope});", "bindingCache.set(identity,{inputs,value,scope:captured.scope});leafLinks('b|'+identity,value);"),
-    ("node._row=row;", "node._row=row;leafAttach(node,row);"),
-    ("function cacheRefuse(){", "function cacheRefuse(){leafClear();"),
+const HOOKS: &[(&str, &str)] = &[
+    (
+        "bindingCache.set(identity,{inputs,value,scope:captured.scope});",
+        "leafLinks('b|'+identity,value);",
+    ),
+    ("node._row=row;", "leafAttach(node,row);"),
+    ("function cacheRefuse(){", "leafClear();"),
 ];
-pub(crate) fn turn(plan: &Plan, source: String) -> Result<String, String> {
-    if !enabled(plan) {
-        return Ok(source);
+pub(crate) fn turn(plan: &Plan, mut source: String) -> Result<String, String> {
+    if enabled(plan) {
+        source.before("patch(r,prepared);", "leafCommit();")?;
+        source.patch(
+            "/*turn.validate*/prepared=view();",
+            "/*turn.validate*/prepared=leafPrepare(saved.slots,view);",
+        )?;
     }
-    let source = hook(
-        &source,
-        "patch(r,prepared);",
-        "leafCommit();patch(r,prepared);",
-    )?;
-    hook(
-        &source,
-        "/*turn.validate*/prepared=view();",
-        "/*turn.validate*/prepared=leafPrepare(saved.slots,view);",
-    )
+    Ok(source)
 }
 const WORK: &[&str] = &[
     "function leafLinks(owner,value){",
@@ -206,82 +233,65 @@ const WORK: &[&str] = &[
     "for(const [node,row]of rows){",
     "for(const readers of leafSlots.values()){",
 ];
-fn instrument(source: &str) -> Result<String, String> {
-    let mut source = source.to_owned();
+fn instrument(source: impl Into<String>) -> Result<String, String> {
+    let mut source = source.into();
     for from in WORK {
         source.after(from, "$work.leafWork++;")?;
     }
     Ok(source)
 }
-pub(crate) fn wire(plan: &Plan, script: String) -> Result<String, String> {
-    if !enabled(plan) {
-        return Ok(script);
+pub(crate) fn wire(plan: &Plan, mut script: String) -> Result<String, String> {
+    if enabled(plan) {
+        for &(anchor, suffix) in HOOKS {
+            script.after(anchor, suffix)?;
+        }
+        let region = crate::bindings::region_store(plan.facts.flat_view.get());
+        script.after(&region, "leafLinks('r|'+identity,value);")?;
     }
-    let script = crate::bindings::hooks(&script, HOOKS)?;
-    let region = crate::bindings::region_store(plan.facts.flat_view.get());
-    hook(
-        &script,
-        &region,
-        &format!("{region}leafLinks('r|'+identity,value);"),
-    )
+    Ok(script)
 }
 
-pub(crate) fn runtime(plan: &Plan, bindings: String) -> Result<String, String> {
+pub(crate) fn runtime(plan: &Plan, mut bindings: String) -> Result<String, String> {
     if !enabled(plan) {
         return Ok(bindings);
     }
     let reached = crate::resource::slots(plan);
     let inputs = crate::resource::comma(
-        slots(plan)
+        row_slots(plan)
             .iter()
             .map(|id| reached.binary_search(id).unwrap()),
     );
-    let source = include_str!("leaf-updates.js");
-    let helper = if crate::mode::changing(plan) {
+    let mut helper = include_str!("leaf-updates.js").to_owned();
+    if crate::mode::changing(plan) {
         const UNLINK: &str = "for(const link of leafOwners.get(owner)||[]){leafParents.get(link.value)?.delete(owner);}";
         const ROWS: &str = "const rows=Array.isArray(value)?value:value?.children,links=[];";
         let reuse = "if(rows&&rows===leafOwners.get(owner)?.[0]?.rows)return;";
-        hook(
-            source,
+        helper.patch(
             &format!("{UNLINK}{ROWS}"),
             &format!("{ROWS}{reuse}{UNLINK}"),
-        )?
-    } else {
-        source.into()
-    };
-    let helper = if plan.facts.development {
-        instrument(&helper)?
-    } else {
-        helper
-    };
+        )?;
+    }
+    if plan.facts.development {
+        helper = instrument(helper)?;
+    }
     // Window stubs have no leaf bindings. Only their mounted rows do.
-    let helper = if !plan.resource_pages.is_empty() && crate::list_window::enabled(plan) {
-        hook(
-            &helper,
-            "if(rows)for(let at=",
-            "if(rows&&!rows._page)for(let at=",
-        )?
-    } else {
-        helper
-    };
-    let helper = crate::shapes::arguments(plan, helper, crate::shapes::LEAF)?;
-    let mut helper = if plan.facts.flat_view.get() {
-        let helper = hook(&helper, "version(site)", "version(site,key)")?;
-        let helper = hook(
-            &helper,
+    if !plan.resource_pages.is_empty() && crate::list_window::enabled(plan) {
+        helper.patch("if(rows)for(let at=", "if(rows&&!rows._page)for(let at=")?;
+    }
+    helper = crate::shapes::arguments(plan, helper, crate::shapes::LEAF)?;
+    if plan.facts.flat_view.get() {
+        helper.patch("version(site)", "version(site,key)")?;
+        helper.patch(
             "cached=site&&bindingCache.get(identity)",
             "cached=bindingCache.get(identity)",
         )?;
-        hook(
-            &helper,
+        helper.patch(
             "if(site&&old?.value===value&&cached",
             "if(old?.value===value&&cached",
-        )?
-    } else {
-        helper
-    };
+        )?;
+    }
     if plan.facts.cache_journal.get() {
-        helper = journal(&helper)?;
+        journal(&mut helper)?;
         if plan.facts.route_blur.get() {
             // Restoring a reused parent skips leaves painted directly on their mounted nodes.
             helper.patch(
@@ -295,14 +305,11 @@ pub(crate) fn runtime(plan: &Plan, bindings: String) -> Result<String, String> {
         }
     }
     let caches = crate::bindings::cache_declarations(plan);
-    hook(
-        &bindings,
-        caches,
-        &format!("{caches}const leafInputs=[{inputs}];{helper}"),
-    )
+    bindings.after(caches, &format!("const leafInputs=[{inputs}];{helper}"))?;
+    Ok(bindings)
 }
 
-fn journal(source: &str) -> Result<String, String> {
+fn journal(source: &mut String) -> Result<(), String> {
     const HOOKS: &[(&str, &str)] = &[
         (
             "let leafParents=new WeakMap(),leafRows=new WeakMap();",
@@ -340,10 +347,9 @@ fn journal(source: &str) -> Result<String, String> {
             "if(links.length)leafOwners.set(owner,links);else leafOwners.delete(owner);",
         ),
     ];
-    let source = crate::bindings::hooks(source, HOOKS)?;
-    Ok(format!(
-        "function leafRestore(link,value){{link.rows[link.at]=link.value=value;}}function leafRemove(readers,identity){{readers.delete(identity);}}{source}"
-    ))
+    source.patch_all(HOOKS)?;
+    source.insert_str(0, "function leafRestore(link,value){link.rows[link.at]=link.value=value;}function leafRemove(readers,identity){readers.delete(identity);}");
+    Ok(())
 }
 #[cfg(test)]
 #[path = "leaf_updates_tests.rs"]

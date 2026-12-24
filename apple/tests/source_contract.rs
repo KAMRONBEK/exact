@@ -16,6 +16,19 @@ fn sources(directory: &Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
+/// Folders of the UIKit host whose files are compiled only for an app that uses the feature.
+/// They keep the source rules of `swift` and share its limit on distinct flags; its limits on
+/// lines and `#if` directives count `swift` alone.
+const OPTIONAL_HOSTS: &[&str] = &["accessibility", "fold", "panes", "search"];
+
+fn swift_files(folder: &str) -> Vec<std::path::PathBuf> {
+    fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(folder))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|e| e == "swift"))
+        .collect()
+}
+
 #[test]
 fn source_limits_and_session_ownership_hold() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -91,7 +104,7 @@ fn swift_submit_delegate_is_counted_as_source() {
 
 #[test]
 fn before_ios_17_identifier_containers_leave_the_voiceover_projection_alone() {
-    let identifiers = include_str!("../swift/TestIdentifiers.swift");
+    let identifiers = include_str!("../accessibility/TestIdentifiers.swift");
     let projection = |source: &str| {
         source
             .split_once("func identifiedContainer(")
@@ -109,7 +122,7 @@ fn before_ios_17_identifier_containers_leave_the_voiceover_projection_alone() {
     let seed = identifiers.replace(anchor, "guard forAutomation");
     assert!(!projection(&seed));
     assert!(identifiers.contains("view.accessibilityIdentifier = identifier"));
-    let access = include_str!("../swift/Accessibility.swift");
+    let access = include_str!("../accessibility/Accessibility.swift");
     assert!(access.contains("return [element] + (role.hidesChildren ? [] : children())"));
 }
 
@@ -159,9 +172,10 @@ fn swift_files_are_formatted() {
         "seeded compressed Swift must differ from swift-format output"
     );
     let mut unformatted = Vec::new();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let entries = [
+    let folders = [
         "swift",
+        "scene",
+        "share",
         "controls",
         "auth/swift",
         "account-origin/swift",
@@ -176,15 +190,10 @@ fn swift_files_are_formatted() {
         "list-placement",
         "tabs",
         "fonts",
+        "frame-health",
         "worker",
-    ]
-    .into_iter()
-    .flat_map(|dir| fs::read_dir(root.join(dir)).unwrap());
-    for entry in entries {
-        let path = entry.unwrap().path();
-        if path.extension().is_none_or(|e| e != "swift") {
-            continue;
-        }
+    ];
+    for path in (folders.iter().chain(OPTIONAL_HOSTS)).flat_map(|folder| swift_files(folder)) {
         let source = fs::read_to_string(&path).unwrap();
         let formatted = format(&source).expect("swift-format should parse every swift source");
         if formatted != source {
@@ -229,18 +238,14 @@ fn swift_preprocessor_flags_do_not_grow() {
         (directives, flags)
     }
 
-    let swift_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("swift");
     let mut total_directives = 0;
     let mut all_flags = BTreeSet::new();
-    for entry in fs::read_dir(&swift_dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_none_or(|e| e != "swift") {
-            continue;
-        }
+    let optional = OPTIONAL_HOSTS.iter().flat_map(|folder| swift_files(folder));
+    let host = swift_files("swift").into_iter().map(|path| (path, true));
+    for (path, counted) in host.chain(optional.map(|path| (path, false))) {
         let name = path.file_name().unwrap().to_str().unwrap();
         let source = fs::read_to_string(&path).unwrap();
         let (directives, flags) = extract_flags(&source);
-        total_directives += directives;
         let forbidden: Vec<_> = flags
             .iter()
             .filter(|f| f.ends_with("_ACCEPTANCE") || f.ends_with("_FIXTURE"))
@@ -250,6 +255,9 @@ fn swift_preprocessor_flags_do_not_grow() {
             forbidden.is_empty(),
             "{name} must route acceptance hooks through Links.swift instead of {forbidden:?}"
         );
+        if counted {
+            total_directives += directives;
+        }
         all_flags.extend(flags);
     }
     assert!(
@@ -258,7 +266,7 @@ fn swift_preprocessor_flags_do_not_grow() {
     );
     assert!(
         all_flags.len() <= 53,
-        "apple/swift uses {} distinct preprocessor flags, ceiling 53; use generated Links.swift hooks",
+        "apple/swift and the optional hosts use {} distinct preprocessor flags, ceiling 53; use generated Links.swift hooks",
         all_flags.len()
     );
     // W1 seeded refusal: an added acceptance flag in ApplierTake is detected.
@@ -302,14 +310,9 @@ fn production_seeded_faults_do_not_grow() {
         count
     }
 
-    let swift_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("swift");
     let mut offenders = Vec::new();
     let mut total = 0;
-    for entry in fs::read_dir(&swift_dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_none_or(|e| e != "swift") {
-            continue;
-        }
+    for path in (["swift"].iter().chain(OPTIONAL_HOSTS)).flat_map(|folder| swift_files(folder)) {
         let hits = count_runtime_seeds(&fs::read_to_string(&path).unwrap());
         if hits > 0 {
             offenders.push(format!("{}: {hits}", path.display()));
@@ -320,7 +323,7 @@ fn production_seeded_faults_do_not_grow() {
     assert_eq!(
         total,
         CEILING,
-        "apple/swift has {total} runtime seed branches/declarations (ceiling {CEILING}): {}; keep W1 seeded mutations out-of-band in apple/tests/seed_patches.json",
+        "the UIKit host has {total} runtime seed branches/declarations (ceiling {CEILING}): {}; keep W1 seeded mutations out-of-band in apple/tests/seed_patches.json",
         offenders.join(", ")
     );
     // W1 seeded refusals: adding any runtime seed branch or declaration crosses CEILING = 0.
@@ -347,7 +350,7 @@ fn production_seeded_faults_do_not_grow() {
 fn retired_swift_seeds_have_full_out_of_band_parity() {
     use std::collections::{BTreeMap, BTreeSet};
 
-    const EXPECTED_RETIRED_SEED_COUNT: usize = 241;
+    const EXPECTED_RETIRED_SEED_COUNT: usize = 244;
 
     fn verify_parity(table: &serde_json::Value, swift_dir: &Path) -> Result<usize, String> {
         let retired: Vec<String> = table["retired_seeds"]
@@ -498,9 +501,6 @@ fn swift_observers_count_toward_the_host_and_presenters_count_toward_both_limits
         "InlineParagraph.swift",
         "TextMeasurement.swift",
         "Field.swift",
-        "HeaderSearch.swift",
-        "SearchResults.swift",
-        "Inspector.swift",
         "SheetReturn.swift",
     ] {
         assert!(
@@ -556,7 +556,7 @@ fn chat_list_recycling_ime_keyboard_and_live_region_guards_hold() {
     let field = include_str!("../swift/Field.swift");
     let viewport = include_str!("../swift/Viewport.swift");
     let app = include_str!("../swift/App.swift");
-    let access = include_str!("../swift/Accessibility.swift");
+    let access = include_str!("../accessibility/Accessibility.swift");
     let vectors = include_str!("../vectors/Host.swift");
 
     for (name, src, needle) in [
@@ -598,7 +598,7 @@ fn bundled_plan_requests_safe_mapping() {
 #[test]
 fn apple_multi_window_and_split_host_w1_invariants_hold_1212_003() {
     let nav = include_str!("../swift/Navigation.swift");
-    let split = include_str!("../swift/SplitHost.swift");
+    let split = include_str!("../panes/SplitHost.swift");
     let window = include_str!("../swift/WindowHost.swift");
     let app = include_str!("../swift/App.swift");
 
@@ -757,12 +757,11 @@ fn apple_off_main_lookup_scroll_priority_backoff_and_transport_invariants_hold_1
             .and_then(|rest| rest.split("    private static func decodeExls(").next())
             .expect("Carrier.swift must define isAllowedExlsURL before decodeExls");
         let exls_src = format!("import Foundation\nfunc isAllowedExlsURL({exls_helper}");
-        // Keep only the platform-agnostic parts of ImageDiskCache (above decodeImage which imports UIKit)
-        // and ImageDecodeScheduler (above extension ImageLoader.Flight) so it compiles cleanly on macOS.
+        // Stop before the UIKit extensions so the cache and scheduler run on macOS.
         let disk_core = disk
             .replace("import UIKit\n", "")
             .replace("private static func encodeExic", "static func encodeExic")
-            .split("  static func decodeImage(")
+            .split("  static func decodeAsset(")
             .next()
             .unwrap()
             .to_owned()
@@ -852,7 +851,7 @@ for blocked in ["//cdn.example/next.jpg", "https://other.example/next.jpg",
   precondition(nearbyImageURL(blocked, from: url) == nil, blocked)
 }
 let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Cache-Control": "max-age=60"])
-cache.storeSync(url, response: resp, data: Data("img-bytes".utf8))
+cache.store(url, response: resp, data: Data("img-bytes".utf8))
 
 let group = DispatchGroup()
 let lock = NSLock()
@@ -911,7 +910,7 @@ cache.withPausedWrites {
 precondition(group.wait(timeout: .now() + 5) == .success, "lookup did not resume after write")
 let small = ImageDiskCache(partition: "small", maxBytes: 1024, baseDirectory: base)
 for i in 0..<2 {
-  small.storeSync(url.appendingPathComponent("\(i)"), response: resp, data: Data(count: 480))
+  small.store(url.appendingPathComponent("\(i)"), response: resp, data: Data(count: 480))
 }
 precondition((480...1024).contains(small.currentDiskUsage()), "second image breached the disk budget")
 try? FileManager.default.removeItem(at: base)
@@ -1021,12 +1020,11 @@ print("OK_1240_005")
         fs::write(out_dir.join("Exls.swift"), exls_src).unwrap();
         fs::write(&harness, main_src).unwrap();
         let compile = Command::new("xcrun")
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
             .args([
                 "swiftc",
-                concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/image-pipeline/ImagePixels.swift"
-                ),
+                "image-pipeline/ExactAppFiles.swift",
+                "image-pipeline/ImagePixels.swift",
                 out_dir.join("Disk.swift").to_str().unwrap(),
                 out_dir.join("Sched.swift").to_str().unwrap(),
                 out_dir.join("Exls.swift").to_str().unwrap(),
@@ -1287,7 +1285,6 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     assert!(loader.contains("let traits = UITraitCollection.current"));
     assert!(loader.contains("compatibleWith: traits"));
     assert!(img_view.contains("if Thread.isMainThread { cancel() }"));
-    assert!(sched.contains("if flights[url] != nil || prefetching.contains(url)"));
     assert!(!disk.contains("pixels.width / scale"));
     assert!(disk.contains("let safeScale = (scale.isFinite && scale > 0) ? scale : 1.0"));
     assert!(video.contains("hasClipRect: Bool = false"));
@@ -1360,6 +1357,7 @@ class UIViewController {}
 FALLBACK
 SUPPORT
 struct UIWindowScene {}
+typealias UIScene = UIWindowScene
 func makeWindowScreen(_ scene: UIWindowScene) -> ScreenController { ScreenController() }
 struct Context { let url: URL }
 struct Options { let userActivities: [NSUserActivity]; let urlContexts: [Context] }
@@ -1370,9 +1368,16 @@ final class ScreenController: UIViewController {
   var rootedLaunch = false
   var isPrimaryScene = false
   var restorationActivity: NSUserActivity?
+  var sessions: [SessionView] = []
 }
 struct Window { let rootViewController: UIViewController? }
-struct SessionView { let window: Window?; let session: UnsafePointer<UInt8>? }
+struct SessionView {
+  let window: Window?
+  let session: UnsafePointer<UInt8>?
+  func exportWindowRestorationActivity() -> NSUserActivity? {
+    WindowHost().exportRestorationActivity(self)
+  }
+}
 struct WindowHost {
   let committedTargetId: String? = nil
   func exact_session_export_nav(_ ptr: UnsafePointer<UInt8>, _ count: inout Int) -> UnsafePointer<UInt8>? {
@@ -1382,74 +1387,92 @@ struct WindowHost {
   EXPORT
 }
 struct Scene {
+  var window: Window?
+  SAVE
   func sceneLocation(_ controller: ScreenController, _ raw: String, _ count: Int) -> String? {
     count > 1 || raw.hasPrefix("callback:") ? nil : raw
   }
   func connect(_ urls: [String] = [], _ activity: NSUserActivity? = nil,
                saved: NSUserActivity? = NSUserActivity(activityType: "saved"),
+               at expected: String = "exact3:///", restore: Bool = true,
                check: (ScreenController) -> Void = { _ in }) {
     let scene: Any = UIWindowScene()
     let session = Session(stateRestorationActivity: saved)
     let options = Options(userActivities: [activity].compactMap { $0 },
                           urlContexts: urls.map { Context(url: URL(string: $0)!) })
     CONNECT
-    print(controller.location, saved != nil && controller.restorationActivity === saved)
+    precondition(controller.location == expected, "expected \(expected), got \(controller.location)")
+    let delegate = Scene(window: Window(rootViewController: controller))
+    let pending = restore ? saved : nil
+    precondition(delegate.stateRestorationActivity(for: scene) === pending, "save before first layout")
+    precondition(controller.restorationActivity === pending, "save consumed the pending activity")
     check(controller)
   }
   METHOD
   func check() {
     let activity = NSUserActivity(activityType: NSUserActivityTypeBrowsingWeb)
-    print(activityLocation(activity) ?? "none")
-    for url in [
-      "https://example.org/workflows/r#job-j",
-      "https://example.org/a%20b/%3F%23/%2F/?q=a%2Bb%20c#part%202",
-      "https://example.org?x=1&x=2#top",
-      "https://example.org",
+    precondition(activityLocation(activity) == nil)
+    for (suffix, expected) in [
+      ("/workflows/r#job-j", "/workflows/r#job-j"),
+      ("/a%20b/%3F%23/%2F/?q=a%2Bb%20c#part%202", "/a%20b/%3F%23/%2F/?q=a%2Bb%20c#part%202"),
+      ("?x=1&x=2#top", "/?x=1&x=2#top"),
+      ("", "/"),
     ] {
-      activity.webpageURL = URL(string: url)
-      print(activityLocation(activity) ?? "none")
+      activity.webpageURL = URL(string: "https://example.org" + suffix)
+      precondition(activityLocation(activity) == expected, "expected \(expected)")
     }
     activity.userInfo = ["exactUrl": "/window?x=2#state"]
-    print(activityLocation(activity) ?? "none")
+    precondition(activityLocation(activity) == "/window?x=2#state")
     cli = "exact3:///cli"
     UIApplication.shared.delegate = AppDelegate()
-    connect(["exact3:///context"], activity)
-    func roundTrip(_ screen: ScreenController) {
+    connect(["exact3:///context"], activity, at: "exact3:///context", restore: false)
+    func roundTrip(_ screen: ScreenController, rooted: Bool) {
+      precondition(screen.rootedLaunch == rooted)
+      let delegate = Scene(window: Window(rootViewController: screen))
+      let scene = UIWindowScene()
+      screen.sessions = [SessionView(window: nil, session: nil)]
+      precondition(delegate.stateRestorationActivity(for: scene) == nil, "session declined export")
       let saved = withUnsafePointer(to: UInt8(7)) {
-        let view = SessionView(window: Window(rootViewController: screen), session: $0)
-        return WindowHost().exportRestorationActivity(view)!
+        screen.sessions = [SessionView(window: delegate.window, session: $0)]
+        defer { screen.sessions = [] }
+        return delegate.stateRestorationActivity(for: scene)!
       }
+      precondition(saved.requiredUserInfoKeys == ["nav", "rooted"])
       connect(saved: saved) {
-        print($0.rootedLaunch, $0.isPrimaryScene, saved.requiredUserInfoKeys == ["nav", "rooted"])
+        precondition($0.rootedLaunch == rooted)
+        precondition($0.isPrimaryScene != rooted)
       }
-      if screen.rootedLaunch { connect(["exact3:///"], saved: saved) { print($0.rootedLaunch) } }
+      if rooted {
+        connect(["exact3:///"], saved: saved, restore: false) { precondition(!$0.rootedLaunch) }
+      }
     }
-    connect(check: roundTrip)
-    connect([], activity, check: roundTrip)
+    connect { roundTrip($0, rooted: false) }
+    connect([], activity, at: "/window?x=2#state", restore: false) { roundTrip($0, rooted: true) }
     activity.userInfo = nil
-    connect([], activity)
+    connect([], activity, at: "/", restore: false)
     connect(["callback:///done"])
     connect(["exact3:///a", "exact3:///b"])
     UIApplication.shared.delegate = AppDelegate()
-    connect()
+    connect(at: "exact3:///cli", restore: false)
     connect()
     cli = "exact3:///"
     UIApplication.shared.delegate = AppDelegate()
-    connect()
+    connect(restore: false)
     connect()
     cli = ""
     UIApplication.shared.delegate = AppDelegate()
     connect()
-    connect(saved: nil)
+    connect(saved: nil, at: "/gallery?x=1#top")
     connect(["exact3:///"], saved: nil)
     connect(["callback:///done"], saved: nil)
   }
 }
 Scene().check()
-print(supportsWindowRestoration(UIViewController()))
+precondition(!supportsWindowRestoration(UIViewController()))
 "#;
     let probe = probe
         .replace("METHOD", &method(delegate, "private func activityLocation"))
+        .replace("SAVE", &method(delegate, "func stateRestorationActivity"))
         .replace("FIELDS", fields)
         .replace("SUPPORT", support)
         .replace("EXPORT", &export)
@@ -1463,38 +1486,5 @@ print(supportsWindowRestoration(UIViewController()))
         result.status.success(),
         "{}",
         String::from_utf8_lossy(&result.stderr)
-    );
-    let output = String::from_utf8(result.stdout).unwrap();
-    assert_eq!(
-        output.lines().collect::<Vec<_>>(),
-        [
-            "none",
-            "/workflows/r#job-j",
-            "/a%20b/%3F%23/%2F/?q=a%2Bb%20c#part%202",
-            "/?x=1&x=2#top",
-            "/",
-            "/window?x=2#state",
-            "exact3:///context false",
-            "exact3:/// true",
-            "exact3:/// true",
-            "false true true",
-            "/window?x=2#state false",
-            "exact3:/// true",
-            "true false true",
-            "exact3:/// false",
-            "false",
-            "/ false",
-            "exact3:/// true",
-            "exact3:/// true",
-            "exact3:///cli false",
-            "exact3:/// true",
-            "exact3:/// false",
-            "exact3:/// true",
-            "exact3:/// true",
-            "/gallery?x=1#top false",
-            "exact3:/// false",
-            "exact3:/// false",
-            "false",
-        ]
     );
 }

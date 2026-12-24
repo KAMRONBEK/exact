@@ -37,6 +37,72 @@ impl Parser<'_> {
         self.newline()
     }
 
+    fn field_default(&mut self, ty: &TypeExpr) -> R<FieldDefault> {
+        let span = self.peek().span;
+        let (scalar, optional) = match ty {
+            TypeExpr::Option(inner, _) => (inner.as_ref(), true),
+            _ => (ty, false),
+        };
+        let refuse = |message: &str| SyntaxError {
+            id: "syntax-expected",
+            message: message.into(),
+            span,
+        };
+        let expected = "use a literal of the field's type: a bool, finite number or string, `none` for an optional field or `[]` for a list";
+        let negative = self.eat_punct("-");
+        let token = self.next();
+        let (name, literal) = match token.kind {
+            TokenKind::Number(n) => {
+                let digits = self.number_spelling(token.span);
+                let (value, text) = if negative {
+                    (-n, format!("-{digits}"))
+                } else {
+                    (n, digits.to_owned())
+                };
+                ("number", FieldLiteral::Number(value, text))
+            }
+            _ if negative => return Err(refuse(expected)),
+            TokenKind::Ident(t) if t == "true" || t == "false" => {
+                ("bool", FieldLiteral::Bool(t == "true"))
+            }
+            TokenKind::Str(s) => ("string", FieldLiteral::String(s)),
+            TokenKind::Ident(t) if t == "none" && optional => ("none", FieldLiteral::None),
+            TokenKind::Punct("[")
+                if self.at_punct("]")
+                    && matches!(scalar, TypeExpr::List(..) | TypeExpr::BoundedList(..)) =>
+            {
+                self.next();
+                ("list", FieldLiteral::EmptyList)
+            }
+            _ => return Err(refuse(expected)),
+        };
+        if !matches!(
+            self.peek_kind(),
+            TokenKind::Punct("," | ";" | "}") | TokenKind::Newline
+        ) {
+            return Err(refuse(expected));
+        }
+        match (name, scalar) {
+            ("none", _) if optional => {}
+            ("list", TypeExpr::List(..) | TypeExpr::BoundedList(..)) => {}
+            (_, TypeExpr::Named(t, _)) if t == name => {}
+            // The type pass knows which names are enums, and their members.
+            ("string", TypeExpr::Enum(..)) => {}
+            ("string", TypeExpr::Named(t, _)) if t != "number" && t != "bool" => {}
+            (_, TypeExpr::Named(t, _)) => {
+                return Err(refuse(&format!(
+                    "expected a `{t}` default, found a `{name}` literal"
+                )))
+            }
+            _ => return Err(refuse(expected)),
+        }
+        Ok(FieldDefault {
+            literal,
+            optional,
+            span,
+        })
+    }
+
     /// Parse Slate `type Name = { field: T [where ...], ... }` into `ShapeDecl` (`LLP 1248` D1).
     pub(super) fn slate_type_decl(&mut self) -> R<ShapeDecl> {
         let span = self.expect_word("type")?;
@@ -62,13 +128,16 @@ impl Parser<'_> {
                 let _ = self.discarding(|p| {
                     let _ = p.field_name()?;
                     p.expect_punct(":")?;
-                    let _ = p.type_expr()?;
+                    let ty = p.type_expr()?;
                     let _ = p.parse_optional_refinement(
                         crate::ast::vnext::RefinementTarget::ShapeField {
                             shape: shape_name.clone(),
                             field: String::new(),
                         },
                     )?;
+                    if p.eat_punct("=") {
+                        p.field_default(&ty)?;
+                    }
                     Ok(())
                 })?;
                 self.finish(sm, crate::cst::SyntaxKind::SlashdashItem);
@@ -81,6 +150,13 @@ impl Parser<'_> {
                 shape: shape_name.clone(),
                 field: fname.clone(),
             })?;
+            if self.eat_punct("=") {
+                let def = self.field_default(&ty)?;
+                self.names
+                    .vnext_mut()
+                    .field_defaults
+                    .insert((shape_name.clone(), fname.clone()), def);
+            }
             fields.push(Field {
                 name: fname,
                 ty,
@@ -300,110 +376,28 @@ impl Parser<'_> {
         }
         self.next(); // Indent
 
-        let is_option_arm = self.at_ident("some") || self.at_ident("none");
-        if is_option_arm {
-            let mut some = None;
-            let mut none = None;
-            while self.block_more() {
-                if self.at_ident("some") {
-                    let arm_span = self.next().span;
-                    self.expect_punct("(")?;
-                    let var = self.named_ident(span)?;
-                    self.expect_punct(")")?;
-                    self.expect_punct(":")?;
-                    let body = self.expr()?;
-                    below = below.max(self.last);
-                    self.newline()?;
-                    if some.is_some() {
-                        return duplicate("match arm", "some", arm_span, span);
-                    }
-                    some = Some((var, body));
-                } else if self.at_ident("none") {
-                    let arm_span = self.next().span;
-                    self.next();
-                    self.expect_punct(":")?;
-                    let body = self.expr()?;
-                    below = below.max(self.last);
-                    self.newline()?;
-                    if none.is_some() {
-                        return duplicate("match arm", "none", arm_span, span);
-                    }
-                    none = Some(body);
-                } else {
-                    return self.err(
-                        "syntax-expected",
-                        format!(
-                            "expected `some(x):` or `none:` in `match` expression, found {}",
-                            describe(self.peek_kind())
-                        ),
-                    );
-                }
+        let read_case = |p: &mut Self| -> R<_> {
+            let (pattern, at) = p.match_case(span)?;
+            if !p.eat_punct(":") {
+                p.expect_punct("=>")?;
             }
-            let (var, some_expr) = some.ok_or(SyntaxError {
-                id: "contract-match-arms",
-                message: "`match` needs a `some(x):` arm".into(),
-                span,
-            })?;
-            let none_expr = none.ok_or(SyntaxError {
-                id: "contract-match-arms",
-                message: "`match` needs a `none:` arm".into(),
-                span,
-            })?;
-            self.built(below, span)?;
-            return Ok(Expr::Match {
-                subject: Box::new(subject),
-                var,
-                some: Box::new(some_expr),
-                none: Box::new(none_expr),
-                span,
-            });
-        }
-
+            let body = p.expr()?;
+            p.newline()?;
+            Ok((pattern, body, at))
+        };
         let mut arms = Vec::new();
         while self.block_more() {
             if self.at_slashdash() {
                 let sm = self.mark();
                 self.next();
-                let _ = self.discarding(|p| {
-                    let sp = p.peek().span;
-                    let _ = p.parse_match_pattern(sp)?;
-                    p.expect_punct(":")?;
-                    let _ = p.expr()?;
-                    p.newline()
-                })?;
+                self.discarding(read_case)?;
                 self.finish(sm, crate::cst::SyntaxKind::SlashdashItem);
                 continue;
             }
-            let arm_span = self.peek().span;
-            if self.at_ident("case") {
-                self.next();
-            }
-            let pattern = self.parse_match_pattern(arm_span)?;
-            if !self.eat_punct(":") {
-                self.expect_punct("=>")?;
-            }
-            let body = self.expr()?;
+            arms.push(read_case(self)?);
             below = below.max(self.last);
-            self.newline()?;
-            arms.push(EnumMatchArm {
-                pattern,
-                body,
-                span: arm_span,
-            });
-        }
-        if arms.is_empty() {
-            return Err(SyntaxError {
-                id: "syntax-enum-match",
-                message: "`match` must have at least one arm".into(),
-                span,
-            });
         }
         self.built(below, span)?;
-        Ok(Expr::EnumMatch {
-            subject: Box::new(subject),
-            outcome: None,
-            arms,
-            span,
-        })
+        Self::match_value(subject, arms, span)
     }
 }

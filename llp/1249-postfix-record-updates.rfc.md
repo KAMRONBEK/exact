@@ -4,7 +4,7 @@
 **Status:** Implemented and verified (r3, revised after 2-pass panel review), 2026-12-10
 **Scope:** Complete Contract Slate v1's record-update ergonomics deferred from `LLP 1248` by introducing postfix `base with { field: expr, ... }` as the single canonical record-update syntax, retiring `Shape(base, field=expr, ...)` with a 1-turn actionable diagnostic (`P17`), keeping `Shape(field=expr, ...)` as the single nominal constructor, adding zero new Plan opcodes, zero Format-7 digest changes, zero runtime performance regression, and full Lean `Contract.Expr.record` + recorded differential-gate parity. Bare contextually typed `{ field: expr }` literals and unrelated hourly ledger repairs are explicitly excluded from this RFC.
 **Systems:** `contract/syntax/`, `contract/types/`, `contract/analyze/`, `contract/lower/`, `contract/cli/`, `contract/validate/`, `contract/certify/`, `semantics/`, `session/`, `apps/`
-**Governs:** `contract/syntax/src/ast.rs`, `contract/syntax/src/parser/expr.rs`, `contract/syntax/src/fmt_slate.rs`, `contract/types/src/records.rs`, `contract/lower/src/expr.rs`, `contract/cli/src/lean.rs`
+**Governs:** `contract/syntax/src/ast.rs`, `contract/syntax/src/ast/expr.rs`, `contract/syntax/src/parser/expr.rs`, `contract/syntax/src/fmt_slate.rs`, `contract/types/src/records.rs`, `contract/lower/src/expr.rs`, `contract/lower/src/expr/records.rs`, `contract/lower/src/stmts.rs`, `contract/cli/src/lean.rs`
 **Related:** LLP 0000, LLP 1035.005.000, LLP 1172 (P9, P11, P13, P15, P17, P19), LLP 1172.013, LLP 1177.010 (W1–W9), LLP 1248
 
 ## Properties
@@ -46,7 +46,7 @@ Unrelated hourly ledger repairs (`gpu/ring/tests/replay.test.mjs`, `web/tests/*`
      - Empty updates (`t with {}`) are refused with `syntax-record-empty-update` ("provide at least one field to update, or use the base expression directly").
      - `/-` slashdash inside `{ ... }` discards one `field: expr` entry cleanly via `Parser::discarding`.
    - **`{` stays out of `primary()`:** `button press={add}` and other JSX-style brace mistakes continue to hit `syntax-expected-expression` with the existing JSX handler hint.
-2. **AST Representation (`contract/syntax/src/ast.rs`):**
+2. **AST Representation (`contract/syntax/src/ast/expr.rs`):**
    - Add one expression variant:
      ```rust
      /// `base with { field: expr, ... }`: immutable nominal record update (`LLP 1249` D1).
@@ -79,17 +79,19 @@ Unrelated hourly ledger repairs (`gpu/ring/tests/replay.test.mjs`, `web/tests/*`
 2. **Conflict-Refusing Span-to-Shape Record (`Shapes::record_updates`):**
    - Mirrors `Shapes::lengths` (`contract/types/src/lists.rs`): `Shapes` owns a session-local `Mutex<RecordUpdateShapes>` (`P12`) mapping `Span -> String`.
    - **Normative conflict rule:** If a single authored `Span` resolves to two distinct shapes across two component expansions, `infer_record_update` refuses with `type-record-base` ("`with { ... }` here updates two different record types across uses: declare the prop's type").
-   - Every consumer that operates without a full expression type environment — **both `contract/cli/src/lean.rs` AND `contract/types/src/refinements/mod.rs`** — reads `shapes.record_update_shape(span)` as its single authority (`P11`). Lowering (`contract/lower/src/expr.rs`) requires no table because `compile(base)` directly returns `Ty::Record(shape)`.
+   - Every consumer that operates without a full expression type environment — **both `contract/cli/src/lean.rs` AND `contract/types/src/refinements/mod.rs`** — reads `shapes.record_update_shape(span)` as its single authority (`P11`). Ordinary expression lowering obtains `Ty::Record(shape)` from `compile(base)`. When combining assignments, both backends use the same table to check field order before emitting the record.
 3. **Refinement Checking (`contract/types/src/refinements/mod.rs`):**
    - `RefinementChecker::check_expr` handles `Expr::RecordUpdate { base, fields, span }` by checking `base` and all field values, then reading `let shape = self.types.shapes.record_update_shape(*span)` (never relying on `infer(base)` which yields `Ty::Unknown` for arrow parameters inside `rows.map(r => r with { qty: -1 })`) and verifying every updated field against any `RefinementTarget::ShapeField { shape, field }` predicate. A missing shape entry for a checked update fails closed rather than silently skipping refinement checks.
 4. **Retiring `Shape(base, field=...)` (`P17`, `P13`):**
    - Migrate every in-tree `.contract` file (`apps/`, `semantics/corpus/`, `contract/corpus/`, test fixtures) and inline Rust test string from `Shape(base, field=...)` to `base with { field: ... }` (and any zero-field `Shape(base)` copy to `base`).
    - Retire positional-base copy calls (`Shape(base, ...)` and `Shape(base)`) in `contract/types/src/records.rs` with `type-legacy-record-copy`: "`Shape(base, ...)` was retired in Contract Slate (LLP 1249): write `base with { field: value, ... }` (or `base` directly when updating no fields)". The repair requires a base of the named record type and valid field overrides. A base of a different type gets `type-record-base` at the base expression, even when the two records declare identical fields. The repair points to the constructor and preserves the grouping of the base expression, the field values and comments inside the call. `contract migrate` applies this repair in the named component or declaration file, checking nested copies from the inside out. The project migration checklist previews the same edits.
    - Keep `Shape(field=value, ...)` (zero positional arguments) as the sole nominal record constructor, leaving `write col.add(...)` / `write col.put(...)` untouched.
+   - A captured photo and a selected file can share one `Picked` list. Construct a `Picked` with all seven named fields, including `none` for unknown media measurements. Construction and `with` change metadata only. The host checks access to the path independently (LLP 1231.000 D22).
+   - A compiler record and a scoped action can share a name. Named fields select the constructor even in a child that binds an action prop of that name. Positional calls still bind the action, including when a component provides it to a descendant.
 
 ### D3. Zero-Overhead Lowering & Lean Emission (`contract/lower/`, `contract/cli/src/lean.rs`)
 
-1. **Plan Lowering (`contract/lower/src/expr.rs`):**
+1. **Plan Lowering (`contract/lower/src/expr/records.rs`):**
    - `compile_record_update(l, asm, base, fields, span, scope, locals)`:
      1. Compile `base` once: `let base_ty = compile(l, asm, base, scope, locals)?;`
      2. Extract `Ty::Record(shape)` directly from `base_ty` (zero re-inference — strictly `O(N)` in chain length for type inference and bytecode emission).
@@ -97,8 +99,39 @@ Unrelated hourly ledger repairs (`gpu/ring/tests/replay.test.mjs`, `web/tests/*`
    - **Performance guarantee:** For every record update with overrides, `base with { field: expr, ... }` emits the **bit-for-bit identical** Format-7 `.plan` bytecode and `exact-static-web` emitted JS as `Shape(base, field=expr, ...)`, adding zero Plan opcodes, zero Format-7 digest changes, and zero bytes to `apps/hello` (`257 B` Plan, `286 B raw / 118 B Br / 0 JS` web).
 2. **Lean Emission & Fixed Differential Gate (`contract/cli/src/lean.rs`, `semantics/difftest/src/gate.rs`):**
    - `lean.rs` emits `Expr::RecordUpdate { base, fields, span }` as existing `(.record "<shape>" (.some <base>) [(<k>, <v>), ...])` using `shapes.record_update_shape(span)`.
-   - Zero changes to `semantics/Contract/*.lean` or `vm-extract`; every existing Lean proof (`EvalR.recordBase`, `StepSound`, `LowerProof`) covers `with { ... }` automatically (`0 sorry`).
+   - The existing Lean record proofs (`EvalR.recordBase`, `StepSound`, `LowerProof`) cover the lowered expression. The VM needs no new instruction.
    - Add `records/build-copy.contract` (migrated to `with { ... }`) to `PROGRAMS` in `semantics/difftest/src/gate.rs` and refresh `semantics/gate/expectations.json` with fresh Lean observations so the fixed gate actively verifies `lean.rs` emission of `base with { ... }` on every run.
+
+3. **Assignments in one action (LLP 1172.013 §6 Q9).** In a straight-line block,
+   `draft = draft with { front: f }` and `draft = draft with { back: b }`
+   share the implicit copy when both bases resolve to the assigned state.
+   Check each value against earlier writes before merging. Refuse overlapping
+   fields, whole-record rereads and reads of a field already changed on the path.
+   A base that names another binding still copies that binding and replaces the
+   entire state.
+
+   Evaluate the values once in source order. Use locals when statements
+   intervene or the fields are out of declaration order. Both Plan and Lean
+   construct one record at the final assignment, taking omitted fields from
+   the starting snapshot. A complete set of fields needs no base read.
+
+   Follow expanded calls in the same block, keeping argument and local
+   bindings in evaluation order. Give each call distinct local names
+   across component boundaries so an inner helper cannot hide a caller's
+   local after the call returns. Calls outside the merge keep their own
+   scope and release their locals on return. Check each branch separately.
+   When each arm of an `if` binds values and updates the same single
+   field, choose the value with the condition and evaluate only the
+   chosen arm. Keep the original call sites for diagnostics. If the
+   writes cannot share a copy safely, suggest a single `with` listing
+   the changed fields only for a second update of that record.
+
+   `difftest expansion` compares the two expansions before lowering and runs
+   the lowered actions against the original components. The component
+   interpreter carries omitted fields from a pending self-update to the same
+   slot of the same instance. Each explicit field reads the starting snapshot.
+   The record case in `semantics/corpus/actions/calls` checks that two calls
+   between edits leave the third field intact.
 
 ### D4. Verification & Performance Ratchets (`W1`, `P9`)
 

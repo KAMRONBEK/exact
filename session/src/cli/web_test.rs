@@ -2,11 +2,14 @@
 use super::*;
 use crate::{hosts::Running, test_driver::TestResult, Hosts};
 use contract_syntax::{Span, Step, TapForm, TestDecl};
+use std::collections::BTreeMap;
 
 enum Action<'a> {
     Open(&'a str),
     Input(Record, String),
     Text(&'a str, &'a str),
+    Tree(&'a str, bool),
+    Screenshot(&'a str, [u32; 4], &'a str, Option<u8>),
 }
 
 pub(super) fn run(
@@ -15,7 +18,8 @@ pub(super) fn run(
     source: &str,
     test: &TestDecl,
     inputs: &mut Vec<String>,
-) -> Result<TestResult, (Span, String)> {
+    result: &mut TestResult,
+) -> Result<(), (Span, String)> {
     let setup = |why| (test.span, why);
     if !test.hosts.is_empty() && !test.hosts.iter().any(|h| h == "web") {
         return Err(setup(format!(
@@ -51,15 +55,39 @@ pub(super) fn run(
                 // The browser may have selected a secure field.
                 Action::Input(edit, format!("type {target}"))
             }
+            Step::Burst { span, .. } => return Err((*span, crate::api::burst_refusal("web"))),
             Step::Back { .. } => Action::Input(Record::Back, "back".into()),
+            Step::Key {
+                target,
+                key,
+                phase: None,
+                duration: None,
+                ..
+            } if key == "Enter" => {
+                Action::Input(Record::Enter(target.clone()), format!("enter {target}"))
+            }
             Step::ExpectText { target, value, .. } => Action::Text(target, value),
+            Step::ExpectTree {
+                target, present, ..
+            } => Action::Tree(target, *present),
+            Step::ScreenshotRegion {
+                target,
+                rect,
+                name,
+                within,
+                ..
+            } => Action::Screenshot(target, *rect, name, *within),
             _ => {
                 let span = step.span();
                 let line = source
                     .lines()
                     .nth(span.line as usize - 1)
                     .unwrap_or(step.kind());
-                return Err((span, format!("web tests do not support `{}`", line.trim())));
+                let mut why = format!("web tests do not support `{}`", line.trim());
+                if matches!(step, Step::DeferSend { .. } | Step::ReleaseSend { .. }) {
+                    why.push_str(". Run this case with `exact test` without a host.");
+                }
+                return Err((span, why));
             }
         };
         steps.push((step.span(), action));
@@ -73,19 +101,19 @@ pub(super) fn run(
         app
     };
     let mut browser = Running::new(hosts.clone(), dir.path(), Some(app), None);
-    let mut result = TestResult::default();
     let mut incomplete = browser.get("web").err().map(|e| setup(e.message));
     if incomplete.is_none() {
+        let mut screenshots = BTreeMap::new();
         for (span, step) in steps {
-            match step.execute(&mut browser, inputs) {
+            match step.execute(&mut browser, inputs, &mut screenshots) {
                 Ok(()) => continue,
-                Err(Problem::Failed(why)) => result.failures.push(format!("{span}: {why}")),
+                Err(Problem::Failed(why)) => result.failures.push((span, format!("{span}: {why}"))),
                 Err(Problem::Incomplete(why)) => incomplete = Some((span, why)),
             }
             break;
         }
-        result.checkpoint = Some(browser.checkpoint("web"));
     }
+    let checkpoint = browser.checkpoint("web");
     let mut cleanup = Vec::new();
     match browser.end_host("web").map(|answer| answer.result) {
         Some(Ok(Hosted::Closed)) => {}
@@ -100,11 +128,13 @@ pub(super) fn run(
         cleanup.insert(0, why);
         return Err((span, cleanup.join(". ")));
     }
-    if !cleanup.is_empty() {
-        result.failures.extend(cleanup);
-        return Err(setup(result.failures.join(". ")));
+    if cleanup.is_empty() || !result.failures.is_empty() {
+        result.checkpoint = Some(checkpoint);
     }
-    Ok(result)
+    if !cleanup.is_empty() {
+        return Err(setup(cleanup.join(". ")));
+    }
+    Ok(())
 }
 
 enum Problem {
@@ -112,8 +142,13 @@ enum Problem {
     Incomplete(String),
 }
 
-impl Action<'_> {
-    fn execute(self, browser: &mut Running, inputs: &mut Vec<String>) -> Result<(), Problem> {
+impl<'a> Action<'a> {
+    fn execute(
+        self,
+        browser: &mut Running,
+        inputs: &mut Vec<String>,
+        screenshots: &mut BTreeMap<&'a str, Vec<u8>>,
+    ) -> Result<(), Problem> {
         use Problem::{Failed, Incomplete};
         let mut send = |record, stage: &str| {
             let unavailable = |why: String| Incomplete(format!("Browser {stage}: {why}"));
@@ -156,6 +191,47 @@ impl Action<'_> {
                 }
                 _ => return Err(Incomplete(format!("missing browser receipt for {name}"))),
             },
+            Self::Tree(id, expected) => {
+                let Hosted::Has(present) = send(Record::Has(id.into()), "expect tree")? else {
+                    return Err(Incomplete(format!(
+                        "could not find {id:?} in the browser tree"
+                    )));
+                };
+                if present != expected {
+                    let state = if present { "still mounted" } else { "missing" };
+                    return Err(Failed(format!("{id:?} is {state}")));
+                }
+            }
+            Self::Screenshot(id, rect, name, within) => {
+                let capture = Record::Screenshot {
+                    test_id: id.into(),
+                    rect,
+                };
+                let Hosted::Screenshot(png) = send(capture, "screenshot")? else {
+                    return Err(Incomplete(format!("no screenshot for {id:?}")));
+                };
+                let [_, _, width, height] = rect;
+                let pixels = rgba(&png, width, height)
+                    .map_err(|why| Incomplete(format!("screenshot {id:?}: {why}")))?;
+                if let Some(tolerance) = within {
+                    let saved = screenshots
+                        .get(name)
+                        .ok_or_else(|| Incomplete(format!("no screenshot named {name:?}")))?;
+                    if let Some(byte) = saved
+                        .iter()
+                        .zip(pixels)
+                        .position(|(a, b)| a.abs_diff(b) > tolerance)
+                    {
+                        let pixel = byte / 4;
+                        let (x, y) = (pixel % width as usize, pixel / width as usize);
+                        return Err(Failed(format!(
+                            "screenshot {id:?} differs from {name:?} at crop pixel ({x}, {y}) by more than {tolerance}"
+                        )));
+                    }
+                } else {
+                    screenshots.insert(name, pixels);
+                }
+            }
             Self::Text(id, expected) => {
                 let Hosted::Texts(parts) = send(Record::Texts(id.into()), "expect text")? else {
                     return Err(Incomplete(format!("could not read text for {id:?}")));
@@ -170,6 +246,22 @@ impl Action<'_> {
         }
         Ok(())
     }
+}
+
+fn rgba(encoded: &str, width: u32, height: u32) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(STANDARD.decode(encoded)?));
+    decoder.set_transformations(png::Transformations::ALPHA);
+    let mut reader = decoder.read_info()?;
+    if reader.info().size() != (width, height)
+        || reader.output_color_type() != (png::ColorType::Rgba, png::BitDepth::Eight)
+    {
+        return Err(format!("expected a {width} by {height} color crop").into());
+    }
+    let mut pixels = vec![0; reader.output_buffer_size().ok_or("oversized crop")?];
+    reader.next_frame(&mut pixels)?;
+    reader.finish()?;
+    Ok(pixels)
 }
 
 fn same_location(requested: &str, actual: &str) -> bool {

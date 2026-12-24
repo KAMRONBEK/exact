@@ -975,6 +975,9 @@ fn run_native_panel(source: &Path, fixture: &str) -> exact_apple_tool::Result<()
 }
 
 #[cfg(target_os = "macos")]
+#[path = "native_views/browser.rs"]
+mod browser;
+#[cfg(target_os = "macos")]
 #[path = "native_views/fixture.rs"]
 mod local_fixture;
 
@@ -1063,6 +1066,19 @@ mod xctest;
 
 #[cfg(target_os = "macos")]
 #[test]
+#[ignore = "draws through guide changes and rotation on an owned iOS simulator"]
+fn transparent_ink_keeps_strokes_and_receives_touches_above_a_button(
+) -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "ink",
+        "appearance/ink/app.contract",
+        "testInk",
+        include_str!("appearance/ink/Observe.swift"),
+    )
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 #[ignore = "taps native settings cells on an owned iOS simulator"]
 fn settings_rows_route_each_selection_once() -> exact_apple_tool::Result<()> {
     check_native_fixture(
@@ -1098,30 +1114,10 @@ fn duo_keyboard_handoff() -> exact_apple_tool::Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-fn check_native_fixture(
-    name: &str,
-    contract: &str,
-    test: &str,
-    source: &str,
-) -> exact_apple_tool::Result<()> {
-    use exact_apple_tool::{build, simulator::Simulator};
-    let product = build::build_app_core_from(
-        build::Options {
-            simulator: true,
-            development: false,
-            reference: false,
-        },
-        name,
-        &repo_root().join("apple/tool/tests").join(contract),
-    )?;
-    let mut device = Simulator::named(&format!("{name}-{}", std::process::id()))?;
-    let result = device.install(&product).and_then(|()| {
-        let source = source.replace("PRODUCT_IDENTIFIER", &product.identifier);
-        xctest::run_xctest(&device, test, &source)
-    });
-    device.delete()?;
-    result
-}
+#[path = "native_views/simulator.rs"]
+mod simulator;
+#[cfg(target_os = "macos")]
+use simulator::check_native_fixture;
 
 #[cfg(target_os = "macos")]
 #[test]
