@@ -163,6 +163,28 @@ fn route_workers_compute_each_script_once() {
     assert!(counts[0].0 >= 29, "{counts:?}");
 }
 
+#[test]
+fn split_templates_carry_description_list_spacing() {
+    let source = guide(6).replace("Portal Home", &"Guide ".repeat(210));
+    let requests: String = (0..8)
+        .map(|n| format!("  extra{n} \"/extra{n}/:id\" render=request\n"))
+        .collect();
+    let shared = source.replace("  notfound", &format!("{requests}  notfound"));
+    for (source, tx) in [(&source, true), (&shared, false)] {
+        let (site, census) = publish(source, false, 1, true);
+        assert_eq!((census.tx_split, census.shared_region_url), (tx, !tx));
+        let entries = &census.regions.as_ref().unwrap()["entries"];
+        let path = entries["docs/doc-1/index.html"]["template"]
+            .as_str()
+            .unwrap();
+        let template = String::from_utf8_lossy(&site.files[&path[1..]]);
+        assert!(
+            template.contains("[data-exact-layout=d]){margin-block:1em}"),
+            "{path}"
+        );
+    }
+}
+
 /// Two pages of one component. Each has a part of its own after the shared ones.
 fn two_pages(shared: &str, home: &str, other: &str) -> String {
     let lines = |text: &str, indent: &str| {

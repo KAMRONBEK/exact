@@ -853,10 +853,7 @@ fn open(
         " data-exact-key=\"\"",
     );
     let mask = node.style.mask.union(node.style.written);
-    if let Some(m) = census
-        .layout_defaults
-        .mark(tag, heading.is_some(), pressable, mask)
-    {
+    if let Some(m) = census.layout_marker(plan, site, tag, heading.is_some(), pressable, mask) {
         attrs.push_str(&format!(" data-exact-layout=\"{m}\""));
     }
     if records_press && control_press && !crate::control::admission::outside(plan) {

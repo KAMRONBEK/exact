@@ -29,7 +29,7 @@ beforeAll(async () => {
   recorded.$runtime=data.runtime;recorded.$refused=data.refused;
   server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request => {
     const path = new URL(request.url).pathname;
-    if (['/filters', '/live_filter', '/live_offset', '/descriptions'].includes(path)) {
+    if (['/filters', '/live_filter', '/live_offset', '/descriptions', '/spans'].includes(path)) {
       return new Response(data[path.slice(1)], {headers: {'Content-Type': 'text/html'}});
     }
     if(path==='/rows')return Response.json([{id:1},{id:2}]);
@@ -159,6 +159,16 @@ test('static vectors, browser-loaded image and live list elements match the plat
   expect(await evaluate(`(()=>{const e=document.querySelector('[data-testid="progress"]');return [e.localName,e.value,e.max]})()`)).toEqual(['progress',25,100]);
   expect(await evaluate(`(()=>{const e=document.querySelector('[data-testid="scroll"]');return [getComputedStyle(e).overflow,e.scrollWidth>e.clientWidth,e.scrollHeight>e.clientHeight]})()`)).toEqual(['auto',true,true]);
 },120000);
+
+test('a button alone updates both cell spans', async () => {
+  await navigate(`http://127.0.0.1:${server.port}/spans`);
+  const read = () => evaluate("[document.querySelector('th').colSpan, document.querySelector('td').rowSpan]");
+  expect(await read()).toEqual([2, 0]);
+  for (const spans of [[1, 1], [2, 0]]) {
+    await evaluate("document.querySelector('button').click()");
+    expect(await read()).toEqual(spans);
+  }
+});
 
 test('description lists and spanning cells keep the runner’s boxes', async () => {
   await navigate(`http://127.0.0.1:${server.port}/descriptions`);

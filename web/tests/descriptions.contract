@@ -27,12 +27,12 @@ component App:
               view height=16
             dd testId="nested-description":
               view height=16
-      dl testId="cleared" margin-top="unset" margin-bottom="":
+      dl testId="cleared" margin=8 margin-top="unset" margin-bottom="":
         dt:
           view height=16
-        dd testId="cleared-description" margin-left="unset":
+        dd testId="cleared-description" margin-block=0 margin-right=8 margin-left="unset":
           view height=16
-      dl testId="bound" font-size=20 margin-top=(clear ? "unset" : "4px"):
+      dl testId="bound" font-size=20 margin=8 margin-top=(clear ? "unset" : "4px"):
         dt:
           view height=16
         dd testId="bound-description" margin-left=(clear ? "unset" : "12px"):

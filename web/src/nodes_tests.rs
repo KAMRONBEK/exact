@@ -378,9 +378,9 @@ fn cases() -> Value {
 #[ignore = "run by web/tests/nodes-browser.test.mjs"]
 fn nodes_cases_for_browser() {
     let mut data = cases();
-    data["filters"] = filter_page(FILTERS).into();
+    data["filters"] = release_page(FILTERS).into();
     let live = |region: &str, offset: &str| {
-        filter_page(&format!(
+        release_page(&format!(
             r##"component App:
   state shift = 3
   action move:
@@ -402,8 +402,9 @@ fn nodes_cases_for_browser() {
     )
     .into();
     data["live_offset"] = live("height=80", "").into();
-    data["descriptions"] = filter_page(DESCRIPTIONS).into();
+    data["descriptions"] = release_page(DESCRIPTIONS).into();
     data["description_frames"] = description_frames();
+    data["spans"] = release_page(SPANS).into();
     let temp = std::env::temp_dir().join(format!(
         "exact-node-export-{}-{}",
         std::process::id(),
@@ -860,6 +861,34 @@ mod core_engine;
 
 const DESCRIPTIONS: &str = include_str!("../tests/descriptions.contract");
 
+const SPANS: &str = r#"component App:
+  state wide = true
+  action flip:
+    wide = !wide
+  view:
+    main:
+      table:
+        tr:
+          th colspan=(wide ? 2 : 1):
+            text "Hours"
+        tr:
+          td rowspan=(wide ? 0 : 1):
+            text "Weekdays"
+          td:
+            text "Morning"
+        tr:
+          td:
+            text "Afternoon"
+      button "Change" press=flip
+"#;
+
+#[test]
+fn changing_cell_spans_alone_select_turns() {
+    let compiled = contract::compile(SPANS).unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    assert!(crate::active::needs_turns(&plan));
+}
+
 /// The runner refuses a `dd` directly inside a `for`. The browser test checks
 /// those rows separately, after the boxes shared with the runner.
 fn description_frames() -> Value {
@@ -905,7 +934,7 @@ fn description_frames() -> Value {
 
 const FILTERS: &str = include_str!("../tests/svg-filters.contract");
 
-fn filter_page(source: &str) -> String {
+fn release_page(source: &str) -> String {
     let (_temp, mut request) = crate::regressions_tests::fixture(source);
     request.development = false;
     let mut site = crate::prepare(&request).unwrap();
@@ -914,14 +943,14 @@ fn filter_page(source: &str) -> String {
 
 #[test]
 fn description_lists_and_spanning_cells_publish_without_script() {
-    let html = filter_page(
+    let html = release_page(
         r#"component App:
   view:
     main:
-      dl margin-top="unset":
+      dl margin=0 margin-top="unset":
         dt:
           text "Name"
-        dd margin-left="unset" margin-right=4:
+        dd margin-block=0 margin-left="unset" margin-right=4:
           text "Ada"
       table:
         tbody:
@@ -933,8 +962,8 @@ fn description_lists_and_spanning_cells_publish_without_script() {
     assert!(!html.contains("<script"));
     for expected in [
         ":where([data-exact-layout=d]){margin-block:1em}",
-        r#"<dl data-exact-layout="d" style="margin-top:revert-layer;"><dt>"#,
-        r#"<dd style="margin-right:4px;margin-left:revert-layer;">"#,
+        r#"<dl data-exact-layout="d" style="margin-top:revert-layer;margin-right:0px;margin-bottom:0px;margin-left:0px;"><dt>"#,
+        r#"<dd style="margin-top:0px;margin-right:4px;margin-bottom:0px;margin-left:revert-layer;">"#,
         r#"<th colspan="2" rowspan="0""#,
     ] {
         assert!(html.contains(expected), "{expected}: {html}");
@@ -942,8 +971,43 @@ fn description_lists_and_spanning_cells_publish_without_script() {
 }
 
 #[test]
+fn only_fixed_description_list_margins_can_drop_the_layout_rule() {
+    for (margins, needs_rule) in [
+        ("margin=8", false),
+        ("margin-top=8 margin-bottom=9", false),
+        (
+            r#"margin-bottom=8 margin-top=(viewport.pointer == "coarse" ? "unset" : "4px")"#,
+            true,
+        ),
+        (
+            r#"margin-bottom=8 margin-top=(viewport.width < 600 ? "unset" : "4px")"#,
+            true,
+        ),
+    ] {
+        let html = release_page(&format!(
+            r#"type Window = {{ pointer: string, width: number }}
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    dl {margins}:
+      dt:
+        text "Name"
+      dd:
+        text "Ada"
+"#
+        ));
+        assert_eq!(
+            html.contains(r#"data-exact-layout="d""#),
+            needs_rule,
+            "{html}"
+        );
+        assert_eq!(html.contains("margin-block:1em"), needs_rule, "{html}");
+    }
+}
+
+#[test]
 fn svg_filters_use_local_definitions_without_script() {
-    let html = filter_page(FILTERS);
+    let html = release_page(FILTERS);
     assert!(!html.contains("<script"));
     for expected in [
         r#"id="raised""#,
@@ -959,7 +1023,7 @@ fn svg_filters_use_local_definitions_without_script() {
     let fixed = FILTERS
         .replace("  view:", "  state shift = 3\n  view:")
         .replace("dy=3", "dy=shift");
-    assert_eq!(filter_page(&fixed), html);
+    assert_eq!(release_page(&fixed), html);
 }
 
 const LIGHTING: &str = r##"component App:

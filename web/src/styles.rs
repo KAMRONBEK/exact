@@ -573,6 +573,9 @@ impl super::Page {
     }
 }
 
+pub(crate) const CSS_WIDE_KEYWORDS: [&str; 5] =
+    ["inherit", "initial", "unset", "revert", "revert-layer"];
+
 /// Clearing a margin restores the list's spacing or the description's indentation.
 pub(crate) fn implied_margin(tag: &str, id: StyleId, css: String) -> String {
     match css.strip_suffix(":unset;") {
@@ -593,18 +596,14 @@ pub(crate) struct LayoutDefaults {
     description: bool,
 }
 
-impl LayoutDefaults {
-    pub(crate) fn include(&mut self, other: &Self) {
-        self.markdown.outside |= other.markdown.outside;
-        self.markdown.inside |= other.markdown.inside;
-        self.heading |= other.heading;
-        self.button |= other.button;
-        self.rule |= other.rule;
-        self.description |= other.description;
-    }
+// Browsers drop the block margins of a list inside another list.
+const DESCRIPTION: &str = ":where([data-exact-layout=d]){margin-block:1em}";
 
-    pub fn mark(
+impl crate::census::Census {
+    pub(crate) fn layout_marker(
         &mut self,
+        plan: &crate::plan::Plan,
+        site: exact_plan::NodesId,
         tag: &str,
         heading: bool,
         button: bool,
@@ -617,20 +616,54 @@ impl LayoutDefaults {
                 .into_iter()
                 .all(|id| declared.has(id))
         {
-            self.heading = true;
+            self.layout_defaults.heading = true;
             Some("h")
         } else if button && !declared.has(BoxSizing) {
-            self.button = true;
+            self.layout_defaults.button = true;
             Some("b")
         } else if tag == "hr" && !declared.has(Width) {
-            self.rule = true;
+            self.layout_defaults.rule = true;
             Some("r")
         } else if tag == "dl" {
-            self.description = true;
+            let node = plan.node(site);
+            // Media lowering can replace a choice with its initial literal.
+            let fixed = |id| {
+                !self.pointer.style(site.0, id)
+                    && crate::mode::style(plan, &node, id)
+                        .and_then(|b| crate::plan::style_literal(plan, b.expr))
+                        .is_some_and(|v| !exact_plan_kernel_helpers::bridge::unsets(id as u16, &v))
+            };
+            let embedded = self.embed.is_some() || self.fragment.is_some();
+            if fixed(MarginTop)
+                && fixed(MarginBottom)
+                && (!embedded || fixed(MarginLeft) && fixed(MarginRight))
+            {
+                return None;
+            }
+            // A split template can mount in a document that never visited this route.
+            if self.region_template && (plan.facts.tx_split || self.shared_region_url) {
+                plan.facts
+                    .part_rules
+                    .borrow_mut()
+                    .insert(format!("@layer{{{DESCRIPTION}}}"));
+            } else {
+                self.layout_defaults.description = true;
+            }
             Some("d")
         } else {
             None
         }
+    }
+}
+
+impl LayoutDefaults {
+    pub(crate) fn include(&mut self, other: &Self) {
+        self.markdown.outside |= other.markdown.outside;
+        self.markdown.inside |= other.markdown.inside;
+        self.heading |= other.heading;
+        self.button |= other.button;
+        self.rule |= other.rule;
+        self.description |= other.description;
     }
 
     pub fn css(&self) -> String {
@@ -644,11 +677,7 @@ impl LayoutDefaults {
             ":where([data-exact-layout=b]){box-sizing:content-box}",
         );
         css.push_if(self.rule, ":where([data-exact-layout=r]){width:100%}");
-        // A browser takes the margins off a list inside another list.
-        css.push_if(
-            self.description,
-            ":where([data-exact-layout=d]){margin-block:1em}",
-        );
+        css.push_if(self.description, DESCRIPTION);
         css.push_if(self.markdown.outside, "[data-exact-layout=m]>li::marker{font-variant-numeric:inherit;color:color-mix(in srgb,currentColor 62%,transparent)}");
         // An outside marker stays at the margin when the line is centred.
         // Hang one marker on the line, sharing the item's existing counter.

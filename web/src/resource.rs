@@ -762,9 +762,7 @@ impl<'a> NodeContext<'a> {
         if census.control_paint.contains_key(&id) {
             attrs.push(format!("'data-exact-control':'{id}'"));
         }
-        let layout = census
-            .layout_defaults
-            .mark(tag, is_heading, pressable, declared);
+        let layout = census.layout_marker(plan, node_id, tag, is_heading, pressable, declared);
         if let Some(marker) = layout.filter(|_| !editable_button) {
             attrs.push(format!("'data-exact-layout':'{marker}'"));
         }
