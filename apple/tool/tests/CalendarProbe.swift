@@ -30,7 +30,7 @@ final class Snapshot {
   var day = ""
   var blocked = false
   var limits: ExactSceneFormControl?
-  func node(_ id: UInt32) -> Snapshot? { id == 7 || id == 8 ? self : nil }
+  func node(_ id: UInt32) -> Snapshot? { (7...10).contains(id) ? self : nil }
   var flags: UInt32 = 0
   func row(_ id: UInt32, _ table: Table) -> ExactSceneFormControl? { limits }
   func inert(_ id: UInt32) -> Bool { blocked }
@@ -53,11 +53,16 @@ final class SessionView {
   var views = [UInt32: UIView]()
   var events = [String]()
   var turns = 0
+  weak var timeAuthority: NSObject?
   weak var fileAuthority: NSObject?
   var fileRevisions = [UInt64]()
   var acceptedEvents = 2
   func postNativeInput(_ target: NativeTarget, _ kind: SceneNativeEvent, value: String) -> Bool {
     precondition(target.target.generation == snapshot?.generation)
+    if target.target.node == 9 || target.target.node == 10 {
+      precondition(target.target.revision == snapshot?.header.revision)
+      precondition(target.authority === timeAuthority)
+    }
     if target.target.node == 8 {
       precondition(target.authority === fileAuthority)
       fileRevisions.append(target.target.revision)
@@ -84,7 +89,15 @@ final class SessionView {
 
 @MainActor final class WindowDelegate: UIResponder, UIWindowSceneDelegate {
   var window: UIWindow?
-  let owner = UIViewController()
+  final class Presenter: UIViewController {
+    var refuse = false
+    override func present(
+      _ panel: UIViewController, animated: Bool, completion: (() -> Void)? = nil
+    ) {
+      if !refuse { super.present(panel, animated: animated, completion: completion) }
+    }
+  }
+  let owner = Presenter()
   let host = SessionView()
   let scene = Snapshot()
   let picker = SceneDatePicker()
@@ -131,6 +144,133 @@ final class SessionView {
   func update(_ day: String) {
     scene.day = day
     picker.apply(host, 7)
+  }
+  func checkTime() async {
+    let time = SceneTimePicker()
+    time.frame = picker.frame
+    time.tag = 9
+    host.views[9] = time
+    owner.view.addSubview(time)
+    host.events.removeAll()
+    scene.limits = nil
+    func update(_ text: String) {
+      scene.day = text
+      time.apply(host, UInt32(time.tag))
+      time.layoutIfNeeded()
+    }
+    func empty() {
+      precondition(time.window != nil && !time.isHidden && time.configuration?.image != nil)
+      precondition(time.configuration?.title == nil && time.titleLabel?.window == nil)
+      precondition(time.accessibilityLabel == "Sample date" && time.accessibilityValue == nil)
+    }
+    func openTime() async -> (UIDatePicker, UIBarButtonItem, UIBarButtonItem) {
+      await wait { self.owner.presentedViewController == nil }
+      host.timeAuthority = scene.authority
+      time.sendActions(for: .primaryActionTriggered)
+      await wait {
+        self.owner.presentedViewController?.view.window != nil
+          && self.owner.presentedViewController?.isBeingPresented == false
+      }
+      let panel = owner.presentedViewController as! UINavigationController
+      let page = panel.topViewController!
+      let wheel = page.view as! UIDatePicker
+      precondition(wheel.datePickerMode == .time && wheel.preferredDatePickerStyle == .wheels)
+      precondition(wheel.calendar.identifier == .gregorian && wheel.timeZone == .gmt)
+      return (
+        wheel, page.navigationItem.leftBarButtonItem!, page.navigationItem.rightBarButtonItem!
+      )
+    }
+    func tap(_ item: UIBarButtonItem) {
+      UIApplication.shared.sendAction(item.action!, to: item.target, from: item, for: nil)
+    }
+    update("")
+    empty()
+    owner.refuse = true
+    host.timeAuthority = scene.authority
+    time.sendActions(for: .primaryActionTriggered)
+    scene.authority = NSObject()
+    precondition(host.timeAuthority == nil)
+    owner.refuse = false
+    let (_, _, dismissed) = await openTime()
+    let panel = owner.presentedViewController!
+    let presentation = panel.presentationController!
+    panel.dismiss(animated: false)
+    await wait { self.owner.presentedViewController == nil }
+    // Programmatic dismissal does not send the interactive dismissal callback.
+    presentation.delegate?.presentationControllerDidDismiss?(presentation)
+    scene.authority = NSObject()
+    if host.timeAuthority != nil { report("Dismissed time still owns input") }
+    empty()
+    let (draft, cancel, cancelled) = await openTime()
+    tap(dismissed)
+    precondition(draft.minimumDate == nil && draft.maximumDate == nil)
+    draft.setDate(Date(timeIntervalSince1970: 3660), animated: false)
+    draft.sendActions(for: .valueChanged)
+    update("")
+    tap(cancel)
+    await wait { self.owner.presentedViewController == nil }
+    empty()
+    let (suggestion, _, done) = await openTime()
+    let minute = PickerValue.display(suggestion.date, isTime: true)!
+    scene.header.revision += 3
+    scene.authority = NSObject()
+    update("")
+    tap(cancelled)
+    precondition(host.events.isEmpty)
+    tap(done)
+    tap(done)
+    precondition(host.events == ["controlinput " + minute, "controlchange " + minute])
+    empty()
+    host.events.removeAll()
+    update(minute)
+    precondition(time.configuration?.image == nil && time.titleLabel?.window != nil)
+    precondition(time.titleLabel?.text == time.configuration?.title)
+    precondition(time.accessibilityValue == time.titleLabel?.text)
+    update("13:30")
+    precondition(time.titleLabel?.text != nil && time.accessibilityValue == time.titleLabel?.text)
+    let (_, _, saved) = await openTime()
+    update("")
+    await wait { self.owner.presentedViewController == nil }
+    empty()
+    let (_, _, stale) = await openTime()
+    scene.generation += 1
+    update("")
+    let (_, _, reused) = await openTime()
+    host.views[9] = nil
+    host.views[10] = time
+    time.tag = 10
+    update("")
+    let (_, _, unbounded) = await openTime()
+    scene.limits = .init(flags: 24, min: 60, max: 90)
+    update("")
+    let (limited, cancelLimit, _) = await openTime()
+    precondition((3600...5400).contains(limited.date.timeIntervalSince1970))
+    tap(cancelLimit)
+    update("09:30")
+    let (wheel, _, accept) = await openTime()
+    precondition(wheel.minimumDate?.timeIntervalSince1970 == 3600)
+    precondition(wheel.maximumDate?.timeIntervalSince1970 == 5400)
+    precondition(
+      wheel.date.timeIntervalSince1970 == 5400 && time.accessibilityValue == time.titleLabel?.text)
+    for old in [saved, stale, reused, unbounded] { tap(old) }
+    wheel.setDate(Date(timeIntervalSince1970: 3660), animated: false)
+    wheel.sendActions(for: .valueChanged)
+    precondition(host.events.isEmpty)
+    tap(accept)
+    precondition(host.events == ["controlinput 01:01", "controlchange 01:01"])
+    host.events.removeAll()
+    let (_, _, disabled) = await openTime()
+    time.isEnabled = false
+    tap(disabled)
+    time.isEnabled = true
+    let (_, _, blocked) = await openTime()
+    scene.blocked = true
+    tap(blocked)
+    scene.blocked = false
+    let (_, _, detached) = await openTime()
+    time.removeFromSuperview()
+    tap(detached)
+    precondition(host.events.isEmpty)
   }
   func checkFiles() async throws {
     let file = SceneFilePicker()
@@ -268,7 +408,10 @@ final class SessionView {
   }
   func run() async {
     await wait { self.picker.window != nil }
-    if !CommandLine.arguments.contains("--files-only") { await checkCalendar() }
+    if !CommandLine.arguments.contains("--files-only") {
+      await checkCalendar()
+      await checkTime()
+    }
     try! await checkFiles()
     report("Calendar checks passed")
   }

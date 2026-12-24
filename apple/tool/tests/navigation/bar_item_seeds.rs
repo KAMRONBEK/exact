@@ -236,3 +236,36 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "removed badge retained a stale image",
         ),
     ];
+
+pub(super) const MENU_SEEDS: &[(&str, &str, &str)] = &[
+    (
+        "screen.inShortcutPresentation(scene, id),",
+        "",
+        "dialog left its presenter active",
+    ),
+    (
+        "let target = targets[String(host.identity)]",
+        "let target = targets.values.first",
+        "replacement session inherited a command",
+    ),
+    (
+        "node.generation == target[1],",
+        "true,",
+        "replacement button inherited a command",
+    ),
+    (
+        "guard host === soleSession, resolve(command) == button else { return }",
+        "",
+        "composition rebound a placed command",
+    ),
+    (
+        "if usesShortcutMenu { UIMenuSystem.main.setNeedsRebuild() }",
+        "",
+        "discarded session kept its menu",
+    ),
+    (
+        "|| exact_snapshot_native_chrome_control_exposed(scene.raw, id)",
+        "",
+        "missing placed bar command",
+    ),
+];

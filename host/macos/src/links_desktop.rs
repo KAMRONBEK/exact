@@ -381,45 +381,47 @@ fn emit_video_and_world_links(selected: &SelectedPlan, swift: &mut String) {
 
 fn emit_form_control_links(selected: &SelectedPlan, swift: &mut String) {
     if selected.form_controls && selected.native_hints {
-        let picker = selected.archive_plan.date_picker;
-        swift_sources!(swift; picker => [
-            PICKER_VALUE,
-            include_str!("../swift/MacDatePicker.swift"),
-            "extension MacDatePicker: MacFormControl {}\n"
-        ]);
+        swift_sources! { swift;
+            selected.archive_plan.date_picker => [PICKER_VALUE];
+            selected.day_picker => [
+                include_str!("../swift/MacDatePicker.swift"),
+                "extension MacDatePicker: MacFormControl {}\n"
+            ];
+            selected.time_picker => [
+                include_str!("../swift/MacTimePicker.swift"),
+                "extension MacTimePicker: MacFormControl {}\n"
+            ];
+        }
         let checked = exact_scene::state::CHECKED;
         writeln!(swift, "let macFormCheckedMask: UInt32 = {checked}").unwrap();
+        let node = "nodeId: id";
+        let frame = "frame: .zero";
         let controls = [
-            ("select", "SceneSelectView"),
-            ("checkbox", "SceneCheckboxView"),
-            ("switch", "SceneSwitchView"),
-            ("range", "SceneRangeView"),
-        ];
+            (true, "select", "SceneSelectView", node),
+            (true, "checkbox", "SceneCheckboxView", node),
+            (true, "switch", "SceneSwitchView", node),
+            (true, "range", "SceneRangeView", node),
+            (selected.day_picker, "date", "MacDatePicker", frame),
+            (selected.time_picker, "time", "MacTimePicker", frame),
+        ]
+        .into_iter()
+        .filter(|row| row.0);
         swift.push_str("@inline(__always) func isFormControlSceneKind(_ kind: UInt32) -> Bool {\n");
-        for (index, (kind, _)) in controls.iter().enumerate() {
+        for (index, (_, kind, _, _)) in controls.clone().enumerate() {
             let prefix = if index == 0 { "  " } else { "    || " };
             writeln!(swift, "{prefix}kind == SceneKind.{kind}.rawValue").unwrap();
         }
-        swift_sources! { swift;
-            picker => ["    || kind == SceneKind.date.rawValue || kind == SceneKind.time.rawValue\n"];
-            true => [r#"}
+        swift.push_str(
+            r#"}
 @MainActor func macFormControlView(_ kind: UInt32, _ old: NSView?, _ id: UInt32) -> NSView? {
   switch kind {
-"#];
-        }
-        for (kind, view) in controls {
+"#,
+        );
+        for (_, kind, view, args) in controls {
             let case = format_args!("  case SceneKind.{kind}.rawValue");
-            writeln!(swift, "{case}: return old as? {view} ?? {view}(nodeId: id)").unwrap();
+            writeln!(swift, "{case}: return old as? {view} ?? {view}({args})").unwrap();
         }
-        swift_sources! { swift;
-            picker => [r#"  case SceneKind.date.rawValue, SceneKind.time.rawValue:
-    return old as? MacDatePicker ?? MacDatePicker(frame: .zero)
-"#];
-            true => [r#"  default: return nil
-  }
-}
-"#];
-        }
+        swift.push_str("  default: return nil\n  }\n}\n");
     } else {
         swift.push_str(
             r#"@inline(__always) func isFormControlSceneKind(_ kind: UInt32) -> Bool { false }

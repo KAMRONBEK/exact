@@ -399,6 +399,24 @@ To reorder rows in a virtualized list, use a stable string key for each row. Giv
 
 The web, iOS, Android, Linux and macOS support reordering within a list. On macOS, leave `reorderGroup` unset. Drag a grip toward either edge to scroll. Escape cancels the drag. With the grip focused, press Command+Option+Up or Command+Option+Down to move one row. VoiceOver offers Move up and Move down where those moves are available.
 
+On iOS and the web, a `grouped` or `inset-grouped` settings list can reorder one section. Give that section a loop over distinct strings. Use the string itself as the key. Other sections can have fixed text rows. Each section can start with a text header.
+
+```contract
+list id="choices" height=360 listStyle="inset-grouped" reorderdrop=drop:
+  section:
+    header:
+      text "Agents"
+    for name in rows key=name:
+      row height=60:
+        box reorderFor="choices" width=44 height=44 touch-action="none" aria-label=`Reorder ${name}`:
+          image "symbol:reorder" width=18 height=18
+        text name
+```
+
+Set the list and row heights to at least 44. Put the 44 by 44 grip first and the text second. You can omit the icon. If the label is missing or blank, the grip’s name is “Reorder” followed by the key. Set `aria-disabled=true` to prevent dragging that row.
+
+The action receives `none` at the end of the section, even when another section follows. Both `from` and `to` are `"choices"`. Leave `virtualized` and `reorderGroup` unset.
+
 ### Reorder a grid of tiles on the web
 
 For a small grid, leave all the tiles mounted. Give the `list` one direct `for` with a unique string key per tile. Each iteration draws one element in normal flow. Give the tiles the same numeric width and height, inline or in a shared style. Put any padding or borders that vary by tile on a child. Leave `virtualized` and `reorderGroup` unset.

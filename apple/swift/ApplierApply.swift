@@ -314,8 +314,7 @@ extension SessionView {
         removedEntries, replacing: whole ? oldEntries : [], with: snapshot,
         animated: prevAnim && !whole)
     #endif
-    // UIKit validates visibility and order when the menu opens. Only its bindings need rebuilding.
-    updateShortcutMenu(revision, whole, generations)
+    updateShortcutMenu(revision, whole, generations, rootsChanged, reordered)
     retainDepartingDialogLayers(self, replaced: generations, animated: prevAnim && !whole)
     defer { clearDepartingLayers() }
     var touched = Set(revision.presented)

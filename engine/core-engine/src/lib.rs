@@ -133,7 +133,7 @@ use state::*;
 pub use viewport::KeyboardPolicy;
 use viewport::{after, layout_refusal, release_room, sample};
 mod routing;
-pub use routing::checked as session_routes;
+pub use routing::{checked as session_routes, link as link_routes};
 #[cfg(not(exact_core_no_std))]
 mod sites;
 #[cfg(not(exact_core_no_std))]
@@ -419,7 +419,8 @@ where
         Self::with_admission(|| admit(shared, links), id, host)
     }
 
-    fn with_admission(
+    /// Open an engine for a plan and links that were admitted before.
+    pub fn with_admission(
         admit: impl FnOnce() -> Result<Admitted<DATA, SELECT>, String>,
         id: u64,
         host: HostInputs,

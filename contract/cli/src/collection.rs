@@ -7,7 +7,8 @@
 use super::*;
 use exact_plan::collection::CollectionPlan;
 
-/// Saved plans have no source map. Only a literal `virtualized=true` selects list reorder.
+/// Saved plans have no source map. Only a literal `virtualized=true` selects list reorder,
+/// and a grouped list reorders the rows of one section.
 pub fn has_mounted_reorder(plan: &Plan) -> bool {
     use exact_kernel_style::PropId;
     use exact_plan::{BindingKind, EventKind, Opcode};
@@ -15,6 +16,7 @@ pub fn has_mounted_reorder(plan: &Plan) -> bool {
         node.handlers
             .iter()
             .any(|id| plan.handler(id).event == EventKind::Reorderdrop)
+            && !exact_core_plan::lists::is_grouped(plan, &node)
             && !node.bindings.iter().any(|id| {
                 let binding = plan.binding(id);
                 binding.kind == BindingKind::Prop

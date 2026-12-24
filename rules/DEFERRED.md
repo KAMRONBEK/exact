@@ -187,6 +187,10 @@ than the beta still needs that reason answered.
   verification is pending. Account access, automatic provisioning, device
   registration and installation remain outside this waiver.
 
+- **Settings row reordering** (LLP 1215.004 D3). The owner waiver of
+  2026-12-23 covers moving a string-keyed row within one grouped section
+  on iOS and the web. Other sections stay fixed.
+
 - **HTTP from a stateless TypeScript mutation** (LLP 1209.001 D1).
   The owner waiver of 2026-12-23 covers text, headers and binary bodies
   on iOS and macOS. A Contract action may `send` a

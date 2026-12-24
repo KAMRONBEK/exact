@@ -14,13 +14,13 @@ use crate::paint::{field_value, paint_with, scroll_limit, Control, Effect, Paint
 use crate::remote::{nearest, Direction};
 use exact_core_engine::{Capability, CoreEngine, DataPath, HostInputs, TerminalCompanion};
 pub use exact_core_engine::{ExactApp, TerminalNodeMeta};
-use exact_core_plan::{Links, StyleColumn};
+use exact_core_plan::{Admitted, IntoPlan, Links, StyleColumn};
 use exact_engine_api::{
     Acknowledgement, CallFailureKind, Deadlines, Engine, Event, FailureKind, Reply, ScrollMotion,
     ScrollPosition, Verdict, Viewport,
 };
 use exact_plan::{Plan, Value};
-use exact_scene::{flag, ClipRect, Kind, Snapshot};
+use exact_scene::{flag, text::StyledPlatform, ClipRect, Kind, Snapshot};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -458,7 +458,7 @@ where
         http: H,
         size: (u32, u32),
         links: Links,
-        platform: Box<dyn exact_scene::text::StyledPlatform>,
+        platform: Box<dyn StyledPlatform>,
     ) -> Result<Self, String> {
         let mut host =
             Self::start_measured(plan, (1, url, |_| {}), calls, http, size, links, platform)?;

@@ -937,10 +937,10 @@ function bindReorder(w, root) {
       /*tiles{*/if (drag.grid) return drag.grid.measure(n, [...n.children]);
       /*}else{*//*}tiles*/const rail = [...n.children].find(el=>el._windowRail);
       if (!n.getClientRects().length) continue;
-      const box = n.getBoundingClientRect(), rows = [...(rail || n).children];
+      const box = n.getBoundingClientRect(), rows = [...(rail || /*sections{*/drag.card || /*}else{*//*}sections*/n).children];
       const top = box.y + n.clientTop;
       w.m_order_list(intern(n), group ? 1 : 0, rail ? rows[0]?.getAttribute('aria-setsize') ?? 0 : rows.length,
-        box.x+n.clientLeft, top, n.clientWidth, n.clientHeight, n.scrollTop, n.scrollHeight);
+        /*sections{*/drag.card ? origin.getBoundingClientRect().left : /*}else{*//*}sections*/box.x+n.clientLeft, top, n.clientWidth, n.clientHeight, n.scrollTop, n.scrollHeight);
       for (const [index, row] of rows.entries()) {
         const item = key(row);
         if (item === undefined) return false;
@@ -1007,7 +1007,9 @@ function bindReorder(w, root) {
       drag.x=e.clientX;
       drag.y=e.clientY;
     }
-    if (!root.contains(grip) || key(row)!==item || grip.dataset.reorderfor!==from.id ||
+    /*sections{*/if (drag.card && (!grip.getClientRects().length || grip.parentElement!==row || row.parentElement!==drag.card ||
+        drag.card.parentElement!==drag.section || drag.section.parentElement!==from)) return stop();
+    /*}else{*//*}sections*/if (!root.contains(grip) || key(row)!==item || grip.dataset.reorderfor!==from.id ||
         (from.dataset.reordergroup||'')!==group || grip.closest('[inert],:disabled,[aria-disabled="true"]')) return stop();
     /*tiles{*/if (drag.grid && kind===0 && drag.pointer!=null) edgeScroll(from,performance.now()/1000-last);
     /*}else{*//*}tiles*/if ((dirty || kind===3 || kind===9) && !measure()) return stop();
@@ -1020,7 +1022,8 @@ function bindReorder(w, root) {
     const to = values[target];
     if (count<0) {
       const neighbor = values[before];
-      stop();
+      /*sections{*/if (drag.card && new TextEncoder().encode(JSON.stringify([item,neighbor,from.id,to.id])).length > REORDER_DROP_MAX_PAYLOAD_BYTES) return stop();
+      /*}else{*//*}sections*/stop();
       if (root.contains(to)) to.$reorderdrop(item,neighbor,{from:from.id,to:to.id});
       return;
     }
@@ -1053,12 +1056,19 @@ function bindReorder(w, root) {
       row=from;
     }
     if (row===root) return;
-    if (!from?.$reorderdrop || grip.dataset.reorderfor!==from.id || key(row)===undefined) return;
+    /*sections{*/let section, card;
+    if (row.localName==='section' && from?.dataset.exactListStyle) {
+      section=row;
+      row=grip.parentElement;
+      card=row.parentElement;
+      if (card?.parentElement!==section || from.dataset.reordergroup) return;
+    }
+    /*}else{*//*}sections*/if (!from?.$reorderdrop || grip.dataset.reorderfor!==from.id || key(row)===undefined) return;
     e.stopPropagation();
     e.preventDefault();
     w.m_order_reset(matchMedia('(prefers-reduced-motion:reduce)').matches);
-    drag={grip,row,from,item:key(row),group:from.dataset.reordergroup||'',width:row.getBoundingClientRect().width,pointer:e.pointerId};
-    /*tiles{*/if (from.dataset.exactList!=='true') drag.grid = tileGrid(drag,e);
+    drag={grip,row,from,/*sections{*/section,card,/*}else{*//*}sections*/item:key(row),group:from.dataset.reordergroup||'',width:row.getBoundingClientRect().width,pointer:e.pointerId};
+    /*tiles{*/if (!drag.card && from.dataset.exactList!=='true') drag.grid = tileGrid(drag,e);
     /*}else{*//*}tiles*/last=performance.now()/1000;
     dirty=true;
     if (kind===1) root.setPointerCapture(e.pointerId);

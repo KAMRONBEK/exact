@@ -64,7 +64,7 @@ fn seeded_round_checks_decimal_ties_and_evaluates_only_the_chosen_branch() {
 }
 
 #[test]
-fn seeded_round_fills_and_reopens_each_fee_before_summing() {
+fn hourly_seeded_round_fills_and_reopens_each_fee_before_summing() {
     let original = include_str!("../../../../apps/sheet/Tickets.tsv").trim_end();
     let input = original
         .replace("=ROUND(D3*4.5%,2)", "")
@@ -139,7 +139,7 @@ fn seeded_if_checks_syntax_before_reads_and_compares_unrounded_numbers() {
 }
 
 #[test]
-fn seeded_if_recalculates_the_order_and_total_on_edit_and_undo() {
+fn hourly_seeded_if_recalculates_the_order_and_total_on_edit_and_undo() {
     let source = include_str!("../../../../apps/sheet/Restock.tsv").trim_end();
     let (mut app, rx) = open_with_wake(source);
     let check = |app: &Display<Table>, order, total| {
@@ -165,7 +165,7 @@ fn seeded_if_recalculates_the_order_and_total_on_edit_and_undo() {
 }
 
 #[test]
-fn seeded_if_fill_translates_both_branches_without_spending_reads_on_skipped_ranges() {
+fn hourly_seeded_if_fill_translates_both_branches_without_spending_reads_on_skipped_ranges() {
     let mut table = String::from("1\t=IF(A1<$A$1,SUM(A1:A$512),a1)");
     for n in 2..=512 {
         table.push_str(&format!("\n{n}"));
@@ -233,7 +233,7 @@ fn seeded_if_only_reads_the_selected_branch_but_parses_both() {
 }
 
 #[test]
-fn seeded_groups_follow_later_rows_and_fill_across_fixed_ranges() {
+fn hourly_seeded_groups_follow_later_rows_and_fill_across_fixed_ranges() {
     let original = include_str!("../../../../apps/sheet/Expenses.tsv").trim_end_matches('\n');
     let input = original.replace(
         "=COUNTIF($A$2:$A$6,D3)\t=SUMIF($A$2:$A$6,D3,$B$2:$B$6)",
@@ -314,7 +314,7 @@ fn seeded_groups_visit_only_matching_amounts_and_reject_bad_shapes() {
 }
 
 #[test]
-fn seeded_groups_fill_keeps_quoted_addresses_and_includes_the_last_row() {
+fn hourly_seeded_groups_fill_keeps_quoted_addresses_and_includes_the_last_row() {
     let label = r#"Gate ""A"" B2"#;
     let formula = format!(r#"=SUMIF(A1:A$1024,"{label}",B1:B$1024)"#);
     let input = format!(
@@ -374,7 +374,7 @@ fn seeded_thresholds_include_the_boundary_and_average_only_numeric_amounts() {
 }
 
 #[test]
-fn seeded_thresholds_follow_later_edits_and_survive_fill_undo_and_export() {
+fn hourly_seeded_thresholds_follow_later_edits_and_survive_fill_undo_and_export() {
     let original = include_str!("../../../../apps/sheet/Tables.tsv").trim_end();
     let input = original.replace("=ROUND(AVERAGEIF($B$2:$B$6,D3,$C$2:$C$6),2)", "");
     let (mut app, rx) = open_with_wake(&input);
@@ -427,7 +427,7 @@ fn seeded_thresholds_follow_later_edits_and_survive_fill_undo_and_export() {
 }
 
 #[test]
-fn seeded_running_groups_reach_day_365_after_an_edit_and_undo() {
+fn hourly_seeded_running_groups_reach_day_365_after_an_edit_and_undo() {
     let mut log = String::from("Day\tMode\tDistance\tTrips\tTotal\tMean\n");
     let formula = |name: &str, row, amounts: &str| format!("={name}(B$2:B{row},\"Bike\"{amounts})");
     for day in 1..=365 {
@@ -492,7 +492,7 @@ fn seeded_running_groups_require_the_same_test_and_aligned_sources() {
 }
 
 #[test]
-fn seeded_status_edit_updates_both_totals_and_survives_export() {
+fn hourly_seeded_status_edit_updates_both_totals_and_survives_export() {
     let original = include_str!("../../../../apps/sheet/Invoices.tsv").trim_end_matches('\n');
     let (mut app, rx) = open_with_wake(original);
     let totals = |app: &Display<Table>, due, late| {
@@ -546,7 +546,7 @@ fn seeded_status_tests_select_amounts_without_reading_inactive_branches() {
 }
 
 #[test]
-fn seeded_lookup_reprices_earlier_orders_undoes_and_reopens() {
+fn hourly_seeded_lookup_reprices_earlier_orders_undoes_and_reopens() {
     let source = include_str!("../../../../apps/sheet/Printshop.tsv").trim_end_matches('\n');
     let (mut app, rx) = open_with_wake(source);
     let check = |app: &Display<Table>, first, second, total| {
@@ -606,7 +606,7 @@ fn seeded_lookup_reads_only_through_the_first_match_and_only_the_chosen_result()
 }
 
 #[test]
-fn seeded_lookup_reuses_a_catalog_and_refreshes_a_price_after_edit_and_undo() {
+fn hourly_seeded_lookup_reuses_a_catalog_and_refreshes_a_price_after_edit_and_undo() {
     let mut input = String::from("Product\tRate\tOrder\tQty\tPrice\tTotal");
     for n in 0..512 {
         let row = n + 2;
@@ -671,7 +671,7 @@ fn seeded_lookup_reuses_only_the_first_position_in_the_same_key_range() {
 }
 
 #[test]
-fn seeded_sales_report_updates_one_shop_and_reopens_with_both_filters() {
+fn hourly_seeded_sales_report_updates_one_shop_and_reopens_with_both_filters() {
     let source = include_str!("../../../../apps/sheet/Sales.tsv").trim_end_matches('\n');
     let (mut app, rx) = open_with_wake(source);
     let check = |app: &Display<Table>, total, mean, paid, late| {
@@ -735,7 +735,7 @@ fn seeded_sales_filters_require_every_range_and_skip_unmatched_errors() {
 }
 
 #[test]
-fn seeded_sales_totals_extend_only_the_same_filters_within_the_read_limit() {
+fn hourly_seeded_sales_totals_extend_only_the_same_filters_within_the_read_limit() {
     let mut data = String::new();
     for row in 1..=512 {
         let paid = if row % 2 == 1 { "Yes" } else { "No" };

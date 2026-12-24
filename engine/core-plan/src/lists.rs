@@ -307,6 +307,22 @@ pub(crate) fn fallback_eager(p: &Plan, id: NodesId, links: &crate::Links) -> boo
         .any(|b| window_policy_gap(p, &b, end).is_some() || unsupported_window_inset(p, &b))
 }
 
+pub const SECTION_REORDER: bool = cfg!(any(not(exact_core_product), exact_section_reorder));
+
+/// A grouped list that takes a drop has a single reorderable card. Any other eager
+/// list that takes one is a grid of tiles.
+pub fn uses_section_reorder(plan: &Plan) -> bool {
+    crate::native_tables::listeners(plan, EventKind::Reorderdrop)
+        .any(|(id, _)| is_grouped(plan, &plan.node(id)))
+}
+
+pub fn is_grouped(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    matches!(
+        crate::sites::literal_text(plan, node, PropId::ListStyle),
+        Some("grouped" | "inset-grouped")
+    )
+}
+
 pub(crate) fn enabled(p: &Plan, id: NodesId) -> bool {
     p.node(id).node_type == NodeType::List as u8
         && bindings(p, id).any(|b| sets_virtualized(p, &b, true))
@@ -1193,6 +1209,13 @@ pub(super) fn inspect<const SELECT: u32>(
                 }
             }
         }
+        let web =
+            host == AdmissionHost::Portable && links.style_column == Some(crate::StyleColumn::Web);
+        let section = || host.uikit_viewport(links.style_column) && is_grouped(p, &n);
+        if crate::handles(p, &n, EventKind::Reorderdrop) && !(SECTION_REORDER && (web || section()))
+        {
+            count("list.section-reorder".into(), AdmissionSite::Node(id));
+        }
         use EventKind::{Reachend, Reachstart};
         if n.handlers
             .iter()
@@ -1277,6 +1300,7 @@ pub fn repair_for(key: &str) -> Option<&'static str> {
 
 fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
     const REPAIRS: &[(&str, &str)] = &[
+        ("list.section-reorder", "Use a flat virtualized list, or remove reorderdrop and reorderFor"),
         #[cfg(not(exact_core_product))]
         ("prop.typeSelect", "Remove `-exact-type-select` and use visible search text outside macOS workspace tables"),
         #[cfg(not(exact_core_product))]

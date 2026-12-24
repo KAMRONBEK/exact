@@ -4,7 +4,7 @@ pub use exact_apple_inputs::{entries as inputs, transport};
 use exact_apple_session::captured_session::{read, Session};
 use exact_apple_session::{return_if, CoreEngine, Measure, SessionLoader, StyledMeasure};
 #[cfg(exact_native)]
-use exact_apple_session::{ExactReorderRow, ExactReorderRowEmit};
+use exact_apple_session::{ExactReorderRow, ExactReorderRowEmit, SECTION_REORDER};
 pub use exact_core_scene::Target;
 use exact_engine_api::*;
 use exact_scene as scene;

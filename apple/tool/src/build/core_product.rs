@@ -441,6 +441,7 @@ impl Selected {
     ) -> Result<()> {
         self.config.switch_control = exact_core_plan::needs_switch(plan);
         self.config.grouped_rows = exact_core_plan::presentation::has_grouped_rows(plan);
+        self.config.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);
         if !self.text_root && !matches!(self.own, Some(Own::Core | Own::Tier2 | Own::DynamicCore)) {
             return Ok(());
         }
@@ -734,6 +735,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.select_control, "exact_select_control"),
         (plan.live_options, "exact_live_options"),
         (plan.grouped_rows, "exact_grouped_rows"),
+        (plan.section_reorder, "exact_section_reorder"),
         (plan.button_hints, "exact_advisory"),
         (plan.root_settings, "exact_root_settings"),
         (plan.localized, "exact_localized"),
@@ -826,6 +828,7 @@ fn dynamic_recipe(
         (ios, "exact_composition"),
         (ios, "exact_switch_control"),
         (ios, "exact_grouped_rows"),
+        (ios, "exact_section_reorder"),
         (true, "exact_select_control"),
         (ios, "exact_live_options"),
     ]));
@@ -959,6 +962,7 @@ pub struct CoreArchivePlan {
     pub live_options: bool,
     pub switch_control: bool,
     pub grouped_rows: bool,
+    pub section_reorder: bool,
     pub localized: bool,
     pub wall_clock: bool,
     pub bundle_version: bool,

@@ -143,16 +143,16 @@ fn seeded_guarded_windows_reset_retires_a_waiting_submission() {
     let plan = contract::compile(&source).unwrap();
     let root = tempfile::tempdir().unwrap();
     let service = Service::open(root.path(), &plan).unwrap();
-    let app = crate::host::ExactApp::new(plan);
+    let admitted = Host::<(), Sends>::admit(plan, exact_linux_api::desktop_links()).unwrap();
+    let app = crate::host::ExactApp::new(admitted.selection().0);
     let window = |id| {
         let (tx, _) = futures_channel::mpsc::unbounded();
         let sends = service.window(id, to(tx), Arc::default(), || {}).unwrap();
         let host: Host<(), Sends> = Host::boot_window_measured(
-            &app,
+            (&app, &admitted),
             (id, "/note"),
             ((), sends),
             (540, 480),
-            exact_linux_api::desktop_links(),
             || {},
             Box::new(crate::font::Measurer),
         )

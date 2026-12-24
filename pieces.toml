@@ -444,7 +444,7 @@ grow = [
   [59, "Give fixed web panel tabs one Tab stop. On the Settings page in Navigation and Forms, the first Tab reached Items."],
   [11, "An editor can close while the session finishes its save without sending results or handlers to a reopened editor, and static web directs authors to a root mutation when that lifetime is unavailable."],
   [37, "Links, presses, typed text and loops on web sites with several pages show the right page and rows."],
-  [116, "Prerendered pages update their title and metadata after local actions, preserve the previous input on a refused edit and leave unrelated pages free of script."],
+  [16, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
 ]
 
 [[piece]]
@@ -1597,6 +1597,9 @@ grow = [
   [62, "A multi-window Mac app can deliver links in order to one matching window, including a window still opening, and bring it forward after the engine accepts the destination."],
   [7, "A virtualized list keeps selection in collection order through scrolling and edits so AppKit gestures, accessibility, resource requests and batch actions use the same keys."],
   [10, "The Apple builder and module inspector record the same linked Swift calls so updates cannot use operations missing from the installed app."],
+  [335, "Apps can present named iPad menus whose groups, enabled states and keyboard shortcuts follow the visible buttons in the active window or dialog."],
+  [63, "An empty Apple time input shows a clock and keeps its suggested minute in a native editor until the user accepts it."],
+  [32, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
 ]
 
 [[piece]]
@@ -2502,6 +2505,7 @@ grow = [
   [44, "A multi-window Mac app can deliver links in order to one matching window, including a window still opening, and bring it forward after the engine accepts the destination."],
   [505, "A virtualized list keeps selection in collection order through scrolling and edits so AppKit gestures, accessibility, resource requests and batch actions use the same keys."],
   [9, "Move the run-time link tables out of the core link library file. A source file holds at most 1,500 lines. engine/core-link/src/lib.rs had 1,497 on main, so the next change to it could not land."],
+  [106, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
 ]
 
 [[piece]]
@@ -4354,6 +4358,7 @@ grow = [
   [70, "Windows follows component calls and slot fills to find a reachable shortcut button and preserves the first change a screen reader needs to report."],
   [40, "Password fields keep their length limit and read-only state, menus tell a screen reader whether they are open, and a window finishes saving before the session ends."],
   [49, "Desktop apps can highlight a matching word across wrapped lines and writing directions while preserving each text run’s colour, opacity and spacing."],
+  [4, "A Windows app opens each window from the plan it inspected when it loaded, and text drawn by the system still finds every pixel of a frame that was one colour."],
 ]
 
 [[piece]]
@@ -5149,6 +5154,8 @@ grow = [
   [11, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
   [166, "A multi-window Mac app can deliver links in order to one matching window, including a window still opening, and bring it forward after the engine accepts the destination."],
   [1, "A virtualized list keeps selection in collection order through scrolling and edits so AppKit gestures, accessibility, resource requests and batch actions use the same keys."],
+  [118, "An empty Apple time input shows a clock and keeps its suggested minute in a native editor until the user accepts it."],
+  [1, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
 ]
 
 [[piece]]

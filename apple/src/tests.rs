@@ -11,7 +11,7 @@ impl Platform for Measured {
         }
     }
 }
-fn presented(session: &mut Session) -> Revision {
+pub(crate) fn presented(session: &mut Session) -> Revision {
     let revision = session.take().unwrap();
     let h = revision.header;
     assert_eq!(

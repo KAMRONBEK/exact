@@ -478,7 +478,7 @@ final class SessionView: UIView {
   func applyNativeAppearances(_ touched: Set<UInt32>, _ gates: Set<UInt32>) {
     onAppearance?()
   }
-  func updateShortcutMenu(_: Revision, _: Bool, _: [UInt32]) {}
+  func updateShortcutMenu(_: Revision, _: Bool, _: [UInt32], _: Bool, _: [UInt32]) {}
   func applyViewlessHint(_: ExactSceneNode, _: Snapshot) {}
   func applyControlHint(_: UIView, _: ExactSceneNode, _: Snapshot) {}
   func updateDocumentTitle(contextChanged: Bool, revision: SceneRevision) {}

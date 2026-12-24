@@ -477,6 +477,18 @@ fn ios_dynamic_archives_select_gestures_only_for_device_stamps() {
 }
 
 #[test]
+fn dynamic_archives_reorder_sections_on_ios_only() {
+    for (target, cfgs, expected) in [
+        ("aarch64-apple-ios", &[][..], true),
+        ("aarch64-apple-darwin", &["exact_host_appkit"][..], false),
+    ] {
+        let args = dynamic_recipe("out", target, "rust-vectors", "inputs", true, cfgs);
+        let linked = args.iter().any(|a| a.contains("exact_section_reorder"));
+        assert_eq!(linked, expected, "{target}");
+    }
+}
+
+#[test]
 fn core_image_shims_wire_real_image_sizes_entry_for_plain_and_captured_sessions() {
     let plan = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
     for own in [Own::Core, Own::Tier2, Own::DynamicCore] {
@@ -575,6 +587,29 @@ fn only_a_fixed_release_without_markdown_omits_the_parser() {
     assert!(!omits(&|plan| plan.delivery_check = true));
     assert!(!omits(&|plan| plan.development = true));
     assert!(!omits(&|plan| plan.appkit_host = true));
+}
+
+#[test]
+fn grouped_reorder_links_focus_and_row_lookup_only_for_a_bound_list() {
+    use crate::build::swift_hooks::{owner_policy, SwiftHooks};
+    let source = include_str!("../../../../contract/tests/fixtures/section-reorder.contract");
+    for (binding, expected) in [("", false), ("reorderdrop=drop", true)] {
+        let plan = contract::compile(&source.replace("reorderdrop=drop", binding)).unwrap();
+        let args = native_archive_args(&plan, true);
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_section_reorder")),
+            expected
+        );
+        let mut links = String::new();
+        SwiftHooks {
+            appearance: true,
+            gestures: true,
+            owner: owner_policy(&plan),
+            ..Default::default()
+        }
+        .emit(&mut links);
+        assert_eq!(links.contains("func hasReorderGrips("), expected);
+    }
 }
 
 #[test]
