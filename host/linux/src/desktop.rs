@@ -824,6 +824,21 @@ struct Options {
 }
 
 impl Options {
+    fn failure_title(&self) -> &'static str {
+        #[cfg(feature = "world-trial")]
+        if self.game.is_some() {
+            return "Game unavailable";
+        }
+        let collection = self.drain_on_close;
+        #[cfg(feature = "sends")]
+        let collection = collection && self.notices.is_none();
+        if collection {
+            "Collection unavailable"
+        } else {
+            "Unable to display this application"
+        }
+    }
+
     fn motion<const MOTION: bool>(&mut self, plan: &exact_plan::Plan) {
         if MOTION {
             self.gesture = Some(gesture::attach);
@@ -890,6 +905,7 @@ async fn session(
     launch: impl FnOnce(text::Font, worker::Channels) -> Result<(), String> + Send + 'static,
 ) -> Result<(), String> {
     let dev = options.dev;
+    let failure_title = options.failure_title();
     #[cfg(feature = "world-trial")]
     let game = options.game;
     #[cfg(feature = "commands")]
@@ -1131,8 +1147,6 @@ async fn session(
         );
     }
     #[cfg(feature = "sends")]
-    let submitting = options.notices.is_some();
-    #[cfg(feature = "sends")]
     let warning = options.notices.map(|mut notices| {
         let parent = window.clone();
         let input = state.input.clone();
@@ -1291,21 +1305,8 @@ async fn session(
         if let Err(error) = &result {
             if !retired && (!dev || state.ground.imp().first.get()) {
                 window.set_sensitive(true);
-                let message = "Collection unavailable";
-                #[cfg(feature = "sends")]
-                let message = if submitting {
-                    "Unable to display this application"
-                } else {
-                    message
-                };
-                #[cfg(feature = "world-trial")]
-                let message = if game.is_some() {
-                    "Game unavailable"
-                } else {
-                    message
-                };
                 let alert = gtk4::AlertDialog::builder()
-                    .message(message)
+                    .message(failure_title)
                     .detail(error)
                     .buttons(["Close"])
                     .build();

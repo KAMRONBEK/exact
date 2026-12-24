@@ -53,7 +53,9 @@ On Wayland, an app built with the `wayland-desktop` presenters draws its own win
 
 A built or installed app keeps its data in `exact/apps/<app.id>` under `$XDG_DATA_HOME` (or `$HOME/.local/share` when that is unset), and `exact dev linux` keeps a separate directory at `exact/dev/<app.id>`.
 
-To [save a small value](../data.md#save-a-small-value) with `persist`, set `app.id` in `app.json`. Close a second copy if its title warns that it cannot save settings. Only the first copy saves changes. Collections, canvas drawers and signed updates use separate runners that start with the declared value on each launch.
+To [save a small value](../data.md#save-a-small-value) with `persist`, set `app.id` in `app.json`. If the window title warns that settings won’t be saved, use the first copy you opened. If only one copy is open, check the error in the terminal. Set `XDG_DATA_HOME` or `HOME` to an absolute path and make sure the app can open its private settings directory.
+
+Collections, canvas drawers, game trials and signed updates use separate runners that start with the declared value on each launch.
 
 ## Signed updates
 

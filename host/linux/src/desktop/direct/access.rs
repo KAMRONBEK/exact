@@ -253,10 +253,9 @@ pub(super) struct Bridge {
     seen: HashMap<Hit, NodeId>,
     fields: HashMap<Target, Field>,
     last_id: u64,
-    name: String,
 }
 impl Bridge {
-    pub fn new(name: &str, waker: Waker, active: bool) -> Self {
+    pub fn new(waker: Waker, active: bool) -> Self {
         let (send, requests) = mpsc::channel();
         let n = Notify(send, waker);
         let mut adapter = Adapter::new(n.clone(), n.clone(), n);
@@ -268,7 +267,6 @@ impl Bridge {
             seen: HashMap::new(),
             fields: HashMap::new(),
             last_id: PANE.0,
-            name: name.to_string(),
         }
     }
     pub fn window_focus(&mut self, active: bool) {
@@ -291,11 +289,8 @@ impl Bridge {
         let previous = std::mem::take(&mut self.seen);
         let mut fields = std::mem::take(&mut self.fields);
         self.adapter.update_if_active(|| {
-            let mut root = Node::new(Role::Window);
-            root.set_label(self.name.clone());
-            let (w, h) = model.viewport;
-            let top = -f64::from(model.header);
-            root.set_bounds(accesskit::Rect::new(0., top, w.into(), h.into()));
+            let mut root = model.accessible_window();
+            let w = model.viewport.0;
             let mut nodes = Vec::new();
             let mut focus = ROOT;
             let mut allocate = |count: usize| {
@@ -417,6 +412,15 @@ impl Bridge {
     }
 }
 impl Model {
+    pub(super) fn accessible_window(&self) -> Node {
+        let mut root = Node::new(Role::Window);
+        root.set_label(self.title());
+        let (w, h) = self.viewport;
+        let top = -f64::from(self.header);
+        root.set_bounds(accesskit::Rect::new(0., top, w.into(), h.into()));
+        root
+    }
+
     pub fn access_deadline(&self) -> Option<Instant> {
         self.bridge.as_ref()?.updates.deadline()
     }

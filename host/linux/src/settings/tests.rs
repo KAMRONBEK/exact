@@ -132,7 +132,8 @@ fn seeded_only_a_plan_that_persists_root_state_opens_a_store() {
     let plan = contract::compile(&APP.replace(" persist", "")).unwrap();
     assert!(open(&plan, || panic!("resolved an unused settings path")).is_none());
     let plan = contract::compile(APP).unwrap();
-    assert!(open(&plan, || Err("no home".into())).is_none());
+    let missing = open(&plan, || Err("no home".into())).unwrap();
+    assert!(!missing.writable());
 }
 
 #[test]
@@ -190,15 +191,28 @@ fn seeded_a_saved_value_and_an_interrupted_save_cannot_alias_another_file() {
 
 #[test]
 fn seeded_a_package_with_settings_requires_a_presenter_that_saves() {
+    use sha2::{Digest, Sha256};
     let root = tempfile::tempdir().unwrap();
     let id = r#"{"app": {"id": "dev.exact.kept", "name": "Kept"}}"#;
     fs::write(root.path().join("app.json"), id).unwrap();
-    let header = |source: &str| {
+    for (source, keeps) in [(APP, true), (&APP.replace(" persist", ""), false)] {
         let plan = contract::compile(source).unwrap();
         let app = exact_linux_api::describe(root.path(), &plan, false).unwrap();
         let bytes = exact_linux_api::encode(&app, &plan).unwrap();
         exact_linux_api::decode(&bytes).unwrap();
-        bytes[32..].split(|b| *b == b'\n').next().unwrap().to_vec()
-    };
-    assert_ne!(header(APP), header(&APP.replace(" persist", "")));
+        let mut parts = bytes[32..].splitn(2, |b| *b == b'\n');
+        let mut header: serde_json::Value = serde_json::from_slice(parts.next().unwrap()).unwrap();
+        assert_eq!(
+            header.get("settings").map(|v| v.as_bool().unwrap()),
+            keeps.then_some(true)
+        );
+        header["settings"] = (!keeps).into();
+        let mut body = serde_json::to_vec(&header).unwrap();
+        body.push(b'\n');
+        body.extend_from_slice(parts.next().unwrap());
+        let mut changed = Sha256::digest(&body).to_vec();
+        changed.extend(body);
+        let error = exact_linux_api::decode(&changed).err().unwrap();
+        assert_eq!(error, "incompatible Linux application");
+    }
 }

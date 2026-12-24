@@ -8,6 +8,9 @@ mod android;
 mod android_host_pack;
 #[path = "process/android_updates.rs"]
 mod android_updates;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[path = "process/linux.rs"]
+mod linux;
 #[path = "process/stdin.rs"]
 mod stdin;
 #[path = "process/windows.rs"]

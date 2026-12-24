@@ -1290,6 +1290,10 @@ fn seeded_close_keeps_presses_queued_behind_a_pending_paint() {
         settings: settings::open(&plan, || Ok(data.path().into())),
         ..Default::default()
     };
+    assert_eq!(
+        options.failure_title(),
+        "Unable to display this application"
+    );
     let start = work::<false, _, _>(plan, false, HashMap::new(), |_| {
         Ok((api::Images::default(), (), ()))
     });

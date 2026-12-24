@@ -14,7 +14,7 @@ use std::{
 pub(crate) type Store = Arc<Files>;
 
 pub(crate) struct Files {
-    path: PathBuf,
+    path: Option<PathBuf>,
     // The first worker opens the directory. All windows keep the same lease.
     folder: OnceLock<Option<Folder>>,
 }
@@ -30,8 +30,8 @@ pub(crate) fn open(plan: &Plan, data: impl FnOnce() -> Result<PathBuf, String>) 
     }
     let path = data()
         .inspect_err(|e| eprintln!("This app cannot save its settings: {e}"))
-        .ok()?
-        .join("settings");
+        .ok()
+        .map(|dir| dir.join("settings"));
     Some(Arc::new(Files {
         path,
         folder: OnceLock::new(),
@@ -96,10 +96,11 @@ impl Folder {
 
 impl Files {
     fn folder(&self) -> Option<&Folder> {
+        let path = self.path.as_ref()?;
         self.folder
             .get_or_init(|| {
-                Folder::open(&self.path)
-                    .inspect_err(|e| eprintln!("Could not open {}: {e}", self.path.display()))
+                Folder::open(path)
+                    .inspect_err(|e| eprintln!("Could not open {}: {e}", path.display()))
                     .ok()
             })
             .as_ref()

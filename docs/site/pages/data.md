@@ -37,8 +37,8 @@ component Settings:
 - The web keeps each value in the browser's `localStorage`. [Offline data on the web](../../@main/web/DATA.md#offline-data-on-the-web) covers its size limit and how to keep a value across publications.
 - On iOS, macOS, Android and Linux, keep each encoded value within 256 KiB. A larger value leaves the last saved value in place.
 - iOS and macOS use the app's preferences under `app.id` in `app.json`. Without that id, they skip saving and loading. Android uses the app's private `SharedPreferences` (`exact.state`).
-- Linux uses one file per state under `settings` in [the app's data directory](platforms/linux.md#run-and-build-the-app). Set `app.id` in `app.json` and keep each state name within 250 bytes. Windows of one process share saved settings. If you launch a second copy, its title warns that it cannot save. Use the first copy to keep your changes.
-- Linux apps with a `collection`, a `canvas` drawer or [signed updates](platforms/linux.md#signed-updates) start from the declared value at each launch.
+- Linux uses one file per state under `settings` in [the app's data directory](platforms/linux.md#run-and-build-the-app). Set `app.id` in `app.json` and keep each state name within 250 bytes. Windows of one process share saved settings. Only the first copy of the app can save. The window title warns you if another copy holds the settings or the app cannot open its settings directory.
+- Linux apps with a `collection`, a `canvas` drawer, a game trial or [signed updates](platforms/linux.md#signed-updates) start from the declared value at each launch.
 
 ### Isolate a packaged macOS probe
 

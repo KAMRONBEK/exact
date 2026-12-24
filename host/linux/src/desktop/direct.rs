@@ -354,9 +354,10 @@ impl Model {
     }
     fn publish_access(&mut self, passive: bool) {
         if self.first.is_none() {
-            let mut bridge = self.bridge.take().unwrap_or_else(|| {
-                access::Bridge::new(&self.name, self.waker.clone(), self.window_active)
-            });
+            let mut bridge = self
+                .bridge
+                .take()
+                .unwrap_or_else(|| access::Bridge::new(self.waker.clone(), self.window_active));
             bridge.publish(self, passive);
             self.bridge = Some(bridge);
         }
