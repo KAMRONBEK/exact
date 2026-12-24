@@ -704,7 +704,7 @@ object PlainStubParityTest {
         assert!(!activity.contains("HapticsStubKt."));
         assert_eq!(activity.contains("OpenUrlKt.drainActions:"), selected);
         assert!(!activity.contains("OpenUrlStubKt."));
-        assert_eq!(activity.contains("SchemeNative.take:"), selected);
+        assert_eq!(activity.contains("AppSchemeKt.takeScheme:"), selected);
         assert!(!activity.contains("AppSchemeStubKt."));
         assert!(!activity.contains("PressDetailStubKt."));
         assert!(!activity.contains("ExactExternalLinkStubKt."));
