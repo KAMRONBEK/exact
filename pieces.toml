@@ -412,6 +412,7 @@ grow = [
   [219, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
   [137, "A site split by routes loads the reader for a page's data with the first page that needs it, and pages that only show text publish without it, so a person who opens such a page downloads about a fifth of the script."],
   [26, "Static sites close account files and clear private replies when the first OAuth token expires and explain missing or mismatched UserInfo subjects without exposing their values."],
+  [7, "Web forms receive autofilled values without running key actions or starting a deferred session on a browser event that carries no key."],
   [17, "Publish toFixed, case mapping, replaceAll and encodeURIComponent over changing web state. A small release page refused these five calls when their value could change, although pages with a route or a text field already publish them."],
 ]
 
@@ -3725,6 +3726,7 @@ grow = [
   [7, "Android content moves with the software keyboard frame by frame."],
   [15, "Android has no callback for a composition that ends without replacing text, so the field filter follows what the composition typed and trims only that when it ends."],
   [83, "Android apps draw progress, keep button captions legible as backgrounds change, inherit requested fonts and detect unreadable animation bindings before launch."],
+  [14, "An app's haptic(kind) actions play touch feedback on Android, through a class, a JNI call and a package check that only an app with such an action carries."],
 ]
 
 [[piece]]
@@ -3753,6 +3755,8 @@ grow = [
   [2, "The package check names the stub that a build without a limit compiles."],
   [6, "Android apps draw progress, keep button captions legible as backgrounds change, inherit requested fonts and detect unreadable animation bindings before launch."],
   [67, "Android apps can use a library’s raw resources and ship each license text once, with APK verification that catches missing or changed notices."],
+  [369, "Android apps share one locked library runtime and package only the features, queries, metadata and private activities they approve."],
+  [6, "An app's haptic(kind) actions play touch feedback on Android, through a class, a JNI call and a package check that only an app with such an action carries."],
 ]
 
 [[piece]]

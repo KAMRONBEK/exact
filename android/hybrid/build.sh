@@ -375,10 +375,10 @@ echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profil
 # Decode the plan once. The answers follow the query order.
 host_tool exact-core-link \
     --has-images --has-clock --has-wall-clock --has-app-sources --has-video --has-video-controls --has-transforms --has-gradients --has-backdrop-blur --has-status-bar-style --has-box-shadows --has-scene-overflow --has-rounded-clips --has-scroll-snap --has-layout-motion --has-list-reveals --has-field-commands --has-list-placement "--has-clipboard-writer=$app_dir/app.json" --has-hrefs --has-link-role --has-vectors --has-fonts \
-    --has-font-typography --has-text-decoration --has-text-box --material-sp --has-color-scheme --has-caret-color --has-accent-color --has-colour-roles --has-progress --has-dialogs --has-popovers --has-invokers --has-date-picker --has-routes --tier2-text --has-markdown --has-paragraphs --has-inline-controls --has-wakelock --has-root-settings --has-field-sizing --has-image-events --has-pan --has-image-sizes --has-page --has-bundle-version --has-reduced-motion \
+    --has-font-typography --has-text-decoration --has-text-box --material-sp --has-color-scheme --has-caret-color --has-accent-color --has-colour-roles --has-progress --has-dialogs --has-popovers --has-invokers --has-date-picker --has-routes --tier2-text --has-markdown --has-paragraphs --has-inline-controls --has-wakelock --has-root-settings --has-field-sizing --has-image-events --has-pan --has-image-sizes --has-page --has-bundle-version --has-reduced-motion --has-haptic-commands \
     "$stage/assets/app.plan" > "$stage/plan-flags"
 read -r has_images has_clock has_wall_clock has_ibc has_video has_video_controls has_transforms has_gradients has_backdrop_blur has_status_bar has_shadows has_scene_overflow has_rounded_clips has_scroll_snap has_layout_motion has_list_reveals has_field_commands has_placement has_clipboard has_hrefs has_link_role has_vectors has_fonts \
-    has_font_typography has_text_decoration has_text_box material_sp has_color_scheme has_caret_color has_accent_color has_colour_roles has_progress has_dialogs has_popovers has_invokers has_date_picker has_routes has_tier2 has_markdown has_paragraphs has_inline_controls has_wakelock has_root_settings has_field_sizing has_image_events has_pan has_image_sizes has_page has_bundle_version has_reduced_motion < "$stage/plan-flags"
+    has_font_typography has_text_decoration has_text_box material_sp has_color_scheme has_caret_color has_accent_color has_colour_roles has_progress has_dialogs has_popovers has_invokers has_date_picker has_routes has_tier2 has_markdown has_paragraphs has_inline_controls has_wakelock has_root_settings has_field_sizing has_image_events has_pan has_image_sizes has_page has_bundle_version has_reduced_motion has_haptics < "$stage/plan-flags"
 # The installed version travels with the launch sample before the first frame.
 version_source=clock/InstalledVersionStub.kt
 if [ "$has_bundle_version" = "1" ]; then
@@ -567,89 +567,38 @@ jni_map_file="$storage/jni.map"
 if [ "$has_image_sizes" = "1" ]; then
     rustflags="--cfg exact_android_image_sizes $rustflags"
 fi
+if [ "$has_haptics" = 1 ]; then
+    rustflags="--cfg exact_android_haptics $rustflags"
+fi
+# Each option names its part of the version map and the JNI functions that it exports.
+jni_exports="Java_exact_android_Native_*;"
 for option in \
-    "$has_dialogs:dialogs" \
-    "$has_popovers:popovers" \
-    "$has_layout_motion:layout" \
-    "$has_ibc:ibc" \
-    "$has_colour_roles:colours" \
-    "$has_hrefs:hrefs" \
-    "$has_native_views:native-views" \
-    "$has_local_calls:calls" \
-    "$has_clipboard:clipboard" \
-    "$has_root_settings:settings" \
-    "$has_wakelock:wake" \
-    "$has_wall_clock:wall-clock" \
-    "$has_page:page" \
-    "$has_reduced_motion:motion" \
-    "$has_image_sizes:images" \
-    "$has_placement:placement" \
-    "$has_open_url:url"
+    "$has_dialogs:dialogs:Java_exact_android_DialogNative_*;" \
+    "$has_popovers:popovers:Java_exact_android_PopoverNative_dismissPopover;" \
+    "$has_layout_motion:layout:Java_exact_android_LayoutNative_*;" \
+    "$has_ibc:ibc:Java_exact_android_IbexNative_*;" \
+    "$has_colour_roles:colours:Java_exact_android_DynamicPaletteNative_*;" \
+    "$has_hrefs:hrefs:Java_exact_android_HrefNative_*;" \
+    "$has_native_views:native-views:Java_exact_android_ExactNativeViewHost_nativeCapability; Java_exact_android_NativeMeasurement_report;" \
+    "$has_local_calls:calls:Java_exact_android_LocalCalls_*;" \
+    "$has_clipboard:clipboard:Java_exact_android_ClipboardNative_*;" \
+    "$has_root_settings:settings:Java_exact_android_SettingsNative_createApp;" \
+    "$has_wakelock:wake:Java_exact_android_power_WakeNative_takeDelta;" \
+    "$has_wall_clock:wall-clock:Java_exact_android_WallClockNative_*;" \
+    "$has_page:page:Java_exact_android_PageNative_set;" \
+    "$has_reduced_motion:motion:Java_exact_android_MotionNative_set;" \
+    "$has_image_sizes:images:Java_exact_android_images_ImageNative_report;" \
+    "$has_placement:placement:Java_exact_android_PlacementNative_*;" \
+    "$has_open_url:url:Java_exact_android_OpenUrlNative_take;" \
+    "$has_haptics:haptics:Java_exact_android_HapticNative_take;"
 do
     if [ "${option%%:*}" = 1 ]; then
-        jni_map_file="${jni_map_file%.map}-${option#*:}.map"
+        option=${option#*:}
+        jni_map_file="${jni_map_file%.map}-${option%%:*}.map"
+        jni_exports="$jni_exports ${option#*:}"
     fi
 done
-{
-    echo "{"
-    echo "  global:"
-    echo "    Java_exact_android_Native_*;"
-    if [ "$has_image_sizes" = "1" ]; then
-        echo "    Java_exact_android_images_ImageNative_report;"
-    fi
-    if [ "$has_placement" = "1" ]; then
-        echo "    Java_exact_android_PlacementNative_*;"
-    fi
-    if [ "$has_open_url" = 1 ]; then
-        echo "    Java_exact_android_OpenUrlNative_take;"
-    fi
-    if [ "$has_root_settings" = 1 ]; then
-        echo "    Java_exact_android_SettingsNative_createApp;"
-    fi
-    if [ "$has_wakelock" = 1 ]; then
-        echo "    Java_exact_android_power_WakeNative_takeDelta;"
-    fi
-    if [ "$has_wall_clock" = "1" ]; then
-        echo "    Java_exact_android_WallClockNative_*;"
-    fi
-    if [ "$has_page" = "1" ]; then
-        echo "    Java_exact_android_PageNative_set;"
-    fi
-    if [ "$has_reduced_motion" = "1" ]; then
-        echo "    Java_exact_android_MotionNative_set;"
-    fi
-    if [ "$has_clipboard" = "1" ]; then
-        echo "    Java_exact_android_ClipboardNative_*;"
-    fi
-    if [ "$has_layout_motion" = "1" ]; then
-        echo "    Java_exact_android_LayoutNative_*;"
-    fi
-    if [ "$has_dialogs" = "1" ]; then
-        echo "    Java_exact_android_DialogNative_*;"
-    fi
-    if [ "$has_popovers" = 1 ]; then
-        echo "    Java_exact_android_PopoverNative_dismissPopover;"
-    fi
-    if [ "$has_ibc" = "1" ]; then
-        echo "    Java_exact_android_IbexNative_*;"
-    fi
-    if [ "$has_colour_roles" = "1" ]; then
-        echo "    Java_exact_android_DynamicPaletteNative_*;"
-    fi
-    if [ "$has_hrefs" = "1" ]; then
-        echo "    Java_exact_android_HrefNative_*;"
-    fi
-    if [ "$has_native_views" = "1" ]; then
-        echo "    Java_exact_android_ExactNativeViewHost_nativeCapability;"
-        echo "    Java_exact_android_NativeMeasurement_report;"
-    fi
-    if [ "$has_local_calls" = 1 ]; then
-        echo "    Java_exact_android_LocalCalls_*;"
-    fi
-    echo "  local:"
-    echo "    *;"
-    echo "};"
-} > "$stage/jni.map"
+printf '{\n  global: %s\n  local: *;\n};\n' "$jni_exports" > "$stage/jni.map"
 if ! cmp -s "$stage/jni.map" "$jni_map_file" 2>/dev/null; then
     jni_map_tmp=$(mktemp "$storage/.jni-map.XXXXXX")
     cp "$stage/jni.map" "$jni_map_tmp"
@@ -822,6 +771,9 @@ set --
 host_dir="$root/android/hybrid/app/src/main/java/exact/android"
 for f in "$host_dir"/*.kt; do
     base=$(basename "$f")
+    if [ "$base" = HapticsStub.kt ] && [ "$has_haptics" = 1 ]; then
+        f="$root/android/hybrid/app/src/main/java/exact/android/haptics/Haptics.kt"
+    fi
     if [ "$base" = OpenUrlStub.kt ] && [ "$has_open_url" = 1 ]; then
         set -- "$@" "$nv_stage/src/url/OpenUrlGrants.kt"
         f="$root/android/hybrid/app/src/main/java/exact/android/url/OpenUrl.kt"
@@ -1199,6 +1151,7 @@ compile_host() {
         rm -f ImageEventsStubKt.class images/ImageResultsStubKt.class LayoutPanStubKt.class \
             LinkRoleStubKt.class \
             SettingsStubKt.class ScrollSnapStubKt.class orientation/ScreenActivityStubKt.class \
+            HapticsStubKt.class \
             power/WakeActivityStubKt.class StatusBarStubKt.class BoxShadowStubKt.class \
             PopoverStubKt.class RoundedClipsStubKt.class VirtualHitTestStubKt.class \
             InlineControlsStubKt.class OpenUrlStubKt.class ExactGradientsStubKt.class \
@@ -1295,6 +1248,9 @@ else
         fi
         if [ "$has_hrefs" = "1" ]; then
             set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-hrefs.pro"
+        fi
+        if [ -f "$nv_stage/src/activities.pro" ]; then
+            set -- "$@" --pg-conf "$nv_stage/src/activities.pro"
         fi
         if [ -n "$play_input" ]; then
             set -- "$@" --pg-map-output "$stage/unstripped/mapping.txt"

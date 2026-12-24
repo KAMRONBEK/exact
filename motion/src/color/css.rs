@@ -1,8 +1,9 @@
 //! Canvas colours and their serialisation (LLP 1056 D3).
 //!
 //! `exact-color` parses the colour and evaluates `calc()`, `min()`, `max()`
-//! and `clamp()` (LLP 1100). A wide colour keeps its original space alongside
-//! its clipped sRGB bytes for style getters and Display P3 drawing.
+//! and `clamp()` (LLP 1100). Canvas styles also compute `color-mix()` and
+//! relative colours. A wide colour keeps its original space alongside its
+//! clipped sRGB bytes for style getters and Display P3 drawing.
 
 use crate::property::Value;
 
@@ -95,6 +96,15 @@ pub fn parse(input: &str) -> Option<Parsed> {
     })
 }
 
+/// Parse a canvas style with `currentColor` available inside a mix or relative colour.
+pub fn parse_with_current(input: &str, current: Rgba) -> Option<Parsed> {
+    parse(input).or_else(|| {
+        let Rgba { r, g, b, a } = current;
+        let current = exact_color::Rgba8 { r, g, b, a };
+        parsed(exact_color::parse_canvas_derived(input, current)?)
+    })
+}
+
 /// Parse a colour with its original hue precision and unquantized alpha.
 pub fn parse_exact(input: &str) -> Option<Parsed> {
     parsed(exact_color::parse(input)?)
@@ -133,14 +143,10 @@ pub(crate) fn motion_value(w: exact_color::Wide) -> Option<Value> {
     WIDE_VALUE.get().and_then(|f| f(w))
 }
 
-/// The forms Chrome's canvas takes.
-fn admitted(w: &exact_color::Wide) -> bool {
-    !w.space.is_hdr() && w.space != exact_color::Space::DisplayP3Linear
-}
-
-/// A wide colour clipped to sRGB, with its own serialisation.
+/// A wide colour clipped to sRGB, with its own serialisation, in the spaces
+/// Chrome's canvas takes.
 fn wide(w: exact_color::Wide) -> Option<Parsed> {
-    admitted(&w).then(|| Parsed::Wide(rgba(w.srgb8()), w.css()))
+    (!w.space.is_hdr()).then(|| Parsed::Wide(rgba(w.srgb8()), w.css()))
 }
 
 /// A wide colour in premultiplied Oklab, unclipped: a modern colour
@@ -151,7 +157,8 @@ fn wide_value(w: exact_color::Wide) -> Option<Value> {
         exact_color::Space::Oklab => w.c,
         _ => exact_color::linear_to_oklab(w.linear_srgb()),
     };
-    admitted(&w).then(|| Value::oklab(l, a, b, w.alpha))
+    let admitted = !w.space.is_hdr() && w.space != exact_color::Space::DisplayP3Linear;
+    admitted.then(|| Value::oklab(l, a, b, w.alpha))
 }
 
 #[cfg(test)]

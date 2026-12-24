@@ -572,18 +572,53 @@ On Windows, restage the host pack after changing the minimum.
 If a library needs a higher API than the app supports, select a compatible
 version of the library or raise the app minimum and rebuild.
 
-Choose libraries without manifest components, `uses-feature` declarations,
-native shared objects, embedded assets, consumer shrinker rules or Prefab
-files. The same manifest rules apply to the module's own
-`android/AndroidManifest.xml`. The builder reports unsupported contributions
-and missing approvals together. Each entry names the package and the
-manifest or archive path and explains how to resolve the problem.
+### Approve Android library declarations
 
-To find manifest problems before packaging, run `exact check android` or
-`exact build android --plan`. Both read the manifests of selected app-owned
-modules and of the AARs beside their Kotlin providers, and report missing
-permission approvals. Neither runs Gradle. A full build also checks the
-other archive entries and the libraries Gradle produces.
+Create `android/AndroidManifest.xml` at the app root. Copy the declarations
+you accept from the selected libraries. Match their Android attributes.
+The following example approves a service query and an optional feature,
+then removes one library’s permission request.
+
+```xml
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+          xmlns:tools="http://schemas.android.com/tools">
+  <queries>
+    <intent><action android:name="example.store.BIND"/></intent>
+  </queries>
+  <uses-feature android:name="android.hardware.wifi" android:required="false"/>
+  <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"
+                   tools:node="remove" tools:selector="example.store"/>
+</manifest>
+```
+
+A library query can name a package or an intent with one literal action.
+Inside `<application>`, copy a literal `<meta-data>` name and value or a
+private `<activity>` with a fully qualified class name, explicit
+`android:exported="false"` and no children. An activity can also specify
+`android:configChanges`, `android:launchMode` and `android:theme`.
+Only requested declarations enter the app. A module’s own manifest
+cannot approve a library or add components.
+
+A removal must match one declaration. Copies of the same AAR count once.
+Use the library manifest’s package as `tools:selector` to distinguish
+libraries. Omit the selector for a unique match in an AAR without a
+package. Required features cannot be removed.
+
+To keep an independent app permission, declare it in this file without
+the marker and approve it in `app.json` under `android.permissions`.
+Android grants the permission to the whole app, including its libraries.
+To prompt with `context.requestPermission` after removing a library’s
+request, add the same `<uses-permission>` to the calling module’s
+`modules/<slug>/android/AndroidManifest.xml` and call from a `present`
+operation.
+
+Run `exact check android` or `exact build android --plan` to check selected
+module manifests and adjacent AARs. Neither runs Gradle. A full build also
+checks the libraries Gradle produces and resolves any remaining removals.
+Choose libraries without exported components, providers, native shared
+objects, embedded assets, consumer shrinker rules or Prefab files.
+
+### Lock a Gradle library
 
 To use a Gradle library, keep the Kotlin adapter alongside a standalone
 `android/SDK/` project. Supply a Java library or an Android library with
@@ -600,8 +635,10 @@ gradle --write-locks --write-verification-metadata sha256 assemble dependencies 
 For an Android library use `assembleRelease` and `releaseRuntimeClasspath`.
 Review and check in the pins. Exact invokes Gradle offline on a copy of
 the selected inputs. Warm the cache or include a local Maven repository
-in the SDK. Use the host Kotlin standard library. Resolve conflicting
-versions of a shared dependency before building.
+in the SDK. Use the host Kotlin standard library. All build profiles use
+the same locked release selections. Align the versions and checksums
+of shared libraries. If two JARs define a class, keep one copy or share
+the same JAR byte for byte, as the Stocktake camera and labels providers do.
 
 ## Pin Swift dependencies
 
