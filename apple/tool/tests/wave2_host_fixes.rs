@@ -1022,6 +1022,16 @@ extension SessionView {{
     let changed = tmp.path().join("HeaderSearch.swift");
     for (from, to, failure) in [
         (
+            "row.flags & (1 << 8) == 0",
+            "false",
+            "plain search stayed pinned",
+        ),
+        (
+            "if item.hidesSearchBarWhenScrolling != hides",
+            "if old == nil",
+            "retained search ignored sticky",
+        ),
+        (
             "item.flags & 8 == 0",
             "true",
             "search replaced the keyboard",

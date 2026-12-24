@@ -3,6 +3,25 @@ use super::*;
 use exact_core_data::cell;
 use exact_core_eval::ResourcePart;
 
+// One reply or clock sample can commit several actions before the two host drains.
+#[cfg(any(exact_modal_blur, not(exact_core_product)))]
+fn pair_modal_blurs(commands: &mut [(String, Vec<Value>)]) {
+    let mut modal = None;
+    for (name, args) in commands.iter_mut().rev() {
+        match name.as_str() {
+            "showModal" => modal = args.first(),
+            "focus" | "selectText" | "setRangeText" if !args.is_empty() => modal = None,
+            "blur" if args.is_empty() => {
+                if let Some(target) = modal.take() {
+                    *name = crate::BLUR_BEFORE_MODAL.to_owned();
+                    args.push(target.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 impl StyleTarget {
     pub(super) fn publish(
         &self,
@@ -144,13 +163,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let mut next_size = None;
         let paint_rows = self.styles.as_ref().and_then(|s| s.paint());
         let refused_style = crate::field::RefusedStyle::default();
-        let publish_row = crate::field::repeated::<SELECT>(
-            &self.plan,
-            state.columns::<SELECT>(),
-            self.styles.as_deref(),
-            state.region.as_ref().and_then(|r| r.descriptions),
-            &refused_style,
-        );
         let mut refusal = None;
         let mut turn_did_reset = false;
         let mut pane_styles_before = None;
@@ -631,6 +643,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 if !inputs_changed && !locals.is_empty() && region.live.unread(&locals) {
                     region_reads = Some(RegionChange::Unread(locals));
                 } else if inputs_changed || !locals.is_empty() {
+                    let publish_row = crate::field::repeated::<SELECT>(
+                        &self.plan,
+                        state.columns::<SELECT>(),
+                        self.styles.as_deref(),
+                        state.theme.as_ref(),
+                        region.descriptions,
+                        &refused_style,
+                    );
                     let mut image = Image::<DATA>::new(state, &candidate.changes);
                     image.selecting = locals.is_empty()
                         && questions.is_empty()
@@ -836,7 +856,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             };
             // Every write, reader, ticket, cancellation and writer count is staged here.
             before_settlement(turn, state)?;
-            if state.validate_dialog_commands {
+            if state.dialog_host.is_some() {
                 use exact_core::DialogTarget::{Anchor, Modal, Popover};
                 let prop = crate::vocab::PropId::Popover as u16;
                 let ok = |v: &Value, k| {
@@ -859,6 +879,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     })
                 {
                     return Err(CoreFault::InvalidPlan);
+                }
+                #[cfg(any(exact_modal_blur, not(exact_core_product)))]
+                if state.dialog_host == Some(crate::AdmissionHost::UIKit) {
+                    pair_modal_blurs(&mut commands);
                 }
             }
             if let Some((_, link)) = state.routing() {

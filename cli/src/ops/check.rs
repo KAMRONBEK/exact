@@ -14,7 +14,7 @@ use super::check_admit::{self as admit, rel_display};
 mod overlays;
 
 const CANVAS_ROTATION: &str =
-    "On a view, text, image or button with no children, use a literal angle around the z axis or choose between literals, as in rotate=(open ? \"180deg\" : \"0deg\").";
+    "On a view, text, image or button with no children, rotate around the z axis. Supply a finite number of degrees as in rotate=(distance * 5), choose between literal angles or omit rotate.";
 const ANDROID_DETENT: &str =
     "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets.";
 
@@ -798,11 +798,14 @@ fn unsupported_bursts(text: &str, target: &str, host: &str) -> Vec<contract_synt
 }
 
 fn check_stdin() -> Result<String, Outcome> {
+    // Input that is not UTF-8 or is over the bound is the caller's, as for
+    // `--overlays-stdin`: a usage refusal, never `cli.internal`.
     read_bounded_stdin(std::io::stdin(), MAX_CHECK_STDIN_BYTES).map_err(|e| {
         Outcome::refused(vec![Diagnostic::new(
-            ids::CLI_INTERNAL,
+            ids::CLI_ARGUMENT_MALFORMED,
             format!("cannot read stdin: {e}"),
-        )])
+        )
+        .expected("UTF-8 text of at most 16 MiB")])
     })
 }
 

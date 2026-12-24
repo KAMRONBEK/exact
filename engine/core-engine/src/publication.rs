@@ -1252,14 +1252,21 @@ impl<const SELECT: u32> Sites<SELECT> {
             fields.role = fields.role.or(implicit_role);
             fields
         };
-        let role = fields.authored_role(
-            kind.role() as u32,
-            kind.decorative_when_unnamed(),
+        // The image companion replaces the box after roles and hints have been published.
+        let (default_role, decorative) = if cfg!(all(exact_advisory, not(exact_canvas_images)))
+            && site.node_type == NodeType::Image as u8
+        {
+            (exact_scene::Role::Image, true)
+        } else {
+            (kind.role(), kind.decorative_when_unnamed())
+        };
+        let authored = fields.authored_role(
+            default_role as u32,
+            decorative,
             exact_scene::Role::None as u32,
         );
-        // A node with a state and no authored role has its kind's role in the row.
-        if role.is_some() || state.0 != 0 {
-            let role = role.unwrap_or(kind.role() as u32);
+        let role = authored.unwrap_or(default_role as u32);
+        if authored.is_some() || state.0 != 0 {
             if helpers::custom_radio_group::<SELECT>(role, row) {
                 state.0 |= exact_scene::state::CUSTOMRADIOGROUP;
             }

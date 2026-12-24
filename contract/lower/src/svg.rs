@@ -373,6 +373,7 @@ impl Lowerer<'_> {
             let properties = entry.insert(Vec::new());
             let mut css = String::new();
             let mut ok = true;
+            let mut pair = None;
             for frame in &decl.frames {
                 let selectors: Vec<String> = frame
                     .selectors
@@ -450,14 +451,8 @@ impl Lowerer<'_> {
                         Property::from_author_name(n)
                             .is_some_and(|p| p.is_color() || p == Property::BoxShadow)
                     });
-                    if a.name == "scale" && value.split_whitespace().nth(1).is_some() {
-                        ok = false;
-                        errors.push(LowerError {
-                            id: "lower-keyframes",
-                            message: format!("`scale=\"{value}\"` in `keyframes {}`: exact3's `scale` is one factor for both axes, here and on a row; a per-axis scale is not built. A bar can grow by `translate` inside a box that clips (`overflow=\"hidden\"`)", decl.name),
-                            span: a.span,
-                        });
-                        continue;
+                    if a.name == "scale" && Keyframes::is_scale_pair(&value) {
+                        pair.get_or_insert(a.span);
                     }
                     // A design token is the colour it stands for (LLP 1121 D3).
                     let value = match colour.then(|| crate::keyframes::tokens(&value, &self.theme))
@@ -505,6 +500,9 @@ impl Lowerer<'_> {
             }
             match Keyframes::parse(&css) {
                 Ok(rule) => {
+                    if let Some(sites) = self.sites.as_mut().filter(|_| rule.has_scale_pair()) {
+                        sites.scale_pair.get_or_insert(pair.unwrap_or(decl.span));
+                    }
                     self.b.keyframes(&decl.name, &rule.css());
                     *properties = rule.properties();
                 }

@@ -149,9 +149,9 @@ Compiler intrinsics and special forms additionally include:
 | Form | Meaning | Example |
 | --- | --- | --- |
 | `pending(subject)` | Boolean. A resource or mutation request is in flight. A collection is opening. A named write has an admitted edit awaiting settlement. | `pending(saved)` is `true` from `send saved = …` until its reply |
-| `current(resourceOrCollection)` | Boolean. A resource shows an answer to its current call arguments. Placeholders and answers kept across a change of arguments or idleness (`when`) leave it false. A refresh of the same arguments, or a changed `with` value, leaves it true. A collection has a usable run for its current demand. | `if not current(detail)` shows "loading" for a newly selected item, and not after a refresh |
-| `failed(subject)` | Boolean. The subject names a resource, mutation, collection or named write. For a resource, its current request failed without an answer. | `failed(weather)` is `true` once the weather request fails |
-| `failure(subject)` | `option<Failure>` for a resource, mutation, collection or named write. It is `none` until a failure, then `some({ code, message, reason })`. For a resource, only a failed current request without an answer supplies a failure. `code` is the nonempty source `reason` when supplied, otherwise the infrastructure vocabulary below, the same on every host. `message` is the detail shown in `state.failed` and can differ by host. `reason` is the source's refusal string (a server refusal code such as `SLOT_FULL` or `E_RULE`), else `""`, on every host. | `match failure(weather)` with `case some(f)` reads `f.code`, `"offline"` with no connection |
+| `current(resourceOrCollection)` | Boolean. A resource shows an answer for its current call arguments. A placeholder, an answer for other arguments or a closed `when` gate makes it false. A refresh or a change to `with` keeps a matching answer current even if the request fails. The web refuses `current` on HTTP resources without pagination. A collection has a usable run for its current demand. | `current(cards) && failed(cards)` means the refresh failed and the displayed cards still match the arguments |
+| `failed(subject)` | Boolean for a resource, mutation, collection or named write. A one-shot resource reports whether its latest request failed, even when it still shows a previous answer. Starting another request clears the flag. | `failed(cards)` covers both a failed first load and a failed refresh |
+| `failure(subject)` | `option<Failure>` for a resource, mutation, collection or named write. It is `none` until a failure, then `some({ code, message, reason })`. A one-shot resource reports a failed refresh alongside the previous answer. A new request clears the failure, even with identical arguments. `code` is the nonempty source `reason` when supplied, otherwise one of the infrastructure codes below, the same on every host. `message` is the detail shown in `state.failed` and can differ by host. `reason` is the source's refusal string (such as `SLOT_FULL` or `E_RULE`), else `""`. | `match failure(cards) { case some(e) => e.code, case none => "" }` |
 | `path("route", args…)` | Checked encoded route location | `path("item", "7")` is `"/item/7"` |
 | `empty(field=value, …)` | Resource placeholder's zero record with overrides | `resource days = loadDays() as shape Days else empty()` shows `Days`' zero until the answer |
 | `some(expr)` | Construct an option | `some(3)` is an `option<number>` holding 3 |
@@ -361,7 +361,7 @@ the first component on its own. It must take no props.
 | --- | --- |
 | `exact test` | Each test without `on` in a fresh hostless session. It accepts every step below except [those that need a host](#steps-that-need-a-host). |
 | `exact verify` | The same tests in `app.test.contract`, under the same rules, as one claim each. |
-| [`exact test web`](../../../docs/site/pages/testing.md#run-a-file-in-a-browser) | Each test without `on` or with `web` in its list, in a fresh browser context. It accepts only a leading `at`, plain `tap "<id>"`, `type "<id>" "<text>"`, `back` and `expect text`. Any other step makes the whole test `unknown`. |
+| [`exact test web`](../../../docs/site/pages/testing.md#run-a-file-in-a-browser) | Each test without `on` or with `web` in its list, in a fresh browser context. It accepts only a leading `at`, plain `tap "<id>"`, `type "<id>" "<text>"`, `type "<id>" key "Enter"`, `back`, `expect text`, `expect tree` and [screenshot comparisons](#steps-that-need-a-host). Any other step makes the whole test `unknown`. |
 
 In this example, `exact test web` runs both tests. The tap opens a detail page so the
 browser has a page to go back to. The two hostless commands report the first test as
@@ -472,7 +472,30 @@ field is present, and cannot compare or print the value.
 
 ### Steps that need a host
 
-These forms parse, but none of the three commands runs them. `exact test` reports a
+Use `exact test web` to compare two regions of the presented page in one test.
+Here the stage stays mounted while a drawing replaces the input.
+
+```contract-test
+test "The label stays in place" on web:
+  expect text "words" == "Hi"
+  remember screenshot "stage" at 96 88 size 120 40 as typed
+  type "words" key "Enter"
+  expect tree missing "words"
+  expect screenshot "stage" at 96 88 size 120 40 matches typed within 2
+```
+
+`at X Y` gives nonnegative offsets from the top left of the target’s bounding box.
+`size WIDTH HEIGHT` gives positive dimensions. Use whole CSS pixels. The browser
+runs at 1× and rounds the crop’s origin to the nearest pixel. Keep both the
+requested and rounded regions inside the visible part of the target. For a box
+at a fractional position, leave a pixel of space at each edge.
+Give the first crop a unique name with `as NAME`.
+`matches NAME` compares an equally sized crop with that earlier one pixel by pixel.
+Optional `within N` permits a difference of up to N in each 8-bit channel, from 0
+(the default) through 255. It never shifts the images to improve the match.
+The hostless commands report the test as `unknown`.
+
+The remaining forms parse, but none of the three commands runs them. `exact test` reports a
 test as `unknown` before launch if it has an `on` list, a gesture listed below or a
 held key or key phase. The other forms below fail when the test reaches
 them. Both `exact verify` and `exact test web` report unsupported steps as `unknown`.

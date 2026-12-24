@@ -19,6 +19,13 @@ pub(crate) struct CheckedDiagnostics {
     pub(crate) texts: BTreeMap<PathBuf, std::sync::Arc<str>>,
 }
 
+/// Compile one source text with the fixed sRGB palette used by native hosts.
+pub fn compile_native(src: &str) -> Result<Plan, CompileError> {
+    let mut plan = compile(src)?;
+    contract_lower::native_palette(&mut plan);
+    Ok(plan)
+}
+
 pub(crate) fn compile_path_warned(
     path: &Path,
     src: &str,
@@ -358,6 +365,23 @@ fn compile_loaded_lowered_with_holes(
     holes_out: Option<&mut TypedHoles>,
     refused: &mut sources::Refused,
 ) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
+    if let Some(host) = host.filter(|h| *h != "web") {
+        let mut steps = file
+            .tests
+            .iter()
+            .filter(|test| test.hosts.is_empty() || test.hosts.iter().any(|h| h == host))
+            .flat_map(|test| &test.steps);
+        if let Some(step) =
+            steps.find(|s| matches!(s, contract_syntax::Step::ScreenshotRegion { .. }))
+        {
+            let error = contract_lower::LowerError {
+                id: "screenshot-target",
+                message: format!("`{host}` cannot compare screenshot regions. Mark this test `on web` and run `exact test web`."),
+                span: step.span(),
+            };
+            return Err(vec![sources.resolve(error.into())]);
+        }
+    }
     if let Some(target @ ("ios" | "macos" | "android")) = host {
         if file.collections().is_empty() {
             exact_module_schema::local::bind_native_calls(&mut file, target);

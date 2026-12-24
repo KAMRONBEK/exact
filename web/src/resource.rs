@@ -487,6 +487,7 @@ impl<'a> NodeContext<'a> {
         let mut style_parts = crate::bindings::styles::Parts::default();
         let (mut split_key, mut split_width) = (None, None);
         let form = crate::active::events::form(plan, &node);
+        let login = crate::control::submit::live(plan, id, census.fragment.as_deref(), &mut attrs);
         let mut form_attrs = (form && !plan.route_splits.is_empty()).then(Vec::new);
         let mut always_shown = false;
         let (mut presentation, mut modal_key) = (None, String::from("''"));
@@ -945,6 +946,9 @@ impl<'a> NodeContext<'a> {
                     event.carried = crate::active::events::Carried::ImageError;
                     event
                 }
+                Ok(event) if node.node_type == NodeType::Video as u8 => {
+                    census.media.recorded.player_event(event)
+                }
                 Ok(event) if node.node_type == NodeType::Control as u8 => {
                     let kind = props::literal(plan, node_site.0 as usize, PropId::Type)
                         .unwrap_or_default();
@@ -1230,11 +1234,7 @@ impl<'a> NodeContext<'a> {
                 None => row,
             };
             let row = if form {
-                let attrs = pane.map_or_else(
-                    || format!("style:'{}'", crate::projection::SUBMIT_FORM_STYLE),
-                    |attrs| attrs.join(","),
-                );
-                format!("{{tag:'form',key:'f{id}'+k,attrs:{{novalidate:'',{attrs}}}{form_inert},children:[{row}]}}")
+                crate::control::submit::form_row(id, row, pane, &form_inert, login)
             } else {
                 row
             };
@@ -1457,9 +1457,9 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         plan.multiple_handlers(),
         &runtime,
         "node.onclick=row.press||null;",
+        page.cold.sent(),
     )?;
     crate::projection::nodes::specialize(plan, page, &mut runtime)?;
-    let runtime = runtime.as_str();
     if plan
         .nodes
         .iter()
@@ -1470,7 +1470,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
             "node._press=row.press;node._door=e=>r.contains(node)?(node._press(e),'Accepted'):'Dropped';node.onclick=row.press?node._door:null;",
         ));
     } else {
-        js.push_str(runtime);
+        js.push_str(&runtime);
     }
     if page.cold.actions() {
         js.push_str(choose(turned, "drain(verdict!=='Accepted');", "drain();"));

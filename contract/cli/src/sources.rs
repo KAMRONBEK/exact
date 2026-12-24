@@ -31,7 +31,7 @@ pub(crate) use uses::{apply as apply_use_lines, use_fixes as collect_use_fixes, 
 pub(crate) use refused::Refused;
 
 use crate::cx::CompileCx;
-use crate::resolve::{resolve_reading_in, Origin, ResolveInputs, Unreadable};
+use crate::resolve::{resolve_reading_in, Origin, ResolveInputs};
 use crate::CompileError;
 use contract_syntax::scope::{rescope, Elsewhere, Kind, Scope, STATUS_CALLS};
 use contract_syntax::{File, NameSpans, Span, UseDecl};
@@ -256,27 +256,6 @@ impl Loader<'_, '_> {
             paths.extend_from_slice(&self.sources.paths);
             paths.extend_from_slice(&self.sources.consulted);
         }
-    }
-
-    fn check_collection_count<'b>(
-        &self,
-        units: impl Iterator<Item = &'b Unit>,
-    ) -> Result<(), Vec<CompileError>> {
-        let declarations = units.flat_map(|unit| unit.file.collections());
-        if let Some((error, first)) = contract_types::collection_count_error(declarations) {
-            let mut error = CompileError::from(error);
-            let file = self.shown(first.source_id as usize);
-            error
-                .message
-                .push_str(&format!(" (first declared in `{file}`)"));
-            error.related = Box::new([crate::RelatedLocation {
-                span: first,
-                file: None,
-                note: "first collection declared here".into(),
-            }]);
-            return Err(vec![self.sources.resolve(error)]);
-        }
-        Ok(())
     }
 
     fn load_inputs(&mut self) -> Result<(), Vec<CompileError>> {
@@ -940,13 +919,7 @@ impl Loader<'_, '_> {
         )
         .map_err(|(id, message)| {
             let error = use_error(id, format!("{}: {message}", described(u)), u);
-            let target = unreadable
-                .and_then(|target| match target {
-                    Unreadable::Path(path) => home(&path, from, root),
-                    Unreadable::Export(name) => Some(name),
-                })
-                .filter(|name| crate::map::public_path(name));
-            vec![unreadable_target(error, target)]
+            self.reference_error(error, from, unreadable)
         })?;
         if let Origin::Package { name, .. } = &resolved.origin {
             if named_home(
