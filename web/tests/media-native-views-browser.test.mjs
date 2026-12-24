@@ -24,7 +24,7 @@ const MIME = {
   '.json': 'application/json',
 };
 
-let temp, browser, session, server, mediaSite, nativeSite, pipSite, routedSite;
+let temp, browser, session, server, mediaSite, nativeSite, metroSite, pipSite, routedSite;
 
 const send = (method, params = {}) => browser.cdp.send(method, params, session);
 const evaluate = async (expression, userGesture = false) => {
@@ -297,6 +297,53 @@ component App
   nativeSite = resolve(temp, 'native-site');
   buildWeb(nativeApp, nativeSite);
 
+  // Observe the provider's layer and marker operations without fetching an SDK or tiles.
+  const metro = resolve(temp, 'metro');
+  metroSite = resolve(temp, 'metro-site');
+  const source = resolve(root, 'modules/schema/src/local/install/maps');
+  const sdk = resolve(metro, 'node_modules/maplibre-gl');
+  mkdirSync(resolve(metro, 'modules/maps/web'), { recursive: true });
+  mkdirSync(resolve(sdk, 'dist'), { recursive: true });
+  writeFileSync(resolve(metro, 'app.json'), '{"app":{"id":"example.metro","name":"Metro"},"packages":["local/maps"]}');
+  for (const [file, input] of [['app.contract', 'metro.contract'], ['modules/maps/module.contract', 'module.contract'],
+    ['modules/maps/web/index.mjs', 'index.mjs']]) {
+    writeFileSync(resolve(metro, file), readFileSync(resolve(source, input)));
+  }
+  writeFileSync(resolve(sdk, 'dist/maplibre-gl.css'), '');
+  writeFileSync(resolve(sdk, 'index.js'), `
+export default {
+  Map: class {
+    layers = []
+    sources = new Map()
+    constructor({container}) { this.container = container; window.metro = this }
+    on(event, handler) { this[event] = handler }
+    setStyle(url) {
+      if (url === '/style.json') queueMicrotask(this['style.load'])
+    }
+    jumpTo(camera) { this.camera = camera }
+    addSource(id, {data}) {
+      this.sources.set(id, {geometry: data.geometry, setData(next) { this.geometry = next.geometry }})
+    }
+    getSource(id) { return this.sources.get(id) }
+    removeSource(id) { this.sources.delete(id) }
+    addLayer(layer) { this.layers.push(layer) }
+    removeLayer(id) { this.layers = this.layers.filter(layer => layer.id !== id) }
+    moveLayer(id) { this.layers.push(...this.layers.splice(this.layers.findIndex(l => l.id === id), 1)) }
+    setPaintProperty(id, key, value) { this.layers.find(l => l.id === id).paint[key] = value }
+    remove() { this.container.remove() }
+  },
+  Marker: class {
+    constructor({element}) { this.button = element }
+    getElement() { return this.button }
+    getLngLat() { return {toArray: () => this.point} }
+    setLngLat(point) { this.point = point; return this }
+    addTo(map) { map.container.append(this.button); map.pin = this.button; return this }
+    remove() { this.button.remove() }
+  },
+}
+`);
+  buildWeb(metro, metroSite);
+
   // Serve the routed app at its declared path and share the WebM clip across fixtures.
   let webmBytes = new Uint8Array(0);
   server = Bun.serve({
@@ -309,8 +356,8 @@ component App
           headers: { 'Content-Type': 'video/webm', 'Accept-Ranges': 'bytes' },
         });
       }
-      const prefix = ['/native/', '/changed/', '/pip/'].find(dir => url.pathname.startsWith(dir));
-      const siteRoot = prefix === '/pip/' ? pipSite : prefix ? nativeSite
+      const prefix = ['/native/', '/changed/', '/metro/', '/pip/'].find(dir => url.pathname.startsWith(dir));
+      const siteRoot = prefix === '/metro/' ? metroSite : prefix === '/pip/' ? pipSite : prefix ? nativeSite
         : url.pathname === '/' && !url.search ? routedSite : mediaSite;
       const rel = prefix ? url.pathname.slice(prefix.length - 1) : url.pathname;
       const clean = rel === '/' ? 'index.html' : rel.replace(/^\/+/, '');
@@ -795,4 +842,77 @@ test('web app-owned native view mounts, updates props, emits events, destroys cl
   expect(afterUnmount.destroyed).toBe(true);
   expect(afterUnmount.state).toBe('loads:1|msg:pin:sf@11|zoom:11');
   expect(afterUnmount.log.map((e) => e[0])).toEqual(['create', 'setProps', 'destroy']);
+}, 60000);
+
+test('metro overlays update beneath a retained price button', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/metro/`, 'window.metro?.layers.length === 3');
+  expect(await evaluate('metro.camera')).toEqual({center: [20, 10], zoom: 13});
+  expect(await evaluate('metro.layers.map(layer => layer.paint)')).toEqual([
+    {'fill-color': '#64b5f6'}, {'line-color': '#164985', 'line-width': 2},
+    {'line-color': '#d42e12', 'line-width': 6},
+  ]);
+  expect(await evaluate('[...metro.sources.values()].map(s => s.geometry)')).toEqual([
+    {type: 'Polygon', coordinates: [[[19.99,10],[20,10.01],[20.01,10],[19.99,10]]]},
+    {type: 'LineString', coordinates: [[19.99,10],[20,10],[20.01,10]]},
+  ]);
+  await evaluate(`window.price = metro.pin; price.focus(); window.area = metro.layers[0];
+    window.panned = metro.camera = {center: [21, 11], zoom: 14};
+    document.querySelector('button').click()`);
+  await fixtureReady({ evaluate }, 'route hidden', 'metro.layers.length === 2 && metro.sources.size === 1');
+  expect(await evaluate('price.getRootNode().activeElement === price')).toBe(true);
+  expect(await evaluate('metro.camera === panned && metro.pin === price && metro.layers[0] === area')).toBe(true);
+  await evaluate("document.querySelector('button').click()");
+  await fixtureReady({ evaluate }, 'route restored', 'metro.layers.length === 3 && metro.sources.size === 2');
+  expect(await evaluate('price.getRootNode().activeElement === price')).toBe(true);
+  expect(await evaluate('metro.camera === panned && metro.pin === price && metro.layers[0] === area')).toBe(true);
+  expect(await evaluate('metro.getSource(metro.layers[2].source).geometry.type')).toBe('LineString');
+  expect(await evaluate('price.getAttribute("aria-label")')).toBe('$249');
+  await evaluate('price.click()');
+  await fixtureReady({ evaluate }, 'price selected', "document.body.innerText.includes('flat')");
+}, 60000);
+
+test('metro overlays change in place and the view retires its price button', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/metro/?edit`, 'window.metro?.layers.length === 3');
+  const result = await evaluate(`(async () => {
+    const asset = performance.getEntriesByType('resource').find(r => r.name.includes('/exact-pkg/local/maps/'));
+    const View = (await import(asset.name)).roster['map-view'].view;
+    const center = {latitude: 10, longitude: 20};
+    const east = {...center, longitude: 21};
+    const north = {...center, latitude: 11};
+    const line = {id: 'metro', coordinates: [center, east], color: '#000000', width: 2, zIndex: 1};
+    const props = {styleUrl: '/style.json', center, zoomLevel: 13, polylines: [line],
+      polygons: [{...line, coordinates: [center, east, north], fillColor: '#ffffff', zIndex: 0}],
+      markers: [{id: 'flat', coordinate: center, label: '$249'}]};
+    const emitted = [];
+    const view = new View({element: document.body, props, events: {emit: (...args) => emitted.push(args)}});
+    await Promise.resolve();
+    const {map} = view;
+    const {layers: [fill, stroke, route], pin} = map;
+    const source = map.getSource(route.source);
+    pin.focus();
+    const camera = map.camera;
+    view.setProps({...props, zoomLevel: 14, markers: [], polylines: [{...line, coordinates: [center]}]});
+    const rejected = emitted.shift();
+    const unchanged = map.camera === camera && map.layers[2] === route && pin.getRootNode().activeElement === pin;
+    view.setProps({...props, polylines: [{...line, coordinates: [north, east], color: '#ff0000', width: 5, zIndex: -1}]});
+    const retained = map.getSource(route.source) === source && map.layers[0] === route
+      && map.layers[1] === fill && map.layers[2] === stroke && pin.getRootNode().activeElement === pin;
+    for (const styleUrl of ['/bad.json', '/missing.json']) {
+      view.setProps({...props, styleUrl});
+      map.error();
+      map.error();
+    }
+    view.destroy();
+    pin.click();
+    return {rejected, unchanged, retained, points: source.geometry.coordinates, paint: route.paint,
+      emitted: emitted.map(([name]) => name),
+      released: pin.onclick === null && !pin.isConnected && view.markers.size === 0};
+  })()`);
+  expect(result.rejected).toEqual(['unavailable', 'Give MapPolyline two distinct points']);
+  expect(result.unchanged).toBe(true);
+  expect(result.points).toEqual([[20, 11], [21, 10]]);
+  expect(result.paint).toEqual({'line-color': '#ff0000', 'line-width': 5});
+  expect(result.retained).toBe(true);
+  expect(result.emitted).toEqual(['unavailable', 'unavailable']);
+  expect(result.released).toBe(true);
 }, 60000);

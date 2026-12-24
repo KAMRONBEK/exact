@@ -66,24 +66,14 @@ pub(crate) fn script(
         return Err(why.into());
     }
     let deferred_local = census.split_regions && !cold && no_requests;
-    let local = deferred_local
-        || crate::tx_opt::no_delivery_routed(plan, development, cold)
-        || crate::list_window::enabled(plan) && no_requests && plan.timers.is_empty() && !cold
-        || ((!development || crate::window_mode::enabled(plan) && plan.axes.len() == 1)
-            && (crate::projection::nodes::controlled(plan)
-                || plan.facts.local_turn()
-                || crate::mode::retained(plan))
-            && !crate::commands::enabled(plan)
-            && plan.router.is_none_or(|router| {
-                plan.facts.local_turn()
-                    && !crate::routes::enabled(plan)
-                    && unread_router(plan, router)
-            })
-            || crate::commands::selected(plan).scheme && !crate::commands::browser(plan)
-            || plan_hover)
-            && no_requests
-            && (plan.timers.is_empty() || plan_hover)
-            && !cold;
+    let local = selection::local(
+        plan,
+        development,
+        cold,
+        no_requests,
+        deferred_local,
+        plan_hover,
+    );
     if census.split_regions && local {
         local_request_rows(plan)?;
     }
@@ -100,28 +90,9 @@ pub(crate) fn script(
     let cap_plan = app.as_ref().unwrap_or(plan);
     crate::bindings::select_graph(cap_plan);
     crate::bindings::share_graph(cap_plan, plan);
-    let instances = crate::bindings::scoped(cap_plan)
-        || plan.component_def_frames.iter().any(|df| df.slots.len > 0)
-        || authored.map_or_else(
-            || {
-                cap_plan
-                    .slots
-                    .iter()
-                    .any(|s| s.owner.is_some() && crate::resource::sources::delayed(cap_plan, s))
-            },
-            crate::routes::expanded,
-        );
+    let instances = selection::instances(plan, cap_plan, authored);
     let instance_slots = crate::routes::InstanceSlots::select(plan, development, instances)?;
-    let flat = !cold
-        && !crate::regions::eligible(plan)
-        && ((plan.facts.tx_split && !plan.regions.is_empty())
-            || plan.regions.iter().enumerate().any(|(id, r)| {
-                crate::regions::included(plan, r.parent, r.arm)
-                    && (r.kind != exact_plan::RegionKind::When
-                        || crate::routes::joined(plan)
-                        || plan.facts.binding_graph.get()
-                        || census.route_targets.contains(id))
-            }));
+    let flat = selection::flat(plan, census, cold);
     plan.facts.flat_view.set(flat);
     let reached = slots(plan);
     if let Some(continuation) = authored.filter(|original| original.facts.cold_region.is_some()) {
@@ -181,14 +152,8 @@ pub(crate) fn script(
     }
     let launch = !page.request_head.sources.is_empty();
     let routed = crate::routes::activated(plan, development);
-    let standalone = routed
-        && census.embed.is_none()
-        && local
-        && !development
-        && census.fragment.is_none()
-        && !census.split_regions
-        && !census.literal_regions
-        && crate::routes::standalone(authored.unwrap_or(plan));
+    let standalone =
+        routed && local && !development && selection::standalone(authored.unwrap_or(plan), census);
     if standalone {
         js.push_str(&crate::routes::codec::opening(plan));
         js.push_str(&crate::routes::opening_address());
@@ -382,8 +347,19 @@ pub(crate) fn script(
         js.push(']');
     }
     js.push(';');
+    let preparation_failures = !plan.mutation_failures.is_empty()
+        && plan.fetches.iter().any(|f| {
+            !f.headers.is_empty() || plan.str(f.origin) == exact_plan::Plan::SERVING_ORIGIN
+        });
     if crate::resource::sources::extended(plan) {
-        js.push_str(&crate::resource::sources::helpers(plan));
+        let mut helpers = crate::resource::sources::helpers(plan);
+        if preparation_failures {
+            helpers.patch(
+                "would have a line break');",
+                "would have a line break',{cause:'error'});",
+            )?;
+        }
+        js.push_str(&helpers);
     }
     let write_start = js.len();
     js.push_str(crate::tx_opt::apply_write(plan, development));
@@ -516,6 +492,13 @@ pub(crate) fn script(
         include_str!("region-turn.js").to_owned()
     } else {
         let mut template = host::page_request_template(plan, writes, development || routed);
+        if delivery && !plan.mutation_failures.is_empty() {
+            host::failure_actions(
+                &mut template,
+                preparation_failures,
+                !plan.resources.is_empty(),
+            )?;
+        }
         if development && !crate::admission::auth::declared(plan) {
             template.patch("crypto.randomUUID()", PREVIEW_ID)?;
         }
@@ -1260,15 +1243,18 @@ pub(crate) fn script(
     if plan.facts.tx_split {
         page.boot.writer = crate::region_tx::Writer::record(&mut js);
     }
+    // Positional adoption stamps component and list keys only if the root has one child per row.
+    // The startup and split readers already skip the script. Platform pages remove it below.
+    let count_keyed_rows =
+        page.stamp_keys && !cold_patch && !startup && !plan.facts.tx_split && !platform;
+    let navigation_shell = || {
+        crate::routes::joined(plan)
+            && plan.nodes.iter().enumerate().any(|(id, _)| {
+                crate::resource::navigation_shell(plan, exact_plan::NodesId(id as u32))
+            })
+    };
     let mut tail_remove = None;
-    if !remove_script
-        && crate::routes::joined(plan)
-        && plan
-            .nodes
-            .iter()
-            .enumerate()
-            .any(|(id, _)| crate::resource::navigation_shell(plan, exact_plan::NodesId(id as u32)))
-    {
+    if !remove_script && (count_keyed_rows || navigation_shell()) {
         tail_remove = Some(js.len());
         js.push_str(remove);
     }
@@ -1482,6 +1468,8 @@ pub(crate) fn script(
 
 #[path = "mutation_gates.rs"]
 mod gates;
+#[path = "mutation_selection.rs"]
+mod selection;
 pub(crate) use gates::{
     can_cycle_gates, guard_gates, guarded, keyed_gate, order_route_gates, repeat_page_gates,
     resource_gate, unread_router,

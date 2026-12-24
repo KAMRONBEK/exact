@@ -69,7 +69,7 @@ function replaceEditor(node,text,[start,end],first,last){
 
 // Run after the field's own key handler so an app can cancel any shortcut.
 function editorKey(e){
-  if(e.defaultPrevented||e.isComposing||e.keyCode===229||e.altKey)return;
+  if(e.key==null||e.defaultPrevented||e.isComposing||e.keyCode===229||e.altKey)return;
   const mod=e.ctrlKey!==e.metaKey,key=e.key.toLowerCase();
   const command=mod?(e.shiftKey?(key==='x'&&'strike'):(key==='b'?'bold':key==='i'&&'italic')):
     !e.ctrlKey&&key==='enter'&&(e.shiftKey?'newline':editorReturn(e.target));
