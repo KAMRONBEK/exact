@@ -134,7 +134,7 @@ Use `light-dark(light, dark)` to follow the color scheme. See [themes and animat
 
 ### Publish gestures
 
-Bind `dblclick` to a control with `gesture="tap(taps=2)"` to handle its second tap (tracked per mounted control, including in `if` branches and keyed rows). Gesture builds include `exact-motion.mjs` and `motion.wasm`. The publisher builds missing WebAssembly offline. From a checkout, install the `wasm32-unknown-unknown` Rust target and fetch the locked crates first. For a standalone publisher, set `EXACT_WEB_MOTION_WASM` to the path of `exact_web_motion.wasm` from the matching checkout.
+Bind `dblclick` to a control with `gesture="tap(taps=2)"` to handle its second tap (tracked per mounted control, including in `if` branches and keyed rows). The action can [read where the tap lifted](REFERENCE.md#double-taps-and-the-motion-module). Gesture builds include `exact-motion.mjs` and `motion.wasm`. The publisher builds missing WebAssembly offline. From a checkout, install the `wasm32-unknown-unknown` Rust target and fetch the locked crates first. For a standalone publisher, set `EXACT_WEB_MOTION_WASM` to the path of `exact_web_motion.wasm` from the matching checkout. The reference gives [the command that builds it](REFERENCE.md#double-taps-and-the-motion-module).
 
 ## Serve and deploy
 

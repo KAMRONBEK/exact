@@ -1007,7 +1007,7 @@ A program can follow the grammar and still be refused. These rules cover names, 
 | `persist`, `tool` | The root component (`type-persist-child`, `tool-root`). |
 | `routes`, `app` | Once in an app. |
 | A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. An option `match` arm or a tab panel cannot own it. |
-| A child's `mutation` | At a use that stays mounted for the session (`syntax-child-request-place`). |
+| A child's `mutation` | At a fixed use or, except in a static web build, under `if` and view `match` arms. A row, an option `match` arm, a tab panel, a route screen or a component `key=` cannot own it (`syntax-child-request-place`). |
 | A child's `task` | At a fixed use or under `if` and view `match` arms. A row, an option `match` arm, a tab panel or a route screen cannot own it. |
 | `chrome` | A component that a route draws (`lower-chrome-non-route`). |
 

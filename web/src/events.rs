@@ -657,6 +657,12 @@ fn runtime_for(
         "if((n._eventAttached??=new Set()).has(id))return;n._eventAttached.add(id);",
         "if(n._eventAttached)return;n._eventAttached=true;",
     );
+    // A window scroll callback belongs to the list state the continuation replaces.
+    let attach = if owned && hooks.window_scroll {
+        format!("if(row.event[1]!=='Frame'||!windowLists.get(n)?.scrollRecord){{{attach}}}")
+    } else {
+        attach.to_owned()
+    };
     let call = choose(multi, "n._events[id]", "n._eventRun");
     let mut guard = String::new();
     // A video's event bubbles to the player even when only the video fills the screen.

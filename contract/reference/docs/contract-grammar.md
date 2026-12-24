@@ -236,6 +236,20 @@ preparing the request. For a mutation named `saved`, writing `saved = none`
 in its handler acknowledges only that failure. It preserves the last answer
 and any newer send.
 
+A child component can own a mutation at a fixed use, under an `if` and under
+an arm of a view `match` on an enum or a resource. It cannot in a `for` row,
+an arm of a `match` on an option, a tab panel, a route screen or a component
+`key=`. If the child unmounts during a send, the session still finishes the
+write, as long as its window stays open. The result, status and handlers of
+that send end with the child: when the child is shown again, it starts
+without them. The mutation's `refreshes` can name only the child's own
+resources, which request nothing while the child is hidden.
+
+The static web build refuses a mutation in a child under an `if` or view
+`match` arm. For static web, or to refresh a root resource after the child
+closes, declare the mutation in the root component and pass the action that
+sends it as a prop.
+
 Finite string parameters are written `enum<"draft", "published">`. Members must be
 quoted, distinct strings, with at least one member. A literal call argument must be a
 member; a dynamic argument must have a compatible declared enum type. Shapes may
