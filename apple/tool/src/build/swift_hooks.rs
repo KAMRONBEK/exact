@@ -993,7 +993,7 @@ struct HistoryPop {
             self.press_detail => [include_str!("../../../swift/PressDetail.swift")]
                 else "extension SessionView { @objc func press(_ control: UIControl) { controlPress(control, detail: 0) } }\n";
             self.shortcuts => [
-                include_str!("../../../swift/Shortcuts.swift"),
+                include_str!("../../../keyboard/Shortcuts.swift"),
                 swift(self.menu_commands, include_str!("../../../system-bars/MenuCommands.swift"), ""),
                 "private func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool { ",
                 swift(self.native_hints, "scene.row(id, .chromeitem) as ExactSceneChromeItem? != nil", "false"),

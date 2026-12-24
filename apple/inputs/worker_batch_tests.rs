@@ -404,3 +404,92 @@ fn worker_session_preserves_two_step_hover_and_scroll_action_order() {
         crate::captured::exact_shown_identity_release(id_ptr);
     }
 }
+
+#[cfg(exact_mac_modules)]
+#[test]
+fn a_timer_can_close_a_queued_stream_without_refusing_the_window() {
+    use exact_plan::{builder::PlanBuilder, SourcesId};
+    use modules::{exact_worker_app_modules_live, exact_worker_app_modules_publish};
+
+    let source = r#"
+component App:
+  state open = true
+  resource reading = weight() when open as shape number else empty()
+  task limit when reading > 0:
+    after(2000, close)
+  action close:
+    open = false
+  view:
+    text (open ? "open" : "closed")
+"#;
+    let mut plan = PlanBuilder::from_plan(contract::compile(source).unwrap());
+    plan.module(
+        SourcesId(0),
+        ("scale", "local/scale"),
+        "weight",
+        false,
+        true,
+        "",
+        "",
+        "",
+    );
+    let bytes = plan.finish().unwrap().encode();
+    unsafe {
+        let guard = WorkerGuard(grid_worker(&bytes, 213, 16.));
+        let raw = guard.0;
+        let wake = attach_wake(raw);
+        let first = wait_revision(raw, &wake);
+        assert_eq!(revision_texts(&first), ["open"]);
+        let ticket = 1;
+        let worker = raw.cast::<WorkerSession>();
+        (*worker).error = "previous error".into();
+        let mut take = false;
+        assert!(!exact_worker_app_modules_publish(
+            raw,
+            ticket,
+            ptr::null(),
+            0,
+            &mut take
+        ));
+        assert!(!take);
+        assert_eq!(take_worker_error(raw), "previous error");
+        let deadline = || (&*worker).meta.0.lock().unwrap().armed_deadline;
+        (*worker)
+            .clock
+            .lock()
+            .unwrap()
+            .set_host(test_fixed_uptime)
+            .unwrap();
+        (*worker).clock.lock().unwrap().last_ms = 3000.;
+        let publish = |body: &[u8]| {
+            assert!(exact_worker_app_modules_live(raw, ticket));
+            let mut take = true;
+            assert!(exact_worker_app_modules_publish(
+                raw,
+                ticket,
+                body.as_ptr(),
+                body.len(),
+                &mut take
+            ));
+            assert!(!take);
+            (*worker).worker.as_ref().unwrap().turns(0).unwrap();
+            let revision = (*worker).drain_mailbox();
+            assert_eq!(take_worker_error(raw), "");
+            revision
+        };
+        assert!(deadline().is_none());
+        let before = *wake.count.lock().unwrap();
+        assert!(publish(b"1").is_none());
+        let arm = deadline().expect("a wake without a scene change");
+        assert_eq!(arm.time.at_ms, 5000.);
+        assert!(*wake.count.lock().unwrap() > before);
+        (*worker).clock.lock().unwrap().last_ms = arm.time.at_ms;
+        // Queue admission precedes decoding. Only the valid sample can run the timer.
+        assert!(publish(br#""heavy""#).is_none());
+        let before = *wake.count.lock().unwrap();
+        let closed = publish(b"2").expect("closing timer revision");
+        assert!(*wake.count.lock().unwrap() > before);
+        assert_eq!(revision_texts(&closed), ["closed"]);
+        assert!(!exact_worker_app_modules_live(raw, ticket));
+    }
+}

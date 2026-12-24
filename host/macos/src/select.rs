@@ -273,6 +273,8 @@ selection_flags! {
             .any(|row| exact_core_plan::host_facts::reads_window(plan, row, None)),
         window_name: true from selection::reads_resource(plan, exact_plan::page::SOURCE, &["name"]),
         keep_running: true from config.window.keep_running,
+        hidden_title: true => "macosHasHiddenTitle" from config.window.hidden_title,
+        window_background: true => "macosHasWindowBackground" from config.window.background.is_some(),
         accessory: true from config.accessory,
         image_data: true,
         image_cache_only: true from contract::cache_only_image(plan).is_some(),

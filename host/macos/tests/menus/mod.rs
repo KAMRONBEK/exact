@@ -477,6 +477,51 @@ fn settings_link_opens_and_reuses_its_own_window() {
 }
 
 #[test]
+#[ignore = "reopens named AppKit windows and changes the page under a hidden title"]
+fn hidden_title_survives_reopening_and_toolbar_changes() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        include_str!("links/app.contract"),
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        serde_json::json!({
+            "app": {"name": "Hidden", "id": "org.example.hidden"},
+            "host": {"macos": {"workerEngine": false, "window": {
+                "hiddenTitle": true,
+                "background": {"light": "#f8fafc", "dark": "#0f172a"}
+            }}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let home = super::build_window_fixture(
+        app.path(),
+        &workspace_root().join("target/macos-hidden-title"),
+        "Hidden",
+        include_str!("links/HiddenTitle.swift"),
+        super::WindowMode::Offscreen,
+    );
+    let run = |appearance| {
+        super::run_window(
+            &home,
+            "Hidden",
+            ["--exact-background", "--exact-appearance", appearance],
+        )
+    };
+    run("light");
+    assert!(std::process::Command::new("/usr/bin/plutil")
+        .args(["-insert", "ExactWindow.compactToolbar", "-bool", "YES"])
+        .arg(home.path().join("Hidden.app/Contents/Info.plist"))
+        .status()
+        .unwrap()
+        .success());
+    run("dark");
+}
+
+#[test]
 #[ignore = "presents an AppKit status popover on a logged-in Mac"]
 fn status_popover_follows_its_button() {
     status_popover_window(false);

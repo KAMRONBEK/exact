@@ -54,7 +54,7 @@ internal class LocalCalls(context: Activity) {
     private external fun take(handle: Long): ByteArray?
     private external fun complete(handle: Long, id: Long, reply: ByteArray?, now: Long): Boolean
 
-    private external fun sample(handle: Long, id: Long, sequence: Long, bytes: ByteArray, now: Long): Boolean
+    private external fun sample(handle: Long, id: Long, sequence: Long, bytes: ByteArray, now: Long): Int
 
     fun restoreRequests(state: Bundle?) {
         presentation.restore(state?.getInt("exact.modules.nextCode") ?: 0)
@@ -223,12 +223,12 @@ internal class LocalCalls(context: Activity) {
                 publish = { bytes ->
                     suspendCoroutine { continuation ->
                         val posted = owner.post {
-                            val ok = handle() == h && leases.containsKey(id) &&
-                                sample(h, id, sequence + 1, bytes, now())
-                            if (ok) {
-                                sequence++
-                                drain()
-                            }
+                            val live = handle() == h && leases.containsKey(id)
+                            val result = if (live) sample(h, id, sequence + 1, bytes, now()) else 0
+                            val ok = result > 0
+                            if (ok) sequence++
+                            // A negative result refuses the sample but leaves a timer's work to drain.
+                            if (result != 0) drain()
                             try {
                                 worker.execute {
                                     continuation.resumeWith(runCatching { check(ok) { "Subscription retired" } })

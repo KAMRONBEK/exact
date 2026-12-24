@@ -460,7 +460,7 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `type "<id>" key "Enter"` | Submits the field. | `type "draft" key "Enter"` |
 | `type "<id>" paste "<text>"` | Pastes the text into the field. | `type "draft" paste "Soup"` |
 | `pick "<id>" "<path>"…`, `pick "<id>" cancel` | Chooses JPEG or PNG files under the test file's directory for a file input, or cancels its picker. | `pick "photo" "photo.jpg"` |
-| `back` | Closes the top dialog or sheet, or returns from a pushed route. | `back` |
+| `back` | Closes the top dialog or sheet, or returns from a pushed route. In a hostless test, `back` runs the dialog's `cancel` action first and leaves the dialog and page in place if that action calls `preventDefault()`. A hostless `back` also leaves a dialog with `closedby="none"` and its page in place, without running `cancel`. | `back` |
 | `reload` | Restarts the app at the URL the test launched with, on the same storage, date, viewport and preferences. | `reload` |
 | `defer send SLOT` | Keeps replies to the named mutation pending. The source still runs. Other slots can use the same source. Advancing the clock leaves the replies pending. | `defer send saved` |
 | `release send SLOT` | Ends the deferral and delivers live replies in the order they became ready. A reload drops both the deferral and its replies. | `release send saved` |

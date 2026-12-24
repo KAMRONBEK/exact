@@ -325,7 +325,8 @@ pub fn is_grouped(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     )
 }
 
-pub(crate) fn enabled(p: &Plan, id: NodesId) -> bool {
+/// Whether this node is a list that declares `virtualized=true`.
+pub fn enabled(p: &Plan, id: NodesId) -> bool {
     p.node(id).node_type == NodeType::List as u8
         && bindings(p, id).any(|b| sets_virtualized(p, &b, true))
 }

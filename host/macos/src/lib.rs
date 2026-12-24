@@ -41,6 +41,8 @@ pub const DEFAULT_WINDOW: WindowConfig = WindowConfig {
     min_height: 240.0,
     keep_running: false,
     compact_toolbar: false,
+    hidden_title: false,
+    background: None,
 };
 
 /// Window options parsed from `app.json` (`host.macos.window`).
@@ -55,6 +57,30 @@ pub struct WindowConfig {
     pub keep_running: bool,
     #[serde(default)]
     pub compact_toolbar: bool,
+    #[serde(default)]
+    pub hidden_title: bool,
+    /// Opaque sRGB colors for light and dark appearances, in that order.
+    #[serde(default)]
+    pub background: Option<[u32; 2]>,
+}
+
+fn window_background(value: &serde_json::Value) -> Result<[u32; 2], String> {
+    let pair = value
+        .as_object()
+        .ok_or("host.macos.window.background must be an object with light and dark colors")?;
+    for key in pair.keys() {
+        reject_if!(!matches!(key.as_str(), "light" | "dark") =>
+            "unknown host.macos.window.background.{key}, use only light and dark");
+    }
+    let color = |key: &str| {
+        value[key]
+            .as_str()
+            .and_then(|s| s.strip_prefix('#'))
+            .filter(|s| s.len() == 6 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|s| u32::from_str_radix(s, 16).ok())
+            .ok_or_else(|| format!("host.macos.window.background.{key} must be #rrggbb"))
+    };
+    Ok([color("light")?, color("dark")?])
 }
 
 impl WindowConfig {
@@ -233,6 +259,7 @@ impl MacosAppConfig {
             ("/workerEngine", &mut config.worker_engine),
             ("/store", &mut config.store),
             ("/mcpRelay", &mut config.mcp_relay),
+            ("/window/hiddenTitle", &mut config.window.hidden_title),
             ("/window/keepRunning", &mut config.window.keep_running),
             ("/window/compactToolbar", &mut config.window.compact_toolbar),
         ] {
@@ -259,6 +286,7 @@ impl MacosAppConfig {
             w.height = size("height", w.height);
             w.min_width = size("minWidth", w.min_width);
             w.min_height = size("minHeight", w.min_height);
+            w.background = win.get("background").map(window_background).transpose()?;
         }
         config.validate()?;
         Ok(config)

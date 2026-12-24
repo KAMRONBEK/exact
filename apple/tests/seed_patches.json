@@ -507,8 +507,8 @@
       "file": "Applier.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "        acknowledgement == nil\n      #endif\n    }\n  #endif\n",
-      "replace": "        acknowledgement == nil\n      #endif\n    }\n    var seed: String { seedOverride ?? argument(\"--applier-seed\") ?? \"\" }\n  #endif\n"
+      "find": "        acknowledgement == nil\n      #endif\n    }\n",
+      "replace": "        acknowledgement == nil\n      #endif\n    }\n    var seed: String { seedOverride ?? argument(\"--applier-seed\") ?? \"\" }\n"
     },
     {
       "file": "Applier.swift",
@@ -649,8 +649,8 @@
         "keeps-failure"
       ],
       "infrastructure": false,
-      "find": "    failure?.removeFromSuperview()\n    failure = nil\n",
-      "replace": "    if !seeded(\"keeps-failure\") {\n      failure?.removeFromSuperview()\n      failure = nil\n    }\n"
+      "find": "    failure = nil\n",
+      "replace": "    if !seeded(\"keeps-failure\") { failure = nil }\n"
     },
     {
       "file": "ApplierApply.swift",

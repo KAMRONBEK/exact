@@ -898,6 +898,30 @@ object PlainStubParityTest {
             .arg("exact.android.CanvasHandoffTest$PlainFling"),
         "java CanvasHandoffTest without list placement",
     );
+    let panel_classes = stage.0.join("panel-classes");
+    let mut panel_kt = stub_kt.clone();
+    panel_kt.retain(|p| !p.ends_with("LayoutMotionStub.kt") && !p.ends_with("GrowingFieldStub.kt"));
+    panel_kt.push(java.join("layout/LayoutMotion.kt"));
+    panel_kt.push(java.join("fields/GrowingField.kt"));
+    run_checked(
+        kotlinc()
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+            .arg(&stub_cp)
+            .args(&panel_kt)
+            .arg("-d")
+            .arg(&panel_classes),
+        "kotlinc layout motion without gestures",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(
+                std::env::join_paths([&gesture_classes, &panel_classes, &android_jar, &stdlib])
+                    .unwrap(),
+            )
+            .arg("exact.android.CanvasHandoffTest$PanelField"),
+        "java editor in a moving panel without gestures",
+    );
     let plain_run_cp = std::env::join_paths([
         &stub_android_classes,
         &plain_test_classes,
@@ -1310,7 +1334,7 @@ fn app_files_resolve_like_apple_and_refuse_each_seed() {
 }
 
 #[test]
-#[ignore = "runs the browser provider and local presentation host against Android doubles"]
+#[ignore = "runs the browser provider and local stream host against Android doubles"]
 fn custom_tab_selection_and_cancellation() {
     let jdk = tools::Jdk::resolve(&["java"]);
     let android = tools::android_jar(36, false);
@@ -1320,10 +1344,22 @@ fn custom_tab_selection_and_cancellation() {
     let host = root.join("android/hybrid/app/src/main/java/exact/android");
     let out = TempDir(std::env::temp_dir().join(format!("exact-browser-{}", std::process::id())));
     fs::create_dir(&out.0).unwrap();
+    // Let the JVM fixture override just the JNI calls. Keep the provider and owner queues.
+    let calls = out.0.join("ExactLocalCalls.kt");
+    let source = fs::read_to_string(host.join("localcalls/ExactLocalCalls.kt")).unwrap();
+    let source = source
+        .replace(
+            "internal class LocalCalls(",
+            "internal open class LocalCalls(",
+        )
+        .replace("private external fun ", "protected open external fun ");
+    fs::write(&calls, source).unwrap();
     let mut sources = vec![
         module.join("android/Browser.kt"),
         host.join("nativeviews/ExactNativeApi.kt"),
-        host.join("localcalls/ExactLocalCalls.kt"),
+        root.join("android/hybrid/tests/jvm/LocalSamplesTest.kt"),
+        root.join("android/hybrid/tests/jvm/speech/Looper.kt"),
+        calls,
     ];
     collect_files(&module.join("tests/android"), "kt", None, &mut sources);
     run_checked(
@@ -1335,13 +1371,18 @@ fn custom_tab_selection_and_cancellation() {
             .arg(&out.0),
         "kotlinc Browser",
     );
-    run_checked(
-        jdk.command("java")
-            .arg("-cp")
-            .arg(std::env::join_paths([&out.0, &android, &stdlib]).unwrap())
-            .arg("exact.modules.exact_in_app_browser.BrowserTestKt"),
-        "java Browser",
-    );
+    for test in [
+        "exact.modules.exact_in_app_browser.BrowserTestKt",
+        "exact.android.app.LocalSamplesTestKt",
+    ] {
+        run_checked(
+            jdk.command("java")
+                .arg("-cp")
+                .arg(std::env::join_paths([&out.0, &android, &stdlib]).unwrap())
+                .arg(test),
+            test,
+        );
+    }
 }
 
 #[test]

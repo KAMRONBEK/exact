@@ -272,6 +272,117 @@ fn burst(seed: u64, queue: bool, follow: &str, full: bool) -> Result<(), String>
     settle(&mut h)
 }
 
+/// The server may have taken a save before an assignment cancels it, so the lists that
+/// the save declares are read again, once their last writer has gone.
+#[test]
+fn an_assignment_over_a_pending_save_refreshes_its_list_once() {
+    let plan = contract::compile(
+        r#"component App
+  resource feed = watch() as shape number
+  mutation saved as shape number refreshes feed
+  mutation other as shape number refreshes feed
+  action save
+    send saved = first()
+  action also
+    send other = second()
+  action keep
+    saved = some(3)
+  action clear
+    saved = none
+  action withdraw
+    send saved = first()
+    saved = none
+  action withdrawBoth
+    send other = second()
+    other = none
+    saved = none
+  view
+    column
+      button "Save" press=save testId="save"
+      button "Also" press=also testId="also"
+      button "Keep" press=keep testId="keep"
+      button "Clear" press=clear testId="clear"
+      button "Withdraw" press=withdraw testId="withdraw"
+      button "Withdraw both" press=withdrawBoth testId="withdrawBoth"
+      text `${feed}`
+"#,
+    )
+    .unwrap();
+    // The calls that a host still has to make.
+    let released = |h: &mut Host| -> Vec<_> {
+        let cancelled = h.engine.take_cancelled();
+        let calls = h.engine.take_calls().into_iter();
+        calls
+            .filter(|w| !cancelled.contains(&w.capability.ticket()))
+            .map(|w| (w.target, w.capability))
+            .collect()
+    };
+    let send = |h: &mut Host, button: &str, target: &str| {
+        assert_eq!(press(h, button), Accepted);
+        let [(sent, save)] = released(h).try_into().ok().expect("one send");
+        assert_eq!(sent, target);
+        save
+    };
+    let refreshed = |h: &mut Host| {
+        let [(read, feed)] = released(h).try_into().ok().expect("one read of the list");
+        assert_eq!(read, "feed");
+        assert_eq!(h.engine.deliver(&feed, value(5.)), Accepted);
+    };
+    // A save that its own action withdraws never leaves. Alone it reads nothing, and
+    // beside a cancelled save it is no writer that still ends.
+    let mut h = booted(&plan);
+    refreshed(&mut h);
+    for button in ["withdraw", "withdrawBoth"] {
+        assert_eq!(press(&mut h, button), Accepted);
+        assert!(released(&mut h).is_empty(), "{button}");
+        let save = send(&mut h, "save", "saved");
+        assert_eq!(press(&mut h, button), Accepted);
+        refreshed(&mut h);
+        assert_eq!(h.engine.deliver(&save, value(1.)), Cancelled);
+    }
+    for assignment in ["keep", "clear"] {
+        let mut h = booted(&plan);
+        refreshed(&mut h);
+        // With no save pending, an assignment reads nothing.
+        assert_eq!(press(&mut h, assignment), Accepted);
+        assert!(released(&mut h).is_empty(), "{assignment}");
+
+        let save = send(&mut h, "save", "saved");
+        assert_eq!(press(&mut h, assignment), Accepted);
+        refreshed(&mut h);
+        assert_eq!(h.engine.deliver(&save, value(1.)), Cancelled);
+        assert!(released(&mut h).is_empty(), "{assignment}: a late answer");
+
+        // A resend cancels too, but it is a writer itself.
+        let first = send(&mut h, "save", "saved");
+        let resent = send(&mut h, "save", "saved");
+        assert_eq!(h.engine.deliver(&first, value(1.)), Cancelled);
+        assert!(released(&mut h).is_empty(), "{assignment}: a resend");
+        assert_eq!(h.engine.deliver(&resent, value(1.)), Accepted);
+        refreshed(&mut h);
+
+        // Another save of the list is pending: its end reads the list, landed or failed.
+        for answer in [
+            value(2.),
+            Reply::Called(Err(CallFailure::new(
+                CallFailureKind::Unavailable,
+                String::new(),
+            ))),
+        ] {
+            let save = send(&mut h, "save", "saved");
+            let other = send(&mut h, "also", "other");
+            assert_eq!(press(&mut h, assignment), Accepted);
+            assert!(released(&mut h).is_empty(), "{assignment}: a second save");
+            assert_eq!(h.engine.deliver(&save, value(1.)), Cancelled);
+            assert!(released(&mut h).is_empty());
+            assert_eq!(h.engine.deliver(&other, answer), Accepted);
+            refreshed(&mut h);
+        }
+        assert!(released(&mut h).is_empty());
+        settle(&mut h).unwrap();
+    }
+}
+
 pub(super) fn campaign(base: u64, sequences: u64) -> Vec<String> {
     let mut gaps = Vec::new();
     for seed in base..base + sequences {

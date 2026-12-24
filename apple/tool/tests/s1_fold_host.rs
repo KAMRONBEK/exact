@@ -1243,7 +1243,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     let chain = concat!(
         include_str!("navigation/BackTransition.swift"),
         include_str!("navigation/NativeChain.swift"),
-        include_str!("../../swift/KeyboardEdges.swift"),
+        include_str!("../../keyboard/KeyboardEdges.swift"),
         include_str!("../../swift/ScrollGeometry.swift"),
     );
     let anim = include_str!("navigation/FoldLayoutAnimation.swift");

@@ -826,3 +826,16 @@ fn live_options_link_only_for_changing_menus_or_reload() {
         }
     }
 }
+
+#[test]
+fn updates_keep_the_whole_ibex_prelude() {
+    use exact_plan::code_links::{header, NO_NORMALIZE, NO_URL};
+    let module = exact_js_ibex_compile::compile_module("app.ts", "export const run = () => 1;");
+    let ibc = module.unwrap().bytes;
+    for updates in [false, true] {
+        let mut links = header(false).to_string();
+        select_code(&mut links, updates, Some(&ibc));
+        assert_eq!(links.contains(NO_NORMALIZE), !updates);
+        assert_eq!(links.contains(NO_URL), !updates);
+    }
+}

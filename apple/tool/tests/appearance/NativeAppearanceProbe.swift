@@ -26,6 +26,8 @@ final class Snapshot {
     acceptedEditor?.0 == id && acceptedEditor?.1 == generation
   }
   func inert(_ id: UInt32) -> Bool { inertNodes.contains(id) }
+  func displayNone(_ id: UInt32) -> Bool { false }
+  func parent(_ id: UInt32) -> Int64 { -1 }
   func fieldInert(_ id: UInt32) -> Bool { inert(id) }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     effects[id] as? T

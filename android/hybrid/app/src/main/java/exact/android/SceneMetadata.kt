@@ -563,7 +563,11 @@ internal fun SceneState.rebuildGestureAncestors() {
     gestureAncestors.clear()
     for (gid in gestureNodeIds) markAncestors(gid)
     transforms.forEachNodeId { markAncestors(it) }
-    layoutMotion.forEachNode { markAncestors(it) }
+    layoutMotion.forEachNode {
+        markAncestors(it)
+        // A box in motion moves and clips its children, so no recording of it can be kept.
+        if (nodes[it]?.children?.isNotEmpty() == true) gestureAncestors.add(it)
+    }
     for (id in motionIds) {
         val m = nodes[id]?.motion ?: continue
         if (m.hasTransform || m.kind != 0) markAncestors(id)

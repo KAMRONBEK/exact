@@ -1160,6 +1160,13 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         let painted_leaf = android_motion
             && is_leaf(i)
             && matches!(name, Some("Text" | "Image" | "View" | "Pressable"));
+        #[cfg(not(exact_core_no_std))]
+        let box_moves = || {
+            painted_leaf
+                || name == Some("View")
+                    && !sites::own_window(p, &n)
+                    && !sites::authored_scroller(p, &n)
+        };
         for id in n.bindings.iter() {
             let checked = binding(id);
             if !checked.node_check {
@@ -1199,7 +1206,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
             #[cfg(not(exact_core_no_std))]
             if android_motion {
-                if let Some(key) = presentation::android_motion_refusal(p, &b, painted_leaf) {
+                let refusal = presentation::android_motion_refusal(p, &b, painted_leaf, box_moves);
+                if let Some(key) = refusal {
                     mark(AdmissionSite::Binding(id), key, true);
                 }
             }

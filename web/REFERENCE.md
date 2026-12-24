@@ -885,6 +885,16 @@ style lives in the head, outside the patcher's children. The first turn's return
 an activation error, or a 1,000 ms timer removes the rule. Without script and in
 print the snapshot remains visible. Equal answers show the snapshot immediately.
 
+In a standalone release page, CSS can also answer a style choice that compares
+the viewport's `width` or `height` with an integer breakpoint using `<`, `<=`,
+`>` or `>=`. Write the comparison in the style itself with the dimension first,
+and give each result as a literal value (a nonnegative number for `width` or
+`height` styles). A block such as `@media (min-width: 768px)` over a literal
+base value is such a choice. The first paint then uses the matching value,
+except that choices for the `width` and `height` styles apply at activation
+when another expression reads either dimension. If every read of the two
+dimensions becomes a CSS rule, they need no resize listener.
+
 ## Lengths and paint
 
 ### Lengths and insets

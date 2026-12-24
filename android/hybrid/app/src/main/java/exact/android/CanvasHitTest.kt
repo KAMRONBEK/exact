@@ -269,7 +269,7 @@ private fun hitTestNode(
     val childSy = sy - scrollY
     val clipped = outside || ROUNDED_CLIPS && scene.outsideRoundedClip(node, nx, ny, effH) ||
         node.kind == KIND_SVG || !node.isScrollable && node.clipEnabled &&
-        (nx < node.clipX || ny < node.clipY || nx > node.clipX + node.clipW || ny > node.clipY + node.clipH)
+        (nx < node.clipX || ny < node.clipY || nx > node.clipX + node.shownClipW || ny > node.clipY + node.shownClipH)
     for (i in node.children.size - 1 downTo 0) {
         if (clipped && !onFieldPath || INLINE_CONTROLS && node.kind == KIND_TEXT) break
         // Where this node clips its children, only the editor can claim the extra pixel.

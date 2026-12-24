@@ -703,6 +703,17 @@ fn shared_calls_keep_their_receiver_and_live_writes() {
 }
 
 #[test]
+fn moved_functions_leave_no_empty_lines() {
+    let start = "export default function(r){const n=one(r)\n\n\nfunction one(v){return v}\n\nfunction two(v){return v}\n// Kept.\nreturn two(n)}";
+    let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);
+    let (_, routes) = super::super::data_library::share(&modules, &[])
+        .unwrap()
+        .unwrap();
+    let kept = "const n=(0,$.one)(r)\n// Kept.\nreturn (0,$.two)(n)}";
+    assert!(routes["home"].ends_with(kept), "{}", routes["home"]);
+}
+
+#[test]
 fn seeded_client_shell_shares_one_session_and_splits_large_views() {
     let app = local_routes(true, 48);
     let (regions, files) = published(app.path(), Default::default());

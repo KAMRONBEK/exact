@@ -940,6 +940,7 @@ extension FrameObserver {
       ]
     }
     #if FIELD
+      reading["editorFocused"] = KeyboardHost.firstResponder(in: window) is UITextInput
       if let edit = editField(h) {
         reading["edit"] = [
           "text": edit.text ?? "", "marked": edit.markedTextRange != nil,

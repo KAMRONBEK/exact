@@ -3,6 +3,10 @@
 #[path = "../build/digest.rs"]
 mod format_digest;
 
+#[path = "../build/product.rs"]
+#[allow(dead_code)] // The build scripts read the environment.
+mod product;
+
 fn table() -> serde_json::Value {
     serde_json::from_str(include_str!("../tables/format.json")).unwrap()
 }
@@ -134,6 +138,19 @@ fn paginated_opcodes_negotiate_with_their_table() {
         format_digest::core_abi_digest(value.clone()),
         exact_plan::FORMAT_DIGEST
     );
+}
+
+#[test]
+fn a_fixed_product_omits_the_prelude_parts_that_its_links_name() {
+    use product::code_links::{header, NO_DIGEST, NO_NORMALIZE, NO_URL};
+    let linked = |omitted: &str| {
+        let selection = product::Selection::fixed(&[header(false), omitted].concat());
+        [selection.url, selection.digest, selection.normalize]
+    };
+    assert_eq!(linked(""), [true, true, true]);
+    assert_eq!(linked(NO_URL), [false, true, true]);
+    assert_eq!(linked(NO_DIGEST), [true, false, true]);
+    assert_eq!(linked(NO_NORMALIZE), [true, true, false]);
 }
 
 #[test]
