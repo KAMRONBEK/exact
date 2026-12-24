@@ -444,6 +444,7 @@ grow = [
   [59, "Give fixed web panel tabs one Tab stop. On the Settings page in Navigation and Forms, the first Tab reached Items."],
   [11, "An editor can close while the session finishes its save without sending results or handlers to a reopened editor, and static web directs authors to a root mutation when that lifetime is unavailable."],
   [37, "Links, presses, typed text and loops on web sites with several pages show the right page and rows."],
+  [79, "Translated web pages and embedded views keep their language and reading direction in sync with the text on screen."],
 ]
 
 [[piece]]
