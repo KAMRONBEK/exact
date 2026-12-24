@@ -228,6 +228,7 @@ final class Snapshot {
   var entries: [ExactSceneEntry] = []
   var transforms: [UInt32: ExactSceneTransform] = [:]
   var shadows = Set<UInt32>()
+  var accentButton: UInt32?
   var wire = shadowWire
   var header = ExactSceneHeader()
   var nodes: [UInt32: ExactSceneNode] = [:]
@@ -808,7 +809,6 @@ func macWhitespaceIsNowrap(_ w: UInt32) -> Bool { false }
 ) -> Bool { v is SceneScrollView }
 func appContextTarget(_ s: Snapshot, _ n: ExactSceneNode) -> Bool { false }
 func macHasMaterial(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
-func macButtonFaceSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacButtonFaceSpec? { nil }
 func applyAppMaterialOnBox(
   _ b: SceneBoxView, _ id: UInt32, _ s: Snapshot, _ h: SessionView, closed: Bool
 ) {}

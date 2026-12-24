@@ -1298,7 +1298,11 @@ fn build_zero_expr(
                 }
             }
         },
-        TypeExpr::Enum(values, _) => Expr::Str(values.first().cloned().unwrap_or_default(), span),
+        TypeExpr::Enum(values, _) => Expr::Typed(
+            Box::new(Expr::Str(values.first().cloned().unwrap_or_default(), span)),
+            ty.clone(),
+            span,
+        ),
         TypeExpr::Id(entity, carrier, _) => Expr::ParseId {
             entity: entity.clone(),
             carrier: *carrier,

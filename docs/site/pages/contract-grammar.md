@@ -966,11 +966,39 @@ A program can follow the grammar and still be refused. These rules cover names, 
 | --- | --- |
 | `persist`, `tool` | The root component (`type-persist-child`, `tool-root`). |
 | `routes`, `app` | Once in an app. |
-| A child's `resource` or `mutation` | Not when the child is in a `for` row, a case of an option `match` or a tab panel (`syntax-child-request-place`). |
-| A child's `task` | Not in those places, nor in a route's screen (`syntax-child-request-place`). |
+| A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. An option `match` arm or a tab panel cannot own it. |
+| A child's `mutation` | At a use that stays mounted for the session (`syntax-child-request-place`). |
+| A child's `task` | At a fixed use or under `if` and view `match` arms. A row, an option `match` arm, a tab panel or a route screen cannot own it. |
 | `chrome` | A component that a route draws (`lower-chrome-non-route`). |
 
 If a child cannot own a request or task, declare it in the root and pass the value or action as a prop.
+
+#### A read per keyed row
+
+Keep a screen's read in the component that shows the answer. Give each live screen a unique key. Swapping two screens keeps both requests. Removing a key cancels its request and discards its answer. Opening that key again starts a fresh read.
+
+```contract
+source load(id: number) -> string:
+  url "https://example.invalid/item/{id}"
+
+component App:
+  state ids = [1, 2]
+  view:
+    column:
+      for id in ids key=id:
+        Item(id=id)
+
+component Item(id: number):
+  resource name = load(id) as shape string
+  view:
+    text name
+```
+
+The child must stay mounted for the whole row. Use one `for` outside other branches and loops, without virtualization. The key, request arguments and `when` condition can use the item and values available at the root. Keep the index, row state and other row answers out of them.
+
+A row read starts with the shape's empty value. Pass all inputs in the source call. Each input identifies the answer, so a row read cannot use `with`. Keep `pages`, `keep` and custom placeholders outside the row.
+
+Read the value directly. To show when a read is idle, test its `when` condition in the view. For shared status, outcome matching or refresh, declare a list resource in the root. Device facts such as `exactViewport()` are shared across rows. Declare them without `when` and put the condition in the view.
 
 ### Accessible controls
 

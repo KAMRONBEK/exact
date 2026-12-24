@@ -613,6 +613,8 @@ object PlainStubParityTest {
             "ShadowHost.class",
             "ChildOrder.class",
             "MaterialBackdrop.class",
+            "LinkRole.class",
+            "LinkRoleKt.class",
             "GrowingEditText.class",
             "ScrollCanvas.class",
             "WheelStep.class",
@@ -649,6 +651,14 @@ object PlainStubParityTest {
         assert!(!activity.contains("ExactPageStubKt."));
         assert!(!activity.contains("MotionPreferenceStubKt."));
         assert!(!activity.contains("java.lang.Object page;"));
+        let provider = run_checked(
+            jdk.command("javap")
+                .args(["-p", "-c"])
+                .arg(host.join("CanvasAccessibility.class")),
+            "javap CanvasAccessibility",
+        );
+        assert_eq!(provider.contains("LinkRoleKt.applyLinkRole:"), selected);
+        assert!(!provider.contains("LinkRoleStubKt.applyLinkRole:"));
         // Both hosts select the stub. No instruction may read or write its field.
         assert!(!activity.contains("Field controls:"));
         let app = fs::read(host.join("ExactApplication.class")).unwrap();
@@ -662,6 +672,7 @@ object PlainStubParityTest {
         "exact/android/InlineControlsStubKt.class",
         "exact/android/VirtualHitTestStubKt.class",
         "exact/android/ExactWallClockStubKt.class",
+        "exact/android/LinkRoleStubKt.class",
         "exact/android/ExactPageStubKt.class",
         "exact/android/MotionPreferenceStubKt.class",
         "exact/android/GrowingFieldStubKt.class",

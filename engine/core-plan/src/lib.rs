@@ -777,7 +777,9 @@ pub use style_selection::{
     uses_selectable_paragraph, uses_selection_group, uses_text_selection, OffsetLink, StyleOptOuts,
     OFFSET_BASES, POSITIONED_VIEWPORT_GEOMETRY,
 };
-pub use translate::{linked_declaration, linked_literal, names_text_style};
+pub use translate::{
+    linked_declaration, linked_literal, names_text_style, plan_uses_hrefs, plan_uses_link_role,
+};
 mod style_selection;
 use style_selection::{binding_name, ordinal};
 pub(crate) use terminal::style as terminal_style;

@@ -291,6 +291,40 @@ fn ios_explains_where_to_put_a_blurred_box_margin() {
 }
 
 #[test]
+fn native_targets_report_each_unlinked_gap_at_its_authored_span() {
+    let source = r#"component App:
+  state n = 0
+  view:
+    column gap=(n == 0 ? "24px" : `calc(10vw + ${n}px)`):
+      row row-gap=`calc(10vw + ${n}px)`
+"#;
+    let repaired = source.replace("`calc(10vw + ${n}px)`", "`${n}px`");
+    for command in [
+        "exact check ios",
+        "exact check android",
+        "exact check macos",
+        "exact build ios --release --plan",
+        "exact build android --release --plan",
+    ] {
+        let errors = run(command, &[("app.contract", source.as_bytes())])
+            .0
+            .findings;
+        assert_eq!(errors.len(), 2, "{command}: {errors:?}");
+        for (error, name) in errors.iter().zip(["gap", "row-gap"]) {
+            assert!(error.message.contains(" for column-gap, row-gap.") || name == "row-gap");
+            let range = error.range.as_ref().unwrap();
+            assert_eq!(&source[range.start..range.end], name);
+            assert_eq!(error.actual.as_deref(), Some("style-binding.computed"));
+            assert!(error.expected.as_ref().unwrap().contains("pixel"));
+        }
+        if command.starts_with("exact check") {
+            let (outcome, ..) = run(command, &[("app.contract", repaired.as_bytes())]);
+            assert_eq!(outcome.exit_code, 0, "{command}");
+        }
+    }
+}
+
+#[test]
 fn ios_locates_a_refused_filter_and_accepts_the_suggested_blur() {
     let source = r#"component App:
   state query = " "

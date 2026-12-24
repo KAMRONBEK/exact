@@ -294,6 +294,62 @@ component App
     assert_eq!(text(&r, "c"), "0", "the answer does not run it again");
 }
 
+#[test]
+fn keyed_child_reads_bind_props_gates_and_actions_per_use() {
+    let mut runner = boot(
+        r#"type Detail = {
+  title: string,
+}
+
+source load(id: number) -> Detail:
+  url "https://example.invalid/item/{id}"
+
+component App:
+  view:
+    column:
+      let id = 0
+      for id, i in [3, 4] key=id:
+        row:
+          text i.toString()
+          Group(id=id)
+          Group(id=(id + 10))
+
+component Group(id: number):
+  view:
+    Item(id=id)
+
+component Item(id: number):
+  state pinned = ""
+  resource detail = load(id) when id != 4 as shape Detail else empty()
+  derive title = detail.title
+  action pin:
+    pinned = title
+  view:
+    column:
+      text title testId=`item-${id}`
+      button `Pin ${id}` press=pin testId=`pin-${id}`
+      text pinned testId=`pinned-${id}`
+"#,
+    );
+    let work = runner.take_requests();
+    assert_eq!(work.len(), 3);
+    for id in [3, 13, 14] {
+        let url = format!("https://example.invalid/item/{id}");
+        let ticket = work.iter().find(|r| r.request.url == url).unwrap().ticket;
+        let reply = Outcome::Response(Response {
+            status: 200,
+            headers: vec![],
+            body: format!(r#"{{"title":"row {id}"}}"#).into_bytes(),
+        });
+        assert_eq!(runner.fulfill(ticket, reply).unwrap(), Some(()));
+        assert_eq!(text(&runner, &format!("item-{id}")), format!("row {id}"));
+    }
+    assert_eq!(text(&runner, "item-4"), "");
+    press(&mut runner, "pin-13").unwrap();
+    assert_eq!(text(&runner, "pinned-13"), "row 13");
+    assert_eq!(text(&runner, "pinned-3"), "");
+}
+
 /// A slot component that shows its fill under an `if` of its own, twice,
 /// and once per row of a `for` over `items()` (two rows).
 const SLOTS: &str = r#"

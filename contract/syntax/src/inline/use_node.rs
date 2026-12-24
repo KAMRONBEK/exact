@@ -198,8 +198,7 @@ struct Prepared<'a> {
     view: Cow<'a, [Node]>,
     /// What the callee's names read at this use.
     subst: BTreeMap<String, Expr>,
-    /// Lifted route-component resource identifiers for `pending`/`failed`/`refresh`.
-    resources: BTreeMap<String, String>,
+    resources: subst::Resources,
     value_only: BTreeSet<String>,
     fill: Option<Rc<Fill>>,
     instance: u32,
@@ -242,6 +241,18 @@ pub(super) fn inline_use(
     ctx.fill = outer_fill;
     ctx.instance = outer_instance;
     let mut body = body?;
+    if let Some(resource) = prepared
+        .resources
+        .row_operation
+        .as_ref()
+        .and_then(|op| op.get())
+    {
+        ctx.refuse(
+            "syntax-child-request-place",
+            format!("Status and refresh for `{resource}` would cover every row. Read its value in `{name}`, or declare a list resource in the root for shared status and refresh."),
+            node.span(),
+        );
+    }
     if let Some(visit) = ctx
         .route_entry
         .as_ref()
@@ -618,7 +629,7 @@ fn prepare_use<'a>(
     // each non-device resource into a root `each` resource keyed by `@rv.id`
     // over the route's active visits, so concurrent visits own independent
     // request lifecycles and cross-entity `replace`/Back retire them cleanly.
-    let mut lifted_resources: BTreeMap<String, String> = BTreeMap::new();
+    let mut lifted_resources = subst::Resources::default();
     let mut action_resource_lookups: Vec<(String, Expr)> = Vec::new();
     let data_resources: Vec<&ResourceDecl> = c
         .resources
@@ -651,9 +662,10 @@ fn prepare_use<'a>(
         if c.mutations.iter().any(|m| &m.name == child) {
             names.insert(child.clone(), root.clone());
         } else {
-            lifted_resources.insert(child.clone(), root.clone());
+            lifted_resources.names.insert(child.clone(), root.clone());
         }
     }
+    let file = ctx.file;
     if let Some((routes_decl, visit)) = route.filter(|_| !data_resources.is_empty()) {
         let entry_var = visit.entry.clone();
         let visits_expr =
@@ -727,6 +739,7 @@ fn prepare_use<'a>(
                     span: r.span,
                 }),
                 gate: r_gate,
+                tests_idle: r.tests_idle,
                 shape: r.shape.clone(),
                 placeholder: None,
                 transient: r.transient,
@@ -764,9 +777,25 @@ fn prepare_use<'a>(
                 instance,
                 span: r.span,
             });
-            lifted_resources.insert(r.name.clone(), lifted_name);
+            lifted_resources.names.insert(r.name.clone(), lifted_name);
             child_subst.insert(r.name.clone(), view_lookup);
             action_resource_lookups.push((r.name.clone(), action_lookup));
+        }
+    } else if let Some(row) = ctx.request_row(c).filter(|_| !data_resources.is_empty()) {
+        lifted_resources.row_operation = Some(Default::default());
+        for r in &data_resources {
+            let fallback = super::routes::zero_expr_for_type(&r.shape, None, file, r.span);
+            let answer = row.answer(&owned[&r.name], fallback, r.span);
+            child_subst.insert(r.name.clone(), answer.clone());
+            captures.push((
+                Param {
+                    name: format!("@answer:{n}:{}", r.name),
+                    ty: Some(r.shape.clone()),
+                    span: r.span,
+                },
+                answer,
+                r.name.clone(),
+            ));
         }
     }
     let resolve = |map: &BTreeMap<String, Expr>| {
@@ -800,7 +829,9 @@ fn prepare_use<'a>(
         }
         scope.extend(action_resource_lookups);
         for (name, root) in &owned {
-            scope.insert(name.clone(), Expr::Ident(root.clone(), *span));
+            scope
+                .entry(name.clone())
+                .or_insert_with(|| Expr::Ident(root.clone(), *span));
         }
         for (d, expr) in resolve(&scope) {
             scope.insert(d.name.clone(), expr);
@@ -938,6 +969,11 @@ fn prepare_use<'a>(
             nodes: default_nodes,
             named,
             subst: subst.map().clone(),
+            resources: subst
+                .resources
+                .filter(|r| r.row_operation.is_some())
+                .cloned()
+                .unwrap_or_default(),
             value_only: subst.value_only.clone(),
             provider_depth: ctx.provides.len(),
             exposes: c

@@ -77,23 +77,19 @@ component A:
 ### `syntax-child-request-place`
 
 ```contract
-type S = {
-  id: string,
-}
-component A:
-  state ks = ["a"]
+component App:
   view:
     column:
-      for k in ks key=k:
+      for id in [1, 2] key=id:
         Row()
 component Row:
-  resource s = s() as shape S
+  mutation saved as shape string
   view:
-    text s.id
+    text "Ready"
 ```
 
 ```text
-9:9 [syntax-child-request-place] `Row` owns a request (a `resource` or `mutation`), and this use sits in a `for` row, an optional `match` arm or a tab panel, whose instances no root row can own yet: use `Row` outside them or under an `if` or a view `match` arm, or declare the request in the root and pass its value and the actions that send it as props
+5:9 [syntax-child-request-place] `Row` owns mutation `saved`, which can finish after this use unmounts. Declare it in the root and pass the action that sends it as a prop.
 ```
 
 ### `syntax-persist-derive`

@@ -1145,11 +1145,36 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   @inline(__always) func remove(_ id: UInt32) {}
 }
 "#);
-    hooks! { swift, selected.button_face && selected.native_hints;
+    let button_face = selected.button_face && selected.native_hints;
+    let accent = button_face && selected.button_accent;
+    if button_face {
+        swift.push_str(
+            "@inline(__always) func macButtonBezel(_ style: UInt32) -> MacButtonFaceSpec.Bezel {\n  switch style {\n",
+        );
+        for (index, name) in exact_schema::BUTTON_STYLES.iter().enumerate() {
+            let style = exact_schema::button_style(name).unwrap();
+            let bezel = match style.macos.trim_start_matches('~') {
+                "borderless" => "borderless",
+                "push-accent" if accent => "accent",
+                _ => continue,
+            };
+            writeln!(swift, "  case {}: return .{bezel}", index + 1).unwrap();
+        }
+        swift.push_str("  default: return .push\n  }\n}\n");
+    } else {
+        swift.push_str("@inline(__always) func macButtonBezel(_ style: UInt32) -> MacButtonFaceSpec.Bezel { .push }\n");
+    }
+    hooks! { swift, button_face;
         "macButtonFaceSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacButtonFaceSpec?" => [r#"{
-guard let row: ExactSceneButtonFace = snapshot.row(id, .buttonface) else { return nil }
-return MacButtonFaceSpec(style: row.style, controlSize: row.control_size, imagePlacement: row.image_placement, textAlign: row.text_align, lineBreak: row.line_break)
+  guard let row: ExactSceneButtonFace = snapshot.row(id, .buttonface) else { return nil }
+  return MacButtonFaceSpec(
+    style: row.style, controlSize: row.control_size,
+    imagePlacement: row.image_placement, textAlign: row.text_align, lineBreak: row.line_break)
 }"#], "nil";
+    }
+    hooks! { swift, accent;
+        @MainActor "macApplyButtonAccent(_ face: MacButtonFace, _ accent: Bool, _ disabled: Bool)" =>
+            "face.applyAccent(accent, disabled: disabled)";
     }
     if selected.material && selected.native_hints {
         emit_materials(swift);

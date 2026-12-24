@@ -604,22 +604,7 @@ pub fn plan_uses_vectors(p: &Plan) -> bool {
     p.nodes.iter().any(|n| n.node_type == NodeType::Svg as u8)
 }
 
-/// Whether `p` declares any `href` property binding that can resolve to an external URL
-/// (matching `core-engine` `publication.rs`: non-empty and not a single-leading-slash app path).
-pub fn plan_uses_hrefs(p: &Plan) -> bool {
-    p.bindings.iter().any(|b| {
-        if !b.is_prop(PropId::Href) {
-            return false;
-        }
-        let mut may_be_external = false;
-        let closed = exact_core_plan::closed_words(p, &b, |val| {
-            if !val.is_empty() && (!val.starts_with('/') || val.starts_with("//")) {
-                may_be_external = true;
-            }
-        });
-        !closed || may_be_external
-    })
-}
+pub use exact_core_plan::{plan_uses_hrefs, plan_uses_link_role};
 
 /// The only member of a constant gesture dataset. Conditional values and
 /// additional properties require a host that can rebind the whole program.

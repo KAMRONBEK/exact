@@ -245,6 +245,7 @@ fn slice1a_builds_launches_and_measures_hello_appearance_and_text_against_appkit
         "MacSheetHeight",
         "MacToolbarHost",
         "MacMaterialView",
+        "setBezelColor:",
         "MacDragDropHost",
         "SceneTextField",
         "SceneSecureTextField",

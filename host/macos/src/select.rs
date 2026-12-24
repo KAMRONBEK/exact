@@ -333,6 +333,7 @@ selection_flags! {
         material: true [hint] => "macosHasMaterial" from exact_core_link::plan_uses_material(plan)
             || exact_core_link::plan_uses_glass_button(plan),
         button_face: true [hint] from exact_core_link::plan_uses_button_face(plan),
+        button_accent: true derived(base.button_face && uses_accent_button(plan)),
         box_shadow: true [hint] from exact_core_link::plan_uses_box_shadow(plan),
         gradient: true from exact_core_link::plan_uses_gradient(plan),
         text_selection: true from exact_core_plan::uses_text_selection(plan),
@@ -452,6 +453,20 @@ fn handles(plan: &Plan, events: &[EventKind]) -> bool {
 
 fn has_style(plan: &Plan, id: StyleId) -> bool {
     plan.bindings.iter().any(|b| b.is_style(id))
+}
+
+fn uses_accent_button(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .filter(|b| b.is_prop(PropId::ButtonStyle))
+        .any(|b| {
+            let mut accent = false;
+            let closed = exact_core_plan::closed_words(plan, &b, |name| {
+                accent |= exact_schema::button_style(name)
+                    .is_some_and(|style| style.macos.trim_start_matches('~') == "push-accent");
+            });
+            accent || !closed
+        })
 }
 
 pub(crate) fn select_with_modules(

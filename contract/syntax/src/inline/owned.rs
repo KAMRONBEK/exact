@@ -18,7 +18,99 @@
 //! ([`early_states`]).
 
 use super::*;
-use crate::ast::BinOp;
+use crate::ast::{BinOp, ResourceEach};
+
+#[derive(Clone)]
+pub(super) struct Row {
+    each: ResourceEach,
+    index: Option<String>,
+}
+
+#[inline(never)]
+pub(super) fn inline_each(
+    var: &str,
+    index: Option<&String>,
+    list: &Expr,
+    key: &Expr,
+    body: &[Node],
+    span: crate::Span,
+    subst: &mut Subst<'_, Expr>,
+    ctx: &mut Ctx<'_>,
+    out: &mut Vec<Node>,
+) -> Result<(), SyntaxError> {
+    let tag = ctx.tag();
+    let list = subst_expr(list, subst);
+    let tabs = ctx.tabs;
+    if ctx
+        .declared_router
+        .is_some_and(|slot| routes::is_stack_list(&list, slot))
+    {
+        ctx.tabs = false;
+    }
+    let key = subst_expr(key, subst);
+    let mut index = index.cloned();
+    let can_own = ctx.gates.is_empty() && !ctx.row_blocked && vnext::mounts(body);
+    if can_own {
+        ctx.row = Some(Box::new(Row {
+            each: ResourceEach {
+                item: var.to_owned(),
+                list: list.clone(),
+                key: Some(key.clone()),
+                span,
+            },
+            index: index.clone(),
+        }));
+    }
+    let body = ctx.in_arm(tag, 0, None, |ctx| inline_nodes(body, subst, ctx));
+    if can_own {
+        index = ctx.row.take().and_then(|row| row.index);
+    }
+    ctx.tabs = tabs;
+    out.push(Node::Each {
+        tag,
+        var: var.to_string(),
+        index,
+        list,
+        key,
+        body: body?,
+        span,
+    });
+    Ok(())
+}
+
+impl Ctx<'_> {
+    pub(super) fn request_row(&mut self, c: &Component) -> Option<&mut Row> {
+        self.row.as_deref_mut().filter(|_| {
+            self.gates.len() == 1
+                && !self.row_blocked
+                && c.mutations.is_empty()
+                && c.tasks.is_empty()
+        })
+    }
+}
+
+impl Row {
+    /// The key owns the request. The index only selects its answer from
+    /// the family in current view order. Leave other loops unchanged.
+    pub(super) fn answer(&mut self, name: &str, fallback: Expr, span: crate::Span) -> Expr {
+        let index = self.index.get_or_insert_with(|| "@rowIndex".into());
+        let at = Expr::Call(
+            "at".into(),
+            vec![
+                Expr::Ident(name.into(), span),
+                Expr::Ident(index.clone(), span),
+            ],
+            span,
+        );
+        Expr::Match {
+            subject: Box::new(at),
+            var: "@answer".into(),
+            some: Box::new(Expr::Ident("@answer".into(), span)),
+            none: Box::new(fallback),
+            span,
+        }
+    }
+}
 
 /// The root's name for each of `c`'s owned requests at use `n`: its data
 /// resources and its mutations.
@@ -83,14 +175,18 @@ pub(super) fn lift(
         );
         return None;
     }
-    let Some(shown) = placement(ctx, span) else {
-        ctx.refuse(
-            "syntax-child-request-place",
-            format!(
-                "`{name}` owns a request (a `resource` or `mutation`), and this use sits in a `for` row, an optional `match` arm or a tab panel, whose instances no root row can own yet: use `{name}` outside them or under an `if` or a view `match` arm, or declare the request in the root and pass its value and the actions that send it as props"
-            ),
-            span,
-        );
+    let row = ctx.request_row(c).cloned();
+    let shown = if row.is_some() {
+        None
+    } else if let Some(shown) = placement(ctx, span) {
+        shown
+    } else {
+        let message = if let Some(m) = c.mutations.first() {
+            format!("`{name}` owns mutation `{}`, which can finish after this use unmounts. Declare it in the root and pass the action that sends it as a prop.", m.name)
+        } else {
+            format!("`{name}` cannot own a read here. Keep it mounted for the whole row of one nonvirtualized `for`, or declare the resource in the root and pass its value as a prop.")
+        };
+        ctx.refuse("syntax-child-request-place", message, span);
         return None;
     };
     if let (Some(m), Some(_)) = (c.mutations.first(), &shown) {
@@ -136,21 +232,38 @@ pub(super) fn lift(
         framed.extend(c.states.iter().map(|s| lifted(&s.name, n)));
     }
     let mut renamed = Subst::new(subst, ctx.records).with_value_only(value_names);
+    let mut resources = Vec::new();
     for r in c.resources.iter().filter(|r| owned.contains_key(&r.name)) {
         let (args, pages) = super::subst::subst_request(r, &mut renamed);
         let own = r.gate.as_ref().map(|g| subst_expr(g, &mut renamed));
         let gate = gated(&shown, own, span);
-        let lifted = ResourceDecl {
+        let mut lifted = ResourceDecl {
             name: owned[&r.name].clone(),
             args,
             pages,
             gate,
             ..r.clone()
         };
-        let read = lifted
-            .request_reads()
-            .into_iter()
-            .find(|id| framed.contains(id));
+        if let Some(row) = &row {
+            if let Some(message) = row_refusal(r) {
+                ctx.refuse("syntax-child-request-place", message, r.span);
+                return None;
+            }
+            lifted.each = Some(row.each.clone());
+            lifted.placeholder = None;
+        }
+        let reads = lifted.request_reads();
+        if let Some(index) = row.as_ref().and_then(|row| row.index.as_ref()) {
+            if reads.contains(index) {
+                ctx.refuse(
+                    "syntax-child-request-state",
+                    format!("Row resource `{}` needs a key and inputs from the row item or the root. Use the item instead of the row index or another row answer.", r.name),
+                    r.span,
+                );
+                return None;
+            }
+        }
+        let read = reads.into_iter().find(|id| framed.contains(id));
         if let Some(state) = read {
             let state = state.split('#').next().unwrap_or(&state).to_string();
             ctx.refuse(
@@ -161,10 +274,17 @@ pub(super) fn lift(
                 ),
                 r.span,
             );
+            if row.is_some() {
+                return None;
+            }
             continue;
         }
+        resources.push(lifted);
+    }
+    // A refusal drops the whole use, including its earlier reads.
+    for lifted in resources {
         ctx.owned.push(OwnedRow {
-            name: owned[&r.name].clone(),
+            name: lifted.name.clone(),
             component: name.clone(),
             span,
             shown: shown.clone(),
@@ -194,6 +314,42 @@ pub(super) fn lift(
         });
     }
     Some(wrappers)
+}
+
+fn row_refusal(r: &ResourceDecl) -> Option<String> {
+    let name = &r.name;
+    if device_fact(r) {
+        return Some(format!(
+            "`{}` is shared by every row. Remove `when` from `{name}` and test the condition in the view.",
+            r.source
+        ));
+    }
+    if r.identity.is_some() {
+        return Some(format!(
+            "Row resource `{name}` cannot use `with`. Pass the context in the source call so it identifies the answer."
+        ));
+    }
+    if r.tests_idle {
+        let remedy = if r.gate.is_some() {
+            "Test the `when` condition directly."
+        } else {
+            "Remove the test. A read without `when` is never idle."
+        };
+        return Some(format!(
+            "Row resource `{name}` exposes only its value, so `{name} is Idle` is unavailable. {remedy}"
+        ));
+    }
+    if r.keep
+        || r.pages.is_some()
+        || r.placeholder
+            .as_ref()
+            .is_some_and(|p| p.source != "empty" || !p.args.is_empty())
+    {
+        return Some(format!(
+            "Declare row resource `{name}` without `keep`, `pages` or a custom placeholder. Each key starts with the shape's empty value."
+        ));
+    }
+    None
 }
 
 /// A lifted action takes its captured props before any argument from the
@@ -387,16 +543,18 @@ impl ResourceDecl {
         use super::routes::collect_expr_idents;
         let mut free = BTreeSet::new();
         let mut bound = BTreeSet::new();
-        if let Some(gate) = &self.gate {
-            collect_expr_idents(gate, &mut bound, &mut free);
-        }
         if let Some(each) = &self.each {
             collect_expr_idents(&each.list, &mut bound, &mut free);
             bound.insert(each.item.clone());
             if let Some(key) = &each.key {
                 collect_expr_idents(key, &mut bound, &mut free);
             }
-        } else if let Some(pages) = &self.pages {
+        }
+        // A gate sees the row item, while a page cursor binds only in the call.
+        if let Some(gate) = &self.gate {
+            collect_expr_idents(gate, &mut bound, &mut free);
+        }
+        if let Some(pages) = &self.pages {
             bound.insert(pages.page.clone());
             bound.extend(pages.prev.iter().cloned());
             collect_expr_idents(&pages.next, &mut bound, &mut free);

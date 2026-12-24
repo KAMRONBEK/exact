@@ -397,7 +397,9 @@ final class MacButtonBezels {
 }
 
 struct MacButtonFaceSpec: Equatable {
+  enum Bezel { case push, borderless, accent }
   var style: UInt32 = 0
+  var bezel: Bezel { macButtonBezel(style) }
   var controlSize: UInt32 = 0
   var imagePlacement: UInt32 = 0
   var textAlign: UInt32 = 0
@@ -423,6 +425,22 @@ final class MacButtonFace: SceneBitmapView {
   var faceSpec = MacButtonFaceSpec()
   var isRtl = false
   override var isFlipped: Bool { false }
+
+  func applyAccent(_ accent: Bool, disabled: Bool) {
+    let wasAccented = faceSpec.bezel == .accent && cell.isBordered
+    guard accent || wasAccented else { return }
+    let enabled = !accent || !disabled
+    guard accent != wasAccented || cell.isEnabled != enabled else { return }
+    if accent != wasAccented {
+      // Only NSButton exposes bezelColor. Configure the cell off the view tree
+      // so the owning control keeps its action, focus and key equivalents.
+      let button = NSButton()
+      button.cell = cell
+      button.bezelColor = accent ? .controlAccentColor : nil
+    }
+    cell.isEnabled = enabled
+    invalidateDisplay()
+  }
 
   // The push bezel has a fixed height even when the button has ample space.
   // Use the cell's own metrics so a later smaller caption can restore it.
@@ -503,11 +521,15 @@ class SceneControlView: MacChoiceBox {
 
   func applyNativeButton(
     title: String, font: NSFont, ink: ExactSceneTextColour?, drawBezel: Bool,
-    bezels: MacButtonBezels, spec: MacButtonFaceSpec? = nil, isRtl: Bool = false
+    bezels: MacButtonBezels, spec: MacButtonFaceSpec? = nil, isRtl: Bool = false,
+    disabled: Bool = false
   ) -> MacButtonFace {
-    let selected = drawBezel && choiceSelected
-    let bordered = drawBezel && !selected
+    let view = face ?? MacButtonFace(frame: bounds)
     let resolvedSpec = spec ?? MacButtonFaceSpec()
+    let accent = drawBezel && resolvedSpec.bezel == .accent
+    macApplyButtonAccent(view, accent, disabled)
+    let selected = drawBezel && choiceSelected
+    let bordered = drawBezel && (!selected || accent)
     if let face, face.selectedBezel == selected, face.cell.isBordered == bordered,
       face.cell.isHighlighted == pressed, face.cell.font == font,
       face.cell.title?.utf8.elementsEqual(title.utf8) == true,
@@ -516,7 +538,6 @@ class SceneControlView: MacChoiceBox {
     {
       return face
     }
-    let view = face ?? MacButtonFace(frame: bounds)
     if face == nil {
       addSubview(view)
       face = view
