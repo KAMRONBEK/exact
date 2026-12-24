@@ -240,8 +240,8 @@ impl RouterCache {
 
 /// Checked tables shared by all projection threads.
 pub(crate) struct SharedRouting {
-    routes: Result<Option<Arc<RouteTables>>, String>,
-    index: Arc<IndexTables>,
+    pub(crate) routes: Result<Option<Arc<RouteTables>>, String>,
+    pub(crate) index: Arc<IndexTables>,
 }
 
 impl SharedRouting {
@@ -271,6 +271,7 @@ pub(crate) struct ViewIndex {
     pub(crate) url_prelude: [OnceLock<String>; 2],
     pub(crate) has_navigate_handler: OnceLock<bool>,
     pub(crate) has_href: OnceLock<bool>,
+    pub(crate) split_ranges_only: OnceLock<bool>,
     pub(crate) opens_unmatched: OnceLock<bool>,
     pub(crate) route_hash: OnceLock<String>,
     pub(crate) unowned_scope: OnceLock<String>,
@@ -293,7 +294,7 @@ pub(crate) struct Facts {
     pub(crate) early_input: OnceCell<std::rc::Rc<crate::control::admission::Admission>>,
     pub(crate) drawings: crate::drawing::Drawings,
     pub(crate) worlds: crate::world::Worlds,
-    pub(crate) tooltips: crate::tooltip::Policy,
+    pub(crate) tooltips: contract::TooltipSettings,
     pub(crate) mounted_refs: bool,
     pub(crate) shortcuts: Option<crate::shortcuts::Policy>,
     pub(crate) modules: crate::modules::Modules,
@@ -358,6 +359,8 @@ pub(crate) struct Facts {
     /// The leaf slots that some page leaves out of its rows.
     pub(crate) leaf_row_slots: OnceCell<BTreeSet<u32>>,
     pub(crate) binding_graph: Cell<bool>,
+    /// The page carries the function that keeps the records of an answer.
+    pub(crate) keeps_records: Cell<bool>,
     pub(crate) passive_lists: OnceCell<bool>,
     pub(crate) hatch_bindings: OnceCell<Vec<usize>>,
     pub(crate) derive_functions: RefCell<BTreeMap<u32, String>>,

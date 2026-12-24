@@ -269,7 +269,7 @@ structs! {
     Sequence { name, gate, key, tracks, options, ended, span }
     Persist { name, span }
     Binding { name, expr, span }
-    ResourceDecl { name, source, args, identity, shape, placeholder, each, pages, transient, keep, gate, span }
+    ResourceDecl { name, source, args, identity, shape, placeholder, each, pages, transient, keep, gate, tests_idle, span }
     ResourcePages { cursor, cursor_ty, page, params, prev, next, max_pages, span }
     ResourceEach { item, list, key, span }
     Placeholder { source, args, span }
@@ -328,6 +328,7 @@ record_variants! {
         ExpectSound { src, present, at, gain, ends, playback_rate, pan, by, span },
         ExpectMediaSession { field, value, span }, ExpectMediaSessionAction { action, present, span },
         Midi { step, span }, ExpectWakelock { held, span },
+        Burst { steps, span },
         Perf { steps, span }, ExpectPerf { subject, target, at_most, value, span }, ExpectFetch { assertion, span },
         ExpectRequest { method, url, body, span }, ExpectNoRequests { span }, ExpectNoFailures { span },
     }
@@ -596,7 +597,8 @@ impl Step {
     /// Where: the step's line.
     pub fn span(&self) -> Span {
         match self {
-            Step::Tap { span, .. }
+            Step::Burst { span, .. }
+            | Step::Tap { span, .. }
             | Step::TapRefusal { span, .. }
             | Step::Drag { span, .. }
             | Step::Size { span, .. }

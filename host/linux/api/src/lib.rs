@@ -195,7 +195,7 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     }
 }
 
-pub use presenter::{field_groups, DataWindow, MotionWindow};
+pub use presenter::{field_groups, DataWindow, MotionWindow, VIDEO_REFUSAL};
 use presenter::{package_protocol, viewport_only};
 mod presenter;
 
@@ -621,15 +621,12 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         }
     }
     if let Some(world) = app.world {
+        let images = &app.images.files;
         if app.payload.is_some()
             || app.binding.is_some()
             || motion
             || app.images.remote()
-            || app
-                .images
-                .files
-                .keys()
-                .any(|key| !key.starts_with("symbol:"))
+            || images.keys().any(|key| !key.starts_with("symbol:"))
             || !app.vectors.is_empty()
             || p.sources.len() != 1
             || p.str(p.sources[0].name) != "exactSurface"
@@ -666,11 +663,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         _ => desktop_links(),
     };
     let missing = links.admit(p)?.missing;
-    if missing.contains_key("handlers.event.compositionend") {
-        return Err("Linux cannot report compositionend. Use submit instead.".into());
-    }
     if !missing.is_empty() {
-        return Err(format!("Remove {missing:?} from the Linux entry"));
+        return Err(presenter::unsupported(p, missing));
     }
     if !p.modules.is_empty() && !linked {
         return Err("Linux needs native implementations of the app-owned modules. Use an entry without those packages on this host.".into());
@@ -873,6 +867,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         ) && !(linked && kind == NodeType::NativeView)
             && !((app.world.is_some() || drawing) && kind == NodeType::Canvas)
         {
+            if kind == NodeType::Video && !exact_core_plan::native_tables::is_audio(p, &n) {
+                return Err(VIDEO_REFUSAL.into());
+            }
             return Err(format!("Linux alpha does not support {}", kind.name()));
         }
     }

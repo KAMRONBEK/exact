@@ -161,6 +161,33 @@ fn local_module_starter_preserves_the_manifest_and_refuses_overwrites() {
     }
 }
 
+/// Each module made while others are being made is in the manifest, and a refused
+/// one leaves nothing behind.
+#[test]
+fn modules_created_at_once_are_listed_or_rolled_back() {
+    for _ in 0..8 {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path();
+        fs::write(app.join("app.json"), r#"{"name":"Shop"}"#).unwrap();
+        let slugs = ["barcode", "ledger", "meter", "probe"];
+        let made = std::thread::scope(|scope| {
+            let run = |slug: &'static str| {
+                scope.spawn(move || {
+                    exact_cli::run(&["module".into(), "new".into(), slug.into()], app).verdict
+                })
+            };
+            slugs.map(run).map(|thread| thread.join().unwrap())
+        });
+        assert!(made.contains(&Verdict::Pass));
+        let saved = fs::read_to_string(app.join("app.json")).unwrap();
+        for (slug, verdict) in slugs.into_iter().zip(made) {
+            let made = verdict == Verdict::Pass;
+            assert_eq!(saved.contains(&format!("local/{slug}")), made, "{saved}");
+            assert_eq!(app.join("modules").join(slug).exists(), made, "{slug}");
+        }
+    }
+}
+
 #[test]
 fn seeded_local_push_requirement_is_refused_at_its_declaration() {
     let tmp = tempfile::tempdir().unwrap();
@@ -388,7 +415,7 @@ fn android_build_does_not_claim_a_release_without_an_apk() {
 fn installed_starter_points_to_the_packaged_guide() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
-    let guide = app.join("core/examples/modules/AUTHORING.md");
+    let guide = app.join("core").join("examples/modules/AUTHORING.md");
     fs::create_dir_all(guide.parent().unwrap()).unwrap();
     fs::write(&guide, "Guide").unwrap();
     fs::write(app.join("app.json"), r#"{"name":"Demo"}"#).unwrap();
@@ -402,6 +429,7 @@ fn installed_starter_points_to_the_packaged_guide() {
     assert!(String::from_utf8_lossy(&output.stdout).contains(guide.to_str().unwrap()));
 }
 
+#[cfg(unix)]
 #[test]
 fn hostless_walk_reports_unanswered_local_calls_as_incomplete() {
     let dir = tempfile::tempdir().unwrap();

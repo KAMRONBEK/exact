@@ -1377,7 +1377,40 @@ pub(crate) fn initializer_scope(
     } else {
         format!("The initializers for `{state}` and `{shown}` depend on each other, directly or through other states. Start one from a value and write it in an action")
     };
+    let message = if shapes.route_components.contains(&c.name)
+        && visit_request_reads(c, &c.states[i].name)
+    {
+        format!("{message}. For a visit request, initialize `{state}` from a route parameter or move the source to the root.")
+    } else {
+        message
+    };
     Some(TypeError::new("type-initializer-scope", message, span))
+}
+
+fn visit_request_reads(c: &Component, state: &str) -> bool {
+    use contract_syntax::inline::{device_fact, routes::collect_expr_idents};
+    use std::collections::BTreeSet;
+    let mut pending: BTreeSet<_> = c
+        .resources
+        .iter()
+        .filter(|r| !device_fact(r))
+        .flat_map(|r| r.request_reads())
+        .collect();
+    let mut bindings: BTreeMap<_, _> = c
+        .derives
+        .iter()
+        .chain(&c.states)
+        .map(|b| (b.name.as_str(), &b.expr))
+        .collect();
+    while let Some(name) = pending.pop_first() {
+        if name == state {
+            return true;
+        }
+        if let Some(expr) = bindings.remove(name.as_str()) {
+            collect_expr_idents(expr, &mut BTreeSet::new(), &mut pending);
+        }
+    }
+    false
 }
 
 /// The longest member chain in `e` rooted at `name`, as written (`board.cols`).

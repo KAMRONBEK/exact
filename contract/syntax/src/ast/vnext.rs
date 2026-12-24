@@ -240,6 +240,8 @@ pub struct VNextSyntax {
     pub route_static_pages: BTreeMap<String, Vec<String>>,
     /// Same-origin links admitted after merging a web entry's source files.
     pub external_paths: ExternalPaths,
+    /// Retain every call to a component compiled once, set by `inline::or_shared`.
+    pub share_all_calls: bool,
 }
 
 /// A slot a component declares by name (`@footer: view` or `slot footer`).

@@ -113,7 +113,7 @@ To check another host, replace `web` with `ios`, `android`, `macos` or `linux`. 
 
 - The web refuses `disabled` bound to state, such as `disabled=(count >= 3)`, with `web.static-required` on a page without routes, data or an `if` on state, whose actions take at most one value and only assign text, numbers or booleans. The other hosts accept it. See [State-bound attributes on the web](controls.md#state-bound-attributes-on-the-web).
 - iOS refuses a plain checkbox (`input(type="checkbox", ...)`), while accepting a switch (`input(type="checkbox", switch, ...)`) or `button(role="checkbox", aria-checked=...)`.
-- `exact check` accepts [translated text](#translated-text) with `t` on all five hosts. All five hosts reject `setLocale`.
+- `exact check` accepts [translated text](#translated-text) with `t` on all five hosts. Only macOS supports switching languages with `setLocale`.
 
 ## Files, indentation and literals
 
@@ -833,6 +833,35 @@ To switch servers without editing Contract, add `"env": ["API_BASE_URL"]` to `ap
 
 `Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. `refresh items` in an action asks again.
 
+### Keep a preview while the selected day loads
+
+When selecting a date removes it from a keyed resource, the resource
+drops that answer. Copy the matching day before changing the date.
+Include the account in the key so two accounts cannot share a preview.
+
+```contract
+  state preview: Day? = none
+  resource near = loadNear(account, d) for d in dates key=`${account}:${d}` as shape Day
+  resource selected = loadDay(account, date) as shape Day
+  action pick(next: string):
+    preview = near.find(d => d.account == account && d.date == next)
+    date = next
+```
+
+Use the selected answer as soon as it is current. A miss clears the
+preview. Clear it on sign-out or account change too. Only the selected
+answer should supply values for edits.
+
+```contract
+if current(selected):
+  text selected.title
+else:
+  if pending(selected) && preview?.account == some(account) && preview?.date == some(date):
+    text (preview?.title ?? "Loading")
+  else:
+    text "Loading"
+```
+
 ### Load more pages
 
 Add a `pages` block to a resource to load a list one page at a time. This source returns up to 20 articles and a token for the next page.
@@ -1048,7 +1077,7 @@ The middle line shows “Today” because `formatDay` compares `shown` with itse
 
 ### Translated text
 
-On iOS, Android, macOS and Linux, Exact uses the host's locale at launch to choose a table of strings for `t`. Web pages update live labels when the browser language changes. All five `exact check` targets reject `setLocale`.
+On iOS, Android, macOS and Linux, Exact uses the host's locale at launch to choose a table of strings for `t`. Web pages update live labels when the browser language changes.
 
 Put one flat JSON object per locale in `strings/<locale>.json` next to `app.contract`. The first argument to `t` is the key. Named arguments fill placeholders such as `{name}`.
 
@@ -1070,7 +1099,11 @@ component App:
     text(t("greeting", name="Exact"))
 ```
 
-When the host reports `de-AT`, Exact tries `de-AT` and then `de`, so the app shows “Hallo, Exact”. For `en-US` it shows “Hello, Exact”. On macOS, a bundle that lists only English can report an English locale even when the user prefers German.
+When the host reports `de-AT`, Exact tries `de-AT` and then `de`, so the app shows “Hallo, Exact”. For `en-US` it shows “Hello, Exact”. On macOS, Exact reads the first preferred language separately from the regional settings.
+
+In a macOS action, call `setLocale("de")` to choose German for this session. Call `setLocale("")` to follow the current system language again. Live labels, localized dates, times, numbers and `exactTime().resolvedLocale` change together. An explicit 24-hour clock setting still applies when you switch to English. Text saved in a state initializer keeps its original language.
+
+For iOS, Android, Linux, Windows and the web, omit `setLocale` and let the host choose the language.
 
 If no table matches or the chosen table lacks a key, Exact uses the base text. The base is `en` unless `app.json` names another with `"strings": { "base": "de" }`. The compiler checks each `t` call against the base table. It rejects translations that add an unknown key (`strings-unknown-key`) or placeholder (`strings-placeholder`).
 
