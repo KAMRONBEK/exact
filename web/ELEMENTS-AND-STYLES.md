@@ -107,7 +107,6 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `grid` | Contract spelling — a grid is `view display="grid"` with `grid-template-columns`, or a `column` of `row`s. |
 | `heading` | Contract spelling — a heading is `h1` (to `h6` for the level). |
 | `flex`, `hstack`, `stack`, `vstack` | Contract spelling — a horizontal stack is `row`, a vertical one `column`. |
-| `label` | Contract spelling — a label is `text` beside its field, and the field is named by `aria-label` (or `aria-labelledby` with the text's `id`). |
 | `br` | Contract spelling — a line break is a new `text`, or `\n` in a string with `white-space="pre-line"`. |
 | `a` | Contract spelling — a link is `link`. |
 | `meta`, `title` | Contract spelling — a page's title and description are `head title=… description=…`. |
@@ -121,9 +120,9 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `head` | Document metadata |
 | `canvas` | Drawing only. Otherwise refused because a drawing surface needs its renderer and lifecycle. |
 | `article`, `aside`, `audio`, `button`, `caption`, `dialog`, `em`, `fieldset`, `footer`, `h1`, `h2`, `h3` | HTML element of the same name |
-| `h4`, `h5`, `h6`, `header`, `hr`, `iframe`, `input`, `legend`, `li`, `main`, `nav`, `ol` | HTML element of the same name |
-| `option`, `progress`, `section`, `select`, `strong`, `table`, `tbody`, `td`, `textarea`, `tfoot`, `th`, `thead` | HTML element of the same name |
-| `time`, `tr`, `ul`, `video` | HTML element of the same name |
+| `h4`, `h5`, `h6`, `header`, `hr`, `iframe`, `input`, `label`, `legend`, `li`, `main`, `nav` | HTML element of the same name |
+| `ol`, `option`, `progress`, `section`, `select`, `strong`, `table`, `tbody`, `td`, `textarea`, `tfoot`, `th` | HTML element of the same name |
+| `thead`, `time`, `tr`, `ul`, `video` | HTML element of the same name |
 | `input type="radio"` | Refused. control Radio projection: radio needs controlled group selection; use a select. |
 | `dd` | Refused. semantic element dd needs its web cases. |
 | `dl` | Refused. semantic element dl needs its web cases. |

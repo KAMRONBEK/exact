@@ -47,7 +47,7 @@ impl Modules {
                 out_dir: out,
                 sdk,
                 host_target: release::current_target(),
-                host_env: Default::default(),
+                host_env: exact_apple_tool::build::resident::simulator_environment(),
                 expected_commit: commit.as_deref(),
                 allow_unpinned_host_pack: false,
                 bundle_id_override: Some(&id),
@@ -58,6 +58,7 @@ impl Modules {
             |_| {},
             Tools {
                 link: Some(&|input| self.executable.link(input)),
+                icons: Some(module_pack::stamp_icons),
                 prepare_signer: Some(&|_| sign::simulator(true)),
                 archive: None,
             },

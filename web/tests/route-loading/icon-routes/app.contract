@@ -14,8 +14,10 @@ component Icons:
     shown = !shown
   view:
     column:
-      button aria-label="Add" press=add("a") testId="add":
-        image (presses == "" ? "symbol:icon.plus" : "symbol:icon.minus") alt="" width="24px" height="24px"
+      fieldset disabled=true:
+        legend:
+          button aria-label="Add" press=add("a") testId="add":
+            image (presses == "" ? "symbol:icon.plus" : "symbol:icon.minus") alt="" width="24px" height="24px"
       button aria-label="Photo" press=add("f") testId="photo":
         image (presses == "" ? "symbol:icon.plus" : "/photo.svg") alt="" width="24px" height="24px"
       button aria-label="Symbol" press=add("y") testId="symbol":

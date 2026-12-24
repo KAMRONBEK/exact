@@ -1158,7 +1158,7 @@ component App:
     text(t("greeting", name="Exact"))
 ```
 
-When the host reports `de-AT`, Exact tries `de-AT` and then `de`, so the app shows “Hallo, Exact”. For `en-US` it shows “Hello, Exact”. On macOS, Exact reads the first preferred language separately from the regional settings.
+If the first language is `de-AT`, Exact tries `de-AT` and then `de`, so the app shows “Hallo, Exact”. For `en-US` it shows “Hello, Exact”. If no table matches a language, Exact goes on to the next one in the person’s list of preferred languages. On macOS, this list is separate from the regional settings.
 
 In a macOS action, call `setLocale("de")` to choose German for this session. Call `setLocale("")` to follow the current system language again. Live labels, localized dates, times, numbers and `exactTime().resolvedLocale` change together. An explicit 24-hour clock setting still applies when you switch to English. Text saved in a state initializer keeps its original language.
 

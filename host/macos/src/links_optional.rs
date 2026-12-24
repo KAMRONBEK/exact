@@ -969,6 +969,15 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
             "(host.dialogHostStorage as? MacDialogHost)?.handleInvokerOrPart(id, snapshot, mouseValue) ?? false", "false";
     }
     swift_sources!(swift; selected.dialogs && selected.native_hints => [
+        if selected.archive_plan.popover_side {
+            include_str!("../swift/PopoverSide.swift")
+        } else {
+            r#"@inline(__always) func macPopoverEdge(_: Snapshot, _: UInt32, _: UInt32?, _: NSView) -> NSRectEdge? { nil }
+@inline(__always) func macPopoverOrigin(_: Snapshot, _: UInt32, _: UInt32?, _: NSView, rect: NSRect, _: CGFloat, _: CGFloat) -> NSPoint {
+  NSPoint(x: rect.minX, y: rect.maxY + 6)
+}
+"#
+        },
         if selected.alert_default {
             include_str!("../swift/AlertKeys.swift")
         } else {

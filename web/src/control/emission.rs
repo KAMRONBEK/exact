@@ -29,6 +29,18 @@ pub(crate) fn when(enabled: bool) -> impl Fn(&str) -> &str {
     move |body| pick(enabled, body)
 }
 
+// Only controls inherit a fieldset's disabled state. Keep explicit disabled
+// attributes on other gesture owners, and specialize only static templates.
+pub(crate) fn disabled_guard(template: &str, fieldset: bool) -> Cow<'_, str> {
+    if fieldset {
+        return template.into();
+    }
+    template
+        .replace(":is([disabled],:disabled):not(fieldset)", "[disabled]")
+        .replace(":not(fieldset)", "")
+        .into()
+}
+
 const AUDIT: bool = option_env!("EXACT_CONTROL_AUDIT").is_some();
 pub(crate) const ROW_PLACEMENT: &str =
     "if(node!==cursor)parent.insertBefore(node,cursor);else cursor=cursor.nextElementSibling;";
@@ -112,6 +124,7 @@ row_hooks! {
     /// Delivers the document's early media events, where no log of early presses does.
     early_media: String = String::new(),
     layout_pan: bool = false,
+    fieldset: bool = false,
     source_selection: bool = false,
     retain_events: bool = false,
     control_dispatch: Option<bool> = None,

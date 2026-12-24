@@ -60,6 +60,7 @@ paint_fields! {
     "z_index" => ZIndex(open),
     "opacity" => Opacity(open),
     "press_haptic" => PressHaptic(closed),
+    "position_area" => PositionArea(closed),
     "filter" => ForegroundBlur(closed),
     "fill" => Fill(closed),
     "stroke" => Stroke(closed),

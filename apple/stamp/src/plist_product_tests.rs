@@ -178,6 +178,25 @@ fn ios_options(ios: Value) -> Result<PlistOptions, StampError> {
 }
 
 #[test]
+fn alternate_icons_follow_the_selected_device_families() {
+    for (ios, ipad) in [
+        (serde_json::json!({}), true),
+        (serde_json::json!({"deviceFamily":["iphone"]}), false),
+    ] {
+        let mut opts = ios_options(ios).unwrap();
+        opts.asset_icon = Some("AppIcon".into());
+        opts.alternate_icons.push("Alt".into());
+        let xml = render_info_plist(&opts);
+        assert!(xml.contains("<key>CFBundleIcons</key>"));
+        assert_eq!(xml.contains("<key>CFBundleIcons~ipad</key>"), ipad);
+        assert_eq!(
+            xml.matches("<key>Alt</key>").count(),
+            if ipad { 2 } else { 1 }
+        );
+    }
+}
+
+#[test]
 fn seeded_manifest_checks_device_families_and_local_network_text() {
     use serde_json::json;
 

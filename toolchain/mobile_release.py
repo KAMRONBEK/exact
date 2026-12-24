@@ -24,6 +24,7 @@ SURFACE = "lib/arm64-v8a/libexact_surface.so"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 DOMAINS = "com.apple.developer.associated-domains"
 APPLE_SIGN_IN = "com.apple.developer.applesignin"
+HEALTH = "com.apple.developer.healthkit"
 KEYCHAIN = "keychain-access-groups"
 EXPRESSION_RECORD = "linked-expressions.json"
 
@@ -486,6 +487,10 @@ def profile_grants(profile, meta):
               "Enable Sign in with Apple for the App ID. Regenerate the distribution "
               f'provisioning profile with {APPLE_SIGN_IN} = ["Default"] and build again.')
         grants[APPLE_SIGN_IN] = ["Default"]
+    if meta.get("healthkit"):
+        check(permissions.get(HEALTH) is True,
+              "Enable HealthKit for the App ID and regenerate the distribution profile.")
+        grants[HEALTH] = True
     if permissions.get("beta-reports-active"):
         grants["beta-reports-active"] = True
     if meta[KEYCHAIN]:
@@ -567,6 +572,7 @@ def distribution(app, meta):
         check(ent.get(DOMAINS) == meta["associated_domains"],
               f"Rebuild the archive with {DOMAINS} matching host.ios.associatedDomains.")
     if allowed is not None:
+        check(ent.get(HEALTH) is allowed.get(HEALTH), f"Rebuild with the approved {HEALTH} entitlement.")
         for key in ("aps-environment", APPLE_SIGN_IN, KEYCHAIN):
             check(ent.get(key) == allowed.get(key), f"Rebuild with the approved {key} entitlement.")
         check(all(k in allowed and value == allowed[k] for k, value in ent.items()),
@@ -833,10 +839,12 @@ def approve(app, root, approval, platform, version, build):
             if "notifications.push" in grants:
                 meta["push"] = True
             selected = linked_capabilities(only(root / "App.xcarchive/Products/Applications", "*.app"))
-            if "signin.apple" in selected:
-                check(isinstance(grants, list) and "signin.apple" in grants,
-                      "Approve signin.apple in app.json grants or remove the provider and rebuild.")
-                meta["apple_sign_in"] = True
+            for name, flag in (("signin.apple", "apple_sign_in"), ("device.health-read", "healthkit"),
+                               ("device.health-write", "healthkit")):
+                if name in selected:
+                    check(isinstance(grants, list) and name in grants,
+                          f"Approve {name} in app.json grants or remove the provider and rebuild.")
+                    meta[flag] = True
             if "device.calls" in selected or "device.calls" in grants:
                 check(isinstance(grants, list) and "device.calls" in selected
                       and "device.calls" in grants and "media.microphone" in grants,

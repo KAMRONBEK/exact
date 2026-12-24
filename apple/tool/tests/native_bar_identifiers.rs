@@ -366,7 +366,7 @@ fn bar_identifiers() -> (Probe, Probe) {
     let root = repo_root();
     let sources: &[&Path] = &[
         &root.join("apple/swift/Chrome.swift"),
-        &root.join("apple/swift/TestIdentifiers.swift"),
+        &root.join("apple/accessibility/TestIdentifiers.swift"),
         &root.join("apple/tabs/TabBarHost.swift"),
         &root.join("apple/tool/tests/navigation/BarIdentifiers.swift"),
     ];

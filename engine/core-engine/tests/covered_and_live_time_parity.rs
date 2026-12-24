@@ -141,3 +141,55 @@ component App:
         assert_eq!(scene.row::<Authored>(progress).unwrap().0.value, value);
     }
 }
+
+// Each entry of the stack names the page it shows. Without the page the host cannot cover
+// the one below.
+#[test]
+fn two_routes_with_one_page_component_keep_a_page_for_each_visit() {
+    let source = r#"
+routes nav
+  home "/" Page
+  far "/far" Page
+component App
+  action open
+    nav = push(nav, path("far"))
+  action leave
+    nav = back(nav)
+  view
+    column
+      button "Open" testId="open" press=open
+      button "Leave" testId="leave" press=leave
+      outlet
+component Page
+  view
+    column testId="page"
+      text "Page"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let vp = Viewport {
+        width: 320.,
+        height: 480.,
+        font: 16.,
+    };
+    let mut engine = CoreEngine::new(plan, 1, host(vp)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    let pages = |scene: &Snapshot| -> Vec<u32> {
+        (scene.entries().iter())
+            .map(|(entry, _)| entry.node)
+            .collect()
+    };
+    let home = find(&mut engine, "page");
+    assert_eq!(pages(&scene), [home]);
+    for (button, visits) in [("open", 2), ("leave", 1)] {
+        let node = find(&mut engine, button);
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        present(&mut engine, &mut scene);
+        let pages = pages(&scene);
+        assert_eq!(pages.len(), visits);
+        assert_eq!(pages[0], home);
+        assert!(pages.iter().all(|&page| page != 0));
+    }
+}

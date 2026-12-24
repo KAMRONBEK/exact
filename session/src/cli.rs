@@ -66,6 +66,19 @@ fn app(request: &Request) -> Result<PathBuf, Diagnostic> {
     found.then(|| request.cwd.clone()).ok_or_else(missing)
 }
 
+/// The request as made from the app folder its target names.
+pub fn in_folder(request: &Request) -> Result<Request, Diagnostic> {
+    let mut request = request.clone();
+    if let Some(folder) = request.target.take() {
+        request.cwd.push(&folder);
+        app(&request).map_err(|mut missing| {
+            missing.message = format!("no app.contract in `{folder}`");
+            missing
+        })?;
+    }
+    Ok(request)
+}
+
 /// Runs an authored Contract test in its own hostless session.
 pub fn authored_test(request: &Request) -> Outcome {
     run_tests(request, None, None)
@@ -139,7 +152,7 @@ fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Ho
         Ok(text) => text,
         Err(why) => return refused(why),
     };
-    let tests = match contract::tests(&text) {
+    let tests = match contract::app_tests(&text, &test_driver::entry(&app)) {
         Ok(tests) if tests.is_empty() => return refused("declare at least one test".into()),
         Ok(tests) => tests,
         Err(why) => return refused(why.to_string()),
@@ -1293,6 +1306,7 @@ pub fn verify(request: &Request) -> Outcome {
             states: request.integer("states").map(|n| n as u64),
             merge: request.string("merge").map(String::from),
             offline_images: offline_images(),
+            settings: contract::environment_settings(&request.cwd),
         });
         let info = ask(client, op, pick!(Answer::Handle, h => h))?;
         if request.flag("handle") {

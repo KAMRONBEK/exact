@@ -42,6 +42,7 @@ component Signup:
 - `textarea` takes the same `value`, `input` and `change` as a text field.
 - iOS refuses a plain checkbox. Use `input type="checkbox" switch` for a switch. Android accepts the switch but does not draw a native widget for it yet, and refuses the range (`input.range`). See [Controls on each host](controls.md).
 - The web, iOS and Linux refuse `input type="radio"`. Use a `select` for one choice among several.
+- On macOS and iOS, a `readonly` date or time input shows a disabled picker.
 - Linux supports `input type="date"` and `input type="time"`. You can type a value or use the picker.
 
 ## Focus and selection
@@ -267,9 +268,9 @@ An action opens and closes one too. `showPopover("details", source="details-butt
 
 **Appearance.** Without a `background`, `border` or `box-shadow` of its own, the panel gets the platform's look: the browser's default, a bubble with an arrow on iOS, an `NSPopover` on macOS, and a rounded panel on Android. Set your own to replace it. On iOS, a `manual` popover with a background stays where the layout puts it, which suits a banner.
 
-**Position.** `position-area` says which side of its button the panel opens on, and [Popover position-area](contract-grammar.md#popover-position-area) lists the values. Only the web follows it. iOS and macOS choose a side with room, and Android opens every popover in the middle of the screen. The three accept `position-area` and ignore it, so you can leave it in an app that also ships there. To place a panel at an exact point, [read the button's position](geometry.md) and set the panel's own.
+**Position.** Use `position-area="right"` to open a definition beside a word on the web, iPad and Mac. An Apple popover reads the [preferred side](contract-grammar.md#popover-position-area) each time it opens, so you can switch sides with `position-area=(right ? "right" : "left")`. If the panel won’t fit there, it tries the opposite side, then lets the system choose. On Mac the panel can extend beyond the window to the edge of the screen. A panel that adapts to a sheet in a compact window keeps its sheet placement. Android centers the panel on the screen.
 
-If there is no room on the web, `position-try-fallbacks="flip-block"` opens the panel on the opposite side, and `flip-inline` flips it left to right. Every native host refuses `position-try-fallbacks`, so use it only in an app for the web.
+On the web, use `position-try-fallbacks="flip-block, flip-inline"` to allow both flips. Native hosts refuse `position-try-fallbacks`. Apple popovers already try the opposite side automatically.
 
 `exact test` keeps a popover's content in the page while it is closed, so a test cannot check that one closed.
 

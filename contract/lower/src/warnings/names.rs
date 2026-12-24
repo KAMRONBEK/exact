@@ -4,7 +4,7 @@
 //! text field (`input` of a text type, `textarea`), a checkbox or switch, a radio button, a slider
 //! (`range`), a date or time picker, a file picker, a `select` and each of its `option`s, and any
 //! element with a written widget role. Its name
-//! is the first of: a non-empty `aria-labelledby`; a non-empty `aria-label`; and, for a
+//! is the first of: a non-empty `aria-labelledby`; a non-empty `aria-label`; a wrapping `label`; and, for a
 //! button, a link, an option and a role named from its content, that content: a text that is not the empty string, or
 //! an image with a non-empty `alt`, anywhere inside it. Nothing else names it: a
 //! `placeholder` is gone once the field holds text and is no `accessibilityLabel` on
@@ -200,7 +200,7 @@ fn unnamed(
 /// that shows only an image with no name (`lower-control-image-unnamed`), and `press` on an
 /// element that is no control (`lower-press-not-control`). Each names the edit.
 pub(crate) fn refusals(view: &[Node]) -> Vec<LowerError> {
-    fn walk(nodes: &[Node], seen: &mut BTreeSet<Span>, out: &mut Vec<LowerError>) {
+    fn walk(nodes: &[Node], labelled: bool, seen: &mut BTreeSet<Span>, out: &mut Vec<LowerError>) {
         for node in nodes {
             if let Node::Element {
                 tag,
@@ -212,6 +212,7 @@ pub(crate) fn refusals(view: &[Node]) -> Vec<LowerError> {
             } = node
             {
                 let refused = match kind(tag, attrs) {
+                    Some(_) if labelled && crate::controls::labelable(tag) => None,
                     Some(control_kind) => unnamed(control_kind, positional, attrs, children),
                     None if attrs.iter().any(|a| a.name == "press") => Some((
                         "lower-press-not-control",
@@ -230,11 +231,12 @@ pub(crate) fn refusals(view: &[Node]) -> Vec<LowerError> {
                 }
             }
             for list in node.child_lists() {
-                walk(list, seen, out);
+                let label = matches!(node, Node::Element { tag, .. } if tag == "label");
+                walk(list, labelled || label, seen, out);
             }
         }
     }
     let mut out = Vec::new();
-    walk(view, &mut BTreeSet::new(), &mut out);
+    walk(view, false, &mut BTreeSet::new(), &mut out);
     out
 }

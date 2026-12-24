@@ -350,6 +350,48 @@ fn direct_links_publish_the_declared_icon_without_relaxing_image_transport() {
     write_icon("512x512");
     assert_eq!(build("simulator", "linker"), simulator);
     check_no_icon(&simulator);
+
+    let mut manifest = serde_json::json!({
+        "app": {"name":"Food", "id":"io.example.food"},
+        "icons":[{"src":"icon.png"}],
+        "alternate_icons": [{"name":"Alt","icons":[{"src":"icon.png"}]}]
+    });
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    let archive = || {
+        let mut cmd = link_command(tools, &app, "xcode");
+        cmd.args(["build", "device", "core", "--app", "app.contract"]);
+        cmd
+    };
+    let missing = archive()
+        .env_remove("EXACT_DEVICE_ICON_CATALOG")
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&missing.stdout).contains("archive worker"),
+        "{missing:?}"
+    );
+    let catalog = tools.join("Assets.xcassets");
+    let export = || {
+        archive()
+            .env("EXACT_DEVICE_ICON_CATALOG", &catalog)
+            .output()
+            .unwrap()
+    };
+    std::os::unix::fs::symlink(&app, &catalog).unwrap();
+    assert!(!export().status.success());
+    assert!(!app.join("Alt.appiconset").exists());
+    fs::remove_file(&catalog).unwrap();
+    manifest.as_object_mut().unwrap().remove("icons");
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    let linked = export();
+    assert!(linked.status.success(), "{linked:?}");
+    check_no_icon(&device);
+    assert_eq!(
+        fs::read(catalog.join("Alt.appiconset/Icon.png")).unwrap(),
+        fs::read(app.join("icon.png")).unwrap()
+    );
+    assert!(catalog.join("Alt.appiconset/Contents.json").is_file());
+    assert!(!catalog.join("AppIcon.appiconset").exists());
 }
 
 #[test]

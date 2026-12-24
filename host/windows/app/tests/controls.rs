@@ -163,6 +163,31 @@ fn seeded_a_select_opens_and_takes_an_option() {
 }
 
 #[test]
+fn a_setting_title_and_gap_activate_the_painted_checkbox_once() {
+    let mut display = open(
+        r#"component App:
+  state on = false
+  view:
+    column:
+      label width=300 height=50 display="flex" flex-direction="row" gap=120:
+        text "Reminders" testId="title"
+        input type="checkbox" bind=on testId="box"
+      text (on ? "On" : "Off")
+"#,
+    );
+    let watch = read(&mut display);
+    let [x, y, w, h] = bounds(&display, "title");
+    press(&mut display, x + w / 2, y + h / 2);
+    assert_eq!(said(&watch), "On");
+    let [left, _, _, _] = bounds(&display, "box");
+    assert!(left > x + w);
+    press(&mut display, (x + w + left) / 2, y + h / 2);
+    assert_eq!(said(&watch), "Off");
+    click(&mut display, "box");
+    assert_eq!(said(&watch), "On");
+}
+
+#[test]
 fn seeded_padding_shortens_the_reach_of_a_snap_position() {
     let mut display = open(
         r##"component App:

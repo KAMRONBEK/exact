@@ -205,7 +205,7 @@ fn member(schema: &mut ModuleSchema, line: &str) -> Result<Option<String>, Strin
         .split_once(' ')
         .ok_or("expected a module member with a name")?;
     let name = match kind {
-        "async" | "present" => {
+        "async" | "present" | "read" => {
             let (name, args, end) = signature(text)?;
             let ret = end
                 .strip_prefix("->")
@@ -223,6 +223,7 @@ fn member(schema: &mut ModuleSchema, line: &str) -> Result<Option<String>, Strin
                     ExecutionAffinity::Pool
                 },
                 requires_foreground: main,
+                read_only: kind == "read",
                 requires_user_activation: main,
                 contention: ContentionPolicy::Busy,
                 sync_from_owner: false,

@@ -105,8 +105,8 @@ mod symbols;
 mod termination;
 pub use contract_analyze::SuggestionCheck;
 pub use properties::{
-    check_properties_path, check_suggestions_path, load_program, load_program_for_verification,
-    properties, standalone_root, tests,
+    app_tests, check_properties_path, check_suggestions_path, load_program,
+    load_program_for_verification, properties, standalone_root, tests,
 };
 use termination::compile_file_warned;
 pub use termination::{
@@ -149,7 +149,9 @@ pub use resolve::Origin;
 pub use rust::{
     compile_path_for_rust, rust, rust_json, rust_with_options, RustOptions, ValueCrate,
 };
-pub use sources::{code_beside, design_path, GraphBase, Package, Source, SourceGraph};
+pub use sources::{
+    code_beside, design_path, environment_settings, GraphBase, Package, Source, SourceGraph,
+};
 pub use symbols::{editor_symbols_json, symbols_json, PartialSymbols};
 pub use typescript::{design_exports, typescript, typescript_exporting};
 pub use vnext::{previews_json, why_json, why_path_json};

@@ -2,6 +2,7 @@
 use crate::events::Template;
 use crate::{expr, plan::Plan, projection::props};
 use exact_kernel_style::{NodeType, PropId, RoleAxis, ROLE_KEYS};
+use exact_plan::{ArmsId, NodesId};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Default)]
@@ -59,12 +60,28 @@ fn values(plan: &Plan, site: usize, prop: PropId) -> BTreeSet<String> {
     names
 }
 
+#[derive(Clone, Default, Eq, Ord, PartialEq, PartialOrd)]
+struct MemberPath {
+    returns: Vec<(Option<NodesId>, Option<ArmsId>)>,
+    owners: Vec<usize>,
+    owned: bool,
+    varying: bool,
+    in_fieldset: bool,
+    inherits: bool,
+}
+
+struct Owner {
+    site: NodesId,
+    shared: bool,
+    changing: bool,
+    in_fieldset: bool,
+}
+
 pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Selection {
     if !crate::plan::has_prop(plan.bindings.iter(), PropId::AccessibilityRole) {
         return Selection::default();
     }
     let mut lists = BTreeMap::new();
-    let mut fieldsets = BTreeSet::new();
     let mut panel_sites = BTreeSet::new();
     let mut mounted_ids = BTreeSet::new();
     let mut members = Vec::new();
@@ -75,12 +92,6 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let mut guarded = plan.unselected();
     guarded.facts.route_arms = (!arms.is_empty()).then_some(arms);
     for (id, node) in plan.nodes.iter().enumerate() {
-        if node.node_type == NodeType::View as u8
-            && props::has_prop(plan, id, PropId::Disabled)
-            && props::literal(plan, id, PropId::SemanticTag).as_deref() == Some("fieldset")
-        {
-            fieldsets.insert(id as u32);
-        }
         let button = node.node_type == NodeType::Control as u8
             || node.node_type == NodeType::Pressable as u8;
         let focusable = button
@@ -126,38 +137,126 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                             .is_ok_and(|target| panel_sites.contains(&target))
                 })
     };
+    let fieldsets = guarded.disabled_fieldsets();
+    let mut legends = BTreeSet::new();
+    for &group in fieldsets {
+        let group = NodesId(group);
+        if let Some((id, _)) = plan
+            .nodes_at(Some(group), plan.node(group).arm)
+            .find(|(id, _)| props::direct(plan, *id, PropId::SemanticTag) == Some("legend"))
+        {
+            legends.insert(NodesId(id as u32));
+        }
+    }
+    let mut callers = BTreeMap::<ArmsId, Vec<_>>::new();
+    let mut outlets = BTreeMap::<_, Vec<_>>::new();
+    if !fieldsets.is_empty() {
+        for slot in &plan.component_slots {
+            if crate::regions::included(&guarded, slot.parent, slot.arm) {
+                outlets
+                    .entry(slot.def)
+                    .or_default()
+                    .push((slot.parent, slot.arm));
+            }
+        }
+        for site in &plan.component_uses {
+            let root = plan.component_def(site.def).arm;
+            let arm = plan.caller_arm(site);
+            if crate::regions::included(&guarded, site.parent, arm) {
+                callers.entry(root).or_default().push((site.parent, arm));
+            }
+        }
+    }
     let mut panels = BTreeSet::new();
     let mut roving = BTreeSet::new();
     let mut held = BTreeSet::new();
     let mut fieldset = false;
     // A single fixed menu item has no arrow destination.
     let mut seen_menus = BTreeSet::new();
+    let mut paths = Vec::new();
+    let mut owners = Vec::new();
     for (id, roles, handles_keys, button) in members {
-        // The nearest group owns the arrow keys. Every menu around it holds the focus.
-        let mut owned = !button;
         let has = |prop| props::binding(plan, id, prop).is_some();
         let indexed = has(PropId::TabIndex);
-        let mut node = plan.node(exact_plan::NodesId(id as u32));
-        let in_fieldset = !fieldsets.is_empty()
-            && crate::mode::ancestry(plan, crate::mode::parent(plan, &node))
-                .any(|p| fieldsets.contains(&p.0));
-        let mut changing =
-            in_fieldset || indexed || has(PropId::Disabled) || has(PropId::AccessibilityDisabled);
-        while let Some(parent) = crate::mode::parent(plan, &node) {
-            let child = node;
-            node = plan.node(parent);
-            changing |= child.arm != node.arm;
-            let Some(groups) = lists.get(&parent.0) else {
+        let node = plan.node(NodesId(id as u32));
+        let mut seen = BTreeMap::new();
+        paths.push((
+            node.parent,
+            node.arm,
+            MemberPath {
+                owned: !button,
+                ..Default::default()
+            },
+        ));
+        while let Some((at, arm, mut path)) = paths.pop() {
+            let parent = crate::mode::dom_parent(plan, at, arm);
+            let mut child = None;
+            for parent in crate::mode::ancestry(plan, parent) {
+                if fieldsets.contains(&parent.0) {
+                    path.in_fieldset = true;
+                    path.inherits |=
+                        !has(PropId::Href) && child.is_none_or(|id| !legends.contains(&id));
+                }
+                child = Some(parent);
+                // Only the nearest group owns the keys. Every surrounding menu holds focus.
+                if let Some(groups) = lists.get(&parent.0) {
+                    held.insert(parent.0);
+                    if !path.owned {
+                        path.owners.push(owners.len());
+                        owners.push(Owner {
+                            site: parent,
+                            shared: arm != node.arm,
+                            changing: path.varying || arm != plan.node(parent).arm,
+                            in_fieldset: false,
+                        });
+                        path.owned = groups.len() == 1;
+                    }
+                }
+            }
+            for &index in &path.owners {
+                owners[index].in_fieldset |= path.in_fieldset;
+                owners[index].changing |= path.inherits;
+            }
+            if callers.is_empty() {
+                continue;
+            }
+            let Some((root, _)) = plan.arm_path(arm).last() else {
                 continue;
             };
+            path.varying |= arm != Some(root);
+            // Two paths to the same menu suffice for arrows. Bound repeated calls
+            // and outlets without expanding all instances of a shared tree.
+            let count = seen.entry((root, path.clone())).or_insert(0);
+            if *count == 2 {
+                continue;
+            }
+            *count += 1;
+            let next = if let Some(call) = plan.fill_call(root) {
+                // Cross the actual outlet, then leave the body through this use only.
+                path.returns.push((call.parent, plan.caller_arm(call)));
+                outlets.get(&call.def)
+            } else if let Some((at, arm)) = path.returns.pop() {
+                paths.push((at, arm, path));
+                continue;
+            } else {
+                callers.get(&root)
+            };
+            for &(at, arm) in next.into_iter().flatten() {
+                paths.push((at, arm, path.clone()));
+            }
+        }
+        let changing = indexed || has(PropId::Disabled) || has(PropId::AccessibilityDisabled);
+        for owner in owners.drain(..) {
+            if owner.shared && !owner.in_fieldset {
+                continue;
+            }
+            let parent = owner.site;
+            let groups = &lists[&parent.0];
+            let changing = changing || owner.changing;
             let tab = groups.contains("tablist") && roles.contains("tab");
             let radio = groups.contains("radiogroup") && roles.contains("radio");
             let menu = groups.contains("menu");
-            fieldset |= in_fieldset;
-            held.insert(parent.0);
-            if owned {
-                continue;
-            }
+            fieldset |= owner.in_fieldset;
             if handles_keys && (tab || radio || menu) {
                 authored.insert(parent.0);
             }
@@ -170,7 +269,6 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             } else if tab && controls_panel(id) {
                 panels.insert(parent.0);
             }
-            owned = groups.len() == 1;
         }
     }
     let mut keys = None;
@@ -270,7 +368,7 @@ fn install(script: Script, fragment: bool) -> String {
             "panels",
             selected == Keys::Panels,
         );
-        let recovery = crate::routes::select_template(&recovery, "fieldset", script.fieldset);
+        let recovery = crate::control_emission::disabled_guard(&recovery, script.fieldset);
         out.extend(recovery.lines().map(str::trim));
     }
     let mut keys = include_str!("tab-keys.js").to_owned();

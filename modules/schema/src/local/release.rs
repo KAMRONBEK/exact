@@ -241,13 +241,21 @@ pub(super) fn release_for(
     artifact: &str,
     packages: &[&str],
 ) -> Result<Release, String> {
-    selected_release(app, target, artifact, packages, vec![])
+    selected_release(
+        app,
+        &exact_plan::Plan::default(),
+        target,
+        artifact,
+        packages,
+        vec![],
+    )
 }
 
 type LinkedCalls = Vec<(ModuleSchema, BTreeMap<String, String>)>;
 
 fn selected_release(
     app: &Path,
+    plan: &exact_plan::Plan,
     target: Target,
     artifact: &str,
     packages: &[&str],
@@ -298,6 +306,7 @@ fn selected_release(
             continue;
         }
         let (unit, files) = Workspace::read_inputs(&app, id, &[target])?;
+        check_operation_modes(plan, &unit.schema)?;
         if target.is_apple() {
             let sdk = app
                 .join("modules")
@@ -444,7 +453,7 @@ pub fn check_ios_calls(app: &Path, plan: &exact_plan::Plan) -> Result<(), String
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
-    selected_release(app, Target::Ios, "calls", &packages, vec![]).map(drop)
+    selected_release(app, plan, Target::Ios, "calls", &packages, vec![]).map(drop)
 }
 
 fn inspect_selected(
@@ -465,7 +474,7 @@ fn inspect_selected(
     if target == Target::Ios {
         ios_background_audio(&manifest, packages.iter().copied(), plays_media(plan))?;
     }
-    selected_release(app, target, id, &packages, providers)
+    selected_release(app, plan, target, id, &packages, providers)
 }
 
 /// Keep the provider's schema, grants and reachable symbols bound to the same executable.

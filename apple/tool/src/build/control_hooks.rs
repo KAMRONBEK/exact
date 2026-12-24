@@ -172,6 +172,9 @@ impl SwiftHooks {
             };
             let _ = writeln!(faces, "{case} {call}");
         }
+        if self.control_label {
+            types.push_str("  case SceneKind.box.rawValue: return (view.snapshot?.row(node.node, .formcontrol) as ExactSceneFormControl?) == nil ? nil : SceneControlLabel.self\n");
+        }
         if self.text_controls {
             types.push_str("  case SceneKind.text.rawValue: return node.flags & SceneFlag.pressable != 0 ? TextControl.self : nil\n");
             faces.push_str("  case SceneKind.text.rawValue: (view.views[id] as? TextControl)?.apply(view, id)\n");

@@ -100,6 +100,7 @@ pub fn tag(name: &str) -> Option<Tag> {
         // @ref LLP 1021 D1 — HTML's separator, one hairline (LLP 1115.000
         // D10.3); void.
         "hr" => view(crate::menus::HR, &[(PropId::SemanticTag, "hr")]),
+        "label" => view(&[], &[(PropId::SemanticTag, "label")]),
         "main" => view(&[], &[(PropId::SemanticTag, "main")]),
         "header" => view(&[], &[(PropId::SemanticTag, "header")]),
         "nav" => view(&[], &[(PropId::SemanticTag, "nav")]),
@@ -1141,9 +1142,6 @@ pub(crate) fn html_tag(name: &str) -> Option<&'static str> {
     Some(match name {
         "div" => "a flex container is `column` or `row`, and a plain box `view`",
         "span" | "b" | "i" => "text is `text`",
-        "label" => {
-            "a label is `text` beside its field, and the field is named by `aria-label` (or `aria-labelledby` with the text's `id`)"
-        }
         "heading" => "a heading is `h1` (to `h6` for the level)",
         "small" | "code" | "pre" | "paragraph" | "subtitle" => {
             "text is `text`, styled by its attributes (`font-size`, `font-family`, `white-space`)"

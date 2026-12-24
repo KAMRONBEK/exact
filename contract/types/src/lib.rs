@@ -26,6 +26,7 @@ mod calls;
 mod checks;
 pub use checks::{can_unify, style_value};
 mod closed;
+pub use closed::page_roots;
 mod collections;
 pub use collections::collection_count_error;
 mod component;

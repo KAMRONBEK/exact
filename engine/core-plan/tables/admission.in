@@ -260,7 +260,6 @@ admission! {
         ("style.text_transform", Style(P::TEXT_TRANSFORM)),
         ("style.cursor", Metadata),
         ("style.corner_shape", Metadata),
-        ("style.position_area", Metadata),
         ("style.touch_action", Metadata),
         ("style.hit_slop_top", Metadata),
         ("style.hit_slop_right", Metadata),

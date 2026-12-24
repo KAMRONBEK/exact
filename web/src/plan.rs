@@ -284,6 +284,7 @@ pub(crate) struct ViewIndex {
     keyed_fills: OnceLock<BTreeSet<ComponentDefsId>>,
     pub(crate) constant_guards: OnceLock<Vec<(u32, usize)>>,
     pub(crate) every_page_lists: OnceLock<bool>,
+    session_fieldset: OnceLock<bool>,
     pub(crate) dialog_rows: OnceLock<crate::commands::DialogRows>,
     baked_arms: OnceLock<BTreeMap<exact_plan::RegionsId, usize>>,
     pub(crate) row_labels:
@@ -429,6 +430,7 @@ pub(crate) struct Facts {
     pub(crate) live_length: bool,
     pub(crate) dead_length_arms: Rc<OnceCell<BTreeSet<exact_plan::ArmsId>>>,
     pub(crate) height_drag: OnceCell<crate::height_drag::Checked>,
+    disabled_fieldsets: OnceCell<BTreeSet<u32>>,
     pub(crate) has_press_haptic: OnceCell<bool>,
     pub(crate) emitted_press_haptic: Cell<bool>,
     pub(crate) transition_css: Cell<bool>,
@@ -793,6 +795,36 @@ impl<'p> Plan<'p> {
         plan
     }
 
+    /// A split session keeps the opening document's listeners when it mounts another route.
+    pub(crate) fn session_fieldset(&self, census: &crate::census::Census) -> bool {
+        if self.facts.tx_split || census.split_regions {
+            *self
+                .facts
+                .view
+                .session_fieldset
+                .get_or_init(|| !self.selection().disabled_fieldsets().is_empty())
+        } else {
+            !self.disabled_fieldsets().is_empty()
+        }
+    }
+
+    pub(crate) fn disabled_fieldsets(&self) -> &BTreeSet<u32> {
+        self.facts.disabled_fieldsets.get_or_init(|| {
+            use crate::projection::props;
+            self.view_nodes()
+                .filter(|(id, node)| {
+                    node.node_type == exact_kernel_style::NodeType::View as u8
+                        && props::direct(self, *id, PropId::SemanticTag) == Some("fieldset")
+                        && props::binding(self, *id, PropId::Disabled).is_some_and(|b| {
+                            scalar_literal(self, b.expr) != Some(Value::Bool(false))
+                        })
+                        && crate::regions::emitted_node(self, node)
+                })
+                .map(|(id, _)| id as u32)
+                .collect()
+        })
+    }
+
     pub(crate) fn takes_mouse_record(&self) -> bool {
         *self
             .facts
@@ -1055,6 +1087,14 @@ impl<'p> Plan<'p> {
     pub(crate) fn caller_arm(&self, site: &exact_plan::ComponentUsesRow) -> Option<ArmsId> {
         site.arm
             .or_else(|| site.parent.and_then(|id| self.node(id).arm))
+    }
+
+    /// The caller's arm for a fill that shows once. The state of a fill that shows more often
+    /// belongs to each place, not to the caller's visit.
+    pub(crate) fn single_fill_arm(&self, site: &exact_plan::ComponentUsesRow) -> Option<ArmsId> {
+        (!self.keyed_fills().contains(&site.def))
+            .then(|| self.caller_arm(site))
+            .flatten()
     }
 
     // Plan validation requires a node or region to share its parent's arm.

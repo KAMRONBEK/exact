@@ -12,14 +12,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::mem::discriminant;
 
-/// Ancestors under which a use stays inline: each sets a flag a body's lowering reads
-/// (`svg_depth`, `row_depth`, `in_dl_group`, a paragraph or a `select` parent).
+/// Keep uses inline when lowering depends on an ancestor or a label needs the title text.
 /// Note: `button` and `list` are checked per-element below (bare `button` with
 /// `appearance="none"` and non-cell `list` with `listStyle="none"` do not taint
 /// pure-display bodies; `LLP 1243.002` D4).
 const BAD_TAGS: &[&str] = &[
-    "canvas", "dialog", "dl", "g", "ol", "option", "p", "select", "svg", "table", "text", "time",
-    "tr", "ul",
+    "canvas", "dialog", "dl", "g", "label", "ol", "option", "p", "select", "svg", "table", "text",
+    "time", "tr", "ul",
 ];
 /// The element tags a compiled body may hold. Their lowering reads `parent_tag` only for
 /// a paragraph, `select`, table or SVG parent, which [`PLAIN`] and [`BAD_TAGS`] exclude.
@@ -906,6 +905,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 .collect()
         })
     };
+    let page_roots = contract_types::page_roots(file, types);
     let mut keep = BTreeSet::new();
     let mut no_label_template = BTreeSet::new();
     let mut candidates = BTreeMap::new();
@@ -942,7 +942,9 @@ pub(crate) fn prepare_with_expanded_tier(
         let typed = (ct.props.iter())
             .all(|t| !matches!(t, contract_types::Ty::Action(_)) && t.is_complete())
             && ct.derives.iter().all(contract_types::Ty::is_complete);
-        let candidate = if !allow_frames && (!shareable || !stateless) {
+        let candidate = if page_roots.contains(c.name.as_str()) && !single_use(&c.name) {
+            Err("page-root")
+        } else if !allow_frames && (!shareable || !stateless) {
             Err("has-state-action-or-host-decls")
         } else if !shareable {
             Err("has-host-or-ambient-decls")
@@ -1008,7 +1010,15 @@ pub(crate) fn prepare_with_expanded_tier(
             .flat_map(crate::components_frames::direct_use_targets)
             .collect();
         for (c, ct) in file.components.iter().zip(&types.components).skip(1) {
-            if !held.contains(c.name.as_str()) || !crate::components_frames::copyable(c, classes) {
+            // Only the root owns the router, which a component that a route names can read.
+            if !held.contains(c.name.as_str())
+                || types.shapes.route_components.contains(&c.name)
+                    && file
+                        .routes
+                        .as_ref()
+                        .is_some_and(|r| crate::components_frames::mentions(c, &r.slot))
+                || !crate::components_frames::copyable(c, classes)
+            {
                 continue;
             }
             if let Some(mut inputs) =

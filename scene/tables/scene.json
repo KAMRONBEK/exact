@@ -2485,6 +2485,7 @@
     {
       "name": "Dialog",
       "rows": "dialogs",
+      "popover_side_fields": [["side", "u32", [0, 4]]],
       "feature": "native",
       "presented": true,
       "key": [
@@ -2541,6 +2542,7 @@
         ]
       ],
       "rules": {
+        "side": "Preferred popover side, 0 automatic, 1 above, 2 below, 3 left, 4 right. Other dialogs use 0.",
         "has_detents": "Only a sheet with explicit heights sets this bit. Its string holds the space-separated heights. Otherwise the string holds the title.",
         "grabber": "0 follows the number of sheet heights, 1 shows the grabber and 2 hides it."
       },
@@ -3546,8 +3548,13 @@
           "f32"
         ]
       ],
+      "raises": {
+        "uikit": "View",
+        "painted": "Nothing",
+        "android": "Nothing"
+      },
       "rules": {
-        "flags": "bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date and Time use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01. Time counts whole minutes from midnight. File uses bit 5 for multiple selection, bit 6 for a cancel handler and the node text for its accept list. Switch uses bit 7 for a press handler. Select uses bit 8 for search scopes."
+        "flags": "On a Box this row marks the enclosing label of one control. On a control, bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date and Time use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01. Time counts whole minutes from midnight. File uses bit 5 for multiple selection, bit 6 for a cancel handler and the node text for its accept list. Switch uses bit 7 for a press handler. Select uses bit 8 for search scopes."
       }
     },
     {
@@ -5253,7 +5260,7 @@
       "rust": "Replace",
       "swift": "ExactSceneReplace",
       "sparse": true,
-      "doc": "List row roots the engine paired (LLP 1078, LLP 1251.000): each created `node` may take the views of the removed `from`, and matching descendants in preorder take those of `from`'s (exact preorder match, or matching non-leaf skeleton with bounded optional leaf differences handled by the consumer's child subsequence walk; neither subtree holds a field). Complete for the revision: read it before the revision's removals and node records. Each `from` is a node the consumer holds and this revision removes, each `node` one it creates. A whole revision carries none; a reader that ignores it reads the revision as without it."
+      "doc": "List row roots the engine paired (LLP 1078, LLP 1251.000): each created `node` may take the views of the removed `from`, and matching descendants in preorder take those of `from`'s (exact preorder match, matching non-leaf skeleton with bounded optional leaf differences, or, outside AppKit and when the unmatched rows differ in size, outlines that differ only in how often a group with children repeats; the consumer's child subsequence walk handles the last two; neither subtree holds a field). Complete for the revision: read it before the revision's removals and node records. Each `from` is a node the consumer holds and this revision removes, each `node` one it creates. A whole revision carries none; a reader that ignores it reads the revision as without it."
     },
     {
       "name": "positions",
@@ -5775,8 +5782,8 @@
   "advisory_version_bit": 524288,
   "field_decorations_version_bit": 2097152,
   "markdown_labels_version_bit": 1048576,
-  "native_version": 322,
-  "admission_version": 323,
+  "native_version": 326,
+  "admission_version": 327,
   "field_traits": {
     "content": [
       [
@@ -6272,6 +6279,30 @@
     [
       "composition-end",
       51
+    ],
+    [
+      "play",
+      52
+    ],
+    [
+      "pause",
+      53
+    ],
+    [
+      "ended",
+      54
+    ],
+    [
+      "media-error",
+      55
+    ],
+    [
+      "time-update",
+      56
+    ],
+    [
+      "duration-change",
+      57
     ]
   ],
   "geometry_events": [
@@ -6464,8 +6495,8 @@
   },
   "vector_version": 307,
   "typography_vector_version": 308,
-  "native_vector_version": 324,
-  "admission_vector_version": 325,
+  "native_vector_version": 328,
+  "admission_vector_version": 329,
   "vector_kinds": [
     {
       "name": "Svg",

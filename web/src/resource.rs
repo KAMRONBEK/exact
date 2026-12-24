@@ -217,7 +217,7 @@ pub(crate) fn view(
     nested(plan, parent, arm, census, &scope, split)
 }
 
-pub(crate) use crate::resource_heading::{navigation_shell, outlet_key, pane_inputs};
+pub(crate) use crate::resource_heading::{navigation_shell, outlet_key, pane_inputs, shows_visits};
 
 // Only the traversal keeps a frame per view site. Finish lowering bindings before
 // descending and format the parent row after its children have registered their helpers.
@@ -1415,6 +1415,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         &runtime,
         "node.onclick=row.press||null;",
         page.cold.sent(),
+        !plan.disabled_fieldsets().is_empty(),
     )?;
     crate::projection::nodes::specialize(plan, page, &mut runtime)?;
     if plan

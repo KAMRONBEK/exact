@@ -20,11 +20,14 @@ pub fn waking(source: &str, wake: impl Fn() + Send + Sync + 'static) -> Display<
     launch(&root, app, contract::compile(source).unwrap(), None, wake)
 }
 
-/// Open a page that asks `place` for the date.
+/// Open a page that asks `place` for the date and the languages.
 pub fn placed(source: &str, place: fn() -> Result<Place, String>) -> Display<Standard> {
+    placed_plan(contract::compile(source).unwrap(), place)
+}
+
+pub fn placed_plan(plan: Plan, place: fn() -> Result<Place, String>) -> Display<Standard> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/apple-images");
     let app = describe(&root, false).unwrap();
-    let plan = contract::compile(source).unwrap();
     begin(&root, app, plan, |page| page.place = Some(place), || {})
 }
 

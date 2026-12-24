@@ -1,4 +1,4 @@
-use crate::control_emission::{choose, optional, pick};
+use crate::control_emission::{choose, disabled_guard, optional, pick};
 use crate::events::Template;
 use crate::routes::back_or_select;
 use crate::{expr::Scope, mode::dom_parent, plan::Plan};
@@ -48,8 +48,7 @@ pub(super) fn entry_frame(plan: &Plan, id: RegionsId) -> Option<Option<(RegionsI
     }
     let tab =
         projection(plan, stack.subject, Opcode::Field, 1).filter(|i| i.op == Opcode::LoadItem)?;
-    let scope = Scope::at_arm(plan, stack.arm?);
-    let tabs_id = scope.frame_region(tab.args[0])?;
+    let &(_, tabs_id) = plan.lexical_arms(stack.arm).get(tab.args[0] as usize)?;
     router_tabs(plan, tabs_id).then_some(Some((tabs_id, tab.args[0])))
 }
 
@@ -437,13 +436,11 @@ pub(crate) fn scroll_session(
     let runtime = select_template(&runtime, "retained-scroll", retained);
     let mut runtime = select_template(&runtime, "direct-scroll", direct);
     runtime.push_if(retained, include_str!("route-retained-scroll.js"));
-    let paths = private
-        .then(|| private_pattern(plan))
-        .flatten()
-        .map(|pattern| {
-            let source = include_str!("route-recorded-paths.js");
-            format!("const pathFields=['focus','focusVisit','focusFrame','scroll'],privateKey={pattern};{source}")
-        });
+    let pattern = private.then(|| private_pattern(plan)).flatten();
+    let paths = pattern.map(|pattern| {
+        let source = include_str!("route-recorded-paths.js");
+        format!("const pathFields=['focus','focusVisit','focusFrame','scroll'],privateKey={pattern};{source}")
+    });
     let runtime = select_template(&runtime, "private-offsets", offsets && paths.is_some());
     let runtime = select_template(&runtime, "public-offsets", offsets && paths.is_none());
     let shell_travel = plan.facts.route_options.client_shell
@@ -451,6 +448,7 @@ pub(crate) fn scroll_session(
         && crate::routes::has_navigate_handler(plan);
     let commit = select_template(commit, "tabs", crate::routes::expanded(plan));
     let slide = plan.facts.route_options.slide;
+    let slide_script = pick(slide, include_str!("route-slide.js"));
     let source = [
         paths.as_deref().unwrap_or_default(),
         &crate::routes::session_template()?,
@@ -477,7 +475,7 @@ function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}priv
         pick(slide, "if(changed&&slideAnimation?.types.size)slideCancel();"),
         &commit,
         &select_template(include_str!("route-receipt.js"), "slide", slide),
-        pick(slide, include_str!("route-slide.js")),
+        &disabled_guard(slide_script, slide && !plan.disabled_fieldsets().is_empty()),
     ]
     .concat();
     let simple = !private && !shell_travel && plan.route_guards.is_empty() && back_or_select(plan);

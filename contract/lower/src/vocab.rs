@@ -534,7 +534,7 @@ mod tests {
                 "`{value}` scanned as renamed"
             );
         }
-        for name in ["column", "feSpotLight", "rect", "clipPath", "head"] {
+        for name in ["column", "feSpotLight", "rect", "clipPath", "head", "label"] {
             assert!(TAG_CANDIDATES.contains(&name), "tag `{name}` missed");
         }
         assert!(
@@ -552,7 +552,8 @@ mod tests {
             assert!(listed.contains(&name), "attribute `{name}` missed");
         }
         assert!(RENAMED_CANDIDATES.contains(&"keyboardAvoiding"));
-        assert!(HTML_CANDIDATES.contains(&"label"));
+        assert!(HTML_CANDIDATES.contains(&"form"));
+        assert!(!HTML_CANDIDATES.contains(&"label"));
         assert_eq!(default(StyleId::PaddingTop), Some("0"));
         assert_eq!(default(StyleId::FlexDirection), Some("row"));
     }

@@ -69,21 +69,34 @@ pub(super) fn inherit(
     Some(attrs)
 }
 
+pub(super) struct Group {
+    scope: Scope,
+    first: Option<usize>,
+}
+
 impl Lowerer<'_> {
     pub(super) fn group_scope(
         &mut self,
+        children: &[Node],
         scope: &Scope,
         arm: Option<ArmsId>,
         span: Span,
         bindings: &mut Vec<BindingsRow>,
         origins: &mut Option<Vec<sites::Origin>>,
-    ) -> Result<Option<Box<Scope>>, LowerError> {
+    ) -> Result<Option<Box<Group>>, LowerError> {
         let Some(i) = bindings
             .iter()
             .position(|b| b.kind == BindingKind::Prop && b.id == PropId::Disabled as u16)
         else {
             return Ok(None);
         };
+        let first = first_legend(children)?;
+        if !self.cx.native_scene
+            && !Node::walk(children)
+                .any(|n| matches!(n, Node::Use { .. }) || may_read_group(n, false))
+        {
+            return Ok(None);
+        }
         let code = bindings[i].expr;
         if self.cx.native_scene {
             bindings.remove(i);
@@ -94,9 +107,12 @@ impl Lowerer<'_> {
         // Capture at the declaration so a row or local named like the condition
         // inside the group cannot change which value it reads.
         let (index, _) = self.push_unsettled_derive(GROUP.into(), &Ty::Bool, code, arm, span)?;
-        let mut inner = Box::new(scope.clone());
+        let mut inner = scope.clone();
         inner.push(vec![(GROUP.into(), Ref::Derive(index), Ty::Bool)]);
-        Ok(Some(inner))
+        Ok(Some(Box::new(Group {
+            scope: inner,
+            first,
+        })))
     }
 
     pub(super) fn has_form_controls(&self, children: &[Node]) -> bool {
@@ -144,19 +160,9 @@ pub(super) fn grouped(children: &[Node], disabled: bool) -> impl Iterator<Item =
         .map(move |(i, child)| (child, disabled && first != Some(i)))
 }
 
-/// The first legend escapes only its own fieldset. Lower it in the outer
-/// scope, keeping the sibling order shared by all three slices.
-pub(super) fn lower_children(
-    children: &[Node],
-    outer: &Scope,
-    group: Option<&Scope>,
-    mut lower: impl FnMut(&[Node], &Scope) -> Result<(), LowerError>,
-) -> Result<(), LowerError> {
-    let Some(inner) = group else {
-        return lower(children, outer);
-    };
+fn first_legend(children: &[Node]) -> Result<Option<usize>, LowerError> {
     let Some(i) = children.iter().position(legend) else {
-        return lower(children, inner);
+        return Ok(None);
     };
     if !matches!(children[i], Node::Element { .. }) {
         let wrapper = match children[i] {
@@ -172,6 +178,24 @@ pub(super) fn lower_children(
             children[i].span(),
         );
     }
+    Ok(Some(i))
+}
+
+/// The first legend escapes only its own fieldset. Lower it in the outer
+/// scope, keeping the sibling order shared by all three slices.
+pub(super) fn lower_children(
+    children: &[Node],
+    outer: &Scope,
+    group: Option<&Group>,
+    mut lower: impl FnMut(&[Node], &Scope) -> Result<(), LowerError>,
+) -> Result<(), LowerError> {
+    let Some(group) = group else {
+        return lower(children, outer);
+    };
+    let inner = &group.scope;
+    let Some(i) = group.first else {
+        return lower(children, inner);
+    };
     lower(&children[..i], inner)?;
     lower(&children[i..=i], outer)?;
     lower(&children[i + 1..], inner)

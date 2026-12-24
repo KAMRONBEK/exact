@@ -532,11 +532,6 @@ impl Built {
 }
 
 impl<const SELECT: u32> Sites<SELECT> {
-    #[cfg(exact_native)]
-    pub(super) fn has_press(&self, core: &exact_core::CoreSession, slot: SlotId) -> bool {
-        self.site(core, slot).is_some_and(|(_, site)| site.press)
-    }
-
     /// Structural edits can append parents after the delta's sorted rows.
     #[cfg(exact_tier2_text)]
     fn add_text_ancestors(
@@ -1033,11 +1028,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             built.nav_updates.push((node, update));
         }
         if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-            let entry = crate::native::Dialogs::entry(
-                host,
-                self.has_press(core, host.row.id),
-                self.native.copied(),
-            )?;
+            let entry = self.dialog_entry(core, host)?;
             built.dialog_updates.push((node, entry));
         }
         Ok(())

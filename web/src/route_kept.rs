@@ -40,7 +40,7 @@ fn callers(plan: &Plan) -> Callers {
             let site = plan.component_use(frame.use_id);
             callers
                 .entry(plan.arm(arm).region)
-                .or_insert_with(|| vec![plan.caller_arm(site)]);
+                .or_insert_with(|| vec![plan.single_fill_arm(site)]);
         }
     }
     callers
@@ -250,7 +250,7 @@ impl<'p> InstanceSlots<'p> {
         if !instances || plan.facts.cold_region.is_some() {
             return Ok(Self::default());
         }
-        let kept = if dev || super::enabled(plan) {
+        let kept = if super::activated(plan, dev) {
             eligible(plan, true)?
         } else {
             Vec::new()

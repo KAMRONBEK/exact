@@ -126,6 +126,34 @@ async function compareForm(source) {
 }
 
 for (const mode of ['release', 'development']) {
+  test(`${mode} arrow keys reach shared first-legend buttons and links in slot fills`, async () => {
+    await open(cases.publications[mode].shared);
+    async function move(id, key) {
+      await evaluate(`document.querySelector(${selector(id)}).focus()`);
+      await send('Input.dispatchKeyEvent', {type: 'keyDown', key});
+      return evaluate('document.activeElement.dataset.testid');
+    }
+    expect([await move('First', 'ArrowDown'), await move('help', 'ArrowDown'),
+      await move('one', 'ArrowRight')]).toEqual(['help', 'Second', 'two']);
+  });
+
+  test(`${mode} a shared field follows the disabled condition of each use`, async () => {
+    await open(cases.publications[mode].shared);
+    const state = () => evaluate(`[...['First','Second','Locked'].map(id =>
+      getComputedStyle(document.querySelector('[data-testid="'+id+'"]')).opacity),
+      document.querySelector('select').value]`);
+    expect(await state()).toEqual(['1', '1', '0.4', '']);
+    await click('toggle');
+    expect(await state()).toEqual(['1', '1', '1', 'a']);
+    await evaluate(`const draft = document.querySelector('input[aria-label=Locked]');
+      draft.focus()`);
+    await send('Input.insertText', {text: 'Draft'});
+    expect(await evaluate('draft._offer?.value')).toBe('Draft');
+    await evaluate(`document.querySelector(${selector('toggle')}).click()`);
+    expect(await state()).toEqual(['1', '1', '0.4', '']);
+    expect(await evaluate('!!draft._offer')).toBe(false);
+  });
+
   test(`${mode} fieldsets keep their controls named and respect each disabled condition`, async () => {
     const source = cases.publications[mode].editor;
     const field = id => `document.querySelector(${selector(id)})`;

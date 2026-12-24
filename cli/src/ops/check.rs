@@ -152,8 +152,14 @@ pub fn run(request: &Request) -> Outcome {
         );
     }
 
+    let folder = request.target.as_ref().map(|t| request.cwd.join(t));
+    let entry = folder.filter(|path| path.is_dir()).map(|path| {
+        let entry = path.join("app.contract");
+        rel_display(&request.cwd, &entry.to_string_lossy())
+    });
     let target = request
         .string("stdin-as")
+        .or(entry.as_deref())
         .or(request.target.as_deref())
         .unwrap_or("app.contract");
     if request.host.is_none() {
@@ -630,6 +636,18 @@ fn check_report(
             // Prepared archives supply their own Info.plist, checked at export.
             let from_source = request.verb == "check"
                 || (request.verb == "build" && request.string("store-input").is_none());
+            if let Some((manifest, _)) = map
+                .admitted_manifest()
+                .filter(|(m, _)| from_source && exact_apple_stamp::icons::has_alternates(&m.json))
+            {
+                if let Err(message) =
+                    exact_apple_stamp::icons::catalog(app_dir, &manifest.json, false)
+                {
+                    findings.push(
+                        Diagnostic::new(ids::CHECK_FINDING, message).actual("alternate_icons"),
+                    );
+                }
+            }
             match ios::check_ios_plan(&plan, app_dir, is_origin, engine_admitted) {
                 Err(errors) => {
                     for error in errors {
@@ -863,6 +881,16 @@ fn check_report(
         for r in ios_refusals {
             let sites = r.sites().collect();
             refuse(r.message, r.key, r.guidance, sites);
+        }
+        // A strict check asks what a shipped app presents.
+        let warn = host == "ios" && request.verb == "check" && !request.flag("strict");
+        if warn && !is_origin && !findings.iter().any(is_error) {
+            for (site, message) in ios::development_styles(&plan, false) {
+                let ranges = admit::refusal_ranges(&ctx, None, &[site].into());
+                let mut warning = Diagnostic::new(ids::CHECK_WARNING, message);
+                warning.range = ranges.into_iter().next();
+                findings.push(warning);
+            }
         }
     }
 

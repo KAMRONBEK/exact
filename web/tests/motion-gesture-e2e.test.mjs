@@ -124,7 +124,7 @@ describe('Real exact-web-motion WASM + web/src/motion-runtime.js E2E (LLP 1215.0
       card.dispatch({ type: 'pointerup', pointerId: 3, clientX: 170, clientY: 50, timeStamp: 245 });
       expect(swipeFired).toBe(1);
       // Disabled element refuses commit dispatch (P13 guard).
-      card.closest = (sel) => (sel === '[disabled]' ? card : null);
+      card.closest = (sel) => (sel.includes('[disabled]') ? card : null);
       nowMs = 300;
       card.dispatch({ type: 'pointerdown', pointerId: 4, clientX: 40, clientY: 50, timeStamp: 300 });
       nowMs = 315;

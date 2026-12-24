@@ -1188,7 +1188,7 @@ fn text_styles_link_for_authored_text_styles_and_headings() {
 #[test]
 fn unsupported_styles_are_all_refused_by_name() {
     let plan = contract::compile(
-        "component App\n  view\n    text \"Label\" font-family=\"monospace\" overflow-wrap=\"anywhere\" opacity=0.5\n",
+        "component App\n  view\n    text \"Label\" font-family=\"monospace\" overflow-wrap=\"normal\" opacity=0.5\n",
     )
     .unwrap();
     let refused = style_refusals(&plan);

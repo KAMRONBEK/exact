@@ -1162,6 +1162,9 @@ private func flushHatchAppearanceRefresh(_: some UIView) {}
 #endif
 private func closeMaterialHost(_: some UIView) {}
 private func closeBoxShadowHost(_: some UIView) {}
+@inline(__always) func syncBoxShadowTransformHook<T: UIView>(
+  _: T, _: UInt32, _: CATransform3D
+) {}
 private func closeTransformHost(_: some UIView) {}
 private func inspectorAutomation(
   _: some UIView, _ content: [Any], container _: @MainActor (NSObject) -> UIView?

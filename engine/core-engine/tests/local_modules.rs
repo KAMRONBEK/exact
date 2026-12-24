@@ -69,6 +69,7 @@ fn boot_with_source(contract: &str) -> (Plan, CoreEngine, Snapshot) {
 module:
   async read(value: string, count: number) -> string
   async mark() -> unit
+  read searchCards(deckID: string, query: string, offset: number) -> Sample
   view meter-view:
     prop paused: boolean = false
     prop status: string
@@ -548,4 +549,74 @@ fn words_keeps_the_draft_until_the_observation_includes_the_write() {
             }
         }
     }
+}
+
+#[test]
+fn a_local_read_retires_old_queries_and_refreshes_the_current_one() {
+    let (plan, mut engine, _) = boot_with_source(
+        r#"use searchCards, Sample from "local/meter"
+component App:
+  state query = "red"
+  resource page = searchCards(deckID="birds", query=query, offset=2) as shape Sample
+  action search(value: string):
+    query = value
+  action again:
+    refresh page
+  view:
+    column:
+      text page.code testId="result"
+      button "Green" press=search("green") testId="green"
+      button "Blue" press=search("blue") testId="blue"
+      button "Refresh" press=again testId="refresh"
+"#,
+    );
+    let take = |engine: &mut CoreEngine, query: &str| {
+        let [call] = engine.take_calls().try_into().ok().expect("one read");
+        let row = plan.module_named(&call.source).unwrap();
+        assert_eq!(plan.str(row.package), "local/meter");
+        assert_eq!(plan.str(row.declared), "searchCards");
+        assert!(!row.live && !row.send);
+        assert_eq!(
+            Value::from_bytes(&call.args).unwrap(),
+            Value::list(vec![Value::record(vec![
+                Value::str("birds"),
+                Value::Number(2.),
+                Value::str(query)
+            ])])
+        );
+        call.capability
+    };
+    let press = |engine: &mut CoreEngine, id: &str| {
+        let node = find(engine, id);
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+    };
+    let reply = |name: &str| Reply::Called(Ok(Value::record(vec![Value::str(name)]).to_bytes()));
+    let expect = |engine: &mut CoreEngine, name: &str| {
+        let node = find(engine, "result");
+        assert_eq!(
+            engine.sync(Question::Text { node }).unwrap(),
+            Answered::Texts(vec![name.into()])
+        );
+        assert!(engine.take_calls().is_empty());
+    };
+
+    let first = take(&mut engine, "red");
+    press(&mut engine, "green");
+    let second = take(&mut engine, "green");
+    assert!(!engine.accepts_reply(&first));
+    press(&mut engine, "blue");
+    let current = take(&mut engine, "blue");
+    assert!(!engine.accepts_reply(&second));
+    assert_eq!(engine.deliver(&current, reply("jay")), Verdict::Accepted);
+    assert!(!engine.accepts_reply(&current));
+    assert_eq!(engine.deliver(&second, reply("finch")), Verdict::Cancelled);
+    assert_eq!(engine.deliver(&first, reply("kite")), Verdict::Cancelled);
+    expect(&mut engine, "jay");
+
+    press(&mut engine, "refresh");
+    let refresh = take(&mut engine, "blue");
+    assert!(!engine.accepts_reply(&current));
+    assert_eq!(engine.deliver(&refresh, reply("tit")), Verdict::Accepted);
+    expect(&mut engine, "tit");
 }

@@ -10,10 +10,8 @@ const NON_APPLIER: &[&str] = &[
     "ImageLoader.swift",
     // ImageLoad schedules events against the applied snapshot. ImageHost applies the image revision.
     "ImageLoad.swift",
-    "Accessibility.swift",
     // Automation reads the accessibility order of the displayed scroll views.
     "AutomationScroll.swift",
-    "TestIdentifiers.swift",
     "Reports.swift",
     "Wake.swift",
     "WallClock.swift",

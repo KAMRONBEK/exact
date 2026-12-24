@@ -134,6 +134,9 @@ extension SessionView: UIScrollViewDelegate {
     guard let scroll = view as? UIScrollView else { return }
     let delegate = scroll.delegate
     scroll.delegate = nil
+    #if SCROLL && VIEWPORT
+      retireScrollInset(id, scroll, keepingDisplay: false)
+    #endif
     scroll.panGestureRecognizer.isEnabled = false
     if #available(iOS 17.4, *) { scroll.stopScrollingAndZooming() }
     resetAuthoredSwipe(self, scroll)
@@ -379,6 +382,8 @@ extension SessionView: UIScrollViewDelegate {
       let accepted = postScroll(
         session, report.session, report.publicationGeneration, &target, offset, maximum,
         report.completed)
+      // The interval moves with the reported offset, also when the scene stays the same.
+      reports.quiet.removeValue(forKey: id)
       if !accepted { refuse(sessionError()) }
     }
     exact_session_scroll_interactive(session, false)

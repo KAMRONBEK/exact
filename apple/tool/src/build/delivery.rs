@@ -373,6 +373,7 @@ pub(super) struct AccountArchive<'a> {
     pub origin: &'a origin::Origin,
     pub button_hints: bool,
     pub press_detail: bool,
+    pub popover_side: bool,
     pub live_options: bool,
 }
 
@@ -402,6 +403,7 @@ pub(super) fn archive_command(
     let suffix: String = selected([
         (development, "-development"),
         (account.is_some_and(|a| a.press_detail), "-press-detail"),
+        (account.is_some_and(|a| a.popover_side), "-popover-side"),
         (account.is_some_and(|a| a.archive.localized), "-localized"),
     ])
     .collect();
@@ -424,6 +426,7 @@ pub(super) fn archive_command(
         flags.extend(cfgs([
             (account.button_hints, "exact_advisory"),
             (account.press_detail, "exact_press_detail"),
+            (account.popover_side, "exact_popover_side"),
             (account.live_options, "exact_live_options"),
             (account.archive.localized, "exact_localized"),
         ]));

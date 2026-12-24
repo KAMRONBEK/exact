@@ -76,7 +76,7 @@ fn playback_values_keep_htmls_defaults_and_the_players_limits() {
         (CurrentTime, number(30.5)),
     ];
     assert_eq!(read(&authored), [0.2, 2., 30.5]);
-    assert_eq!(media(&authored, true), [1., 1., -1.], "an audio's levels");
+    assert_eq!(media(&authored, true), [1., 1., 30.5], "an audio's levels");
     let high = [Volume, PlaybackRate, CurrentTime].map(|id| (id, number(1e300)));
     assert_eq!(read(&high), [1., 4., f32::MAX]);
     let low = [Volume, PlaybackRate, CurrentTime].map(|id| (id, number(-0.5)));

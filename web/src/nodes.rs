@@ -259,6 +259,7 @@ pub(crate) fn element(kind: NodeType, props: &PropList) -> Result<(&str, &'stati
                     | "time"
                     | "hr"
                     | "main"
+                    | "label"
                     | "section"
                     | "article"
                     | "aside"

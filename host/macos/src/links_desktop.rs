@@ -387,6 +387,7 @@ fn emit_video_and_world_links(selected: &SelectedPlan, swift: &mut String) {
 fn emit_form_control_links(selected: &SelectedPlan, swift: &mut String) {
     if selected.form_controls && selected.native_hints {
         swift_sources! { swift;
+            selected.archive_plan.control_label => [include_str!("../swift/ControlLabel.swift")];
             selected.archive_plan.date_picker => [PICKER_VALUE];
             selected.day_picker => [
                 include_str!("../swift/MacDatePicker.swift"),
@@ -422,9 +423,14 @@ fn emit_form_control_links(selected: &SelectedPlan, swift: &mut String) {
   switch kind {
 "#,
         );
-        swift_sources!(swift; selected.search_controls => [r#"  case SceneKind.select.rawValue where (scene.row(id, .formcontrol) as ExactSceneFormControl?)?.flags == 256:
+        swift_sources! { swift;
+            selected.archive_plan.control_label => [r#"  case SceneKind.box.rawValue where (scene.row(id, .formcontrol) as ExactSceneFormControl?) != nil:
+    return old as? MacControlLabel ?? MacControlLabel(nodeId: id, frame: .zero)
+"#];
+            selected.search_controls => [r#"  case SceneKind.select.rawValue where (scene.row(id, .formcontrol) as ExactSceneFormControl?)?.flags == 256:
     return old as? MacSearchScopes ?? MacSearchScopes()
-"#]);
+"#];
+        }
         for (_, kind, view, args) in controls {
             let case = format_args!("  case SceneKind.{kind}.rawValue");
             writeln!(swift, "{case}: return old as? {view} ?? {view}({args})").unwrap();

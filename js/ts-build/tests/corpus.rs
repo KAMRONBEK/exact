@@ -986,6 +986,12 @@ export async function countLetters(text:string) {
             assert!(bundle.bundle_mjs.contains("local/one#read"));
             assert!(!bundle.bundle_mjs.contains("local/one#default"));
             exact_js_ts_build::compile_to_ibc(&bundle).unwrap();
+            let source = fs::read_to_string(&declaration).unwrap();
+            fs::write(&declaration, source.replace("async read(", "read read(")).unwrap();
+            let error = build_with_hoisted_packages(&req)
+                .err()
+                .expect("Contract-only read");
+            assert!(error.message.contains("read"), "{error}");
             fs::remove_file(&declaration).unwrap();
             assert!(build_with_hoisted_packages(&req).is_err());
         },

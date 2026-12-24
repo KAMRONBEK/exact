@@ -147,7 +147,10 @@ impl Motion {
         let wasm = locate_motion_wasm(app, motion)?;
         inputs.insert("\0motion.wasm".into(), sha2::Sha256::digest(&wasm).to_vec());
         let module = crate::routes::select_template(
-            include_str!("motion-runtime.js"),
+            &crate::control_emission::disabled_guard(
+                include_str!("motion-runtime.js"),
+                !plan.disabled_fieldsets().is_empty(),
+            ),
             "photo",
             motion.photo_geometry,
         );

@@ -44,6 +44,10 @@ impl IosAdmissionRefusal {
     }
 }
 
+pub(crate) const STANDALONE_BUILD: &str = "From an Exact checkout, build a standalone app with `cargo run --locked -p exact-apple-tool -- build simulator --app <path/to/app.contract> development`.";
+
+const WRAP_HINT: &str = "Write a literal `overflow-wrap=\"anywhere\"` or `\"break-word\"` on the outermost `text` of the paragraph.";
+
 const TIMELINE_HINT: &str = "This host cannot drive keyframes from a scroll offset. Remove the timeline declarations to use timed keyframes, or target iOS.";
 
 const ROTATION_HINT: &str = "Use one `rotate` declaration with a finite number of degrees, a literal angle or a choice between literal angles. On macOS and on iOS gesture nodes, rotate around the z axis. If the guard reads a component prop, rotate a wrapper in the caller. Give the dataset literal keys and vary only their values. Move nonzero rotations off the transformDragFor handle and its ancestors.";
@@ -80,6 +84,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.event.intersect", "Build a standalone UIKit app for visibility events. For paging, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. To read offsets, put `scroll=` on the scroller."),
         ("handlers.event.transformgeometry", r#"If you only need the release, remove `transformDragFor` and `transformgeometry`. Put `gesture="photo-transform()"` and `transformrelease=` on the moving element."#),
         ("handlers.scrolldragstart-target", "attach `scrolldragstart=` to a `scroll` or `list`"),
+        ("handlers.player-target", "On iOS, only `audio` reports its playback. Remove this handler from the `video`."),
         ("handlers.refresh-target", "attach `refresh=` only on `<scroll>` or `<list>` nodes"),
         ("value.prop.navigationDetent", "use ascending space-separated sheet heights such as `medium large`, `45% large`, `300 large` or `fit-content large` in every branch"),
         ("value.prop.navigationGrabber", "choose `visible`, `hidden` or `auto` in every branch"),
@@ -267,6 +272,9 @@ pub(crate) fn fresh_entry(
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Playback {
     pub audio: bool,
+    /// The app follows or moves the player, which then watches its item.
+    pub audio_reports: bool,
+    pub audio_ticks: bool,
     pub video_policy: bool,
     pub background: bool,
     pub exclusive: bool,
@@ -286,16 +294,18 @@ pub(crate) fn playback(
         ));
     }
     let audio = unlinked_audio(plan);
+    let is_audio = |n: &_| exact_core_plan::native_tables::is_audio(plan, n);
+    let players = || plan.nodes.iter().filter(is_audio);
+    let seeks = exact_core_plan::any_command(plan, |name, _| name == "fastSeek");
+    reject_if!(seeks && (audio.is_none() || seeks_video(plan)) => (
+        "command.fastSeek",
+        "Give fastSeek the id of an audio. Bind currentTime to move a video.",
+    ));
     let policy = unlinked_video_policy(plan);
     let_or_return!(Some(reason) = policy.or(audio) => Ok(Playback::default()));
     reject_if!(!standalone => reason);
-    if audio.is_some()
-        && plan.nodes.iter().any(|n| {
-            exact_core_plan::native_tables::is_audio(plan, &n)
-                && !exact_core_plan::native_tables::foreground_audio(plan, &n)
-        })
-    {
-        return Err(("node.Audio", "Use audio without controls or handlers. Bind src, paused, autoplay, loop, muted, volume or playbackRate."));
+    if players().any(|n| !exact_core_plan::native_tables::foreground_audio(plan, &n)) {
+        return Err(("node.Audio", "Use audio without controls. Bind src, paused, autoplay, loop, muted, volume, playbackRate or currentTime, and handle play, pause, ended, error, timeupdate or durationchange."));
     }
     let continues = policy.is_some()
         && plan.nodes.iter().enumerate().any(|(i, node)| {
@@ -311,9 +321,62 @@ pub(crate) fn playback(
     }
     Ok(Playback {
         audio: audio.is_some(),
+        audio_reports: seeks
+            || players().any(|n| {
+                !n.handlers.is_empty() || last_prop(plan, &n, PropId::CurrentTime).is_some()
+            }),
+        audio_ticks: players()
+            .any(|n| exact_core_plan::handles(plan, &n, exact_plan::EventKind::Timeupdate)),
         video_policy: policy.is_some(),
         background,
         exclusive: mode && session == Some("playback"),
+    })
+}
+
+/// Whether a `fastSeek` starts with the literal `id` of a video. Only an audio takes it here.
+fn seeks_video(plan: &Plan) -> bool {
+    use exact_plan::{bytecode::instructions_of, bytecode::Instruction, Opcode as O, StrId};
+    let names_video = |id: &str| {
+        plan.nodes.iter().any(|n| {
+            n.node_type == NodeType::Video as u8
+                && !exact_core_plan::native_tables::is_audio(plan, &n)
+                && exact_core_plan::literal_text(plan, &n, PropId::Id) == Some(id)
+        })
+    };
+    // `a && b` and `a || b` bind `a`, and drop it again where it is the answer.
+    let joined = |ops: &[Instruction]| {
+        let branch = ops.iter().skip(2).find(|op| op.op != O::Not)?;
+        let kept = ops.iter().position(|op| op.pc as u64 == branch.args[0])?;
+        let drops = ops.get(kept + 1)?.op == O::DropLocal;
+        (branch.op == O::JumpIfFalse && ops[kept].op == O::LoadLocal && drops)
+            .then_some(ops[kept + 1].pc)
+    };
+    plan.actions.iter().any(|action| {
+        let ops: Vec<_> = instructions_of(plan.code_at(action.body))
+            .flatten()
+            .collect();
+        // The text that the running statement, or its last branch, starts with.
+        let (mut first, mut starts, mut answer) = (None, true, None);
+        ops.iter().enumerate().any(|(at, ins)| {
+            if ins.op == O::BindLocal && answer.is_none() {
+                answer = joined(&ops[at..]);
+            }
+            if let Some(pc) = answer {
+                answer = Some(pc).filter(|pc| ins.pc < *pc);
+                return false;
+            }
+            let word = || plan.str(StrId(ins.args[0] as u32));
+            if ins.op == O::Str && starts {
+                first = Some(word());
+            }
+            let ends = matches!(
+                ins.op,
+                O::Command | O::Send | O::StoreSlot | O::Pop | O::BindLocal | O::DropLocal
+            );
+            starts = ends || matches!(ins.op, O::Jump | O::JumpIfFalse);
+            let target = if ends { first.take() } else { None };
+            ins.op == O::Command && word() == "fastSeek" && target.is_some_and(names_video)
+        })
     })
 }
 
@@ -446,14 +509,17 @@ pub fn check_ios_plan(
                 }),
         );
     }
-    for (site, name) in selection::style_refusals_for_product(plan, tier2, canvas) {
+    let styles = selection::style_refusals_for_product(plan, tier2, canvas);
+    let mut styles: BTreeSet<_> = styles.into_iter().collect();
+    if is_origin {
+        // An origin product links no Tier-2 renderer, so its build refuses each promotion.
+        let promotions = selection::tier2_text_promotions(plan);
+        styles.extend(promotions.iter().map(|p| (p.node, p.property)));
+    }
+    for (site, name) in styles {
         let action = touch_action_refusal(plan, site, name);
         let touch_binding = action.as_ref().map(|&(id, _)| id);
-        let binding = touch_binding.or_else(|| {
-            let style = StyleId::from_name(name)?;
-            let ids = plan.node(NodesId(site)).bindings;
-            ids.iter().find(|&id| plan.binding(id).is_style(style))
-        });
+        let binding = touch_binding.or_else(|| style_binding(plan, site, name));
         refusals.push(IosAdmissionRefusal {
             nodes: binding.map(|_| NodesId(site)).into_iter().collect(),
             binding,
@@ -462,21 +528,17 @@ pub fn check_ios_plan(
                 Some((_, message)) => message,
                 None => format!("UIKit cannot present {name} on plan node {site}"),
             },
-            guidance: Some(if touch_binding.is_some() {
-                TOUCH_ACTION_HINT.into()
-            } else if name.ends_with("DragFor") {
-                format!("Give {name} one literal ancestor id and bind its release action on the handle. A photo also needs transformgeometry and a clipping parent.")
-            } else if canvas && matches!(name, "rotate" | "rotate_axis" | "layout_transition") {
-                let attr = if name == "layout_transition" { "-exact-layout-transition" } else { "rotate" };
-                format!("Remove {attr} from this node or use a product without a Canvas drawer.")
-            } else if matches!(name, "rotate" | "rotate_axis") {
-                ROTATION_HINT.into()
-            } else if name == "transition" {
-                TRANSITION_HINT.into()
-            } else if name == "transform_origin" {
-                SCALE_ORIGIN_HINT.into()
-            } else {
-                format!("remove {name} from this node")
+            guidance: Some(match name {
+                _ if touch_binding.is_some() => TOUCH_ACTION_HINT.into(),
+                _ if name.ends_with("DragFor") => format!("Give {name} one literal ancestor id and bind its release action on the handle. A photo also needs transformgeometry and a clipping parent."),
+                "rotate" | "rotate_axis" | "layout_transition" if canvas => {
+                    let attr = if name == "layout_transition" { "-exact-layout-transition" } else { "rotate" };
+                    format!("Remove {attr} from this node or use a product without a Canvas drawer.")
+                }
+                "rotate" | "rotate_axis" => ROTATION_HINT.into(),
+                "transition" => TRANSITION_HINT.into(),
+                "transform_origin" => SCALE_ORIGIN_HINT.into(),
+                _ => format!("remove {name} from this node"),
             }),
             ..Default::default()
         });
@@ -585,6 +647,36 @@ pub fn check_ios_plan(
     }
 
     refusals.is_empty().then_some(omitted).ok_or(refusals)
+}
+
+fn style_binding(plan: &Plan, site: u32, name: &str) -> Option<exact_plan::BindingsId> {
+    let style = StyleId::from_name(name)?;
+    let ids = plan.node(NodesId(site)).bindings;
+    ids.iter().find(|&id| plan.binding(id).is_style(style))
+}
+
+/// Styles the prebuilt development host refuses. `exact check ios` warns about each
+/// one that a standalone app draws, before `exact dev ios` stops on it.
+pub fn development_styles(plan: &Plan, canvas: bool) -> Vec<(AdmissionSite, String)> {
+    let refused = |tier2| selection::style_refusals_for_product(plan, tier2, canvas);
+    // Only a standalone app without a canvas links the inline text renderer.
+    let linked = selection::needs_tier2_text(plan) && !selection::has_node(plan, NodeType::Canvas);
+    let standalone = refused(linked);
+    let describe = |(site, name): (u32, &str)| {
+        let (node, style) = (NodesId(site), name.replace('_', "-"));
+        let binding = style_binding(plan, site, name);
+        let value = binding.and_then(|id| plan.binding(id).direct_text(plan));
+        let value = value.map_or(String::new(), |v| format!("=\"{v}\""));
+        let wrap = (name == "overflow_wrap").then_some(WRAP_HINT);
+        let fix = wrap.unwrap_or("Remove the style.");
+        let mut text = format!("The iOS development app cannot present `{style}{value}`. {fix}");
+        if !standalone.contains(&(site, name)) {
+            text += &format!(" A standalone app presents it. {STANDALONE_BUILD}");
+        }
+        let site = binding.map_or(AdmissionSite::Node(node), |id| NodeBinding(node, id));
+        (site, text)
+    };
+    refused(false).into_iter().map(describe).collect()
 }
 
 struct SceneAdmission {

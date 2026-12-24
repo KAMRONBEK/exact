@@ -19,6 +19,7 @@ pub(super) struct Configuration {
     pub(super) app_http: bool,
     pub(super) button_hints: bool,
     pub(super) press_detail: bool,
+    pub(super) popover_side: bool,
     pub(super) field_events: bool,
     pub(super) secure_field: bool,
     pub(super) field_change: bool,
@@ -89,6 +90,7 @@ impl Configuration {
         Self {
             images: crate::selection::native(plan, "Image"),
             press_detail,
+            popover_side: resident || crate::selection::popover_side(plan),
             field_events,
             secure_field: crate::selection::secure_field_text(plan),
             field_change,

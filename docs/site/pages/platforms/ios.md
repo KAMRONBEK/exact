@@ -36,6 +36,7 @@ The development host cannot do everything a built app can. `exact dev ios` stops
 - An HTTP data source or `app.ts` in an app that has its own Swift module. A standalone build runs both.
 - Swift files outside a declared module.
 - Gestures, `wakelock`, `scroll-start="end"`, collections or declared game worlds.
+- Text styles that need the standalone text renderer, such as `text-wrap="balance"` and `shape-outside`. `exact check ios` warns about each one and gives its line, and `--strict` leaves the warnings out because a standalone app draws them. `overflow-wrap="anywhere"` works on a `text` that is not inside another `text` or a `button`.
 
 ### Build a standalone Simulator app
 

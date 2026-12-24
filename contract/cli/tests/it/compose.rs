@@ -381,18 +381,6 @@ fn a_state_may_declare_its_type_and_a_derive_is_told_its_type_is_inferred() {
 }
 
 #[test]
-fn an_html_label_names_the_text_and_the_field_name() {
-    let src = "component App\n  view\n    label \"Name\"\n";
-    let error = contract::compile(src).unwrap_err();
-    assert!(
-        error
-            .message
-            .contains("a label is `text` beside its field, and the field is named by `aria-label`"),
-        "{error}"
-    );
-}
-
-#[test]
 fn a_view_when_and_a_state_as_name_the_contract_form() {
     let view_if = "component App\n  state on = false\n  view\n    column\n      when on\n        text \"a\"\n      else\n        text \"b\"\n";
     let error = contract::compile(view_if).unwrap_err();

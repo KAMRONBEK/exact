@@ -443,7 +443,7 @@ pub(crate) fn project_plan<'p>(
     crate::tooltip::publish(plan, &mut page);
     page.press_haptic = plan.facts.emitted_press_haptic.get();
     if page.press_haptic && context.census.embed.is_none() {
-        crate::press_haptic::publish(&mut page);
+        crate::press_haptic::publish(&mut page, plan.session_fieldset(context.census));
     }
     if let Some(policy) = &plan.facts.shortcuts {
         crate::shortcuts::publish(policy, plan, &mut page);

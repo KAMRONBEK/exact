@@ -9,6 +9,8 @@ platform = "macos"
 
 paths = [
     "apple/swift",
+    "apple/accessibility",
+    "apple/tabs",
     "apple/tests/seed_patches.json",
     "apple/tool/src/build/seed_patches.rs",
     "apple/tool/src/build/seed_patches_tests.rs",

@@ -464,3 +464,104 @@ component App:
         }
     }
 }
+
+/// An `outlet` puts each page under a test of its route's name. A page still covers the one
+/// below it when no action goes back, when the app loads a list, and on a nested address.
+#[test]
+fn an_outlet_covers_the_page_below_without_a_back_action() {
+    let push = "  action open:\n    nav = push(nav, \"/far\")\n";
+    let list = "source items() -> number[]:\n  url \"https://items.example/items.json\"\n";
+    let rows = "      for item in rows key=item:\n        text `${item}`\n";
+    for (source_decl, resource, action, button, body) in [
+        ("", "", push, "      button \"Open\" press=open\n", ""),
+        (
+            list,
+            "  resource rows = items() as shape number[]\n",
+            push,
+            "      button \"Open\" press=open\n",
+            rows,
+        ),
+        ("", "", "", "", ""),
+    ] {
+        let source = format!(
+            r#"routes nav:
+  home "/" Home render=build
+    far "/far" Far render=build
+  notfound render=build
+{source_decl}component App:
+{resource}{action}  view:
+    column:
+{button}{body}      outlet
+component Home:
+  state count = 0
+  action more:
+    count = count + 1
+  view:
+    column:
+      button "More" press=more
+      text `Count ${{count}}`
+component Far:
+  view:
+    column:
+      text "Far"
+"#
+        );
+        let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{e:?}\n{source}"));
+        let home = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(home.contains("Count 0"), "{home}");
+        if !action.is_empty() {
+            assert!(home.contains("[data-route-pane]{"), "{home}");
+            let far = std::str::from_utf8(&site.files["far/index.html"]).unwrap();
+            assert_eq!(far.matches("data-route-pane inert").count(), 1, "{far}");
+        }
+    }
+}
+
+/// The same holds for a page of a tab, a page that a timer opens, a loop with a text key and
+/// an action that writes a state after it opens a page.
+#[test]
+fn a_stack_that_only_grows_covers_the_page_below() {
+    let app = |tab: &str, body: &str, view: &str| {
+        format!(
+            "routes nav:\n  {tab}home \"/\" Home render=build\n  far \"/far\" Far render=build\n  \
+             notfound Far render=build\n\
+             component App:\n  state on = false\n{body}  view:\n    column:\n{view}\
+             component Home:\n  view:\n    column:\n      text \"Home\"\n\
+             component Far:\n  view:\n    column:\n      text \"Far\"\n"
+        )
+    };
+    let push = "  action open:\n    nav = push(nav, path(\"far\"))\n";
+    let button = "      button \"Open\" press=open\n      outlet\n";
+    let timer = format!("{push}  task go when top(nav).name == \"home\":\n    after(500, open)\n");
+    let twice = format!("{push}    on = true\n");
+    let shown =
+        "      button \"Open\" press=open\n      text (on ? \"On\" : \"Off\")\n      outlet\n";
+    let keyed = r#"routes nav:
+  home "/" render=build
+  far "/far" render=build
+  notfound render=build
+component App:
+  action open:
+    nav = push(nav, "/far")
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button "Open" press=open
+      for e in stack(nav) key=`${e.id}`:
+        column navigationKey=`${e.id}`:
+          text e.name
+"#;
+    for source in [
+        app("tab ", push, button),
+        app("", &timer, "      outlet\n"),
+        app("", &twice, shown),
+        keyed.to_string(),
+    ] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{e:?}\n{source}"));
+        let home = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(home.contains("[data-route-pane]{"), "{source}\n{home}");
+    }
+}

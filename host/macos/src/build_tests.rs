@@ -134,7 +134,8 @@ fn video_controls_require_a_dedicated_development_host() {
 }
 
 #[test]
-fn seeded_workspace_row_readers_match_the_release_archive() {
+fn seeded_workspace_and_popover_readers_match_the_release_archive() {
+    let panel = include_str!("../tests/menus/sides.contract");
     let words = include_str!("../tests/words/app.contract");
     let config =
         super::MacosAppConfig::parse_json(include_str!("../tests/words/app.json"), "Words")
@@ -153,6 +154,7 @@ fn seeded_workspace_row_readers_match_the_release_archive() {
         (&words.replace(reading, ""), &config, true, false),
         (&no_action, &config, false, true),
         (words, &config, true, true),
+        (panel, &hello, false, false),
     ] {
         let plan = contract::compile(source).unwrap();
         let (selected, args) = super::preview_recipe_args(&plan, settings, true).unwrap();
@@ -171,14 +173,14 @@ fn seeded_workspace_row_readers_match_the_release_archive() {
             assert!(links.contains(&format!("macTableActivation = {activation}")));
             assert!(links.contains(&format!("macTableTypeSelect = {type_select}")));
         }
-        assert_eq!(
-            args.iter().any(|arg| arg.contains("exact_mac_type_select")),
-            type_select
-        );
-        assert_eq!(
-            read("Bridge.h").contains("#define EXACT_MAC_TYPE_SELECT"),
-            type_select
-        );
+        for (flag, enabled) in [
+            ("exact_mac_type_select", type_select),
+            ("exact_popover_side", source == panel),
+        ] {
+            assert_eq!(args.iter().any(|arg| arg.contains(flag)), enabled, "{flag}");
+            let define = format!("#define {}", flag.to_ascii_uppercase());
+            assert_eq!(read("Bridge.h").contains(&define), enabled, "{flag}");
+        }
         let scene = read("Scene.h");
         if let Some((before, guarded)) = scene.split_once("#ifdef EXACT_MAC_TYPE_SELECT") {
             assert!(!before.contains("type_select_offset"));

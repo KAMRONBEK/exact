@@ -158,7 +158,7 @@ where
         #[cfg(feature = "dialogs")]
         self.press_outside(x, y);
         #[cfg(feature = "slider")]
-        self.begin_slider(x);
+        self.begin_slider(x, y);
         self.settle()
     }
 
@@ -324,8 +324,16 @@ where
             return None;
         }
         let (x, y) = (x.floor() as i32, y.floor() as i32);
-        let mut controls = self.presented()?.controls.iter();
-        let hit = controls.rfind(|c| c.covers(x, y));
+        let frame = self.presented()?;
+        let hit = frame.controls.iter().rfind(|c| c.covers(x, y));
+        #[cfg(feature = "toggles")]
+        let hit = hit.or_else(|| {
+            let label = frame.labels.iter().rfind(|c| c.covers(x, y))?;
+            frame
+                .controls
+                .iter()
+                .find(|c| !c.pointer_ignored && self.inside(c.node, label.node))
+        });
         hit.map(|c| c.node)
     }
 

@@ -572,3 +572,30 @@ fn interestfor_window() {
         true,
     );
 }
+
+#[test]
+#[ignore = "measures native popover frames in a visible AppKit window"]
+fn popover_position_area() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        include_str!("sides.contract"),
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Definitions","id":"org.example.definitions"}}"#,
+    )
+    .unwrap();
+    let home = exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-definition"),
+        "Definitions",
+        include_str!("SidesWindow.swift"),
+        true,
+    );
+    let frames = home.path().join("frames.txt");
+    eprintln!("{}", std::fs::read_to_string(&frames).unwrap());
+    super::run_window(&home, "Definitions", ["--exact-background"]);
+    eprintln!("{}", std::fs::read_to_string(frames).unwrap());
+}

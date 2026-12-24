@@ -147,6 +147,8 @@ pub struct PaintInputs<'a> {
     /// Zero for an absent declaration, otherwise one plus the schema enum.
     pub object_fit: u32,
     pub press_haptic: u32,
+    #[cfg(any(not(exact_core_product), exact_popover_side, exact_core_dynamic))]
+    pub popover_side: u32,
     pub foreground_blur: Option<f32>,
     pub symbol_rendering: u32,
     pub symbol_palette: Option<Palette>,
@@ -311,6 +313,8 @@ impl PaintOp {
     scalar!(fit => object_fit, ObjectFit, Fit, identity);
     scalar!(symbol_rendering, SymbolRendering, Fit, identity);
     scalar!(press_haptic, PressHaptic, Fit, identity);
+    #[cfg(any(not(exact_core_product), exact_popover_side, exact_core_dynamic))]
+    scalar!(popover_side, PositionArea, Fit, identity);
     scalar!(scroll_edge_effect, ScrollEdgeEffect, Fit, |n| n as u16);
     scalar!(scroll_edge_hidden, ScrollEdgeHidden, Fit, |n| n as u8);
     scalar!(color_scheme, ColorScheme, Fit, |n| Some(n as u8));
