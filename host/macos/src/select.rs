@@ -43,7 +43,7 @@ macro_rules! selection_flags {
         #[derive(Clone, Debug, Default)]
         pub struct SelectedPlan {
             pub archive_plan: CoreArchivePlan,
-            release_links: Option<Result<String, String>>,
+            release_links: Option<Result<String, crate::MacosAdmissionRefusal>>,
             pub(crate) account: Option<exact_apple_tool::build::account_origin::Account>,
             pub(crate) workspace_columns: Vec<String>,
             pub worker_font_weights: Vec<u32>,
@@ -172,6 +172,7 @@ selection_flags! {
         mac_table: false,
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
         selection_events: true,
+        mac_paste: true [shown] derived(base.field && handles(plan, &[Paste])),
         composition: false,
         field_length: false,
         mac_replacements: false,
@@ -217,6 +218,7 @@ selection_flags! {
         bundle_version: false from exact_core_plan::host_facts::reads_bundle_version(plan),
         button_metrics: false,
         sheet_return: false,
+        modal_blur: false,
         root_settings: false from plan.root_settings_required(),
         shared_settings: false derived(base.multi_window && base.archive_plan.root_settings),
         timer_delays: true from plan.has_timer_delays(),
@@ -346,13 +348,13 @@ selection_flags! {
         inline_paragraphs: true derived(base.archive_plan.markdown_runs || selection::inline_paragraphs(plan)),
         transform: true [hint],
         fades: true [hint] from exact_core_link::plan_uses_animations(plan),
+        scale_keyframes: true => "macScaleKeyframes" derived(base.fades && exact_core_link::appkit_scale_keyframes(plan)),
         transitions: true,
         layout_transitions: true,
         hover: true [input] from handles(plan, &[Hover]),
         pointer: true [input],
         wheel: true from handles(plan, &[Wheel]),
         history_swipe: true from handles(plan, &[Historyswipe]),
-        field_paste: true [shown] derived(base.field && handles(plan, &[Paste])),
         mouse_press: true [input] => "macMouseValues" from plan.takes_mouse_record(),
         field_keys: true [input] derived(base.key_capture || handles(plan, &[Key, Focus, Blur, Focusin, Focusout])),
         editor_keys: true,
@@ -373,17 +375,24 @@ selection_flags! {
 }
 
 impl SelectedPlan {
-    pub(crate) fn core_links(&mut self, plan: &Plan, development: bool) -> Result<String, String> {
+    pub(crate) fn core_links(
+        &mut self,
+        plan: &Plan,
+        development: bool,
+    ) -> Result<String, crate::MacosAdmissionRefusal> {
         if let Some(links) = self.release_links.take() {
             return links;
         }
-        self.archive_plan.emit_links(
-            plan,
-            self.tier2,
-            self.native_hints.then_some(self.scene_admission),
-            development,
-            &mut Default::default(),
-        )
+        let mut gaps = Default::default();
+        self.archive_plan
+            .emit_links(
+                plan,
+                self.tier2,
+                self.native_hints.then_some(self.scene_admission),
+                development,
+                &mut gaps,
+            )
+            .map_err(|raw| crate::admit::link_refusal(raw, gaps))
     }
 
     pub(crate) fn mac_prefix(&self) -> &'static str {

@@ -710,6 +710,7 @@ fn prepare_inner(
     app_module.attach(&mut plan, &mut assets);
     motion::Motion::init(app, &mut plan, census, &mut assets, &mut external_inputs)
         .map_err(input_error(motion::WASM_FIX))?;
+    let motion_warning = motion::check(&plan, map, census);
     media::Media::init(&mut plan, census);
     texts::assets(&plan, &mut assets);
     editable_inputs.retain(|name| !external_inputs.contains_key(provenance::key(name).as_ref()));
@@ -919,7 +920,9 @@ fn prepare_inner(
     plan.facts.authored_tab_keys.clone_from(&all_tabs.authored);
     let client_shell = plan.facts.route_options.client_shell;
     // Live readers use a per-document policy. Split regions require a separate module policy.
-    let can_split = !client_shell && !plan.facts.replies.enabled();
+    let can_split = !matches!(cold_entries, ColdEntries::Full)
+        && !client_shell
+        && !plan.facts.replies.enabled();
     let standalone = options.fragment.is_none() && census.embed.is_none();
     let cache_session =
         client_shell && standalone && !options.development && !plan.facts.replies.enabled();
@@ -1152,6 +1155,9 @@ fn prepare_inner(
         admission::admit_static(&plan, map, app, census)?;
     }
     admission::images(&plan, map, app, census);
+    if standalone && !census.unmapped_images.is_empty() {
+        assets::image_paths::check(&plan, routed, &files, census);
+    }
     if census.refusals.is_empty() {
         census.finish(&plan, base_live || census.live_style)?;
     }
@@ -1162,7 +1168,7 @@ fn prepare_inner(
     }
     warnings.extend(type_warning);
     if census.refusals.is_empty() {
-        warnings.extend(motion::check_ignored(&plan, map, census));
+        warnings.extend(motion_warning);
     }
     if census.emitted_live && (options.development || routes::enabled(&plan)) {
         warnings.extend(routes::kept_values_note(&plan, map, app));

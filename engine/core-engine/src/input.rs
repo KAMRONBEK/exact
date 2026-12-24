@@ -835,7 +835,7 @@ where
             }
             #[cfg(exact_host_appkit)]
             NativeEvent::HistorySwipe => self.history_swipe(target, request, value, writes),
-            #[cfg(exact_host_appkit)]
+            #[cfg(exact_mac_paste)]
             NativeEvent::Paste => {
                 let Some(record) = controls::clipboard_event(value).filter(|_| request == 0) else {
                     return Verdict::AppRefused;
@@ -1346,6 +1346,12 @@ where
             return session.window_quiet_interval(id);
         }
         Some((f64::NEG_INFINITY, f64::INFINITY))
+    }
+
+    #[cfg(exact_native)]
+    pub fn scroll_coast_interval(&self, node: u32) -> Option<(f64, f64)> {
+        let (session, id) = self.mounted_node(node)?;
+        session.window_coast_interval(id)
     }
 
     /// Live views renewed in place by row rebinding since the previous read.
