@@ -170,7 +170,7 @@ struct MacProjectedMenuItem: Equatable {
 /// The delegate owns one menu bar. Only the key session can dispatch its commands.
 @MainActor
 final class MacMainMenuController: NSObject {
-  private weak var activeHost: MacMenuHost?
+  private(set) weak var activeHost: MacMenuHost?
   private weak var bar: NSMenu?
   private let standard = MacStandardMenus()
   private var deactivating = false
@@ -536,6 +536,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     guard let host, host.isWindowKey, event.window == nil || event.window === host.window,
       let chord = MacKeyChord.from(event)
     else { return false }
+    if macFocusEvents && holdFocusEquivalent(host, event) { return true }
     return dispatchShortcut(chord)
   }
 
@@ -649,6 +650,9 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     guard let host, host.isWindowKey, let snapshot = host.snapshot,
       let id = UInt32(exactly: item.tag), let node = snapshot.node(id)
     else { return false }
+    if macFocusEvents, let session = host.session, host.shortcutInput.waitingForFocus(session) {
+      return false
+    }
     if item.action == #selector(handleProjectedMenuItem(_:)) {
       guard let main = NSApp.mainMenu, item.menu?.supermenu === main,
         host.hasCommandLayout(node, in: snapshot)

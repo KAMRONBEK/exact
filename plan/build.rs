@@ -506,7 +506,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_flat_code)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
     println!("cargo:rustc-check-cfg=cfg(exact_no_page)");
-    let (flat, url, page, field_defaults) = product::selected(".");
+    let (flat, url, ibex_digest, page, field_defaults) = product::selected(".");
     if flat {
         println!("cargo:rustc-cfg=exact_flat_code");
     }
@@ -1070,6 +1070,7 @@ fn main() {
     let table_names: Vec<&str> = schema.tables.iter().map(|t| t.name.as_str()).collect();
     check_code::write_check_code(&mut w, &all_enums, &table_names);
     let _ = writeln!(w, "}}");
+    writeln!(w, "pub const IBEX_DIGEST: bool = {ibex_digest};").unwrap();
     let body = if url { "$($item)*" } else { "" };
     writeln!(
         w,

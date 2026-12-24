@@ -64,11 +64,15 @@ export function publications(shapes, referencePublisher) {
         button \`Pick \${row}\` press=pick(row, "row")
       text picked testId="picked"
 `;
+    const notes = picks.replace('        button ', `        column:
+          input aria-label=\`Note \${row}\`
+          input type="color" aria-label=\`Color \${row}\`
+          button `);
     const buttons = Object.fromEntries(Object.entries(kinds).map(([kind,source]) =>
       [kind+"-buttons",source.split("\n").filter(line=>!line.trimStart().startsWith("input ")).join("\n")]));
     const pressAndFocus = source => source.replace('button press=revise testId', 'button press=revise focus=reject testId');
     const listeners = {buttonListeners:pressAndFocus(buttons['routed-buttons']), mixedListeners:pressAndFocus(routed)};
-    for (const [kind, source] of Object.entries(shapes ?? {...kinds, ...buttons, ...listeners, gated, literalMode, picks, feed, members, group, unread, viewport, ordered, retained})) {
+    for (const [kind, source] of Object.entries(shapes ?? {...kinds, ...buttons, ...listeners, gated, literalMode, picks, notes, feed, members, group, unread, viewport, ordered, retained})) {
       const app = join(work, kind);
       mkdirSync(app);
       writeFileSync(join(app, 'app.json'), '{"name":"Early controls","app":{"name":"Early controls","id":"dev.exact.early"}}');

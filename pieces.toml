@@ -431,7 +431,9 @@ grow = [
   [140, "Routed pages keep the first button press through script loading, including browser commands and presses on icons drawn by shared components."],
   [636, "Deliver early image, frame and player events in order with presses and edits while preserving the user's playback choices."],
   [17, "Publish toFixed, case mapping, replaceAll and encodeURIComponent over changing web state. A small release page refused these five calls when their value could change, although pages with a route or a text field already publish them."],
-  [121, "Prerendered pages update their title and metadata after local actions, preserve the previous input on a refused edit and leave unrelated pages free of script."],
+  [27, "Move three stages of the web mutation script to a file of their own. web/src/mutation.rs is near the 1,500-line limit, and several waiting changes add to it."],
+  [95, "The web did not honour the AccentColor of a design; its controls, links and fills now take it, in each colour scheme and in a live fragment."],
+  [1, "A standalone web app can remember a reader’s language and update labels, the clock and the document language together across navigation and retries, while Windows explains how to let the host choose the language."],
 ]
 
 [[piece]]
@@ -582,6 +584,7 @@ grow = [
   [18, "Apps get the source location and remedy for each unsupported video setting while Mac builds preserve other linker errors and iOS plans distinguish a missing player from an unsupported setting."],
   [24, "The Windows Hello source build locates Cargo offline and rechecks the source after staging so an edit cannot replace the previous executable with a stale build."],
   [17, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
+  [45, "The Windows CLI reports iOS source errors before host requirements, redacts signing inputs and preserves release constraints in offline archive checks."],
 ]
 
 [[piece]]
@@ -1570,6 +1573,10 @@ grow = [
   [48, "An iOS or macOS app can accept input while a live query snapshot encodes and retire the subscription without waiting for the provider to produce another value."],
   [264, "Apple providers and the Mac release host can import Swift packages that depend on C libraries by using the selected destination’s module maps, header paths and system links."],
   [246, "iOS apps can keep a live heading beside Back and show accessible menu sections with symbols and subtitles while macOS omits the UIKit presenter."],
+  [1, "Link UIKit glass and blur in the stampable iOS device host. Both development templates can load a plan that uses materials even when the placeholder does not."],
+  [8, "A UIKit link menu rejects commands from a replaced page even when the new page reuses the same link and destination."],
+  [60, "After a list refresh, a sheet can return VoiceOver to the current control or the list heading for a deleted item while preserving keyboard focus and text selection."],
+  [7, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
 ]
 
 [[piece]]
@@ -2462,6 +2469,10 @@ grow = [
   [90, "Apps get the source location and remedy for each unsupported video setting while Mac builds preserve other linker errors and iOS plans distinguish a missing player from an unsupported setting."],
   [20, "Android apps receive one load or error for the bitmap still requested after a timer, dialog change, file retry or scene recovery."],
   [32, "Keyed rows keep their own line heights, widths and borders through list and theme edits, and a refused edit preserves the last committed style choices."],
+  [20, "Check queued image presses and plain text edits against the live route so a push cannot send input to a covered page before the next frame."],
+  [197, "Existing labels and newly shown rows resolve helper-selected line heights in the active platform scale and keep their layout and saved setting when a write fails."],
+  [72, "After a list refresh, a sheet can return VoiceOver to the current control or the list heading for a deleted item while preserving keyboard focus and text selection."],
+  [97, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
 ]
 
 [[piece]]
@@ -4125,7 +4136,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 987
+ceiling = 989
 
 [[piece]]
 path = "host/windows/app"
@@ -5087,6 +5098,7 @@ grow = [
   [32, "Stores where a window opened with a target name was closed, and keeps a window's top edge when its page covers the title bar or attaches a toolbar, so that the window reopens in the same place."],
   [1, "iOS apps can keep a live heading beside Back and show accessible menu sections with symbols and subtitles while macOS omits the UIKit presenter."],
   [155, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
+  [137, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
 ]
 
 [[piece]]

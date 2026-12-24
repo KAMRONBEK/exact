@@ -278,6 +278,7 @@ fn is_dynamic(plan: &Plan, code: Code) -> bool {
         .flatten()
         .any(|i| {
             crate::active::uses_resource(i.op)
+                || crate::active::reads_mutation(i.op)
                 || matches!(
                     i.op,
                     Opcode::LoadSlot
@@ -285,9 +286,6 @@ fn is_dynamic(plan: &Plan, code: Code) -> bool {
                         | Opcode::LoadItem
                         | Opcode::LoadIndex
                         | Opcode::LoadBound
-                        | Opcode::PendingMutation
-                        | Opcode::FailedMutation
-                        | Opcode::FailureMutation
                 )
         })
 }
@@ -714,22 +712,20 @@ fn visit_visibility(plan: &Plan, site: NodesId, scope: &Scope) -> Option<String>
     let (visit, depth) = members::visit(plan, &plan.node(site), scope)?;
     crate::route_scroll::entry_tabs(plan, visit).flatten()?;
     let outlet = crate::resource::outlet_key(plan)?;
-    let ops = crate::plan::decode(plan, outlet).ok()?;
-    let [load, top, id, text, end] = ops.as_slice() else {
-        return None;
+    // The pane and outlet keys must both stringify a visit number.
+    use exact_plan::{
+        Opcode::{Call, Field, LoadSlot, Return},
+        Stdlib,
     };
-    // The pane id and the outlet id are visit numbers. Their equality is
-    // the only implicit router value this non-split descriptor reads.
-    (load.op == Opcode::LoadSlot
-        && load.args[0] == u64::from(router.0)
-        && top.op == Opcode::Call
-        && top.args[0] == exact_plan::Stdlib::Top as u64
-        && id.op == Opcode::Field
-        && id.args[0] == 0
-        && text.op == Opcode::Call
-        && text.args[0] == exact_plan::Stdlib::ToString as u64
-        && end.op == Opcode::Return)
-        .then_some(())?;
+    let ops = crate::plan::guard_ops(plan, outlet)?;
+    (ops == [
+        (LoadSlot, u64::from(router.0)),
+        (Call, Stdlib::Top as u64),
+        (Field, 0),
+        (Call, Stdlib::ToString as u64),
+        (Return, 0),
+    ])
+    .then_some(())?;
     let item = scope.item(depth, scope.uses_route_frames(plan))?;
     Some(format!("({item}[0]===routeTop()[0])"))
 }
@@ -803,9 +799,9 @@ pub(crate) fn hidden(
     // A proven arm can depend on an owned slot's version. Unclassified local
     // membership reads keep the whole-view reader.
     let local = |codes| {
-        crate::active::walk(plan, codes)
-            .iter()
-            .any(|i| i.op == Opcode::LoadSlot && plan.slots[i.args[0] as usize].owner.is_some())
+        plan.any_instruction(codes, |i| {
+            i.op == Opcode::LoadSlot && plan.slots[i.args[0] as usize].owner.is_some()
+        })
     };
     let mut all = membership.codes.clone();
     all.extend(membership.arms.values().flatten().copied());

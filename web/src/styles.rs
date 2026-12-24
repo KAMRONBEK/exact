@@ -887,6 +887,17 @@ pub(crate) fn declaration(
     id: StyleId,
     plan: &crate::plan::Plan,
 ) -> Result<String, String> {
+    let mut css = own_declaration(style, id, plan)?;
+    css.push_str(&crate::tint::beside(plan, id, &css));
+    Ok(css)
+}
+
+/// [`declaration`] without what [`crate::tint::beside`] adds.
+pub(crate) fn own_declaration(
+    style: &StyleProps,
+    id: StyleId,
+    plan: &crate::plan::Plan,
+) -> Result<String, String> {
     use Disposition::{MergedInto, RemovalOrLayout};
     if matches!(disposition(id), MergedInto(_) | RemovalOrLayout) {
         return Ok(String::new());

@@ -51,33 +51,23 @@ pub(super) fn script(
                 return Ok(None);
             }
             let action = plan.action(h.action);
-            if crate::active::walk(plan, vec![action.body])
-                .iter()
-                .any(|op| op.op == Opcode::Command || reads_frame(op))
-            {
+            if plan.any_instruction(vec![action.body], |op| {
+                op.op == Opcode::Command || reads_frame(op)
+            }) {
                 return Ok(None);
             }
             written.extend(active::access(plan, action.body, Opcode::StoreSlot));
             handlers.push((site, action));
         }
     }
-    let reads_url = visible.iter().any(|&view| {
-        let site = runner.view_site(view).unwrap();
-        plan.node(site)
-            .bindings
-            .iter()
-            .any(|id| crate::url_inputs::reads(plan, plan.binding(id).expr, false).is_some())
-    }) || plan
-        .regions
-        .iter()
-        .filter(|r| included(plan, r.parent, r.arm))
-        .any(|r| {
-            [r.subject, r.key]
-                .into_iter()
-                .any(|code| crate::url_inputs::reads(plan, code, false).is_some())
-        });
+    let reads_url = |code| crate::url_inputs::reads(plan, code, false).is_some();
     if handlers.is_empty() {
-        if reads_url && plan.query_params.is_empty() {
+        if plan.query_params.is_empty()
+            && (visible.iter().any(|&view| {
+                let site = runner.view_site(view).unwrap();
+                crate::plan::bindings(plan, &plan.node(site)).any(|b| reads_url(b.expr))
+            }) || active::placement(plan).any(reads_url))
+        {
             return Ok(None);
         }
         return Ok(native_navigation(plan, runner)?.then(String::new));
@@ -95,17 +85,10 @@ pub(super) fn script(
         return Ok(None);
     }
     // Only a structural dependency on a local write needs the DOM transaction.
-    for r in plan
-        .regions
-        .iter()
-        .filter(|r| included(plan, r.parent, r.arm))
-    {
-        if [r.subject, r.key].into_iter().any(|code| {
-            !active::access(plan, code, Opcode::LoadSlot).is_disjoint(&written)
-                || crate::url_inputs::reads(plan, code, false).is_some()
-        }) {
-            return Ok(None);
-        }
+    if active::placement(plan).any(|code| {
+        !active::access(plan, code, Opcode::LoadSlot).is_disjoint(&written) || reads_url(code)
+    }) {
+        return Ok(None);
     }
     let mut bindings = vec![];
     let mut reached = written.clone();
@@ -123,7 +106,7 @@ pub(super) fn script(
             if b.kind != BindingKind::Prop
                 || b.id != PropId::Text as u16
                 || !unique(site)
-                || active::walk(plan, vec![b.expr]).iter().any(reads_frame)
+                || plan.any_instruction(vec![b.expr], reads_frame)
             {
                 return Ok(None);
             }

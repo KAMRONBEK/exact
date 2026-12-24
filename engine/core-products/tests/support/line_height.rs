@@ -3,7 +3,8 @@ use super::*;
 struct Leading;
 impl exact_scene::text::StyledPlatform for Leading {
     fn measure(&self, request: &exact_scene::text::Measurement<'_>) -> Metrics {
-        Metrics::new(24., request.runs[0].style.line_height.unwrap_or(24.), 9.)
+        let height = request.runs[0].style.line_height.unwrap_or(24.);
+        Metrics::new(24., height, height.min(9.))
     }
 }
 
@@ -702,4 +703,96 @@ fn linked_line_height_reads_the_current_column_and_theme() {
         .unwrap()
         .missing;
     assert!(!missing.is_empty(), "{missing:?}");
+}
+
+#[test]
+fn helper_height_uses_the_host_column_when_the_row_appears() {
+    const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/helper-write-leading.with.rs"));
+    let plan = Plan::decode(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/helper-write-leading.plan"
+    )))
+    .unwrap();
+    fn verify(mut engine: impl Engine, spacing: f32, large: f32) {
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        drain_scene(&mut engine, &mut scene);
+        let direct = find(&mut engine, "direct");
+        assert_eq!(scene.item(direct).unwrap().node.height, 26.);
+        for (height, other) in [(spacing, large), (8., 28.), (38., 28.)] {
+            let node = find(&mut engine, "go");
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted, "expected {height}");
+            drain_scene(&mut engine, &mut scene);
+            let choice = find(&mut engine, "choice");
+            assert_eq!(scene.item(choice).unwrap().node.height, other);
+            for id in [direct, find(&mut engine, "mounted")] {
+                assert_eq!(scene.item(id).unwrap().node.height, height);
+            }
+        }
+    }
+    for (column, spacing, large) in [
+        (StyleColumn::Mac, 10., 20.),
+        (StyleColumn::Ios, 16., 20.),
+        (StyleColumn::Material, 16., 24.),
+    ] {
+        let inputs = || HostInputs { column, ..host() };
+        verify(CoreEngine::new(&plan, 7, inputs()).unwrap(), spacing, large);
+        verify(
+            CoreEngine::<
+                { LINKS.data.is_some() },
+                { edits(&LINKS) },
+                { routes(&LINKS) },
+                { LINKS.selection() },
+            >::product(&plan, 7, inputs(), LINKS.in_column(column))
+            .unwrap(),
+            spacing,
+            large,
+        );
+    }
+    const OTHER: Links = include!(concat!(env!("OUT_DIR"), "/helper-write-leading.without.rs"));
+    const STALE: Links = Links {
+        styles: Some(&exact_core_plan::StyleUnit {
+            metric: OTHER.styles.unwrap().metric,
+            ..*LINKS.styles.unwrap()
+        }),
+        ..LINKS
+    };
+    refuses_incomplete::<{ LINKS.selection() }>(&plan, STALE);
+}
+
+#[test]
+fn a_restored_height_survives_invalid_literal_and_computed_writes() {
+    use exact_plan::{SlotsId, Value};
+    struct Saved;
+    impl exact_core_plan::RootSettings for Saved {
+        fn load(&self, _: &Plan, _: SlotsId) -> Option<Value> {
+            Some(Value::str("20px"))
+        }
+
+        fn save(&self, _: &Plan, _: SlotsId, _: &Value) {
+            panic!("a refused height reached storage")
+        }
+    }
+    const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/open-write-leading.with.rs"));
+    let plan = Plan::decode(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/open-write-leading.plan"
+    )))
+    .unwrap();
+    assert!(LINKS.styles.is_some());
+    let mut engine = product!(plan, LINKS);
+    engine.set_root_settings(std::sync::Arc::new(Saved));
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    drain_scene(&mut engine, &mut scene);
+    let letter = find(&mut engine, "letter");
+    assert_eq!(scene.row::<exact_scene::Font>(letter).unwrap().0.size, 20.);
+    for id in ["known", "live"] {
+        let node = find(&mut engine, id);
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::CommitRefused, "{id}");
+        drain_scene(&mut engine, &mut scene);
+        assert_eq!(scene.item(letter).unwrap().node.height, 20.);
+    }
 }

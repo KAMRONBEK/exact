@@ -11,7 +11,7 @@ pub(super) fn prepare_style(
     links
         .styles
         .ok_or("link the computed style")?
-        .prepare(plan, binding, paint, Some(at))
+        .prepare(plan, binding, paint, Some(at), links.style_column)
         .ok_or_else(|| {
             format!(
                 "unrepresented style alternative for {}",

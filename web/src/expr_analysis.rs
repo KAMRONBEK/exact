@@ -56,9 +56,7 @@ pub(crate) fn indexed(plan: &Plan) -> bool {
             .flat_map(|h| crate::active::handler_codes(plan, &h));
         let args = crate::active::component_args(plan);
         let codes = bindings.chain(regions).chain(handlers).chain(args);
-        crate::active::walk(plan, codes.collect())
-            .iter()
-            .any(|i| i.op == Opcode::LoadIndex)
+        plan.any_instruction(codes.collect(), |i| i.op == Opcode::LoadIndex)
     })
 }
 

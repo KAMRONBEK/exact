@@ -1087,7 +1087,7 @@ pub unsafe extern "C" fn exact_mac_window_page(
 pub use exact_core_engine::RowPairConfig;
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
-pub use exact_core_engine::{ImageNodeRow, ListAnchor, VectorNodeRow};
+pub use exact_core_engine::{ImageNodeRow, ListAnchor, ListDestination, VectorNodeRow};
 
 /// Default Apple list row-pair matcher callback (`LLP 1251.000`).
 #[cfg(not(target_os = "android"))]

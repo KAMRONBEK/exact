@@ -942,7 +942,7 @@ fn build_at(
         if own.config.sheet_return {
             header += "void *exact_clock_shown_list_anchor(void *, const ExactSceneTarget *);\n\
                        void exact_clock_shown_release_anchor(void *);\n\
-                       bool exact_clock_shown_resolve_anchor(void *, const void *, ExactSceneTarget *, double *);\n";
+                       bool exact_clock_shown_resolve_anchor(void *, const void *, ExactSceneTarget *, double *, bool *, bool *);\n";
             registry += include_str!("../../swift/SheetReturn.swift");
         }
         if dialog_owner || (owner.reports_owners() && navigation) {

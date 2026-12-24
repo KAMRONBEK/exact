@@ -3,8 +3,8 @@ use super::*;
 use crate::control_emission::choose;
 use crate::events::Template;
 
-pub(super) const LOADER: &str = include_str!("../region-loader.js");
-pub(super) const PRESS_LOADER: &str = include_str!("../region-press.js");
+pub(super) const LOADER: (&str, bool) = (include_str!("../region-loader.js"), false);
+pub(super) const PRESS_LOADER: (&str, bool) = (include_str!("../region-press.js"), true);
 pub(super) fn quote_rows(rows: &[[serde_json::Value; 3]]) -> String {
     crate::sanitize::escape_inline_script(&serde_json::to_string(rows).unwrap())
 }
@@ -110,14 +110,24 @@ pub(super) fn loader(
 }
 
 pub(super) fn loader_template(
-    template: &str,
+    (template, press): (&str, bool),
     fallback: bool,
     aliases: bool,
     single: bool,
     redirects: bool,
     integrity: bool,
 ) -> String {
-    let source = crate::routes::select_template(template, "integrity", integrity);
+    let detach = match (press, redirects) {
+        (false, _) => "navigation.removeEventListener('navigate',regionDoor);",
+        (true, true) => "press('removeEventListener');rows=[];",
+        (true, false) => "press('removeEventListener');rows.length=0;",
+    };
+    let resume = include_str!("../region-resume.js")
+        .replace("/*region.event*/", choose(press, "e", "event"))
+        .replace("/*region.entry*/", choose(press, "x=>x.key", "e=>e.key"))
+        .replace("/*region.detach*/", detach);
+    let source = template.replace("/*region.resume*/", resume.trim_end());
+    let source = crate::routes::select_template(&source, "integrity", integrity);
     let source = crate::routes::select_template(&source, "fallback", fallback);
     let source = crate::routes::select_template(&source, "aliases", aliases);
     let source = crate::routes::select_template(&source, "single", single);

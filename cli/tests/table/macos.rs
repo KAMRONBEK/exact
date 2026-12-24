@@ -161,6 +161,63 @@ fn frame_sizing_is_specific_to_web_previews() {
 }
 
 #[test]
+fn pane_focus_requires_non_editor_events() {
+    let app = r#"component App:
+  state active = ""
+  action enter(paneId: string):
+    active = paneId
+  view:
+    column:
+      Pane(paneId="folder", enter=enter)
+      Pane(paneId="note", enter=enter)
+      text active
+
+component Pane(paneId: string, enter: action(string)):
+  view:
+    column focusin=enter(paneId):
+      button "Open" tabindex=0
+"#;
+    let check = |host: &str, source: &str| {
+        run(
+            &format!("exact check {host}"),
+            &[
+                ("app.contract", source.as_bytes()),
+                (
+                    "app.json",
+                    br#"{"app":{"id":"org.example.panes","name":"Panes"}}"#,
+                ),
+            ],
+        )
+        .0
+    };
+    for host in ["web", "macos"] {
+        let out = check(host, app);
+        assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
+    }
+    let field = app.replace("button \"Open\" tabindex=0", "input aria-label=\"Filter\"");
+    let mixed = app.replace(
+        "button \"Open\" tabindex=0",
+        "input aria-label=\"Filter\"\n      button \"Submit\"",
+    );
+    for host in ["ios", "android", "linux", "windows"] {
+        let out = check(host, app);
+        assert!(
+            out.findings.iter().any(|f| f.message.contains("focusin")
+                && f.message.contains("press")
+                && f.range.as_ref().is_some_and(|r| r.line == 13)),
+            "{host} {:?}",
+            out.findings
+        );
+        if host != "windows" {
+            for form in [&field, &mixed] {
+                let out = check(host, form);
+                assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
+            }
+        }
+    }
+}
+
+#[test]
 fn press_detail_requires_a_host_that_counts_clicks() {
     let app = br#"component App:
   state count = 0

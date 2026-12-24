@@ -56,10 +56,7 @@ pub(crate) fn elide_value_binding(
     if development {
         return Ok(false);
     }
-    if !plan.facts.tx_split
-        && !plan.facts.release_single_session
-        && (crate::resource::sources::platforms(plan) || !plan.resources.is_empty())
-    {
+    if !plan.facts.tx_split && !plan.facts.release_single_session && !plan.resources.is_empty() {
         return Ok(false);
     }
     if let Some(enclosing) = scope.enclosing_kept.as_deref() {

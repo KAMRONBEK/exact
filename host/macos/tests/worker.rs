@@ -253,6 +253,33 @@ fn idle_editor_preparation_requires_keyboard_focus_and_a_shared_editor() {
 fn worker_windows_only_buffer_opening_keys_when_the_plan_can_use_them() {
     for (binding, child, needed, ordered) in [
         ("", "text \"No keys\"", false, false),
+        (
+            "",
+            r#"input aria-label="Find" blur=clear
+      button "Clear" -exact-menu="edit" press=clear
+      dialog id="edit" aria-label="Edit":
+        input aria-label="Title" focus=clear"#,
+            false,
+            false,
+        ),
+        (
+            "focusin=clear",
+            r#"button "Duplicate" -exact-menu="edit" press=clear"#,
+            false,
+            true,
+        ),
+        (
+            "focusin=clear",
+            r#"button "Duplicate" -exact-menu="edit" aria-keyshortcuts="Meta+D" press=clear"#,
+            true,
+            true,
+        ),
+        (
+            "focusin=clear",
+            "input aria-label=\"Find\"\n      button \"Clear\" -exact-menu=\"edit\" press=clear",
+            false,
+            true,
+        ),
         ("keydown=record", "text \"List\"", true, false),
         ("keydown=record", r#"input bind=query aria-label="Find""#, true, false),
         (
@@ -323,16 +350,24 @@ fn worker_windows_only_buffer_opening_keys_when_the_plan_can_use_them() {
             let selected = select_for_plan(&plan, &config, true);
             let (_, swift) = emit_links(&selected);
             assert_eq!(selected.worker_engine, worker);
+            if selected.dialogs {
+                assert!(selected.field_keys);
+                assert!(!selected.archive_plan.mac_focus && !swift.contains("class MacDialogSheet"));
+            }
             assert_eq!(swift.contains("openingKeys.hold("), worker && needed);
             assert_eq!(
-                swift.contains("override func performKeyEquivalent("),
-                worker && needed && selected.field
+                swift.contains("if super.performKeyEquivalent(with: event)"),
+                worker && (needed || ordered) && selected.field
             );
             assert_eq!(
                 swift.contains("exact_worker_key_needs_wake"),
                 worker && ordered,
                 "{binding} {child}"
             );
+            if selected.ordered_keys {
+                assert!(swift.contains("func replayMacEdit("), "{child}");
+                assert!(swift.contains("if host.shortcutInput.hold(event, session)"), "{child}");
+            }
             assert!(!selected.prepare_editor);
         }
     }

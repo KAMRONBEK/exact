@@ -221,6 +221,7 @@ pub(super) fn select_opt_in_hosts(
         reject_if!(canvas && used => crate::admit::canvas_conflict(name).into());
         Ok(!canvas && (resident || used))
     };
+    let material = own.is_stamp_device() || link::plan_uses_material(plan);
     let video = host(link::plan_uses_video(plan), "<video>")?;
     let controls = video && (resident || link::plan_uses_video_controls(plan));
     sources.swift(own.config.audio, "video/Audio");
@@ -243,7 +244,7 @@ pub(super) fn select_opt_in_hosts(
         file_picker: selection::file_picker(plan, canvas, reloadable),
         date_picker: selection::DatePickers::select(plan, canvas, reloadable),
         radio_segments: reloadable || selection::radio_segments(plan),
-        material: host(link::plan_uses_material(plan), "native glass/materials")?,
+        material: host(material, "native glass/materials")?,
         uses_transform: selection::uses_box_transforms(plan),
         ..Default::default()
     };

@@ -74,6 +74,15 @@ class Products(unittest.TestCase):
         (self.app / "app.contract").write_text("different")
         self.assertNotEqual(self.source, release.source_id(self.app))
 
+    def test_only_the_source_inventory_skips_local_feedback(self):
+        log = self.app / ".exact3/feedback/sessions/test/telemetry.jsonl"
+        log.parent.mkdir(parents=True)
+        log.write_bytes(b"{}\n")
+        self.assertEqual(self.source, release.source_id(self.app))
+        self.assertIn(log.relative_to(self.app).as_posix(), release.inventory(self.app))
+        (self.app / ".exact3/settings.json").write_bytes(b"{}")
+        self.assertNotEqual(self.source, release.source_id(self.app))
+
     def test_links_are_refused(self):
         (self.app / "other.contract").symlink_to("app.contract")
         with self.assertRaises(ValueError):

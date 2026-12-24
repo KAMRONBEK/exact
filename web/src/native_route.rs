@@ -227,21 +227,18 @@ fn expr_may_change_post_boot(
         .publication_work
         .native_route_timer_checks
         .update(|n| n + 1);
-    crate::active::walk(plan, vec![code])
-        .iter()
-        .any(|i| crate::active::reads_request_state(i.op))
-        || crate::url_inputs::reads(plan, code, false).is_some()
-        || crate::active::access(plan, code, Opcode::LoadSlot)
-            .into_iter()
-            .filter(|&id| plan.router != Some(exact_plan::SlotsId(id)))
-            .any(|slot| {
-                let row = &plan.slots[slot as usize];
-                row.owner.is_some()
-                    || row.persist
-                    || persisted.contains(&slot)
-                    || written.contains(&slot)
-                    || plan.mutations.iter().any(|m| m.slot.0 == slot)
-            })
+    plan.any_instruction(vec![code], |i| {
+        let id = i.args[0] as u32;
+        if i.op != Opcode::LoadSlot || plan.router == Some(exact_plan::SlotsId(id)) {
+            return crate::active::reads_request_state(i.op);
+        }
+        let slot = &plan.slots[id as usize];
+        slot.owner.is_some()
+            || slot.persist
+            || persisted.contains(&id)
+            || written.contains(&id)
+            || plan.mutations.iter().any(|m| m.slot.0 == id)
+    }) || crate::url_inputs::reads(plan, code, false).is_some()
 }
 
 #[derive(Clone, Default)]
@@ -323,21 +320,13 @@ fn invariants<'a>(plan: &'a Plan) -> &'a Invariants {
             .native_route_invariants
             .update(|n| n + 1);
         let persisted = persist_tainted_slots(plan);
-        let boot_actions = plan
-            .module_events
-            .iter()
-            .map(|e| e.action.0)
-            .chain(plan.tools.iter().map(|t| t.action.0))
-            .chain(plan.sequences.iter().filter_map(|s| s.ended).map(|a| a.0));
+        let boot_actions = plan.external_actions().map(|a| a.0);
         let mut written = Written::default();
         if let Some(locale) = plan.locale.filter(|_| crate::texts::enabled(plan)) {
             written.slots.insert(locale.0);
         }
         let boot = extend_written(plan, &persisted, written, boot_actions);
-        let resources = plan
-            .resources
-            .iter()
-            .flat_map(|row| crate::active::resource_inputs(plan, row));
+        let resources = plan.all_resource_inputs();
         let timers = plan.timers.indices().flat_map(|i| plan.timer_inputs(i));
         let persist_refusal = (!persisted.is_empty())
             .then(|| {

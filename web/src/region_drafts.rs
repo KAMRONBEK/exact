@@ -7,7 +7,7 @@ use super::{
 };
 use crate::control_emission::optional;
 use crate::events::Template;
-use crate::{active, census::Census, plan::Plan, projection, resource};
+use crate::{census::Census, plan::Plan, projection, resource};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn split_drafts(
@@ -125,9 +125,9 @@ pub(super) fn split_drafts(
     let factory = crate::routes::select_template(&factory, "redirect", redirects);
     let factory = crate::routes::select_template(&factory, "literal", literal_build);
     let factory: String = factory.lines().map(str::trim).collect();
-    let routed_press = active::walk(plan, codes_for(plan, true, &BTreeSet::new()))
-        .iter()
-        .any(|op| writes_router(plan, op));
+    let routed_press = plan.any_instruction(codes_for(plan, true, &BTreeSet::new()), |op| {
+        writes_router(plan, op)
+    });
     let view_for = |context: &str| {
         let factory =
             format!("let regionScope;const regionContext=()=>regionScope??={context};{factory}");

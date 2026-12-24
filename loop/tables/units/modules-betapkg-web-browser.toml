@@ -32,6 +32,7 @@ paths = [
   "web/serve",
   "web/src/modules.rs",
   "web/src/mutation.rs",
+  "web/src/mutation_stages.rs",
   "web/src/commands.rs",
   "web/src/expr.rs",
   "web/src/app_data_esm.rs",

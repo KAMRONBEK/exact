@@ -1006,9 +1006,10 @@ pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, St
     } else if plan.module_named(source_name).is_some()
         || page_calls(plan)
         || !plan.resource_pages.is_empty()
-            && crate::active::walk(plan, crate::active::resource_inputs(plan, row).collect())
-                .iter()
-                .any(|step| super::reads_page(plan, step))
+            && plan.any_instruction(
+                crate::active::resource_inputs(plan, row).collect(),
+                |step| super::reads_page(plan, step),
+            )
     {
         "afterPages:true,".into()
     } else {

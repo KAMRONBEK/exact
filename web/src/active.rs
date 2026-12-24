@@ -1303,9 +1303,7 @@ fn reach(plan: &Plan) -> Reached {
 
 /// Inputs driven by requests, mutation replies and timers outside the view.
 pub(crate) fn extend_async_inputs(plan: &Plan, codes: &mut Vec<Code>) {
-    for r in &plan.resources {
-        codes.extend(resource_inputs(plan, r));
-    }
+    codes.extend(plan.all_resource_inputs());
     codes.extend(plan.mutation_actions().map(|id| plan.action(id).body));
     codes.extend(plan.all_timer_codes());
 }
@@ -1375,26 +1373,26 @@ pub(crate) fn depends(plan: &Plan, code: Code) -> bool {
 pub(crate) fn changing_regions(plan: &Plan) -> bool {
     // The resource runtime already observes its gates and arguments. Only local
     // reads in the region itself or a derive require the transaction runtime.
-    let mut pending: Vec<_> = plan
+    let roots = plan
         .regions
         .iter()
         .filter(|r| plan.baked_path(r.arm))
         .flat_map(|r| [r.subject, r.key])
         .collect();
-    let mut seen = BTreeSet::new();
-    while let Some(code) = pending.pop() {
-        for op in exact_plan::bytecode::instructions(plan.code(code)).map(Result::unwrap) {
+    let mut changes = false;
+    visit_bodies(plan, roots, |ops, _, pending| {
+        changes = ops.iter().any(|op| {
             let id = op.args[0] as u32;
-            match op.op {
-                Opcode::LoadDerive if seen.insert(id) => {
-                    pending.push(plan.derives[id as usize].body)
-                }
-                Opcode::LoadSlot if changing_slot(plan, id) => return true,
-                _ => {}
+            if op.op == Opcode::LoadDerive {
+                pending.push(plan.derives[id as usize].body);
             }
+            op.op == Opcode::LoadSlot && changing_slot(plan, id)
+        });
+        if changes {
+            pending.clear();
         }
-    }
-    false
+    });
+    changes
 }
 pub(crate) fn reads_state(plan: &Plan, code: Code) -> bool {
     access(plan, code, Opcode::LoadSlot)
@@ -1431,19 +1429,18 @@ pub(crate) fn focus_placement(plan: &Plan) -> bool {
         return false;
     }
     let mut changes = false;
-    view_inputs(plan, placement(plan), false, |op, id| match op {
+    view_inputs(plan, placement(plan).collect(), false, |op, id| match op {
         Opcode::LoadSlot => changes |= !crate::bindings::fixed_slot(plan, id),
         op => changes |= reads_request_state(op),
     });
     changes
 }
 
-pub(crate) fn placement(plan: &Plan) -> Vec<Code> {
+pub(crate) fn placement<'a>(plan: &'a Plan) -> impl Iterator<Item = Code> + 'a {
     plan.regions
         .iter()
         .filter(|r| crate::regions::included(plan, r.parent, r.arm))
         .flat_map(|r| [r.subject, r.key])
-        .collect()
 }
 
 pub(crate) fn view_inputs(

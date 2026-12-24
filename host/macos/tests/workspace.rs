@@ -237,7 +237,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
         .join("\n");
     let host = include_str!("../swift/SessionView.swift");
     let focus = &host[host.find("  func acceptsMacEditor(").unwrap()
-        ..host.find("  func deliverMacNodeFocus(").unwrap()];
+        ..host.find("  func responderChanged(").unwrap()];
     let text = include_str!("../swift/Text.swift");
     let zoom = include_str!("../swift/PageZoom.swift");
     let appearance = &text[text.find("func macViewAppearance(").unwrap()..];

@@ -502,6 +502,63 @@ extension ExactMacAppDelegate {
     type("\u{1b}", 53)
     until("bare Escape shortcut") { text("escapes") == "E" }
     precondition(text("log") == log)
+    let folder = host.views[find("folder")!]!
+    let note = host.views[find("note")!]!
+    let copy = stroke("d", 2, .command)
+    var duplicate: NSMenuItem {
+      guard
+        let item = NSApp.mainMenu?.items.compactMap({ $0.submenu?.item(withTitle: "Duplicate") })
+          .first
+      else { fatalError("missing Duplicate") }
+      return item
+    }
+    precondition(host.focusMacNodeById(find("folder")!, notifyEngine: true))
+    type("d", 2, .command)
+    until("folder copy") { text("copies") == "folder" }
+    type("\t", 48)
+    type("d", 2, .command)
+    until("note copy") { text("copies") == "foldernote" }
+    guard window.firstResponder === note && menus.validateMenuItem(duplicate) else {
+      fatalError("the writable note did not own Duplicate")
+    }
+    press("lock", "locked", "Locked")
+    precondition(!menus.validateMenuItem(duplicate))
+    type("\u{19}", 48, .shift)
+    type("d", 2, .command)
+    until("Shift-Tab and Duplicate") { text("copies") == "foldernotefolder" }
+    precondition(window.firstResponder === folder)
+    type("\t", 48)
+    if expectsWorker && menus.validateMenuItem(duplicate) {
+      fatalError("pending focus still authorized the folder")
+    }
+    _ = window.performKeyEquivalent(with: copy)
+    _ = NSApp.sendAction(duplicate.action!, to: duplicate.target, from: duplicate)
+    type("d", 2, .command)
+    type("\u{19}", 48, .shift)
+    type("d", 2, .command)
+    until("keys after read-only note") { text("copies").count > "foldernotefolder".count }
+    guard text("copies") == "foldernotefolderfolder", window.firstResponder === folder else {
+      fatalError("wrong copies across read-only note: \(text("copies"))")
+    }
+    precondition(NSApp.sendAction(duplicate.action!, to: duplicate.target, from: duplicate))
+    until("folder menu click") { text("copies") == "foldernotefolderfolderfolder" }
+    precondition(text("active") == "folder")
+    type("\t", 48)
+    precondition(window.performKeyEquivalent(with: stroke("l", 37, .command)))
+    until("shortcut-only owner to alternate") { text("owner") == "N" }
+    type("\u{19}", 48, .shift)
+    precondition(window.performKeyEquivalent(with: stroke("l", 37, .command)))
+    until("alternate to shortcut-only owner") { text("owner") == "NF" }
+    type("\t", 48)
+    let inspect = stroke("i", 34, .command)
+    let viaWindow = window.performKeyEquivalent(with: inspect)
+    let viaMenu = NSApp.mainMenu!.performKeyEquivalent(with: inspect)
+    guard viaWindow, viaMenu else {
+      fatalError("conditional shortcut via window \(viaWindow), menu \(viaMenu)")
+    }
+    until("conditional shortcut in both paths") { text("owner") == "NFII" }
+    press("remove", "active", "")
+    precondition(find("folder") == nil && !menus.validateMenuItem(duplicate))
     print("Checked key owners \(expected), worker=\(macCoreOffMain)")
   }
 }

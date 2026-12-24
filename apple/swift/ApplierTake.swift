@@ -80,6 +80,7 @@ extension SessionView {
     syncScreenRequests(self)
     guard let raw = taken else {
       let error = sessionError()
+      settleSheetReturn(self, error.isEmpty)
       completeModuleCommands(self, error.isEmpty)
       guard hatchSessionAlive(self, session) else { return }
       if !error.isEmpty { refuse(error) }
@@ -471,6 +472,7 @@ extension SessionView {
         if needsTake {
           self.take()
         } else {
+          settleSheetReturn(self, accepted)
           drainHapticCommands(self)
           drainDeliveryChecks(self)
           drainClipboardWrites(self)

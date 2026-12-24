@@ -347,6 +347,9 @@ pub(crate) fn classify_and_compile(
         if (needs_link || !host.gesture_bridge) && needs_gesture_readers(full) {
             unsupported("gesture_bridge_unsupported", "gesture and layout pan");
         }
+        if (needs_link || !host.has_materials()) && exact_core_link::plan_uses_material(full) {
+            unsupported("material_unsupported", "UIKit glass and blur");
+        }
         if (needs_link || !host.has_image_reader()) && exact_core_link::plan_uses_images(full) {
             unsupported("images_unsupported", "image");
         }
@@ -652,7 +655,6 @@ fn module_link(
         || exact_core_link::admit_ios(plan, false).is_err()
         || exact_core_plan::native_tables::uses_audio(plan)
         || exact_core_link::plan_uses_video(plan)
-        || exact_core_link::plan_uses_material(plan)
         || exact_core_link::plan_uses_native_tab_bar(plan)
     {
         return false;
@@ -903,13 +905,6 @@ fn classify_plan(
     }
     if exact_core_plan::needs_button_metrics(plan) {
         contract_reason(reasons, "button_metrics_required", "A literal -exact-control-size needs a per-app archive with the button metrics for this plan.");
-    }
-    if exact_core_link::plan_uses_material(plan) && !linked("exact/material", "material") {
-        contract_reason(
-            reasons,
-            "material_unsupported",
-            link_error("native glass/material views"),
-        );
     }
     if exact_core_link::plan_uses_native_tab_bar(plan) && !linked("exact/tab-bar", "tab-bar") {
         contract_reason(

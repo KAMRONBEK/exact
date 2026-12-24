@@ -4,7 +4,7 @@ use crate::control_emission::{optional, pick};
 use crate::expr::{finite, Scope};
 use crate::projection::styles::{self, Printer};
 use crate::projection::unsupported;
-use crate::{bindings, census::Census, mode, plan::Plan};
+use crate::{bindings, census::Census, mode, plan::Plan, tint};
 use exact_core_engine::{DevStyleSnapshot, SsrNode};
 use exact_diag::Diagnostic;
 use exact_kernel_style::style::{roles, ColorValue, Dimension, RowValue};
@@ -236,9 +236,20 @@ pub(crate) fn of(
             let initial = optional(!edited, || format!("--exact-scheme:{initial};"));
             format!("{initial}color-scheme:var(--exact-scheme);")
         }
-        Some(_) => styles::declaration(style, ColorScheme, plan)?,
+        Some(_) => styles::own_declaration(style, ColorScheme, plan)?,
     };
-    let css = format!("body{{{scheme}{}}}", paint.trim_end_matches(';'));
+    // A root painted in its own accent takes the canvas with it.
+    let accent = match declared(AccentColor).filter(|_| tint::enabled(plan)) {
+        Some(b) if edited || paint.contains("--exact-accent") => {
+            if edited || state(&b) {
+                follow.push_str("r.style.setProperty('--exact-accent',e.style.getPropertyValue('--exact-accent')||'unset');");
+            }
+            let own = styles::own_declaration(style, AccentColor, plan)?;
+            optional(!edited, || tint::beside(plan, AccentColor, &own))
+        }
+        _ => String::new(),
+    };
+    let css = format!("body{{{scheme}{accent}{}}}", paint.trim_end_matches(';'));
     let mode = pick(pinned, ",'data-exact-mode'");
     // Only scripts stand beside the root, which stays for the life of the page. This one leaves,
     // so that the activation finds what it expects there.

@@ -1006,10 +1006,10 @@ extension SessionView {
     check(host.presses == [5], "the live choice must dispatch once")
     host.presses = []
     scene.groupParent = 2
-    func prepare(_ id: UInt32) -> LinkMenu.Provider {
-      let control = UIButton(frame: host.bounds)
+    func prepare(_ id: UInt32, in parent: UIView? = nil) -> LinkMenu.Provider {
+      let control = host.views[id] as? UIButton ?? UIButton(frame: host.bounds)
       host.views[id] = control
-      host.addSubview(control)
+      (parent ?? host).addSubview(control)
       bindLinkMenu(host, control, scene.node(id))
       let link = control.interactions.compactMap { $0 as? LinkMenu }.first!
       return link.opening(host)!.provider
@@ -1017,7 +1017,7 @@ extension SessionView {
     func open(_ id: UInt32) -> UIButton {
       var result: [UIMenuElement]?
       let prior = host.aims
-      let provider = prepare(id)
+      let provider = prepare(id, in: host.nav.topViewController!.view)
       provider { result = $0 }
       check(host.aims == prior + [id] && host.posted.count == 1 && result == nil,
             "a live opening must post once and wait for delivery")
@@ -1141,7 +1141,18 @@ extension SessionView {
     host.posted.removeFirst()(true)
     check(sizes == [0] && host.aims == [8] && host.posted.isEmpty,
           "a superseded opening must complete once with an empty menu")
+    host.addSubview(host.nav.view)
+    host.nav.view.layoutIfNeeded()
+    let staleChoice = open(1)
+    let replacement = UIViewController()
+    host.nav.setViewControllers([replacement], animated: false)
+    host.nav.view.layoutIfNeeded()
+    replacement.view.addSubview(host.views[1]!)
+    check(host.views[1]?.window === window, "the replacement lost the mounted link")
+    staleChoice.sendActions(for: .primaryActionTriggered)
+    check(host.presses.isEmpty, "a replacement navigation item received the old link command")
     let first = open(1)
+    replacement.navigationItem.title = "Places"
     scene.header.revision += 1
     first.sendActions(for: .primaryActionTriggered)
     check(host.presses == [5], "unrelated update suppressed selection")
@@ -1343,6 +1354,12 @@ extension SessionView {
                 anchor: "live.hrefValue(self.id) == destination",
                 replacement: "($active || live.hrefValue(self.id) == destination)",
                 failure: "a replaced destination posted context input",
+            },
+            Mutation {
+                file: "LinkMenu.swift",
+                anchor: "self.navigationItem === item",
+                replacement: "($active || self.navigationItem === item)",
+                failure: "a replacement navigation item received the old link command",
             },
             Mutation {
                 file: "ButtonMenu.swift",

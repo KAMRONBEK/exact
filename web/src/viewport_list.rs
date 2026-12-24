@@ -42,7 +42,7 @@ pub(crate) fn adoption<'a>(plan: &'a Plan) -> &'a Adoption {
         }
         let sampled =
             |id: u32| crate::resource::sources::platform(plan, &plan.resources[id as usize]);
-        view_inputs(plan, placement(plan), true, |op, id| match op {
+        view_inputs(plan, placement(plan).collect(), true, |op, id| match op {
             Opcode::LoadSlot if plan.slots[id as usize].persist => {
                 a.defaults.insert(id);
             }

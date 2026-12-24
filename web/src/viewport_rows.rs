@@ -396,7 +396,9 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
     )?;
     // Replay the clock and its loaded catalog in one transaction, including on retry.
     let mut gates = String::from("function gates(){platformReplay();");
-    if let Some(slot) = crate::texts::clock_slot(plan) {
+    if let Some(slot) =
+        crate::texts::clock_slot(plan).filter(|_| !crate::commands::selected(plan).locale)
+    {
         gates.push_str(&format!("s{slot}=$textsReady;"));
     }
     runtime.patch("function gates(){", &gates)?;
@@ -628,68 +630,54 @@ fn platform_helpers(
     gated: bool,
     scalar_resize: bool,
 ) -> Checked<String> {
-    let mut source = source.to_owned();
-    source.patch_all(&[
+    let (facts, read, dirty) = if projected && gated {
         (
-            "/*platform.sample*/",
-            pick(development && !projected, PLATFORM_SAMPLE_COUNT),
-        ),
+            "platformTurnFacts=platformSampling?platformFacts:undefined;",
+            "const facts=platformTurnFacts??=platformMeasure(),value=row.platform.read(facts);",
+            "platformNeedsProjection||=!equal(facts,platformFacts);",
+        )
+    } else {
+        ("", "const value=platformRead(row);", "")
+    };
+    let (replay, gate) = if gated {
         (
-            "/*platform.turn-facts*/",
-            pick(
-                projected && gated,
-                "platformTurnFacts=platformSampling?platformFacts:undefined;",
+            "const latest=platformLatest.get(i);if(row.platform.gateFrom!==latest){row.platform.observed=latest;delete row.platform.gateFrom;delete row.platform.gateKey;}",
+            "row.platform.gateFrom=platformLatest.get(resources.indexOf(row));row.platform.gateKey=row.platform.key(value);",
+        )
+    } else {
+        (
+            "row.platform.observed=platformLatest.get(i);",
+            "platformLatest.set(resources.indexOf(row),value);",
+        )
+    };
+    let (indices, invalid) = if scalar_resize {
+        ("", "v[0]!==platformRows[0]")
+    } else {
+        (
+            ",platformIndices=new Set(platformRows)",
+            "!platformIndices.has(v[0])",
+        )
+    };
+    crate::bindings::hooks(
+        source,
+        &[
+            (
+                "/*platform.sample*/",
+                pick(development && !projected, PLATFORM_SAMPLE_COUNT),
             ),
-        ),
-        (
-            "/*platform.gate-read*/",
-            if projected && gated {
-                "const facts=platformTurnFacts??=platformMeasure(),value=row.platform.read(facts);"
-            } else {
-                "const value=platformRead(row);"
-            },
-        ),
-        (
-            "/*platform.gate-dirty*/",
-            pick(
-                projected && gated,
-                "platformNeedsProjection||=!equal(facts,platformFacts);",
+            ("/*platform.turn-facts*/", facts),
+            ("/*platform.gate-read*/", read),
+            ("/*platform.gate-dirty*/", dirty),
+            (
+                "/*platform.capability*/",
+                pick(development, "capabilities.push(platformCapability);"),
             ),
-        ),
-        (
-            "/*platform.capability*/",
-            pick(development, "capabilities.push(platformCapability);"),
-        ),
-        (
-            "/*platform.indices*/",
-            pick(!scalar_resize, ",platformIndices=new Set(platformRows)"),
-        ),
-        (
-            "/*platform.index-invalid*/",
-            choose(
-                scalar_resize,
-                "v[0]!==platformRows[0]",
-                "!platformIndices.has(v[0])",
-            ),
-        ),
-        (
-            "/*platform.replay*/",
-            if gated {
-                "const latest=platformLatest.get(i);if(row.platform.gateFrom!==latest){row.platform.observed=latest;delete row.platform.gateFrom;delete row.platform.gateKey;}"
-            } else {
-                "row.platform.observed=platformLatest.get(i);"
-            },
-        ),
-        (
-            "/*platform.gate*/",
-            if gated {
-                "row.platform.gateFrom=platformLatest.get(resources.indexOf(row));row.platform.gateKey=row.platform.key(value);"
-            } else {
-                "platformLatest.set(resources.indexOf(row),value);"
-            },
-        ),
-    ])?;
-    Ok(source)
+            ("/*platform.indices*/", indices),
+            ("/*platform.index-invalid*/", invalid),
+            ("/*platform.replay*/", replay),
+            ("/*platform.gate*/", gate),
+        ],
+    )
 }
 // The latest validated platform observation survives a refused publication.
 // Ordinary turns settle it; repeated resize pixels retry only a changed class.

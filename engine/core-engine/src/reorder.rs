@@ -151,32 +151,102 @@ where
         }
     }
 
-    /// Answer with the current mount, or the list and a top to reveal if
-    /// the indexed row lies outside its window. Missing controls expire.
-    pub fn resolve_list_anchor(&self, anchor: &ListAnchor) -> Option<(Target, Option<f64>)> {
+    pub fn resolve_list_anchor(&self, anchor: &ListAnchor) -> Option<ListDestination> {
         let s = self.session.as_ref()?;
+        let status = &self.view.status;
+        let revision = self.view.scene.snapshot().header.revision;
+        if status.acknowledged_revision() != revision {
+            return None;
+        }
+        if !self.queue.is_empty() || status.has_scene(s.core()) {
+            return Some(ListDestination::Pending);
+        }
+        let reader = s.reader();
+        let mount = |slot| {
+            let node = self.view.numbers.held(slot)?;
+            if !slot_live(&reader, slot) || self.covers(slot, node) || access_hidden(&reader, slot)
+            {
+                return None;
+            }
+            Some(Target::new(revision, node, self.slot_generation(slot)?))
+        };
         let mut slot = anchor.list;
-        let mut reveal = None;
         for key in anchor.path.iter().rev() {
             let rows = s.core().collection(slot)?;
             let matches = |&id: &SlotId| rows.row(id).and_then(|r| r.key(0)) == Some(key);
             if let Some(child) = rows.iter().find(matches) {
                 slot = child;
             } else if slot == anchor.list {
-                reveal = Some(s.list_item_top(slot, anchor.item.as_ref()?)?);
-                break;
+                let list = mount(slot)?;
+                return match s.list_item_top(slot, anchor.item.as_ref()?)? {
+                    Some(top) => Some(ListDestination::Reveal(list, top)),
+                    None => naming_heading(&reader, slot, mount).map(ListDestination::Heading),
+                };
             } else {
                 return None;
             }
         }
-        let node = self.view.numbers.held(slot)?;
-        if !slot_live(&s.reader(), slot) || self.covers(slot, node) {
-            return None;
-        }
-        let revision = self.view.scene.snapshot().header.revision;
-        let mount = Target::new(revision, node, self.slot_generation(slot)?);
-        Some((mount, reveal))
+        mount(slot).map(ListDestination::Control)
     }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum ListDestination {
+    Pending,
+    Control(Target),
+    Reveal(Target, f64),
+    Heading(Target),
+}
+
+fn access_hidden(reader: &ReaderProjection, id: SlotId) -> bool {
+    reader
+        .ancestor(id, |at| {
+            let Some(row) = reader.get(at) else {
+                return true;
+            };
+            if at != id
+                && row
+                    .properties
+                    .role()
+                    .and_then(exact_scene::Role::of)
+                    .is_some_and(|role| role.control() || role == exact_scene::Role::Image)
+            {
+                return true;
+            }
+            row.properties.carried().is_some_and(|set| {
+                matches!(
+                    set.get(PropId::AccessibilityElementsHidden as u16),
+                    Some(ColValue::Bool(true))
+                )
+            })
+        })
+        .is_some()
+}
+
+fn naming_heading(
+    reader: &ReaderProjection,
+    list: SlotId,
+    mount: impl Fn(SlotId) -> Option<Target>,
+) -> Option<Target> {
+    let name = carried_str(
+        &reader.get(list)?.properties,
+        PropId::AccessibilityLabelledBy,
+    )?;
+    let mut ids = name.split_ascii_whitespace();
+    let id = ids.next()?;
+    if ids.next().is_some() {
+        return None;
+    }
+    let mut matches = (0..reader.len())
+        .filter_map(|i| reader.node_at(i))
+        .filter(|r| {
+            r.properties
+                .string(StringProperty::Id)
+                .is_some_and(|s| s == id)
+        })
+        .filter_map(|r| Some((mount(r.id)?, r.properties.role())));
+    let (target, role) = matches.next()?;
+    (matches.next().is_none() && role == Some(exact_scene::Role::Heading as u32)).then_some(target)
 }
 
 fn slot_live(reader: &ReaderProjection, id: exact_core::SlotId) -> bool {

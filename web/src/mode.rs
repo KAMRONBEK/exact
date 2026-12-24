@@ -457,13 +457,14 @@ pub(crate) fn leaf(
     let (style, names) = read(plan, b, value, first_tuple)?;
     let id = StyleId::from_bit(b.id as u32).expect("validated style");
     let mut first = Declaration {
-        text: styles::declaration(&style, id, plan)?,
+        text: styles::own_declaration(&style, id, plan)?,
         root_height: styles::root_value(&style),
         opaque_background: id == StyleId::BackgroundColor && crate::ground::opaque(&style),
         paired: styles::paired_value(style.get(id)),
     };
     census.local_insets |= plan.facts.local_insets.get();
     let Some(name) = names.first().filter(|_| tuples.len() > 1) else {
+        first.text += &crate::tint::beside(plan, id, &first.text);
         return Ok((first, !names.is_empty()));
     };
     let refuse = || {
@@ -483,13 +484,16 @@ pub(crate) fn leaf(
         first.paired |= styles::paired_value(other.get(id));
         arms.push((
             tuple,
-            styles::declaration(&other, id, plan).map_err(|_| refuse())?,
+            styles::own_declaration(&other, id, plan).map_err(|_| refuse())?,
         ));
     }
     census.local_insets |= plan.facts.local_insets.get();
     if arms.iter().all(|(_, css)| *css == first.text) {
+        first.text += &crate::tint::beside(plan, id, &first.text);
         return Ok((first, true));
     }
+    // A variable that reads the accent in one mode cannot also define it.
+    let own_accent = !arms.iter().any(|(_, css)| css.contains("--exact-accent"));
     let token = token_index(plan, name).ok_or_else(refuse)?;
     let row = &plan.theme[token];
     let property = styles::css_name(id);
@@ -562,5 +566,8 @@ pub(crate) fn leaf(
         }
     }
     first.text = format!("{property}:var({var}{fallback});");
+    if own_accent {
+        first.text += &crate::tint::beside(plan, id, &first.text);
+    }
     Ok((first, true))
 }

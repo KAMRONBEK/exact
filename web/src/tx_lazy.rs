@@ -305,6 +305,7 @@ pub(crate) fn can_wait_for_input(plan: &Plan) -> bool {
         && !crate::window_mode::enabled(plan)
         // The page asks for the reader's language as it opens.
         && !crate::texts::loads(plan)
+        && !crate::commands::selected(plan).locale
 }
 
 /// True when the plan has zero timers, or every timer is statically proven off at cold load

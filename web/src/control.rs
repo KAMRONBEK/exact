@@ -63,31 +63,25 @@ pub(crate) fn admits_text_plan(plan: &Plan) -> bool {
     }
     let mut probe = crate::active::Active::default();
     let mut census = crate::census::Census::default();
-    for (site, node) in plan.nodes.iter().enumerate() {
+    plan.nodes.iter().enumerate().all(|(site, node)| {
         if node.node_type == NodeType::TextInput as u8 {
             if props::has_prop(plan, site, PropId::Editable) {
                 return false;
             }
-            if node.handlers.iter().any(|id| {
-                let event = plan.handler(id).event;
-                !(matches!(event, Input | Change) || form && event == Submit)
-            }) {
+            if !plan
+                .events(&node)
+                .all(|event| matches!(event, Input | Change) || form && event == Submit)
+            {
                 return false;
             }
         }
-        probe.node(
-            plan,
-            exact_plan::NodesId(site as u32),
-            "",
-            None,
-            form,
-            &mut census,
-        );
-        if !census.refusals.is_empty() {
-            return false;
+        // The form proof already tried the scalar emitter on every node.
+        if !form {
+            let site = exact_plan::NodesId(site as u32);
+            probe.node(plan, site, "", None, false, &mut census);
         }
-    }
-    true
+        census.refusals.is_empty()
+    })
 }
 
 pub(crate) fn retain_focus(plan: &Plan) -> bool {
@@ -740,13 +734,9 @@ impl Hooks {
         presses: bool,
         replay_locals: bool,
     ) {
-        if development {
-            js.push_str(if self.activates_early() || presses {
-                "if(!globalThis.exactSessionCold){"
-            } else {
-                "if(!globalThis.exactSessionCold)"
-            });
-        }
+        let branch = development && (self.activates_early() || presses);
+        js.push_if(development, "if(!globalThis.exactSessionCold)");
+        js.push_if(branch, "{");
         js.push_str(choose(
             platform,
             "platformFirst();r._viewportReveal?.();",
@@ -755,7 +745,7 @@ impl Hooks {
         js.push_if(replay_locals, "replaying=!!publishedLocals;");
         self.finish_adoption(js, presses, "verdict!=='Accepted'");
         js.push_if(replay_locals, "replaying=false;");
-        if (self.activates_early() || presses) && development {
+        if branch {
             js.push_str("}else{");
             self.finish_adoption(js, presses, "true");
             js.push('}');

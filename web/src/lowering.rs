@@ -425,23 +425,21 @@ fn live_call(f: Stdlib) -> bool {
 }
 
 pub(crate) fn extended(plan: &Plan, code: Code) -> bool {
-    crate::active::walk(plan, vec![code])
-        .iter()
-        .any(|i| match i.op {
-            Opcode::Call => i.args[0] != Stdlib::ToString as u64,
-            Opcode::Bool
-            | Opcode::Eq
-            | Opcode::Ne
-            | Opcode::Lt
-            | Opcode::Le
-            | Opcode::Gt
-            | Opcode::Ge
-            | Opcode::Not
-            | Opcode::JumpIfFalse
-            | Opcode::Some
-            | Opcode::None => true,
-            _ => false,
-        })
+    plan.any_instruction(vec![code], |i| match i.op {
+        Opcode::Call => i.args[0] != Stdlib::ToString as u64,
+        Opcode::Bool
+        | Opcode::Eq
+        | Opcode::Ne
+        | Opcode::Lt
+        | Opcode::Le
+        | Opcode::Gt
+        | Opcode::Ge
+        | Opcode::Not
+        | Opcode::JumpIfFalse
+        | Opcode::Some
+        | Opcode::None => true,
+        _ => false,
+    })
 }
 
 fn known_refusal(plan: &Plan, i: &Instruction, live: bool) -> Option<String> {

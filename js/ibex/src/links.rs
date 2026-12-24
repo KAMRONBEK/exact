@@ -1,26 +1,43 @@
 //! Native prelude selection for a fixed app module. A host that accepts
 //! replacement bytecode keeps the full prelude.
 
+use exact_js_api::StatelessGrants;
+use exact_plan::code_links::{NO_DIGEST, NO_URL};
 use ibex_bc::decode::{decode_inst, DecodedOp};
 use ibex_bc::verify_module_header;
 
-/// Append the product's native prelude selection to its generated core links.
+/// Return the native prelude selection to append to the product's core links.
 /// A missing or undecodable program cannot prove a binding unreachable.
-pub fn for_module(ibc: &[u8]) -> &'static str {
-    if uses_url(ibc) == Some(false) {
-        exact_plan::code_links::NO_URL
-    } else {
-        ""
+pub fn for_module(ibc: &[u8]) -> String {
+    let mut links = String::new();
+    if let Some((url, digest)) = bindings(ibc) {
+        if !url {
+            links.push_str(NO_URL);
+        }
+        if !digest {
+            links.push_str(NO_DIGEST);
+        }
     }
+    links
 }
 
-fn uses_url(ibc: &[u8]) -> Option<bool> {
+fn bindings(ibc: &[u8]) -> Option<(bool, bool)> {
     let view = verify_module_header(ibc).ok()?;
+    let trailer = ibc.get(crate::ibc_end(&view)?..)?;
+    let crypto = StatelessGrants::decode(trailer)?.0.crypto_random;
+    let mut url = false;
+    let mut digest = false;
     for i in 0..view.header.num_strings {
-        let name = view.string_entry(i)?.raw;
-        if matches!(name, b"URL" | b"URLSearchParams" | b"globalThis") {
-            return Some(true);
+        match view.string_entry(i)?.raw {
+            b"URL" | b"URLSearchParams" => url = true,
+            // Admission requires a direct call with a static member name (LLP 1192 D3).
+            b"digest" => digest = true,
+            b"globalThis" => return Some((true, crypto)),
+            _ => {}
         }
+    }
+    if url && (digest || !crypto) {
+        return Some((true, crypto));
     }
     // The compiler lowers globalThis directly to LoadGlobal. An alias can
     // carry it anywhere, including to a computed property read in a closure.
@@ -30,10 +47,10 @@ fn uses_url(ibc: &[u8]) -> Option<bool> {
         while pc < code.len() {
             let inst = decode_inst(code, pc).ok()?;
             if matches!(inst.op, DecodedOp::LoadGlobal(_)) {
-                return Some(true);
+                return Some((true, crypto));
             }
             pc += inst.len;
         }
     }
-    Some(false)
+    Some((url, crypto && digest))
 }

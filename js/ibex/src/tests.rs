@@ -893,6 +893,52 @@ fn spreading_a_string_keeps_unpaired_surrogates() {
     );
 }
 
+/// A class in an `iv` expression matches either case of a letter beyond ASCII, as one in an
+/// `iu` expression does (https://tc39.es/ecma262/#sec-maybesimplecasefolding).
+#[test]
+fn case_insensitive_v_classes_match_any_letter() {
+    assert_eq!(
+        text_result(
+            r#"
+            export function answer() {
+                const found = ["\u00E9", "\u00C9", "e"].map((c) => /^[\u00E9]$/iv.test(c));
+                return `${found} ${"\u00D1and\u00FA".replace(/[\u00F1\u00DA]/giv, "_")}`;
+            }
+            "#
+        ),
+        "true,true,false _and_"
+    );
+}
+
+/// Assignment runs the setter of a frozen class or array and of any kind of prototype
+/// (https://tc39.es/ecma262/#sec-ordinarysetwithowndescriptor). A sealed array refuses a
+/// shorter length and keeps its elements (https://tc39.es/ecma262/#sec-arraysetlength).
+#[test]
+fn assignment_runs_setters_and_keeps_sealed_elements() {
+    assert_eq!(
+        text_result(
+            r#"
+            export function answer() {
+                const seen = [];
+                let target;
+                const add = { set(n) { seen.push(this === target ? n : "lost"); } };
+                target = class { static set add(n) { seen.push(n); } };
+                Object.freeze(target).add = 1;
+                target = Object.defineProperty([0], "add", add);
+                Object.freeze(target).add = 2;
+                target = Object.create(Object.defineProperty(new Map(), "add", add));
+                target.add = 3;
+                const list = Object.seal([1, 2, 3]);
+                let refused = "";
+                try { list.length = 0; } catch (error) { refused = error.name; }
+                return `${seen} ${refused} ${list}`;
+            }
+            "#
+        ),
+        "1,2,3 TypeError 1,2,3"
+    );
+}
+
 /// A collection constructor adds its entries through the subclass's own `set` or `add`
 /// (https://tc39.es/ecma262/#sec-map-iterable).
 #[test]
@@ -1263,6 +1309,40 @@ fn seeded_length_tracking_views_span_the_current_buffer() {
     let out = engine.call_stateless(&module, "lengths", &[], None);
     let out = Value::from_bytes(&out.unwrap().value_bytes).unwrap();
     assert_eq!(out.as_str(), Some("8 32 true true TypeError TypeError"));
+}
+
+/// Both forms of the algorithm identifier give the FIPS 180 digest of "abc".
+/// Ibex keeps its TypeError for an unsupported algorithm.
+#[test]
+fn seeded_sha1_digest_matches_web_crypto() {
+    let module = compile_module(
+        "sha1.js",
+        r#"
+        export async function sha1() {
+            const hex = (b) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, "0")).join("");
+            const abc = new Uint8Array([0x61, 0x62, 0x63]);
+            const result = crypto.subtle.digest("SHA-1", abc);
+            const bytes = await result;
+            if (!(result instanceof Promise && bytes instanceof ArrayBuffer)) return "wrong type";
+            const upper = hex(bytes);
+            const lower = hex(await crypto.subtle.digest("sha-1", abc));
+            const named = hex(await crypto.subtle.digest({ name: "sHa-1" }, abc));
+            let md5 = "none";
+            try { await crypto.subtle.digest("MD5", abc); } catch (e) { md5 = e.constructor.name; }
+            return [upper, upper === lower && upper === named, md5].join(" ");
+        }
+        "#,
+    )
+    .unwrap()
+    .with_grants(StatelessGrants::CRYPTO_RANDOM);
+    let mut engine = IbexEngine::new(EngineConfig::default()).unwrap();
+    let out = engine.call_stateless(&module, "sha1", &[], None).unwrap();
+    assert_eq!(out.entropy_draws, 0);
+    let out = Value::from_bytes(&out.value_bytes).unwrap();
+    assert_eq!(
+        out.as_str(),
+        Some("a9993e364706816aba3e25717850c26c9cd0d89d true TypeError")
+    );
 }
 
 /// A top-level init that reads the clock and loops, or loops in a microtask, fails on its
