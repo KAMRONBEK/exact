@@ -666,6 +666,18 @@ fn native_dialog_sheets_admit_closed_heights_and_grabbers() {
 }
 
 #[test]
+fn an_action_that_nothing_calls_links_no_haptics() {
+    for (press, required) in [(" press=go", true), ("", false)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  action go:\n    haptic(\"success\")\n  view:\n    button \"Go\"{press}\n"
+        ))
+        .unwrap();
+        assert!(any_command(&plan, |name, _| name == "haptic"));
+        assert_eq!(haptic_commands_required(&plan), required);
+    }
+}
+
+#[test]
 fn android_open_url_needs_the_command_drain() {
     let compile = |args: &str| {
         contract::compile(&format!(

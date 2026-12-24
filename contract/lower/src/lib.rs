@@ -72,6 +72,7 @@ mod font_axes;
 mod fonts;
 pub mod formats;
 mod frames;
+mod gesture_handlers;
 mod grouped;
 mod handlers;
 mod headings;

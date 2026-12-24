@@ -5,11 +5,11 @@ use crate::{
     events::Template,
     grouped, provenance,
 };
-use exact_core_engine::style_snapshot::SsrOccurrence::{Component, Row};
+use exact_core_engine::style_snapshot::SsrOccurrence::{Component, Fill, Row};
 use exact_core_engine::{project_static_snapshot_at, DevStyleSnapshot, SsrInstanceStep, SsrNode};
 use exact_diag::{Diagnostic, Range};
 use exact_kernel_style::{NodeType, PropId, StyleId};
-use exact_plan::{ArmsId, NodesId};
+use exact_plan::{ArmsId, NodesId, RegionKind::Each};
 use exact_plan_analysis::viewport_reads::Reads;
 use std::{collections::BTreeMap, path::Path};
 #[cfg(test)]
@@ -66,6 +66,8 @@ pub(crate) struct Page {
     pub(crate) has_inline_script: bool,
     pub(crate) press_haptic: bool,
     pub(crate) window_baked: bool,
+    /// At least one published component or list row still needs its instance key.
+    pub(crate) stamp_keys: bool,
     pub viewport_reads: Option<Reads>,
     pub autofocus: bool,
     pub root_height: bool,
@@ -714,18 +716,22 @@ fn open(
     let occurrences = || runner.view_occurrences(node.id);
     let suffix = if plan.facts.variable_address {
         // Match the qualified paths from component factories and keyed loops.
-        let step = |part| match part {
-            Component(id) => format!(r#"["u",{}]"#, id.0),
-            Row(region, key, ordinal) => {
-                let key = crate::resource::row_key(key);
-                serde_json::to_string(&(region.0, format!("{key}:{ordinal}"))).unwrap()
-            }
-        };
-        let path = crate::resource::comma(occurrences().map(step));
+        let path = crate::resource::comma(
+            occurrences().filter_map(|step| crate::component_factories::qualified_step(plan, step)),
+        );
         optional(!path.is_empty(), || escape(&format!("[{path}]")))
     } else if *resource_keys {
-        escape(&crate::resource::row_suffix(plan, occurrences()))
+        escape(&crate::resource::row_suffix(
+            plan,
+            String::new(),
+            occurrences(),
+        ))
     } else {
+        // The documents of a development app with routes and keyed content all remove the script
+        // before they count rows, so the scripts stay equal and can share one file.
+        let alike = plan.facts.development && plan.router.is_some();
+        let any = || !plan.component_uses.is_empty() || plan.regions.iter().any(|r| r.kind == Each);
+        page.stamp_keys |= *live && (alike && any() || occurrences().next().is_some());
         String::new()
     };
     let live_key = |prefix: char| {
@@ -1431,7 +1437,7 @@ fn emit_window(
             .rev()
             .find_map(|step| match step {
                 Row(_, key, _) => Some(crate::resource::row_key(key)),
-                Component(_) => None,
+                Component(_) | Fill(..) => None,
             })
             .ok_or_else(|| unsupported("A baked row needs its item key"))?;
         let ordinal = occurrences.entry(key.clone()).or_insert(0);

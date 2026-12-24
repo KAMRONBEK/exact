@@ -372,7 +372,8 @@ fn build_wrap_payload(
     let mut first_link = String::from("wake().nav?.(e);");
     let ret_tail = if boot.nav.is_some() {
         let scroll = crate::route_scroll::link_scroll(plan, "u");
-        first_link = format!("const b=wake();e.intercept({{focusReset:'manual',scroll:{scroll},handler:()=>b.rl(e,u,a)}});");
+        let leave = crate::tx_opt::leave("e");
+        first_link = format!("{leave}const b=wake();e.intercept({{focusReset:'manual',scroll:{scroll},handler:()=>b.rl(e,u,a)}});");
         "return {rl:regionRunLink,ec:regionEntryChange};"
     } else if boot.links != 0 {
         let mut links = boot_body.split_off(boot_body.len() - boot.links);
@@ -532,10 +533,10 @@ fn build_lazy_door_body(
     let external = crate::routes::external_guard(plan, "a");
     let warm = crate::routes::external_guard(plan, "e.target?.closest?.('a')");
     // Window capture can install the document listener before this same key reaches it.
-    let keydown = match crate::events::root_capture(plan) {
-        true if warm.is_empty() => "on(self,'keydown',wake);".into(),
-        true => format!("on(self,'keydown',e=>{{{warm}wake();}});"),
-        false => format!("on(r,'keydown',e=>{{{warm}if(e.key==='Enter'||e.key===' '||e.key.startsWith('Arrow'))wake();}});"),
+    let (key_target, key_test) = if crate::events::root_capture(plan) {
+        ("self", "e.key!=null")
+    } else {
+        ("r", "/^(Arrow|Enter$| $)/.test(e.key)")
     };
     let head = format!("{root_init}function _boot(_s,initUrl){{");
     let native = crate::routes::NATIVE_LINK;
@@ -565,7 +566,7 @@ if(k)ev(t,'submit');else if({button}t._door&&t._press)t._door(e);else t.{click};
 return api;}}\
 on(r,'pointerdown',e=>{{{warm}if(e.target?.closest?.('a,'+btn+','+inp+',label'))wake();}});\
 on(r,'focusin',e=>{{if(e.target?.matches?.(inp))wake();}});\
-{keydown}\
+on({key_target},'keydown',e=>{{{warm}if({key_test})wake();}});\
 const mk=e=>{{const t=e.target;if(t?.matches?.(inp)){{{NOTE_EDIT}{begin}wake();{end}}}}};\
 on(r,'input',mk);on(r,'change',mk);\
 on(r,'click',e=>{{const t=e.target?.closest?.(btn);if(!t||t.disabled||t.closest('a'))return;{toggle}e.preventDefault();e.stopPropagation();q.push([0,t,e]);wake();}});\
@@ -611,6 +612,9 @@ mod tests {
         assert!(ext.is_empty());
         assert!(wrapped.contains("function _boot(_s,initUrl){"));
         assert!(wrapped.contains("on(r,'pointerdown'"));
+        let keydown = &wrapped[wrapped.find("on(r,'keydown',").unwrap()..];
+        let bytes = keydown.find("});").unwrap() + "});".len();
+        assert!(bytes <= 88, "button-only keydown listener is {bytes} bytes");
         assert!(wrapped.contains("sig.capture=0;if(nv){on(nv,"));
         assert!(!wrapped.contains("const r=document.currentScript.parentElement;"));
         // Only a page whose router arrives with the first link intercepts it here. The browser
@@ -663,7 +667,7 @@ mod tests {
         let keys = Plan::new(&keys);
         assert!(wrap_document(&keys, &big_html)
             .0
-            .contains("on(self,'keydown',wake);"));
+            .contains("on(self,'keydown',e=>{if(e.key!=null)wake();});"));
         assert_eq!(wrap_document(&keys, &startup_html).0, startup_html);
 
         // Seeded small script (< MIN_LAZY_SCRIPT_BYTES) stays eager inline (P9).

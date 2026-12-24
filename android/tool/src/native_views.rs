@@ -216,8 +216,11 @@ fn needs_window_extensions(plan: &exact_plan::Plan) -> bool {
 /// Inspect selected modules without running Gradle or publishing provider files.
 pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Result<()> {
     let root = app.canonicalize().map_err(|e| e.to_string())?;
-    let mut libraries = libraries::Libraries::default();
     let packages = plan.package_extensions();
+    if !packages.values().any(|id| local::app_owned(id)) {
+        return Ok(());
+    }
+    let mut libraries = libraries::Libraries::for_app(&root)?;
     for id in packages.into_values().filter(|id| local::app_owned(id)) {
         let module = root.join("modules").join(local::slug(id)?);
         let mut schema = local::load(&root, id, Target::Android)?;
@@ -281,7 +284,11 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     };
     let mut custom_tabs = false;
     let mut permissions = BTreeSet::new();
-    let mut libraries = libraries::Libraries::default();
+    let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
+        libraries::Libraries::for_app(&root)?
+    } else {
+        Default::default()
+    };
     for (idx, (&ext, &id)) in packages.iter().enumerate() {
         if !id.starts_with("local/") {
             continue;
@@ -349,7 +356,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             ));
         }
     }
-    libraries.check()?;
+    let mut contributions = libraries.publish(dir)?;
     if has_views && views.is_empty() {
         return Err("A native view tag alone has no Android implementation. Import the view from local/<slug> and add its provider under modules/<slug>/android/".into());
     }
@@ -365,10 +372,11 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     if has_local && views.is_empty() && calls.is_empty() {
         return Err("no supported Android call or view for the selected local package".into());
     }
-    let mut contributions = permissions
-        .into_iter()
-        .map(|name| BundleContribution::AndroidPermission { name })
-        .collect::<Vec<_>>();
+    contributions.extend(
+        permissions
+            .into_iter()
+            .map(|name| BundleContribution::AndroidPermission { name }),
+    );
     if folds {
         contributions.push(BundleContribution::AndroidManifestFragment {
             path: "src/native_views/window-extensions.xml".into(),

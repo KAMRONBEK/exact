@@ -412,6 +412,10 @@ grow = [
   [219, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
   [137, "A site split by routes loads the reader for a page's data with the first page that needs it, and pages that only show text publish without it, so a person who opens such a page downloads about a fifth of the script."],
   [26, "Static sites close account files and clear private replies when the first OAuth token expires and explain missing or mismatched UserInfo subjects without exposing their values."],
+  [7, "Web forms receive autofilled values without running key actions or starting a deferred session on a browser event that carries no key."],
+  [156, "Web lists keep typed text and local state with each row when a shared component displays its caller's children."],
+  [30, "Split web pages remember the focused control while the router loads so Back restores the right link even when static rows share a key or another link interrupts navigation."],
+  [28, "Draw live routes and areas below tappable prices on the web. Install a local MapLibre view with an app-supplied style."],
 ]
 
 [[piece]]
@@ -2397,6 +2401,7 @@ grow = [
   [253, "A product links every length its source writes, whatever condition chooses it, and a check refuses a computed length that the product cannot read, at the property that computes it."],
   [46, "Android apps include the localized link label only when a control can be a link, even when its role and destination depend on the same state."],
   [38, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
+  [17, "Web lists keep typed text and local state with each row when a shared component displays its caller's children."],
 ]
 
 [[piece]]
@@ -2957,6 +2962,7 @@ grow = [
     [19, "Distinguish intact incompatible saves from damaged ones in the Linux provider (LLP 1231.000 D14)."],
     [192, "Freeze a standalone game, verify its baked shaders and package a signed Metal app on macOS (LLP 1183.009 O4)."],
   [7, "A standalone game can be packaged as a signed Mac app whose shaders and first picture were checked, and its development page shows the picture above its canvas and recovers from a failed start."],
+  [14, "When a game refuses an old save, the engine compares the shape in the save with the shape in the build to name the type and the field, so that a developer adds the field in the place that keeps players' saved values."],
   [124, "Games can query static level boxes in array order without creating entities or storing overlapping pairs."],
 ]
 
@@ -3724,6 +3730,7 @@ grow = [
   [7, "Android content moves with the software keyboard frame by frame."],
   [15, "Android has no callback for a composition that ends without replacing text, so the field filter follows what the composition typed and trims only that when it ends."],
   [83, "Android apps draw progress, keep button captions legible as backgrounds change, inherit requested fonts and detect unreadable animation bindings before launch."],
+  [14, "An app's haptic(kind) actions play touch feedback on Android, through a class, a JNI call and a package check that only an app with such an action carries."],
 ]
 
 [[piece]]
@@ -3752,6 +3759,8 @@ grow = [
   [2, "The package check names the stub that a build without a limit compiles."],
   [6, "Android apps draw progress, keep button captions legible as backgrounds change, inherit requested fonts and detect unreadable animation bindings before launch."],
   [67, "Android apps can use a library’s raw resources and ship each license text once, with APK verification that catches missing or changed notices."],
+  [369, "Android apps share one locked library runtime and package only the features, queries, metadata and private activities they approve."],
+  [6, "An app's haptic(kind) actions play touch feedback on Android, through a class, a JNI call and a package check that only an app with such an action carries."],
 ]
 
 [[piece]]

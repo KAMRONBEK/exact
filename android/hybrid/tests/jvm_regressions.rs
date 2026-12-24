@@ -4,7 +4,7 @@
 #[path = "jvm/tools.rs"]
 mod tools;
 
-#[cfg(exact_android_open_url)]
+#[cfg(all(exact_android_open_url, exact_android_haptics))]
 mod wire;
 
 use std::fs;
@@ -532,6 +532,7 @@ object PlainStubParityTest {
     fs::remove_file(android.join("RoundedClipsStubKt.class")).unwrap();
     fs::remove_file(android.join("SceneCommandsKt.class")).unwrap();
     fs::remove_file(android.join("SettingsStubKt.class")).unwrap();
+    fs::remove_file(android.join("HapticsStubKt.class")).unwrap();
     fs::remove_file(android.join("OpenUrlStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactGradientsStubKt.class")).unwrap();
     fs::remove_file(android.join("ScrollSnapStubKt.class")).unwrap();
@@ -616,6 +617,8 @@ object PlainStubParityTest {
             "LinkRole.class",
             "LinkRoleKt.class",
             "GrowingEditText.class",
+            "HapticActivity.class",
+            "HapticNative.class",
             "ScrollCanvas.class",
             "WheelStep.class",
             "OpenUrlNative.class",
@@ -635,17 +638,25 @@ object PlainStubParityTest {
                 .arg(host.join("ExactActivity.class")),
             "javap ExactActivity",
         );
-        assert_eq!(activity.contains("OpenUrlKt.drainOpenUrls:"), selected);
+        assert!(!activity.contains("HapticsStubKt."));
+        assert_eq!(activity.contains("OpenUrlKt.drainActions:"), selected);
         assert!(!activity.contains("OpenUrlStubKt."));
-        assert_eq!(activity.contains("exact.android.MotionActivity"), selected);
+        assert_eq!(activity.contains("exact.android.HapticActivity"), selected);
         assert_eq!(activity.contains("Method bindMotion"), selected);
         assert!(!activity.contains("java.lang.Object motion;"));
         if selected {
-            let motion = run_checked(
-                jdk.command("javap").arg(host.join("MotionActivity.class")),
-                "javap MotionActivity",
+            let bases = run_checked(
+                jdk.command("javap")
+                    .args(["-p", "-c"])
+                    .arg(host.join("HapticActivity.class"))
+                    .arg(host.join("MotionActivity.class"))
+                    .arg(host.join("OpenUrlKt.class")),
+                "javap action and motion bridges",
             );
-            assert!(motion.contains("extends exact.android.PageActivity"));
+            assert!(bases.contains("HapticActivity extends exact.android.MotionActivity"));
+            assert!(bases.contains("MotionActivity extends exact.android.PageActivity"));
+            assert!(bases.contains("HapticNative.take:"));
+            assert!(bases.contains("OpenUrlNative.take:"));
         }
         assert_eq!(activity.contains("Method bindPage"), selected);
         assert!(!activity.contains("ExactPageStubKt."));
@@ -976,12 +987,12 @@ object PlainStubParityTest {
     );
 }
 
-// Build and test exact-android with --cfg exact_android_canvas --cfg exact_android_open_url.
+// Build the host and test with the selections in android-hybrid-jvm.toml.
 // Point EXACT_ANDROID_JNI at the resulting host cdylib.
-#[cfg(exact_android_open_url)]
+#[cfg(all(exact_android_open_url, exact_android_haptics))]
 #[test]
 #[ignore = "loads the selected hybrid JNI library into the desktop JVM"]
-fn open_url_across_jni() {
+fn open_url_and_haptics_across_jni() {
     let jdk = tools::Jdk::resolve(&["java"]);
     let android_jar = tools::android_jar(36, false);
     let (kotlinc, stdlib) = tools::kotlin(&jdk);
@@ -989,19 +1000,31 @@ fn open_url_across_jni() {
     let root = repo_root().join("android/hybrid");
     let stage = TempDir(std::env::temp_dir().join(format!("exact-url-{}", std::process::id())));
     fs::create_dir(&stage.0).unwrap();
-    let jar = stage.0.join("url.jar");
     let mut sources = Vec::new();
     collect_files(&root.join("tests/jvm/url"), "kt", None, &mut sources);
-    run_checked(
-        kotlinc()
-            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
-            .arg(std::env::join_paths([&android_jar, &stdlib]).unwrap())
-            .arg(root.join("app/src/main/java/exact/android/url/OpenUrl.kt"))
-            .args(sources)
-            .arg("-d")
-            .arg(&jar),
-        "kotlinc OpenUrlTest",
-    );
+    let host = root.join("app/src/main/java/exact/android");
+    let suites = [
+        ("OpenUrlTest", "url/OpenUrl.kt"),
+        ("HapticsTest", "OpenUrlStub.kt"),
+    ];
+    for (suite, urls) in suites {
+        run_checked(
+            kotlinc()
+                .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+                .arg(std::env::join_paths([&android_jar, &stdlib]).unwrap())
+                .args([host.join(urls), host.join("haptics/Haptics.kt")])
+                .args(sources.iter().filter(|source| {
+                    let name = source.file_stem().unwrap().to_str().unwrap();
+                    name == suite || !name.ends_with("Test")
+                }))
+                .arg("-d")
+                .arg(stage.0.join(format!("{suite}.jar"))),
+            suite,
+        );
+    }
+    let cues = exact_plan::HAPTIC_KINDS
+        .map(|kind| format!(r#"    haptic("{kind}")"#))
+        .join("\n");
     let mut ids = Vec::new();
     for (name, update) in [("command", ""), ("update", "    label = \"Done\"\n")] {
         let plan = contract::compile(&format!(
@@ -1026,9 +1049,13 @@ component App
 component Home
   state label = "Open"
   action go
-{update}    openURL("app-settings:")
-    openURL("https://example.com")
+    haptic("impact-heavy")
+    openURL("app-settings:")
+    haptic(label)
+{update}    openURL("https://example.com")
+{cues}
     openURL("EDITOR://item/🚀")
+    haptic("impact-heavy")
   inject
     signOut: action
   view
@@ -1079,20 +1106,30 @@ component NotFound
         }
     }
     assert_eq!(ids[..2], ids[2..]);
-    run_checked(
-        jdk.command("java")
-            .arg("-cp")
-            .arg(std::env::join_paths([jar, android_jar, stdlib]).unwrap())
-            .arg("exact.android.OpenUrlTest")
-            .arg(lib.canonicalize().unwrap())
-            .arg(&stage.0)
-            .args(
-                ids[..2]
-                    .iter()
-                    .flat_map(|(id, generation)| [id.to_string(), generation.to_string()]),
-            ),
-        "java OpenUrlTest",
-    );
+    for (suite, arg) in [
+        ("OpenUrlTest", exact_plan::HAPTIC_KINDS.join(",")),
+        (
+            "HapticsTest",
+            (exact_plan::HAPTIC_KINDS.len() + 2).to_string(),
+        ),
+    ] {
+        let jar = stage.0.join(format!("{suite}.jar"));
+        run_checked(
+            jdk.command("java")
+                .arg("-cp")
+                .arg(std::env::join_paths([&jar, &android_jar, &stdlib]).unwrap())
+                .arg(format!("exact.android.{suite}"))
+                .arg(lib.canonicalize().unwrap())
+                .arg(&stage.0)
+                .arg(arg)
+                .args(
+                    ids[..2]
+                        .iter()
+                        .flat_map(|(id, generation)| [id.to_string(), generation.to_string()]),
+                ),
+            suite,
+        );
+    }
 }
 
 /// Each seeded copy needs its own package so the JVM can load it alongside the real reader.

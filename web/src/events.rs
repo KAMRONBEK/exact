@@ -649,6 +649,11 @@ fn runtime_for(
             "(e.type!=='keydown'&&e.type!=='keyup'||(e._keyModal??=e.target?.closest?.({selector}))?.contains(n)!==false)&&"
         ));
     }
+    // Autofill sends a keydown and a keyup that are plain events and name no key.
+    guard.push_if(
+        kinds.iter().any(|kind| keyboard(*kind)),
+        "!(/^key/.test(e.type)&&e.key==null)&&",
+    );
     // A consumed key can unmount its sheet before bubbling to the next route.
     guard.push_if(
         routed && kinds.contains(&EventKind::Key),

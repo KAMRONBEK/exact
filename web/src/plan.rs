@@ -8,9 +8,9 @@ use exact_core_route::{RouteTables, Routes};
 use exact_kernel_style::{PropId, StyleId};
 use exact_location::url::web_path_key;
 use exact_plan::{
-    bytecode::Instruction, ActionsId, ArmsId, BindingKind, BindingsRow, Code, HandlersId,
-    HandlersRow, NodesId, NodesRow, Opcode, Plan as RawPlan, RegionKind, RegionsId, StrId,
-    TimersRow, TypeKind, TypesId, Value,
+    bytecode::Instruction, ActionsId, ArmsId, BindingKind, BindingsRow, Code, ComponentDefsId,
+    ComponentUsesId, HandlersId, HandlersRow, NodesId, NodesRow, Opcode, Plan as RawPlan,
+    RegionKind, RegionsId, StrId, TimersRow, TypeKind, TypesId, Value,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -279,7 +279,8 @@ pub(crate) struct ViewIndex {
     route_table: OnceLock<exact_route::Table>,
     route_index: OnceLock<exact_route::PatternIndex>,
     children: OnceLock<ChildrenIndex>,
-    slot_callers: OnceLock<HashMap<ArmsId, Option<ArmsId>>>,
+    slot_callers: OnceLock<HashMap<ArmsId, ComponentUsesId>>,
+    keyed_fills: OnceLock<BTreeSet<ComponentDefsId>>,
     pub(crate) constant_guards: OnceLock<Vec<(u32, usize)>>,
     pub(crate) every_page_lists: OnceLock<bool>,
     pub(crate) dialog_rows: OnceLock<crate::commands::DialogRows>,
@@ -1021,20 +1022,61 @@ impl<'p> Plan<'p> {
         if arms.is_empty() || self.component_use_frames.is_empty() {
             return arms;
         }
+        while let Some(call) = arms.last().and_then(|(arm, _)| self.fill_call(*arm)) {
+            arms.pop();
+            arms.extend(self.arm_path(self.caller_arm(call)));
+        }
+        arms
+    }
+
+    /// The call whose children `arm` holds.
+    pub(crate) fn fill_call(&self, arm: ArmsId) -> Option<&exact_plan::ComponentUsesRow> {
         let callers = self.facts.view.slot_callers.get_or_init(|| {
             self.component_use_frames
                 .iter()
-                .filter_map(|frame| {
-                    let slot = frame.slot_arm?;
-                    Some((slot, self.caller_arm(self.component_use(frame.use_id))))
-                })
+                .filter_map(|frame| Some((frame.slot_arm?, frame.use_id)))
                 .collect()
         });
-        while let Some(&caller) = arms.last().and_then(|(arm, _)| callers.get(arm)) {
-            arms.pop();
-            arms.extend(self.arm_path(caller));
-        }
-        arms
+        callers.get(&arm).map(|id| self.component_use(*id))
+    }
+
+    /// Children need an occurrence key when a component shows them in a loop, at several
+    /// outlets, or through another component that repeats them.
+    pub(crate) fn keyed_fills(&self) -> &BTreeSet<ComponentDefsId> {
+        self.facts.view.keyed_fills.get_or_init(|| {
+            let mut seen = BTreeSet::new();
+            let mut repeated = BTreeSet::new();
+            let mut forwarded = HashMap::<_, Vec<_>>::new();
+            for slot in &self.component_slots {
+                if !seen.insert(slot.def) {
+                    repeated.insert(slot.def);
+                    continue;
+                }
+                let mut arm = slot.arm;
+                while let Some(id) = arm {
+                    let region = self.region(self.arm(id).region);
+                    if region.kind == RegionKind::Each {
+                        repeated.insert(slot.def);
+                        break;
+                    }
+                    arm = if let Some(call) = self.fill_call(id) {
+                        forwarded.entry(call.def).or_default().push(slot.def);
+                        self.caller_arm(call)
+                    } else {
+                        region.arm
+                    };
+                }
+            }
+            let mut pending: Vec<_> = repeated.iter().copied().collect();
+            while let Some(def) = pending.pop() {
+                for caller in forwarded.remove(&def).unwrap_or_default() {
+                    if repeated.insert(caller) {
+                        pending.push(caller);
+                    }
+                }
+            }
+            repeated
+        })
     }
 
     pub(crate) fn repeat_regions(

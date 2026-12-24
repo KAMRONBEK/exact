@@ -888,6 +888,8 @@ component LinkTool:
     expect(await value()).toBe('1. one\n2. \n3. two\n4. three');
     expect(await edits()).toBe(listed+1);
     await show('offset','10');
+    // Autofill sends a keydown that is a plain event.
+    await field.evaluate(n=>{n.dispatchEvent(new Event('keydown',{bubbles:true}))});
     await field.fill('- task');
     await field.press('Enter');
     expect(await value()).toBe('- task\n- ');

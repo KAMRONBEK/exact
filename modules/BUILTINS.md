@@ -23,7 +23,7 @@ nothing.
 | `openWindow` | Yes | Yes | Yes | Yes | Yes |
 | `saveFile` | With an app module | No | No | Text only | No |
 | `setScheme` | Yes | Yes | Accepted | Yes | Yes |
-| `haptic` | Yes | Yes | Accepted | Accepted | Accepted |
+| `haptic` | Yes | Yes | Yes | Accepted | Accepted |
 | `wakelock` attribute | No | Yes | Yes | Yes | No |
 | `orientationlock` attribute | No | Yes | No | No | No |
 | `video` element | Yes | Yes | Yes | Yes | No |
@@ -376,6 +376,9 @@ On the web, the command calls `navigator.vibrate` if the browser has it.
 Selection and impacts request one pulse, success and warning request two,
 and error requests three. The browser and device decide whether to
 vibrate.
+
+On Android, the command plays the closest system effect. It needs no
+permission and follows the phone's touch feedback setting.
 
 On iOS, you can [bind a cue to your own Core Haptics
 pattern](../docs/site/pages/ios-haptics.md) in `app.json`.

@@ -2755,20 +2755,19 @@ output = '''
 
 [[operation]]
 verb = "module"
-summary = "Create, install or inspect app-owned native modules."
+summary = "Manage app-owned native modules."
 description = """
 `exact module new barcode` adds local/barcode to app.json and writes
 module.contract and web, iOS, Android and macOS providers in modules/barcode.
-`exact module install NAME` adds an editable Apple provider for camera, contacts,
-reminders, scanner, speech or storage. Camera runs on web and storage
-runs on Android.
+`exact module install NAME` adds camera, contacts, reminders, scanner, speech
+or storage on Apple, camera or maps on web, or storage on Android.
 `exact module inspect ios` lists public members and grants.
-Add --receipt candidate.json to export a candidate for push."""
+Use --receipt FILE to export a push candidate."""
 handler = "crate::ops::module::run"
 hosts = []
 target = { name = "action", required = true, help = "Use new, install or inspect." }
 args = [
-  { name = "name", type = "string", required = true, help = "Module name for new or install, or ios, android, macos or web for inspect.", positional = true },
+  { name = "name", type = "string", required = true, help = "Module name, or ios, android, macos or web for inspect.", positional = true },
   { name = "receipt", type = "string", required = false, help = "Write the candidate to a new file." },
   { name = "app", type = "string", required = false, help = "The app directory." },
 ]
