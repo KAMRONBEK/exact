@@ -17,7 +17,7 @@ mod generated_apps;
 #[path = "standalone-calls.rs"]
 mod calls;
 
-struct Case<'a> {
+pub(super) struct Case<'a> {
     name: &'a str,
     source: &'a str,
     control: &'a str,
@@ -27,7 +27,7 @@ struct Case<'a> {
     reads: &'a [&'a str],
 }
 
-fn press<'a>(name: &'a str, source: &'a str, reads: &'a [&'a str]) -> Case<'a> {
+pub(super) fn press<'a>(name: &'a str, source: &'a str, reads: &'a [&'a str]) -> Case<'a> {
     Case {
         name,
         source,
@@ -413,7 +413,7 @@ fn refusal(error: &str) -> Value {
     json!({"reason": error})
 }
 
-fn compare_in_browser(case: Case<'_>) {
+pub(super) fn compare_in_browser(case: Case<'_>) {
     let scratch = tempfile::tempdir().unwrap();
     let record = read_case(scratch.path(), case);
     compare_records(scratch.path(), &[record]);

@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 13 standard packages, named `@exact/<name>`. Their
+Exact includes 15 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -12,11 +12,16 @@ before adding a package to
 On **iOS, Android, macOS and Linux**, Contract can call
 `writeText(text=value)` from `@exact/clipboard` as a statement.
 
+- Standalone iOS, Android and macOS apps without collections can call
+  [`openBrowser`](#exactin-app-browser) from a button press. On iOS,
+  the app must also omit Canvas drawers and `worlds`.
 - Standalone iOS apps without collections, Canvas drawers or `worlds`
   can also call `startAudioRecording` and `stopAudioRecording` from
   [`@exact/media`](#exactmedia) and `scheduleLocal`, `subscribePush` and
   `unsubscribePush` from [`@exact/notifications`](#exactnotifications).
 - Standalone macOS apps without collections can also call `scheduleLocal`.
+
+Standalone macOS apps and standalone iOS apps without collections, Canvas drawers or `worlds` can display a [map](#exactmaps) with MapKit.
 
 For other device features, check the [built-ins](BUILTINS.md) or supply
 an [app-owned module](AUTHORING.md) for each target.
@@ -37,9 +42,11 @@ Check each package's entry for browser requirements.
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync | Refused |
 | [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `writeText`, `writeHtml` |
 | [`@exact/device`](#exactdevice) | Device and network details | `getInfo`, `getNetwork` |
+| [`@exact/in-app-browser`](#exactin-app-browser) | Read a link in the system browser | `openBrowser` |
 | [`@exact/keyboard`](#exactkeyboard) | Hide the software keyboard | `dismiss` |
 | [`@exact/local-auth`](#exactlocal-auth) | Biometric or passcode check | Refused |
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
+| [`@exact/maps`](#exactmaps) | Pan and zoom a map and read its bounds | Refused |
 | [`@exact/media`](#exactmedia) | Record audio and take photos | `startAudioRecording`, `stopAudioRecording`, `takePhoto` |
 | [`@exact/notifications`](#exactnotifications) | Local reminders and iOS push registration | `scheduleLocal` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
@@ -47,8 +54,8 @@ Check each package's entry for browser requirements.
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
 | [`@exact/webview`](#exactwebview) | Web view storage partitions | Refused |
 
-Contract imports a package's operations and result shapes. It cannot
-import the streams and views that some packages declare, such as
+Contract imports operations, result shapes and the `Map` view.
+It refuses other standard package views and streams, such as
 `networkChanges` or `Viewfinder`. `exact check` refuses the import with
 `contract-module-stream-unsupported` or
 `contract-module-view-unsupported`. `app.ts` cannot call a standard
@@ -213,6 +220,53 @@ the web, `os` is `"web"`. `NetworkState` is `{ connection: string,
 isInternetReachable: bool?, saveData: bool }`, where `connection` is
 `"unknown"`, `"none"`, `"wifi"`, `"cellular"` or `"ethernet"`.
 
+### `@exact/in-app-browser`
+
+Add `"@exact/in-app-browser"` to `packages` in `app.json`. Call
+`openBrowser` directly from a press with an absolute `http` or `https`
+URL of up to 4096 UTF-8 bytes.
+
+| Operation | Options | Result | Grants |
+|---|---|---|---|
+| `openBrowser` | `url: string` | `BrowserResult` | none |
+
+`BrowserResult` is `{ dismissed: bool }`. On iOS, a Safari sheet opens
+over the calling screen. Android uses the default browser if it supports
+Custom Tabs, or another installed Custom Tabs provider. Closing the sheet
+or tab returns `dismissed: true`.
+Cancelling the call closes the presentation without a reply.
+
+On the web, the call opens a new tab and returns `dismissed: true` when
+the tab closes. A site's opener policy can cut the connection earlier.
+The app then sees the tab as closed. Cancelling stops the wait and asks
+the browser to close the tab. The browser may keep a cross-origin tab open.
+On macOS the default browser takes over. The call returns
+`dismissed: false` as soon as the browser accepts the URL.
+
+An invalid URL, missing browser or blocked popup fails the mutation.
+
+```contract
+use openBrowser, BrowserResult from "@exact/in-app-browser"
+component App:
+  mutation reader as shape BrowserResult
+  derive done = match reader { case some(r) => r.dismissed, case none => false }
+  action read:
+    send reader = openBrowser(url="https://example.org/")
+  view:
+    column:
+      button "Source" press=read testId="source"
+      text (failed(reader) ? "Failed" : done ? "Dismissed" : "Ready") testId="status"
+```
+
+In `app.test.contract`, supply the reply before the press.
+
+```contract
+test "Dismiss":
+  answer call "openBrowser" with {"dismissed":true}
+  tap "source"
+  expect text "status" == "Dismissed"
+```
+
 ### `@exact/keyboard`
 
 Web only. Removes focus from a text field in the app.
@@ -245,6 +299,40 @@ All five targets refuse the listener operations.
 
 `ListenerInfo` is `{ listenerId: number, address: string }`. `host` is
 `127.0.0.1`, `::1` or `localhost`, and port `0` picks a free port.
+
+### `@exact/maps`
+
+Add `"packages": ["@exact/maps"]` to `app.json`. On iOS and macOS,
+`map` displays a MapKit view. It needs no API key or location permission.
+For the iOS simulator, build a standalone app with `exact build ios --sdk simulator`.
+The prebuilt host used by `exact dev ios` cannot load the map provider.
+Other targets refuse any import from `@exact/maps`, including a type alone.
+
+```contract
+use Map, MapCenter, MapRegion from "@exact/maps"
+
+component App:
+  state north = 0
+  action moved(region: MapRegion):
+    north = region.bounds.north
+  view:
+    column:
+      map center=MapCenter(latitude=37.78, longitude=-122.42) zoom=12 width="100%" height=320 onregionchange=moved
+      text `North: ${north}`
+```
+
+Give the map a width and height. The center uses degrees. Each increase
+of one in `zoom` doubles the scale. Both the requested and reported zoom
+are clamped to the range 0 to 22. MapKit may limit the scale further.
+
+After a pan, pinch or camera update settles, `onregionchange` receives
+the visible `center` and `bounds` along with `zoom`. The bounds have `north`,
+`south`, `east` and `west` in degrees. When the map crosses the
+antimeridian, `east` is less than `west`.
+
+The camera moves only when you change `center` or `zoom`, so filtering
+places preserves a pan. To recenter, bind both values to state, update
+them from each settled region, then set them to the starting values.
 
 ### `@exact/media`
 
@@ -430,7 +518,7 @@ view cannot be imported from Contract.
 ## Features without a standard package
 
 The Exact 2 docs name packages that are not in this list, such as
-`@exact/geolocation`, `@exact/maps`, `@exact/contacts`, `@exact/calendar`,
+`@exact/geolocation`, `@exact/contacts`, `@exact/calendar`,
 `@exact/health`, `@exact/nfc`, `@exact/passkeys`, `@exact/payments`,
 `@exact/purchases`, `@exact/push`, `@exact/speech-recognition` and
 `@exact/widgets`. `exact check` refuses an import from one of them with

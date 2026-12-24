@@ -672,9 +672,11 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     let expected: HashSet<_> = build
         .lines()
         .filter_map(|line| line.trim_start().strip_prefix("rm -f "))
-        .flat_map(|args| args.split('"'))
+        .flat_map(str::split_whitespace)
         .filter_map(|arg| {
-            arg.strip_prefix("$stage/classes/exact/android/")?
+            let path = arg.trim_matches('"');
+            path.strip_prefix("$stage/classes/exact/android/")
+                .unwrap_or(path)
                 .strip_suffix(".class")
         })
         .collect();
@@ -1236,5 +1238,22 @@ fn image_sizing_can_become_automatic() {
                 .contains(&"--cfg=exact_android_image_sizes"),
             "{style}"
         );
+    }
+}
+
+#[test]
+fn only_a_field_selects_keyboard_motion() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (body, moves) in [
+        (r#"text "Hello""#, false),
+        (r#"input value="" aria-label="Name""#, true),
+    ] {
+        let sources = Features::for_plan(&hello_plan(dir.path(), body))
+            .kotlin_sources(&root, dir.path())
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("KeyboardMotionStub.kt"), !moves);
+        assert_eq!(has("keyboard/KeyboardMotion.kt"), moves);
     }
 }

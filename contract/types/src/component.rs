@@ -18,6 +18,7 @@ use std::{collections::BTreeMap, sync::Arc};
 #[derive(Default)]
 pub(crate) struct Expansion<'a> {
     pub(crate) owners: Option<&'a [Owner]>,
+    file: Option<&'a contract_syntax::File>,
     expanded: Option<&'a Expanded>,
     pub(crate) component_params: Vec<Option<&'a [Ty]>>,
 }
@@ -54,6 +55,7 @@ impl<'a> Expansion<'a> {
         };
         Self {
             owners: Some(&expanded.owners),
+            file: Some(file),
             expanded: Some(expanded),
             component_params,
         }
@@ -308,6 +310,17 @@ pub(crate) fn check_component_expanded(
                 // derives and resources it may read are
                 // (`infer_owned_state_initializers`).
                 Ty::Unknown
+            } else if let Some(span) = expansion
+                .file
+                .and_then(|file| crate::calls::split_read(file, shapes, &s.expr))
+            {
+                sink.push(TypeError::new(
+                    "type-initializer-scope",
+                    "Root state initializers run before `splitCollapsed` is available. Read it in the view or in a `derive` that no route guard uses.".into(),
+                    span,
+                ));
+                // Keep readers typed so the refusal does not cascade into a guard.
+                state_type(s, &scope, shapes).unwrap_or(Ty::Unknown)
             } else if let Some(e) = initializer_scope(c, i, &scope, shapes) {
                 sink.push(e);
                 Ty::Unknown
@@ -620,7 +633,7 @@ pub(crate) fn check_component_expanded(
     // section is checked with its uses (`check_root`), after expansion,
     // to preserve action invocation diagnostics (LLP 1006 §3).
     if owners.is_none() {
-        for b in &c.provides {
+        for b in c.provider_bindings() {
             sink.keep(infer(&b.expr, &scope, shapes));
         }
     }
@@ -717,7 +730,7 @@ fn expression_call(c: &Component, name: &str) -> Option<Span> {
     c.derives
         .iter()
         .chain(&c.states)
-        .chain(&c.provides)
+        .chain(c.provider_bindings())
         .find_map(|b| in_expr(&b.expr, name))
         .or_else(|| in_nodes(&c.view, name))
 }

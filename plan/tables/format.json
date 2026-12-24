@@ -1304,6 +1304,15 @@
         {"name": "def", "codec": "idx:component_defs"},
         {"name": "timers", "codec": "range:timers"}
       ]
+    },
+    {
+      "name": "field_defaults", "format_extension": true, "default_extension": true,
+      "_comment": "LLP 1248 D4. One scalar literal per defaulted record field, in field id order.",
+      "fields": [
+        {"name": "field", "codec": "idx:fields"},
+        {"name": "kind", "codec": "enum:TypeKind"},
+        {"name": "literal", "codec": "str"}
+      ]
     }
   ],
   "_enums": "Wire ordinal is the 0-based index. An unknown ordinal is a typed decode rejection.",

@@ -101,7 +101,11 @@ An iOS background handler can await an `async` operation from a `local/*` packag
 
 Keep `app.ts` on the phone. In `app.json`, set `"watch": {"source": "watch.contract", "component": "Workout"}`.
 Put `watch.contract` beside `app.contract` and declare `Workout` first. Use plain text, a column
-and buttons with one text child each. The watch owns its state while the session is open.
+and buttons with one text child each. The watch owns its state. Mark a root state `persist` to keep
+it when the app closes, as the example does for its current set. A value whose
+JSON text is over 256 KiB is not saved.
+watchOS draws a button up to 56 points high, centred in its box. Leave at least 16 points between
+buttons with `height=44`.
 
 The [workout example](../../host/trials/watchos/workout/) reads the same `routine.json` at
 build time in both entries. The phone computes the total in TypeScript. The watch advances
@@ -152,7 +156,7 @@ Which packages and native modules the app links, and how each is configured.
 | `moduleConfig` | object | Settings keyed by module name. Settings alone do not activate a launch module. |
 | `implementations` | object | The implementation each module interface binds on a target when the build cannot choose alone, as `{ "@exact/geolocation": { "web": "@fast/geolocation-web" } }`. Two candidates with no entry here are refused (`bake-implementation-ambiguous`). |
 | `launch` | list of module names | Launch modules in startup order on macOS. iOS refuses these entries with `contract-module-target-unsupported`. |
-| `hatches` | list of words, or an object | The app's hatch words: a node marked `hatch="word"` hands its platform view to the app module. An object names the platforms that handle each word, as `{ "avatar": ["ios", "macos", "web"] }`. A word the Contract uses that this key lacks is refused (`bake-undeclared-hatch`). |
+| `hatches` | list of words, or an object | The app's hatch words: a node marked `hatch="word"` hands its platform view to the app module. An object names the platforms that handle each word, as `{ "avatar": ["ios"] }`. Only iOS passes the view to Swift, and the web and Linux refuse a word listed for them, which a plain list does. See [Set a native property on iOS](../../docs/site/pages/access-hatches.md). A word the Contract uses that this key lacks is refused (`bake-undeclared-hatch`). |
 | `data` | list of words | The app's `data-*` attribute words, without `data-`. A `data-*` attribute in the Contract that this key lacks is refused (`bake-undeclared-data`). |
 | `permissions` | object | Permission names and usage text, shared by platforms. Standard packages with Android permissions require each permission here (for example, `"android.permission.CAMERA": "Take a photo."`). |
 | `android` | `{ permissions }` | List of Android permissions the app approves for `AndroidManifest.xml` fragments from the local modules it selects. |
@@ -179,7 +183,7 @@ For example, a web app that takes photos and copies text includes these entries 
 }
 ```
 
-Contract refuses imports of standard package streams (`contract-module-stream-unsupported`), views (`contract-module-view-unsupported`) and operations that require bytes, such as `writePng` (`contract-module-bytes`).
+On iOS and macOS, import the [`Map` view](../../modules/PACKAGES.md#exactmaps) from `@exact/maps`. Contract refuses imports of standard package streams (`contract-module-stream-unsupported`), other views (`contract-module-view-unsupported`) and operations that require bytes, such as `writePng` (`contract-module-bytes`).
 
 | Capability | Package | Needed by |
 |---|---|---|

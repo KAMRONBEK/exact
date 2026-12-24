@@ -217,7 +217,7 @@ pub use links::{
     TEXT_ROOT, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WAKELOCK, WINDOWS,
 };
 pub(crate) use links::{forest, held};
-pub use regions::{DescriptionMargins, RegionLinks, RegionTree};
+pub use regions::{paragraph_regions, DescriptionMargins, RegionLinks, RegionTree};
 pub use theme::{
     fixed_literal as theme_fixed_literal, fixed_number as theme_fixed_number,
     fixed_scalar as theme_fixed_scalar, fixed_value as theme_fixed_value, generic_font_stack,
@@ -263,11 +263,32 @@ impl Decoder {
             failures,
             timer_delays: timer_delays && !cfg!(exact_literal_timers),
             refusals: false,
+            #[cfg(exact_field_defaults)]
+            field_defaults: false,
         };
         Self {
             validate: tables.validator(),
             tables,
             paged,
+        }
+    }
+
+    pub const fn with_field_defaults(self) -> Self {
+        #[cfg(exact_field_defaults)]
+        {
+            let tables = exact_plan::input::Tables {
+                field_defaults: true,
+                ..self.tables
+            };
+            Self {
+                validate: tables.validator(),
+                tables,
+                ..self
+            }
+        }
+        #[cfg(not(exact_field_defaults))]
+        {
+            self
         }
     }
 
@@ -557,6 +578,18 @@ impl Links {
                 && self
                     .native
                     .is_some_and(|tables| tables.portable_metadata(key))
+            {
+                return Some(Lower::Metadata);
+            }
+            #[cfg(exact_field_defaults)]
+            if self.decoder.tables.field_defaults
+                && matches!(
+                    key,
+                    "table.field_defaults"
+                        | "field_defaults.kind.bool"
+                        | "field_defaults.kind.number"
+                        | "field_defaults.kind.string"
+                )
             {
                 return Some(Lower::Metadata);
             }

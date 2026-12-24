@@ -6,6 +6,8 @@ use std::{env, fmt::Write, fs, path::PathBuf};
 
 #[path = "src/paint_field.rs"]
 mod paint_field;
+#[path = "../../plan/build/product.rs"]
+mod product;
 
 macro_rules! admission {
     (
@@ -271,6 +273,10 @@ fn main() {
         StyleId::ALL.map(|v| (v as u16, v.name())),
     );
     let tables = format["tables"].as_array_mut().unwrap();
+    let (_, _, field_defaults) = product::selected("../../plan");
+    if !field_defaults {
+        tables.retain(|t| t["default_extension"] != true);
+    }
     if env::var_os("CARGO_CFG_EXACT_LITERAL_TIMERS").is_some() {
         tables.retain(|t| t["timer_extension"] != true);
     }

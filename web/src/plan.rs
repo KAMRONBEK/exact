@@ -10,8 +10,9 @@ use exact_location::url::web_path_key;
 use exact_plan::{
     bytecode::Instruction, ActionsId, ArmsId, BindingKind, BindingsRow, Code, HandlersId,
     HandlersRow, NodesId, NodesRow, Opcode, Plan as RawPlan, RegionKind, RegionsId, StrId,
-    TimersRow, TypesId, Value,
+    TimersRow, TypeKind, TypesId, Value,
 };
+use sha2::{Digest, Sha256};
 use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -19,6 +20,51 @@ use std::{
     rc::Rc,
     sync::{Arc, OnceLock},
 };
+
+/// Hash a declared type independently of its plan table indices.
+pub(crate) fn type_key<T: serde::Serialize>(
+    plan: &RawPlan,
+    id: TypesId,
+    depth: usize,
+    seen: &mut BTreeMap<u32, [u8; 32]>,
+    kind: fn(TypeKind) -> T,
+) -> Result<[u8; 32], String> {
+    if let Some(key) = seen.get(&id.0) {
+        return Ok(*key);
+    }
+    if depth > 64 {
+        return Err("Type exceeds 64 levels. Simplify the nested type.".into());
+    }
+    let ty = plan.type_(id);
+    let element = ty
+        .elem
+        .map(|id| type_key(plan, id, depth + 1, seen, kind))
+        .transpose()?;
+    let fields = ty
+        .fields
+        .iter()
+        .map(|id| {
+            let field = plan.field(id);
+            Ok((
+                plan.str(field.name),
+                type_key(plan, field.ty, depth + 1, seen, kind)?,
+            ))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let key = Sha256::digest(
+        serde_json::json!([
+            kind(ty.kind),
+            plan.str(ty.name),
+            plan.list_maximum(id),
+            element,
+            fields
+        ])
+        .to_string(),
+    )
+    .into();
+    seen.insert(id.0, key);
+    Ok(key)
+}
 
 pub(crate) fn descendants(
     plan: &Plan,
@@ -61,6 +107,26 @@ pub(crate) fn decode(
     code: Code,
 ) -> Result<Vec<Instruction>, exact_plan::bytecode::DecodeError> {
     exact_plan::bytecode::instructions(plan.code(code)).collect()
+}
+
+pub(crate) fn guard_ops(plan: &Plan, code: Code) -> Option<Vec<(Opcode, u64)>> {
+    exact_plan::bytecode::instructions(plan.code(code))
+        .map(|op| op.map(|op| (op.op, op.args[0])))
+        .collect::<Result<_, _>>()
+        .ok()
+}
+
+/// Depth, string index and equality sense of a comparison with an item's name.
+/// The caller checks that the item belongs to the intended visit.
+pub(crate) fn visit_comparison(plan: &Plan, code: Code) -> Option<(u64, u64, bool)> {
+    use Opcode::{Eq, Field, LoadItem, Ne, Return, Str};
+    match guard_ops(plan, code)?.as_slice() {
+        [(LoadItem, depth), (Field, 1), (Str, name), (op @ (Eq | Ne), _), (Return, _)]
+        | [(Str, name), (LoadItem, depth), (Field, 1), (op @ (Eq | Ne), _), (Return, _)] => {
+            Some((*depth, *name, *op == Eq))
+        }
+        _ => None,
+    }
 }
 
 /// Only a single instruction followed by Return is a direct expression.
@@ -205,6 +271,7 @@ pub(crate) struct ViewIndex {
     pub(crate) url_prelude: [OnceLock<String>; 2],
     pub(crate) has_navigate_handler: OnceLock<bool>,
     pub(crate) has_href: OnceLock<bool>,
+    pub(crate) opens_unmatched: OnceLock<bool>,
     pub(crate) route_hash: OnceLock<String>,
     pub(crate) unowned_scope: OnceLock<String>,
     pub(crate) native_route: OnceLock<crate::native_route::Invariants>,
@@ -265,6 +332,8 @@ pub(crate) struct Facts {
     pub(crate) outer_item_reads: RefCell<BTreeSet<(exact_plan::RegionsId, exact_plan::RegionsId)>>,
     pub(crate) route_inputs: BTreeSet<usize>,
     pub(crate) view_each: Cell<bool>,
+    /// Whether `each` takes the start of the row key as its first argument, in every call of a view.
+    pub(crate) each_prefix: Cell<bool>,
     pub(crate) compared_rows: RefCell<BTreeMap<usize, Vec<usize>>>,
     pub(crate) display_rows: RefCell<BTreeSet<usize>>,
     pub(crate) filtered_rows: Cell<bool>,
@@ -331,6 +400,7 @@ pub(crate) struct Facts {
     pub(crate) commands: OnceCell<crate::commands::Selection>,
     pub(crate) controlled: OnceCell<bool>,
     pub(crate) direct_form: OnceCell<bool>,
+    pub(crate) refused_action: OnceCell<bool>,
     mouse_record: OnceCell<bool>,
     pub(crate) derive_transaction: OnceCell<bool>,
     pub(crate) dynamic_setter: Cell<bool>,
@@ -975,6 +1045,24 @@ impl<'p> Plan<'p> {
     // A loop may enclose ordinary nodes and conditional regions before the active site.
     pub(crate) fn repeated(&self, arm: Option<ArmsId>) -> bool {
         self.repeat_regions(arm).next().is_some()
+    }
+
+    /// Whether the view emits a list whose rows extend an outer key. It must count every such list
+    /// that `view_arms::regions` emits, or that list's rows lose the outer key.
+    fn has_nested_rows(&self) -> bool {
+        self.regions.iter().enumerate().any(|(id, region)| {
+            crate::viewport_list::nested_each(self, id)
+                && crate::regions::included(self, region.parent, region.arm)
+                && self
+                    .arm_path(region.arm)
+                    .all(|(arm, _)| !crate::bindings::dead_length_arms(self).contains(&arm))
+        })
+    }
+
+    /// Rows inside rows need their parent's key in front, unless the whole key is written already.
+    pub(crate) fn note_nested_rows(&self, qualified: bool) {
+        let prefix = !self.facts.flat_view.get() && !qualified && self.has_nested_rows();
+        self.facts.each_prefix.set(prefix);
     }
 
     pub(crate) fn baked_site(&self, node: &exact_plan::NodesRow) -> bool {

@@ -61,17 +61,17 @@ const LINKS: exact_core_plan::Links = include!(env!("EXACT_CORE_LINKS"));
     exact_core_dynamic,
     not(exact_canvas_images)
 ))]
-const LINKS: exact_core_plan::Links =
-    exact_core_link::dynamic(COLUMN).with_clipboard_writer(cfg!(feature = "clipboard-writer"));
+const LINKS: exact_core_plan::Links = exact_core_link::dynamic_window(COLUMN, false)
+    .with_clipboard_writer(cfg!(feature = "clipboard-writer"));
 #[cfg(all(
     exact_core_product,
     not(exact_apple_world),
     exact_core_dynamic,
     exact_canvas_images
 ))]
-const LINKS: exact_core_plan::Links = exact_core_link::dynamic_images(COLUMN);
+const LINKS: exact_core_plan::Links = exact_core_link::dynamic_window(COLUMN, true);
 #[cfg(any(not(exact_core_product), exact_apple_world))]
-pub(super) const LINKS: exact_core_plan::Links = exact_core_link::dynamic_images(COLUMN)
+pub(super) const LINKS: exact_core_plan::Links = exact_core_link::dynamic_window(COLUMN, true)
     .with_wakelock(cfg!(any(exact_wakelock, test)))
     .with_orientationlock(cfg!(test));
 

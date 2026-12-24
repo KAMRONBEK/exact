@@ -266,6 +266,67 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         Some(changed)
     }
+
+    /// Keep ranks when updated inputs agree, no edited parent held a stacking
+    /// descendant and all new inputs are neutral. Retain new dynamic inputs.
+    pub(crate) fn structure_keeps_stacking(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        last: &Projection,
+        change: &exact_core::scene_delta::PendingChange,
+        numbers: &NodeNumbers,
+    ) -> Option<Vec<(SlotId, crate::stacking::Inputs)>> {
+        if !(const { SELECT & exact_core_plan::PAINT_ORDER != 0 } && self.stacking) {
+            return Some(Vec::new());
+        }
+        self.check_stacking_updates(core, None, last, &change.updated)?;
+        // A positioned descendant can isolate a later sibling of its wrapper.
+        // Each such source has a paint row even if its wrapper has none. The old
+        // subtree includes any removed or moved child. New children are checked below.
+        let ranks = &last.tables.sides.stacking;
+        if !ranks.is_empty() {
+            for &parent in &change.parents {
+                let start = last.rows.index(parent)?;
+                let mut end = start;
+                while let Some(&node) = last.tables.items[end].children.last() {
+                    end = last.rows.index(numbers.id(node)?)?;
+                }
+                // Items are in preorder. Probe the smaller of this interval and
+                // the sparse paint table, without fetching any retained core row.
+                let descendants = &last.tables.items[start + 1..end + 1];
+                if descendants.len() <= ranks.len() {
+                    for item in descendants {
+                        core.table_work().count(|c| c.entries_compared += 1);
+                        if ranks.contains_key(&u64::from(item.node.node)) {
+                            return None;
+                        }
+                    }
+                } else {
+                    for &key in ranks.keys() {
+                        core.table_work().count(|c| c.entries_compared += 1);
+                        let at = last.rows.index(numbers.id(key as u32)?)?;
+                        if start < at && at <= end {
+                            return None;
+                        }
+                    }
+                }
+            }
+        }
+        let reader = core.reader();
+        let mut fresh = Vec::new();
+        for &id in &change.created {
+            let row = reader.get(id)?;
+            let (kind, site) = self.site(core, id)?;
+            let inputs = Self::stacking_inputs(core, &row, kind, site);
+            if inputs.has_effect() {
+                return None;
+            }
+            if crate::stacking::can_change(&self.plan, site) {
+                fresh.push((id, inputs));
+            }
+        }
+        Some(fresh)
+    }
 }
 
 /// The rows the pending delta rebuilds, held beside the last projection until the revision
@@ -309,14 +370,30 @@ impl<const SELECT: u32> Sites<SELECT> {
         self.snap || self.reorder
     }
 
-    /// A change outside the edited nodes requires a comparison of the whole table.
-    pub(super) fn same_dependent_rows(
+    /// A leaf has no descendant snap targets. Scroll margins and padding
+    /// can change outside the node delta, and a handle can name another row.
+    pub(super) fn stage_dependent_rows(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
         numbers: &NodeNumbers,
         last: &Projection,
+        updates: &[TextNode],
         fresh: &mut exact_scene::Sides,
     ) -> bool {
+        if !self.reorder
+            && !self.snap_spacing
+            && updates.iter().all(|row| {
+                last.rows
+                    .index(row.id)
+                    .is_some_and(|i| last.tables.items[i].children.is_empty())
+            })
+        {
+            let reader = core.reader();
+            for row in updates {
+                self.snap_row(core, &reader, row, fresh);
+            }
+            return true;
+        }
         self.publish_scene_wide(core, numbers, Some(&last.tables.items), fresh);
         let old = &last.tables.sides;
         core.table_work().count(|c| {
@@ -328,8 +405,21 @@ impl<const SELECT: u32> Sites<SELECT> {
             && fresh.reorders == old.reorders
     }
 
+    pub(super) fn snap_row(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        reader: &exact_core::scene_delta::ReaderProjection,
+        row: &TextNode,
+        sides: &mut exact_scene::Sides,
+    ) {
+        let snap = reader.extended(row.id).map_or(0, |e| e.snap);
+        if snap != 0 {
+            self.publish_snap(core, reader, row, snap, sides);
+        }
+    }
+
     /// A snap area depends on every ancestor up to its nearest scroller.
-    pub(super) fn publish_snap(
+    fn publish_snap(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
         reader: &exact_core::scene_delta::ReaderProjection,

@@ -16,6 +16,7 @@ type Checked<T> = Result<T, String>;
 pub(crate) mod range_rows;
 #[path = "view-arms.rs"]
 mod view_arms;
+pub(crate) use view_arms::repeat_keys_qualified;
 /// Write a JavaScript argument or field list without staging the rendered items.
 pub(crate) fn comma(items: impl IntoIterator<Item = impl std::fmt::Display>) -> String {
     use std::fmt::Write;
@@ -90,7 +91,8 @@ pub(crate) fn live(plan: &Plan, snapshot: bool) -> bool {
     !snapshot
         && (independent_live(plan)
             || crate::window_mode::enabled(plan)
-            || extended_events(plan) && !active::form(plan))
+            || extended_events(plan) && !active::form(plan)
+            || active::refuses_action(plan))
 }
 fn extended_events(plan: &Plan) -> bool {
     crate::active::events::extended_events(
@@ -136,7 +138,7 @@ fn independent_turns(plan: &Plan) -> bool {
 pub(crate) fn ordinary_live(plan: &Plan) -> bool {
     independent_live(plan) || extended_events(plan)
 }
-fn independent_live(plan: &Plan) -> bool {
+pub(crate) fn independent_live(plan: &Plan) -> bool {
     independent_turns(plan)
         || !plan.resources.is_empty()
         || crate::routes::enabled(plan)
@@ -179,11 +181,10 @@ fn transactional_fact(plan: &Plan) -> bool {
             .iter()
             .any(|s| s.owner.is_some() && sources::delayed(plan, s))
         || plan.view_handlers().any(|h| {
-            matches!(
-                h.event,
-                exact_plan::EventKind::Reachend | exact_plan::EventKind::Navigate
-            )
+            use exact_plan::EventKind::{Navigate, Reachend};
+            matches!(h.event, Reachend | Navigate)
         })
+        || active::refuses_action(plan)
 }
 pub(crate) use crate::mutation::guarded;
 #[path = "sources.rs"]
@@ -245,23 +246,6 @@ pub(crate) fn children(
     view(plan, parent, arm, census, false)
 }
 
-pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool, session_selection: bool) -> bool {
-    if plan.facts.variable_address || session_selection && !plan.component_uses.is_empty() {
-        return true;
-    }
-    let joined = crate::routes::joined(plan);
-    if joined && !crate::expr::indexed(plan) {
-        instances
-    } else {
-        crate::bindings::scoped(plan)
-            || plan.component_def_frames.iter().any(|df| df.slots.len > 0)
-            || plan
-                .slots
-                .iter()
-                .any(|s| s.owner.is_some() && (joined || sources::delayed(plan, s)))
-    }
-}
-
 pub(crate) fn view(
     plan: &Plan,
     parent: Option<NodesId>,
@@ -275,6 +259,7 @@ pub(crate) fn view(
     scope.flat = plan.facts.flat_view.get();
     scope.instances = instances;
     scope.qualified_keys = repeat_keys_qualified(plan, instances, census.session_selection);
+    plan.note_nested_rows(scope.qualified_keys);
     let split = crate::routes::split::active(plan, census);
     scope.root_text =
         scope.flat && instances && !split && arm.is_none() && range_rows::root_text(plan);
@@ -678,7 +663,7 @@ impl<'a> NodeContext<'a> {
                                 || crate::routes::joined(plan)
                                 || crate::routes::has_navigate_handler(plan))
                             || prop == PropId::Value && tag == "select" && !controlled()
-                            || prop == PropId::SemanticTag
+                            || matches!(prop, PropId::SemanticTag | PropId::Fe)
                             || prop == PropId::AccessibilityRole && part.role.is_some()
                             || matches!(
                                 prop,

@@ -348,10 +348,8 @@ pub fn admit_ios_with_sites(
     account: bool,
     sites: &mut ProductGaps,
 ) -> Result<Admission, String> {
-    let mut links = DYNAMIC_LITERAL_COLOURS.in_column(StyleColumn::Ios);
-    if account {
-        links.data = Some(&super::development::ACCOUNT_SOURCES);
-    }
+    let links = DYNAMIC_LITERAL_COLOURS.in_column(StyleColumn::Ios);
+    let links = super::split_readers(links, account);
     admit_product(plan, AdmissionHost::UIKit, links, with_images, sites)
         .map(|(admission, _)| admission)
 }

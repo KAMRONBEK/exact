@@ -60,9 +60,7 @@ pub(super) struct Subst<'m, T> {
     /// Value props, injects, states, device facts and derives replace value
     /// reads only, even when a derive's body looks like a curried action.
     pub(super) value_only: &'m BTreeSet<String>,
-    /// The declared record constructors: shapes that are not `fn`s. A call
-    /// spelling one constructs that record ahead of any scoped name (LLP
-    /// 1035.005.000 D3), so its head is never replaced — its arguments are.
+    /// Declared constructors keep their head when called with named fields.
     records: &'m BTreeSet<String>,
     /// What a called action's body is substituted with past its parameters'
     /// `let`s (LLP 1089 D2): nothing, when this substitution is of the
@@ -293,7 +291,14 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
             } else {
                 args.iter().map(|a| subst_expr(a, s)).collect()
             };
-            if !s.calls || s.value_only.contains(n) || s.records.contains(n) || s.binds_call(n) {
+            // Named fields belong to a constructor even when an action prop shares its name.
+            if !s.calls
+                || matches!(args.first(), Some(Expr::NamedArg(..)))
+                || s.value_only.contains(n)
+                || s.binds_call(n)
+                || (s.records.contains(n)
+                    && crate::scope::record_call(&args, false, || s.map.contains_key(n)))
+            {
                 return Expr::Call(n.clone(), args, *span);
             }
             match s.get(n) {

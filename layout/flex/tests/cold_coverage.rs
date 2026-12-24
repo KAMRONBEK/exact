@@ -18,7 +18,7 @@ mod widths;
 #[path = "cold_coverage/wrapping.rs"]
 mod wrapping;
 use exact_layout::*;
-use exact_layout_flex::{flex_factory, general_flex_factory};
+use exact_layout_flex::{balanced_flex_factory as flex_factory, general_flex_factory};
 use support::{container, flat, item, px};
 
 std::thread_local! {
@@ -86,7 +86,7 @@ fn flush(job: &mut LayoutSession, root: NodeKey, whole: bool) {
 
 /// Lays out `tree` from `root` in a transaction, as [`flush`] does.
 fn turn(tree: SimpleTree, root: NodeKey, flex: SolverFactory, whole: bool) -> CanonicalTree {
-    let block = exact_layout_block::block_factory_with_measured_leaves_and_alignment;
+    let block = exact_layout_block::block_factory_with_measured_leaves;
     let mut registry = SolverRegistry::new(block);
     registry.flex = flex;
     registry.register_measured_leaves();

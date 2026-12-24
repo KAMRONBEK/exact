@@ -43,14 +43,15 @@ fn prebuilt_apps_share_code_and_refresh_their_plan() {
     let outside = out.join("outside");
     std::fs::create_dir_all(&outside).unwrap();
     std::fs::copy(root().join("apps/hello/app.json"), outside.join("app.json")).unwrap();
-    for text in ["First outside plan", "Edited outside plan"] {
-        std::fs::write(
-            outside.join("app.contract"),
-            format!("component Outside\n  view\n    text \"{text}\"\n"),
-        )
-        .unwrap();
+    for source in [
+        "component Outside\n  view\n    text \"First outside plan\"\n",
+        include_str!("ratchet_inputs/images.contract"),
+    ] {
+        std::fs::write(outside.join("app.contract"), source).unwrap();
         let resident =
             Resident::launch("prebuilt", &out.join("external-product"), &outside).unwrap();
+        let plist = std::fs::read_to_string(resident.bundle.join("Info.plist")).unwrap();
+        assert!(!plist.contains("NSAppTransportSecurity"), "{plist}");
         assert!(
             unsigned_code(&resident.executable, &out) == *code.as_ref().unwrap(),
             "the external app changes host code"
@@ -73,6 +74,21 @@ fn unsigned_code(executable: &std::path::Path, out: &std::path::Path) -> Vec<u8>
     )
     .unwrap();
     std::fs::read(unsigned).unwrap()
+}
+
+#[test]
+fn resident_refuses_a_map_supplied_by_the_toolchain() {
+    let app = tempfile::tempdir().unwrap();
+    let source = root().join("modules/packages/maps/tests/places");
+    for file in ["app.json", "app.contract"] {
+        std::fs::copy(source.join(file), app.path().join(file)).unwrap();
+    }
+    let error = Resident::preflight("map", app.path()).unwrap_err();
+    assert!(matches!(
+        error,
+        exact_apple_tool::Failure::ResidentSwift { provider, .. }
+            if provider == exact_module_schema::local::MAPS
+    ));
 }
 
 #[test]

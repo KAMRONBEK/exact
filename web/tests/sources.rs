@@ -254,11 +254,6 @@ component App:
       text `${reply.length}`
 "#;
     let html = build(source);
-    let keys: Vec<_> = html
-        .split(" data-k=\"")
-        .skip(1)
-        .map(|part| part.split('"').next().unwrap())
-        .collect();
     let parts = |outer: &str| {
         [
             format!("n1r0:{outer}"),
@@ -274,10 +269,98 @@ component App:
         .chain(parts("&quot;\\&quot;&lt;&quot;:0"))
         .chain(["n4".to_owned()])
         .collect();
-    assert_eq!(keys, expected);
+    assert_eq!(published_keys(&html), expected);
     for prefix in ["const k='r0:'+key", "const k='r1:'+key"] {
         assert!(html.contains(prefix), "{prefix}");
     }
+}
+
+#[test]
+fn a_row_directly_in_a_row_extends_its_key() {
+    let source = r#"source names() -> string[]:
+  url "https://feed.example/names"
+
+component App:
+  resource reply = names() as shape string[] else empty()
+  view:
+    column:
+      for name in ["a", "a"] key=name:
+        for part in [1, 2] key=part:
+          text `${name}${part}`
+          if name != "":
+            for mark in ["!"] key=mark:
+              text mark
+      text `${reply.length}`
+"#;
+    let html = build(source);
+    let mut expected = vec!["n0".to_owned()];
+    for outer in ["r0:&quot;a&quot;:0", "r0:&quot;a&quot;:1"] {
+        for part in ["1:0", "2:0"] {
+            expected.push(format!("n1{outer}:{part}"));
+            expected.push(format!("n2{outer}:{part}:&quot;!&quot;:0"));
+        }
+    }
+    expected.push("n3".into());
+    assert_eq!(published_keys(&html), expected);
+}
+
+fn published_keys(html: &str) -> Vec<&str> {
+    html.split(" data-k=\"")
+        .skip(1)
+        .map(|part| part.split('"').next().unwrap())
+        .collect()
+}
+
+#[test]
+fn a_list_in_an_omitted_arm_adds_no_key_code() {
+    // A width bound to a fixed slot makes the publisher prune constant branches.
+    let source = r#"source names() -> string[]:
+  url "https://feed.example/names"
+
+component App:
+  resource reply = names() as shape string[] else empty()
+  state size = 12
+  view:
+    column:
+      text `${reply.length}` width=size
+      if false:
+        for name in ["a", "b"] key=name:
+          text name
+"#;
+    let nested = source.replace(
+        "text name",
+        "for part in [1, 2] key=part:\n            text `${name}${part}`",
+    );
+    let plain = build(source);
+    assert!(!plain.contains("...each("));
+    assert_eq!(build(&nested), plain);
+}
+
+#[test]
+fn a_cold_route_ignores_nested_lists_on_other_routes() {
+    let html = build(
+        r#"routes nav:
+  home "/" render=build
+  entry "/entries/:id" render=request
+
+component App:
+  state flip = false
+  action change:
+    flip = !flip
+  view:
+    column:
+      link "Next" href=path("entry", "abc")
+      if top(nav).name == "entry":
+        for name in ["a", "b"] key=name:
+          for part in [1, 2] key=part:
+            text `${name}${part}`
+      else:
+        for n in (flip ? [2, 1] : [1, 2]) key=n:
+          text `${n}`
+      button "Change" press=change
+"#,
+    );
+    assert!(html.contains("function each(rows,key,emit)"));
 }
 
 #[test]
@@ -821,4 +904,39 @@ if (!errors.some(e => e.includes('exact: unhandled resource failure [shape]') &&
         "bun check failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[test]
+fn field_defaults_match_source_answers() {
+    let source = r#"type Row = { pin: bool = true, seen: bool? = false, count: number = -12.50, title: string = "x" }
+source load() -> Row[]:
+  url "https://sources.example/rows"
+component App:
+  resource rows = load() as shape Row[] else empty()
+  view:
+    column:
+      match failure(rows):
+        some(f):
+          text "error" testId="failure"
+        none:
+          text "ok" testId="failure"
+      for r, i in rows key=i:
+        text `${r.pin}:${r.seen ?? true}:${r.count}:${r.title}` testId=`row-${i}`
+"#;
+    let ids = ["failure", "row-0", "row-1"].map(String::from);
+    let html = build(source);
+    for body in [
+        r#"[{},{"pin":false,"seen":null,"count":0,"title":""}]"#,
+        r#"[{"pin":null}]"#,
+    ] {
+        let native = engine(source, body, 200, &ids);
+        let web = page(&html, body);
+        assert_eq!(differences(&native, &web), Vec::<String>::new());
+        if body.starts_with("[{}") {
+            assert_eq!(web["row-0"], "true:false:-12.5:x");
+            assert_eq!(web["row-1"], "false:true:0:");
+        } else {
+            assert_eq!(web["failure"], "error");
+        }
+    }
 }

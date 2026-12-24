@@ -819,7 +819,7 @@ impl Session {
                     if let Some((a, _)) = self.snapshot.row::<SnapArea>(id) {
                         buf[flags_at] |= 1 << 6;
                         push_u32(&mut buf, a.owner);
-                        buf.extend([a.x_align as u8, a.y_align as u8]);
+                        buf.extend([a.x_align as u8, a.y_align as u8, a.stop_always as u8]);
                         push_floats(&mut buf, [a.x, a.y, a.width, a.height]);
                     }
                 }
@@ -1236,6 +1236,8 @@ impl Session {
         );
         #[cfg(all(exact_native, exact_gradients))]
         self.encode_gradient_tail(&mut buf, whole, _rev, node_entries, ignore_colour_scope);
+        #[cfg(all(exact_native, exact_backdrop_blur))]
+        self.encode_backdrop_tail(&mut buf, whole);
         #[cfg(all(exact_native, exact_dialogs))]
         crate::dialogs::encode_dialog_tail(
             &self.engine,
@@ -1283,7 +1285,6 @@ impl Session {
                 }
             }
         }
-
         self.delta_buf = buf;
     }
 }

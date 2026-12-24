@@ -118,7 +118,7 @@ fn shorten_provides(file: &File, tokens: &mut Vec<Token>) {
     let mut prefixes: Vec<_> = file
         .components
         .iter()
-        .flat_map(|c| &c.provides)
+        .flat_map(|c| c.provider_bindings())
         .filter_map(|binding| {
             let start = tokens
                 .binary_search_by_key(&binding.span, |t| t.span)
@@ -350,6 +350,15 @@ impl<'a> Layout<'a> {
                 && pair[0].span.end_col == pair[1].span.col
             {
                 attached.insert(pair[1].span);
+            }
+        }
+        // An optional header slot keeps its `?` on its name (`@footer?: view`, LLP 1218.000).
+        for w in tokens.windows(3) {
+            if w[0].kind == TokenKind::Punct("@")
+                && matches!(w[1].kind, TokenKind::Ident(_))
+                && w[2].kind == TokenKind::Punct("?")
+            {
+                attached.insert(w[2].span);
             }
         }
         // Keep `parseId<Note, string>(...)` angles and `(` tight (never `parseId < Note, string > (`).

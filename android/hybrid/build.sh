@@ -343,6 +343,7 @@ provider_flag() {
     esac
 }
 has_inputs=$(provider_flag single_line_inputs)
+has_keyboard=$(provider_flag keyboard)
 child_order=$(provider_flag child_order)
 material_backdrop=$(provider_flag material_backdrop)
 text_root=$(provider_flag text_root)
@@ -373,10 +374,10 @@ fi
 echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profile)..."
 # Decode the plan once. The answers follow the query order.
 host_tool exact-core-link \
-    --has-images --has-clock --has-wall-clock --has-app-sources --has-video --has-video-controls --has-transforms --has-gradients --has-status-bar-style --has-box-shadows --has-scene-overflow --has-rounded-clips --has-scroll-snap --has-layout-motion --has-list-reveals --has-field-commands --has-list-placement "--has-clipboard-writer=$app_dir/app.json" --has-hrefs --has-vectors --has-fonts \
+    --has-images --has-clock --has-wall-clock --has-app-sources --has-video --has-video-controls --has-transforms --has-gradients --has-backdrop-blur --has-status-bar-style --has-box-shadows --has-scene-overflow --has-rounded-clips --has-scroll-snap --has-layout-motion --has-list-reveals --has-field-commands --has-list-placement "--has-clipboard-writer=$app_dir/app.json" --has-hrefs --has-vectors --has-fonts \
     --has-font-typography --has-text-decoration --has-text-box --material-sp --has-color-scheme --has-caret-color --has-accent-color --has-colour-roles --has-dialogs --has-popovers --has-invokers --has-date-picker --has-routes --tier2-text --has-markdown --has-paragraphs --has-inline-controls --has-wakelock --has-root-settings --has-field-sizing --has-image-events --has-pan --has-image-sizes --has-page --has-bundle-version --has-reduced-motion \
     "$stage/assets/app.plan" > "$stage/plan-flags"
-read -r has_images has_clock has_wall_clock has_ibc has_video has_video_controls has_transforms has_gradients has_status_bar has_shadows has_scene_overflow has_rounded_clips has_scroll_snap has_layout_motion has_list_reveals has_field_commands has_placement has_clipboard has_hrefs has_vectors has_fonts \
+read -r has_images has_clock has_wall_clock has_ibc has_video has_video_controls has_transforms has_gradients has_backdrop_blur has_status_bar has_shadows has_scene_overflow has_rounded_clips has_scroll_snap has_layout_motion has_list_reveals has_field_commands has_placement has_clipboard has_hrefs has_vectors has_fonts \
     has_font_typography has_text_decoration has_text_box material_sp has_color_scheme has_caret_color has_accent_color has_colour_roles has_dialogs has_popovers has_invokers has_date_picker has_routes has_tier2 has_markdown has_paragraphs has_inline_controls has_wakelock has_root_settings has_field_sizing has_image_events has_pan has_image_sizes has_page has_bundle_version has_reduced_motion < "$stage/plan-flags"
 # The installed version travels with the launch sample before the first frame.
 version_source=clock/InstalledVersionStub.kt
@@ -514,6 +515,9 @@ if [ "$has_transforms" = "1" ]; then
 fi
 if [ "$has_gradients" = "1" ]; then
     rustflags="--cfg exact_gradients $rustflags"
+fi
+if [ "$has_backdrop_blur" = "1" ]; then
+    rustflags="--cfg exact_backdrop_blur $rustflags"
 fi
 if [ "$has_hrefs" = "1" ]; then
     rustflags="--cfg exact_hrefs $rustflags"
@@ -905,10 +909,19 @@ for f in "$host_dir"/*.kt; do
     if [ "$has_layout_motion" = "1" ] && [ "$base" = "LayoutMotionStub.kt" ]; then
         f="$host_dir/layout/LayoutMotion.kt"
     fi
+    if [ "$has_keyboard" = "1" ] && [ "$base" = "KeyboardMotionStub.kt" ]; then
+        f="$host_dir/keyboard/KeyboardMotion.kt"
+    fi
+    if [ "$has_field_sizing" = "1" ] && [ "$base" = "GrowingFieldStub.kt" ]; then
+        f="$host_dir/fields/GrowingField.kt"
+    fi
+    if [ "$has_fonts" = "1" ] && [ "$base" = "ExactFontRegistryStub.kt" ]; then
+        f="$host_dir/fonts/ExactFontRegistry.kt"
+    fi
     if [ -f "$nv_stage/src/ExactProtocol.kt" ] && [ "$base" = ExactProtocolStub.kt ]; then
         continue
     fi
-    # The sources added after this loop replace these stubs.
+    # The sources added after this loop replace these stubs. An entry with a folder is the replacement.
     for option in \
         "$has_images:ExactSymbolStub.kt" \
         "$has_images:ImageStoreStub.kt" \
@@ -918,21 +931,21 @@ for f in "$host_dir"/*.kt; do
         "$has_vectors:ExactVectorRendererStub.kt" \
         "$has_colour_roles:ExactDynamicPaletteStub.kt" \
         "$has_clipboard:ExactClipboardWriterStub.kt" \
-        "$has_transforms:ExactTransformsStub.kt" \
-        "$has_gradients:ExactGradientsStub.kt" \
+        "$has_transforms:transforms/ExactTransforms.kt" \
+        "$has_gradients:gradients/ExactGradients.kt" \
+        "$has_backdrop_blur:backdrop/ExactBackdropBlur.kt" \
         "$has_hrefs:ExactExternalLinkStub.kt" \
         "$has_ibc:ExactIbexBootStub.kt" \
         "$has_video:ExactVideoHostStub.kt" \
-        "$has_fonts:ExactFontRegistryStub.kt" \
         "$has_dialogs:ExactDialogHostStub.kt" \
-        "$has_field_sizing:GrowingFieldStub.kt" \
         "$has_routes:ExactPredictiveBackStub.kt" \
         "$has_local_calls:ExactLocalCallsStub.kt" \
         "$has_native_views:ExactNativeViewHostStub.kt"
     do
-        if [ "$option" = "1:$base" ]; then
-            continue 2
-        fi
+        case $option in
+            "1:$base") continue 2 ;;
+            1:*/"${base%Stub.kt}.kt") f="$host_dir/${option#1:}" ;;
+        esac
     done
     set -- "$@" "$f"
 done
@@ -956,12 +969,6 @@ fi
 if [ "$has_ibc" = "1" ]; then
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/ibex/ExactIbexBoot.kt"
 fi
-if [ "$has_transforms" = "1" ]; then
-    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/transforms/ExactTransforms.kt"
-fi
-if [ "$has_gradients" = "1" ]; then
-    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/gradients/ExactGradients.kt"
-fi
 if [ "$has_clipboard" = "1" ]; then
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/clipboard/ExactClipboardWriter.kt" \
         "$root/modules/packages/clipboard/android/ClipboardText.kt"
@@ -981,9 +988,6 @@ if [ "$has_dialogs" = "1" ]; then
         "$root/android/hybrid/app/src/main/java/exact/android/dialogs/SheetDetentState.kt" \
         "$root/android/hybrid/app/src/main/java/exact/android/dialogs/SheetPredictiveBackState.kt"
 fi
-if [ "$has_field_sizing" = "1" ]; then
-    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/fields/GrowingField.kt"
-fi
 if [ "$has_routes" = "1" ]; then
     set -- "$@" "$host_dir"/predictiveback/*.kt
 fi
@@ -995,9 +999,6 @@ if [ "$has_local_calls" = 1 ]; then
 fi
 if [ "$has_native_views" = "1" ]; then
     set -- "$@" "$host_dir"/nativeviews/*.kt
-fi
-if [ "$has_fonts" = "1" ]; then
-    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/fonts/ExactFontRegistry.kt"
 fi
 if [ "$has_images" = "1" ]; then
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/symbols/ExactSymbolRenderer.kt"
@@ -1186,25 +1187,25 @@ compile_host() {
     if [ "$has_image_sizes" = 0 ]; then
         rm -f "$stage/classes/exact/android/images/ImageSizesStubKt.class" "$stage/classes/exact/android/images/ImageSizesStub.class"
     fi
-    rm -f "$stage/classes/exact/android/ImageEventsStubKt.class" \
-        "$stage/classes/exact/android/images/ImageResultsStubKt.class"
-    # The listener-free layout pan facade is inlined before D8.
-    rm -f "$stage/classes/exact/android/LayoutPanStubKt.class"
-    # The default activity base is a compile-time Kotlin type alias.
-    rm -f "$stage/classes/exact/android/SettingsStubKt.class" "$stage/classes/exact/android/ScrollSnapStubKt.class"
-    rm -f "$stage/classes/exact/android/orientation/ScreenActivityStubKt.class" \
-        "$stage/classes/exact/android/power/WakeActivityStubKt.class"
-    rm -f "$stage/classes/exact/android/StatusBarStubKt.class" "$stage/classes/exact/android/BoxShadowStubKt.class"
-    rm -f "$stage/classes/exact/android/PopoverStubKt.class"
-    rm -f "$stage/classes/exact/android/RoundedClipsStubKt.class" "$stage/classes/exact/android/VirtualHitTestStubKt.class" \
-        "$stage/classes/exact/android/InlineControlsStubKt.class"
-    rm -f "$stage/classes/exact/android/OpenUrlStubKt.class"
-    rm -f "$stage/classes/exact/android/ExactGradientsStubKt.class"
+    # These hold only constants, inlined functions or type aliases: no DEX needs them.
+    (
+        cd "$stage/classes/exact/android"
+        rm -f ImageEventsStubKt.class images/ImageResultsStubKt.class LayoutPanStubKt.class \
+            SettingsStubKt.class ScrollSnapStubKt.class orientation/ScreenActivityStubKt.class \
+            power/WakeActivityStubKt.class StatusBarStubKt.class BoxShadowStubKt.class \
+            PopoverStubKt.class RoundedClipsStubKt.class VirtualHitTestStubKt.class \
+            InlineControlsStubKt.class OpenUrlStubKt.class ExactGradientsStubKt.class \
+            ExactBackdropBlurStubKt.class CanvasEffectsKt.class SceneOverflowStubKt.class \
+            TextBoxStubKt.class TextDecorationStubKt.class TextDecorationKt.class CaretStubKt.class \
+            ExactPickerHostStubKt.class FieldCommandsStubKt.class ListRevealsStubKt.class \
+            ExactLocalCallsStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class \
+            ExactPageStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class \
+            MaterialBackdropStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \
+            InputEditTextStubKt.class GrowingFieldStubKt.class
+    )
     if [ "$has_field_commands$has_list_reveals" = "00" ]; then
         rm -f "$stage/classes/exact/android/SceneCommandsKt.class"
     fi
-    rm -f "$stage/classes/exact/android/SceneOverflowStubKt.class" "$stage/classes/exact/android/TextBoxStubKt.class"
-    rm -f "$stage/classes/exact/android/TextDecorationStubKt.class" "$stage/classes/exact/android/TextDecorationKt.class"
     if [ "$has_placement" = 0 ]; then
         rm -f "$stage/classes/exact/android/PlacementStubKt.class" \
             "$stage/classes/exact/android/PlacementStub.class" \
@@ -1215,20 +1216,6 @@ compile_host() {
         # facade class so D8 fallback builds also ship zero native-view or stub classes (P9).
         rm -f "$stage/classes/exact/android/ExactNativeViewHostStubKt.class"
     fi
-    rm -f "$stage/classes/exact/android/CaretStubKt.class" \
-        "$stage/classes/exact/android/ExactPickerHostStubKt.class" \
-        "$stage/classes/exact/android/FieldCommandsStubKt.class" \
-        "$stage/classes/exact/android/ListRevealsStubKt.class" \
-        "$stage/classes/exact/android/ExactLocalCallsStubKt.class" \
-        "$stage/classes/exact/android/OffsetWakeStubKt.class" \
-        "$stage/classes/exact/android/ExactWallClockStubKt.class" \
-        "$stage/classes/exact/android/ExactPageStubKt.class" \
-        "$stage/classes/exact/android/MotionPreferenceStubKt.class" \
-        "$stage/classes/exact/android/MaterialBackdropStubKt.class" \
-        "$stage/classes/exact/android/ChildOrderStubKt.class" \
-        "$stage/classes/exact/android/ExactControlsStubKt.class" \
-        "$stage/classes/exact/android/InputEditTextStubKt.class" \
-        "$stage/classes/exact/android/GrowingFieldStubKt.class"
     (cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
 }
 

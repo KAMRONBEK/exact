@@ -74,3 +74,20 @@ fn a_row_that_grows_after_a_contained_edit_does_not_lay_out_the_others() {
     let [work, _] = assert_fresh(list_in_a_port(60), &edits);
     assert!(work[5] * 4 < work[1], "{work:?}");
 }
+
+/// The item grew to 20, and is 10 wide without that, as in Chromium and Firefox.
+#[test]
+fn an_item_of_a_long_wrapping_row_that_no_longer_grows_gets_its_own_width() {
+    let item = |s| node(s, vec![node(sized(LengthValue::Auto, px(10.)), vec![])]);
+    let wide = |width| sized(px(width), LengthValue::Auto);
+    let grown = BoxStyle {
+        flex_grow: 1.,
+        ..wide(10.)
+    };
+    let row = BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        ..flex(FlexDirection::Row)
+    };
+    let items = (0..16).map(|i| item(if i == 0 { grown.clone() } else { wide(20.) }));
+    assert_fresh(node(row, items.collect()), &[Edit::Style(1, wide(10.))]);
+}

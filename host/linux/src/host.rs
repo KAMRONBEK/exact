@@ -33,6 +33,8 @@ mod dialogs;
 #[cfg(feature = "native-fields")]
 mod fields;
 mod follow;
+#[cfg(feature = "headless")]
+pub mod headless;
 pub mod height;
 mod mount;
 #[cfg(feature = "pointing")]
@@ -420,7 +422,7 @@ impl<C: Calls, H: Http> Host<C, H> {
         http: H,
         size: (u32, u32),
     ) -> Result<Self, String> {
-        let links = exact_core_link::dynamic_images(StyleColumn::Neutral);
+        let links = exact_core_link::dynamic_window(StyleColumn::Neutral, true);
         Self::boot_product(plan, url, calls, http, size, links)
     }
 }

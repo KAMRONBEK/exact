@@ -255,6 +255,9 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
             shapes.route_tabs.insert(row.name.clone());
         }
         if row.split {
+            shapes
+                .route_splits
+                .insert(row.name.clone(), shapes.route_splits.len());
             if row.notfound || row.presentation.is_some() {
                 return err(
                     "route-split-modal",
@@ -1363,13 +1366,7 @@ fn calls<'a>(file: &'a File, function: &str) -> Vec<&'a Expr> {
         roots.extend(row.fields.iter().map(|f| &f.value));
     }
     for c in file.components.iter().chain(file.members.iter()) {
-        roots.extend(
-            c.states
-                .iter()
-                .chain(&c.derives)
-                .chain(&c.provides)
-                .map(|b| &b.expr),
-        );
+        roots.extend(c.bindings().map(|b| &b.expr));
         for r in &c.resources {
             roots.extend(&r.args);
             roots.extend(r.gate.iter());
