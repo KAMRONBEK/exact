@@ -21,6 +21,7 @@ use exact_scene::Snapshot;
 /// - bit  `19`     (1 bit):  `content_sizing` (`0..=1`)
 /// - bit  `20`     (1 bit):  resolved caret colour follows the placeholder
 /// - bit  `21`     (1 bit):  effective dark scheme for the native editor
+/// - bit  `22`     (1 bit):  compositionend reader
 pub const CAP_MASK: u32 = 0x7;
 pub const KEYBOARD_SHIFT: u32 = 3;
 pub const KEYBOARD_MASK: u32 = 0x7;
@@ -296,6 +297,8 @@ pub fn encode_field_hints(
                 );
                 #[cfg(not(all(exact_scene_admission, exact_caret_color)))]
                 let caret: Option<u32> = None;
+                #[cfg(exact_composition)]
+                let packed = packed | ((h.editor_events & 2) << 21);
                 let packed = packed | (u32::from(caret.is_some()) * CARET_COLOURED_BIT);
                 #[cfg(any(exact_field_scheme, not(target_os = "android")))]
                 let packed = packed | (u32::from(dark) * DARK_FIELD_BIT);

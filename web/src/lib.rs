@@ -1072,7 +1072,13 @@ fn prepare_inner(
         long_list_hints,
         tx_docs,
         colds,
+        local_sites,
     } = out;
+    for (selected, node) in local_sites.into_iter().zip(plan.nodes.iter()) {
+        if !selected {
+            census.unshown(&node);
+        }
+    }
     census.css_sheet.finalize_files(
         &document_files,
         &mut files,

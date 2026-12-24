@@ -948,6 +948,31 @@ session_jni!(Java_exact_android_NativeMeasurement_report(
     )
 });
 
+#[cfg(all(exact_native, exact_composition))]
+session_jni!(Java_exact_android_CompositionNative_finish(
+    env, session: &mut Session,
+    revision: JLong,
+    node: JInt,
+    generation: JInt,
+    value: JString,
+    data: JString,
+    secure: JBoolean,
+    now_ms: JLong,
+) -> JBoolean, fallback(0) {
+    let Some(mut segment) = try_read_jstring_utf16(env, data) else { return 0 };
+    let Some(text) = try_read_jstring_utf16(env, value) else { return 0 };
+    let target = exact_scene::Target::new(revision as u64, node as u32, generation as u32);
+    let request = (segment.len() as u64) << 1 | u64::from(secure != 0);
+    segment.push_str(&text);
+    let event = exact_engine_api::Event::Native {
+        target,
+        kind: exact_scene::NativeEvent::CompositionEnd,
+        request,
+        value: segment,
+    };
+    u8::from(session.run_displayed(revision as u64, generation as u32, event.into(), now_ms.max(0) as u64, false))
+});
+
 session_jni!(Java_exact_android_Native_nativeEvent(
     env, session: &mut Session,
     revision: JLong,

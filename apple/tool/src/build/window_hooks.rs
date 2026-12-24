@@ -245,6 +245,7 @@ impl super::SwiftHooks {
         let root = crate::root();
         if self.window_host {
             sources.group("swift", &["Navigation", "ModalPresent"]);
+            sources.swift(self.back_history, "swift/HistoryPop");
             sources.swift(!self.account_view, "swift/WindowHost");
             sources.swift(self.route_split, "swift/SplitHost");
         }

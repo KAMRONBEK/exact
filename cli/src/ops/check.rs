@@ -6,7 +6,6 @@ use exact_apple_tool::admit as ios;
 use exact_core_plan::{AdmissionHost, AdmissionSite};
 use exact_diag::{ids, Applicability, Diagnostic, FileEdit, Fix, Id, Range, Replacement};
 use exact_op::{Outcome, Request};
-use exact_toolchain_api::DistributionProfile;
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -17,7 +16,7 @@ mod overlays;
 const CANVAS_ROTATION: &str =
     "On a view, text, image or button with no children, rotate around the z axis. Supply a finite number of degrees as in rotate=(distance * 5), choose between literal angles or omit rotate.";
 const ANDROID_DETENT: &str =
-    "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets.";
+    "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets. A modal route declares its heights as `detents=\"medium large\"`.";
 
 fn direct_profile(request: &Request) -> bool {
     request
@@ -690,17 +689,7 @@ fn check_report(
             );
         }
         if !is_origin {
-            findings.extend(admit::app_grants(&ctx));
-        }
-        if host == "android" && request.verb == "check" {
-            for (file, text, span) in map.modal_detents() {
-                let message =
-                    "Android does not yet apply the sheet heights declared on modal routes.";
-                let mut warning =
-                    Diagnostic::new(ids::CHECK_WARNING, message).actual("route.detents");
-                warning.range = locate(file, text, span);
-                findings.push(warning);
-            }
+            findings.extend(admit::app_module(&ctx, request.verb));
         }
         let previous = findings.len();
         let mut refuse = |message: String, key: Option<String>, hint: Option<String>, sites| {

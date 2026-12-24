@@ -533,6 +533,9 @@ pub(crate) fn admit_static(
 ) -> Result<(), Box<Diagnostic>> {
     let routed = plan.router.map(|_| plan.unselected());
     for (site, node) in plan.view_nodes() {
+        if plan.facts.route_arms.is_some() && !crate::regions::emitted_node(plan, &node) {
+            continue;
+        }
         if let Some(probe) = &routed {
             crate::bindings::styles::static_route_lengths(probe, &node, census);
         }

@@ -27,9 +27,9 @@ pub(super) fn read_entry(root: &Path) -> std::io::Result<String> {
     std::fs::read_to_string(path)
 }
 
-/// Desktop checks already compile the module. Mobile and preview checks need
-/// only the entry declaration, even on a machine without TypeScript tools.
-pub(super) fn app_grants(ctx: &AdmissionContext<'_>) -> Option<Diagnostic> {
+/// Check grants before invoking the compiler so a refusal keeps its source
+/// range even on a machine without the TypeScript tools.
+pub(super) fn app_module(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagnostic> {
     if !matches!(ctx.host, "ios" | "android" | "preview")
         || !exact_core_plan::has_app_sources(ctx.plan)
     {
@@ -45,13 +45,32 @@ pub(super) fn app_grants(ctx: &AdmissionContext<'_>) -> Option<Diagnostic> {
         Ok(source) => source,
         Err(e) => return Some(Diagnostic::new(ids::CHECK_FINDING, format!("{file}: {e}"))),
     };
-    let error = exact_js_ts_build::check_app_grants(&source).err()?;
-    let range = Range::in_text(file, &source, error.range.start, error.range.end);
-    Some(
-        Diagnostic::new(ids::CHECK_FINDING, error.message)
-            .actual("contract-ts-grants")
-            .range(range),
-    )
+    if let Err(error) = exact_js_ts_build::check_app_grants(&source) {
+        let range = Range::in_text(file, &source, error.range.start, error.range.end);
+        return Some(
+            Diagnostic::new(ids::CHECK_FINDING, error.message)
+                .actual("contract-ts-grants")
+                .range(range),
+        );
+    }
+    // `check_standalone` already requires the compiler for a data actor.
+    if ctx.host != "ios"
+        || verb != "check"
+        || ctx
+            .map
+            .admitted_manifest()
+            .is_some_and(|(m, _)| m.data_actor().is_some())
+    {
+        return None;
+    }
+    if let Err(e) = exact_js_ts_build::Tools::resolve() {
+        let message = format!(
+            "Skipped compiling app.ts. The standalone iOS build requires the TypeScript tools. {e}"
+        );
+        return Some(Diagnostic::new(ids::CHECK_WARNING, message).actual(e.code()));
+    }
+    let message = exact_apple_tool::build::actor::check(ctx.plan, ctx.map).err()?;
+    Some(Diagnostic::new(ids::CHECK_FINDING, message))
 }
 
 pub(super) fn check_source_fix(host: &str) -> Fix {
@@ -87,6 +106,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "value.style.control_size" => exact_apple_tool::admit::CONTROL_SIZE_HINT,
         "style.control_size" => "Omit `-exact-control-size` to use the default size for this control.",
         "handlers.event.paste" => "Use `input` or `change` to read the updated field value, including pasted text.",
+        "prop.decorations" => "Omit `decorations` to keep the plain editable text on this host.",
         "value.SwipeActions" => "Use explicit action buttons on this host. SwipeActions requires iOS or macOS.",
         "node.Audio" => "Omit audio from this entry. Use audio on the web or in a standalone iOS app.",
         "prop.audiovisualBackgroundPlaybackPolicy" => "Remove audiovisualBackgroundPlaybackPolicy from this entry. Background video playback requires a standalone iOS app.",

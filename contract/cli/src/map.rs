@@ -372,14 +372,6 @@ impl SourceMap {
         Some((self.sources.path(span), text, span))
     }
 
-    /// The selected detent fields of modal routes in the admission map.
-    pub fn modal_detents(&self) -> impl Iterator<Item = (&Path, &str, Span)> {
-        self.sites
-            .modal_detents
-            .iter()
-            .filter_map(|&span| self.source_at(span))
-    }
-
     /// The declaration that selected the collection port, in its original source.
     pub fn collection_source(&self) -> Option<(&Path, &str, Span)> {
         self.source_at(self.collection.as_ref()?.declaration)

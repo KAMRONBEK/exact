@@ -216,6 +216,7 @@ pub(super) fn startup(
     *header += "#include \"Origin.h\"\n";
     *header += C_HEADER;
     *header += "bool exact_account_view_back(void *);\n\
+        bool exact_account_view_traverse(void *, ExactSceneAcknowledgement, uint32_t, uint64_t, uint64_t);\n\
         bool exact_account_view_dismiss_modal(void *, uint64_t, uint32_t);\n\
         int32_t exact_account_view_set_modal_bounds(void *, uint32_t, float, float);\n\
         const uint8_t *exact_account_view_url(void *, size_t *);\n";

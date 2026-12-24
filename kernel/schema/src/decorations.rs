@@ -2,6 +2,13 @@
 //! share these UTF-16 reconciliation rules; painting, and deferring it while
 //! text is composed, stay with the host's field.
 
+use alloc::{string::String, vec::Vec};
+
+/// The saturating cast truncates fractions and clips finite offsets to the UTF-16 index range.
+pub fn offset(value: f64) -> Option<u32> {
+    value.is_finite().then_some(value as u32)
+}
+
 /// A half-open source range in UTF-16 code units.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Range {
@@ -174,6 +181,7 @@ fn utf16_len(value: &str) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec;
 
     fn range(start: u32, end: u32) -> Range {
         Range { start, end }

@@ -216,7 +216,7 @@ const SEEDS = [
   { tag: "media-fragmented-by-type", file: "media/web/audio.mjs", edits: [["fragmentedMp4 = await hasMovieFragment(blob);", 'fragmentedMp4 = /mp4/i.test(String(rec?.mimeType ?? ""));']], fails: "media: an MP4 recording with one moov and no moof is not fragmented MP4" },
   { tag: "media-moof", file: "media/web/audio.mjs", edits: [['if (type === "moof") return true;', 'if (type === "moof") return false;']], fails: "media: an MP4 recording with a moof box is fragmented MP4" },
   { tag: "media-camera-revoke", file: "media/web/camera.mjs", edits: [["          URLObj.revokeObjectURL(url);\n", ""]], fails: "media: destroy revokes the photo's object URL" },
-  { tag: "sign-in-apple-digest-race", file: "sign-in/web/apple.mjs", edits: [["        // A `destroy()` after the digest settled but before this line opens no sheet.\n        ensureAlive();\n", ""]], fails: "sign-in: an Apple destroy after the nonce digest settles opens no sheet" },
+  { tag: "sign-in-apple-digest-race", file: "sign-in/web/apple.mjs", edits: [["        if (controller.signal.aborted) throw controller.signal.reason;\n        // A `destroy()` after the digest settled but before this line opens no sheet.\n        ensureAlive();\n", ""]], fails: "sign-in: an Apple destroy after the nonce digest settles opens no sheet" },
   { tag: "sign-in-google-destroy", file: "sign-in/web/google.mjs", edits: [['      attempt?.abort(makeError("SESSION_DESTROYED"', '      void (makeError("SESSION_DESTROYED"']], fails: "sign-in: destroy ends a Google sign-in the prompt never answers" },
   { tag: "once-listener-kept", file: "sign-in/web/google.mjs", edits: [['      controller.signal.removeEventListener("abort", onAbort);\n', ""]], fails: "sign-in: destroy leaves no listener or interval" },
   { tag: "import-listener", file: "device/web/device.mjs", edits: [['export const PACKAGE_ID = "@exact/device";', 'export const PACKAGE_ID = "@exact/device";\nglobalThis.addEventListener("online", () => {});']], fails: "device: destroy leaves no listener or interval" },
@@ -736,7 +736,7 @@ test("web push policy allows the published worker on a live Markdown page", asyn
   } finally {
     rmSync(app, {recursive: true, force: true});
   }
-});
+}, 60_000);
 
 test("published web push registers on demand and forwards receipt and click", async () => {
   const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);

@@ -202,22 +202,22 @@ pub(crate) fn needs_turns(plan: &Plan) -> bool {
         probe
             .slots
             .extend((0..plan.slots.len() as u32).map(|id| (id, Expr::Unit)));
-        let binding_needs_turns = plan.view_nodes().any(|(_, node)| {
-            // Each document chooses the writer of its own head (head::action_script).
-            if node.node_type == NodeType::Head as u8 {
-                return false;
-            }
-            crate::plan::bindings(plan, &node).any(|b| {
-                b.kind == BindingKind::Prop
-                    && depends(plan, b.expr)
-                    && !crate::projection::props::fixed_markup(plan, &node, &b)
-                    && crate::regions::emitted_node(plan, &node)
-                    && probe.binding(plan, &node, &b).is_err()
+        if !plan.facts.local_actions {
+            return crate::bindings::changing_props(plan)
+                .any(|(node, b)| probe.binding(plan, &node, &b).is_err())
+                || crate::regions::emitted_handlers(plan)
+                    .any(|id| probe.handler(plan, id).is_err());
+        }
+        // A sibling can have a scalar action but a label only turns can update.
+        let mut census = crate::census::Census::default();
+        plan.view_nodes()
+            .filter(|(_, node)| {
+                node.node_type != NodeType::Head as u8 && crate::regions::emitted_node(plan, node)
             })
-        });
-        binding_needs_turns
-            || plan.router.is_none()
-                && crate::regions::emitted_handlers(plan).any(|id| probe.handler(plan, id).is_err())
+            .any(|(site, _)| {
+                probe.node(plan, NodesId(site as u32), "", None, false, &mut census);
+                !census.refusals.is_empty()
+            })
     })
 }
 
@@ -245,7 +245,9 @@ impl Active {
         let mut marked = false;
         for id in node.bindings.iter() {
             let binding = plan.binding(id);
-            if crate::projection::props::fixed_markup(plan, &node, &binding) {
+            if crate::projection::props::fixed_markup(plan, &node, &binding)
+                || plan.facts.local_actions && !depends_on_route(plan, binding.expr)
+            {
                 census.record(format!("binding {}", id.0), "markup");
                 continue;
             }
@@ -349,83 +351,65 @@ impl Active {
     }
 
     fn handler(&mut self, plan: &Plan, id: HandlersId) -> Result<Handler, String> {
+        use events::Carried::{Control, Key, Text};
         let handler = plan.handler(id);
         let event = events::admit(handler.event)?;
         let action = plan.action(handler.action);
+        let single_param = || plan.param(action.params.iter().next().unwrap());
+        let lower = |code, args: &[Expr], site: &str| {
+            live(plan, code, Some(args))
+                .map_err(|why| format!("{site}: {}", crate::lowering::refusals(plan, code, why)))
+        };
         let mut checks = Vec::new();
         let mut argument = None;
-        let uses = || {
-            crate::active::walk(plan, vec![action.body])
-                .iter()
-                .filter(|i| i.op == Opcode::LoadParam && i.args[0] == 0)
-                .count()
+        let mut parameter = |value: Expr, staging: Vec<Stage>, name: Option<String>| {
+            let repeated = || {
+                walk(plan, vec![action.body])
+                    .iter()
+                    .filter(|i| i.op == Opcode::LoadParam && i.args[0] == 0)
+                    .nth(1)
+                    .is_some()
+            };
+            if staging.is_empty() && name.is_none() && !repeated() {
+                return vec![value];
+            }
+            let captured = Expr::Parameter(Rc::new(value.clone()), name.is_some());
+            argument = Some(Argument {
+                value,
+                staging,
+                name,
+            });
+            vec![captured]
         };
-        let args = match (
-            handler.args.len,
-            action.params.len,
-            handler.event == EventKind::Input,
-        ) {
+        let input = handler.event == EventKind::Input;
+        let args = match (handler.args.len, action.params.len, input) {
             (0, 0, false) => vec![],
             (1, 1, false) => {
                 let code = plan.arg(handler.args.iter().next().unwrap()).expr;
-                let body = live(plan, code, Some(&[])).map_err(|why| {
-                    format!(
-                        "an event handler argument: {}",
-                        crate::lowering::refusals(plan, code, why)
-                    )
-                })?;
-                if !body.writes.is_empty() {
-                    return Err("an event handler argument writes state".into());
-                }
+                let body = lower(code, &[], "an event handler argument")?;
+                reject_if(
+                    !body.writes.is_empty(),
+                    "an event handler argument writes state",
+                )?;
                 checks.extend(body.checks);
-                let param = plan.param(action.params.iter().next().unwrap());
+                let param = single_param();
                 let name = plan.str(param.name);
                 let name = (!name.starts_with('@')
                     && numeric(plan, param.ty)
                     && body.value.arithmetic()
                     && !body.value.finite_by_construction())
                 .then(|| name.to_owned());
-                if !body.staging.is_empty() || name.is_some() || uses() > 1 {
-                    let value = body.value;
-                    let captured = Expr::Parameter(Rc::new(value.clone()), name.is_some());
-                    argument = Some(Argument {
-                        value,
-                        staging: body.staging,
-                        name,
-                    });
-                    vec![captured]
-                } else {
-                    vec![body.value]
-                }
+                parameter(body.value, body.staging, name)
             }
             (0, 1, _)
-                if matches!(
-                    event.carried,
-                    events::Carried::Text | events::Carried::Control | events::Carried::Key
-                ) && plan
-                    .type_(plan.param(action.params.iter().next().unwrap()).ty)
-                    .kind
-                    == exact_plan::TypeKind::String =>
+                if matches!(event.carried, Text | Control | Key)
+                    && plan.type_(single_param().ty).kind == TypeKind::String =>
             {
-                if uses() > 1 {
-                    argument = Some(Argument {
-                        value: Expr::Input,
-                        staging: Vec::new(),
-                        name: None,
-                    });
-                    vec![Expr::Parameter(Rc::new(Expr::Input), false)]
-                } else {
-                    vec![Expr::Input]
-                }
+                parameter(Expr::Input, Vec::new(), None)
             }
             _ => return Err("an event handler beyond one scalar parameter".into()),
         };
-        let body = live(plan, action.body, Some(&args)).map_err(|why| {
-            format!(
-                "an event handler: {}",
-                crate::lowering::refusals(plan, action.body, why)
-            )
-        })?;
+        let body = lower(action.body, &args, "an event handler")?;
         if !matches!(body.value, Expr::Unit) || body.writes.is_empty() {
             return Err("an event handler needs state assignments".into());
         }
@@ -1361,6 +1345,15 @@ pub(crate) fn stores(plan: &Plan, bodies: Vec<Code>, mutations: bool) -> BTreeSe
 pub(crate) fn depends(plan: &Plan, code: Code) -> bool {
     !access(plan, code, Opcode::LoadSlot).is_disjoint(writable(plan))
 }
+
+pub(crate) fn depends_on_route(plan: &Plan, code: Code) -> bool {
+    let writes = plan
+        .facts
+        .validation_writes
+        .get_or_init(|| stores(plan, crate::regions::codes(plan), false));
+    !access(plan, code, Opcode::LoadSlot).is_disjoint(writes)
+}
+
 pub(crate) fn changing_regions(plan: &Plan) -> bool {
     // The resource runtime already observes its gates and arguments. Only local
     // reads in the region itself or a derive require the transaction runtime.

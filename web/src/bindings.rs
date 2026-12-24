@@ -41,6 +41,33 @@ pub(crate) fn direct_prop(
     }
 }
 
+/// Properties a turn can change, except in a head: each document chooses the
+/// writer of its own (head::action_script).
+pub(crate) fn changing_props<'a>(
+    plan: &'a Plan<'_>,
+) -> impl Iterator<Item = (exact_plan::NodesRow, exact_plan::BindingsRow)> + 'a {
+    use exact_kernel_style::NodeType;
+    plan.view_nodes()
+        .filter(|(_, node)| node.node_type != NodeType::Head as u8)
+        .flat_map(move |(_, node)| {
+            crate::plan::bindings(plan, &node)
+                .filter(move |b| {
+                    b.kind == exact_plan::BindingKind::Prop
+                        && crate::active::depends(plan, b.expr)
+                        && !crate::projection::props::fixed_markup(plan, &node, b)
+                        && crate::regions::emitted_node(plan, &node)
+                })
+                .map(move |b| (node, b))
+        })
+}
+
+/// Whether a changing property has no direct writer, whatever its expression.
+pub(crate) fn lacks_direct_writer(plan: &Plan) -> bool {
+    changing_props(plan).any(|(node, b)| {
+        exact_kernel_style::PropId::from_wire(b.id).is_some_and(|id| !direct_prop(plan, &node, id))
+    })
+}
+
 pub(crate) fn length(binding: &exact_plan::BindingsRow) -> bool {
     use crate::projection::styles::{disposition, Disposition, Printer};
     binding.kind == exact_plan::BindingKind::Style
@@ -799,7 +826,7 @@ pub(crate) fn hidden(
     if plan.router.is_some() && navigation {
         deps.push("nav".into());
     }
-    let shown = if split {
+    let mut shown = if split {
         "shown".to_owned()
     } else {
         let inert = inert
@@ -811,6 +838,13 @@ pub(crate) fn hidden(
         visit: members::visit(plan, &node, scope),
         ..Default::default()
     };
+    // A detail can be on top while its primary pane still reads live bindings.
+    if let Some((_, depth)) = membership.visit.filter(|_| !split && plan.reads_split()) {
+        let item = scope
+            .item(depth, scope.uses_route_frames(plan))
+            .ok_or("Split visit is outside its stack")?;
+        shown.push_str(&format!("||routeSplitVisible({item})"));
+    }
     let collect = |membership: &mut members::Membership| {
         members::tree(plan, Some(NodesId(id as u32)), node.arm, scope, membership)
             .map(|(rows, _)| format!("[{}]", rows.join(",")))

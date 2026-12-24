@@ -816,8 +816,8 @@
         "presents-dialog-before-apply"
       ],
       "infrastructure": false,
-      "find": "    #endif\n    seedCanvasRevision(&revision)\n    let applyStops = pendingSheetStops(self, revision)\n    do {\n",
-      "replace": "    #endif\n    #if DEVELOPMENT\n      if revision.header.whole == 0\n        && [\"wrong-base\", \"drops-refusal\", \"accepts-wrong-base\", \"keeps-failure\"].contains(seed)\n      {\n        revision = Revision(exact_revision_wrong_base(revision.raw)!)\n      }\n    #endif\n    seedCanvasRevision(&revision)\n    let applyStops = pendingSheetStops(self, revision)\n    #if DIALOG_COMMANDS && DEVELOPMENT\n      let earlyDialogAck =\n        seeded(\"presents-dialog-before-apply\") && revision.header.whole == 0\n        && {\n          let h = revision.header\n          var ack = ExactSceneAcknowledgement(\n            session: h.session, revision: h.revision, generation: h.generation)\n          return dialogues.acknowledge(session, &ack)\n        }()\n    #endif\n    do {\n"
+      "find": "    #endif\n    seedCanvasRevision(&revision)\n    let intersections = pendingIntersections(self, revision)\n    let applyStops = pendingSheetStops(self, revision)\n    do {\n",
+      "replace": "    #endif\n    #if DEVELOPMENT\n      if revision.header.whole == 0\n        && [\"wrong-base\", \"drops-refusal\", \"accepts-wrong-base\", \"keeps-failure\"].contains(seed)\n      {\n        revision = Revision(exact_revision_wrong_base(revision.raw)!)\n      }\n    #endif\n    seedCanvasRevision(&revision)\n    let intersections = pendingIntersections(self, revision)\n    let applyStops = pendingSheetStops(self, revision)\n    #if DIALOG_COMMANDS && DEVELOPMENT\n      let earlyDialogAck =\n        seeded(\"presents-dialog-before-apply\") && revision.header.whole == 0\n        && {\n          let h = revision.header\n          var ack = ExactSceneAcknowledgement(\n            session: h.session, revision: h.revision, generation: h.generation)\n          return dialogues.acknowledge(session, &ack)\n        }()\n    #endif\n    do {\n"
     },
     {
       "file": "ApplierTake.swift",
@@ -2161,8 +2161,8 @@
         "wrong-pop-outlet"
       ],
       "infrastructure": false,
-      "find": "        let count = Int(dismissModal?.1 ?? 1)\n        for _ in 0..<max(1, count) { sink(outlet) }\n        return\n",
-      "replace": "        let count = Int(dismissModal?.1 ?? 1)\n        for _ in 0..<max(1, count) { sink(seed == \"wrong-pop-outlet\" ? outlet &+ 1 : outlet) }\n        return\n"
+      "find": "        for _ in 0..<max(1, count) { sink(outlet) }\n",
+      "replace": "        for _ in 0..<max(1, count) { sink(seed == \"wrong-pop-outlet\" ? outlet &+ 1 : outlet) }\n"
     },
     {
       "file": "ModalPresent.swift",

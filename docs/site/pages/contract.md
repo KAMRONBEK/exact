@@ -66,14 +66,14 @@ mkdir -p target/site
 
 Cargo puts the program in `target/debug/exact`. The option `-p exact-cli` selects the package, `--bin exact` selects the program and `--locked` keeps the dependency versions in `Cargo.lock`. For `mkdir`, `-p` creates any missing folders and leaves existing ones in place.
 
-Next, build the web pages. If you've already built this example, choose a new output name such as `counter2`. Use that name for the output folder, the JSON file and the folder you serve.
+Next, build the web pages. To build them again after an edit, run the same command.
 
 ```sh
 target/debug/exact --static-web build apps/web-fixture/counter --out target/site/counter --json > target/site/counter.json
 ```
 
 - `--static-web build` turns the app in `apps/web-fixture/counter` into files a browser can load.
-- `--out target/site/counter` names a new folder for those files.
+- `--out target/site/counter` names the folder for those files.
 - `--json` prints a build report. The shell's `>` saves it as `target/site/counter.json` beside the folder.
 
 Start the local server.
@@ -735,9 +735,11 @@ On the web, use `replace` to change a filter in the current visit. If the visit 
 
 `path("recipe", name)` builds a location from a route's name and its parameters. To read the current screen, use `top(nav)` (its `name`, `url`, `id` and `params`), `stack(nav)`, `depth(nav)`, `searchParam(entry, "q")` for a query value, and `fragment(entry)` for the text after `#`. `tab name "/path"` lines declare tabs, each with its own stack of screens. Run `contract vocab screen` and `contract vocab tabs` for the layouts that the hosts expect.
 
-On iOS, macOS and Linux, and in an app with [its own Windows host](platforms/windows.md#build-an-app-with-its-own-windows-host), use `splitCollapsed(nav, "home")` to tell whether the panes share one column. The second argument must be the literal name of a split route. For example, with `home "/" split Shortcuts width=320 empty=Inbox:`, show the list in `Shortcuts` when the result is true. When the panes are side by side, `empty=Inbox` supplies the detail before selection.
+On the web, iOS, macOS and Linux, and in an app with [its own Windows host](platforms/windows.md#build-an-app-with-its-own-windows-host), use `splitCollapsed(nav, "home")` to tell whether the panes share one column. The second argument must be the literal name of a split route. For example, with `home "/" split Shortcuts width=320 minWidth=700 empty=Inbox:`, show the list in `Shortcuts` when the result is true. When the panes are side by side, `empty=Inbox` supplies the detail before selection.
 
-Read the value in the view or write `derive collapsed = splitCollapsed(nav, "home")`. Root state initializers and route guards run too early to read it, even through a function or a derive. The value follows changes in window width, size class and display segments. Hiding the sidebar leaves it unchanged. On iOS, build a standalone app so UIKit links the split presenter.
+Read the value in the view or write `derive collapsed = splitCollapsed(nav, "home")`. Root state initializers and route guards run too early to read it, even through a function or a derive. The value follows changes in window width, size class and display segments. Dragging the divider or hiding the sidebar leaves it unchanged. On iOS, build a standalone app so UIKit links the split presenter.
+
+On the web, each document or embedded app measures its own split outlet. In this example, on a single display segment, the value becomes false when the outlet reaches 700 CSS pixels. If the published HTML shows one column, it keeps that layout until the script can update both panes together. A fragment has no split outlet.
 
 ### Sheets, alerts and menus
 

@@ -12,7 +12,7 @@ desktop = ["exact-core-plan/scroll-spacing", "exact-core-plan/text-export", "exa
 exact-core-fetch = { path = "../core-fetch" }
 exact-core-layout = { path = "../core-layout" }
 exact-core = { path = "../core" }
-exact-kernel-style = { path = "../../kernel/style" }
+exact-kernel-style = { path = "../../kernel/style", features = ["decoration-styles"] }
 exact-motion = { path = "../../motion" }
 exact-num = { path = "../../num" }
 exact-core-plan = { path = "../core-plan" }

@@ -235,14 +235,25 @@ fn literal_role(plan: &Plan, name: &str) -> Option<[u32; 2]> {
     literal_pair(patch.text_color)
 }
 
-fn literal_pair(colour: ColorValue) -> Option<[u32; 2]> {
+pub(super) fn literal_pair(colour: ColorValue) -> Option<[u32; 2]> {
     fixed_or_pair(colour, |c| [c; 2], core::convert::identity)
+}
+
+pub(super) fn theme_colour_value<'p>(plan: &'p Plan, name: &str) -> Option<&'p str> {
+    exact_core_plan::theme_colour_with(plan, name, |css| {
+        exact_kernel_style::Color::parse(css).is_some()
+            || matches!(
+                ColorValue::parse_light_dark(css),
+                Some(ColorValue::LightDark(..) | ColorValue::Wide(_))
+            )
+    })
 }
 
 fn fixed_or_pair<T>(colour: ColorValue, fixed: fn(u32) -> T, pair: fn([u32; 2]) -> T) -> Option<T> {
     match colour {
         ColorValue::Fixed(c) => Some(fixed(c.0)),
         ColorValue::LightDark(l, d) => Some(pair([l.0, d.0])),
+        ColorValue::Wide(_) => fixed_or_pair(colour.fallback(), fixed, pair),
         _ => None,
     }
 }
@@ -374,10 +385,11 @@ fn set(
         let mut colors = Vec::new();
         for color in &palette.0 {
             colors.push(match *color {
-                ColorValue::Fixed(c) => [c.0, c.0, 0],
-                ColorValue::LightDark(l, d) => [l.0, d.0, 0],
                 ColorValue::Role(role) => palette_role(plan, role)?,
-                _ => return None,
+                c => {
+                    let [l, d] = literal_pair(c)?;
+                    [l, d, 0]
+                }
             });
         }
         return Some(Declaration::Palette(colors.into()));
@@ -485,7 +497,7 @@ fn set(
     }
     let ink = value
         .as_str()
-        .filter(|_| id == K::TextColor)
+        .filter(|_| matches!(id, K::TextColor | K::PlaceholderColor))
         .and_then(|name| (super::THEME.colour)(plan, name))
         .map(Value::str);
     let value = ink.as_ref().unwrap_or(value);
@@ -560,13 +572,11 @@ fn set(
         K::TextColor => match patch.text_color {
             ColorValue::Role(id) if allow_roles => StyleValue::ColorRole(id + 1),
             ColorValue::Role(id) => StyleValue::ColorPair(resolve_role_pair(plan, id)?),
-            c => {
-                let literal = match c {
-                    ColorValue::Wide(_) => c.fallback(),
-                    _ => platform_fallback(c)?,
-                };
-                fixed_or_pair(literal, StyleValue::Color, StyleValue::ColorPair)?
-            }
+            c => fixed_or_pair(
+                platform_fallback(c)?,
+                StyleValue::Color,
+                StyleValue::ColorPair,
+            )?,
         },
         K::PointerEvents => match patch.get(id) {
             RowValue::Enum(word @ ("auto" | "none")) => {
@@ -835,6 +845,14 @@ pub(super) fn unsets(id: u16, value: &Value) -> bool {
     })
 }
 
+pub(super) fn bind_profiles(plan: &Plan) -> exact_kernel_style::style::profiled::DeclarationScope {
+    exact_kernel_style::style::profiled::declarations(
+        plan.profiles
+            .iter()
+            .map(|r| (plan.str(r.name), plan.str(r.src), plan.str(r.intent))),
+    )
+}
+
 /// Parse one style binding of `plan` into `patch` without depending on `exact-runner`.
 pub(super) fn set_binding_style(
     patch: &mut exact_kernel_style::StyleProps,
@@ -860,14 +878,8 @@ pub(super) fn set_binding_style(
             .windows(8)
             .any(|w| w.eq_ignore_ascii_case(b"color(--"))
     });
-    let _profiles =
-        (has_profile_fn || (!plan.theme.is_empty() && !plan.profiles.is_empty())).then(|| {
-            style::profiled::declarations(
-                plan.profiles
-                    .iter()
-                    .map(|r| (plan.str(r.name), plan.str(r.src), plan.str(r.intent))),
-            )
-        });
+    let _profiles = (has_profile_fn || (!plan.theme.is_empty() && !plan.profiles.is_empty()))
+        .then(|| bind_profiles(plan));
     let _theme = (!plan.theme.is_empty() && value.is_str()).then(|| theme_batch::bind(plan));
     let style = StyleId::from_bit(u32::from(binding.id)).ok_or(())?;
     let input = match value {

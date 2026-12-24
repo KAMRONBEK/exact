@@ -458,6 +458,11 @@ grow = [
   [16, "Gesture sessions follow the system motion preference so a swipe tracks the finger and reaches its release target immediately when reduced motion is on."],
   [46, "Apps can disable a group of controls while keeping the first legend usable and applying each control’s enabled state to styles, keyboard navigation and submission."],
   [17, "Routed pages share removed row paths when they have no local state and include the saved reply scan only when a cold patch needs it."],
+  [46, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
+  [25, "Each built page keeps values written only on other pages in its HTML and chooses a script that can update its own labels after a press."],
+  [102, "A shared library screen can switch between its list and sidebar shortcuts as the web outlet changes size while keeping the selected detail."],
+  [15, "Web pages keep the components of a column current and draw those of a pointer condition in their place."],
+  [1, "The web host reserves the data word that carries a routed form's preferred width."],
 ]
 
 [[piece]]
@@ -622,6 +627,7 @@ grow = [
   [105, "An app with local Swift providers can reuse its iOS simulator executable across compatible Contract edits and see which native input requires a new link."],
   [67, "The CLI names openBrowser when a chosen host cannot present a source link and preserves build requirements for apps that only list the package."],
   [1, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
+  [17, "The iOS check compiles named TypeScript sources as the standalone build does and warns when the tools are missing."],
 ]
 
 [[piece]]
@@ -758,6 +764,9 @@ grow = [
   [1, "A card can tilt and move from one drag sample while the Windows checker tells authors to omit rotation where it cannot be drawn."],
   [20, "Apps get the source location and remedy for each unsupported video setting while Mac builds preserve other linker errors and iOS plans distinguish a missing player from an unsupported setting."],
   [8, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
+  [22, "Check that an iOS app selects one approved call transport and keeps the recorder and video player from taking over its audio session."],
+  [7, "Standalone UIKit apps can request icons as rows enter a scroll view or sheet, discard readings from recycled rows and retry busy workers while shared hosts explain which build supports the handler."],
+  [7, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
 ]
 
 [[piece]]
@@ -1644,6 +1653,11 @@ grow = [
   [25, "Gesture sessions follow the system motion preference so a swipe tracks the finger and reaches its release target immediately when reduced motion is on."],
   [235, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
   [2, "Record a front-camera take with microphone audio on iOS. Write both tracks to one MP4 on the capture clock."],
+  [14, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
+  [136, "Keyed iOS stacks can return to the selected Back menu visit with its scroll position intact while respecting shared Back controls and leaving the UIKit handler out of Mac apps."],
+  [3, "Check that an iOS app selects one approved call transport and keeps the recorder and video player from taking over its audio session."],
+  [414, "Standalone UIKit apps can request icons as rows enter a scroll view or sheet, discard readings from recycled rows and retry busy workers while shared hosts explain which build supports the handler."],
+  [203, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
 ]
 
 [[piece]]
@@ -2561,6 +2575,13 @@ grow = [
   [23, "An app can read the final value of a native macOS alert checkbox on confirmation while an enabled action still runs if the checkbox becomes unavailable."],
   [246, "Android apps follow device and local colours in editable fields, keep valid paint after refused updates and read current motion preferences when reopening a window."],
   [29, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
+  [8, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
+  [5, "A shared library screen can switch between its list and sidebar shortcuts as the web outlet changes size while keeping the selected detail."],
+  [9, "Modal routes with declared heights open as Material bottom sheets on Android."],
+  [78, "Keyed iOS stacks can return to the selected Back menu visit with its scroll position intact while respecting shared Back controls and leaving the UIKit handler out of Mac apps."],
+  [2, "Standalone UIKit apps can request icons as rows enter a scroll view or sheet, discard readings from recycled rows and retry busy workers while shared hosts explain which build supports the handler."],
+  [218, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
+  [109, "Native apps resolve fixed Forma colours in both appearances, update text and paint together and preserve sharp transitions in gradients with wide-colour stops."],
 ]
 
 [[piece]]
@@ -3907,6 +3928,8 @@ grow = [
   [41, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
   [113, "Android apps follow device and local colours in editable fields, keep valid paint after refused updates and read current motion preferences when reopening a window."],
   [39, "Gesture sessions follow the system motion preference so a swipe tracks the finger and reaches its release target immediately when reduced motion is on."],
+  [28, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
+  [227, "Modal routes with declared heights open as Material bottom sheets on Android."],
 ]
 
 [[piece]]
@@ -4423,6 +4446,7 @@ grow = [
   [49, "Desktop apps can highlight a matching word across wrapped lines and writing directions while preserving each text run’s colour, opacity and spacing."],
   [4, "A Windows app opens each window from the plan it inspected when it loaded, and text drawn by the system still finds every pixel of a frame that was one colour."],
   [17, "The plan runner checks a plan, and a field's label, length limit and first value, without opening a window. A web picture that finishes loading wakes the window of an app without data requests."],
+  [4, "Leave hidden text out of names and button captions. On Windows, a list row takes its name from the text inside it when it has no label."],
 ]
 
 [[piece]]
@@ -5232,6 +5256,8 @@ grow = [
   [12, "Gesture sessions follow the system motion preference so a swipe tracks the finger and reaches its release target immediately when reduced motion is on."],
   [28, "Press a macOS control with the click that activates its window. A click on a button in an inactive window only activated the window, so the button needed a second click."],
   [183, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
+  [140, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
+  [1, "Keyed iOS stacks can return to the selected Back menu visit with its scroll position intact while respecting shared Back controls and leaving the UIKit handler out of Mac apps."],
 ]
 
 [[piece]]

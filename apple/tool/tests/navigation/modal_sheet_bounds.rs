@@ -42,6 +42,7 @@ const MODAL_BOUNDS_HARNESS: &str = concat!(
     "\n",
     include_str!("InspectorTransfer.swift"),
     "\n",
+    include_str!("ModalStack.swift"),
     include_str!("ModalBoundsHarness.swift"),
     "\n",
     include_str!("ModalBoundsAnimator.swift"),
@@ -362,7 +363,8 @@ fn modal_page_sheet_reports_container_bounds_across_presentation_and_detent_resi
 ) -> exact_apple_tool::Result<()> {
     let swift_dir = repo_root().join("apple/swift");
     let applier_src = fs::read_to_string(swift_dir.join("Applier.swift")).unwrap();
-    let nav_src = fs::read_to_string(swift_dir.join("Navigation.swift")).unwrap();
+    let nav_src = fs::read_to_string(swift_dir.join("Navigation.swift")).unwrap()
+        + &fs::read_to_string(swift_dir.join("HistoryPop.swift")).unwrap();
     let modal_src = fs::read_to_string(swift_dir.join("ModalPresent.swift")).unwrap();
     let app_src = fs::read_to_string(swift_dir.join("App.swift")).unwrap();
     let anim_helpers_src = super::applier_helpers::extract_applier_animation_helpers(&applier_src);

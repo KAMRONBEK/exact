@@ -86,7 +86,10 @@ pub const DYNAMIC: Links = Links {
             })
         },
     )),
-    theme: Some(development::dynamic_theme(exact_core_plan::THEME)),
+    theme: Some(development::dynamic_theme(exact_core_plan::ThemeLink {
+        colour: style::theme_colour_value,
+        ..THEME
+    })),
     columns: Some(&exact_core_plan::TAB_COLUMNS),
     native: Some(&NativeTables::DYNAMIC),
 };

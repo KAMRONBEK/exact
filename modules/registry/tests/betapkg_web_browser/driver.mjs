@@ -485,10 +485,11 @@ const checks = {
     if (scheduled !== "resolved") {
       skip("notifications", "a repeating reminder that fires after a revoke stops and a later grant shows nothing", `permission stays ${Notification.permission}`);
     } else {
-      const shownBefore = created;
       await action("revoke");
       await sleep(150);
       const stopped = repeating.scheduledIds().length === 0 && intervals.size === 0;
+      // Until the browser has taken the permission away, the reminder may still show.
+      const shownBefore = created;
       await action("grant", "notifications");
       await sleep(150);
       check("notifications", "a repeating reminder that fires after a revoke stops and a later grant shows nothing", stopped && created === shownBefore && Notification.permission === "granted", `stopped=${stopped} shown ${shownBefore}->${created} ${Notification.permission}`);
@@ -540,7 +541,12 @@ const checks = {
     check("photos", "SVG and empty files are refused", (await messageOf(() => m.validatePickedFile(new File(["<svg/>"], "a.svg", { type: "image/svg+xml" })))).includes("unsupported") && (await messageOf(() => m.validatePickedFile(new File([], "a.png", { type: "image/png" })))).includes("outside"));
     const s = m.createPhotosSession({
       sessionId: 1,
-      createInput: () => document.createElement("input"),
+      createInput: () => {
+        const input = document.createElement("input");
+        // Playwright's Firefox cancels every picker it intercepts, before it sets the files.
+        if (engine === "firefox") input.oncancel = (e) => e.stopImmediatePropagation();
+        return input;
+      },
       createObjectURL: (f) => URL.createObjectURL(f),
       revokeObjectURL: (u) => URL.revokeObjectURL(u),
     });

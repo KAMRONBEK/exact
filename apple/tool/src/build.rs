@@ -143,6 +143,7 @@ mod session_archive;
 use session_archive::SessionArchive;
 pub(crate) mod share_target;
 pub(crate) mod sharing;
+mod swift_flags;
 mod swift_hooks;
 mod swift_link;
 #[cfg(test)]
@@ -151,6 +152,8 @@ pub use paths::{build_scroll_only_automation_seed, catalogue_archive, fold_sdk_s
 pub use publication::{build_app_with_launch_audit, outcome};
 use publication::{launch_link, worlds};
 pub use scene_headers::scene_headers;
+pub(crate) use swift_flags::swift_args;
+use swift_flags::*;
 pub(crate) use swift_hooks::is_gesture_commit;
 pub use swift_hooks::window_hooks::{emit_fold_hooks, SCROLL_EDGE_HOOKS};
 pub use swift_hooks::{
@@ -163,44 +166,7 @@ pub mod resident;
 pub mod seed_patches;
 mod vectors;
 pub mod wakelock;
-const SWIFT_OPTIMIZATION: &str = "-Osize";
 
-pub(crate) fn swift_args<'a>(
-    option: &'static str,
-    values: impl IntoIterator<Item = &'a str> + 'a,
-) -> impl Iterator<Item = String> + 'a {
-    values
-        .into_iter()
-        .flat_map(move |value| [option.to_owned(), value.to_owned()])
-}
-
-fn frameworks(media: bool, core_text: bool) -> impl Iterator<Item = String> {
-    let names = selected([
-        (true, "UIKit"),
-        (true, "QuartzCore"),
-        (true, "Security"),
-        (media, "AVFoundation"),
-        (media, "CoreMedia"),
-        (core_text, "CoreText"),
-    ]);
-    swift_args("-framework", names)
-}
-
-fn selected<'a>(flags: impl IntoIterator<Item = (bool, &'a str)>) -> impl Iterator<Item = &'a str> {
-    flags
-        .into_iter()
-        .filter_map(|(enabled, flag)| enabled.then_some(flag))
-}
-
-fn swift_defines<const N: usize>(flags: [(bool, &'static str); N]) -> impl Iterator<Item = String> {
-    swift_args("-D", selected(flags))
-}
-
-const SWIFT_IMAGES: &[&str] = &["-Xcc", "-DIMAGES"];
-const SWIFT_VECTORS: &[&str] = &["-Xcc", "-DVECTORS"];
-const SWIFT_NATIVE_HINTS: &[&str] = &["-Xcc", "-DNATIVE_HINTS"];
-const SWIFT_SCENE_ADMISSION: &[&str] = &["-Xcc", "-DSCENE_ADMISSION"];
-const SWIFT_OBSERVATION: &[&str] = &["-D", "OBSERVATION"];
 enum BuildAction<'a> {
     Compile,
     Link,
@@ -641,7 +607,7 @@ fn build_at(
         sources.swift(hooks.hrefs, "swift/Href");
         sources.swift(hooks.viewport, "swift/Viewport");
         if fold_env {
-            sources.push(root().join("apple/swift/FoldHost.swift"));
+            sources.push(root().join("apple/fold/FoldHost.swift"));
             sources.swift(
                 selection::viewport_preferences(&plan),
                 "swift/ViewportPreferences",
@@ -676,6 +642,9 @@ fn build_at(
         keyboard_host = hooks.field || fold_env || hooks.native_views;
         hooks.padded_fields = hooks.field && enabled(selection::field_insets);
         let textarea = hooks.field && enabled(selection::textarea);
+        hooks.field_decorations = own.config.field_decorations;
+        hooks.decoration_checks =
+            simulator && app == "field-decorations" && hooks.field_decorations;
         hooks.growing_textarea = textarea && enabled(selection::growing_textarea);
         sources.swift(
             textarea && enabled(selection::textarea_dismissal),
@@ -755,7 +724,6 @@ fn build_at(
             || hooks.scroll_edge
             || image_events.any();
         let shortcuts = selection::shortcuts(&plan);
-        let buttons = shortcuts || own.config.button_hints;
         native_hints |= main_thread_host
             || selection::uikit_native_hints(&plan, origin.is_none() || account)
             || markdown
@@ -766,7 +734,8 @@ fn build_at(
             || own.config.hatches
             || hooks.material
             || hooks.transform
-            || (dedicated && !own.is_core() && buttons);
+            || (dedicated && !own.is_core() && (shortcuts || own.config.button_hints));
+        native_hints = hooks.select_native_hints(native_hints, own.config.geometry_observers);
         own.config.shortcut_rows = !native_hints && shortcuts;
         if hooks.alerts {
             sources.push(root().join("apple/swift/Dialogs.swift"));
@@ -894,7 +863,6 @@ fn build_at(
         hooks = swift_hooks::SwiftHooks {
             owner,
             text_styles,
-            native_hints,
             row_recycle: reports,
             clock,
             worlds: !app_worlds.is_empty(),
@@ -986,13 +954,14 @@ fn build_at(
                 &mut header,
                 &mut registry,
                 captured_inputs::LinkSelection {
-                    native: native_hints && !worker_engine,
+                    native: own.native_inputs(native_hints, worker_engine),
                     reports,
                     development,
                     inspect: simulator,
                     companion,
                     accessible: hooks.accessibility,
                     navigation,
+                    back_history: hooks.back_history,
                     live_routes: hooks.live_routes(),
                     dialog_owner,
                     core_in_app: navigation && own.is_core(),
@@ -1298,6 +1267,7 @@ fn build_at(
         if own.config.clipboard_writer {
             clipboard::link(prefix, &mut header, &mut registry, &mut sources);
         }
+        own.link_intersections(&mut registry, worker_engine);
         own.link_screen_requests(prefix, &mut header, &mut registry, &mut sources)?;
         let press_feedback = haptics::link_press(&plan, reloadable, &mut registry, &mut sources);
         haptics.link(

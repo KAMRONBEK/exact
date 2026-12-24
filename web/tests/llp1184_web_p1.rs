@@ -359,6 +359,10 @@ component App:
             r#"export function score(pw: string) { const m = Math; return { score: m.abs(-1), label: pw }; }"#,
         ),
         (
+            "nested-index",
+            r#"export function score(pw: string) { const rows = [[1]]; const i = pw.length; return { score: rows[i][i], label: pw }; }"#,
+        ),
+        (
             "object-get-proto",
             r#"export function score(pw: string) { const p = Object.getPrototypeOf({}); return { score: p ? 1 : 0, label: pw }; }"#,
         ),
@@ -379,9 +383,13 @@ component App:
             fragment: None,
         });
         assert_ne!(res.exit_code, 0, "purity bypass `{name}` must be refused");
+        if name == "nested-index" {
+            let findings = format!("{:?}", res.findings);
+            assert!(findings.contains("use `rows.at(i)`"), "{findings}");
+        }
     }
 
-    // Pure top-level `Object.freeze([...])` literal MUST still be admitted!
+    // A pure top-level `Object.freeze([...])` literal and the advised `at` calls build.
     let good_app = tmp.path().join("good-frozen");
     let good_out = tmp.path().join("good-frozen-out");
     write(
@@ -395,7 +403,8 @@ component App:
         r#"const LABELS = Object.freeze(["Weak", "Strong"]);
 export function score(pw: string): { score: number; label: string } {
   const i = pw.length >= 4 ? 1 : 0;
-  return { score: pw.length, label: LABELS[i] };
+  const rows = [[pw.length]];
+  return { score: rows.at(0)!.at(0)!, label: LABELS[i] };
 }
 "#,
     );

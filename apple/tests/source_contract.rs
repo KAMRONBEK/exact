@@ -16,6 +16,19 @@ fn sources(directory: &Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
+/// Folders of the UIKit host whose files are compiled only for an app that uses the feature.
+/// They keep the source rules of `swift` and share its limit on distinct flags; its limits on
+/// lines and `#if` directives count `swift` alone.
+const OPTIONAL_HOSTS: &[&str] = &["fold"];
+
+fn swift_files(folder: &str) -> Vec<std::path::PathBuf> {
+    fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(folder))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|e| e == "swift"))
+        .collect()
+}
+
 #[test]
 fn source_limits_and_session_ownership_hold() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -159,9 +172,9 @@ fn swift_files_are_formatted() {
         "seeded compressed Swift must differ from swift-format output"
     );
     let mut unformatted = Vec::new();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let entries = [
+    let folders = [
         "swift",
+        "scene",
         "share",
         "controls",
         "auth/swift",
@@ -179,14 +192,8 @@ fn swift_files_are_formatted() {
         "fonts",
         "frame-health",
         "worker",
-    ]
-    .into_iter()
-    .flat_map(|dir| fs::read_dir(root.join(dir)).unwrap());
-    for entry in entries {
-        let path = entry.unwrap().path();
-        if path.extension().is_none_or(|e| e != "swift") {
-            continue;
-        }
+    ];
+    for path in (folders.iter().chain(OPTIONAL_HOSTS)).flat_map(|folder| swift_files(folder)) {
         let source = fs::read_to_string(&path).unwrap();
         let formatted = format(&source).expect("swift-format should parse every swift source");
         if formatted != source {
@@ -231,18 +238,14 @@ fn swift_preprocessor_flags_do_not_grow() {
         (directives, flags)
     }
 
-    let swift_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("swift");
     let mut total_directives = 0;
     let mut all_flags = BTreeSet::new();
-    for entry in fs::read_dir(&swift_dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_none_or(|e| e != "swift") {
-            continue;
-        }
+    let optional = OPTIONAL_HOSTS.iter().flat_map(|folder| swift_files(folder));
+    let host = swift_files("swift").into_iter().map(|path| (path, true));
+    for (path, counted) in host.chain(optional.map(|path| (path, false))) {
         let name = path.file_name().unwrap().to_str().unwrap();
         let source = fs::read_to_string(&path).unwrap();
         let (directives, flags) = extract_flags(&source);
-        total_directives += directives;
         let forbidden: Vec<_> = flags
             .iter()
             .filter(|f| f.ends_with("_ACCEPTANCE") || f.ends_with("_FIXTURE"))
@@ -252,6 +255,9 @@ fn swift_preprocessor_flags_do_not_grow() {
             forbidden.is_empty(),
             "{name} must route acceptance hooks through Links.swift instead of {forbidden:?}"
         );
+        if counted {
+            total_directives += directives;
+        }
         all_flags.extend(flags);
     }
     assert!(
@@ -260,7 +266,7 @@ fn swift_preprocessor_flags_do_not_grow() {
     );
     assert!(
         all_flags.len() <= 53,
-        "apple/swift uses {} distinct preprocessor flags, ceiling 53; use generated Links.swift hooks",
+        "apple/swift and the optional hosts use {} distinct preprocessor flags, ceiling 53; use generated Links.swift hooks",
         all_flags.len()
     );
     // W1 seeded refusal: an added acceptance flag in ApplierTake is detected.
@@ -304,14 +310,9 @@ fn production_seeded_faults_do_not_grow() {
         count
     }
 
-    let swift_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("swift");
     let mut offenders = Vec::new();
     let mut total = 0;
-    for entry in fs::read_dir(&swift_dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_none_or(|e| e != "swift") {
-            continue;
-        }
+    for path in (["swift"].iter().chain(OPTIONAL_HOSTS)).flat_map(|folder| swift_files(folder)) {
         let hits = count_runtime_seeds(&fs::read_to_string(&path).unwrap());
         if hits > 0 {
             offenders.push(format!("{}: {hits}", path.display()));
@@ -322,7 +323,7 @@ fn production_seeded_faults_do_not_grow() {
     assert_eq!(
         total,
         CEILING,
-        "apple/swift has {total} runtime seed branches/declarations (ceiling {CEILING}): {}; keep W1 seeded mutations out-of-band in apple/tests/seed_patches.json",
+        "the UIKit host has {total} runtime seed branches/declarations (ceiling {CEILING}): {}; keep W1 seeded mutations out-of-band in apple/tests/seed_patches.json",
         offenders.join(", ")
     );
     // W1 seeded refusals: adding any runtime seed branch or declaration crosses CEILING = 0.

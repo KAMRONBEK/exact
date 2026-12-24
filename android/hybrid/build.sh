@@ -322,10 +322,10 @@ echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profil
 # Decode the plan once. The answers follow the query order.
 host_tool exact-core-link \
     --has-images --has-clock --has-wall-clock --has-app-sources --has-video --has-video-controls --has-transforms --has-gradients --has-backdrop-blur --has-status-bar-style --has-box-shadows --has-scene-overflow --has-rounded-clips --has-scroll-snap --has-layout-motion --has-list-reveals --has-field-commands --has-list-placement --has-press-detail "--has-clipboard-writer=$app_dir/app.json" --has-hrefs --has-link-role --has-vectors --has-fonts \
-    --has-font-typography --has-text-decoration --has-text-box --material-sp --has-color-scheme --has-caret-color --has-accent-color --has-colour-roles --has-progress --has-dialogs --has-popovers --has-invokers --has-date-picker --has-select --has-routes --tier2-text --has-markdown --has-paragraphs --has-inline-controls --has-wakelock --has-root-settings --has-field-sizing --has-image-events --has-pan --has-image-sizes --has-page --has-bundle-version --has-reduced-motion --has-haptic-commands \
+    --has-font-typography --has-text-decoration --has-text-box --material-sp --has-color-scheme --has-caret-color --has-accent-color --has-colour-roles --has-progress --has-dialogs --has-route-sheets --has-popovers --has-invokers --has-date-picker --has-select --has-routes --tier2-text --has-markdown --has-paragraphs --has-inline-controls --has-wakelock --has-root-settings --has-field-sizing --has-image-events --has-pan --has-image-sizes --has-page --has-bundle-version --has-reduced-motion --has-haptic-commands --has-composition-end \
     "$stage/assets/app.plan" > "$stage/plan-flags"
 read -r has_images has_clock has_wall_clock has_ibc has_video has_video_controls has_transforms has_gradients has_backdrop_blur has_status_bar has_shadows has_scene_overflow has_rounded_clips has_scroll_snap has_layout_motion has_list_reveals has_field_commands has_placement has_press_detail has_clipboard has_hrefs has_link_role has_vectors has_fonts \
-    has_font_typography has_text_decoration has_text_box material_sp has_color_scheme has_caret_color has_accent_color has_colour_roles has_progress has_dialogs has_popovers has_invokers has_date_picker has_select has_routes has_tier2 has_markdown has_paragraphs has_inline_controls has_wakelock has_root_settings has_field_sizing has_image_events has_pan has_image_sizes has_page has_bundle_version has_reduced_motion has_haptics < "$stage/plan-flags"
+    has_font_typography has_text_decoration has_text_box material_sp has_color_scheme has_caret_color has_accent_color has_colour_roles has_progress has_dialogs has_route_sheets has_popovers has_invokers has_date_picker has_select has_routes has_tier2 has_markdown has_paragraphs has_inline_controls has_wakelock has_root_settings has_field_sizing has_image_events has_pan has_image_sizes has_page has_bundle_version has_reduced_motion has_haptics has_composition < "$stage/plan-flags"
 # The installed version travels with the launch sample before the first frame.
 version_source=clock/InstalledVersionStub.kt
 if [ "$has_bundle_version" = "1" ]; then
@@ -420,6 +420,9 @@ done
 if [ "$has_dialogs" = "1" ]; then
     rustflags="--cfg exact_dialogs $rustflags"
 fi
+if [ "$has_route_sheets" = 1 ]; then
+    rustflags="--cfg exact_route_sheets $rustflags"
+fi
 if [ "$has_popovers" = 1 ]; then
     rustflags="--cfg exact_popovers $rustflags"
 fi
@@ -428,6 +431,9 @@ if [ "$has_date_picker" = 1 ]; then
 fi
 if [ "$has_inputs" = "1" ]; then
     rustflags="--cfg exact_single_line_inputs $rustflags"
+fi
+if [ "$has_composition" = "1" ]; then
+    rustflags="--cfg exact_composition $rustflags"
 fi
 if [ "$has_field_sizing" = "1" ]; then
     rustflags="--cfg exact_field_sizing $rustflags"
@@ -531,6 +537,7 @@ for option in \
     "$has_wall_clock:wall-clock:Java_exact_android_WallClockNative_*;" \
     "$has_page:page:Java_exact_android_PageNative_set;" \
     "$has_reduced_motion:motion:Java_exact_android_MotionNative_set;" \
+    "$has_composition:composition:Java_exact_android_CompositionNative_finish;" \
     "$has_image_sizes:images:Java_exact_android_images_ImageNative_report;" \
     "$has_placement:placement:Java_exact_android_PlacementNative_*;" \
     "$has_open_url:url:Java_exact_android_OpenUrlNative_take;" \
@@ -728,6 +735,9 @@ for f in "$host_dir"/*.kt; do
         f="$root/android/hybrid/app/src/main/java/exact/android/url/OpenUrl.kt"
     fi
     case "$base" in
+        FieldCommandsStub.kt) [ "$has_field_commands" = 0 ] || f="$host_dir/fields/FieldCommands.kt" ;;
+        CompositionStub.kt) [ "$has_composition" = 0 ] || f="$host_dir/fields/Composition.kt" ;;
+        CaretStub.kt) [ "$has_caret_color" = 0 ] || f="$host_dir/fields/Caret.kt" ;;
         WindowSchemeStub.kt) [ "$viewport_scheme" = 0 ] || f="$host_dir/scheme/WindowScheme.kt" ;;
         ExactDocumentActivityStub.kt) [ ! -f "$nv_stage/src/document-activity" ] || f="$host_dir/window/ExactDocumentActivity.kt" ;;
         GestureController.kt) [ "$stub_gestures" = 0 ] || f="$host_dir/gestures/GestureControllerStub.kt" ;;
@@ -743,17 +753,15 @@ for f in "$host_dir"/*.kt; do
             ;;
         ScrollSnapStub.kt) [ "$has_scroll_snap" = 0 ] || f="$host_dir/scroll/ScrollSnap.kt" ;;
         PopoverStub.kt) [ "$has_popovers" = 0 ] || f="$host_dir/dialogs/Popover.kt" ;;
+        RouteSheetsStub.kt) [ "$has_route_sheets" = 0 ] || f="$host_dir/dialogs/RouteSheets.kt" ;;
         LinkRoleStub.kt) [ "$has_link_role" = 0 ] || f="$host_dir/links/LinkRole.kt" ;;
-        CaretStub.kt) [ "$has_caret_color" = 0 ] || f="$host_dir/fields/Caret.kt" ;;
+        GestureController.kt) [ "$stub_gestures" = 0 ] || f="$host_dir/gestures/GestureControllerStub.kt" ;;
         ProgressStub.kt) [ "$has_progress" = 0 ] || f="$host_dir/controls/Progress.kt" ;;
         MaterialBackdropStub.kt) [ "$material_backdrop" = 0 ] || f="$host_dir/glass/MaterialBackdrop.kt" ;;
         ExactPickerHostStub.kt) [ "$has_date_picker" != 1 ] || f="$host_dir/pickers/ExactPickerHost.kt" ;;
         SelectMenuStub.kt) [ "$has_select" != 1 ] || f="$host_dir/pickers/SelectMenu.kt" ;;
         InputEditText.kt) [ "$has_inputs" != 0 ] || f="$host_dir/fields/InputEditTextStub.kt" ;;
     esac
-    if [ "$base" = FieldCommandsStub.kt ] && [ "$has_field_commands" = 1 ]; then
-        f="$root/android/hybrid/app/src/main/java/exact/android/fields/FieldCommands.kt"
-    fi
     if [ "$base" = ChildOrderStub.kt ] && [ "$child_order" = 1 ]; then
         f="$root/android/hybrid/app/src/main/java/exact/android/order/ChildOrder.kt"
     fi
@@ -1098,11 +1106,11 @@ compile_host() {
             SettingsStubKt.class ScrollSnapStubKt.class orientation/ScreenActivityStubKt.class \
             HapticsStubKt.class \
             power/WakeActivityStubKt.class StatusBarStubKt.class BoxShadowStubKt.class \
-            PopoverStubKt.class RoundedClipsStubKt.class VirtualHitTestStubKt.class \
+            PopoverStubKt.class RouteSheetsStubKt.class RoundedClipsStubKt.class VirtualHitTestStubKt.class \
             InlineControlsStubKt.class OpenUrlStubKt.class ExactGradientsStubKt.class \
             ExactBackdropBlurStubKt.class CanvasEffectsKt.class SceneOverflowStubKt.class \
             TextBoxStubKt.class TextDecorationStubKt.class TextDecorationKt.class CaretStubKt.class \
-            TapPositionsStubKt.class ExactPickerHostStubKt.class FieldCommandsStubKt.class ListRevealsStubKt.class \
+            TapPositionsStubKt.class ExactPickerHostStubKt.class CompositionStubKt.class FieldCommandsStubKt.class ListRevealsStubKt.class \
             SelectMenuStubKt.class \
             ExactLocalCallsStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class \
             ExactPageStubKt.class WindowSchemeStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class \

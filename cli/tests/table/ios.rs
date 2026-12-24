@@ -22,7 +22,7 @@ fn ios_reports_repeated_filter_elements_alongside_other_host_limits() {
     clicks = event.detail
   view:
     column:
-      button "Count" press=count
+      button "Count" press=count backgroundMaterial="glass"
       dialog:
         ::backdrop:
           background-color="red"
@@ -39,7 +39,7 @@ fn ios_reports_repeated_filter_elements_alongside_other_host_limits() {
     assert_eq!(diagnostic_sites(&out, "::backdrop"), [("app.contract", 10)]);
     assert_eq!(
         diagnostic_sites(&out, "MouseEvent.detail"),
-        [("app.contract", 4)]
+        [("app.contract", 7)]
     );
 }
 
@@ -196,12 +196,14 @@ fn ios_locates_unsupported_overloads_styles_and_events_beside_an_account_filter(
     let source = account_filter()
         .replace(
             "column:",
-            r#"column id="status" intersect=signIn:
+            r#"column id="status" resize=measure:
       input id="query" value=query input=typeTitle aria-label="Colors" caret-color="AccentColor""#,
         )
         .replace(
             "  action signIn:",
-            r#"  action typeTitle(v: string):
+            r#"  action measure(w: number, h: number):
+    query = `${w}x${h}`
+  action typeTitle(v: string):
     query = v
   action signIn:
     openURL("https://example.com/")
@@ -231,7 +233,7 @@ fn ios_locates_unsupported_overloads_styles_and_events_beside_an_account_filter(
             ("command.setSelectionRange.direction", "setSelectionRange"),
             ("style-binding.computed", "filter"),
             ("style.caret_color", "caret-color"),
-            ("handlers.event.intersect", "intersect"),
+            ("handlers.event.resize", "resize"),
         ] {
             let found = findings
                 .iter()
@@ -645,7 +647,7 @@ fn two_finger_world_refusal_points_to_the_undeclared_entry() {
 }
 
 #[test]
-fn intersect_refusal_points_to_an_admitted_list_edge() {
+fn ios_accepts_intersection_list_edges_and_offsets() {
     let source = r#"component App:
   state count = 10
   action loadMore:
@@ -667,14 +669,7 @@ fn intersect_refusal_points_to_an_admitted_list_edge() {
     );
     assert_eq!(web.exit_code, 0, "{:?}", web.findings);
     let (ios, _) = run("exact check ios", &[("app.contract", source.as_bytes())]);
-    let key = "handlers.event.intersect";
-    assert_eq!(ios.exit_code, 1);
-    assert_eq!(finding_sites(&ios, key), [("app.contract", 8)]);
-    let error = finding(&ios, key).unwrap();
-    let hint = error.expected.as_deref().expect("intersect repair");
-    for term in ["`reachend=`", "`list virtualized=true`", "`scroll=`"] {
-        assert!(hint.contains(term), "{error:?}");
-    }
+    assert_eq!(ios.exit_code, 0, "{:?}", ios.findings);
     let fixed = source
         .replace(" intersect=loadMore", "")
         .replace("list virtualized", "list reachend=loadMore virtualized");
@@ -1124,8 +1119,18 @@ export const grants = "net.fetch https://api.example.test";"#;
     ] {
         let (out, _) = run(cmd, files);
         assert_eq!(out.exit_code, 0, "{cmd}: {:?}", out.findings);
-        assert_eq!(out.findings.len(), 1, "{cmd}: {:?}", out.findings);
-        assert_eq!(out.findings[0].id, "check.warning");
+        let skipped = cmd == "exact check ios" && exact_js_ts_build::Tools::resolve().is_err();
+        assert_eq!(
+            finding(&out, "contract-ts-tools-missing").is_some(),
+            skipped
+        );
+        assert_eq!(
+            out.findings.len(),
+            1 + usize::from(skipped),
+            "{cmd}: {:?}",
+            out.findings
+        );
+        assert!(out.findings.iter().all(|d| d.id == "check.warning"));
         assert_eq!(
             finding_sites(&out, "[grant-stateless-fetch]"),
             [("app.ts", 2)]
@@ -1352,12 +1357,9 @@ fn compositionend_requires_an_editor_with_a_commit_signal() {
                 ("app.json", include_bytes!("../../../apps/hello/app.json")),
             ],
         );
-        assert_eq!(
-            report.exit_code,
-            if host == "ios" { 0 } else { 1 },
-            "{host} {report:?}"
-        );
-        if host != "ios" {
+        let admitted = matches!(host, "ios" | "macos" | "web" | "android");
+        assert_eq!(report.exit_code, i32::from(!admitted), "{host} {report:?}");
+        if !admitted {
             assert!(
                 report
                     .findings
@@ -1438,4 +1440,36 @@ fn markdown_format_keeps_other_linux_refusals() {
     let range = finding(&out, key).unwrap().range.as_ref().unwrap();
     assert_eq!(&origin[range.start..range.end], "format");
     assert_eq!(out.findings.len(), 1);
+}
+
+#[test]
+fn ios_check_compiles_app_ts_for_named_sources() {
+    let contract = b"component App:\n  resource answer = pick(1) as shape string else empty()\n  view:\n    text answer\n";
+    let check = |cmd, entry: &[u8]| run(cmd, &[("app.contract", contract), ("app.ts", entry)]).0;
+    let bad =
+        b"const rows = [\"a\", \"b\"];\nexport function pick(n: number) { return rows[n]!; }\n";
+    for cmd in ["exact check android", "exact check --strict"] {
+        let out = check(cmd, bad);
+        assert_eq!(out.exit_code, 0, "{cmd}: {:?}", out.findings);
+        assert!(out.findings.is_empty(), "{cmd}: {:?}", out.findings);
+    }
+    let refused = check("exact check ios", bad);
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        assert_eq!(refused.exit_code, 0, "{:?}", refused.findings);
+        assert!(finding(&refused, "contract-ts-tools-missing").is_some());
+        return;
+    }
+    assert_eq!(refused.exit_code, 1, "{:?}", refused.findings);
+    let [error] = refused.findings.as_slice() else {
+        panic!("{:?}", refused.findings);
+    };
+    assert!(
+        error.message.contains("contract-ts-admission") && error.message.contains("app.ts:2:"),
+        "{error:?}"
+    );
+    let good =
+        b"const rows = [\"a\", \"b\"];\nexport function pick(n: number) { return rows.at(n)!; }\n";
+    let admitted = check("exact check ios", good);
+    assert_eq!(admitted.exit_code, 0, "{:?}", admitted.findings);
+    assert!(admitted.findings.is_empty(), "{:?}", admitted.findings);
 }

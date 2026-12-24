@@ -1,11 +1,7 @@
 use super::{link_product, Admission, AdmissionHost, StyleColumn, DYNAMIC_LITERAL_COLOURS};
 use exact_core_plan::{AdmissionSite, BindingKey};
 use exact_kernel_style::StyleId;
-use exact_plan::{
-    BindingsId, BindingsRow,
-    EventKind::{Compositionend, Scrolldragstart},
-    NodesId, Plan,
-};
+use exact_plan::{BindingsId, BindingsRow, EventKind::Scrolldragstart, NodesId, Plan};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write,
@@ -563,6 +559,9 @@ pub(super) fn admit_product(
             sites.insert(site);
         }
     })?;
+    if host == AdmissionHost::UIKit && admission.missing.contains_key("table.profiles") {
+        super::check_uikit_decorations(plan)?;
+    }
     reported.retain(|key, _| admission.missing.contains_key(key));
     if host == AdmissionHost::AppKit && !admission.missing.is_empty() {
         sites.appkit = Some(Box::new(AppkitGaps {
@@ -942,6 +941,9 @@ mod interactive;
 pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
     use exact_core_plan::vocab::{NodeType, PropId, StyleId::*};
 
+    if super::plan_uses_composition_end(plan) {
+        return Err("For compositionend on Windows, supply --host-pack STAGE built with the Android hybrid host for this plan.".into());
+    }
     let paragraphs = super::plan_uses_paragraphs(plan);
     if plan.nodes.iter().any(|node| {
         node.node_type != NodeType::View as u8
@@ -1244,10 +1246,12 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
     let host = target.map(|t| t.host.presenter());
     // The Apple metric column alone does not select a scene presenter.
     let apple_scene = scene && matches!(host, Some(AdmissionHost::UIKit | AdmissionHost::AppKit));
-    let reason = if host != Some(AdmissionHost::UIKit)
-        && p.handlers.iter().any(|h| h.event == Compositionend)
+    let reason = if !matches!(
+        host,
+        Some(AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas)
+    ) && super::plan_uses_composition_end(p)
     {
-        "compositionend requires UIKit. Use submit on a single-line input."
+        "This host cannot report compositionend. Use submit on a single-line input."
     } else if !scene && p.handlers.iter().any(|h| h.event == Scrolldragstart) {
         "scrolldragstart requires the native UIKit scroll delegate"
     } else if !scene && exact_core_plan::uses_text_selection(p) {

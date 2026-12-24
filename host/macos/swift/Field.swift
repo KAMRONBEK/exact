@@ -206,6 +206,7 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate, MacBorderSurface, 
 
   let nodeId: UInt32
   let selectionWatch = MacFieldSelection()
+  let composition = MacComposition()
   weak var host: SessionView?
   var writingValue = false
   var leavingFocus = false
@@ -257,6 +258,7 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate, MacBorderSurface, 
   }
 
   func controlTextDidBeginEditing(_ obj: Notification) {
+    composition.focus(self, activeEditor)
     host?.deliverFieldFocus(nodeId: nodeId, focused: true)
   }
   func controlTextDidChange(_ obj: Notification) { lineChanged() }
@@ -272,6 +274,7 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate, MacBorderSurface, 
 
 extension MacSingleLine {
   func lineFocused() {
+    composition.focus(self, activeEditor)
     selectionWatch.focus(host, nodeId, self, activeEditor)
     host?.deliverFieldFocus(nodeId: nodeId, focused: true)
   }
@@ -304,8 +307,6 @@ extension MacSingleLine {
 
   func lineChanged() {
     guard !writingValue, !isComposing else { return }
-    // A committed edit supersedes any app value deferred during composition.
-    pendingValue = nil
     publishDraftChange()
   }
 
@@ -316,9 +317,8 @@ extension MacSingleLine {
       writingValue = false
     }
     leavingFocus = true
-    let finalText = stringValue
+    finishDraft(stringValue)
     leavingFocus = false
-    finishDraft(finalText)
   }
 }
 
@@ -354,6 +354,7 @@ class SceneTextAreaView: NSTextView {
 
   let nodeId: UInt32
   let selectionWatch = MacFieldSelection()
+  let composition = MacComposition()
   weak var host: SessionView?
   let editorUndo = UndoManager()
   var formatting: (any SceneAreaFormatting)?
@@ -574,13 +575,13 @@ class SceneTextAreaView: NSTextView {
 
   private func publishEdit() {
     formatting?.refresh()
-    pendingValue = nil
     publishDraftChange()
   }
 
   override func becomeFirstResponder() -> Bool {
     guard super.becomeFirstResponder() else { return false }
     formatting?.refresh()
+    composition.focus(self, self)
     selectionWatch.focus(host, nodeId, enclosingScrollView ?? self, self)
     host?.deliverFieldFocus(nodeId: nodeId, focused: true)
     return true
@@ -763,6 +764,7 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
 
   let nodeId: UInt32
   let selectionWatch = MacFieldSelection()
+  let composition = MacComposition()
   weak var host: SessionView?
   var writingValue = false
   var leavingFocus = false
@@ -788,6 +790,7 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
   }
 
   func controlTextDidBeginEditing(_ obj: Notification) {
+    composition.focus(self, activeEditor)
     host?.deliverFieldFocus(nodeId: nodeId, focused: true)
   }
   func controlTextDidChange(_ obj: Notification) { lineChanged() }
@@ -808,6 +811,7 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
   var writingValue: Bool { get set }
   var pendingValue: String? { get set }
   var selectionWatch: MacFieldSelection { get }
+  var composition: MacComposition { get }
   var lastAuthoredValue: String { get set }
   var draftText: String { get }
   var host: SessionView? { get }
@@ -815,6 +819,7 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
 
 extension MacTextDraft {
   func acceptValue(_ value: String, isComposing: Bool) -> Bool {
+    let isComposing = isComposing || composition.active
     let changed = !macSameUTF8(value, lastAuthoredValue)
     pendingValue = isComposing && changed ? value : nil
     if isComposing || !changed { return false }
@@ -823,10 +828,15 @@ extension MacTextDraft {
   }
 
   func finishDraft(_ text: @autoclosure () -> String?) {
-    if let pending = pendingValue {
-      applyControlledValue(pending)
-    } else if let text = text(), let host {
+    let complete = composition.take()
+    composition.stop()
+    if pendingValue == nil, let text = text(), let host {
       _ = commitDraft(text, to: host, id: nodeId)
+    }
+    if let complete {
+      complete()
+    } else if let pending = pendingValue {
+      applyControlledValue(pending)
     }
     selectionWatch.refresh()
     host?.noteFieldBlur(nodeId)
@@ -853,11 +863,10 @@ extension MacTextDraft {
   }
 
   func publishDraftChange() {
-    // A style refresh needs the last committed value to recognize an unchanged binding.
-    guard !changeOnly else { return }
-    let value = draftText
-    lastAuthoredValue = value
-    host?.deliverFieldText(nodeId: nodeId, value: value)
+    let complete = composition.take()
+    if complete == nil { pendingValue = nil }
+    if !changeOnly, let host { _ = commitDraft(to: host, id: nodeId) }
+    complete?()
   }
 }
 

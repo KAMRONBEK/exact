@@ -140,6 +140,12 @@ fn seeded_source_editor() {
             .collect();
         assert_eq!(texts, [format!("One: {value}"), format!("Two: {value}")]);
     }
+    write_contract(app, &EDITOR.replace("input=edit", "compositionend=edit"));
+    let error = android::compile(app, None, true).unwrap_err();
+    assert!(
+        error.contains("compositionend") && error.contains("host-pack"),
+        "{error}"
+    );
     for seed in [
         EDITOR.replace("input value", "input type=\"password\" value"),
         EDITOR.replace("value=draft", "value=\"fixed\""),

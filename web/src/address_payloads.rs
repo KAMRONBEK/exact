@@ -23,7 +23,11 @@ pub(super) fn has_credential_events(plan: &exact_plan::Plan) -> bool {
         matches!(
             events::disposition(handler.event),
             Disposition::Lowered(events::Lowered {
-                carried: Carried::Text | Carried::Control | Carried::Key | Carried::Selection,
+                carried: Carried::Text
+                    | Carried::Composition
+                    | Carried::Control
+                    | Carried::Key
+                    | Carried::Selection,
                 ..
             })
         ) && parameter(plan, handler, 0).is_some()
@@ -64,6 +68,7 @@ pub(super) fn seeds(plan: &Plan, fields: Vec<usize>) -> Vec<(usize, Vec<Paramete
                 Change,
                 Select,
                 Selectionchange,
+                Compositionend,
                 Key,
                 Keyup,
                 Keycapture,
@@ -72,7 +77,7 @@ pub(super) fn seeds(plan: &Plan, fields: Vec<usize>) -> Vec<(usize, Vec<Paramete
         // The second record can carry the key or the full field value.
         .flat_map(|(_, handler)| {
             let detail = (events::keyboard(handler.event)
-                || matches!(handler.event, Input | Change))
+                || matches!(handler.event, Input | Change | Compositionend))
             .then(|| parameter(plan, &handler, 1))
             .flatten();
             parameter(plan, &handler, 0).into_iter().chain(detail)
@@ -90,7 +95,7 @@ fn shown_properties(carried: Carried, kind: Option<&str>) -> &'static [PropId] {
     match (carried, kind) {
         (Carried::Checked, _) | (Carried::Control, Some("checkbox" | "switch")) => &[Checked],
         (Carried::Number, _) | (_, Some("range")) => &[Value, Min, Max, Step],
-        (Carried::Text | Carried::Control, _) => &[Value],
+        (Carried::Text | Carried::Composition | Carried::Control, _) => &[Value],
         _ => &[],
     }
 }
@@ -103,7 +108,11 @@ fn shown(
     options: &[NodesId],
 ) -> Result<(), String> {
     let kind = props::direct(plan, target.0 as usize, PropId::Type);
-    for event in [EventKind::Input, EventKind::Change] {
+    for event in [
+        EventKind::Input,
+        EventKind::Change,
+        EventKind::Compositionend,
+    ] {
         let Disposition::Lowered(row) = events::disposition(event) else {
             continue;
         };
@@ -197,6 +206,7 @@ pub(super) fn attach(graph: &mut Graph, plan: &Plan) -> Result<(), String> {
                 Carried::Fixed(_)
                 | Carried::None
                 | Carried::Text
+                | Carried::Composition
                 | Carried::Control
                 | Carried::Checked
                 | Carried::Files

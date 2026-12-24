@@ -349,8 +349,36 @@ color-profile = "color-profile" "--" NAME row ;
 - `theme` names colours for the app. [Name colours, lengths and modes](forma.md) covers `app.forma`, which does more.
 - A `font` names a TTF or OTF file. A face starts with its weight, or the two ends of a variable font's weight range.
 - `timeline` names a scroll timeline that an `animation-timeline` can follow.
-- `decoration` styles a range of text in a plain `textarea`.
+- `decoration` [colours a range](#decorations) in a plain `textarea` on iOS.
 - `atom` styles an inline token in Markdown text. It takes `prefix="@"` or `link="user:"`, which say which text or links become tokens. The web and Linux refuse text that uses one.
+
+### decorations
+
+In a standalone iOS app, a plain `textarea` needs both `value` and an `input` handler to use `decorations`. A `decoration` names the paint. Pass `decorations` the text you used to find the ranges and a list of spans. Here the handler saves each edit so the first mention grows as you type, up to the next space.
+
+```contract
+decoration mention color="light-dark(#d52052, #ff85ad)"
+component App:
+  state note = "hi @sam"
+  derive atSign = note.indexOf("@")
+  derive start = atSign < 0 ? note.length : atSign
+  derive space = note.slice(start).indexOf(" ")
+  derive end = space < 0 ? note.length : start + space
+  action typed(value: string):
+    note = value
+  view:
+    textarea value=note input=typed aria-label="Note" decorations=TextDecorations(value=note, spans=[TextDecorationSpan(name="mention", start=start, end=end)])
+```
+
+Offsets count UTF-16 code units from zero. The span includes `start` and stops before `end`. Exact truncates fractions, clips ranges to the text and skips empty spans and unknown names. If a span’s `start` or `end` expression yields infinity or `NaN`, the field shows the new text without decorations. If you calculate an offset in a separate `derive`, guard against division by zero. A non-finite result in a `derive` rejects the whole update.
+
+Use `color` and `background-color` for the text and its background. For colours from a declared `color-profile`, supply an sRGB value or a `light-dark` pair instead. Later spans win for each colour they set. To use `background-color="currentcolor"`, set an explicit `color` on the same decoration. An `unset` colour leaves that part of the range unchanged, as do `color="inherit"` and `color="currentcolor"` for the text.
+
+Use `text-decoration-line="underline"`, `"line-through"` or `"underline line-through"` to add lines. Overlapping lines combine. A span with `"none"` adds no line and leaves the others in place. Omit `text-shadow` or set it to `"none"`.
+
+The paint leaves the text and typing style unchanged. While the keyboard marks text for composition, the field hides its decorations. They return when composition ends.
+
+Other targets require you to omit `decorations`. A single-line `input` and a Markdown editor also require plain values without `decorations`.
 
 ### routes
 
@@ -1303,7 +1331,7 @@ These events end a drag that resizes or moves an element:
 | `reachstart`, `reachend` | A virtualized `list` with one `for` | | | All five |
 | `refresh` | `scroll`, `list` | | | Web, iOS, macOS, Linux |
 | `resize` | Any element | `width: number`, `height: number` | `DOMRectReadOnly` | Web, macOS |
-| `intersect` | Any element | | `IntersectionObserverEntry` | macOS. The web accepts it in a row of a virtualized `list`. |
+| `intersect` | Any element | | `IntersectionObserverEntry` | macOS, standalone iOS. On the web, use a virtualized `list` row or a marker with `intersect-margin`. |
 | `keyboardgeometrychange` | The root `main` | | `KeyboardGeometryEvent` | iOS, macOS, Android, Linux |
 
 ### Drag, drop and reorder

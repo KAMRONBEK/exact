@@ -32,7 +32,7 @@ functions: call -> result
   frame(id) -> Geometry  (action)
   go(router, location) -> Router
   s.includes(x) -> bool  (text or list)
-  s.indexOf(x) -> number  (-1 for none)
+  s.indexOf(x) -> number
   s.isEmpty() -> bool
   xs.join(sep) -> string
   s.length -> number  (text or list)
@@ -57,7 +57,7 @@ functions: call -> result
   sharedFiles(entry, name) -> SharedFiles
   sin(rad) -> number
   s.slice(start, end?) -> text|list
-  sortBy(xs, x => key, "desc"?) -> T[]  (stable)
+  sortBy(xs, x => key, "desc"?) -> T[]
   text.split(separator) -> string[]
   stack(router) -> Entry[]
   text.startsWith(prefix) -> bool
@@ -69,7 +69,7 @@ functions: call -> result
   x.toString() -> string
   text.toUpperCase() -> string
   text.trim() -> string
-  pending(subject)  current(resourceOrCollection)  failed(subject)  failure(subject)  path("route", args…)  empty(field=value, …)  some(expr)  DeclaredShape(field=value, …)  pendingMore(feed)  failedMore(feed)  failureMore(feed)  hasMore(feed)  capped(feed)
+  pending(subject)  current(resourceOrCollection)  failed(subject)  failure(subject)  path("route", args…)  localId("field")  empty(field=value, …)  some(expr)  DeclaredShape(field=value, …)  pendingMore(feed)  failedMore(feed)  failureMore(feed)  hasMore(feed)  capped(feed)
 
 tags: attributes; on events. Every tag also takes CSS style attributes and colour roles (`contract vocab <style>`)
   view box row column main nav article aside section header footer hr table caption thead tbody tfoot tr th td dl dt dd: id testId role title tabindex; on press hover keydown keyup focus blur contextmenu dblclick

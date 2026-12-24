@@ -18,8 +18,17 @@ impl super::core_product::Selected {
         let hints = self.config.button_hints;
         if !native && !admission && (keys || hints) {
             Standalone(keys, hints, typography, vectors, images, tier2).headers()
-        } else if audio || hatches {
-            Native(audio, hatches, admission, vectors, images, tier2).headers()
+        } else if audio || hatches || self.config.field_decorations {
+            Native(
+                audio,
+                hatches,
+                self.config.field_decorations,
+                admission,
+                vectors,
+                images,
+                tier2,
+            )
+            .headers()
         } else {
             scene_headers(admission, vectors, native, typography, images, tier2)
         }

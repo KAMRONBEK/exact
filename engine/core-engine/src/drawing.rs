@@ -1064,6 +1064,17 @@ where
                         }
                     }
                 }
+                #[cfg(any(exact_native, target_os = "ios"))]
+                Event::Traverse { shown, .. } => {
+                    // An obsolete canvas stamp can equal the current core revision.
+                    let Some(inner) = translate(shown.revision) else {
+                        self.core.queue.pop_front();
+                        #[cfg(exact_back_fence_active)]
+                        let _ = self.core.advance_back_fence_on_pop();
+                        return Verdict::Dropped;
+                    };
+                    shown.revision = inner;
+                }
                 Event::Observed { record, .. }
                     if record.session == session && record.generation == generation =>
                 {

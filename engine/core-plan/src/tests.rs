@@ -544,14 +544,14 @@ component App:
         .admit_on(AdmissionHost::AppKit, &popover, |_, _| {})
         .unwrap();
     assert!(popover.missing.is_empty(), "{:?}", popover.missing);
-    let appkit_keys = [
+    let apple_keys = [
         "command.showPopover",
         "command.hidePopover",
         "handlers.event.toggle",
         "handlers.event.resize",
         "handlers.event.intersect",
     ];
-    for key in appkit_keys {
+    for key in apple_keys {
         assert_eq!(popover.used.get(key), Some(&1), "{key}");
         keys.insert(key.into());
     }
@@ -610,6 +610,14 @@ component App:
         let mut expected = positive.clone();
         if matches!(host, AdmissionHost::AppKit | AdmissionHost::Portable) {
             expected.extend(support::LOCALIZED.iter().copied().map(String::from));
+        }
+        if host == AdmissionHost::UIKit
+            && cfg!(any(
+                not(exact_core_product),
+                all(exact_native, exact_video_policy)
+            ))
+        {
+            expected.insert("prop.audiovisualBackgroundPlaybackPolicy".into());
         }
         let apple = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
         if host == AdmissionHost::AndroidCanvas && cfg!(any(not(exact_core_product), exact_vectors))
@@ -679,15 +687,20 @@ component App:
         ) {
             assert!(expected.remove("style.caret_color"));
         }
+        if host == AdmissionHost::UIKit {
+            assert!(expected.insert("prop.audiovisualBackgroundPlaybackPolicy".into()));
+            assert!(expected.insert("prop.decorations".into()));
+        }
         if host != AdmissionHost::AppKit {
             assert!(expected.remove("stdlib.rangeFrame"));
             assert!(lookup("stdlib.rangeFrame").is_none());
-            // UIKit also presents commanded popovers; the toggle event stays AppKit's.
-            let uikit = host == AdmissionHost::UIKit;
-            for key in appkit_keys
-                .into_iter()
-                .filter(|k| !uikit || !k.starts_with("command."))
-            {
+            let appkit_only = ["handlers.event.toggle", "handlers.event.resize"];
+            let missing = if host == AdmissionHost::UIKit {
+                &appkit_only[..]
+            } else {
+                &apple_keys[..]
+            };
+            for &key in missing {
                 assert!(expected.remove(key), "{key}");
                 assert!(lookup(key).is_none(), "{key}");
             }

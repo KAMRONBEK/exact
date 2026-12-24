@@ -177,7 +177,7 @@ pub(crate) fn list_selection_refusal(target: &str, span: Span) -> CompileError {
 }
 
 pub(crate) fn can_read_split(target: &str) -> bool {
-    matches!(target, "ios" | "macos" | "linux" | "windows")
+    matches!(target, "ios" | "macos" | "linux" | "windows" | "web")
 }
 
 pub(crate) fn package_usage<'a>(package: &str, names: impl Iterator<Item = &'a str>) -> String {

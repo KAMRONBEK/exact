@@ -1,6 +1,7 @@
 use std::{fs, path::Path};
 
 const CONTRACT: &str = include_str!("declared-split.contract");
+const READER: &str = include_str!("split-reader.contract");
 fn app_at(dir: &Path, source: &str) {
     super::generate::write_app(dir, include_str!("history-app.json"), source);
 }
@@ -129,6 +130,22 @@ fn moved_deltas(measured: &serde_json::Value, recorded: &serde_json::Value) -> V
 }
 
 #[test]
+fn split_reader_requires_an_outlet() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    app_at(app, READER);
+    let mut build = super::publication(app, app.join("fragment"), false);
+    build.fragment = Some("library".into());
+    let result = exact_static_web::build(&build);
+    assert_eq!(result.exit_code, 1);
+    let message = &result.findings[0].message;
+    assert!(
+        message.contains("splitCollapsed") && message.contains("--embed"),
+        "{message}"
+    );
+}
+
+#[test]
 #[ignore = "the browser checks publish named split fixtures"]
 fn declared_split_regression_publication() {
     let Ok(directory) = std::env::var("EXACT_DECLARED_SPLIT_SITE") else {
@@ -166,6 +183,26 @@ fn declared_split_regression_publication() {
             .replacen("testId=\"detail-scroll\"", "tabindex=0 testId=\"detail-scroll\"", 1),
         "modal-tabs" => MODAL_TABS.to_owned(),
         "empty-tabs" => EMPTY_TABS.to_owned(),
+        "split-reader" => READER.to_owned(),
+        "split-embed" => {
+            let app = Path::new(&directory).join(&name);
+            app_at(&app, READER);
+            for (profile, dev) in [("dev", true), ("release", false)] {
+                let build = super::publication(&app, app.join(profile), dev);
+                let result = exact_static_web::build_embed(&build, &Default::default());
+                assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+            }
+            return;
+        }
+        "split-covered" => EMPTY_TABS
+            .replace("main position=", "main width=\"80%\" position=")
+            .replace("\"/item\" Item", "\"/item\" Item\n    sheet \"/sheet\" modal Item")
+            .replace("\"/item\" :", "\"/sheet\" :")
+            .replace("  notfound", "  other \"/other\" Thing\n  notfound")
+            .replace("  action close:", "  action other:\n    nav = push(nav, \"/other\")\n  action close:")
+            .replace("          button \"Back\"", "          button \"Other\" press=other\n          button \"Back\"")
+            .replace("button `${count}`", "button `${splitCollapsed(nav, \"one\")}`"),
+        "split-widths" => include_str!("split-widths.contract").to_owned(),
         "shared-root" => EMPTY_TABS.replacen("split Two ", "split One ", 1),
         // Share every arm, including the fallback, so no inline visit supplies a navigation key.
         "shared-stack" => EMPTY_TABS

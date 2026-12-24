@@ -386,6 +386,9 @@ fn resolve_packages(
     result
         .routes
         .retain(|scheme, _| !result.callbacks.contains(scheme));
+    if result.background_modes.contains("voip") {
+        exact_apple_stamp::classify::check_call_audio(plan)?;
+    }
     if let Some(record) = local::release_record(app, plan, target, calls)? {
         if record.background_audio {
             result.background_modes.insert("audio".into());

@@ -25,6 +25,8 @@ fn seeded_native_intl_distinguishes_type_names_and_runtime_values() {
 #[test]
 fn seeded_finite_keys_keep_locale_requirements() {
     for (src, formatter) in [
+        (r#"n["toLocale" + "String"]()"#, "toLocaleString"),
+        (r#"n["toLoc" + "aleString"]()"#, "toLocaleString"),
         ("d[date ? 'toLocaleDateString' : 'toLocaleTimeString']('en-US')", "toLocaleDateString"),
         ("const k = flag ? 'toLocaleString' : 'toString'; n[k]!()", "toLocaleString"),
         ("const k = 'toLocaleString'; (n[k] as () => string)()", "toLocaleString"),
@@ -762,6 +764,7 @@ fn seeded_method_names_are_not_expressions() {
     let methods = r#"
         class Hash { process(view, offset) { return view.getUint32(offset); } }
         const schema = { with(...checks) { return this.check(...checks); } };
+        const opts = { get process() {}, set with(v) {}, get crypto() {} };
         schema.with(new Hash().process(view, 0));
     "#;
     for origin in [ModuleOrigin::AppAuthored, ModuleOrigin::NodeModules] {
@@ -969,6 +972,10 @@ fn check_entry(src: &str) -> Result<(), String> {
 
 #[test]
 fn seeded_typescript_index_needs_a_runtime_proof() {
+    check_entry(
+        "function read(i: number) { return a[i] } type R = ReturnType<typeof read>; read(1)",
+    )
+    .unwrap();
     let check = |body: &str| {
         let src = format!("export function read(a: any, k: any, n: number) {{ {body} }}");
         check_entry(&src)

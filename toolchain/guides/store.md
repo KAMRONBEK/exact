@@ -177,6 +177,11 @@ This uses Xcode to package the prelinked arm64 app and compile the icon.
 Inspect `App.xcarchive` and the matching dSYM before approving the input.
 Use `--rehearsal` for example IDs. Such an archive can be inspected only.
 
+A simple archive can include an [iOS call transport](../../modules/AUTHORING.md#bring-a-call-transport-to-ios).
+The publisher checks the linked provider's grants, microphone purpose and
+the `audio` and `voip` background modes. Import a signed archive if you
+need other modes too.
+
 For App Store distribution with embedded frameworks, extensions or
 additional capabilities, use `ios-archive` to import a distribution-signed
 device `.xcarchive` from your trusted build. Include one signed

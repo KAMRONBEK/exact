@@ -181,7 +181,7 @@ fn foreground_audio_agrees_at_check_and_build() {
     std::fs::write(dir.path().join("app.json"), background.to_string()).unwrap();
     assert!(own.select_app_providers(&plan, &background, true).is_err());
     let errors = crate::admit_ios_plan(&plan, dir.path(), false).unwrap_err();
-    assert_eq!(errors.len(), 1);
+    assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors[0].message.contains("backgroundModes"));
 }
 

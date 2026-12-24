@@ -159,6 +159,9 @@ fn a_missing_hidden_text_reader_is_refused_before_open() {
     assert!(error.contains("regions.arm-bindings"), "{error}");
 }
 
+#[path = "field_decorations.rs"]
+mod field_decorations;
+
 const SHORT_SCROLL: &str = "scroll height=32";
 
 #[test]

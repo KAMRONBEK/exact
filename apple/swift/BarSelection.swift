@@ -11,17 +11,17 @@ struct BarPop {
 
   init?(_ host: SessionView, _ controller: UIViewController) {
     guard let nav = controller.navigationController, let entries = host.popStack(nav)?.1,
-      let top = entries.last, let previous = entries.dropLast().last,
-      host.controllers[previous.visit] === controller
+      let top = entries.last,
+      let target = entries.dropLast().last(where: { host.controllers[$0.visit] === controller })
     else { return nil }
-    (self.controller, from, to) = (controller, top.visit, previous.visit)
+    (self.controller, from, to) = (controller, top.visit, target.visit)
   }
 
   func select(_ host: SessionView, _ action: @escaping @MainActor (SessionView) -> Void) {
     guard let controller, let nav = controller.navigationController,
       nav.topViewController === controller, host.controllers[to] === controller,
       let entries = host.popStack(nav)?.1, let top = entries.last?.visit,
-      top == to || (top == from && entries.dropLast().last?.visit == to)
+      top == to || (top == from && entries.dropLast().contains { $0.visit == to })
     else { return }
     if top == to && host.acknowledgement == nil { return action(host) }
     let retry: @MainActor (SessionView) -> Void = { select($0, action) }

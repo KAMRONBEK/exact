@@ -553,6 +553,8 @@ object PlainStubParityTest {
     fs::remove_file(android.join("StatusBarStubKt.class")).unwrap();
     fs::remove_file(android.join("BoxShadowStubKt.class")).unwrap();
     fs::remove_file(android.join("CaretStubKt.class")).unwrap();
+    fs::remove_file(android.join("CompositionStubKt.class")).unwrap();
+    assert!(!android.join("CompositionNative.class").exists());
     fs::remove_file(android.join("FieldSchemeStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactDynamicPaletteStubKt.class")).unwrap();
     fs::remove_file(android.join("RoundedClipsStubKt.class")).unwrap();
@@ -597,6 +599,9 @@ object PlainStubParityTest {
                 "StatusBarStubKt",
                 "BoxShadowStubKt",
                 "FieldCommandsStubKt",
+                "CompositionStubKt",
+                "CompositionNative",
+                "sampleComposition",
                 "ListRevealsStubKt",
                 "MaterialBackdropStubKt",
                 "RoundedClipsStubKt",

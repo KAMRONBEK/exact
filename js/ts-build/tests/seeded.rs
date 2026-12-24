@@ -1021,3 +1021,117 @@ fn seeded_build_ignores_unreferenced_assets_and_unimported_broken_sources() {
         "{err}"
     );
 }
+
+#[test]
+fn seeded_closed_helper_inputs_across_origins() {
+    let inputs = ["node_modules/pkg/index.mjs", "app.ts"];
+    let map = simple_sourcemap(&inputs, &[None, None, None, Some(0), Some(1)]);
+    let admit = |s: &str| admit_bundle_with_origins(s, &map, &inputs, Default::default());
+    let source = "var keys = Object.getOwnPropertyNames;\n\
+        var load = (fn, res) => () => fn && (res = (0, fn[keys(fn)[0]])(fn = 0));\n\
+        var bind = (t, a) => { for (var k in a) put(t, k, { get: a[k] }) };\n\
+        bind(out, { a: () => 1 }); load({ 'pkg.js'() {} });\n\
+        bind(app, { b: () => 2 });\n";
+    assert_eq!(admit(source).unwrap().0, source);
+    for (from, to) in [
+        ("a[k]", "a[input]"),
+        ("put(t", "k = input, put(t"),
+        ("a[k]", "a[k]()"),
+        ("var keys", "Object = other; var keys"),
+        ("var keys", "var Object = other, keys"),
+        ("for (", "mutate(a); for ("),
+        ("for (", "a = other; for ("),
+        ("in a", "in other"),
+        ("a: ()", "[key]: ()"),
+        ("a: ()", "...other, a: ()"),
+        ("a: ()", "__proto__: other, a: ()"),
+        ("bind(app", "alias(bind); bind(app"),
+        ("bind(app", "bind(...args); bind(app"),
+        ("b: ()", "require: ()"),
+        ("keys(fn)", "keys(other)"),
+        ("[0]", "[input]"),
+        ("Object.getOwnPropertyNames", "other"),
+        ("fn = 0", "fn = other"),
+        ("load({", "keys = fake; load({"),
+        ("'pkg.js'", "'constructor'"),
+    ] {
+        let changed = source.replace(from, to);
+        assert!(admit(&changed).is_err(), "{changed}");
+    }
+    let err = admit(&source.replace("a: ()", "[input]: ()")).unwrap_err();
+    assert!(
+        err.message
+            .contains("generated helper `bind` at bundle line 3"),
+        "{err}"
+    );
+    assert!(
+        err.message.contains("node_modules/pkg/index.mjs:1:1"),
+        "{err}"
+    );
+    assert_eq!(err.location.unwrap().line, 1);
+}
+
+#[test]
+fn seeded_method_key_spans_cross_origins_but_browser_bindings_do_not() {
+    let inputs = ["node_modules/pkg/index.mjs", "app.ts"];
+    let map = simple_sourcemap(&inputs, &[Some(1), Some(0), Some(1), Some(0)]);
+    let admit = |s: &str| admit_bundle_with_origins(s, &map, &inputs, Default::default());
+    let source = "const window = 1;\nconst x = {\nget process() { return 1 }, with() {}\n};";
+    assert_eq!(admit(source).unwrap().0, source);
+    let err = admit(&source.replace("return 1", "return window")).unwrap_err();
+    assert!(err.message.contains("`window` in app"), "{err}");
+}
+
+#[test]
+fn seeded_view_name_comparison_confines_the_constructor() {
+    let source = r#"function isBytes(a) { return a instanceof Uint8Array || ArrayBuffer.isView(a) && a.constructor.name === "Uint8Array" }"#;
+    for origin in [ModuleOrigin::AppAuthored, ModuleOrigin::NodeModules] {
+        let admit = |s: &str| admit_source(s, origin, Default::default());
+        assert!(admit(source).passed());
+        for changed in [
+            "a.constructor",
+            "a.constructor()",
+            "a.constructor.name",
+            "a.constructor.name() === 'Uint8Array'",
+            "a.constructor.constructor('return 1')()",
+            "a.constructor.name === input",
+            "b.constructor.name === 'Uint8Array'",
+            "a.constructor.name === 'Uint8Array' && a.constructor",
+        ] {
+            let code = source.replace("a.constructor.name === \"Uint8Array\"", changed);
+            assert!(!admit(&code).passed_after_trap_rewrite(), "{code}");
+        }
+        assert!(!admit(&source.replace("isView", "other")).passed());
+    }
+}
+
+#[test]
+fn seeded_crypto_probe_keeps_the_grant_at_the_call() {
+    let probe = r#"var c = typeof globalThis == "object" && "crypto" in globalThis ? globalThis.crypto : void 0;"#;
+    let check = |tail: &str, grant| {
+        let src = format!("{probe} function f() {{ {tail} }}");
+        admit_source(
+            &src,
+            ModuleOrigin::AppAuthored,
+            GrantedCapabilities {
+                crypto_random: grant,
+                ..Default::default()
+            },
+        )
+    };
+    assert!(check("return c && typeof c.getRandomValues === 'function'", false).passed());
+    let call = "return c.getRandomValues(new Uint8Array(1))";
+    assert_eq!(
+        check(call, false).findings[0].symbol,
+        "crypto.getRandomValues"
+    );
+    assert_eq!(check(call, true).bridged_e14.len(), 1);
+    for escape in [
+        "return c",
+        "return c.getRandomValues",
+        "c = other",
+        "return c[method]()",
+    ] {
+        assert!(!check(escape, true).passed(), "{escape}");
+    }
+}

@@ -63,7 +63,7 @@ pub fn fold_sdk_source(sdk: &str) -> Result<PathBuf> {
     } else {
         "FoldContinuous.swift"
     };
-    Ok(root().join("apple/swift").join(source))
+    Ok(root().join("apple/fold").join(source))
 }
 
 /// The list fixture's answers for its in-process check: each page and the search, from the

@@ -218,3 +218,49 @@ component Mark(words: string):
     expect(await page.getByTestId('mark').allTextContents())
       .toEqual(['dim', 'still', 'dim', 'still', 'dim', 'still']);
   });
+
+published('components keep their place beside and inside a pointer condition',
+  'pointer-places', `type Device = { pointer: string }
+component App:
+  resource device = exactViewport() as shape Device
+  state count = 0
+  action next:
+    count = count + 1
+  view:
+    column:
+      button "Next" press=next
+      text "one" testId="row"
+      text "two" testId="row"
+      Mark(words="three")
+      if device.pointer == "coarse":
+        text "Tap"
+      else:
+        column:
+          Mark(words="four")
+          text "five" testId="row"
+      Mark(words=\`six \${count}\`)
+      Frame():
+        text "ten" testId="row"
+      Frame():
+        text "eleven" testId="row"
+component Frame:
+  slot
+  resource device = exactViewport() as shape Device
+  view:
+    column:
+      if device.pointer == "coarse":
+        text "Tap"
+      else:
+        column:
+          text "seven" testId="row"
+          text "eight" testId="row"
+          text "nine" testId="row"
+          children
+` + mark, '/',
+  async page => {
+    const shown = count => ['one', 'two', 'three', 'four', 'five', `six ${count}`,
+      'seven', 'eight', 'nine', 'ten', 'seven', 'eight', 'nine', 'eleven'];
+    expect(await rows(page)).toEqual(shown(0));
+    await page.getByRole('button', {name: 'Next'}).click();
+    expect(await rows(page)).toEqual(shown(1));
+  });

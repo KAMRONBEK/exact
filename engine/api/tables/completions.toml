@@ -526,6 +526,20 @@ finding = []
 
 [[row]]
 configuration = ["exact_native", "exact_typography+exact_native", "exact_native+exact_canvas_draw", "exact_typography+exact_native+exact_canvas_draw"]
+id = "e-native-traverse"
+family = "E"
+kind = "input"
+protocol = ["exact_engine_api::Event::Traverse"]
+compares = { session = true, generation = true, owner = true }
+in_turn = "queued"
+status = "carried"
+interim = "native stack traversal"
+evidence = "engine/core-engine/src/routing.rs: traverse; engine/core-engine/src/routing_tests/history_tests.rs"
+scope = "Back history compares the displayed session, generation and revision. The source and destination visits must belong to the same selected stack and outlet."
+finding = []
+
+[[row]]
+configuration = ["exact_native", "exact_typography+exact_native", "exact_native+exact_canvas_draw", "exact_typography+exact_native+exact_canvas_draw"]
 id = "e-native-submit"
 family = "E"
 kind = "input"

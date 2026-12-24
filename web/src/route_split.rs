@@ -180,10 +180,14 @@ pub(crate) fn has_resizable(plan: &Plan) -> bool {
 }
 
 /// Keep the dividers, which are no rows, when the row patch reads its children.
-pub(crate) fn keep_rails(dom: &mut String) -> Result<(), String> {
+pub(crate) fn keep_rails(dom: &mut String, viewport_lists: bool) -> Result<(), String> {
     // A style write clears the measured widths. A layout read before the
     // commit would then clamp a strip against the default divider position.
     dom.before("if(row.text!==undefined){", "routeSplitRestore(node);")?;
+    // The viewport list cursor and key map already skip unkeyed children.
+    if viewport_lists {
+        return Ok(());
+    }
     let record = "old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);";
     if dom.contains(record) {
         dom.before(record, "if(n.dataset.routeSplitRail===undefined)")?;
@@ -426,6 +430,19 @@ fn threshold(split: &exact_plan::RouteSplitsRow) -> u32 {
         0 => exact_route::ViewportGeometry::COMPACT_MAX_PX,
         width => width,
     }
+}
+
+pub(crate) fn read_route(
+    plan: &Plan,
+    row: &exact_plan::ResourcesRow,
+) -> Option<exact_plan::RoutesId> {
+    let shape = plan.type_(row.ty);
+    if plan.str(shape.name) != exact_plan::Plan::SPLIT_READ {
+        return None;
+    }
+    let field = plan.field(shape.fields.iter().next()?);
+    let index = plan.str(field.name).parse::<usize>().ok()?;
+    Some(plan.route_splits.get(index)?.route)
 }
 
 fn min_query(plan: &Plan) -> String {
@@ -683,6 +700,15 @@ fn cold_decl_split_info(
         plan.route_splits
             .iter()
             .find(|s| s.route.0 as usize == r_idx)
+            // Opening a compact snapshot with CSS alone can show its list twice.
+            // Activation changes the primary content and the pane attributes together.
+            .filter(|s| {
+                !plan.resources.iter().any(|row| {
+                    read_route(plan, row) == Some(s.route)
+                        && matches!(runner.resource(plan.str(row.name)), Some(Value::Record(fields))
+                        if fields.first() == Some(&Value::Bool(true)))
+                })
+            })
     };
     let route_idx = |name: &str| plan.routes.iter().position(|r| plan.str(r.name) == name);
     let mut column = 0;
@@ -873,6 +899,8 @@ pub(crate) fn runtime_for(
         ("split-tabs", super::tab_contexts(plan)),
         ("split-bound", bound(plan)),
         ("split-fold", fold_enabled),
+        ("split-reader", plan.reads_split()),
+        ("split-listen-fold", fold_enabled),
         ("split-resize", resizable),
         ("split-decl", decl_split),
         ("split-modal", has_modal),

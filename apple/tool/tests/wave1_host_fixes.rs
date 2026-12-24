@@ -721,6 +721,8 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
 const DISPOSE_HARNESS_SWIFT: &str = r#"
 import UIKit
 
+struct HistoryPops { func removeAll() {} }
+
 enum SceneTable: UInt32 { case dialog = 1, dialogpart = 2, invocation = 3, paint = 4 }
 struct ExactScenePaint {
   var background_light: UInt32 = 0

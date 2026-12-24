@@ -124,7 +124,7 @@ class Flipped: NSView {
 
 final class SessionView: SessionViewBase {
   override var isFlipped: Bool { true }
-  var observers: MacGeometryObservers { geometryObservers }
+  var observers: GeometryObservers { geometryObservers }
   var markerY: CGFloat = 80
   var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(scene).toOpaque() }
   let scene = Snapshot()
@@ -375,8 +375,8 @@ final class SessionView: SessionViewBase {
 }
 
 @MainActor func exerciseBurstAndDeduplication() {
-  precondition(MacGeometryObservers.batchLimit == 16)
-  precondition(MacGeometryObservers.backpressureDelay <= 0.008)
+  precondition(GeometryObservers.batchLimit == 16)
+  precondition(GeometryObservers.backpressureDelay <= 0.008)
   let host = SessionView(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
   let scene = host.scene
   scene.scroll = false
@@ -473,7 +473,7 @@ final class SessionView: SessionViewBase {
   // A crossing between batches must reach the listeners already visited.
   host.setFrameSize(CGSize(width: 100, height: 70))
   afterMainHops(1) { host.setFrameSize(CGSize(width: 100, height: 150)) }
-  let batch = MacGeometryObservers.batchLimit
+  let batch = GeometryObservers.batchLimit
   host.expect(Array(repeating: "0,0.0", count: batch) + Array(repeating: "1,1.0", count: batch))
 }
 

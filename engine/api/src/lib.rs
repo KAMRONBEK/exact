@@ -241,6 +241,14 @@ pub enum Event {
     },
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     Touch(Touch),
+    /// A platform Back selection on the stack shown at this revision.
+    #[cfg(all(not(exact_core_no_std), any(exact_native, target_os = "ios")))]
+    Traverse {
+        shown: Acknowledgement,
+        outlet: Node,
+        source: u64,
+        destination: u64,
+    },
 }
 
 /// A single pointer edge addressed to the mount where the test started the drag.

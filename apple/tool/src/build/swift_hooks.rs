@@ -184,6 +184,8 @@ impl SwiftHooks {
         let reloadable = self.resident || dynamic_core;
         let sheets = navigation && selection::route_sheets(plan);
         self.window_host = navigation;
+        self.back_history = navigation
+            && (reloadable || selection::native_property(plan, &[PropId::NavigationKey]));
         let material_container =
             self.material && (reloadable || selection::material_container(plan));
         self.moving_mounts = reloadable
@@ -347,6 +349,8 @@ pub(super) struct SwiftHooks {
     pub button_hints: bool,
     pub textarea: bool,
     pub field_selection: bool,
+    pub field_decorations: bool,
+    pub decoration_checks: bool,
     pub growing_textarea: bool,
     pub markdown: bool,
     pub native_hints: bool,
@@ -405,6 +409,7 @@ pub(super) struct SwiftHooks {
     pub ordered_materials: bool,
     pub recycled_glass_groups: bool,
     pub row_raster: bool,
+    pub geometry_only: bool,
     pub worker_engine: bool,
     pub scroll: bool,
     pub scroll_touch: bool,
@@ -463,6 +468,7 @@ pub(super) struct SwiftHooks {
     pub tap_positions: bool,
     pub layout_pan: Option<LayoutPan>,
     pub window_host: bool,
+    pub back_history: bool,
     pub account_view: bool,
     pub in_app_abi: bool,
     pub in_app_styled: bool,
@@ -558,6 +564,7 @@ impl SwiftHooks {
             navigation_acceptance, "navigation", "NavigationChecks";
             appearance_acceptance, "appearance", "AppearanceChecks";
             alerts_acceptance, "alerts", "AlertChecks";
+            decoration_checks, "decorations", "DecorationChecks";
             fields_acceptance, "fields", "FieldChecks";
             image_acceptance, "image", "ImageProductChecks";
             list_acceptance, "list", "ListChecks";
@@ -635,6 +642,22 @@ impl SwiftHooks {
         );
         self.emit_scroll_base(out, scroll);
         swift_sources! { out;
+            self.account_view && self.back_history => ["let exact_session_traverse = exact_account_view_traverse\n"];
+            self.window_host && !self.back_history => [r#"struct HistoryPops {
+  subscript(_: ObjectIdentifier) -> HistoryPop? {
+    get { nil }
+    set {}
+  }
+  func removeAll() {}
+  func removeValue(forKey _: ObjectIdentifier) -> HistoryPop? { nil }
+}
+struct HistoryPop {
+  init?(_: SessionView, _: (UInt32, [ExactSceneEntry]), _: UIViewController,
+    _: UIViewControllerTransitionCoordinator?, _: Bool) { return nil }
+  func finish(_: SessionView, _: UInt32, _: [ExactSceneEntry], _: UIViewController) {}
+  static func isAncestor(_: SessionView, _: [ExactSceneEntry], _: UIViewController) -> Bool { false }
+}
+"#];
             self.scroll_touch && !self.hrefs => ["typealias LinkFeedbackControl = UIControl\n"];
             !self.scroll_touch && self.hrefs => ["typealias SceneControlBase = LinkFeedbackControl\n"];
             !self.scroll_touch && !self.hrefs => ["typealias SceneControlBase = UIControl\n"];
@@ -644,7 +667,11 @@ impl SwiftHooks {
                 else "typealias ExactSduiHostRef = Void\n";
         }
         out.push_str("extension SessionView {\n");
-        let field = swift(self.field, "fieldFace(id);", "");
+        let field = if self.field_decorations {
+            "fieldFace(id); (views[id] as? DecoratedTextArea)?.applyDecorations();"
+        } else {
+            swift(self.field, "fieldFace(id);", "")
+        };
         let button = match (self.button, self.images) {
             (true, true) => "buttonFace(id, symbolUpdate: buttonSymbolUpdate)",
             (true, false) => "buttonFace(id)",

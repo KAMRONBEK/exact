@@ -27,6 +27,7 @@ gate = true
 package = "exact-macos"
 paths = [
     "host/macos",
+    "apple/scene/GeometryObservers.swift",
     "contract/tests/fixtures/tap-positions.contract",
     "apple/wakelock/WakeCombiner.swift",
     "apple/clipboard/ClipboardCommands.swift",

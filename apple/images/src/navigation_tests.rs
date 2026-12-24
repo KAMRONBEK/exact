@@ -8,9 +8,13 @@ extern "C" {
 const ROUTED_IMAGE: &str = r#"routes nav
   tab home "/"
     next "/next"
+    card "/card"
 
 component App
   state label = 0
+  state chosen = false
+  action choose
+    chosen = !chosen
   action follow(url: string)
     nav = push(nav, url)
   action edit(value: string)
@@ -28,9 +32,12 @@ component App
             text `${label}`
             link href="/next" testId="open"
               text "Open detail"
-          else
+          elif visit.name == "next"
+            button "Card" press=follow("/card") testId="card"
             text `${label}` testId="label"
             button "Relabel" press=relabel testId="relabel"
+          else
+            button "Choose" role="tab" aria-selected=chosen press=choose testId="choose"
 "#;
 
 struct Host {
@@ -210,12 +217,16 @@ fn a_push_covers_queued_presses_and_edits_on_the_previous_image_route() {
     }
 }
 
+fn open_detail(host: &mut Host) -> ShownIdentity {
+    let shown = host.publish(1);
+    let link = queue_link(host, shown);
+    host.run(true, link, "/next");
+    host.publish(2)
+}
+
 fn link_and_pop(relabel: bool) {
     let mut host = Host::new();
-    let shown = host.publish(1);
-    let link = queue_link(&mut host, shown);
-    host.run(true, link, "/next");
-    let shown = host.publish(2);
+    let shown = open_detail(&mut host);
     if relabel {
         let target = host.target("relabel");
         let mut queued = false;
@@ -242,4 +253,54 @@ fn a_routed_image_link_and_completed_platform_pop_reach_the_engine() {
 #[test]
 fn a_routed_image_link_and_completed_platform_pop_survive_a_label_revision() {
     link_and_pop(true);
+}
+
+#[test]
+fn back_history_uses_the_core_revision_behind_the_displayed_image_frame() {
+    let mut host = Host::new();
+    let shown = open_detail(&mut host);
+    let press = |host: &mut Host, name: &str, shown| {
+        let target = host.target(name);
+        let mut queued = false;
+        assert!(unsafe { exact_images_press(host.raw, &target, &shown, &mut queued) } && queued);
+        host.run(true, Event::Press { node: target.node }, "/card");
+    };
+    press(&mut host, "card", shown);
+    let shown = host.publish(3);
+    press(&mut host, "choose", shown);
+    let h = host.shown.scene.header;
+    let shown = Acknowledgement::new(h.session, h.revision, h.generation);
+    let rows = host.shown.scene.entries();
+    let source = rows[2].0.visit;
+    let destination = rows[0].0.visit;
+    let outlet = rows[0].0.outlet;
+    // An unpublished edit can invalidate a queued traversal.
+    assert!(unsafe { exact_images_traverse(host.raw, shown, outlet, source, destination) });
+    assert!(unsafe { exact_images_run(host.raw) });
+    let engine = host.session().base.engine().unwrap();
+    assert_eq!(
+        engine.engine.latest_turn().unwrap().verdict,
+        Verdict::Dropped
+    );
+    assert_eq!(engine.url(), "/card");
+
+    // Role state advances core without changing the basic image frame.
+    assert!(unsafe { exact_images_take(host.raw) }.is_null());
+    let inner = host.session().images.inner_revision(h.revision).unwrap();
+    assert_ne!(inner, shown.revision);
+    assert!(unsafe { exact_images_traverse(host.raw, shown, outlet, source, destination) });
+    host.run(
+        false,
+        Event::Traverse {
+            shown: Acknowledgement {
+                revision: inner,
+                ..shown
+            },
+            outlet,
+            source,
+            destination,
+        },
+        "/",
+    );
+    host.publish(1);
 }

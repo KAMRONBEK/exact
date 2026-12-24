@@ -229,7 +229,7 @@ fn refresh_is_append_only_preserving_base_table_ids_across_all_catalogues() {
                 Some("admission") => admission,
                 Some("vectors") => vectors,
                 Some("tier2_text") => tier2_text,
-                Some("audio" | "hatches") => false,
+                Some("audio" | "hatches" | "field_decorations") => false,
                 Some(feature) => panic!("unknown table feature {feature}"),
             };
             let name = row["name"].as_str().unwrap();

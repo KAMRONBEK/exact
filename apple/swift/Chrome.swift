@@ -427,9 +427,9 @@ extension SessionView {
     // Read the destination bar from the stack that still includes the departing page.
     guard let (outlet, entries) = stack,
       navigation[outlet] === nav, searchDetailRoot(nav) == nil,
-      let previous = entries.dropLast().last, controllers[previous.visit] === page
+      let index = entries.dropLast().lastIndex(where: { controllers[$0.visit] === page })
     else { return }
-    let hidden = barHidden(previous, depth: entries.count - 1)
+    let hidden = barHidden(entries[index], depth: index + 1)
     // A second swipe can start while UIKit still shows the first swipe’s destination bar.
     if let change = nav.transitionCoordinator, change.initiallyInteractive || change.isInteractive {
       guard let from = change.viewController(forKey: .from), let origin = entries.last,

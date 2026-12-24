@@ -13,7 +13,7 @@ pub mod test_permission;
 
 mod apple;
 pub use apple::{
-    apple_access, apple_provider, check_ios_location, ios_background_audio,
+    apple_access, apple_provider, check_ios_background, ios_background_audio, ios_calls_requested,
     requests_background_audio, AppleAccess, AppleAccessError, AppleProvider,
 };
 pub mod install;
@@ -23,7 +23,7 @@ mod parse;
 mod release;
 #[cfg(test)]
 use release::release_for;
-pub use release::{inspect, protocol_routes, release, release_record, Release};
+pub use release::{check_ios_calls, inspect, protocol_routes, release, release_record, Release};
 
 /// URI scheme syntax (RFC 3986 §3.1). Each host checks which schemes it can handle.
 pub fn valid_scheme(scheme: &str) -> bool {
@@ -365,7 +365,7 @@ fn add_sources(
         // A declaration lists every host. Preserve a broken adapter's
         // diagnostic there until the corresponding target is selected.
         let files = if targets.contains(&target) {
-            match apple::check_recording(&schema.slices[0].grants, target)
+            match apple::check_background_requirements(&schema.slices[0].grants, target)
                 .and_then(|_| source_files(root, target, consulted))
             {
                 Ok(files) => files,

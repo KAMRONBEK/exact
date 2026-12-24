@@ -147,10 +147,26 @@ extension ExactMacAppDelegate {
     until("remove neighbor") { window.toolbar?.items.contains { $0.label == "Hide" } == false }
     check(search() === item && field.currentEditor() === editor)
     check(editor.hasMarkedText() && text("echo") == "Query: fuji")
+    func holdWrite() {
+      publish("hold")
+      until("held write") { (field as? MacHeaderSearch)?.pendingValue == "server" }
+    }
+    holdWrite()
     editor.insertText("uj", replacementRange: editor.markedRange())
     check(!editor.hasMarkedText() && editor.string == "fuji")
     editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
     until("submit") { text("events") == "FBFS" }
+    // The scope switch above confirmed one conversion of its own.
+    check(text("completions") == "仮名|仮名fuji|uj" && editor.string == "fuji")
+    editor.selectAll(nil)
+    editor.setMarkedText(
+      "fuji", selectedRange: NSRange(location: 4, length: 0),
+      replacementRange: editor.selectedRange())
+    holdWrite()
+    editor.unmarkText()
+    until("release without a new frame") { editor.string == "server" }
+    editor.insertText("fuji", replacementRange: NSRange(location: 0, length: 6))
+    until("restored query") { text("echo") == "Query: fuji" }
     check(window.makeFirstResponder(host))
     until("blur") { text("events") == "FBFSB" }
     check(host.focusMacNodeById(id, notifyEngine: true))

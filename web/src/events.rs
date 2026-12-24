@@ -7,6 +7,7 @@ pub(crate) enum Carried {
     Fixed(&'static [&'static str]),
     None,
     Text,
+    Composition,
     Control,
     Selection,
     Checked,
@@ -163,7 +164,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Pictureinpictureerror => Disposition::Lowered(Lowered { dom: "pictureinpictureerror", inline: false, carried: Carried::Fixed(&["e.detail"]), attachment: Attachment::Listener }),
         E::Historyswipe => Disposition::Refused("historyswipe needs its own web delivery mechanism"),
         E::Swipeleft => Disposition::Lowered(Lowered { dom: "swipeleft", inline: false, carried: Carried::None, attachment: Attachment::Gesture }),
-        E::Compositionend => Disposition::Refused("compositionend requires UIKit. Use submit on a single-line input."),
+        E::Compositionend => Disposition::Lowered(Lowered { dom: "compositionend", inline: false, carried: Carried::Composition, attachment: Attachment::Listener }),
         E::Scrolldragstart => Disposition::Refused("scrolldragstart needs its own web delivery mechanism"),
         E::Scrolldragend => Disposition::Refused("scrolldragend needs its own web delivery mechanism"),
         E::Detentrelease => Disposition::Lowered(Lowered { dom: "detentrelease", inline: false, carried: Carried::Fixed(&["e.target", "e.velocity"]), attachment: Attachment::Gesture }),
@@ -289,6 +290,7 @@ pub(crate) fn arguments(
     const INPUT_DETAIL: &str = "e.selection??((v,t)=>[e.target.value??t.value,!!(e.target.checked??t.checked),t.selectionStart??0,t.selectionEnd??0,t.selectionDirection??'none',v.inputType??'',v.data??null,!!v.cancelable,!!(v.isComposing||t.composing||t._eventComposing)])(e.raw??e,e.field??e.target)";
     let values: &[&str] = match row.carried {
         Carried::Fixed(values) => values,
+        Carried::Composition => &[crate::control_emission::PAYLOAD, "[e.data]"],
         Carried::Selection => &[INPUT_DETAIL],
         Carried::None => &[],
         Carried::Location => &["e.location"],
@@ -349,6 +351,7 @@ pub(crate) fn extended_events(
         EventKind::Submit,
         EventKind::Select,
         EventKind::Selectionchange,
+        EventKind::Compositionend,
         EventKind::Fullscreenchange,
         EventKind::Wheel,
         EventKind::Resize,
@@ -589,11 +592,15 @@ fn runtime_for(
         };
         let unobserve = if resize { "retireResize(node);" } else { "" };
         let unlisten = if window { "node._offWindow?.();" } else { "" };
+        let clear_end = pick(
+            kinds.contains(&EventKind::Compositionend),
+            "node._composition=null;",
+        );
         let picture = pick(
             ownership && picture_lifecycle(kinds),
             "if(node.localName==='video')node._pictureOwner=retireOwner();",
         );
-        removal.push_str(&format!("function retireEvents(node){{node._retired=true;{picture}{focus}{release}{pointer}{unobserve}{unlisten}for(const child of node.children??node._slots.values())retireEvents(child);}}"));
+        removal.push_str(&format!("function retireEvents(node){{node._retired=true;{clear_end}{picture}{focus}{release}{pointer}{unobserve}{unlisten}for(const child of node.children??node._slots.values())retireEvents(child);}}"));
     }
     if attachments.is_empty() {
         return removal;
@@ -751,6 +758,17 @@ fn runtime_for(
         out.push_str(INPUT_END);
     }
     out.push_if(hooks.route_blur && kinds.contains(&EventKind::Blur), "if(row.event[0]==='blur'){n.addEventListener('blur',e=>e.isTrusted?routeFieldEvent(e,run):run(e),row.event[1]==='Capture');return;}");
+    if kinds.contains(&EventKind::Compositionend) {
+        // Managed fields can deliver inside finish, before releasing a held write.
+        out.push_str(&crate::control_emission::owned(
+            "if(row.event[0]==='compositionend'){\
+             const end=e=>{if(!n._composition)return;\
+             n._composition=null;run({target:{value:n.value},data:e.data,stopPropagation:()=>e.stopPropagation()});};\
+             n.addEventListener('compositionstart',()=>{n._composition={end}});\
+             n.addEventListener('focusout',()=>{if(!document.hidden)n._composition=null;});\
+             n.addEventListener('compositionend',end);return;}",
+        ));
+    }
     if kinds.contains(&EventKind::Selectionchange) || kinds.contains(&EventKind::Select) {
         removal.push_if(hooks.source_selection, include_str!("source-selection.js"));
         removal.push_str(&select_template(

@@ -205,7 +205,7 @@ internal fun testDialogSheetDetentsAndGrabber() {
     requireHybridEquals(0, capped.selectedIndex, "wrap to the next distinct height")
 
     // 6. EXDG dialog tail decode round-trip and fail-closed validation.
-    fun encodeExdg(grabber: Int, title: String, detents: String, closedby: Int = 2): ByteBuffer {
+    fun encodeExdg(grabber: Int, title: String, detents: String, closedby: Int = 2, root: Int = 0): ByteBuffer {
         val buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
         fun putStr(s: String) {
             val raw = s.toByteArray(Charsets.UTF_8)
@@ -221,6 +221,7 @@ internal fun testDialogSheetDetentsAndGrabber() {
         buf.put(closedby.toByte())
         buf.put(1.toByte()) // open
         buf.put(grabber.toByte())
+        buf.putInt(root)
         putStr(title)
         putStr(detents)
         putStr("") // message
@@ -259,6 +260,19 @@ internal fun testDialogSheetDetentsAndGrabber() {
     requireHybridEquals(false, sheet.canDismiss, "closedby none prevents dismissal")
     defaultSheet(2).syncSheet(sheet)
     requireHybridEquals(true, sheet.canDrag && sheet.canDismiss, "closedby any allows a pull")
+
+    // A route lists its stops in any order. It opens at the first and the window sorts them.
+    val routed = SheetDetentState()
+    ExactDialogHost.decodeTail(encodeExdg(GRABBER_AUTO, "", "50% 300 large", root = 9))!!.first.single().syncSheet(routed)
+    routed.arrange(0f, 800, 2f)
+    requireHybridEquals(listOf(400, 600, 800), routed.resolveStopsPx(0f, 800, 2f).toList(), "stops by height")
+    requireHybridEquals(400, routed.currentHeightPx(0f, 800, 2f), "opens at the first declared stop")
+    routed.arrange(0f, 1600, 2f)
+    requireHybridEquals(listOf(600, 800, 1600), routed.resolveStopsPx(0f, 1600, 2f).toList(), "a taller window")
+    requireHybridEquals(800, routed.currentHeightPx(0f, 1600, 2f), "the same stop stays selected")
+    routed.sync("medium", GRABBER_AUTO, canDismiss = true, routed = true)
+    requireHybridEquals(false, routed.grabberVisible, "one stop has no handle")
+    requireHybridEquals(true, routed.canDrag, "one stop still allows a swipe down")
 
     // 7. First-show available height subtracts system-bar insets before backdrop layout and resyncs on layout change.
     // Android 16 repro: 1080x2424 display, 142px status bar + 63px nav bar -> 2219px available.

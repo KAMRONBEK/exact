@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.widget.EditText
+import android.widget.FrameLayout
 import exact.android.ExactFieldHost.ExactEditText
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -322,4 +323,56 @@ internal open class FieldScrollLayout(context: Context) : ControlLayout(context)
             mapped.recycle()
         }
     }
+}
+
+internal fun ExactFieldHost.collectPromptFieldsInOrder(nodeId: Int, out: MutableList<Int>, depth: Int) {
+    if (depth >= MAX_SCENE_DEPTH) return
+    val node = scene.nodes[nodeId] ?: return
+    if (depth > 0 && node.isDialogRoot) return
+    if (node.isEditable) {
+        out.add(nodeId)
+        return
+    }
+    for (cid in if (PAINT_ORDER) node.readingChildren else node.children) {
+        collectPromptFieldsInOrder(cid, out, depth + 1)
+    }
+}
+
+internal fun syncPromptGeometry(
+    binding: ExactFieldHost.FieldBinding,
+    topDp: Float,
+    heightDp: Float,
+    density: Float,
+) {
+    val hPx = (heightDp * density).roundToInt().coerceAtLeast(1)
+    val tPx = (topDp * density).roundToInt()
+    if (binding.leftPx != 0 || binding.topPx != tPx || binding.widthPx != FrameLayout.LayoutParams.MATCH_PARENT || binding.heightPx != hPx) {
+        binding.leftPx = 0
+        binding.topPx = tPx
+        binding.widthPx = FrameLayout.LayoutParams.MATCH_PARENT
+        binding.heightPx = hPx
+        val lp = (binding.view.layoutParams as? FrameLayout.LayoutParams)
+            ?: FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, hPx)
+        lp.width = FrameLayout.LayoutParams.MATCH_PARENT
+        lp.height = hPx
+        lp.leftMargin = 0
+        lp.topMargin = tPx
+        binding.view.layoutParams = lp
+    }
+}
+
+/** Compute total container height (in dp) needed for stacked prompt fields inside [dialogNodeId]. */
+internal fun ExactFieldHost.promptStackHeightDp(dialogNodeId: Int): Float {
+    val found = ArrayList<Int>(4)
+    collectPromptFieldsInOrder(dialogNodeId, found, 0)
+    var total = 0f
+    var count = 0
+    for (id in found) {
+        val node = scene.nodes[id] ?: continue
+        if (node.inert || node.isCovered || node.opacity <= 0f || node.width <= 0f || node.height <= 0f) continue
+        if (count > 0) total += 8f
+        total += node.height.coerceAtLeast(44f)
+        count++
+    }
+    return total.coerceAtLeast(48f)
 }

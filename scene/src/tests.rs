@@ -803,7 +803,8 @@ fn motion_tables_append_after_glyph_lines_preserving_base_discriminants_across_c
     assert_eq!(pos("Hatch"), 71);
     assert_eq!(pos("ParagraphLinks"), 72);
     assert_eq!(pos("ButtonFace"), 73);
-    assert_eq!(pos("ColourRoles"), 74);
+    assert_eq!(pos("FieldDecorations"), 74);
+    assert_eq!(pos("ColourRoles"), 75);
     assert_eq!(tables[pos("KeyframeAnim")]["text_codec"].as_str(), Some("exka"));
 
     // The runtime catalogue includes the selected tables. The vectors header always
@@ -824,6 +825,7 @@ fn motion_tables_append_after_glyph_lines_preserving_base_discriminants_across_c
                 "vectorpaint" => paint,
                 "glyphlines" => glyphs,
                 "audioplayback" => cfg!(exact_audio),
+                "fielddecorations" => cfg!(exact_field_decorations),
                 "hatch" => cfg!(exact_hatches),
                 _ => true,
             };

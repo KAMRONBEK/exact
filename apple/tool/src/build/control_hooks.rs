@@ -165,6 +165,12 @@ impl SwiftHooks {
         if self.field {
             types.push_str("  case SceneKind.field.rawValue:\n");
             let base = swift(self.growing_textarea, "GrowingTextArea", "SceneTextArea");
+            let base = if self.field_decorations {
+                let _ = writeln!(out, "typealias DecoratedTextAreaBase = {base}");
+                "DecoratedTextArea"
+            } else {
+                base
+            };
             if self.textarea && self.markdown {
                 let _ = writeln!(out, "typealias MarkdownTextAreaBase = {base}");
             }
