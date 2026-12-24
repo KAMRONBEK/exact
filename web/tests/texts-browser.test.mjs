@@ -180,9 +180,31 @@ component App:
       text clock.resolvedLocale testId="locale"
       link "Item" href=path("item", "1")
 `;
+const coldRoute = `routes nav:
+  home "/" render=build
+  detail "/detail" render=request
+
+component App:
+  state expanded = false
+  action toggle:
+    expanded = !expanded
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=follow:
+      text t("hi") testId="hi"
+      if top(nav).name == "home":
+        link "Detail" href=path("detail")
+        button press=toggle:
+          text "Expand"
+        if expanded:
+          text "More"
+      else:
+        link "Home" href=path("home")
+`;
 for (const [kind, source, flags] of [
   ['text', greeting(false)], ['clock', greeting(true)],
-  ['development', greeting(false), ['--dev']], ['routed', routed],
+  ['development', greeting(false), ['--dev']], ['routed', routed], ['cold route', coldRoute],
 ]) {
   test(`the document language follows the text (${kind})`, async () => {
     const name = 'spoken-' + kind;
@@ -204,6 +226,12 @@ for (const [kind, source, flags] of [
       try {
         await page.goto(server.url.href);
         await expectSpoken(page, 'مرحبا', 'ar', 'rtl');
+        if (kind === 'cold route') {
+          const { result } = JSON.parse(readFileSync(join(work, name + '-site.json')));
+          expect(result.regions.entries['index.html'].route).toBe('home');
+          await page.getByText('Expand').click();
+          await shows(page, 'More');
+        }
         if (kind === 'routed') {
           await page.getByText('Item').click();
           await page.waitForURL('**/item/1');
@@ -239,14 +267,14 @@ for (const [kind, source, flags] of [
   }, 60000);
 }
 
-test('a refused route change rolls back the language of a departing field', async () => {
-  const app = localized('blur', {}, `routes nav:
+test.each(['text', 'clock'])('a refused route change rolls back the language of a departing field (%s)', async kind => {
+  const name = 'blur-' + kind;
+  const app = localized(name, {}, `routes nav:
   tab home "/" render=build
   tab other "/other" render=build
 
 component App:
-  resource clock = exactTime()
-  state message = "waiting"
+${kind === 'clock' ? '  resource clock = exactTime()\n' : ''}  state message = "waiting"
   action leave:
     message = "blurred"
   action next:
@@ -255,11 +283,10 @@ component App:
     column:
       input value=message blur=leave aria-label="Field"
       text t("hi") testId="hi"
-      text clock.resolvedLocale
-      button press=next retainFocus=true:
+${kind === 'clock' ? '      text clock.resolvedLocale\n' : ''}      button press=next retainFocus=true:
         text "Other"
 `, greetings);
-  const server = publish(app, 'blur-site');
+  const server = publish(app, name + '-site');
   const page = await browser.newPage({ locale: 'ar' });
   try {
     await page.goto(server.url.href);
@@ -277,7 +304,7 @@ component App:
         throw new DOMException('Refused', 'SecurityError');
       };
       document.querySelector('button').click();
-      // Read before the deferred platform sample retries the language change.
+      // Read before the queued language change runs.
       const root = document.documentElement;
       return [attempted, field.value, document.querySelector('[data-testid=hi]').textContent, root.lang, root.dir];
     });
@@ -303,6 +330,9 @@ test('a clock can select the page language without fetching messages', async () 
     if (request.resourceType() === 'fetch') requests.push(request.url());
   });
   try {
+    const published = name => readFileSync(join(work, 'clock-only-site', name), 'utf8');
+    expect(published('index.html')).toContain('<html lang="ur" dir="rtl">');
+    expect(published('404.html')).toContain('<html lang="en">');
     await page.goto(server.url.href);
     await shows(page, 'Hello');
     expect(await spoken(page)).toEqual({ hi: 'Hello', lang: 'en', direction: 'ltr', document: ['en', 'ltr'] });
