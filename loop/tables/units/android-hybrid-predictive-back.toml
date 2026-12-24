@@ -24,6 +24,7 @@ paths = [
     "engine/core-engine/src/dialogs.rs",
     "engine/core-engine/src/drawing.rs",
     "engine/core-engine/src/input.rs",
+    "engine/core-engine/src/input/host_commands.rs",
     "engine/core-engine/src/lib.rs",
     "engine/core-engine/src/origin_hooks.rs",
     "engine/core-engine/src/routing.rs",

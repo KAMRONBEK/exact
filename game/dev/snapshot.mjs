@@ -7,6 +7,18 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { ownManifest, seedLock } from './new.mjs';
 import { assertLock, checkCargo, readGame, sourced } from './line.mjs';
 
+export const engineHead = engineRoot => execFileSync('git', ['-C', engineRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+
+export function ignoredPreview(path, root, snapshotDir) {
+  const rel = path.replace(/^tests\/(target|engine|dist|dist-kept)(\/|$)/, '');
+  const output = /(?:^|\/)(target|dist|dist-kept|node_modules|\.git|engine|\.DS_Store)(\/|$)/.exec(rel);
+  if (!output) return false;
+  if (!root || output[2] || output[1] === '.DS_Store') return true;
+  // Watchers omit the trailing slash. A file named like an output can also be deleted.
+  const source = dir => fs.lstatSync(join(dir, path), { throwIfNoEntry: false })?.isFile();
+  return !source(root) && !(snapshotDir && source(snapshotDir));
+}
+
 /** A delivery may compile data from dist even when the web page writes elsewhere. */
 function collectTree(root, mode, output, dir = root, out = new Map()) {
   const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
@@ -21,8 +33,7 @@ function collectTree(root, mode, output, dir = root, out = new Map()) {
     if ((reserved === 'engine' || reserved === 'target') &&
         (rel === reserved || fs.lstatSync(join(root, reserved), { throwIfNoEntry: false })?.ino === fs.lstatSync(full).ino)) continue;
     if (entry.isDirectory()) {
-      if (mode === 'preview' && !/^tests\/(target|engine|dist|dist-kept)$/.test(rel) &&
-          ['target', 'dist', 'dist-kept', 'node_modules', '.git', 'engine'].includes(entry.name)) continue;
+      if (mode === 'preview' && ignoredPreview(rel)) continue;
       if (mode === 'delivery') out.set(rel + '/', Buffer.alloc(0));
       collectTree(root, mode, output, full, out);
       if (mode === 'existing') out.set(rel, 'directory');
@@ -55,8 +66,9 @@ function ensureSymlink(linkPath, target) {
   fs.symlinkSync(target, linkPath);
 }
 
-function digestOf(files, modes) {
+function digestOf(files, modes, settings) {
   const hash = createHash('sha256');
+  if (settings) hash.update(JSON.stringify(settings));
   for (const [path, bytes] of files) {
     hash.update(JSON.stringify([path, modes?.get(path), bytes.length])).update(bytes);
   }
@@ -73,7 +85,7 @@ function sourcesChanged(dir, output, digest) {
 }
 
 // Preserve mtimes for Cargo. Turn workspace members into standalone games for the same locked build.
-export function captureSnapshot(game, snapshotDir, { engineCommit, env = process.env, delivery = false, expected, previous, pageFiles, verifySource } = {}) {
+export function captureSnapshot(game, snapshotDir, { engineCommit, env = process.env, delivery = false, expected, previous, pageFiles, htmlFile, descriptor, keyMap, defaultArgs, verifySource } = {}) {
   const t0 = performance.now();
   const srcDir = resolve(game.dir);
   const dstDir = resolve(snapshotDir);
@@ -81,14 +93,42 @@ export function captureSnapshot(game, snapshotDir, { engineCommit, env = process
 
   const target = join(srcDir, 'target');
   const output = fs.existsSync(target) ? relative(fs.realpathSync(srcDir), fs.realpathSync(target)).split(sep).join('/') : null;
-  if (output === '') throw new Error('target points at game source; use a separate Cargo output directory');
+  if (output === '' || (output && !fs.statSync(target).isDirectory())) throw new Error('target must be a separate Cargo output directory');
   const files = collectTree(srcDir, delivery ? 'delivery' : 'preview', output);
-  // A member rewrites the manifest and lock before the build.
+  // A member rewrites the manifest and lock. The page also includes resolved settings.
   const original = verifySource && !game.own ? digestOf(files) : null;
+  function sourceFile(name) {
+    if (files.has(name)) return files.get(name);
+    // Resolve only the page entry and descriptor on the game's volume. Resources need exact names.
+    const path = join(srcDir, name);
+    const info = fs.lstatSync(path, { throwIfNoEntry: false });
+    if (!info) return;
+    if (!info.isFile()) throw new Error(`${name} must be an ordinary file`);
+    const spelling = relative(fs.realpathSync.native(srcDir), fs.realpathSync.native(path));
+    return files.get(spelling.split(sep).join('/'));
+  }
+  if (descriptor !== undefined && (sourceFile('page.mjs')?.toString('utf8') ?? null) !== descriptor) {
+    throw new Error('page.mjs changed. Restore the file or restart game dev');
+  }
+  let page, pageDigest;
+  if (pageFiles) {
+    page = new Map();
+    const entry = htmlFile ?? 'web/index.html';
+    const html = sourceFile(entry);
+    if (htmlFile && !html) throw new Error(`Missing page file ${entry}. Check html in page.mjs`);
+    if (html) page.set(entry, html);
+    const names = [...pageFiles].sort();
+    for (const name of names) {
+      const bytes = files.get(name);
+      if (!bytes) throw new Error(`Missing page file ${name}. Check files in page.mjs`);
+      page.set(name, bytes);
+    }
+    pageDigest = digestOf(page, null, [descriptor, entry, keyMap, defaultArgs, names]);
+  }
   const engineRoot = fs.realpathSync(game.engine);
 
   if (!game.own) {
-    const commit = engineCommit ?? execFileSync('git', ['-C', engineRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    const commit = engineCommit ?? engineHead(engineRoot);
     const workspace = Bun.TOML.parse(fs.readFileSync(join(engineRoot, 'game/Cargo.toml'), 'utf8'));
     const rawManifest = files.get('Cargo.toml')?.toString('utf8');
     if (!rawManifest) {
@@ -142,16 +182,8 @@ export function captureSnapshot(game, snapshotDir, { engineCommit, env = process
     if (!before?.equals(lock)) changes.filesChanged++;
   }
 
-  let page;
-  if (pageFiles?.size) {
-    page = new Map();
-    for (const name of pageFiles) {
-      const bytes = files.get(name);
-      if (!bytes) throw new Error(`Missing page file ${name}. Check files in page.mjs`);
-      page.set(name, bytes);
-    }
-  }
-  const digest = digestOf(files, modes);
+  const inputs = digestOf(files, modes);
+  const digest = pageDigest ? createHash('sha256').update(inputs).update(pageDigest).digest('hex') : inputs;
   if (expected && digest !== expected) throw new Error('game inputs changed during the build; write generated files under OUT_DIR or target');
   // An older Cargo profile may have skipped the last edit. Never date its inputs before that edit.
   if (previous?.digest === digest) for (const rel of files.keys()) fs.lutimesSync(join(dstDir, rel), 1, Number(previous.since) / 1000);
@@ -161,8 +193,8 @@ export function captureSnapshot(game, snapshotDir, { engineCommit, env = process
     manifestPath: join(dstDir, 'Cargo.toml'),
     digest,
     page,
-    pageDigest: page && digestOf(page),
-    sourceChanged: verifySource ? () => sourcesChanged(srcDir, output, original ?? digest) : undefined,
+    pageDigest,
+    sourceChanged: verifySource ? () => sourcesChanged(srcDir, output, original ?? inputs) : undefined,
     fileCount: files.size,
     ...changes,
     snapshotMs: Math.round((performance.now() - t0) * 100) / 100,

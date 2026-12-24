@@ -205,10 +205,14 @@ fn hybrid_build_script_handles_relative_out_paths_and_isolates_rustflags() {
     use std::process::Command;
 
     let script = include_str!("../build.sh");
-    let stage = script[script.find("out_dir=$(dirname").unwrap()..]
-        .split_once("\n\n")
-        .unwrap()
-        .0;
+    let block = |start| {
+        script[script.find(start).unwrap()..]
+            .split_once("\n\n")
+            .unwrap()
+            .0
+    };
+    let prepare = block("out_dir=$storage");
+    let stage = block("out_dir=$(CDPATH");
     let (_, publish) = script
         .rsplit_once("host_tool exact-android-tool \"$@\"\n")
         .unwrap();
@@ -224,6 +228,7 @@ storage="$root/target/android"
 export_kit=""
 ln -s . alias
 out_apk=alias/rel/sub/app.apk
+{prepare}
 {stage}
 printf x > "$stage/classes/A.class"
 (cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
@@ -654,7 +659,7 @@ has_tier2=0
 force_tier2=0
 has_markdown=0
 host_tool() {{ :; }}
-printf '%s\n' single_line_inputs=0 keyboard=0 child_order=0 field_length=0 viewport_scheme=0 "$1" "$2" "$4" > "$stage/providers.meta"
+printf '%s\n' single_line_inputs=0 keyboard=0 child_order=0 tap_positions=0 field_length=0 viewport_scheme=0 "$1" "$2" "$4" > "$stage/providers.meta"
 {metadata}
 if [ "$3" = font ]; then
     mkdir -p "$stage/assets/fonts"
@@ -671,7 +676,7 @@ esac
 links=""
 stub_gestures=0
 {selection}
-echo "$stub_gestures $rustflags"
+echo "$stub_gestures tap_positions=$tap_positions $rustflags"
 "#
     );
     let select = |profile, root, gestures, assets, backdrop| {
@@ -723,6 +728,11 @@ echo "$stub_gestures $rustflags"
         );
         let flags = String::from_utf8(out.stdout).unwrap();
         assert_eq!(flags.starts_with("1 "), expected[2], "{flags}");
+        assert_eq!(
+            flags.contains("tap_positions=1"),
+            profile == "host-dev",
+            "{profile} {flags}"
+        );
         let names = [
             "exact_text_root",
             "exact_no_markdown",
@@ -768,5 +778,52 @@ echo "$stub_gestures $rustflags"
         let out = select("release", root, gestures, "", backdrop);
         assert!(!out.status.success());
         assert!(String::from_utf8_lossy(&out.stderr).contains(key));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn gesture_keyboard_and_tap_position_sources_follow_their_own_flags() {
+    let script = include_str!("../build.sh");
+    let (_, choices) = script.split_once("case \"$base\" in").unwrap();
+    let choices = choices.split_once("esac").unwrap().0;
+    let select = format!(
+        r#"set -eu
+host_dir=host
+f=$host_dir/$base
+case "$base" in {choices} esac
+echo "$f"
+"#
+    );
+    for (base, flag, alternate) in [
+        (
+            "TapPositionsStub.kt",
+            "tap_positions",
+            "gestures/TapPositions.kt",
+        ),
+        (
+            "GestureController.kt",
+            "stub_gestures",
+            "gestures/GestureControllerStub.kt",
+        ),
+        (
+            "KeyboardMotionStub.kt",
+            "has_keyboard",
+            "keyboard/KeyboardMotion.kt",
+        ),
+    ] {
+        for (value, expected) in [("0", base), ("1", alternate)] {
+            let output = std::process::Command::new("/bin/sh")
+                .args(["-c", &select])
+                .env("base", base)
+                .env(flag, value)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{flag}={value}");
+            assert_eq!(
+                String::from_utf8(output.stdout).unwrap().trim(),
+                format!("host/{expected}")
+            );
+        }
     }
 }

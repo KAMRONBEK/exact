@@ -449,12 +449,15 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
     return pose.active
   }
 
-  private func ancestorHitChain() -> [UInt64] {
-    guard let parent = view?.superview else { return [nodeId] }
-    return [nodeId]
-      + sequence(first: parent, next: \.superview).flatMap { ancestor in
-        (ancestor.gestureRecognizers ?? []).compactMap { ($0 as? ExactGestureBridge)?.nodeId }
+  func forEachBridge(_ visit: (ExactGestureBridge) -> Void) {
+    visit(self)
+    var parent = view?.superview
+    while let ancestor = parent {
+      for case let bridge as ExactGestureBridge in ancestor.gestureRecognizers ?? [] {
+        visit(bridge)
       }
+      parent = ancestor.superview
+    }
   }
 
   private func edgeDistances(for point: CGPoint) -> (Double, Double) {
@@ -468,7 +471,8 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   private func feed(_ touches: Set<UITouch>, phase: UInt32) {
     guard let raw = hostSession.raw else { return }
     let window = view?.window
-    let hit = phase == 0 ? ancestorHitChain() : []
+    var hit: [UInt64] = []
+    if phase == 0 { forEachBridge { hit.append($0.nodeId) } }
     var latestTime: Double?
     for touch in touches {
       guard let id = hostSession.claimTouch(touch, owner: self) else { continue }
@@ -519,10 +523,11 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       }
       if phase >= 2 { hostSession.releaseTouch(touch) }
       let (leading, trailing) = phase == 0 ? edgeDistances(for: winPt) : (.infinity, .infinity)
-      let nextState = hit.withUnsafeBufferPointer {
+      let points = phase == 2 ? tapPositions(self, touch) : hit
+      let nextState = points.withUnsafeBufferPointer {
         exact_gesture_step_pointer(
           raw, id, phase, Double(rawPt.x), feedY, touch.timestamp, leading, trailing,
-          phase == 0 ? $0.baseAddress : nil, phase == 0 ? $0.count : 0)
+          $0.baseAddress, $0.count)
       }
       applyState(nextState, phase: phase)
     }

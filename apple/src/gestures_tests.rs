@@ -4,6 +4,25 @@ use super::*;
 mod allocations;
 
 #[test]
+fn seeded_double_tap_reads_the_handling_nodes_last_lift() {
+    let mut s = AppleGestureSession::new();
+    s.register_dsl(5, "tap(taps=2)").unwrap();
+    for (time, x) in [(0., 99_f64), (0.1, 100.)] {
+        let lift = [7, 0, 0, 5, x.to_bits(), 42.5_f64.to_bits()];
+        let down = PointerSample::new(1, PointerPhase::Down, -30., 2., time);
+        let up = PointerSample::new(1, PointerPhase::Up, -29., 2., time + 0.03);
+        s.step_pointer(down, &[7, 5]).unwrap();
+        s.step_pointer(up, &lift).unwrap();
+    }
+    let commits = s.take_commits();
+    assert_eq!(commits.len(), 1);
+    assert_eq!(
+        (commits[0].node, commits[0].format_payload()),
+        (5, "100,42.5".into())
+    );
+}
+
+#[test]
 fn recycled_photo_starts_at_identity_and_only_live_releases_are_delivered() {
     let mut session = AppleGestureSession::new();
     let dsl = "photo-transform(min-scale=0.6, max-scale=3.0)";

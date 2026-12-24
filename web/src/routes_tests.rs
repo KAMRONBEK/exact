@@ -234,14 +234,8 @@ fn seeded_initializer_hooks_refuse_missing_and_duplicate_anchors() {
     for own in [false, true] {
         let runtime = select_template(include_str!("route-instances.js"), "mixed-kept", own);
         let runtime = select_template(&runtime, "owner-kept", own);
-        for (from, to) in [
-            (
-                "function routeLocal(slot,key){",
-                "function routeLocal(slot,key,init){",
-            ),
-            ("{value:read()[slot]}", "{value:init?init():read()[slot]}"),
-        ] {
-            assert_route_hook_seeds(&runtime, from, &[(from, to)]);
+        for anchor in ["function routeLocal(slot,key){", "{value:read()[slot]}"] {
+            assert_route_hook_seeds(&runtime, anchor, &[(anchor, "")]);
         }
     }
 }

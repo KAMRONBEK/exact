@@ -70,7 +70,13 @@ This note is informational and expected for forms that clear inputs after submit
 
 Use `button role="tab"` in a `tablist`, `button role="radio"` directly inside a `radiogroup`, or buttons inside a `menu`. Arrows move focus within the group and skip disabled members. Radio arrows press the new radio, so bind its `press` action to update `aria-checked`. A menu takes Up and Down. A tab list takes Left and Right, or Up and Down with `aria-orientation="vertical"`. A key handler on the group or one of its members takes over navigation.
 
-A tab list whose tabs can disappear or become disabled keeps one Tab stop. Removing or disabling the focused tab moves focus to the next enabled tab, or back one at the end. Selection stays under the app's control. The same recovery works for a toolbar whose buttons bind `tabindex`. Write its arrow keys in a `keydown` action and keep the index in state within the bounds of the list. An explicit `focus(id)` in the action takes precedence.
+Give each tab button or link `role="tab"`. Set `aria-controls` to the ID of its `role="tabpanel"` and mark the selected tab with `aria-selected=true`. On first entry, Tab focuses the selected tab or the first available tab. Arrows move focus without changing selection. Enter activates the focused tab. Tab leaves the list for the next control.
+
+On a page with only fixed tab lists, each list linked to a panel gets one Tab stop. When focus leaves the list, that stop follows the selected tab. Use literal IDs and roles or choose among literal values. If a panel appears conditionally, set `"web_mounted_references": true` in `app.json`. The list returns to native Tab order whenever none of its tabs names a mounted panel. Empty references and links to tooltips do not count.
+
+On pages that already use focus recovery for other groups, all tab lists without key handlers keep one stop and remember the last focused tab.
+
+Lists whose tabs can disappear or become disabled also keep one Tab stop. Removing or disabling the focused tab moves focus to the next enabled tab, or back one at the end. The same recovery works for a toolbar whose buttons bind `tabindex`. Write its arrow keys in a `keydown` action and keep the index in state within the bounds of the list. An explicit `focus(id)` in the action takes precedence.
 
 ## Declare editor shortcuts
 

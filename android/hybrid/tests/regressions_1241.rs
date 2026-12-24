@@ -782,6 +782,9 @@ component App
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let scene_kt =
         std::fs::read_to_string(root.join("app/src/main/java/exact/android/Scene.kt")).unwrap();
+    let node_kt =
+        std::fs::read_to_string(root.join("app/src/main/java/exact/android/SceneMetadata.kt"))
+            .unwrap();
     let host_kt =
         std::fs::read_to_string(root.join("app/src/main/java/exact/android/ExactFieldHost.kt"))
             .unwrap();
@@ -790,8 +793,8 @@ component App
         "Scene.kt must define FLAG_FIELD_MULTILINE = 1 shl 19"
     );
     assert!(
-        scene_kt.contains("val isFieldMultiline: Boolean"),
-        "Scene.kt must expose SceneNode.isFieldMultiline"
+        node_kt.contains("val isFieldMultiline: Boolean"),
+        "SceneMetadata.kt must expose SceneNode.isFieldMultiline"
     );
     for needle in [
         "node.isFieldMultiline",

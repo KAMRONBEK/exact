@@ -179,6 +179,7 @@ fn hybrid_verify_accepts_plain_and_asset_backed_world_apks() {
         ..Default::default()
     };
     let exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.hello".into(),
         world: None,
         min_sdk: 29,
@@ -308,14 +309,18 @@ fn hybrid_verify_package_override_preserves_the_declared_world_and_minimum() {
             .contains("host.android.minSdkVersion"));
     }
 
-    for bad in [
-        serde_json::json!({"id":"org.bad"}),
-        serde_json::json!({"applicationId":"org.bad-id"}),
+    for (bad, remedy) in [
+        (
+            serde_json::json!({"id":"org.bad"}),
+            "host.android.applicationId",
+        ),
+        (
+            serde_json::json!({"applicationId":"org.bad-id"}),
+            "/host/android/applicationId",
+        ),
     ] {
         manifest["host"]["android"] = bad;
-        assert!(resolve(&manifest, None)
-            .unwrap_err()
-            .contains("host.android.applicationId"));
+        assert!(resolve(&manifest, None).unwrap_err().contains(remedy));
     }
 }
 
@@ -330,6 +335,7 @@ fn seeded_hybrid_verify_refuses_every_packaging_p9_and_release_violation() {
     let bundle = valid_shader_bundle();
 
     let plain_exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.hello".into(),
         world: None,
         min_sdk: 29,
@@ -750,6 +756,7 @@ fn hybrid_verify_admits_allowlisted_bundled_images_including_deflated_and_upperc
     let so = elf(PAGE);
     let dex_plain = minimal_dex("Lexact/android/ExactActivity;");
     let plain_exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.hello".into(),
         world: None,
         min_sdk: 29,
@@ -802,6 +809,7 @@ fn seeded_hybrid_verify_refuses_bad_bundled_assets_empty_deflated_and_entry_over
     let so = elf(PAGE);
     let dex_plain = minimal_dex("Lexact/android/ExactActivity;");
     let plain_exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.hello".into(),
         world: None,
         min_sdk: 29,
@@ -983,6 +991,7 @@ fn seeded_hybrid_verify_admits_uncompressed_videos_and_refuses_compressed_or_ove
     let so = elf(PAGE);
     let dex = minimal_dex("Lexact/android/ExactActivity;");
     let exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.video".into(),
         world: None,
         min_sdk: 29,
@@ -1147,6 +1156,7 @@ component App:
 "#,
     );
     let exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.shop".into(),
         world: None,
         min_sdk: 29,
@@ -1213,6 +1223,7 @@ fn seeded_hybrid_verify_admits_uncompressed_fonts_and_refuses_compressed_or_empt
     let so = elf(PAGE);
     let dex = minimal_dex("Lexact/android/ExactActivity;");
     let exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.fonts".into(),
         world: None,
         min_sdk: 29,

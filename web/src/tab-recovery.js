@@ -20,11 +20,25 @@ function update(p){
         p.closest('[data-exact-tabs]')!==mount)return;
     const all=members(p),live=new Set(all.filter(eligible)),active=doc.activeElement;
     const prev=state.get(p),old=prev?.stop;
+    /*panels{*/
+    if(p.role!=='tablist'||!all.some(n=>n.getAttribute('aria-controls')?.split(/\s+/)
+        .some(id=>doc.getElementById(id)?.role==='tabpanel'))){
+        if(prev){
+            state.delete(p);
+            for(const n of prev.all)n.removeAttribute('tabindex');
+        }
+        return;
+    }
+    /*}else{*//*}panels*/
     const lost=old&&old===focused&&!live.has(old);
     const take=lost&&(!active||active===doc.body||active===old);
     let stop=live.has(active)?active:null;
+    /*panels{*/
+    if(!stop&&lost){
+    /*}else{*/
     if(!stop&&p.role==='toolbar')stop=all.find(n=>live.has(n)&&n.tabIndex===0);
     if(!stop&&old){
+    /*}panels*/
         const i=prev.all.indexOf(old);
         stop=live.has(old)?old:prev.all.slice(i+1).find(n=>live.has(n))||
             prev.all.slice(0,i).reverse().find(n=>live.has(n));
@@ -43,6 +57,10 @@ root.addEventListener('focusin',e=>{
     update(group(focused));
 });
 root.addEventListener('focusout',e=>{
+    /*panels{*/
+    const p=group(e.target);
+    if(p&&(!e.relatedTarget||group(e.relatedTarget)!==p))queueMicrotask(()=>update(p));
+    /*}else{*//*}panels*/
     if(e.relatedTarget)focused=null;
     else queueMicrotask(()=>{
         if(focused===e.target&&eligible(focused))focused=null;
@@ -54,6 +72,13 @@ function scan(node,dirty){
 }
 new MutationObserver(records=>{
     const dirty=new Set();
+    /*panels{*/
+    const panel='[role=tabpanel]';
+    if(records.some(({target,attributeName:a,addedNodes,removedNodes})=>a?
+        a==='role'&&target.id||a==='id'&&target.role==='tabpanel':
+        [...addedNodes,...removedNodes].some(n=>n.matches?.(panel)||n.querySelector?.(panel))))
+        root.querySelectorAll('[role=tablist]').forEach(p=>dirty.add(p));
+    /*}else{*//*}panels*/
     for(const {target,addedNodes,attributeName} of records){
         const p=group(target);
         if(p)dirty.add(p);
@@ -61,7 +86,7 @@ new MutationObserver(records=>{
         if(attributeName&&!p&&target.childElementCount)scan(target,dirty);
     }
     dirty.forEach(update);
-}).observe(root,{subtree:true,childList:true,attributeFilter:['role','disabled','aria-disabled','inert','open','hidden','tabindex','style','class']});
+}).observe(root,{subtree:true,childList:true,attributeFilter:['role','disabled','aria-disabled','inert','open','hidden','tabindex','style','class'/*panels{*/,'aria-selected','aria-controls','id'/*}else{*//*}panels*/]});
 root.addEventListener('toggle',e=>{
     const dirty=new Set();
     scan(e.target,dirty);

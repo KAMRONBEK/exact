@@ -245,7 +245,7 @@ source-line = ( "url" STRING
 | `origin serving` | Lets `url` be a path on the server that serves the app. |
 | `method "POST"` | The HTTP method defaults to `GET` for requests without a body. |
 | `header "Name" "value"` | A request header. `{id}` inserts a parameter, and `{secret:name}` a stored secret. |
-| `body json` | Sends the parameters as one JSON object. Set a method other than `GET`. |
+| `body json` | Sends the parameters as one JSON object, without any that only a `header` line names. Set a method other than `GET`. |
 | `graphql "query …"` | Sends a GraphQL operation by `POST` with the parameters as its variables. Omit `method` and `body`. |
 | `pointer "/data"` | Reads the reply from this JSON Pointer. |
 | `refusal "error"` | Checks `error` for a refusal code after `reason`. Use `refusal none` to clear the fallback set by an `api`. |

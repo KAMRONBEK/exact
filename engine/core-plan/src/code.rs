@@ -352,7 +352,7 @@ mod domain {
     use alloc::collections::BTreeSet;
     use alloc::vec::Vec;
     use exact_plan::{BindingsRow, Code, Opcode, Plan, SlotsId, Value};
-    fn literal(p: &Plan, op: Opcode, arg: u64) -> Option<Value> {
+    pub(super) fn literal(p: &Plan, op: Opcode, arg: u64) -> Option<Value> {
         match op {
             Opcode::Number => Some(Value::Number(f64::from_bits(arg))),
             Opcode::None => Some(Value::Option(None)),
@@ -744,17 +744,26 @@ mod domain {
         {
             return None;
         }
-        let initial = Scan::scalar(&p.code_at(row.init))?;
-        add(match initial {
-            crate::code::Value::Number(n) => Value::Number(n),
-            crate::code::Value::Str(s) => Value::str(p.str(s)),
+        let initial = match Scan::scalar(&p.code_at(row.init))? {
+            super::Value::Number(n) => (Opcode::Number, n.to_bits()),
+            super::Value::Str(s) => (Opcode::Str, u64::from(s.0)),
             _ => return None,
-        })?;
-        'writers: for action in p
-            .actions
-            .iter()
-            .filter(|r| r.writes.iter().any(|i| p.write(i).slot == slot))
-        {
+        };
+        add(literal(p, initial.0, initial.1)?)?;
+        let mut literals = BTreeSet::new();
+        let mut heights = b
+            .is_style(StyleId::LineHeight)
+            .then(|| super::heights::Writers::new(p, slot));
+        let mut remaining = p.code_len();
+        'writers: for action in p.actions.iter() {
+            if let Some(writers) = &mut heights {
+                if !writers.includes(&action) {
+                    continue;
+                }
+                remaining = remaining.checked_sub(action.body.len as usize)?;
+            } else if !action.writes.iter().any(|i| p.write(i).slot == slot) {
+                continue;
+            }
             let code = p.code_at(action.body);
             if const { crate::links::positions(SELECT) } && b.is_style(StyleId::PositionType) {
                 keywords::stores(p, b, slot, &code, &mut add)?;
@@ -785,9 +794,14 @@ mod domain {
                     return None;
                 }
                 if op == Opcode::StoreSlot && args[0] == u64::from(slot.0) {
-                    add(last.take()?)?;
+                    let (op, arg) = last.take()?;
+                    if heights.is_none()
+                        || ((op, arg) != initial && literals.insert((op as u8, arg)))
+                    {
+                        add(literal(p, op, arg)?)?;
+                    }
                 }
-                last = literal(p, op, args[0]);
+                last = Some((op, args[0]));
             }
         }
         Some(())
@@ -1007,11 +1021,9 @@ pub fn closed_values(
     domain::values::<0>(p, b, None, false, false, add)
 }
 
-// A helper's parameters occupy local slots even when their values are unknown.
-// Keep their indices across stores and restore them on each control-flow edge.
-#[derive(Clone, Default, PartialEq)]
+#[derive(Default)]
 struct Template {
-    locals: Vec<Option<exact_plan::Value>>,
+    locals: Vec<exact_plan::Value>,
     stack: Vec<exact_plan::Value>,
     joined: bool,
 }
@@ -1021,14 +1033,14 @@ impl Template {
         use exact_plan::Value;
         let value = match op {
             Opcode::BindLocal => {
-                self.locals.push(self.stack.pop());
+                self.locals.push(self.stack.pop()?);
                 return Some(());
             }
             Opcode::DropLocal => {
                 self.locals.pop()?;
                 return Some(());
             }
-            Opcode::LoadLocal => self.locals.get(arg as usize)?.clone()?,
+            Opcode::LoadLocal => self.locals.get(arg as usize)?.clone(),
             Opcode::Str => Value::str(p.strings.get(arg as usize)?),
             Opcode::Number => Value::Number(f64::from_bits(arg)),
             Opcode::Neg => Value::Number(-self.stack.pop()?.as_number()?),
@@ -1047,12 +1059,12 @@ impl Template {
         Some(())
     }
 
-    fn result(code: &[u8], p: &Plan, require_join: bool) -> Option<exact_plan::Value> {
+    fn result(code: &[u8], p: &Plan) -> Option<exact_plan::Value> {
         let mut template = Self::default();
         let mut reader = exact_plan::bytes::Reader::new(code);
         while !reader.is_empty() {
             let (op, [arg, ..]) = exact_core_eval::instruction(&mut reader).ok()?;
-            if op == Opcode::Return && reader.is_empty() && (!require_join || template.joined) {
+            if op == Opcode::Return && reader.is_empty() && template.joined {
                 return template.stack.pop();
             }
             template.step(p, op, arg)?;
@@ -1062,61 +1074,22 @@ impl Template {
 }
 
 pub fn fixed_template(p: &Plan, b: &BindingsRow) -> Option<exact_plan::Value> {
-    Template::result(&p.code_at(b.expr), p, true)
+    Template::result(&p.code_at(b.expr), p)
 }
 
-// Carry each arm's locals and result to its destination. In particular, the
-// two paths through && or || each drop the same temporary exactly once.
-fn height_writes(
-    p: &Plan,
-    code: &[u8],
-    slot: u32,
-    values: &mut Vec<(exact_plan::Value, bool)>,
-) -> Option<()> {
-    use Opcode::{Jump, JumpIfFalse, JumpIfNone, StoreSlot};
-    let mut reader = exact_plan::bytes::Reader::new(code);
-    let mut paths = alloc::vec![Template::default()];
-    let mut branches = alloc::collections::BTreeMap::<usize, Vec<Template>>::new();
-    while !reader.is_empty() {
-        let pc = reader.position();
-        if let Some(incoming) = branches.remove(&pc) {
-            for path in incoming {
-                if !paths.contains(&path) {
-                    // Bound the expansion without losing a reachable result.
-                    (paths.len() < MAX_CHOICE_DEPTH).then_some(())?;
-                    paths.push(path);
-                }
-            }
-        }
-        let (op, [arg, ..]) = exact_core_eval::instruction(&mut reader).ok()?;
-        if op == Jump {
-            branches.entry(arg as usize).or_default().append(&mut paths);
-            continue;
-        }
-        for path in &mut paths {
-            if op == StoreSlot && arg == u64::from(slot) {
-                if let Some(v) = path.stack.pop() {
-                    values.push((v, false));
-                }
-            }
-            if path.step(p, op, arg).is_none() {
-                path.stack.clear();
-            }
-        }
-        if matches!(op, JumpIfFalse | JumpIfNone) {
-            branches
-                .entry(arg as usize)
-                .or_default()
-                .extend_from_slice(&paths);
-        }
-    }
-    Some(())
-}
+mod heights;
 
 impl crate::LineHeights {
     /// Visit the known values, marking those that can be selected at mount.
     /// A restored slot or a computed write leaves the domain open.
     pub fn known(p: &Plan, b: &BindingsRow) -> Option<(Vec<(exact_plan::Value, bool)>, bool)> {
+        Self::choices::<true>(p, b)
+    }
+
+    pub(crate) fn choices<const WRITERS: bool>(
+        p: &Plan,
+        b: &BindingsRow,
+    ) -> Option<(Vec<(exact_plan::Value, bool)>, bool)> {
         let mut values = Vec::new();
         if guarded_values::<{ crate::GUARD_CALLS }>(p, b, |v| {
             values.push((v, true));
@@ -1126,27 +1099,16 @@ impl crate::LineHeights {
         {
             return Some((values, true));
         }
-        values.clear();
         if let Some(value) = fixed_template(p, b) {
             return Some((alloc::vec![(value, true)], true));
         }
-        let Some(slot) =
-            value_expr(p, b).and_then(|expr| crate::direct(&p.code_at(expr), Opcode::LoadSlot))
-        else {
-            return Some((values, false));
-        };
-        let id = exact_plan::SlotsId(slot);
-        if let Some(v) = Template::result(&p.code_at(p.slot(id).init), p, false) {
-            values.push((v, true));
+        if !Self::needs_writers(p, b) {
+            return Some((Vec::new(), false));
         }
-        for action in p
-            .actions
-            .iter()
-            .filter(|a| a.writes.iter().any(|i| p.write(i).slot == id))
-        {
-            height_writes(p, &p.code_at(action.body), slot, &mut values)?;
+        if !WRITERS {
+            return None;
         }
-        Some((values, false))
+        heights::open(p, b).map(|(values, _)| (values, false))
     }
 }
 

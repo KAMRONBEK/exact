@@ -50,7 +50,27 @@ fn resolve(pointer: &str) -> Option<&'static Value> {
     rules.get(&name)?.get().pointer(&path[key.len()..])
 }
 
+fn matches_pattern(pointer: &str, text: &str) -> bool {
+    let rule = resolve(pointer).unwrap();
+    pattern_regex(rule.as_str().unwrap())
+        .unwrap()
+        .is_match(text)
+}
+
 impl super::Manifest {
+    /// Build overrides use the same syntax as an authored app.version.
+    pub fn valid_version(text: &str) -> bool {
+        matches_pattern("/properties/app/properties/version/pattern", text)
+    }
+
+    /// The Android code rule also applies to CI overrides and the shared build number.
+    pub fn valid_android_build_number(text: &str) -> bool {
+        matches_pattern(
+            "/properties/host/properties/android/properties/buildNumber/pattern",
+            text,
+        )
+    }
+
     /// JSON pointer to the Android minimum in an authored manifest.
     pub const ANDROID_MINIMUM: &'static str = "/host/android/minSdkVersion";
 

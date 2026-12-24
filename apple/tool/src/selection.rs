@@ -402,7 +402,12 @@ mod tests;
 
 /// UIKit also reads the accent mask and reports marked text.
 pub fn native_hints(plan: &Plan) -> bool {
-    shared_native_hints(plan)
+    uikit_native_hints(plan, true)
+}
+
+/// The local origin archive reports scroll offsets without the native list placement table.
+pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
+    shared_hints(plan, list_placement)
         || marked_input(plan)
         || composition_end(plan)
         || exact_core_link::plan_paints_accent(plan)
@@ -431,6 +436,10 @@ pub(crate) fn control_hints(plan: &Plan) -> bool {
 }
 
 pub fn shared_native_hints(plan: &Plan) -> bool {
+    shared_hints(plan, true)
+}
+
+fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
     let mut tabs = plan.routes.iter().filter(|route| route.tab);
     tabs.nth(1).is_some()
         || field_insets(plan)
@@ -451,7 +460,7 @@ pub fn shared_native_hints(plan: &Plan) -> bool {
         || classify::system_bars(plan)
         || authored_native_hints(plan)
         // The placement table is native (LLP 1172.002.001).
-        || exact_core_plan::lists::places(plan)
+        || list_placement && exact_core_plan::lists::places(plan)
 }
 
 fn authored_native_hints(plan: &Plan) -> bool {

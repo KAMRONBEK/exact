@@ -332,13 +332,13 @@ fn model_pause_holds_the_senders_press(app: Fixture, seed: PauseSeed) -> Result<
 }
 
 fn check_compiler_refusals(check: &str) {
-    // A root send cannot follow an `if` use, nor a root timer a row.
+    // A row cannot own a mutation or a timer.
     for (kind, source, id, message) in [
         (
             "mutation",
-            "component A\n  state on = true\n  view\n    if on\n      Composer()\ncomponent Composer\n  mutation sent as shape string\n  view\n    text \"x\"\n",
+            "component A\n  view\n    for id in [1] key=id\n      Composer()\ncomponent Composer\n  mutation sent as shape string\n  view\n    text \"x\"\n",
             "syntax-child-request-place",
-            "`Composer` owns mutation `sent`, and this use sits under an `if`",
+            "`Composer` owns mutation `sent`, which can finish after",
         ),
         (
             "task",

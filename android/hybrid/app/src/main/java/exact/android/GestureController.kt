@@ -848,7 +848,7 @@ class GestureController(
                 val pid = event.getPointerId(idx)
                 activePointerIds.remove(pid)
                 val nowS = nowSeconds()
-                stepPointer(pid, PHASE_UP, touchX(event, idx), touchY(event, idx), nowS, EMPTY_LONGS)
+                stepLift(pid, event, idx, nowS)
                 sampleAllNow(nowS)
                 ensureAnimating()
                 return if (gestureRecognized) TouchDecision.CLAIMED else TouchDecision.PASS_THROUGH
@@ -860,7 +860,7 @@ class GestureController(
                 val wasRecognized = gestureRecognized
                 val idx = event.actionIndex
                 val pid = event.getPointerId(idx)
-                stepPointer(pid, PHASE_UP, touchX(event, idx), touchY(event, idx), nowS, EMPTY_LONGS)
+                stepLift(pid, event, idx, nowS)
                 sampleAllNow(nowS)
                 ensureAnimating()
                 resetTouchState()
@@ -1009,7 +1009,8 @@ class GestureController(
             if (!scrolling) {
                 val lift = handoffMode == HandoffMode.SHEET && index >= 0 &&
                     action != MotionEvent.ACTION_CANCEL && !cancelled
-                stepPointer(pid, if (lift) PHASE_UP else PHASE_CANCEL, x, y, nowS, EMPTY_LONGS)
+                if (lift) stepLift(pid, event, index, nowS)
+                else stepPointer(pid, PHASE_CANCEL, x, y, nowS, EMPTY_LONGS)
                 sampleAllNow(nowS)
                 ensureAnimating()
             }
@@ -1117,6 +1118,11 @@ class GestureController(
         }
         anchorCenterXDp = ax
         anchorCenterYDp = ay
+    }
+
+    private fun stepLift(pid: Int, event: MotionEvent, index: Int, now: Double) {
+        val rows = liftPositions(event, index, activeHitChain) ?: EMPTY_LONGS
+        stepPointer(pid, PHASE_UP, touchX(event, index), touchY(event, index), now, rows)
     }
 
     private fun stepPointer(

@@ -365,8 +365,8 @@ pub const SEEDS: &[Seed] = &[
         dir: "webview",
         file: "ExactWebView.swift",
         edits: &[(
-            "    guard let url = navigationAction.request.url, policy.allows(url: url) else {",
-            "    guard let url = navigationAction.request.url, policy.allows(url: url) || true else {",
+            "    if !policy.allows(url: url) {",
+            "    if !policy.allows(url: url) && false {",
         )],
         message: "the navigation gate did not allow inside and cancel outside the allowlist",
     },
@@ -399,7 +399,7 @@ pub const SEEDS: &[Seed] = &[
         probe: "webview-embed",
         dir: "webview",
         file: "ExactWebViewEmbed.swift",
-        edits: &[("    guard sessionId == self.sessionId else { return }\n    await MainActor.run {", "    await MainActor.run {")],
+        edits: &[("      guard sessionId == self.sessionId else { return }\n      await MainActor.run {", "      await MainActor.run {")],
         message: "a destroy naming another session ended this one",
     },
 ];

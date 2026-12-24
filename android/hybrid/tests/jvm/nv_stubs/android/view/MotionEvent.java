@@ -84,6 +84,8 @@ public final class MotionEvent {
     public int getHistorySize() { return 0; }
     public int getPointerCount() { return secondId < 0 ? 1 : 2; }
     public int getActionMasked() { return action & 0xff; }
+    public float getX(int index) { return x + (getRawX(index) - rawX); }
+    public float getY(int index) { return y + (getRawY(index) - rawY); }
     public float getX() { return x; }
     public float getY() { return y; }
     public float getRawX() { return rawX; }

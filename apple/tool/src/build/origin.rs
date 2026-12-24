@@ -156,42 +156,43 @@ pub(super) fn select_collection(
     compiled: CompiledCollection,
     qualify: bool,
 ) -> Result<((Plan, SourceMap), Origin)> {
-    if compiled
-        .map
-        .admitted_manifest()
-        .is_some_and(|(m, _)| m.frame_health_core())
-    {
-        return Err(refusal(
-            source,
-            collection_declaration_range(&compiled.map),
-            "The iOS collection host cannot collect frame_health. Set frame_health.mode to \"off\" in app.json.".into(),
-        ));
-    }
+    let at_collection = |why| refusal(source, collection_declaration_range(&compiled.map), why);
+    reject_if!(compiled.map.admitted_manifest().is_some_and(|(m, _)| m.frame_health_core()) =>
+        at_collection("The iOS collection host cannot collect frame_health. \
+            Set frame_health.mode to \"off\" in app.json.".into()));
     let account = super::account_origin::select_for(&compiled.directory, &compiled.plan, true)
-        .map_err(|why| refusal(source, collection_declaration_range(&compiled.map), why))?;
+        .map_err(at_collection)?;
     let (plan, mut origin) =
         Origin::select(source, target, compiled, collection_declaration_range)?;
-    origin.account = account.map(|account| account.record);
-    if qualify || origin.account.is_some() {
-        if origin.account.is_some() {
-            if super::native_views::local::has_calls(&plan.0) {
-                check_files(&plan.0, plan.1.compiled_app_root())
-                    .map_err(|why| refusal(source, origin.range.clone(), why))?;
-                origin.account_files = true;
-            }
-            origin.account_gestures = super::swift_hooks::needs_gesture_bridge(&plan.0);
-            origin.account_clipboard = exact_core_plan::clipboard_writer_required(&plan.0);
-            origin.account_images = crate::selection::native(&plan.0, "Image");
-            origin.account_sources = !exact_core_plan::app_sources(&plan.0).is_empty()
-                && plan.1.compiled_app_root().join("app.ts").is_file();
+    if let Some(account) = account {
+        origin.account = Some(account.record);
+        if super::native_views::local::has_calls(&plan.0) {
+            check_files(&plan.0, plan.1.compiled_app_root())
+                .map_err(|why| refusal(source, origin.range.clone(), why))?;
+            origin.account_files = true;
         }
-        if !origin.account_sources {
-            super::app_bytecode::admit_origin(&plan.0, &plan.1)?;
-        }
-        Ok((plan, origin))
+        origin.account_gestures = super::swift_hooks::needs_gesture_bridge(&plan.0);
+        origin.account_clipboard = exact_core_plan::clipboard_writer_required(&plan.0);
+        origin.account_images = crate::selection::native(&plan.0, "Image");
+        origin.account_sources = !exact_core_plan::app_sources(&plan.0).is_empty()
+            && plan.1.compiled_app_root().join("app.ts").is_file();
     } else {
-        Err(origin.account_required(source))
+        reject_if!(!qualify => origin.account_required(source));
+        reject_if!(unsupported_dialogs(&plan.0, false) =>
+            refusal(source, origin.range,
+                "The iOS origin qualification archive does not support alerts, dialogs or Back guards. \
+                 Remove them from the qualification app.".into()));
     }
+    if !origin.account_sources {
+        super::app_bytecode::admit_origin(&plan.0, &plan.1)?;
+    }
+    Ok((plan, origin))
+}
+
+pub(super) fn unsupported_dialogs(plan: &Plan, ios_account: bool) -> bool {
+    exact_core_plan::back_guards_required(plan)
+        || !ios_account
+            && (crate::selection::alerts(plan) || exact_core_plan::dialog_commands_required(plan))
 }
 
 impl Origin {
@@ -220,27 +221,17 @@ impl Origin {
         let declaration = compiled.plan.declaration();
         let name = &declaration.name;
         let range = locate(&compiled.map);
-        match declaration.authority {
-            SERVED => {
-                return Err(refusal(
-                    source,
-                    range,
-                    format!("Apple builds do not yet carry the served collection `{name}`."),
-                ));
+        let message = match (declaration.authority, target) {
+            (SERVED, _) => {
+                format!("Apple builds do not yet carry the served collection `{name}`.")
             }
-            ORIGIN => {}
-            other => {
-                return Err(format!("unexpected authority {other} for collection `{name}`").into())
-            }
-        }
-        let message = match target {
-            Target::Resident => {
+            (ORIGIN, Target::Resident) => {
                 format!("Apple's resident host does not yet carry the collection `{name}`.")
             }
-            Target::Core => {
+            (ORIGIN, Target::Core) => {
                 format!("The Apple incremental-core product does not yet carry the collection `{name}`.")
             }
-            Target::Standalone(app_dir, compile_only) => {
+            (ORIGIN, Target::Standalone(app_dir, compile_only)) => {
                 let plan = compiled.plan.plan();
                 if !crate::selection::app_drawers_requested(plan, app_dir, compile_only) {
                     let archive = OriginArchive::for_envelope(&compiled.envelope)
@@ -261,6 +252,9 @@ impl Origin {
                     ));
                 }
                 format!("Apple Canvas products do not yet carry the collection `{name}`.")
+            }
+            (other, _) => {
+                return Err(format!("unexpected authority {other} for collection `{name}`").into())
             }
         };
         Err(refusal(source, range, message))

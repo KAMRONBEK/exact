@@ -157,6 +157,16 @@ fn sanitize_embed_body(
         HistoryMode::Memory => rules.extend([
             ("window.scrollTo(", "__noop("),
             ("scrollTo(", "__noop("),
+            // Here the window is an argument or one of two receivers.
+            ("place(window,", "__noop("),
+            ("window).scrollTo(", "{scrollTo:__noop}).scrollTo("),
+            // The host page never returns to a saved position, so do not wait for it.
+            ("scrollX!==left||scrollY!==top", "false"),
+            ("scrollX!==left||Math.abs(scrollY-top)>=1", "false"),
+            (
+                "scrollX!==saved.window[0]||scrollY!==saved.window[1]",
+                "false",
+            ),
             ("location.replace(", "__noop("),
             ("localStorage.setItem(routeAfKey,raw)", "void 0"),
             ("localStorage.getItem(routeAfKey)", "null"),
@@ -170,9 +180,18 @@ fn sanitize_embed_body(
 
     let mut js = String::with_capacity(raw_js.len());
     let mut copied = 0;
+    let mut member = false;
     for token in &parsed.tokens {
         let at = token.start() as usize;
-        if at < copied || !matches!(token.kind(), Kind::Ident | Kind::Const | Kind::New) {
+        // `node.scrollTo(` and `popup.location.replace(` belong to their receiver.
+        let of_receiver = std::mem::replace(
+            &mut member,
+            matches!(token.kind(), Kind::Dot | Kind::QuestionDot),
+        );
+        if at < copied
+            || of_receiver
+            || !matches!(token.kind(), Kind::Ident | Kind::Const | Kind::New)
+        {
             continue;
         }
         if let Some(&(from, to)) = rules

@@ -70,9 +70,9 @@ Shipping `exact-cli` and `session/web/` have zero dependencies on `exact-web`, `
 ### D4. Wave 4 — Composable Gestures and `motion.wasm` in `web/` (`LLP 1215`)
 
 The release packer builds `exact-web-motion` for `wasm32-unknown-unknown`
-and pins its `motion.wasm` in a target-neutral `web-motion` archive. When
-a published plan selects motion, the CLI installs that part and checks the
-module's exports before emitting it. A Hello build fetches only core. The
+and pins two modules in a target-neutral `web-motion` archive. The CLI
+selects `motion-tap.wasm` only when a `dblclick` action takes the position.
+It checks the selected module's exports and publishes it as `motion.wasm`. A Hello build fetches only core. The
 developer host needs neither a Rust installation nor a checkout to publish
 a Contract gesture. An explicit `EXACT_WEB_MOTION_WASM` selects a local
 module subject to the same export checks.

@@ -82,25 +82,21 @@ fn time_names_numeric_instant_sources() {
 /// a recipe answers (`sequence`, `keyframes`) are one lookup each.
 #[test]
 fn event_records_and_recipe_words_answer_in_one_lookup() {
-    let out = stdout(&vocab(&["ScrollEvent", "sequence", "keyframes"]));
-    assert!(
-        out.contains(
-            "ScrollEvent: an event record, its fields scrollLeft: number, scrollTop: number"
-        ),
-        "{out}"
-    );
-    assert!(
-        out.contains("\n  `scroll=act` calls `action act(scrollLeft: number, scrollTop: number)`"),
-        "{out}"
-    );
-    assert!(
-        out.contains("sequence: the recipe docs/recipes/sequencer.md"),
-        "{out}"
-    );
-    assert!(
-        out.contains("keyframes: the recipe docs/recipes/motion.md"),
-        "{out}"
-    );
+    let out = stdout(&vocab(&[
+        "ScrollEvent",
+        "TapEvent",
+        "sequence",
+        "keyframes",
+    ]));
+    for expected in [
+        "TapEvent: an event record, its fields offsetX: number, offsetY: number",
+        "ScrollEvent: an event record, its fields scrollLeft: number, scrollTop: number",
+        "\n  `scroll=act` calls `action act(scrollLeft: number, scrollTop: number)`",
+        "sequence: the recipe docs/recipes/sequencer.md",
+        "keyframes: the recipe docs/recipes/motion.md",
+    ] {
+        assert!(out.contains(expected), "missing {expected:?} in {out}");
+    }
     let json: Value =
         serde_json::from_str(&stdout(&vocab(&["--json", "MIDIMessageEvent"]))).unwrap();
     assert_eq!(

@@ -7,6 +7,38 @@ const GP_HAPTICS = ['selection', 'impact-light', 'impact-medium', 'commit'];
 const GP_PHASES = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture'];
 const GP_SAMPLES = GP_PHASES.slice(1);
 
+/*tap{*/
+// Translations and scroll move the displayed centre. Undo the linear part of
+// each transform around that point, including transforms on ancestors.
+function tapPosition(el, e) {
+  const box = el.getBoundingClientRect();
+  const linear = new DOMMatrix();
+  const style = getComputedStyle(el);
+  for (let n = el; n; n = n.parentElement) {
+    const {rotate, scale, transform} = n === el ? style : getComputedStyle(n);
+    const m = new DOMMatrix();
+    if (rotate !== 'none') {
+      // Computed angles are degrees, optionally preceded by an axis or a vector.
+      const parts = rotate.split(' '), degrees = parseFloat(parts.pop());
+      const axis = parts.length === 3 ? parts.map(Number)
+        : parts[0] === 'x' ? [1,0,0] : parts[0] === 'y' ? [0,1,0] : [0,0,1];
+      m.rotateAxisAngleSelf(...axis, degrees);
+    }
+    if (scale !== 'none') m.scaleSelf(...scale.split(' ').map(Number));
+    if (transform !== 'none') m.multiplySelf(new DOMMatrix(transform));
+    // Each flat box projects its local plane onto its parent's plane.
+    linear.preMultiplySelf(new DOMMatrix([m.a,m.b,m.c,m.d,0,0]));
+  }
+  const v = new DOMPoint(e.clientX-box.left-box.width/2, e.clientY-box.top-box.height/2, 0, 0)
+    .matrixTransform(linear.inverse());
+  const extra = side => style.boxSizing === 'border-box' ? 0 :
+    parseFloat(style['padding'+side]) + parseFloat(style['border'+side+'Width']);
+  const width = parseFloat(style.width) + extra('Left') + extra('Right');
+  const height = parseFloat(style.height) + extra('Top') + extra('Bottom');
+  return [v.x + width/2, v.y + height/2];
+}
+/*}else{*//*}tap*/
+
 function touchActionCss(mask) {
   const m = mask & 0x3f;
   if (m === 0) return 'none';
@@ -22,6 +54,11 @@ function defaultInertAncestor(el) {
     if (cur.inert || cur.getAttribute?.('inert') != null) return true;
   }
   return false;
+}
+
+function transformValues({style}) {
+  return [style?.translate || '0px 0px', parseFloat(style?.scale) || 1, parseFloat(style?.rotate) || 0,
+    parseFloat(style?.opacity) || 1, style?.transition || null, null];
 }
 
 function translationAxis(px, percent) {
@@ -102,9 +139,9 @@ export async function engine({
     if (b.length > 0) new Uint8Array(w.memory.buffer, p, b.length).set(b);
     return b.length;
   };
-  const putF64 = (arr) => {
-    if (!w.m_in_f64) return 0;
-    const p = w.m_in_f64(arr.length);
+  const putF64 = (arr, allocate = w.m_in_f64) => {
+    if (!allocate) return 0;
+    const p = allocate(arr.length);
     if (!p && arr.length > 0) return 0;
     if (arr.length > 0) new Float64Array(w.memory.buffer, p, arr.length).set(arr);
     return arr.length;
@@ -278,7 +315,7 @@ export async function engine({
     },
     pointer(pointerId, phase, x, y, timeS, hitChain = [], edgeLeading = Infinity, edgeTrailing = Infinity) {
       if (!w.m_gp_pointer) return gpResult();
-      const hitLen = phase === 0 ? putF64(hitChain) : 0;
+      const hitLen = phase === 0 ? putF64(hitChain) : /*tap{*/phase === 2 && hitChain.length ? putF64(hitChain, w.m_gp_tap_positions) : /*}else{*//*}tap*/0;
       return gpResult(w.m_gp_pointer(pointerId, phase, x, y, timeS, edgeLeading, edgeTrailing, hitLen));
     },
     advance(timeS) {
@@ -340,7 +377,13 @@ export async function engine({
                 const receiver = ev.node === id && handleBinding ? handleBinding.receiver() : targetEl;
                 receiver?.$trelease?.(...v);
               }
-              else if (ev.wireKind === 14) targetEl.$dblclick?.();
+              else if (ev.wireKind === 14 && targetEl.$dblclick) {
+                targetEl.$dblclick(/*tap{*/v[0],v[1]/*}else{*//*}tap*/);
+                if (targetEl.isConnected && views.get(ev.node) === targetEl) {
+                  targetEl.style.touchAction ||= gestureProgram.touchAction(ev.node);
+                  observe(ev.node, transformValues(targetEl));
+                }
+              }
               else if (ev.wireKind === 15) targetEl.$longpress?.();
               else if (ev.wireKind === 16 && Number.isFinite(v[0]) && Number.isFinite(v[1])) targetEl.$panrelease?.(v[0], v[1]);
               onCommit?.(ev);
@@ -392,6 +435,16 @@ export async function engine({
         const timeS = (typeof e.timeStamp === 'number' && Number.isFinite(e.timeStamp) && e.timeStamp >= 0 ? e.timeStamp : now()) / 1000;
         const [lead, trail] = phase === 0 ? edgeDistances(e) : [Infinity, Infinity];
         const chain = phase === 0 ? hitChainOf(el) : [];
+        /*tap{*/
+        if (phase === 2 && !handleBinding) {
+          for (const key of hitChainOf(el)) {
+            const box = views.get(key);
+            if (box?.dataset?.exactTap !== undefined) {
+              chain.push(key, ...tapPosition(box, e));
+            }
+          }
+        }
+        /*}else{*//*}tap*/
         const batch = gestureProgram.pointer(pointer, phase, point.clientX ?? 0, point.clientY ?? 0, timeS, chain, lead, trail);
         dispatchBatch(batch, phase === 1 ? e : null);
         handleBinding?.afterSample(e, phase);
@@ -636,9 +689,6 @@ export async function mountMotion(root, options = {}) {
       records.get(el) === record && el.getAttribute('data-k') === key && el.getAttribute('data-transformdragfor') === target.id &&
       target.contains(el) && target.getAttribute('data-k') === targetKey && clip.getAttribute('data-k') === clipKey);
   }/*}else{*//*}photo*/
-  function observeTransform(el, id) {
-    mo.observe(id, [el.style?.translate || '0px 0px', parseFloat(el.style?.scale) || 1, parseFloat(el.style?.rotate) || 0, parseFloat(el.style?.opacity) || 1, el.style?.transition || null, null]);
-  }
   /*release{*/function photoActions(el, record) {
     const current = () => records.get(el) === record && root.contains(el) &&
       el.getAttribute('data-k') === record.key && el.getAttribute('data-exact-gesture') === record.dsl;
@@ -658,7 +708,7 @@ export async function mountMotion(root, options = {}) {
       onCommit({node, wireKind}) {
         if (node !== record.id || wireKind !== 13 || !current()) return;
         el.style.touchAction ||= mo.gestureProgram.touchAction(node);
-        observeTransform(el, node);
+        mo.observe(node, transformValues(el));
       },
     };
   }/*}else{*//*}release*/
@@ -680,7 +730,7 @@ export async function mountMotion(root, options = {}) {
     if (!record) record = register(el, el, dsl, key);
     const h = parseFloat(el.style?.height);
     if (Number.isFinite(h)) mo.height(record.id, [h, el.style?.transition || null]);
-    observeTransform(el, record.id);
+    mo.observe(record.id, transformValues(el));
     mo.gesture(el, dsl /*release{*/, el.$trelease ? photoActions(el, record) : undefined/*}else{*//*}release*/);
   }
   function sync() {

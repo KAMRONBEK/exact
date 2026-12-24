@@ -712,6 +712,9 @@ pub(super) fn length_refusals(
             return !forms.iter().all(|(_, value)| super::style::lowers(value));
         }
         let texts = super::style::open_texts(p, b);
+        let joined = std::cell::LazyCell::new(|| {
+            b.is_style(StyleId::LineHeight) && exact_core_plan::LineHeights::covers_fragments(p, b)
+        });
         !by_platform
             && super::style::fixed_length(p, b, parse).is_none()
             && texts.iter().any(|(text, whole, kept)| {
@@ -724,7 +727,8 @@ pub(super) fn length_refusals(
                             // A linked template also reads a negative number.
                             text.trim_end_matches('-') == prefix
                                 || suffix.contains(text.as_str())
-                                || *owner != b.expr.offset && prefix.contains(text.trim())
+                                || (*owner != b.expr.offset || !whole && *joined)
+                                    && prefix.contains(text.trim())
                         })
             })
     };

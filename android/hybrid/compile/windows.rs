@@ -17,6 +17,7 @@ pub(crate) struct Features {
     field_length: bool,
     field_scheme: bool,
     keyboard: bool,
+    tap_positions: bool,
     images: bool,
     image_sizes: bool,
     paragraphs: bool,
@@ -75,6 +76,7 @@ impl Features {
             field_length: exact_core_plan::native_tables::uses_field_length(plan),
             keyboard,
             field_scheme: scheme && keyboard,
+            tap_positions: plan.uses_tap_positions(),
             images,
             image_sizes,
             tier2,
@@ -144,6 +146,7 @@ impl Features {
             (hit_test, "geometry", "VirtualHitTest"),
             (self.decoration, "text", "TextDecoration"),
             (self.keyboard, "keyboard", "KeyboardMotion"),
+            (self.tap_positions, "gestures", "TapPositions"),
             (self.field_length, "fields", "FieldLength"),
             (self.field_scheme, "fields", "FieldScheme"),
         ] {

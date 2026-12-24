@@ -452,6 +452,33 @@ component App:
         "20px",
     ),
     (
+        "fragment-leading",
+        r#"fn leading(prefix: string, tall: bool) -> string = prefix + (tall ? "md" : "lg")
+component App:
+  state part: string? = none
+  state tall = false
+  state extra: number? = none
+  state height = "20px"
+  action change:
+    let next = match extra { case some(n) => `calc(2rem + ${n}px)`, case none => "calc(2rem + space.md)" }
+    part = some("space.")
+    extra = some(2)
+    height = next
+    tall = !tall
+  derive label = match part { case some(p) => leading(p, tall), case none => "20px" }
+  view:
+    column font-size=20:
+      button "Go" testId="go" press=change
+      text "A" testId="direct" line-height=label
+      text "B" testId="calculated" line-height=height
+      if true:
+        text "C" testId="mounted" line-height=label
+        text "D" testId="row" line-height=height
+"#,
+        "space.",
+        "radius.",
+    ),
+    (
         "metric-leading",
         r#"component App:
   state h = "26px"
@@ -793,6 +820,27 @@ component App:
         r#"overflow-x="auto""#,
     ),
     ("columns", "component App\n  view\n    text \"A\" testId=\"a\" disabled=true\n", " disabled=true", ""),
+    (
+        "editor",
+        r#"component App:
+  state editing = true
+  view:
+    column:
+      if editing:
+        text "Title"
+      if editing:
+        Editor()
+component Editor:
+  mutation saved as shape number
+  action save:
+    send saved = store()
+  view:
+    button press=save testId="apply":
+      text `Save ${pending(saved)}`
+"#,
+        "if editing:\n        Editor()",
+        "Editor()",
+    ),
     ("schedule", "component App\n  mutation answer as shape number queue\n  action ask\n    send answer = read(7)\n  view\n    button \"Ask\" press=ask testId=\"apply\"\n", " queue", ""),
     ("state", "component App\n  state a = \"A\"\n  view\n    text a\n", "  state a = \"A\"\n  view\n    text a", "  view\n    text \"A\""),
     ("styles", "component App\n  view\n    text \"A\" width=80\n", " width=80", ""),

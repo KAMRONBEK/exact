@@ -587,16 +587,7 @@ fn link_product<const EMIT: bool>(
         } else if has("resources.each") {
             selectors.push_str(".with_http_members()");
         }
-        if !p.visit_inputs.is_empty() {
-            selectors.push_str(".with_visit_inputs()");
-        }
-        if !p.resource_pages.is_empty() {
-            selectors.push_str(".with_pages()");
-        }
-        if !p.mutation_failures.is_empty() {
-            selectors.push_str(".with_failures()");
-        }
-        development::layout_readers(&mut selectors, p, &admission);
+        development::source_readers(&mut selectors, p, &admission);
         if terminal_surface && has("resource.exactSurface") {
             selectors.push_str(".with_terminal_surface()");
         }
@@ -617,8 +608,7 @@ fn link_product<const EMIT: bool>(
             format!("Some(exact_core_plan::{link})")
         };
     }
-    let failures = exact_core_plan::needs_failure_records(used);
-    let link = match failures {
+    let link = match exact_core_plan::needs_failure_records(used) {
         true if !p.refusals.is_empty() => "exact_core_fetch::REFUSAL_FIELDS",
         true => "exact_core_fetch::FAILURE_RECORDS",
         false => "exact_core_fetch::FETCHES",
@@ -806,6 +796,7 @@ fn style_entries<const EMIT: bool>(
     let theme_numbers = p.theme.iter().any(|row| row.kind == 2);
     let mut open_numbers = false;
     let mut line_height = None;
+    let live_height = std::cell::LazyCell::new(|| style::line_height_reader(p));
     let mut open_edge = false;
     let mut paints = false;
     let mut bound_paint = false;
@@ -1049,11 +1040,12 @@ fn style_entries<const EMIT: bool>(
             };
             for (alias, guard) in style::guards(p, &b, v, inputs)? {
                 let entry = format!("{pattern} && {guard} => Some({expr}),");
-                record(
-                    index,
-                    if math.is_some() { &guard } else { &entry },
-                    math.as_ref(),
-                )?;
+                let key = match (&math, column) {
+                    (None, _) => &entry,
+                    (Some(_), None) => &guard,
+                    (Some(_), Some(col)) => &format!("{col:?} {guard}"),
+                };
+                record(index, key, math.as_ref())?;
                 rows.insert((alias, entry));
             }
             Some(())
@@ -1074,7 +1066,6 @@ fn style_entries<const EMIT: bool>(
             let mut decided = false;
             for &col in metric_cols {
                 if let Some(decl) = metric(p, &b, v, col) {
-                    debug_assert!(native::math_source(&decl).is_none());
                     named |= matches!(decl, Declaration::Set(v) if v.named_font().is_some());
                     lengths |= matches!(decl, Declaration::Set(StyleValue::LengthRamp(_)));
                     paints |= paint && matches!(decl, Declaration::Paint(_));
@@ -1113,7 +1104,7 @@ fn style_entries<const EMIT: bool>(
                     body = true;
                     record(index, "body", None)?;
                 }
-                let reader = style::line_height_reader(p);
+                let reader = *live_height;
                 record(index, reader, None)?;
                 line_height = Some(reader);
             }

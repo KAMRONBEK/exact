@@ -898,14 +898,14 @@ impl<'a> NodeContext<'a> {
         }
         let mut handlers = Vec::new();
         let mut mounted_action = None;
-        let node_site = exact_plan::NodesId(id as u32);
+        let window = crate::list_window::pitch(plan, node_id);
         for id in node.handlers.iter() {
             use exact_plan::EventKind;
             let h = plan.handler(id);
             if plan.facts.cold_region.is_some() && h.event == EventKind::Navigate {
                 continue;
             }
-            if tag == "a" && crate::snapshot::navigation(plan, node_site, true) {
+            if tag == "a" && crate::snapshot::navigation(plan, node_id, true) {
                 let key = format!("handler {}", id.0);
                 if !census.drops(&key) {
                     census.record(key, "markup");
@@ -913,21 +913,23 @@ impl<'a> NodeContext<'a> {
                 census.emitted_handlers += 1;
                 continue;
             }
+            if plan.takes_tap_position(&h) {
+                attrs.push("'data-exact-tap':''".into());
+            }
             let site = format!("handler:{}", id.0);
-            let gesture = matches!(h.event, EventKind::Press | EventKind::Submit)
-                && !crate::control::gesture_values::slots(plan).is_empty();
             let mut action_scope = scope.clone();
-            action_scope.gesture = gesture;
+            action_scope.gesture = matches!(h.event, EventKind::Press | EventKind::Submit)
+                && !crate::control::gesture_values::slots(plan).is_empty();
             let (mut body, captures_row) =
                 if let Some((_def_id, action_idx)) = plan.component_action_prop(h.action) {
                     let count = plan.action(h.action).params.len;
                     let pass = comma((0..count).map(|i| format!("p{i}")));
                     (format!("$f[{action_idx}]({pass});"), false)
                 } else {
-                    crate::commands::handler_body(plan, census, &action_scope, &h, node_site, &site)
+                    crate::commands::handler_body(plan, census, &action_scope, &h, node_id, &site)
                 };
             let in_window = match h.event {
-                EventKind::Reachstart => crate::list_window::pitch(plan, node_site).is_some(),
+                EventKind::Reachstart => window.is_some(),
                 EventKind::Intersect => crate::list_window::owns_intersection(plan, &node),
                 _ => false,
             };
@@ -950,8 +952,7 @@ impl<'a> NodeContext<'a> {
                     census.media.recorded.player_event(event)
                 }
                 Ok(event) if node.node_type == NodeType::Control as u8 => {
-                    let kind = props::literal(plan, node_site.0 as usize, PropId::Type)
-                        .unwrap_or_default();
+                    let kind = props::literal(plan, node_site, PropId::Type).unwrap_or_default();
                     crate::active::events::on_control(event, &kind)
                 }
                 Ok(event) => event,
@@ -979,8 +980,7 @@ impl<'a> NodeContext<'a> {
                 let values = crate::active::events::arguments(
                     event,
                     count,
-                    event.carried == crate::active::events::Carried::Scroll
-                        && crate::list_window::pitch(plan, node_site).is_some(),
+                    event.carried == crate::active::events::Carried::Scroll && window.is_some(),
                 )?;
                 let prefix = values
                     .iter()
@@ -1056,8 +1056,7 @@ impl<'a> NodeContext<'a> {
                 props::has_prop(plan, id, PropId::AccessibilityRole),
             ));
         }
-        let shell = !outlet.is_empty() && navigation_shell(plan, NodesId(id as u32));
-        let window = crate::list_window::pitch(plan, node_id);
+        let shell = !outlet.is_empty() && navigation_shell(plan, node_id);
         if let Some(window) = window {
             census.list_windows.include(window);
             if !props::has_prop(plan, id, PropId::AccessibilityRole) {

@@ -209,7 +209,6 @@ impl Forms {
         let node = sent.field.node;
         // An answer that arrived first can have written the field.
         self.read(host);
-        let limit = limit(host, node).max(sent.text.len().min(MOST));
         let Some(form) = self
             .fields
             .get_mut(&node)
@@ -217,7 +216,8 @@ impl Forms {
         else {
             return Ok(());
         };
-        if sent.text.contains(['\0', '\r', '\n']) || sent.text.encode_utf16().count() > limit {
+        // The editor keeps the author's limit, which can change before this arrives.
+        if sent.text.contains(['\0', '\r', '\n']) || sent.text.encode_utf16().count() > MOST {
             return Err("invalid text field edit".into());
         }
         form.ledger.take(&sent);

@@ -87,7 +87,9 @@ pub struct Scroller {
     pub content: f32,
     pub offset: f32,
     /// The width of the content and the offset across it.
+    #[cfg(feature = "pointing")]
     pub width: f32,
+    #[cfg(feature = "pointing")]
     pub across: f32,
 }
 
@@ -97,6 +99,7 @@ pub(crate) fn scroll_limit(scene: &Snapshot, owner: &exact_scene::Node) -> f32 {
         .map_or(0., |(extent, _)| (extent.height - owner.height).max(0.))
 }
 
+#[cfg(feature = "pointing")]
 pub(crate) fn scroll_width(scene: &Snapshot, owner: &exact_scene::Node) -> f32 {
     scene
         .row::<exact_scene::ScrollExtent>(owner.node)
@@ -221,7 +224,7 @@ pub struct View<'a> {
     pub scroll: &'a HashMap<u32, f32>,
     /// Each scroller's offset across its content.
     #[cfg(feature = "pointing")]
-    pub across: &'a HashMap<u32, f32>,
+    pub across: Option<&'a HashMap<u32, f32>>,
     /// The control the keys are on, where that is shown.
     pub focus: Option<u32>,
     /// The field that takes each key as it is typed: its caret is drawn.
@@ -873,27 +876,30 @@ fn node<'scene, const HARDWARE: bool>(
                 .copied()
                 .unwrap_or(0.0)
                 .clamp(0.0, most);
+            #[cfg(feature = "pointing")]
             let wide = scroll_width(snapshot, &record);
             #[cfg(feature = "pointing")]
-            let across = view.across.get(&id).map_or(0., |x| x.clamp(0., wide));
-            #[cfg(not(feature = "pointing"))]
-            let across = 0f32;
+            let across = view.across.and_then(|all| all.get(&id));
+            #[cfg(feature = "pointing")]
+            let across = across.map_or(0., |x| x.clamp(0., wide));
             out.scrollers.push(Scroller {
                 node: id,
                 port: rect.intersect(from.clip.rect),
                 content: record.height + most,
                 offset,
+                #[cfg(feature = "pointing")]
                 width: record.width + wide,
+                #[cfg(feature = "pointing")]
                 across,
             });
             if delegated {
                 // A native viewport moves its own backgrounds together with its children.
                 below.clip = Clip::to(Rect::default());
             } else {
-                below.origin.0 -= across.round();
                 below.origin.1 -= offset.round();
                 #[cfg(feature = "pointing")]
                 {
+                    below.origin.0 -= across.round();
                     below.edges = (Some(y), y + h + most - offset.round());
                 }
             }

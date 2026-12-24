@@ -807,6 +807,17 @@ pub fn range_input(p: &Plan, node: &NodesRow) -> bool {
     form_control(p, node) == Some(LayoutKind::Range)
 }
 
+/// Whether a `head` gives only a title and stays directly under a permanent root view.
+pub fn permanent_title(p: &Plan, head: &NodesRow) -> bool {
+    let root = head.parent.is_some_and(|id| {
+        let root = p.node(id);
+        root.parent.is_none() && root.arm.is_none() && root.node_type == NodeType::View as u8
+    });
+    let mut all = node_bindings(p, head);
+    let title = all.next().is_some_and(|b| b.is_prop(PropId::HeadTitle));
+    root && head.arm.is_none() && title && all.next().is_none()
+}
+
 pub fn button(p: &Plan, n: &NodesRow) -> bool {
     n.node_type == NodeType::Control as u8 && literal_text(p, n, PropId::Type) == Some("button")
 }

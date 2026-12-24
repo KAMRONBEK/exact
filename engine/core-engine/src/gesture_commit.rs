@@ -99,14 +99,14 @@ pub(super) fn parse_core_gesture_commit(
         }
         _ => {
             let count = match kind {
-                Pan | PanRelease | DetentRelease | HeightRelease => 2,
+                DoubleTap | Pan | PanRelease | DetentRelease | HeightRelease => 2,
                 TransformGeometry => 4,
                 TransformRelease => 6,
                 _ => return None,
             };
             let nums = parse_n(value, count)?;
             let valid = match kind {
-                Pan => nums.iter().copied().all(pixel),
+                DoubleTap | Pan => nums.iter().copied().all(pixel),
                 PanRelease => true,
                 DetentRelease => pixel(nums[0]),
                 HeightRelease => (0.0..=f32::MAX as f64).contains(&nums[0]),
@@ -117,7 +117,12 @@ pub(super) fn parse_core_gesture_commit(
             if !valid {
                 return None;
             }
-            nums.into_iter().map(Value::Number).collect()
+            let values = nums.into_iter().map(Value::Number).collect();
+            if kind == DoubleTap {
+                vec![Value::record(values)]
+            } else {
+                values
+            }
         }
     };
     Some(args)

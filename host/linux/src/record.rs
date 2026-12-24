@@ -2,7 +2,7 @@
 pub trait Record: Send {
     fn read(&self) -> Result<Option<Vec<u8>>, String>;
     /// Replace the value. A later read sees the old value or this one.
-    fn write(&mut self, value: &[u8]) -> Result<(), String>;
+    fn write(&mut self, value: Vec<u8>) -> Result<(), String>;
 }
 
 #[cfg(all(target_os = "linux", any(feature = "sends", feature = "local")))]
@@ -26,8 +26,8 @@ pub(crate) mod database {
             self.0.get(self.1).map_err(|e| e.to_string())
         }
 
-        fn write(&mut self, value: &[u8]) -> Result<(), String> {
-            let put = Operation::Put(self.1.into(), value.into());
+        fn write(&mut self, value: Vec<u8>) -> Result<(), String> {
+            let put = Operation::Put(self.1.into(), value);
             let batch = Batch::new([put]).map_err(|e| e.to_string())?;
             let kept = self.0.commit(&batch, Durability::Strict);
             kept.map_err(|e| e.to_string())

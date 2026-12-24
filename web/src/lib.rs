@@ -447,6 +447,17 @@ fn prepare_inner(
         .into());
     }
     let manifest = &admitted.json;
+    if let Some(m) = compiled
+        .mutations
+        .iter()
+        .find(|m| compiled.slot(m.slot).owner.is_some())
+    {
+        let name = compiled.str(m.name).split('#').next().unwrap();
+        return Err(diagnostic::unsupported(
+            format!("Static web cannot keep mutation `{name}` running when its component unmounts"),
+            "Declare the mutation in the session root and keep explicit state for which editor observes it",
+        ));
+    }
     admission::authored_account(manifest)?;
     census.edit_scheme = match manifest["userInterfaceStyle"].as_str() {
         Some("light") => "light",

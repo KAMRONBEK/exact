@@ -8,7 +8,7 @@ mod package;
 
 pub use admit::{admit, scrolling, Refusal, Runner};
 pub use art::Art;
-pub use package::{decode, describe, encode, keeps, writes, App, Window};
+pub use package::{decode, describe, encode, is_package, keeps, writes, App, Window};
 
 /// Names the runner that can read a package. The digest covers
 /// the lists of what this crate accepts.

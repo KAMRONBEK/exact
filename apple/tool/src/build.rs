@@ -753,7 +753,7 @@ fn build_at(
         let shortcuts = selection::shortcuts(&plan);
         let buttons = shortcuts || own.config.button_hints;
         native_hints |= main_thread_host
-            || selection::native_hints(&plan)
+            || selection::uikit_native_hints(&plan, origin.is_none() || account)
             || markdown
             || reloadable
             || exact_core_link::plan_uses_button_face(&plan)

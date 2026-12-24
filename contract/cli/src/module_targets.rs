@@ -303,6 +303,8 @@ struct SavedAdmission<T> {
     packages: T,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     declarations: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text_template: Option<String>,
 }
 
 /// The build-only package record for a saved plan.
@@ -318,11 +320,16 @@ pub fn saved_package_admission(
     map: &SourceMap,
     declarations: Option<String>,
 ) -> String {
-    encode_admission(bytes, map.parts().1, "app", None, declarations)
+    encode_admission(bytes, map.parts().1, "app", None, declarations, None)
 }
 
-pub(crate) fn saved_entry_admission(plan: &Plan, sources: &Sources, role: &str) -> String {
-    encode_admission(&plan.encode(), sources, role, Some(plan), None)
+pub(crate) fn saved_entry_admission(
+    plan: &Plan,
+    sources: &Sources,
+    role: &str,
+    template: Option<String>,
+) -> String {
+    encode_admission(&plan.encode(), sources, role, Some(plan), None, template)
 }
 
 /// A saved action keeps a built-in command's opcode even when it has no module row.
@@ -346,6 +353,7 @@ fn encode_admission(
     role: &str,
     entry: Option<&Plan>,
     declarations: Option<String>,
+    text_template: Option<String>,
 ) -> String {
     let mut packages = sources.package_admission.clone();
     if let Some(plan) = entry {
@@ -390,6 +398,7 @@ fn encode_admission(
         linked_locals: sources.linked_locals.clone(),
         packages,
         declarations,
+        text_template,
     })
     .expect("package admission is serializable")
 }

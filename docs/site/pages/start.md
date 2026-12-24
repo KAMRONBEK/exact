@@ -24,7 +24,7 @@ Build one feature at a time. After each one:
 2. On macOS or Linux, add a test to `app.test.contract` and run `exact test`.
 3. On macOS or Linux, run `exact verify`, which walks the app's screens, URLs and requests.
 
-At the end, run `exact fmt --canonical`, then `exact check <platform>` for each of `web`, `ios`, `macos`, `android` and `linux` that the app runs on. On macOS or Linux, rerun `exact test` and `exact verify`. Report what each command printed and explain any claim that `exact verify` lists as false or unknown.
+At the end, run `exact fmt --canonical`, then `exact check <platform>` for each of `web`, `ios`, `macos`, `android`, `linux` and `windows` that the app runs on. On macOS or Linux, rerun `exact test` and `exact verify`. Report what each command printed and explain any claim that `exact verify` lists as false or unknown.
 
 Show me the files to edit and how to open the app on each platform. Use `exact dev` for the web, iOS, macOS, Linux and Windows. For Android and the terminal, follow the platform guides at https://exact.expo.dev/docs/platforms.md.
 ```
@@ -55,6 +55,7 @@ setup (aarch64-apple-darwin)
   ios ready (local-xcode)
   macos ready (local-xcode)
   linux unavailable — Linux alpha builds require a Linux x86-64 machine with GTK 4
+  windows unavailable — Running and building need Windows on x64. `exact check windows` works on any computer.
   android ready (local-android-sdk)
 ```
 

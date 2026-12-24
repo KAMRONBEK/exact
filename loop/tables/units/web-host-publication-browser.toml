@@ -16,6 +16,7 @@ package = "exact-static-web"
 paths = [
     "apps/hello/app.json",
     "cli",
+    "contract/tests/fixtures/tap-positions.contract",
     "modules/schema/src/local/install/maps",
     "motion",
     "web/motion",

@@ -197,6 +197,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             _ => None,
         };
+        let receiver = match target {
+            Some(crate::WorkTarget::Mutation { index, .. })
+                if DATA && SELECT & crate::MUTATION_OWNERS != 0 =>
+            {
+                state.mutation_context(index)
+            }
+            _ => None,
+        };
+        let context = receiver.as_ref().unwrap_or(context);
         let reply_outcome = match &reply {
             Some((_, Ok(_))) => Ok(()),
             Some((_, Err(_))) if landed => Ok(()),
@@ -215,6 +224,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         };
         #[cfg(not(exact_core_product))]
         let mut staged_sends = Vec::new();
+        let mut observing = Vec::new();
+        let mut retired = Vec::new();
         let operation = |turn: &mut Turn<'_>| {
             let ActionIntents {
                 mut writes,
@@ -249,6 +260,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             #[cfg(not(exact_core_product))]
             if state.sent.is_some() {
                 staged_sends.extend(sends.iter().map(|s| (s.source.0, s.args.clone())));
+            }
+            if const { DATA && SELECT & crate::MUTATION_OWNERS != 0 } {
+                for send in &sends {
+                    let slot = self.plan.mutations[send.index].slot;
+                    if self.plan.slot(slot).owner.is_some() {
+                        let address = context.owner_address(slot.0).ok_or(CoreFault::StaleScope)?;
+                        observing.push((send.index, address));
+                    }
+                }
             }
             let mutation_changes = if DATA {
                 state
@@ -612,7 +632,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
             }
             let data::Staging {
-                candidate,
+                mut candidate,
                 questions,
                 ..
             } = staging;
@@ -779,6 +799,36 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         }
                     }
                     journal.append(&mut image.turn.journal);
+                }
+            }
+            if const { DATA && SELECT & crate::MUTATION_OWNERS != 0 } {
+                if let (Some(change), Some(old)) = (
+                    &region_reads,
+                    state.data.as_ref().and_then(|d| d.observers()),
+                ) {
+                    if !old.is_empty() || !observing.is_empty() {
+                        let lives = super::instance_lives::<SELECT>(state, Some(change));
+                        for (index, address) in old.iter().chain(&observing) {
+                            if lives[0].mounted_context(address).is_some() {
+                                continue;
+                            }
+                            retired.push(*index);
+                            // The arm and its readers are gone. Reset the two
+                            // shared status cells before another mount can read them.
+                            let base = data::mutation_cell(state.mutation_start, *index, false);
+                            for (i, value) in [(base, Value::Bool(false)), (base + 1, Value::NONE)]
+                            {
+                                candidate.stage(
+                                    &state.graph,
+                                    turn,
+                                    i,
+                                    value,
+                                    &mut BTreeSet::new(),
+                                    exact_core_eval::equivalent,
+                                )?;
+                            }
+                        }
+                    }
                 }
             }
             if let Some(columns) = state.columns::<SELECT>() {
@@ -1000,8 +1050,19 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
         state.last_turn_reset = turn_did_reset;
         state.settled_guard_resources = settled_view;
-        let commit =
-            || install::<DATA, SELECT>(state, &mut self.mounted, &mut self.journal, prepared);
+        let commit = || {
+            install::<DATA, SELECT>(state, &mut self.mounted, &mut self.journal, prepared);
+            if const { DATA && SELECT & crate::MUTATION_OWNERS != 0 } {
+                if let Some(data) = &mut state.data {
+                    for (index, address) in observing {
+                        data.observe(index, address);
+                    }
+                    for index in retired {
+                        data.detach(index, state.now_ms);
+                    }
+                }
+            }
+        };
         #[cfg(test)]
         work_tests::count_install(commit);
         #[cfg(not(test))]

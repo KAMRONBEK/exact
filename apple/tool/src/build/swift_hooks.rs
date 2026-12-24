@@ -455,6 +455,7 @@ pub(super) struct SwiftHooks {
     pub background_tasks: Vec<exact_apple_stamp::plist::BackgroundTaskSpec>,
     pub gestures: bool,
     pub gesture_commits: bool,
+    pub tap_positions: bool,
     pub layout_pan: Option<LayoutPan>,
     pub window_host: bool,
     pub account_view: bool,
@@ -865,7 +866,7 @@ impl SwiftHooks {
     }
 
     fn emit_host_hooks(&self, out: &mut String) {
-        gesture_hooks::emit_shadow(out, self);
+        gesture_hooks::emit_host_hooks(out, self);
         swift_sources! { out;
             self.moving_mounts => [include_str!("../../../swift/MovingMounts.swift")];
             self.ordered_materials => [include_str!("../../../glass/MaterialMounts.swift")];

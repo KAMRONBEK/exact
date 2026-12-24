@@ -1153,57 +1153,7 @@ fn sheet_picker_respects_the_originating_action() -> Result<()> {
         module.join("ios/Cropper.swift"),
     )
     .unwrap();
-    let source = include_str!("navigation/nested-sheet.contract")
-        .replace("type Rect =", "use { edit, Crop } from \"local/cropper\"\ntype Rect =")
-        .replace("  action open:", r#"  state draft = 0
-  state outcome = "new"
-  mutation result as shape Crop then finish
-  mutation covered as shape Crop
-  derive errorCode = match failure(result) { case some(f) => f.code, case none => "" }
-  action change:
-    draft = draft + 1
-    outcome = "new"
-  action attach:
-    send result = edit()
-  action leave:
-    send result = edit()
-    nav = back(nav)
-  action finish:
-    match result:
-      some(value):
-        outcome = value.token == "" ? "cancelled" : value.size
-      none:
-        outcome = "empty"
-  action replace:
-    draft = 2
-    outcome = "new"
-  action open:
-    send covered = edit()"#)
-        .replace("            button press=open:", r#"            button "Banner" popovertarget="banner"
-            button press=open:"#)
-        .replace("            button press=options:", r#"            text (failed(covered) ? "Root refused" : "Root waiting")
-            text errorCode
-            button press=options:"#)
-        .replace("            column id=", r#"            column height=40
-            button "Change" press=change
-            if draft < 2:
-              button "Attach" disabled=pending(result) press=attach
-              button "Replace" press=replace
-            else:
-              button "Leave" press=leave
-            text `Draft ${draft} ${pending(result) ? "pending" : failed(result) ? "failed" : outcome}`
-            button "Dialog" commandfor="editor" command="show-modal"
-            dialog id="editor" aria-label="Editor" width=300 height=260:
-              column height=50
-              if !pending(result):
-                row:
-                  button "Add" press=attach
-              button "Close" commandfor="editor" command="close"
-            column id="#)
-        + r#"      column id="banner" popover="manual" position="absolute" top=180 left=0 right=0 background-color="white" padding=16:
-        button "Pick" press=attach
-        text outcome
-"#;
+    let source = include_str!("navigation/picker.contract");
     let path = app.join("app.contract");
     fs::write(&path, source).unwrap();
     let product = build::build_path(

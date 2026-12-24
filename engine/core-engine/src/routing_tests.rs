@@ -519,13 +519,14 @@ fn a_bar_with_no_router_decides_which_scroller_moves() {
 }
 
 /// The product of a plan whose links select `SELECT`, or why it is refused.
-fn product<const SELECT: u32>(plan: &Plan) -> Result<(), String> {
+fn product<const SELECT: u32>(plan: &Plan, properties: u32) -> Result<(), String> {
     let host = crate::failure_tests::test_host(Viewport {
         width: 320.,
         height: 640.,
         font: 16.,
     });
-    let links = exact_core_link::dynamic(host.column);
+    let mut links = exact_core_link::dynamic(host.column);
+    links.property_mask &= properties;
     CoreEngine::<true, true, true, SELECT>::product(plan, 7, host, links).map(|_| ())
 }
 
@@ -534,12 +535,16 @@ fn product<const SELECT: u32>(plan: &Plan) -> Result<(), String> {
 #[test]
 fn links_without_the_tabs_of_their_plan_are_refused() {
     const NO_TABS: u32 = u32::MAX & !exact_core_plan::TABS;
+    const NO_OWNERS: u32 = u32::MAX & !exact_core_plan::MUTATION_OWNERS;
     let tabbed = contract::compile(&TYPED.replacen("  home", "  tab home", 1)).unwrap();
     let refusal = "routes.tab: regenerate the product links with its tabs";
-    assert_eq!(product::<NO_TABS>(&tabbed), Err(refusal.into()));
+    assert_eq!(
+        product::<{ u32::MAX }>(&tabbed, NO_TABS),
+        Err(refusal.into())
+    );
     let plain = contract::compile(TYPED).unwrap();
-    assert_eq!(product::<NO_TABS>(&plain), Ok(()));
-    assert_eq!(product::<{ u32::MAX }>(&tabbed), Ok(()));
+    assert_eq!(product::<NO_OWNERS>(&plain, NO_TABS), Ok(()));
+    assert_eq!(product::<NO_OWNERS>(&tabbed, u32::MAX), Ok(()));
 }
 
 /// A development build refuses a native product whose links leave out the bar its plan sets,
@@ -550,11 +555,11 @@ fn links_without_the_tabs_of_their_plan_are_refused() {
 fn links_without_the_bar_of_their_plan_are_refused() {
     const NO_BAR: u32 = u32::MAX & !exact_core_plan::NATIVE_BAR;
     assert_eq!(
-        product::<NO_BAR>(&contract::compile(TYPED).unwrap()),
+        product::<NO_BAR>(&contract::compile(TYPED).unwrap(), u32::MAX),
         Ok(())
     );
     let barred = contract::compile(&UNROUTED.replace("BARRED", "true")).unwrap();
-    let _ = product::<NO_BAR>(&barred);
+    let _ = product::<NO_BAR>(&barred, u32::MAX);
 }
 
 #[cfg(exact_native)]

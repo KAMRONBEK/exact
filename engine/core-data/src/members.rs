@@ -641,8 +641,9 @@ impl Edit {
         const PAGINATED: bool,
         const F: usize,
         const W: usize,
+        const OWNERS: usize,
     >(
-        data: &Data<SENDS, CALLS, MEMBERS, PAGINATED, F, W>,
+        data: &Data<SENDS, CALLS, MEMBERS, PAGINATED, F, W, OWNERS>,
         plan: &Plan,
         changes: Vec<(usize, Box<dyn core::any::Any>)>,
         turn: &mut Turn<'_>,

@@ -1,6 +1,7 @@
 //! Per-instance arm-local and framed-component state lowering for the static web route runtime.
 use crate::events::Template;
 use crate::plan::Plan;
+use crate::resource::sources;
 use exact_plan::RegionKind;
 use serde_json::json;
 
@@ -64,18 +65,15 @@ pub(crate) fn instances(
     if plan.facts.cold_region.is_some() {
         return Ok(view);
     }
-    let delayed = plan
-        .slots
-        .iter()
-        .any(|s| s.owner.is_some() && crate::resource::sources::delayed(plan, s));
+    let mut local_slots = plan.slots.iter().filter(|s| s.owner.is_some());
+    let delayed = local_slots.clone().any(|s| sources::delayed(plan, s));
     let snapshot = slots.snapshot(plan);
-    let runtime = kept::instances(plan, development, delayed, startup, slots);
+    let mut runtime = kept::instances(plan, development, delayed, startup, slots);
     let own = slots.keeps();
-    let mut runtime = if plan.facts.binding_graph.get() {
-        crate::bindings::scope_runtime(plan, &runtime, snapshot.then_some(reached.len()))?
-    } else {
-        runtime
-    };
+    if plan.facts.binding_graph.get() {
+        runtime =
+            crate::bindings::scope_runtime(plan, &runtime, snapshot.then_some(reached.len()))?;
+    }
     if framed_slots {
         runtime.patch(
             "JSON.parse(key||'[]').slice(0,routeDepth[slot])",
@@ -91,13 +89,19 @@ pub(crate) fn instances(
         if own {
             runtime.patch("keptValue(slot,key)", "keptValue(slot,key,init)")?;
         }
-        runtime.patch_all(&[
+        // Kept visits and early input replay refer to init by name. With only
+        // delayed locals, the fallback is always null (sources::initial).
+        let shared = own || crate::viewport_list::adoption(plan).locals;
+        let (signature, value) = if shared || local_slots.any(|s| sources::constant(plan, s)) {
             (
-                "function routeLocal(slot,key){",
                 "function routeLocal(slot,key,init){",
-            ),
-            ("{value:read()[slot]}", "{value:init?init():read()[slot]}"),
-        ])?;
+                "{value:init?init():read()[slot]}",
+            )
+        } else {
+            ("function routeLocal(slot,key,f){", "{value:f?f():null}")
+        };
+        runtime.patch("function routeLocal(slot,key){", signature)?;
+        runtime.patch("{value:read()[slot]}", value)?;
     }
     if !plan.component_def_timers.is_empty() {
         tail.patch(
@@ -109,11 +113,7 @@ pub(crate) fn instances(
             "routeLocals.set(identity,{identity,value:",
         )?;
     }
-    let route_enabled = enabled(plan);
-    let locals = !route_enabled
-        || reached
-            .iter()
-            .any(|&id| plan.slots[id as usize].owner.is_some());
+    let locals = !enabled(plan) || own || slots.ordinary;
     if snapshot && locals {
         head.push_str(&format!("const routeDepth={};", json!(depths)));
     }

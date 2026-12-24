@@ -614,31 +614,29 @@ impl Reads<'_> {
         inputs: &mut Subtree,
     ) {
         use exact_kernel_style::PropId;
-        let included = crate::regions::included(plan, parent, arm);
         let view = matches!(self, Self::View(_));
-        // A view tracks calls even in an excluded arm. Only shown calls
-        // need their argument slots restored for leaf updates.
-        if !view && (!included || arm.is_some_and(|id| dead_length_arms(plan).contains(&id))) {
+        // A cold document has no slots for arguments used only on another route.
+        if !crate::regions::included(plan, parent, arm)
+            || !view && arm.is_some_and(|id| dead_length_arms(plan).contains(&id))
+        {
             return;
         }
-        if included {
-            for (id, node) in plan.nodes_at(parent, arm) {
-                let site = NodesId(id as u32);
-                if view {
-                    inputs.codes.extend(node_inputs(plan, site));
-                    inputs.navigation |=
-                        crate::plan::first_prop(plan, &node, PropId::NavigationKey).is_some();
-                }
-                self.visit(plan, Some(site), arm, inputs);
+        for (id, node) in plan.nodes_at(parent, arm) {
+            let site = NodesId(id as u32);
+            if view {
+                inputs.codes.extend(node_inputs(plan, site));
+                inputs.navigation |=
+                    crate::plan::first_prop(plan, &node, PropId::NavigationKey).is_some();
             }
-            for (_, region) in plan.regions_at(parent, arm) {
-                if view {
-                    inputs.codes.extend([region.subject, region.key]);
-                }
-                for arm in region.arms.iter() {
-                    if !matches!(self, Self::View(selected) if !selected(arm)) {
-                        self.visit(plan, None, Some(arm), inputs);
-                    }
+            self.visit(plan, Some(site), arm, inputs);
+        }
+        for (_, region) in plan.regions_at(parent, arm) {
+            if view {
+                inputs.codes.extend([region.subject, region.key]);
+            }
+            for arm in region.arms.iter() {
+                if !matches!(self, Self::View(selected) if !selected(arm)) {
+                    self.visit(plan, None, Some(arm), inputs);
                 }
             }
         }

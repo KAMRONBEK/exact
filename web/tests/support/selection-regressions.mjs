@@ -8,7 +8,7 @@ async function fullscreenChange(p, action) {
   await p.evaluate('changed');
 }
 
-export function registerSelectionRegressions({mode, app, column, page, publish, key, activeTestId, read, readLog, press, patch}) {
+export function registerSelectionRegressions({mode, app, column, editorSource, page, publish, key, activeTestId, read, readLog, press, patch}) {
   async function enterFromPage(p, selector) {
     await p.evaluate(`document.querySelector('${selector}').addEventListener('click',
       e => e.currentTarget.requestFullscreen(), {once:true})`);
@@ -237,6 +237,129 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
       expect(await p.evaluate('pane.scrollTop')).toBeGreaterThan(1800);
     });
   }, 30000);
+
+  {
+    const row = 'x'.repeat(24) + '\n';
+    const text = row.repeat(18) + 'end';
+    const source = editorSource('textarea', true, {text});
+    const caret = 8 * row.length + 1;
+    const visible = (scroll, y) => scroll <= y && scroll + 100 >= y + 18;
+    const run = async ({evaluate, send}) => {
+      const resize = width => evaluate(`new Promise(done => {
+        document.querySelector('#editor-size').sheet.cssRules[0].style.width = ${width} + 'ch';
+        requestAnimationFrame(() => requestAnimationFrame(() => done(entry.scrollTop)));
+      })`);
+      // Widen the field, scroll it, then narrow it. Browsers can move the text as they wrap it anew.
+      const narrow = async (top, together = '') => {
+        await evaluate('entry.style.width = ""');
+        await resize(32);
+        await evaluate(`entry.scrollTop = ${top}`);
+        await resize(32);
+        await evaluate(`entry.style.width = "16ch"; ${together}`);
+        return resize(16);
+      };
+      await evaluate(`{
+        const style = document.createElement('style');
+        style.id = 'editor-size';
+        style.textContent = '#entry{width:32ch;height:100px;font:16px/20px monospace;padding:0;border:0;overflow-wrap:anywhere}';
+        document.head.append(style);
+        entry.focus();
+        entry.setSelectionRange(${caret}, ${caret});
+      }`);
+      const kept = {};
+      await send('Input.insertText', {text:'a'});
+      kept.typing = visible(await narrow(120), 320);
+      await evaluate('entry.scrollTop = 240');
+      await resize(16);
+      await evaluate('entry.style.width = ""');
+      kept.widened = visible(await resize(32), 160);
+      await send('Input.imeSetComposition', {text:'e', selectionStart:1, selectionEnd:1});
+      kept.composing = visible(await narrow(120), 320);
+      await send('Input.insertText', {text:'é'});
+      expect(await evaluate('[document.activeElement === entry,entry.value,entry.selectionStart,entry.selectionEnd]'))
+        .toEqual([true, text.slice(0, caret) + 'aé' + text.slice(caret), caret + 2, caret + 2]);
+      const anchor = caret + 4 * row.length;
+      await evaluate(`entry.setSelectionRange(${caret}, ${anchor}, 'backward')`);
+      kept.selection = visible(await narrow(120), 320);
+      expect(await evaluate('[entry.selectionStart,entry.selectionEnd,entry.selectionDirection]'))
+        .toEqual([caret, anchor, 'backward']);
+      await evaluate(`entry.setSelectionRange(${caret}, ${caret})`);
+      kept.away = await narrow(0) === 0;
+      // Only the first few pixels of the caret line are in the viewport.
+      kept.sliver = await narrow(68) === 68;
+      kept.moved = visible(await narrow(120, 'entry.scrollTop = 140'), 320);
+      await evaluate('entry.readOnly = true');
+      kept.readonly = await narrow(120) === 120;
+      await evaluate('entry.readOnly = false');
+      // Only the text gets narrower.
+      kept.padded = visible(await narrow(120, 'entry.style.width = ""; entry.style.paddingRight = "16ch"'), 320);
+      await evaluate('entry.style.paddingRight = ""');
+      // The height changes and the caret line stays in view.
+      await evaluate('entry.style.width = ""');
+      await resize(32);
+      await evaluate('entry.scrollTop = 160');
+      await resize(32);
+      await evaluate('entry.style.height = "60px"');
+      kept.still = await resize(32) === 160;
+      await evaluate('entry.style.height = ""');
+      // The focus narrows the field before the first frame.
+      await evaluate('entry.blur()');
+      await evaluate('entry.scrollTop = 120');
+      await resize(32);
+      await evaluate('entry.focus(); entry.style.width = "16ch"');
+      kept.focused = visible(await resize(16), 320);
+      // A taller line moves the caret without resizing the field.
+      await evaluate('entry.style.width = ""');
+      await resize(32);
+      await evaluate('entry.style.lineHeight = "32px"');
+      kept.taller = visible(await narrow(220), 512);
+      await evaluate('entry.style.lineHeight = ""; entry.blur(); entry.focus()');
+      // The second width comes before a smooth scroll to the first could end.
+      await narrow(120, 'entry.style.scrollBehavior = "smooth"');
+      await evaluate('entry.style.width = "10ch"');
+      kept.smooth = visible(await resize(16), 480);
+      return kept;
+    };
+    const all = {typing:true, widened:true, composing:true, selection:true, away:true, sliver:true,
+      moved:true, padded:true, smooth:true, readonly:true, still:true, focused:true, taller:true};
+    test(`${mode} a textarea keeps the visible caret line when it resizes`, async () => {
+      expect(await page(mode, source, run)).toEqual(all);
+    }, 30000);
+    for (const [name, anchor, change, lost] of [
+      ['without the watcher', "if(n.localName==='textarea')watchCaret(n);", '',
+        ['typing','widened','composing','selection','moved','padded','smooth','focused','taller']],
+      ['that ignores the viewport', 'if(line&&middle>=0&&middle<seen.height){', '{', ['away','sliver']],
+      ['that takes a move of the text for a scroll', 'if(seen&&seen.width===n.clientWidth&&seen.height===n.clientHeight)',
+        'if(seen)', ['moved']],
+      ['that compares only the size', 'seen.mirror.style.cssText!==view.mirror.style.cssText', 'seen.width!==view.width', ['padded']],
+      ['that scrolls smoothly', "behavior:'instant'", "behavior:'auto'", ['smooth']],
+      ['in a read-only field', '&&!n.readOnly', '', ['readonly']],
+      ['that follows the wrong end', "n.selectionDirection==='backward'?n.selectionStart:", '', ['selection']],
+      ['that starts at the first resize', 'const start=()=>{n._caret=caretView(n);', 'const start=()=>{', ['focused']],
+      ['with stale styles', 'seen.height===n.clientHeight)n._caret=caretView(n);',
+        'seen.height===n.clientHeight)seen.top=n.scrollTop;', ['taller']],
+    ]) test(`${mode} seed: a caret line ${name}`, async () => {
+      expect(await page(mode, source, run, {seed: patch(anchor, change)}))
+        .toEqual({...all, ...Object.fromEntries(lost.map(key => [key, false]))});
+    }, 30000);
+  }
+
+  test(`${mode} a page ships the caret watcher only for a textarea that can take input`, async () => {
+    const ships = async source => {
+      let found;
+      await page(mode, source, () => {}, {seed: html => {
+        found = html.includes('watchCaret');
+        return html;
+      }});
+      return found;
+    };
+    const source = editorSource('textarea', true);
+    expect(await ships(source)).toBe(true);
+    const locked = source.replace('  state draft', '  state locked = true\n  state draft');
+    for (const attributes of ['readonly=true', 'input=write readonly=true', 'input=write disabled=true', 'input=write readonly=locked'])
+      expect(await ships(locked.replace('input=write', attributes)), attributes).toBe(false);
+    expect(await ships(editorSource('input', true))).toBe(false);
+  });
 
   test(`${mode} selection geometry leaves the field alone until its range command commits`, async () => {
     const source = `component App:
