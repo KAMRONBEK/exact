@@ -144,6 +144,7 @@ extension NSTextField {
       let clip = currentEditor()?.superview as? NSClipView, clip.superview === self
     else { return }
     let rect = cell.drawingRect(forBounds: bounds)
+    clearMacEditorInset(clip)
     if clip.frame != rect { clip.frame = rect }
   }
 }
@@ -776,6 +777,7 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
     self.nodeId = nodeId
     super.init(frame: frame)
     installLineCell(SceneSecureTextFieldCell(textCell: ""))
+    keepMacSecureLine(self)
     delegate = self
   }
 

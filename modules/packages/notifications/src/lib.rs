@@ -571,6 +571,7 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "notifications.deliver".into(),
                 }],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Schedule a local notification.".into(),
@@ -594,6 +595,7 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "notifications.push".into(),
                 }],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Register for APNs, FCM, or Web Push delivery.".into(),
@@ -615,6 +617,7 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "notifications.push".into(),
                 }],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Unregister from remote push delivery.".into(),

@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 use std::{fs, process::Command};
 
 pub(super) fn bundle(
+    plan: &Plan,
     app: &Path,
     pkg: &str,
     views: &mut BTreeMap<String, (String, String)>,
@@ -13,6 +14,7 @@ pub(super) fn bundle(
 ) -> Result<(String, bool), Refused> {
     let slug = local::slug(pkg)?;
     let schema = local::load(app, pkg, Target::Web)?;
+    local::check_operation_modes(plan, &schema)?;
     for grant in &schema.slices[0].grants {
         if let exact_module_schema::GrantSpec::Capability { name } = grant {
             grants.insert(name.clone());
@@ -169,25 +171,56 @@ pub(super) fn provider_api(schema: &ModuleSchema) -> Value {
     api
 }
 
-pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, String> {
-    let initial = crate::resource::sources::resource(plan, row)?;
-    let gates = crate::resource::sources::gates(plan, row)?;
-    let gate = crate::mutation::resource_gate(&gates, &initial);
-    let name = plan.str(row.source);
+/// Families and scalar page observers pass their identity inputs to dispatch.
+/// A page request instead evaluates the expressions with the current cursor.
+pub(crate) fn request(plan: &Plan, row: &ResourcesRow, indexed: bool) -> Result<String, String> {
     let args = row
         .args
         .iter()
-        .map(|id| crate::expr::request_expr(plan, plan.arg(id).expr))
-        .collect::<Result<Vec<_>, _>>()?;
+        .enumerate()
+        .map(|(i, id)| {
+            let value = if indexed {
+                format!("args[{i}]")
+            } else {
+                crate::expr::request_expr(plan, plan.arg(id).expr)?
+            };
+            Ok(if plan.resource_pages.is_empty() {
+                value
+            } else {
+                format!("pageArgument({value})")
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     let call = plan
         .facts
         .modules
-        .call(plan, name, &args)?
+        .call(plan, plan.str(row.source), &args)?
         .ok_or("missing provider binding")?;
+    Ok(format!("moduleRequest({call})"))
+}
+
+pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, String> {
+    use crate::resource::sources;
+    if sources::keyed(plan) && (plan.resource_pages.is_empty() || !row.each.is_empty()) {
+        return sources::keyed_row(plan, row);
+    }
+    let initial = sources::resource(plan, row)?;
+    let gates = sources::gates(plan, row)?;
+    let gate = crate::mutation::resource_gate(&gates, &initial);
+    let paged = !plan.resource_pages.is_empty();
+    let (inputs, parameter) = if !paged {
+        (String::new(), "()")
+    } else {
+        (
+            format!("inputs:()=>[{}],", sources::arguments(plan, row)?),
+            "args",
+        )
+    };
+    let request = request(plan, row, paged)?;
     let decode = crate::resource::decode(plan, row.ty, "v", Some(plan.str(row.name)))?;
     Ok(format!(
-        "{{value:{initial},pending:false,failed:false,failure:null,active:null,gate:{gate},request:()=>moduleRequest({call}),decode:v=>{decode},source:{},origin:'module'}}",
-        quote(name)
+        "{{value:{initial},pending:false,failed:false,failure:null,active:null,gate:{gate},{inputs}request:{parameter}=>{request},decode:v=>{decode},source:{},origin:'module'}}",
+        quote(plan.str(row.source))
     ))
 }
 

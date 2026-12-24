@@ -124,14 +124,11 @@ fn foreground_audio_agrees_at_check_and_build() {
         ),
         ("controls=true", false),
         ("controls=off", false),
-        ("currentTime=1", false),
+        ("currentTime=1", true),
         ("preload=\"auto\"", false),
-        ("ended=finish", false),
-        ("play=finish", false),
+        ("play=finish pause=finish ended=finish error=failed", true),
+        ("timeupdate=tick durationchange=tick", true),
         ("playing=finish", false),
-        ("pause=finish", false),
-        ("timeupdate=tick", false),
-        ("error=failed", false),
     ] {
         let plan = contract::compile(&format!(
             r#"component App
@@ -164,6 +161,22 @@ fn foreground_audio_agrees_at_check_and_build() {
             assert!(admission.missing.contains_key("node.Audio"));
         }
     }
+    for event in [
+        "play=finish",
+        "pause=finish",
+        "ended=finish",
+        "error=failed",
+        "timeupdate=tick",
+        "durationchange=tick",
+    ] {
+        let plan = contract::compile(&format!(
+            "component App\n  state off = false\n  action finish\n    off = true\n  action tick(t: number)\n    off = t > 0\n  action failed(message: string)\n    off = message != \"\"\n  view\n    video \"assets/clip.mp4\" {event}\n"
+        ))
+        .unwrap();
+        let refusals = crate::admit_ios_plan(&plan, dir.path(), false).unwrap_err();
+        let named = (refusals.iter()).any(|r| r.key.as_deref() == Some("handlers.player-target"));
+        assert!(named || event == "error=failed", "{event}: {refusals:?}");
+    }
     let plan =
         contract::compile("component App\n  view\n    audio \"app:/assets/song.mp3\"\n").unwrap();
     let mut own = Selected::of(&BuildAction::Link);
@@ -186,6 +199,57 @@ fn foreground_audio_agrees_at_check_and_build() {
 }
 
 #[test]
+fn fast_seek_moves_an_audio_and_no_video() {
+    let dir = tempfile::tempdir().unwrap();
+    let check = |target: &str, leaves: &str| {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state playhead = 75
+  state other = "song"
+  state last = ""
+  action tick(t: number):
+    playhead = t
+  action back:
+    last = "clip"
+    let next = max(0, playhead - 15)
+    fastSeek({target}, (other == "clip" && next > 1) ? next : 0)
+    playhead = next
+  view:
+    column:
+      {leaves}
+      button "Back 15 seconds" press=back
+"#
+        ))
+        .unwrap();
+        let mut own = Selected::of(&BuildAction::Link);
+        let build = own.select_app_providers(&plan, &serde_json::Value::Null, true);
+        let check = crate::admit_ios_plan(&plan, dir.path(), false);
+        assert_eq!(build.is_ok(), check.is_ok(), "{build:?} {check:?}");
+        check.map(|_| own.config.playback)
+    };
+    let song = r#"audio "song.mp3" id="song" timeupdate=tick"#;
+    let both = format!("{song}\n      video \"clip.mp4\" id=\"clip\"");
+    for (target, leaves) in [("\"song\"", song), ("other", &both), ("\"song\"", &both)] {
+        let playback = check(target, leaves).unwrap();
+        assert!(playback.audio_reports && playback.audio_ticks);
+    }
+    let silent = check("\"song\"", r#"audio "song.mp3" id="song""#).unwrap();
+    assert!(silent.audio_reports && !silent.audio_ticks);
+    for (target, leaves) in [
+        ("\"clip\"", both.as_str()),
+        ("\"clip\"", r#"video "clip.mp4" id="clip""#),
+        ("other", "text \"Silent\""),
+    ] {
+        let errors = check(target, leaves).unwrap_err();
+        assert_eq!(
+            errors[0].key.as_deref(),
+            Some("command.fastSeek"),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn only_audio_products_link_the_audio_row_and_player() {
     let dir = tempfile::tempdir().unwrap();
     let hello = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
@@ -193,12 +257,18 @@ fn only_audio_products_link_the_audio_row_and_player() {
         contract::compile("component App\n  view\n    audio \"assets/song.mp3\"\n").unwrap();
     let video =
         contract::compile("component App\n  view\n    video \"assets/demo.mp4\"\n").unwrap();
+    let heard = contract::compile("component App\n  state off = true\n  action halted\n    off = true\n  view\n    audio \"assets/song.mp3\" pause=halted\n").unwrap();
+    let placed =
+        contract::compile("component App\n  view\n    audio \"assets/song.mp3\" currentTime=75\n")
+            .unwrap();
     let mixed = contract::compile("component App\n  view\n    column\n      audio \"assets/song.mp3\"\n      video \"assets/demo.mp4\" controls=true\n").unwrap();
-    for (plan, sound, picture) in [
-        (&hello, false, false),
-        (&audio, true, false),
-        (&video, false, true),
-        (&mixed, true, true),
+    for (plan, sound, picture, events) in [
+        (&hello, false, false, false),
+        (&audio, true, false, false),
+        (&heard, true, false, true),
+        (&placed, true, false, true),
+        (&video, false, true, false),
+        (&mixed, true, true, false),
     ] {
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
         own.select_app_providers(plan, &serde_json::Value::Null, true)
@@ -225,12 +295,17 @@ fn only_audio_products_link_the_audio_row_and_player() {
         assert_eq!(core_archive_recipe("out", &archive, None).is_err(), sound);
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
         assert_eq!(args.iter().any(|a| a.contains("exact_audio")), sound);
+        let reports = args.iter().any(|a| a.contains("exact_audio_reports"));
+        assert_eq!(reports, events);
+        assert_eq!(swift.contains("audioReports = true"), events);
+        assert!(!swift.contains("audioTicks = true"));
         assert!(!args.iter().any(|a| a.contains("exact_video_policy")));
         assert_eq!(swift.contains("enum MediaPlayback"), sound || picture);
-        assert_eq!(
-            sources.iter().any(|s| s.ends_with("video/Audio.swift")),
-            sound
-        );
+        for (file, linked) in [("Audio", sound), ("AudioReports", events)] {
+            let path = format!("video/{file}.swift");
+            assert_eq!(sources.iter().any(|s| s.ends_with(&path)), linked, "{path}");
+        }
+        assert_eq!(hosts.needs_shown_input(false), events);
         assert_eq!(swift.contains("SceneAudioView"), sound);
         assert_eq!(swift.contains("SceneVideoView"), picture);
         let (header, _) = own.scene_headers(false, false, true, true, false);

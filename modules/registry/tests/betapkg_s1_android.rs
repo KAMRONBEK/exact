@@ -320,6 +320,7 @@ fn seeded_unimplemented_operation_fails_kotlin_compilation() {
             callbacks: vec![],
             durable: None,
             grants: vec![],
+            read_only: false,
             requires_user_activation: false,
             requires_foreground: false,
             doc: "An operation no adapter implements.".into(),

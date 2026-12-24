@@ -1025,11 +1025,11 @@ fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
         }
         own.config.date_picker = hosts.date_picker.any();
         let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
-        let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
-        assert_eq!(
-            args.iter().any(|arg| arg.contains("exact_date_input")),
-            expected
-        );
+        // A macOS module pack has no links file.
+        for links in [Some("links.rs"), None] {
+            let args = core_archive_recipe("out", &plan, links).unwrap().join(" ");
+            assert_eq!(args.contains("exact_date_input"), expected, "{element} {links:?}");
+        }
     }
 }
 

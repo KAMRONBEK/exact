@@ -464,6 +464,13 @@ final class SessionView {
     picker.isEnabled = false
     picker.dateSelection(disabled, didSelectDate: today)
     picker.isEnabled = true
+    let locked = await open()
+    scene.flags = SceneFlag.disabled
+    picker.apply(host, 7)
+    await wait { self.owner.presentedViewController == nil }
+    picker.dateSelection(locked, didSelectDate: today)
+    precondition(host.events.isEmpty)
+    scene.flags = 0
     let replaced = await open()
     host.views.removeAll()
     picker.dateSelection(replaced, didSelectDate: today)

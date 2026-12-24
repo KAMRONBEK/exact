@@ -1066,7 +1066,7 @@ pub fn generate_typescript_dts(schema: &ModuleSchema) -> GeneratedFile {
         }
         writeln!(out, "  }}").unwrap();
     }
-    for op in &schema.operations {
+    for op in schema.operations.iter().filter(|op| !op.read_only) {
         declaration(&mut out, "function", &op.name, Operation);
         out.push('(');
         for (i, f) in op.args.iter().enumerate() {
@@ -1101,7 +1101,7 @@ pub fn generate_js_mock_harness(schema: &ModuleSchema) -> GeneratedFile {
     writeln!(out, "  const calls = [];").unwrap();
     writeln!(out, "  return {{").unwrap();
     writeln!(out, "    calls,").unwrap();
-    for op in &schema.operations {
+    for op in schema.operations.iter().filter(|op| !op.read_only) {
         writeln!(
             out,
             "    async {}(...args) {{ calls.push({{ op: {:?}, args }}); if (overrides.{}) return overrides.{}(...args); throw new Error(\"unmocked operation: {}::{}\"); }},",
@@ -1131,12 +1131,18 @@ pub fn generate_vocab_and_docs(schema: &ModuleSchema) -> (Vec<VocabEntry>, Strin
     for op in &schema.operations {
         entries.push(VocabEntry {
             package_id: schema.package_id.clone(),
-            kind: "operation".into(),
+            kind: if op.read_only { "read" } else { "operation" }.into(),
             name: op.name.clone(),
             slice: op.slice.clone(),
             doc: op.doc.clone(),
         });
-        writeln!(md, "- `{}` (slice `{}`): {}", op.name, op.slice, op.doc).unwrap();
+        let prefix = if op.read_only { "read " } else { "" };
+        writeln!(
+            md,
+            "- `{prefix}{}` (slice `{}`): {}",
+            op.name, op.slice, op.doc
+        )
+        .unwrap();
     }
     if !schema.streams.is_empty() {
         md.push_str("\n## Streams\n\n");

@@ -22,6 +22,17 @@ extension SessionView {
   }
 }
 
+func shareEncoded(_ text: some StringProtocol) -> String? {
+  text.addingPercentEncoding(
+    withAllowedCharacters: CharacterSet(
+      charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"))
+}
+
+/// Query.swift replaces this in an app that also takes an address or a title.
+@inline(__always) private func shareValue(_ text: some StringProtocol) -> String? {
+  shareEncoded(text)
+}
+
 @MainActor @discardableResult
 func receiveSharedText(_ screen: ScreenController, foreground: Bool) -> Task<Void, Never>? {
   // Only an early foreground entry needs a marker on the controller until its first layout.
@@ -44,12 +55,7 @@ func receiveSharedText(_ screen: ScreenController, foreground: Bool) -> Task<Voi
   return Task.detached { [weak view] in
     do {
       try await ShareInbox.shared(shareGroup).deliver { text in
-        guard
-          let value = text.addingPercentEncoding(
-            withAllowedCharacters: CharacterSet(
-              charactersIn:
-                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"))
-        else { return false }
+        guard let value = shareValue(text) else { return false }
         return await MainActor.run { [weak view] in
           guard let view, view.canReceiveShare,
             let scene = view.window?.windowScene, scene.activationState != .background

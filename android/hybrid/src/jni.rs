@@ -1089,6 +1089,13 @@ session_jni!(Java_exact_android_Native_setDark(
     u8::from(session.set_dark(dark != 0))
 });
 
+#[cfg(exact_app_scheme)]
+session_jni!(Java_exact_android_SchemeNative_take(
+    _env, session: &mut Session
+) -> JInt, fallback(-1) {
+    session.take_scheme().map_or(-1, JInt::from)
+});
+
 #[cfg(all(target_os = "android", not(exact_core_product)))]
 #[no_mangle]
 pub static EXACT_RELOADABLE: u8 = 1;

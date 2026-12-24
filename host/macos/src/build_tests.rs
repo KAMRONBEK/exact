@@ -492,8 +492,12 @@ fn delivery_records_the_host_features_a_plan_selects() {
     );
     assert!(has(&tooltip, "tooltips") && !has(&text, "tooltips"));
     assert!(!has(&text, "menu_titles"));
-    let button = features("component App:\n  view:\n    button \"Go\"\n", &config);
-    assert!(!has(&button, "first_click"));
+    let controls = features(
+        "component App:\n  view:\n    column:\n      button \"Go\"\n      input type=\"password\" appearance=\"none\" outline=\"none\" aria-label=\"Password\"\n",
+        &config,
+    );
+    assert!(has(&controls, "field") && !has(&controls, "first_click"));
+    assert!(!has(&controls, "password_field") && !has(&controls, "bare_field"));
     for build in ["core.development", "core.debug_info", "styled_measure"] {
         assert!(!has(&text, build) && !has(&tooltip, build), "{build}");
     }

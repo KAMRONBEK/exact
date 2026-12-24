@@ -203,7 +203,10 @@ standard package grant to an origin.
 
 All five targets accept `writeText` as a statement. Only the web also
 supports `readText` and `writeHtml`. The latter sanitizes the HTML,
-writes it and returns the sanitized HTML.
+writes it with a plain-text copy and returns the sanitized HTML. The HTML
+keeps `ruby`, `rt` and `rp` without their attributes. The plain text omits
+the contents of `rt` and `rp`, so `<ruby>日<rt>ひ</rt></ruby>` pastes as
+`日` into a plain-text field.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|

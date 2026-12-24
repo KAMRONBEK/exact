@@ -908,7 +908,8 @@ if (!errors.some(e => e.includes('exact: unhandled resource failure [shape]') &&
 
 #[test]
 fn field_defaults_match_source_answers() {
-    let source = r#"type Row = { pin: bool = true, seen: bool? = false, count: number = -12.50, title: string = "x" }
+    let source = r#"enum Status = "open" | "closed"
+type Row = { pin: bool = true, seen: bool? = false, count: number = -12.50, title: string = "x", note: string? = none, tags: string[] = [], marks: number[2]? = [], status: Status = "open" }
 source load() -> Row[]:
   url "https://sources.example/rows"
 component App:
@@ -922,11 +923,12 @@ component App:
           text "ok" testId="failure"
       for r, i in rows key=i:
         text `${r.pin}:${r.seen ?? true}:${r.count}:${r.title}` testId=`row-${i}`
+        text `${r.note ?? "none"}:${r.tags.length}:${r.marks == none}:${r.status}` testId=`more-${i}`
 "#;
-    let ids = ["failure", "row-0", "row-1"].map(String::from);
+    let ids = ["failure", "row-0", "row-1", "more-0", "more-1"].map(String::from);
     let html = build(source);
     for body in [
-        r#"[{},{"pin":false,"seen":null,"count":0,"title":""}]"#,
+        r#"[{},{"pin":false,"seen":null,"count":0,"title":"","note":"n","tags":["a"],"marks":null,"status":"closed"}]"#,
         r#"[{"pin":null}]"#,
     ] {
         let native = engine(source, body, 200, &ids);
@@ -935,6 +937,8 @@ component App:
         if body.starts_with("[{}") {
             assert_eq!(web["row-0"], "true:false:-12.5:x");
             assert_eq!(web["row-1"], "false:true:0:");
+            assert_eq!(web["more-0"], "none:0:false:open");
+            assert_eq!(web["more-1"], "n:1:true:closed");
         } else {
             assert_eq!(web["failure"], "error");
         }

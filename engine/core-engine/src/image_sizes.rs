@@ -112,7 +112,10 @@ where
     }
 
     #[cfg(any(exact_native, feature = "document-reader"))]
-    fn document_source(&self, slot: exact_core::SlotId) -> Option<alloc::string::String> {
+    pub(super) fn document_source(
+        &self,
+        slot: exact_core::SlotId,
+    ) -> Option<alloc::string::String> {
         use exact_core::scene_delta::columns::Value;
         let reader = self.session.as_ref()?.reader();
         let row = reader.get(slot)?;

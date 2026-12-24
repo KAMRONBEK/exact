@@ -596,7 +596,8 @@ mod fields;
 pub(crate) use exact_core_plan::native_tables::uses_field_length as field_length;
 pub use exact_origin_state::time::reads_wall_clock;
 pub use fields::{
-    date_picker, field_submit, growing_textarea, markdown_editor, search_field, textarea,
+    bare_field, date_picker, field_submit, growing_textarea, markdown_editor, password_field,
+    search_field, textarea,
 };
 pub(crate) use fields::{
     field_completion, field_handles, field_insets, field_policy, markdown_menu, secure_field_text,

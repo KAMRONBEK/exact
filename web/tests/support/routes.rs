@@ -631,19 +631,14 @@ impl Trace {
             let f = self.frames.last_mut().unwrap();
             f["list"] = json!([read("title-1", PropId::Text), read("title-2", PropId::Text)]);
             f["error"] = json!(read("error", PropId::Text));
-            f["detail"] = snap
-                .resource("detail")
-                .map(|v| {
-                    if let Vm::Record(f) = v {
-                        json!([
-                            if let Vm::Number(n) = f[0] { n } else { 0. },
-                            f[1].as_str().unwrap()
-                        ])
-                    } else {
-                        json!([0, ""])
-                    }
-                })
-                .unwrap_or(json!([0, ""]));
+            f["detail"] = match snap.resource("detail") {
+                Some(Vm::Record(f)) => json!([
+                    if let Vm::Number(n) = f[0] { n } else { 0. },
+                    f[1].as_str().unwrap(),
+                    matches!(f[2], Vm::Bool(true))
+                ]),
+                _ => json!([0, "", false]),
+            };
         }
     }
 

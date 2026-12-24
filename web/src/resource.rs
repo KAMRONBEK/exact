@@ -1415,6 +1415,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         &runtime,
         "node.onclick=row.press||null;",
         page.cold.sent(),
+        !plan.disabled_fieldsets().is_empty(),
     )?;
     crate::projection::nodes::specialize(plan, page, &mut runtime)?;
     if plan

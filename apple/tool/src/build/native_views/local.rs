@@ -260,6 +260,7 @@ fn resolve_packages(
         );
         let mut provider = local::apple_provider(app, target, plan, id, &root(), schemas)?;
         let schema = provider.schema;
+        local::check_operation_modes(plan, &schema)?;
         if cfg!(test)
             && schema.package_id == local::media::PACKAGE_ID
             && app == root().join("modules/packages/media/tests/ios")

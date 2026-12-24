@@ -701,7 +701,7 @@ pub(super) fn literal_prop(p: &Plan, node: &NodesRow, prop: PropId) -> Option<St
 
 // Share the string pool lookup across control and semantic tag checks.
 #[inline(never)]
-pub(super) fn literal_text<'a>(p: &'a Plan, node: &NodesRow, prop: PropId) -> Option<&'a str> {
+pub fn literal_text<'a>(p: &'a Plan, node: &NodesRow, prop: PropId) -> Option<&'a str> {
     literal_prop(p, node, prop).map(|id| p.str(id))
 }
 

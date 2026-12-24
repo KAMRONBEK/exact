@@ -510,7 +510,8 @@ pub fn notes_cases() -> Vec<Case> {
     let notes = |name, steps| case(name, NOTES, "/", steps, &[]);
     let second = json!({"op":"press","id":"row-2"});
     let back = json!({"op":"back"});
-    let saved = json!([reply(1),second,reply(2),{"op":"edit","value":"Saved draft"},
+    let pinned = json!({"op":"reply","ticket":2,"body":{"id":2,"title":"Two","pinned":true}});
+    let saved = json!([reply(1),second,pinned,{"op":"edit","value":"Saved draft"},
         {"op":"save"},back,reply(3),reply(4),{"op":"press","id":"row-1"}]);
     vec![
         notes("notes-eleven", json!(eleven)),

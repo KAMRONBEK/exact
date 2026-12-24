@@ -458,5 +458,9 @@ fn field_defaults_type_nullable_tool_inputs() {
         &tool.to_string(),
     );
     let declared = contract::typescript(&b.finish().unwrap()).unwrap();
-    assert!(declared.contains("readonly [infer T, 'null'] } ? SchemaInput<{ type: T }, D> | null"));
+    // The rest of the schema holds the members of an enum, the items of a list and the fields
+    // of a record.
+    assert!(declared.contains(
+        "readonly [infer T, 'null'] } ? SchemaInput<Omit<S, 'type'> & { type: T }, D> | null"
+    ));
 }

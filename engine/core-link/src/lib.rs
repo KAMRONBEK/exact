@@ -520,6 +520,7 @@ fn link_product<const EMIT: bool>(
         plan_uses_host_commands(p)
             || (android || apple) && (plan_uses_element_scroll(p) || has("command.openURL"))
             || apple && has("command.share")
+            || host == AdmissionHost::UIKit && has("command.fastSeek")
             || host == AdmissionHost::AppKit && has("command.saveFile.text"),
     );
     select(plan::ROOT_FONT, plan::sets_root_font(used));

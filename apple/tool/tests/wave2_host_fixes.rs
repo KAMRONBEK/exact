@@ -196,7 +196,8 @@ const ACCESS_OBS_HARNESS: &str = include_str!("accessibility/LiveRegion.swift");
 #[test]
 fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
     let obs_src = fs::read_to_string(repo_root().join("apple/swift/Observation.swift")).unwrap();
-    let acc_src = fs::read_to_string(repo_root().join("apple/swift/Accessibility.swift")).unwrap();
+    let acc_src =
+        fs::read_to_string(repo_root().join("apple/accessibility/Accessibility.swift")).unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let obs_path = tmp.path().join("Observation.swift");
     let acc_path = tmp.path().join("Accessibility.swift");

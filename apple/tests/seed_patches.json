@@ -248,7 +248,7 @@
   ],
   "patches": [
     {
-      "file": "Accessibility.swift",
+      "file": "../accessibility/Accessibility.swift",
       "seeds": [
         "visits-retained-inert-gates",
         "walks-inert-ancestors"
@@ -258,14 +258,14 @@
       "replace": "      guard let roots, !roots.isEmpty else { return ([], scene.inert, scene.inert) }\n      let extra = seeded(\"visits-retained-inert-gates\")\n      let starts = extra ? scene.all : roots\n      var pending = starts.reversed().map { ($0, Optional<Bool>.none) }\n      var order: [UInt32] = []\n      var resolved: [UInt32: Bool] = [:]\n      let repeats = seeded(\"walks-inert-ancestors\")\n      #if DEVELOPMENT\n"
     },
     {
-      "file": "Accessibility.swift",
+      "file": "../accessibility/Accessibility.swift",
       "seeds": [],
       "infrastructure": true,
       "find": "        let inert: Bool\n        if inherited == nil {\n          inert = readAncestors(id)\n",
       "replace": "        let inert: Bool\n        if repeats || inherited == nil {\n          inert = readAncestors(id)\n"
     },
     {
-      "file": "Accessibility.swift",
+      "file": "../accessibility/Accessibility.swift",
       "seeds": [
         "keeps-rehold-gates",
         "misses-inert-gates"
@@ -275,7 +275,7 @@
       "replace": "      #endif\n      if seeded(\"misses-inert-gates\") { return (order, scene.inert, scene.inert) }\n      let effective = { (id: UInt32) in resolved[id] ?? scene.inert(id) }\n      #if DEVELOPMENT && STATUS_OBSERVATION\n        if seeded(\"keeps-rehold-gates\") {\n          return (\n            order, effective,\n            { id in self.views[id] is UIControl && resolved[id] == true ? false : effective(id) }\n          )\n        }\n      #endif\n      return (order, effective, effective)\n"
     },
     {
-      "file": "Accessibility.swift",
+      "file": "../accessibility/Accessibility.swift",
       "seeds": [
         "hidden-reachable"
       ],
@@ -284,7 +284,7 @@
       "replace": "    private func accessExposed(_ id: UInt32, in scene: Snapshot) -> Bool {\n      scene.node(id) != nil && !scene.inert(id)\n        && !(accessHidden(id) && !seeded(\"hidden-reachable\"))\n    }\n"
     },
     {
-      "file": "Accessibility.swift",
+      "file": "../accessibility/Accessibility.swift",
       "seeds": [
         "recreates-on-state"
       ],
@@ -293,7 +293,7 @@
       "replace": "    }\n    func recreatesOnState(_ id: UInt32) -> Bool {\n      guard seeded(\"recreates-on-state\"), views[id] != nil else { return false }\n      return presentedStates[id].map { $0 != accessState(id) } ?? false\n    }\n    func presentAccess(_ view: UIView, _ id: UInt32, inert: @autoclosure () -> Bool? = nil) {\n"
     },
     {
-      "file": "Accessibility.swift",
+      "file": "../accessibility/Accessibility.swift",
       "seeds": [
         "drops-disabled-trait",
         "tab-without-selected"
@@ -303,7 +303,7 @@
       "replace": "      var traits = role.access?.traits ?? role.traits(for: n.kind)\n      if !seeded(\"tab-without-selected\") { traits.formUnion(stateTraits(state)) }\n      if n.flags & SceneFlag.disabled != 0 && !seeded(\"drops-disabled-trait\") {\n        traits.insert(.notEnabled)\n"
     },
     {
-      "file": "Accessibility.swift",
+      "file": "../accessibility/Accessibility.swift",
       "seeds": [
         "progress-keeps-value"
       ],
@@ -312,7 +312,7 @@
       "replace": "      if let bar = view as? UIProgressView {\n        if !(seeded(\"progress-keeps-value\") && bar.progress != 0) {\n          bar.setProgress(accessValue(id), animated: false)\n        }\n      } else if let spinner = view as? UIActivityIndicatorView {\n"
     },
     {
-      "file": "Accessibility.swift",
+      "file": "../accessibility/Accessibility.swift",
       "seeds": [
         "container-swallows",
         "dialog-behind-reachable"
@@ -322,7 +322,7 @@
       "replace": "        let active = !silent && !(access.named && name.isEmpty)\n        view.isAccessibilityElement = active ? seeded(\"container-swallows\") : false\n        view.accessibilityContainerType = active ? access.container : .none\n        view.accessibilityViewIsModal = active && access.modal && !seeded(\"dialog-behind-reachable\")\n        if !active {\n"
     },
     {
-      "file": "Accessibility.swift",
+      "file": "../accessibility/Accessibility.swift",
       "seeds": [
         "hidden-reachable"
       ],
@@ -331,7 +331,7 @@
       "replace": "        view.accessibilityElementsHidden =\n          (inert() ?? chromeReadoutInert(self, id, snapshot) ?? snapshot.inert(id))\n          || (hidesAccess(state) && !seeded(\"hidden-reachable\"))\n      #endif\n"
     },
     {
-      "file": "Accessibility.swift",
+      "file": "../accessibility/Accessibility.swift",
       "seeds": [
         "dialog-behind-reachable"
       ],
@@ -340,7 +340,7 @@
       "replace": "      let scoped = !seeded(\"dialog-behind-reachable\")\n      var modal: Any?\n      func modalScoped(_ elements: [Any]) -> [Any] {\n        guard scoped,\n          let top = elements.last(where: { ($0 as? NSObject)?.accessibilityViewIsModal == true })\n"
     },
     {
-      "file": "Accessibility.swift",
+      "file": "../accessibility/Accessibility.swift",
       "seeds": [
         "omits-released-status"
       ],
@@ -349,7 +349,7 @@
       "replace": "          let children = { accessContent(snapshot.children(id)) }\n          if role == .status && seeded(\"omits-released-status\") { return [] }\n          // UIKit owns the presented subtree. A sheet asks for its own contents.\n"
     },
     {
-      "file": "Accessibility.swift",
+      "file": "../accessibility/Accessibility.swift",
       "seeds": [
         "region-flattens"
       ],
@@ -358,7 +358,7 @@
       "replace": "          }\n          #if LANDMARKS\n            // https://developer.apple.com/documentation/uikit/uiaccessibilitycontainertype/landmark\n            if role == .region && seeded(\"region-flattens\") { return children() }\n          #endif\n          if let access = role.access, !access.element {\n"
     },
     {
-      "file": "Accessibility.swift",
+      "file": "../accessibility/Accessibility.swift",
       "seeds": [
         "container-swallows"
       ],
@@ -367,7 +367,7 @@
       "replace": "            guard let container = accessObject(id) else { return children() }\n            container.isAccessibilityElement = seeded(\"container-swallows\")\n            container.accessibilityLabel = name\n"
     },
     {
-      "file": "Accessibility.swift",
+      "file": "../accessibility/Accessibility.swift",
       "seeds": [
         "dialog-behind-reachable"
       ],
@@ -376,7 +376,7 @@
       "replace": "            container.accessibilityContainerType = access.container\n            container.accessibilityViewIsModal = access.modal && !seeded(\"dialog-behind-reachable\")\n            if container.accessibilityViewIsModal { modal = container }\n"
     },
     {
-      "file": "Accessibility.swift",
+      "file": "../accessibility/Accessibility.swift",
       "seeds": [
         "duplicates-voiceover-status"
       ],
@@ -385,14 +385,14 @@
       "replace": "          #if STATUS_OBSERVATION\n            if role == .status && !forAutomation && seeded(\"duplicates-voiceover-status\") {\n              return [element, element]\n            }\n          #endif\n          return [element] + (role.hidesChildren ? [] : children())\n"
     },
     {
-      "file": "Accessibility.swift",
+      "file": "../accessibility/Accessibility.swift",
       "seeds": [],
       "infrastructure": true,
       "find": "        root.map { [$0] } ?? snapshot.all.filter { snapshot.parent($0) < 0 })\n      if let modal = modal { return [modal] }\n      return content\n",
       "replace": "        root.map { [$0] } ?? snapshot.all.filter { snapshot.parent($0) < 0 })\n      if let modal = modal, scoped { return [modal] }\n      return content\n"
     },
     {
-      "file": "Accessibility.swift",
+      "file": "../accessibility/Accessibility.swift",
       "seeds": [
         "closed-dialog-reachable"
       ],
@@ -401,7 +401,7 @@
       "replace": "      #if ALERTS\n        return dialogues.row(id)?.commanded == 1 && !seeded(\"closed-dialog-reachable\")\n      #else\n"
     },
     {
-      "file": "Accessibility.swift",
+      "file": "../accessibility/Accessibility.swift",
       "seeds": [
         "modal-without-name"
       ],
@@ -410,14 +410,14 @@
       "replace": "      }\n      let announced = seeded(\"modal-without-name\") ? nil : argument\n      UIAccessibility.post(notification: .screenChanged, argument: announced)\n      #if DEVELOPMENT\n"
     },
     {
-      "file": "Accessibility.swift",
+      "file": "../accessibility/Accessibility.swift",
       "seeds": [],
       "infrastructure": true,
       "find": "          \"notification\": \"screenChanged\",\n          \"label\": (argument as? NSObject)?.accessibilityLabel ?? \"\",\n        ])\n",
       "replace": "          \"notification\": \"screenChanged\",\n          \"label\": (announced as? NSObject)?.accessibilityLabel ?? \"\",\n        ])\n"
     },
     {
-      "file": "Accessibility.swift",
+      "file": "../accessibility/Accessibility.swift",
       "seeds": [
         "announces-closed-dialog-status",
         "hidden-reachable",
@@ -428,7 +428,7 @@
       "replace": "          guard role == .status || role == .alert,\n            accessState(id) & (SceneState.liveOff | SceneState.displayNone) == 0\n          else { return nil }\n          if !seeded(\"status-ignores-exposure\") {\n            guard statusExposed(id, role, in: scene) else { return nil }\n            var parent = scene.parent(id)\n            while parent >= 0 {\n              let ancestor = UInt32(parent)\n              guard covered?.contains(ancestor) != true else { return nil }\n              guard !accessHidden(ancestor) || seeded(\"hidden-reachable\"),\n                !scene.role(ancestor).hidesChildren\n              else { return nil }\n              #if ALERTS\n                if nativeDialogOwnsAccessibility(ancestor)\n                  && !seeded(\"announces-closed-dialog-status\")\n                {\n                  guard let controller = dialogues.controllers[ancestor],\n                    !(controller is UIAlertController),\n                    controller.presentingViewController != nil, !controller.isBeingDismissed,\n                    controller.viewIfLoaded?.window != nil\n                  else { return nil }\n                }\n              #endif\n              parent = scene.parent(ancestor)\n            }\n          }\n"
     },
     {
-      "file": "Accessibility.swift",
+      "file": "../accessibility/Accessibility.swift",
       "seeds": [
         "misses-inert-status"
       ],
@@ -437,7 +437,7 @@
       "replace": "        #if AUTHORED_INERT\n          let tracksInert = !seeded(\"misses-inert-status\")\n          let beforeInert = tracksInert && !inert.isEmpty ? scene.subtree(inert) : []\n          let previous = candidates(beforeInert.isEmpty ? before : before + beforeInert)\n"
     },
     {
-      "file": "Accessibility.swift",
+      "file": "../accessibility/Accessibility.swift",
       "seeds": [
         "status-posts-every-revision"
       ],
@@ -446,21 +446,21 @@
       "replace": "        return { inertNodes in\n          let repeatStatus = self.seeded(\"status-posts-every-revision\")\n          let after = scene.subtree(roots)\n          #if AUTHORED_INERT\n            let scope = tracksInert && !inertNodes.isEmpty ? after + inertNodes : after\n          #else\n"
     },
     {
-      "file": "Accessibility.swift",
+      "file": "../accessibility/Accessibility.swift",
       "seeds": [],
       "infrastructure": true,
       "find": "          #endif\n          let visits = candidates(scope + priorAlerts)\n          #if DEVELOPMENT || STATUS_OBSERVATION\n",
       "replace": "          #endif\n          let visits = repeatStatus ? scene.all : candidates(scope + priorAlerts)\n          #if DEVELOPMENT || STATUS_OBSERVATION\n"
     },
     {
-      "file": "Accessibility.swift",
+      "file": "../accessibility/Accessibility.swift",
       "seeds": [],
       "infrastructure": true,
       "find": "            guard let (generation, text) = status(id, currentCover), !text.isEmpty,\n              prior[id]?.0 != generation || prior[id]?.1 != text\n            else { return nil }\n",
       "replace": "            guard let (generation, text) = status(id, currentCover), !text.isEmpty,\n              repeatStatus || prior[id]?.0 != generation || prior[id]?.1 != text\n            else { return nil }\n"
     },
     {
-      "file": "Accessibility.swift",
+      "file": "../accessibility/Accessibility.swift",
       "seeds": [
         "hidden-reachable"
       ],
@@ -469,7 +469,7 @@
       "replace": "          guard let view = views[id] else { return true }\n          let hidden =\n            (inert?(id) ?? chromeReadoutInert(self, id, scene) ?? scene.inert(id))\n            || (!seeded(\"hidden-reachable\") && concealed(Int64(id)))\n          if view.accessibilityElementsHidden != hidden {\n"
     },
     {
-      "file": "Accessibility.swift",
+      "file": "../accessibility/Accessibility.swift",
       "seeds": [
         "hidden-rewalks-mounted",
         "hidden-visits-retained"
@@ -2375,7 +2375,7 @@
       "replace": "    ]\n    let quads = seeded(\"cuts-curved-border\") ? oldQuads : wedges\n    // A wedge reaches past the box's middle when it is wider than tall; each side stops at the opposite band.\n    let rc: (CGFloat, CGFloat, CGFloat, CGFloat) -> CGRect = CGRect.init\n    let own =\n      seeded(\"overlaps-opposite-border\")\n      ? Array(repeating: CGRect(origin: .zero, size: size), count: 4)\n      : [\n        rc(0, 0, w, max(0, h - b)), rc(min(l, w), 0, max(0, w - l), h),\n        rc(0, min(t, h), w, max(0, h - t)), rc(0, 0, max(0, w - r), h),\n      ]\n    for i in 0..<4 where widths[i] > 0 {\n"
     },
     {
-      "file": "TestIdentifiers.swift",
+      "file": "../accessibility/TestIdentifiers.swift",
       "seeds": [
         "drops-test-identifiers"
       ],
@@ -2384,7 +2384,7 @@
       "replace": "    #endif\n    guard !seeded(\"drops-test-identifiers\") else { return }\n    var state = (host: self, pending: [UInt32]())\n"
     },
     {
-      "file": "TestIdentifiers.swift",
+      "file": "../accessibility/TestIdentifiers.swift",
       "seeds": [
         "keeps-removed-test-identifiers",
         "keeps-renamed-test-identifiers"

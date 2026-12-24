@@ -183,6 +183,12 @@ fn background_calls_selects_only_eligible_local_operations() {
             false,
         ),
         (
+            "read",
+            "module:\n  read lookup(key: string) -> string\n",
+            "use lookup from \"local/pkg\"\ncomponent App:\n  resource item = lookup(key=\"a\") as shape string\n  view:\n    text item\n",
+            false,
+        ),
+        (
             "async-op",
             "module:\n  async fetch() -> string\n",
             "use fetch from \"local/pkg\"\ncomponent App:\n  mutation out as shape string\n  action run:\n    send out = fetch()\n  view:\n    button \"Go\" press=run\n",
@@ -216,6 +222,20 @@ fn background_calls_selects_only_eligible_local_operations() {
             pkg.background_calls, expect_bg,
             "{label}: unexpected background_calls selection"
         );
+        if label == "read" {
+            let bindings = &pkg.providers[0].bindings;
+            assert!(bindings.contains("provider.lookup(context:args:)"));
+            assert!(!bindings.contains("AsyncStream"));
+            fs::write(
+                dir.join("module.contract"),
+                module_src.replace("read ", "async "),
+            )
+            .unwrap();
+            let error = ios(&plan, root)
+                .err()
+                .expect("a stale read cannot restart a send");
+            assert!(error.contains("lookup"), "{error}");
+        }
     }
 }
 

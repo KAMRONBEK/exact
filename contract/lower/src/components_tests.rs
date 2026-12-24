@@ -478,6 +478,215 @@ component Badge(label: string)
     assert_eq!(lower(&synthetic).component_defs.len(), 1);
 }
 
+/// The plan of a routed app, and how many elements carry a `navigationKey`.
+fn routed(source: &str) -> (exact_plan::Plan, usize) {
+    let plan = lower_with_census(source, None, crate::ComponentTier::Frames, false).0;
+    let keys = (plan.bindings.iter())
+        .filter(|b| b.kind == exact_plan::BindingKind::Prop)
+        .filter(|b| b.id == exact_kernel_style::PropId::NavigationKey as u16)
+        .count();
+    (plan, keys)
+}
+
+/// The root element of a page carries its visit's key. A body that several pages share
+/// would lose it.
+#[test]
+fn the_root_of_a_page_stays_out_of_a_shared_body() {
+    let routes = |home: &str, far: &str| {
+        format!(
+            "routes nav\n  home \"/\" {home}\n  far \"/far\" {far}\n  notfound Lost\n\
+             component App\n  view\n    column\n      outlet\n\
+             component Lost\n  view\n    text \"Lost\"\n"
+        )
+    };
+    let page = "component Page\n  view\n    column\n      text \"Page\"\n      text \"Text\"\n";
+    let frame =
+        "component Frame\n  slot\n  view\n    column\n      text \"Title\"\n      children\n\
+                 component Badge\n  view\n    column\n      text \"One\"\n      text \"Two\"\n";
+    let using = |name: &str, body: &str| format!("component {name}\n  view\n    {body}\n");
+    let home = using("Home", "Page()");
+    let far = using("Far", "Page()");
+    let fill = "Frame()\n      Badge()\n      Badge()";
+    let filled = [using("Home", fill), using("Far", fill)].concat();
+    // Eight calls of one component let the checks keep it unexpanded.
+    let many = "Frame()\n      Badge()\n      Badge()\n      Badge()\n      Badge()";
+    let often = [using("Home", many), using("Far", many)].concat();
+    let shell = "component Shell\n  slot\n  view\n    Pass()\n      children\n\
+                 component Pass\n  slot\n  view\n    children\n";
+    let passed = [
+        using("Home", "Shell()\n      Page()"),
+        using("Far", "Shell()\n      Page()"),
+    ];
+    let named = "component Panel\n  slot\n  slot body\n  view\n    @body\n";
+    let body = "Panel()\n      @body\n        Page()";
+    let bodies = [using("Home", body), using("Far", body)].concat();
+    for (source, uses) in [
+        (format!("{}{page}", routes("Page", "Page")), 0),
+        (format!("{}{page}{home}{far}", routes("Home", "Far")), 0),
+        (format!("{}{frame}{filled}", routes("Home", "Far")), 4),
+        (format!("{}{frame}{often}", routes("Home", "Far")), 8),
+        (
+            format!("{}{page}{shell}{}", routes("Home", "Far"), passed.concat()),
+            0,
+        ),
+        (format!("{}{page}{named}{bodies}", routes("Home", "Far")), 0),
+    ] {
+        let (plan, keys) = routed(&source);
+        // One on each of the three pages, and one on the app's root.
+        assert_eq!(keys, 4, "{source}");
+        assert_eq!(plan.component_uses.len(), uses, "{source}");
+    }
+}
+
+/// Neither a keyed frame, a field called `stack` nor a list of the visits is a page.
+#[test]
+fn only_a_page_leaves_its_shared_body() {
+    let keyed = r#"routes nav
+  home "/" Home
+  item "/items/:id" Item
+  far "/far/:id" Far
+component App
+  view
+    column
+      outlet
+component Home
+  view
+    text "Home"
+component Item(id: string)
+  view
+    Editor() key=id
+component Far(id: string)
+  view
+    Editor() key=id
+component Editor
+  state count = 0
+  view
+    column
+      text `${count}`
+"#;
+    assert_eq!(routed(keyed).0.component_uses.len(), 2);
+    let listed = r#"type Deck = { stack: string[] }
+routes nav
+  home "/" Home
+  far "/far" Far
+component App
+  state deck: Deck = Deck(stack=["a", "b"])
+  view
+    column
+      for card in deck.stack key=card
+        Crumb(name=card)
+      row
+        for e in stack(nav) key=e.id
+          Crumb(name=e.name)
+      outlet
+component Crumb(name: string)
+  view
+    column
+      text name
+component Home
+  view
+    text "Home"
+component Far
+  view
+    text "Far"
+"#;
+    assert_eq!(routed(listed).0.component_uses.len(), 2);
+}
+
+/// A page component that does not read the router can be copied into a keyed frame.
+#[test]
+fn a_page_component_stands_in_a_keyed_frame() {
+    let source = r#"routes nav
+  home "/" Home
+  notfound Lost
+component App
+  state selected = "a"
+  view
+    column
+      Card(name=selected) key=selected
+      outlet
+component Home
+  view
+    text "Home"
+component Lost
+  view
+    column role="note"
+      text "Lost"
+component Card(name: string)
+  state count = 0
+  view
+    column
+      text `${name} ${count}`
+      Lost()
+"#;
+    assert_eq!(routed(source).0.component_uses.len(), 1);
+}
+
+/// A record's field called `stack` is not the router's, also around an inline component.
+#[test]
+fn a_field_called_stack_draws_no_pages() {
+    let source = r#"type Deck = { stack: string[] }
+routes nav
+  home "/" Home
+  far "/far" Far
+component App
+  state deck: Deck = Deck(stack=["a", "b"])
+  view
+    column
+      for card in deck.stack key=card
+        Crumb(name=card)
+      outlet
+component Crumb(name: string)
+  view
+    column
+      text name
+component Home
+  view
+    with style(color="red")
+      Crumb(name="Home")
+component Far
+  view
+    text "Far"
+"#;
+    // One on each page, and one on the app's root.
+    assert_eq!(routed(source).1, 3);
+}
+
+/// A component that a route names reads the app's router wherever it stands, also in the
+/// label that a shared caller merges from it.
+#[test]
+fn a_page_component_reads_the_router_at_its_other_uses() {
+    let source = r#"routes nav
+  home "/" Name
+  both "/both" Both
+  notfound Name
+component App
+  view
+    column
+      outlet
+component Both
+  view
+    column
+      Name()
+      Name()
+      Summary()
+      Summary()
+component Summary
+  view
+    column a11y-merge=true
+      Name()
+component Name
+  STATE
+  view
+    column
+      text top(nav).name
+"#;
+    for state in ["", "state count = 0"] {
+        let (plan, _) = routed(&source.replace("STATE", state));
+        assert_eq!(plan.component_uses.len(), 0, "{state}");
+    }
+}
+
 #[test]
 fn framing_census_is_off_by_default_and_reports_stages_reasons_and_counts() {
     let design = "forma app\n\ntheme\n  brand = #2563eb\n";

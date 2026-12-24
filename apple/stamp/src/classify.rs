@@ -1302,7 +1302,21 @@ fn row_default(mounts: &Mounts, node: &NodesRow, b: &BindingsRow, glyph_conflict
             && exact_core_plan::theme_fixed_literal(plan, value).is_none()
     };
     match (StyleId::from_bit(u32::from(b.id)), b.written) {
-        (Some(StyleId::OverflowWrap), written) => value == "break-word" && (!written || label()),
+        (Some(StyleId::OverflowWrap), written) => match value {
+            // A run cannot restore the minimum width of a paragraph that breaks anywhere.
+            "break-word" => {
+                let anywhere = |b: BindingsRow| {
+                    b.is_style(StyleId::OverflowWrap) && b.direct_text(plan) == Some("anywhere")
+                };
+                let above = mounts.ancestors(node);
+                let within = |&id| node_styles(plan, &plan.node(id)).any(anywhere);
+                !written || (label() && !above.iter().any(within))
+            }
+            // A label splits an overlong token by character, and its measurement
+            // offers one character as the minimum width of the whole paragraph.
+            "anywhere" => label() && owns_paragraph(mounts, node, StyleId::OverflowWrap),
+            _ => false,
+        },
         (Some(StyleId::Hyphens), written) if !glyph_conflict => match value {
             "auto" => !written || (label() && owns_paragraph(mounts, node, StyleId::Hyphens)),
             "none" => written && label(),

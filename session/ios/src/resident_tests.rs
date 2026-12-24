@@ -40,7 +40,9 @@ fn unpresentable_app_source_plan_is_refused_before_build() {
     };
     let both = refusal(r#"overflow-wrap="break-word""#);
     assert!(
-        both.contains("app.contract:7:5: UIKit cannot present overflow_wrap on plan node 0"),
+        both.contains(
+            "app.contract:7:12: The iOS development app cannot present `overflow-wrap=\"break-word\"`"
+        ),
         "{both}"
     );
     assert!(

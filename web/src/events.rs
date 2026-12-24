@@ -1,5 +1,5 @@
 //! Every generated event has a web disposition. Only reached attachment mechanisms ship.
-use crate::control_emission::{choose, optional, pick, select_template, RowHooks};
+use crate::control_emission::{choose, disabled_guard, optional, pick, select_template, RowHooks};
 use exact_plan::{BindingsRow, EventKind, HandlersRow, NodesRow, Plan};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Carried {
@@ -522,7 +522,13 @@ pub(crate) fn direct_form_runtime() -> String {
         &RowHooks::plain(),
     )
 }
-pub(crate) fn runtime_for_plan(plan: &Plan, multi: bool, input: bool, early: String) -> String {
+pub(crate) fn runtime_for_plan(
+    plan: &Plan,
+    multi: bool,
+    input: bool,
+    early: String,
+    fieldset: bool,
+) -> String {
     runtime_for(
         &kinds(plan),
         multi,
@@ -534,6 +540,7 @@ pub(crate) fn runtime_for_plan(plan: &Plan, multi: bool, input: bool, early: Str
             root_capture: root_capture(plan),
             modal_keys: modal_keys(plan),
             layout_pan: layout_pan(plan),
+            fieldset,
             source_selection: selects_source(plan),
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
             early_media: early,
@@ -878,13 +885,19 @@ fn runtime_for(
         include_str!("drag-velocity.js"),
     );
     if hooks.layout_pan {
-        removal.push_str(include_str!("layout-pan.js"));
+        removal.push_str(&disabled_guard(
+            include_str!("layout-pan.js"),
+            hooks.fieldset,
+        ));
         out.push_str("if(row.event[1]==='LayoutPan'){const type=row.event[0];if(type==='panrelease'&&n.dataset.exactGesture!==undefined)n.$panrelease=(...detail)=>run({detail,stopPropagation(){}});else attachLayoutPan(n,type,run);return;}");
     } else if kinds.contains(&EventKind::Panrelease) {
         out.push_str("if(row.event[1]==='LayoutPan'){n.$panrelease=(...detail)=>run({detail,stopPropagation(){}});return;}");
     }
     if kinds.contains(&EventKind::Heightrelease) {
-        removal.push_str(include_str!("height-drag.js"));
+        removal.push_str(&disabled_guard(
+            include_str!("height-drag.js"),
+            hooks.fieldset,
+        ));
         out.push_str("if(row.event[1]==='HeightDrag'){if(n.dataset.exactGesture!==undefined){n.$heightrelease=(h,v)=>run({stopPropagation(){},height:h,velocity:v});return;}attachHeightDrag(n,run);return;}");
     }
     out.push_if(has(Attachment::Gesture) || has(Attachment::Reorder), "if(row.event[1]==='Gesture'){const k=row.event[0];const h=(...a)=>run({stopPropagation(){},detail:a,target:a[0],velocity:a[1],height:a[0]});if(k==='swiperight')n.$swipe=h;else if(k==='swipeleft')n.$swipeleft=h;else if(k==='detentrelease')n.$detentrelease=h;else if(k==='transformrelease')n.$trelease=h;else if(k==='transformgeometry')n.$tgeometry=h;else if(k==='dblclick')n.$dblclick=h;else if(k==='longpress')n.$longpress=h;else if(k==='heightrelease')n.$heightrelease=h;return;}if(row.event[1]==='Reorder'){n.$reorderdrop=(item,before,ev)=>run({stopPropagation(){},item,before,from:ev?.from??'',to:ev?.to??''});return;}");
@@ -961,8 +974,9 @@ pub(crate) fn wire(
     runtime: &str,
     anchor: &str,
     early: String,
+    fieldset: bool,
 ) -> Result<String, String> {
-    let helper = runtime_for_plan(plan, multi, true, early);
+    let helper = runtime_for_plan(plan, multi, true, early, fieldset);
     if helper.is_empty() {
         return Ok(runtime.into());
     }

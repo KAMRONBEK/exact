@@ -77,6 +77,7 @@ Then read the part you need:
 - [Send a batch to Supabase on Android](#send-a-batch-to-supabase-on-android).
 - [Tell a refresh from a relaunch](#tell-a-refresh-from-a-relaunch): read a process identifier.
 - [Choose the public interface](#choose-the-public-interface): members, records and 64-bit integers.
+- [Read a page from a local module](#read-a-page-from-a-local-module).
 - [Cancel a thumbnail read when its key changes](#cancel-a-thumbnail-read-when-its-key-changes): stop work that a row no longer needs.
 - [Implement the same member on each host](#implement-the-same-member-on-each-host): the entry file, libraries and resources for each host.
 - [Pin Swift dependencies](#pin-swift-dependencies): one lock for every module's Swift packages.
@@ -99,6 +100,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 
 | Name | Hosts | Grants | Apple purpose keys |
 | --- | --- | --- | --- |
+| [`audio`](#schedule-short-sounds) | Standalone iOS, Android, web | None | None |
 | `camera` | iOS, macOS, web | `media.camera` | `NSCameraUsageDescription` |
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
@@ -129,6 +131,44 @@ call fails or the user declines.
 Run `exact check ios` or the corresponding host check, then rebuild the
 app. Exercise the prompt and denial paths on a device with the hardware
 you plan to use.
+
+### Schedule short sounds
+
+Run `exact module install audio` for standalone iOS, Android or web.
+Start from a button press. Put your short samples in `samples.json`,
+an array of base64 strings. Encode each sample as signed little-endian
+16-bit mono PCM at 48 kHz, without a file header. Use standard padded
+base64 without line breaks. To try the clock silently, use `["AAA="]`.
+
+The [practice example](schema/src/local/install/audio/practice.contract)
+reads the bank with `data samples: string[] from "./samples.json"`. It
+places the first sample at 250 and 750 milliseconds in a two-second take.
+
+```text
+send take = scheduleSounds(durationMs=2000, samples=samples, cues=[
+  SoundCue(sample=0, atMs=250, gain=1),
+  SoundCue(sample=0, atMs=750, gain=0.5)
+])
+```
+
+Use 1 to 16 samples totaling at most 128,000 encoded characters and
+1 to 128 cues. Each cue names a zero-based sample index, a nonnegative
+offset in milliseconds and a gain from 0 to 1. Overlapping cues mix.
+The whole take lasts 1 to 10,000 whole milliseconds. Every sample must
+finish within it after rounding the start to the nearest frame at 48 kHz.
+An invalid batch leaves a pending or playing take alone.
+
+A successful call replaces the take and returns its number. Take numbers
+increase within a session and may skip values. Read `transportTime()` for
+the take number and its playback position in milliseconds. The clock
+holds at the end. `stopTransport()` clears both values to zero. The
+position measures progress through the audio buffer. Output latency
+varies by device and route.
+
+On iOS, playback uses the app's current audio session. The default
+[`soloAmbient` category](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/soloambient)
+respects Silent mode. If the engine stops before playback finishes,
+the clock resets to zero.
 
 ### Draw routes and areas on the web
 
@@ -387,8 +427,10 @@ Keep helper functions private. Import a shared record with
 `use Reading from "local/meter"` in another declaration. Both packages
 must be listed. An import used only for its type brings in no provider.
 
-- Use `async` for a single result. A Contract action can send the call
-  to a mutation. For a snapshot read on screen entry, declare a published value.
+- Use `read` for a single result that a Contract resource can request
+  again when its arguments change or the app calls `refresh`.
+- Use `async` for an operation that a Contract action sends to a mutation.
+  Keep writes here so a resource cannot repeat them.
 - Use `present` in place of `async` for foreground UI. Initiate the call
   from a user action. Handle busy, denied and cancelled results.
 - Read a published value or a stream as a Contract resource, for example
@@ -403,17 +445,17 @@ must be listed. An import used only for its type brings in no provider.
   `meter-view id="first" label="Meter" height=60`. The view owns cleanup.
   Commands targeting a hidden or retired instance can fail.
 
-TypeScript can await an operation from an async function in `app.ts`.
-For example, add `import { describe as describeMeter } from "local/meter"`
+In an async function in `app.ts`, you can await an `async` or `present`
+operation. For example, add `import { describe as describeMeter } from "local/meter"`
 and call `await describeMeter({ label: "A" })`.
 
-The module exports each operation under its declared name. Since
+TypeScript imports use the declared operation name. Since
 `import` is a keyword, give it a local alias with
 `import { import as importWord } from "local/meter"` and call
 `await importWord({ label: "A" })`.
 
-Use `Uint8Array` for bytes. Keep subscriptions, published values and
-view bindings in Contract.
+Use `Uint8Array` for bytes. Keep `read` operations, subscriptions,
+published values and view bindings in Contract.
 
 On iOS and macOS, a Swift operation can throw `ModuleCallError.busy` or
 `ModuleCallError.invalidArgument`. In an app session, check the rejected
@@ -622,6 +664,72 @@ export async function rowKey(): Promise<string> {
 }
 ```
 
+## Read a page from a local module
+
+Use `read` for a query that returns one result and is safe to repeat.
+Declare it in `modules/cards/module.contract` and add `"local/cards"`
+to `packages` in `app.json`.
+
+```text
+type SearchPage = { title: string }
+module:
+  read searchCards(deckID: string, query: string, offset: number) -> SearchPage
+```
+
+In `app.contract`, import the operation and its result. Contract checks
+the named arguments against the declaration. No `app.ts` is needed.
+
+```contract
+use searchCards, SearchPage from "local/cards"
+
+component App:
+  state deckID = "birds"
+  state query = "red"
+  state offset = 0
+  resource page = searchCards(deckID=deckID, query=query, offset=offset) as shape SearchPage
+  action blue:
+    query = "blue"
+  action next:
+    offset = offset + 1
+  action again:
+    refresh page
+  view:
+    column padding=32 gap=20:
+      if failed(page):
+        text "Search failed"
+      if !pending(page) && !failed(page):
+        text page.title testId="title"
+      button "Blue" press=blue testId="blue"
+      button "Next" press=next testId="next"
+      button "Refresh" press=again testId="again"
+```
+
+On iOS and macOS, put this provider in `modules/cards/apple/Cards.swift`.
+Replace the example lookup with your database query.
+
+```swift
+import ExactAppModules
+import struct ExactModules.CallContext
+
+final class CardsModule: ExactModule {
+  func searchCards(context: CallContext, args: LocalCards_SearchCardsArgs) async throws -> SearchPage {
+    let bird = args.query == "red" ? "red kite" : (args.offset == 0 ? "blue jay" : "blue tit")
+    return SearchPage(title: args.deckID + " / " + bird)
+  }
+}
+```
+
+Press **Blue** and **Next** to see “blue jay” and “blue tit”. A late
+“red kite” cannot replace either page. **Refresh** repeats the current
+query. To try a view edit with the same linked provider, change only
+`state query = "red"` to `state query = "blue"` and rebuild the plan.
+The first page now shows “blue jay”. Changing an operation from `async`
+to `read` changes the module interface and requires a new app build.
+
+Android, the web and Linux use their own [provider entries](#implement-the-same-member-on-each-host)
+with the same Contract. Linux supports required scalar arguments and
+scalar results or records of scalars.
+
 ## Cancel a thumbnail read when its key changes
 
 On iOS and macOS, key the row by photo ID and the read by size and URL.
@@ -742,7 +850,7 @@ import against its own `packages` list in `app.json` and its own
 | Web | Export operations from one `web/index.mjs`, `index.js` or `index.ts`. Each receives an options object and a context with an abort signal. Export `implementation(context)` for per-session state. | Use statically resolvable imports within the app. The publisher bundles lazy imports into the same content-addressed module. A second output such as an extracted CSS file requires separate packaging. |
 | iOS and macOS | Put shared Swift in `apple/`, and platform-specific files in `ios/` or `macos/`. Give each selected file a distinct name. Import `ExactAppModules`, subclass `ExactModule` and implement the generated method signature. An operation, stream or published value named after a Swift keyword keeps its name, written in backticks, as in `` func `import`(context: CallContext, args: LocalMeter_ImportArgs) async throws -> String ``. The generator also puts backticks around Swift keywords used to name arguments, record types and fields, view properties or view commands, as in `` public let `default`: String ``. Wire keys and argument validation errors use the declared names without backticks. | Put a Swift package under `SDK/<Product>/Package.swift` in the platform directory. Use the product name for its directory. [Pin Swift dependencies](#pin-swift-dependencies) in `modules/Package.resolved`. Use `Resources/*.bundle` and `Frameworks/<sdk>/*.framework` for native inputs. |
 | Android | Put Kotlin sources under `android/` in the generated package. Implement a suspending function with `ExactModuleContext` first, followed by the declared arguments in order. | Place JARs and AARs alongside the Kotlin provider. Give resource libraries distinct namespaces. A byte-identical shared archive is packaged once. |
-| Linux | Put the provider in one `linux/lib.rs`. Any other file or directory in `linux/` is refused. Import the generated `super::api` module. For `async` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. For `present` operations, implement `Presentations` on a `pub struct Presenter`. For a view, implement the view's `Implementation` on a `pub struct` named after the view in PascalCase, such as `ItemEntry`. Its `widget` method returns a `gtk::Widget`. | The provider builds against the `exact-linux` crate alone, and any other compiler input is refused. Keep it self-contained in `lib.rs`. Use GTK from `exact_linux::desktop::views::gtk`. Operation arguments and view props must be required `bool`, `number`, `string` or `Id<T>` values, and view events take no payload or one of those types. A result can also be `unit` or a record of such fields. A Linux module can require at most one capability: `clipboard.write` or `media.camera`. With a capability, it needs at least one operation, and every operation must be `present` and return `bool` (`media.camera` also allows `string` or `Id<T>` and needs a view). A view command must use `once` and take only required `bool`, `number`, `string` or `Id<T>` arguments, none named `target`. Streams and published values are refused. An app that uses Linux modules cannot also use an `app.ts` worker, a Rust query worker or custom protocol handlers. |
+| Linux | Put the provider in one `linux/lib.rs`. Any other file or directory in `linux/` is refused. Import the generated `super::api` module. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. For `present` operations, implement `Presentations` on a `pub struct Presenter`. For a view, implement the view's `Implementation` on a `pub struct` named after the view in PascalCase, such as `ItemEntry`. Its `widget` method returns a `gtk::Widget`. | The provider builds against the `exact-linux` crate alone, and any other compiler input is refused. Keep it self-contained in `lib.rs`. Use GTK from `exact_linux::desktop::views::gtk`. Operation arguments and view props must be required `bool`, `number`, `string` or `Id<T>` values, and view events take no payload or one of those types. A result can also be `unit` or a record of such fields. A Linux module can require at most one capability: `clipboard.write` or `media.camera`. With a capability, it needs at least one operation, and every operation must be `present` and return `bool` (`media.camera` also allows `string` or `Id<T>` and needs a view). A view command must use `once` and take only required `bool`, `number`, `string` or `Id<T>` arguments, none named `target`. Streams and published values are refused. An app that uses Linux modules cannot also use an `app.ts` worker, a Rust query worker or custom protocol handlers. |
 
 For a Swift package that returns records, see [Reuse a Swift package
 result](#reuse-a-swift-package-result).
@@ -2101,7 +2209,9 @@ registration result, remove the requirement, keep the app grant and call
 
 Local reminders need no push grant. On iOS and macOS, use `scheduleLocal`
 with `notifications.deliver` or request authorization directly from
-`UNUserNotificationCenter` in your provider. On Android, declare
+`UNUserNotificationCenter` in your provider. On Linux, use `scheduleLocal`
+with the same grant in an app that meets its
+[Linux requirements](PACKAGES.md#exactnotifications). On Android, declare
 `android.permission.POST_NOTIFICATIONS` in the module's
 `android/AndroidManifest.xml`, approve it in the app's `android.permissions`
 and request it from a foreground `present` operation.

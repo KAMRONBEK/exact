@@ -381,7 +381,7 @@ export async function engine({
           } else if (ev.type === 'haptic') {
             onHaptic?.(ev);
           } else if (ev.type === 'commit') {
-            const ok = targetEl?.isConnected && !inertAncestor(targetEl) && !targetEl.closest?.('[disabled]');
+            const ok = targetEl?.isConnected && !inertAncestor(targetEl) && !targetEl.closest?.(':is([disabled],:disabled):not(fieldset)');
             if (ok) {
               const v = ev.values;
               if (ev.wireKind === 9) targetEl.$swipe?.();
@@ -622,7 +622,7 @@ function bindPhotoHandle(motion, node, handle, target, clip, owners, isCurrent) 
   }
   const disconnect = observePhotoGeometry(handle, target, clip, stop);
   function current() {
-    return isCurrent() && handle.isConnected && target.parentElement === clip && !handle.closest('[inert],[disabled],[hidden]');
+    return isCurrent() && handle.isConnected && target.parentElement === clip && !handle.closest('[inert],:is([disabled],:disabled):not(fieldset),[hidden]');
   }
   function takes(event) {
     return event.button === 0 && event.target.closest('[data-transformdragfor]') === handle &&
@@ -1027,7 +1027,7 @@ function bindReorder(w, root) {
     /*sections{*/if (drag.card && (!grip.getClientRects().length || grip.parentElement!==row || row.parentElement!==drag.card ||
         drag.card.parentElement!==drag.section || drag.section.parentElement!==from)) return stop();
     /*}else{*//*}sections*/if (!root.contains(grip) || key(row)!==item || grip.dataset.reorderfor!==from.id ||
-        (from.dataset.reordergroup||'')!==group || grip.closest('[inert],:disabled,[aria-disabled="true"]')) return stop();
+        (from.dataset.reordergroup||'')!==group || grip.closest('[inert],:disabled:not(fieldset),[aria-disabled="true"]')) return stop();
     /*tiles{*/if (drag.grid && kind===0 && drag.pointer!=null) edgeScroll(from,performance.now()/1000-last);
     /*}else{*//*}tiles*/if ((dirty || kind===3 || kind===9) && !measure()) return stop();
     const now = performance.now()/1000;
@@ -1065,7 +1065,7 @@ function bindReorder(w, root) {
   }
   function begin(e, kind) {
     const grip=e.target.closest('[data-reorderfor]');
-    if (drag || !grip?.dataset.reorderfor || grip.closest('[inert],:disabled,[aria-disabled="true"]')) return;
+    if (drag || !grip?.dataset.reorderfor || grip.closest('[inert],:disabled:not(fieldset),[aria-disabled="true"]')) return;
     let row=grip, from;
     while (row.parentElement && row!==root) {
       from=row.parentElement._windowRail ? row.parentElement.parentElement : row.parentElement;

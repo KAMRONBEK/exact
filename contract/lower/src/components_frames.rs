@@ -582,6 +582,16 @@ pub(crate) fn extra_framed_reads<'a>(c: &'a Component, names: &mut BTreeSet<&'a 
     }
 }
 
+/// Whether an expression of `c` has the identifier `name`.
+pub(crate) fn mentions(c: &Component, name: &str) -> bool {
+    let mut names = BTreeSet::new();
+    extra_framed_reads(c, &mut names);
+    let view = Node::walk(&c.view).flat_map(Node::exprs);
+    (view.chain(c.derives.iter().map(|d| &d.expr)))
+        .for_each(|e| collect_expr_idents(e, &mut names));
+    names.contains(name)
+}
+
 fn collect_expr_idents<'a>(e: &'a Expr, names: &mut BTreeSet<&'a str>) {
     for node in e.walk() {
         match node {

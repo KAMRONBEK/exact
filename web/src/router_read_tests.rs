@@ -493,3 +493,47 @@ assert.equal(walk(root).at(-1), '3');
 "#,
     );
 }
+
+// The key on a page's root element lets the script cover the page below, so the script is the
+// one that separate components get.
+#[test]
+fn two_routes_can_name_one_page_component() {
+    let shared = r#"routes nav
+  home "/" Page
+    render=build
+  far "/far" Page
+    render=build
+  notfound Page
+    render=build
+component App
+  action open
+    nav = push(nav, path("far"))
+  action leave
+    nav = back(nav)
+  view
+    column
+      button "Open" press=open
+      button "Leave" press=leave
+      outlet
+component Page
+  state count = 0
+  action more
+    count = count + 1
+  view
+    column
+      button "More" press=more
+      text `Count ${count}`
+"#;
+    let (app, body) = shared.split_once("component Page").unwrap();
+    let app = app
+        .replace("\"/\" Page", "\"/\" Home")
+        .replace("\"/far\" Page", "\"/far\" Far");
+    let separate = ["Home", "Far", "Page"].map(|name| format!("component {name}{body}"));
+    let separate = format!("{app}{}", separate.concat());
+    for path in ["/", "/far/"] {
+        assert!(
+            page(shared, path, false) == page(&separate, path, false),
+            "{path}"
+        );
+    }
+}

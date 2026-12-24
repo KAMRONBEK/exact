@@ -1753,6 +1753,7 @@ dependencies = [
  "exact-kernel-style",
  "exact-layout",
  "exact-loader",
+ "exact-location",
  "exact-markdown",
  "exact-motion",
  "exact-pkg-clipboard",

@@ -6,7 +6,7 @@ use crate::class::omitted_style_rows;
 
 pub(super) struct ElementStep<'n> {
     pub(super) id: NodesId,
-    pub(super) group: Option<Box<Scope>>,
+    pub(super) group: Option<Box<fieldset::Group>>,
     pub(super) children: std::borrow::Cow<'n, [Node]>,
     pub(super) tag: &'n str,
     pub(super) enters: bool,
@@ -252,12 +252,12 @@ impl Lowerer<'_> {
         };
         let actions = swipe_rows::actions(tag, &mut expanded, children)?;
         let expanded = &*expanded;
-        if tag == "column" {
+        if matches!(tag.as_str(), "column" | "row" | "view" | "box") {
             if let Some(attr) = expanded.iter().find(|a| a.name == "disabled") {
                 if self.has_form_controls(children) {
                     return err(
                         "lower-attr-tag",
-                        "A `column` does not disable its controls. Use `fieldset disabled=…` to disable the group.",
+                        format!("A `{tag}` does not disable its controls. Use `fieldset disabled=…` to disable the group."),
                         attr.span,
                     );
                 }
@@ -1202,12 +1202,8 @@ impl Lowerer<'_> {
                 }
             }
         }
-        let group = if tag == "fieldset"
-            && (self.cx.native_scene
-                || Node::walk(children)
-                    .any(|n| matches!(n, Node::Use { .. }) || fieldset::may_read_group(n, false)))
-        {
-            self.group_scope(scope, arm, *span, &mut bindings, &mut origins)?
+        let group = if tag == "fieldset" {
+            self.group_scope(children, scope, arm, *span, &mut bindings, &mut origins)?
         } else {
             None
         };

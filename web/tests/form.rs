@@ -247,6 +247,92 @@ fn a_cold_fieldset_records_submission_only_in_its_first_legend() {
 }
 
 #[test]
+fn disabled_group_diagnostics_agree_before_projection() {
+    let dir = tempfile::tempdir().unwrap();
+    let check = |name: &str, body: &str, fix: &str| {
+        let source = format!(
+            r#"component Edit:
+  state saving = true
+  view:
+    {body}
+      input aria-label="Title"
+"#
+        );
+        let path = derived_fixture(dir.path(), name, &source).join("app.contract");
+        let native = contract::compile(&source).expect_err(name);
+        assert!(native.message.contains(fix), "{name}: {native:?}");
+        let web = contract::compile_path_mapped_with_omissions(&path, false)
+            .err()
+            .expect(name);
+        assert!(
+            web.iter().any(|e| e.message == native.message),
+            "{name}: {web:?}"
+        );
+    };
+    for tag in ["row", "view", "box", "column"] {
+        let body = format!("{tag} disabled=saving:");
+        check(tag, &body, "fieldset disabled=");
+    }
+    for (name, wrapper, indent) in [
+        ("condition", "if saving:", "  "),
+        ("style", "with style(color=\"#123456\"):", "  "),
+        ("binding", "let label = true", ""),
+    ] {
+        let body = format!("fieldset disabled=saving:\n      {wrapper}\n{indent}      legend:\n{indent}        text \"Title\"");
+        check(name, &body, "directly under `fieldset`");
+    }
+}
+
+#[test]
+fn an_unrelated_fieldset_does_not_change_shared_menu_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let keys = |name, sibling, second| {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      {sibling}
+      column role="menu":
+        Item(label="First")
+        {second}
+component Item:
+  props:
+    label: string
+  view:
+    button label
+"#
+        );
+        let app = derived_fixture(dir.path(), name, &source);
+        inline_script(&published(&app, &app.join("out"), false))
+    };
+    let second = r#"Item(label="Second")"#;
+    let other = "fieldset disabled=true:\n        button \"Other\"";
+    let locked = "fieldset disabled=true:\n        Item(label=\"Locked\")";
+    assert_eq!(keys("group", other, second), keys("plain", "", second));
+    assert!(keys("shared", locked, "").is_empty());
+}
+
+#[test]
+fn an_always_enabled_fieldset_adds_no_press_guard() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = |name, condition| {
+        let source = format!(
+            r#"component App:
+  view:
+    fieldset{condition}:
+      button "Press" -exact-press-haptic="selection"
+"#
+        );
+        let app = derived_fixture(dir.path(), name, &source);
+        inline_script(&published(&app, &app.join("out"), false))
+    };
+    let plain = script("plain", "");
+    assert!(!plain.is_empty());
+    assert_eq!(script("enabled", " disabled=false"), plain);
+    assert_ne!(script("locked", " disabled=true"), plain);
+}
+
+#[test]
 fn static_fieldset_disables_the_group_without_script() {
     let dir = tempfile::tempdir().unwrap();
     let app = derived_fixture(
@@ -273,6 +359,11 @@ fn form_cases_for_chrome() {
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path();
     let editor = derived_fixture(root, "editor", include_str!("form-fieldset.contract"));
+    let shared = derived_fixture(root, "shared", include_str!("form-shared.contract"));
+    let (plan, _) =
+        contract::compile_path_mapped_with_omissions(&shared.join("app.contract"), false).unwrap();
+    assert_eq!(plan.component_defs.len(), 1);
+    assert_eq!(plan.component_uses.len(), 3);
     let boundary = root.join("boundary");
     std::fs::create_dir(&boundary).unwrap();
     std::fs::copy(fixture().join("app.json"), boundary.join("app.json")).unwrap();
@@ -295,6 +386,7 @@ fn form_cases_for_chrome() {
         }
         publications.insert(mode.into(), json!({
             "form": html,
+            "shared": published(&shared, &root.join(format!("{mode}-shared")), development),
             "editor": published(&editor, &root.join(format!("{mode}-editor")), development),
             "boundary": published(&boundary, &root.join(format!("{mode}-boundary")), development)
         }));

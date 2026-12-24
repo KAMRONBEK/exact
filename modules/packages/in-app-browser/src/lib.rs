@@ -119,6 +119,7 @@ pub fn schema() -> ModuleSchema {
             callbacks: vec![],
             durable: None,
             grants: vec![],
+            read_only: false,
             requires_user_activation: true,
             requires_foreground: true,
             doc: "Present a link from the calling screen.".into(),

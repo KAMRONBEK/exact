@@ -251,3 +251,28 @@ fn empty_day_is_unselected_until_chosen() {
         assert!(log.lines().any(|line| line.trim() == expected), "{log}");
     }
 }
+
+#[path = "support/ui.rs"]
+mod ui;
+
+#[test]
+#[ignore = "taps the pickers of a release app on an iOS Simulator"]
+fn read_only_pickers_keep_their_values() {
+    use exact_apple_tool::simulator::{simctl, Simulator};
+    let dir = tempfile::tempdir().unwrap();
+    let id = "org.exact.readonly-pickers";
+    let config = serde_json::json!({ "app": { "id": id, "name": "Pickers" } });
+    fs::write(dir.path().join("app.json"), config.to_string()).unwrap();
+    let source = dir.path().join("app.contract");
+    fs::write(&source, include_str!("readonly_pickers.contract")).unwrap();
+    let product = build::build_simulator_app("readonly-pickers", &source).unwrap();
+    let sim = Simulator::create().unwrap();
+    simctl(&["install", &sim.id, product.bundle.to_str().unwrap()]).unwrap();
+    let run = ui::run_xctest(
+        &sim,
+        "testReadonly",
+        &include_str!("ReadonlyPickers.swift").replace("BUNDLE", id),
+    );
+    simctl(&["uninstall", &sim.id, id]).unwrap();
+    run.unwrap();
+}

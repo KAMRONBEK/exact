@@ -19,7 +19,7 @@ fn sources(directory: &Path, out: &mut Vec<std::path::PathBuf>) {
 /// Folders of the UIKit host whose files are compiled only for an app that uses the feature.
 /// They keep the source rules of `swift` and share its limit on distinct flags; its limits on
 /// lines and `#if` directives count `swift` alone.
-const OPTIONAL_HOSTS: &[&str] = &["fold", "panes", "search"];
+const OPTIONAL_HOSTS: &[&str] = &["accessibility", "fold", "panes", "search"];
 
 fn swift_files(folder: &str) -> Vec<std::path::PathBuf> {
     fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(folder))
@@ -104,7 +104,7 @@ fn swift_submit_delegate_is_counted_as_source() {
 
 #[test]
 fn before_ios_17_identifier_containers_leave_the_voiceover_projection_alone() {
-    let identifiers = include_str!("../swift/TestIdentifiers.swift");
+    let identifiers = include_str!("../accessibility/TestIdentifiers.swift");
     let projection = |source: &str| {
         source
             .split_once("func identifiedContainer(")
@@ -122,7 +122,7 @@ fn before_ios_17_identifier_containers_leave_the_voiceover_projection_alone() {
     let seed = identifiers.replace(anchor, "guard forAutomation");
     assert!(!projection(&seed));
     assert!(identifiers.contains("view.accessibilityIdentifier = identifier"));
-    let access = include_str!("../swift/Accessibility.swift");
+    let access = include_str!("../accessibility/Accessibility.swift");
     assert!(access.contains("return [element] + (role.hidesChildren ? [] : children())"));
 }
 
@@ -556,7 +556,7 @@ fn chat_list_recycling_ime_keyboard_and_live_region_guards_hold() {
     let field = include_str!("../swift/Field.swift");
     let viewport = include_str!("../swift/Viewport.swift");
     let app = include_str!("../swift/App.swift");
-    let access = include_str!("../swift/Accessibility.swift");
+    let access = include_str!("../accessibility/Accessibility.swift");
     let vectors = include_str!("../vectors/Host.swift");
 
     for (name, src, needle) in [
