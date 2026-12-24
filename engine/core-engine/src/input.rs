@@ -658,7 +658,13 @@ where
                         let sample = self.prepare_input();
                         let session = self.session.as_mut().expect("mounted target");
                         let result = session.dispatch_press_at(id, sample, &|| {
-                            exact_core_plan::mouse_record(modifiers, x.into(), y.into(), 1.)
+                            exact_core_plan::mouse_record(
+                                modifiers,
+                                x.into(),
+                                y.into(),
+                                1.,
+                                [0.; 2],
+                            )
                         });
                         return self.finish_input(id, EventKind::Press, result, writes);
                     }
@@ -976,7 +982,7 @@ where
                 }
                 if kind == NativeEvent::Contextmenu {
                     #[cfg(exact_host_appkit)]
-                    return match gesture_commit::parse_core_gesture_commit(kind, value) {
+                    return match gesture_commit::parse_core_gesture_commit(kind, value, [0.; 2]) {
                         Some(args) => self.deliver_action_args(id, event_kind, &args, writes),
                         None => Verdict::AppRefused,
                     };
@@ -1126,7 +1132,8 @@ where
             EventKind::Press
                 if cfg!(any(exact_host_appkit, exact_press_detail)) && !value.is_empty() =>
             {
-                let Some(record) = gesture_commit::mouse(value) else {
+                let edge = gesture_commit::padding_edge(self.view.scene.snapshot(), target.node);
+                let Some(record) = gesture_commit::mouse(value, edge) else {
                     return Verdict::AppRefused;
                 };
                 // The host applies a published invocation. Links and other defaults still need Press.

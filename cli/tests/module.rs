@@ -463,7 +463,7 @@ fn installed_starter_points_to_the_packaged_guide() {
 
 #[cfg(unix)]
 #[test]
-fn hostless_walk_reports_unanswered_local_calls_as_incomplete() {
+fn hostless_walk_checks_the_rest_of_an_app_with_local_calls() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     fs::write(
@@ -490,14 +490,23 @@ component App:
         states: Some(30),
         ..Default::default()
     };
-    let verdict = exact_session_verify::served(app, request);
-    assert_eq!(
-        verdict.findings[0].id, "verify.incomplete",
-        "{:?}",
-        verdict.findings
+    let verdict = exact_session_verify::served(app, request, Default::default());
+    let claim = |list: &str, fact: &str| {
+        let claims = verdict.result[list]
+            .as_array()
+            .unwrap_or_else(|| panic!("no receipt: {:?}", verdict.findings));
+        claims.iter().find(|c| c["fact"] == fact).unwrap().clone()
+    };
+    let calls = claim("properties", "native-calls");
+    assert_eq!(calls["verdict"], "unknown", "{calls}");
+    assert!(
+        calls["obligation"].as_str().unwrap().contains("runs read"),
+        "{calls}"
     );
-    assert!(verdict.findings[0].message.contains("`read`"));
-    assert!(verdict.result.is_null());
+    for fact in ["no-runtime-error", "termination", "urls", "controls"] {
+        let checked = claim("claims", fact);
+        assert_eq!(checked["verdict"], "held", "{checked}");
+    }
 }
 
 #[test]

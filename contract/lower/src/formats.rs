@@ -42,6 +42,30 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+pub use tzdb::TZ_NAMES;
+
+pub(crate) fn time_zones(
+    builder: &mut exact_plan::builder::PlanBuilder,
+    zone: &contract_syntax::Expr,
+) {
+    if builder.plan().time_zones.len() == TZ_NAMES.len() {
+        return;
+    }
+    let literal;
+    let names = match zone {
+        contract_syntax::Expr::Str(name, _) => {
+            literal = [name.as_str()];
+            &literal
+        }
+        _ => TZ_NAMES,
+    };
+    builder.time_zones(
+        names
+            .iter()
+            .filter_map(|&name| Some((name, tzdb::raw_tz_by_name(name)?))),
+    );
+}
+
 /// The record's fields, in order.
 pub const FIELDS: [&str; 39] = [
     "digits",

@@ -1,0 +1,16 @@
+component App:
+  state day = 0
+  action next:
+    day = day + 1
+  view:
+    column width="100%" height="100%":
+      button "Next day" press=next testId="next"
+      for d in [day] key=d:
+        list listStyle="inset-grouped" virtualized=true height=600 testId="days":
+          for s in range(8) key=s:
+            section testId=`section-${s}`:
+              header:
+                text `Group ${s}`
+              for r in range(12) key=r:
+                row min-height=60 testId=`row-${s}-${r}`:
+                  text `Day ${d} item ${s}.${r}` testId=`title-${s}-${r}`

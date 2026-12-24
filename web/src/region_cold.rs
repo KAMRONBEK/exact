@@ -234,7 +234,8 @@ pub(super) fn attach_stack(
     Ok(())
 }
 
-fn ancestors(plan: &Plan, index: usize) -> Vec<usize> {
+/// The pages below a page that opens on its own, nearest first.
+pub(crate) fn ancestors(plan: &Plan, index: usize) -> Vec<usize> {
     let row = &plan.routes[index];
     let parent = stack_parent(plan);
     let first = if row.notfound {
@@ -484,6 +485,7 @@ pub(super) fn dynamic(
             format!("Object.defineProperty(regionState.slots,{target},{{get:()=>s{i}}});")
         })
         .collect::<String>();
+    bridge.push_if(crate::texts::loads(&cold_plan), "regionState.texts=$texts;");
     let mut retire = "hidden=true;".to_owned();
     if !timers.is_empty() {
         bridge.push_str(&crate::admission::clock::handoff(timers));

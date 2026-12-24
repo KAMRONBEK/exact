@@ -70,6 +70,7 @@ top(router) -> Entry
 x.toString() -> string
 text.toUpperCase() -> string
 text.trim() -> string
+utcOffsetAt(ms, timeZone) -> option<number>
 pending(subject)  current(resourceOrCollection)  failed(subject)  failure(subject)  path("route", args…)  localId("field")  empty(field=value, …)  some(expr)  DeclaredShape(field=value, …)  pendingMore(feed)  failedMore(feed)  failureMore(feed)  hasMore(feed)  capped(feed)
 
 tags: attributes; on events. Every tag also takes CSS styles and colour roles (`contract vocab <style>`)
@@ -102,7 +103,8 @@ AnswerTile(label="Paris", status="idle", press=pick("Paris"), testId="answer-par
 test steps (app.test.contract; contract/reference/docs/contract-grammar.md)
 expect refusal "saved"
 tap "id" (… contextmenu)
-type "id" "text", type "id" key "Enter"
+type "id" "text"
+type "id" key "Enter"
 expect text "id" == "…"
 expect name "id" == "…"
 expect tree has "id" (missing) · expect disabled "id" (enabled) · expect focused "id" · expect state draft == ""
@@ -119,7 +121,8 @@ ops: exact <verb> [web|ios] (target = test ID)
   show [<target>] · requests · answer <ticket> --body <file>|--failed <why> · clock +<ms>|settle
   wait [<target>] --shows <text> --within <ms> · why <subject> · inspect [<target>] · reopen <checkpoint> · close
   test [web] [<file>] (hostless by default)
-  no host: record · checkpoint · verify [--depth <n>] [--states <n>]
+  record [ios] [<span> --frames start|stop] (live iOS frames or hostless turns)
+  no host: checkpoint · verify [--depth <n>] [--states <n>]
 
 how (snippets compile)
 a second screen, a sheet: Set `navigationPresentation="modal"`. Bind Cancel to `navigationBack` (`pattern list-detail`).
@@ -189,10 +192,9 @@ reading and writing data: Share HTTP via `api`. Match `Outcome` (`Ok`, `Pending`
         text("Loading…")
       Failed(e):
         text(e.message)
-a dated record: Log an `"iso"` day key. Use `formatDay` for Today and Yesterday. Pin `epoch` and `time-zone` in tests.
-  type Time = { epochAtZero: number, utcOffset: number }
+a dated record: Log an `"iso"` day key. Use `formatDay` for Today and Yesterday. For imported dates, use `utcOffsetAt(ms, time.timeZone)`. Pin `epoch` and `time-zone` in tests.
   state days = []
-  resource time = exactTime() as shape Time
+  resource time = exactTime()
   action log:
     let at = time.epochAtZero + performanceNow()
     days = days.concat([formatDate(at, time.utcOffset, "iso")])

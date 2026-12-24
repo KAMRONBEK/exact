@@ -438,6 +438,55 @@ fn command_only_edits_settle_before_their_window_updates() {
     }
 }
 
+#[cfg(all(exact_host_appkit, exact_native, exact_select_control))]
+#[test]
+fn only_a_select_wakes_the_window_after_a_change_without_a_frame() {
+    use exact_scene::Kind;
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      input type="checkbox" aria-label="Ripe"
+      select value="Apple" aria-label="Fruit":
+        option "Apple"
+        option "Pear"
+"#,
+    )
+    .unwrap()
+    .encode();
+    unsafe {
+        let guard = WorkerGuard(grid_worker(&plan, 18, 16.));
+        let s = guard.0;
+        let wake = attach_wake(s);
+        let frame = wait_revision(s, &wake);
+        settle_ack(s);
+        for (kind, value) in [(Kind::Checkbox, "true"), (Kind::Select, "Pear")] {
+            let row = frame.nodes.iter().find(|n| n.kind == kind as u32).unwrap();
+            let target = Target::new(frame.header.revision, row.node, row.generation);
+            let before = *wake.count.lock().unwrap();
+            let mut queued = false;
+            assert!(exact_worker_native(
+                s,
+                &target,
+                ptr::null(),
+                exact_scene::NativeEvent::ControlChange as u32,
+                u64::from(row.kind),
+                value.as_ptr(),
+                value.len(),
+                &mut queued,
+            ));
+            settle_ack(s);
+            assert!(queued && exact_worker_take(s).is_null());
+            assert!(exact_worker_field_settled(s, row.node, row.generation));
+            assert_eq!(
+                *wake.count.lock().unwrap() - before,
+                usize::from(kind == Kind::Select),
+                "{kind:?}"
+            );
+        }
+    }
+}
+
 #[cfg(all(exact_host_appkit, exact_native, exact_composition))]
 #[test]
 fn composition_waits_for_its_projection_even_without_a_new_frame() {

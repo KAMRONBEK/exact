@@ -146,7 +146,26 @@ gate = true
 budget_ms = 400
 measured_ms = 151
 # Processor readings_ms = [130, 132, 151, 128, 128]
-paths = ["contract/reference/operations.txt", "contract/reference/CARD.md", "contract/cli/src/vocab", "cli/tables/operations.toml"]
+paths = [
+  "cli/tables/operations.toml",
+  "contract/cli/src/functions.rs",
+  "contract/cli/src/vocab",
+  "contract/cli/src/vocab.rs",
+  "contract/lib/content.contract",
+  "contract/lower/src/style_names.rs",
+  "contract/lower/src/tables.rs",
+  "contract/lower/src/tags",
+  "contract/lower/src/tags.rs",
+  "contract/lower/src/vocab.rs",
+  "contract/reference/CARD.md",
+  "contract/reference/docs/contract-grammar.md",
+  "contract/reference/docs/recipes/tests.md",
+  "contract/reference/operations.txt",
+  "contract/syntax/src/idioms.rs",
+  "contract/syntax/src/scope.rs",
+  "kernel/tables/schema.json",
+  "plan/tables/format.json",
+]
 warm_wall_seconds = 0.143
 passed = 8
 reason = "Without the command-local profile setting this check passes in 0.121 s; with it, 0.122 s. Single command wall samples include compilation and lock waits. The workspace profile already supplies the Forma optimization; blocking commands share it."

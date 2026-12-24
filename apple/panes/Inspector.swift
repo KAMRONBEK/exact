@@ -4,7 +4,7 @@ import UIKit
 // A physical gap confines the split to the detail's own region.
 @available(iOS 26.0, *)
 @MainActor
-private final class DetailSplit: UISplitViewController, UISplitViewControllerDelegate {
+class DetailSplit: UISplitViewController, UISplitViewControllerDelegate {
   weak var host: SessionView?
   var entry: ExactSceneEntry?
   private var generation: UInt32 = 0
@@ -32,6 +32,10 @@ private final class DetailSplit: UISplitViewController, UISplitViewControllerDel
     presentsWithGesture = enabled
   }
 
+  func primaryWidth(_ primary: UINavigationController, width: CGFloat, placing: Bool) -> CGFloat {
+    width
+  }
+
   func share(_ primary: UINavigationController, frames: [CGRect]) -> Bool {
     guard adjacentSplitColumns(frames), let parent, let host,
       sidebar === primary || (primary.parent === parent && primary.view.superview === host)
@@ -49,7 +53,8 @@ private final class DetailSplit: UISplitViewController, UISplitViewControllerDel
       return false
     }
     let resize = view.frame != frame
-    let width = frames[0].width
+    let width = primaryWidth(
+      primary, width: frames[0].width, placing: resize || sidebar !== primary)
     if sidebar === primary, !resize, preferredPrimaryColumnWidth == width { return true }
     if resize { view.frame = frame }
     if preferredPrimaryColumnWidth != width { preferredPrimaryColumnWidth = width }
@@ -329,9 +334,11 @@ private func refreshSidebar(
 @MainActor func makeColumnContainer(_ host: SessionView, _ nav: UINavigationController)
   -> UIViewController
 {
-  if #available(iOS 26.0, *) { return DetailSplit(host, nav) }
+  if #available(iOS 26.0, *) { return resizeContainer(host, nav) ?? DetailSplit(host, nav) }
   return nav
 }
+
+private func resizeContainer(_: some UIView, _: UINavigationController) -> UIViewController? { nil }
 
 @MainActor func columnContainer(_ nav: UINavigationController) -> UIViewController {
   if #available(iOS 26.0, *), let split = nav.splitViewController as? DetailSplit { return split }

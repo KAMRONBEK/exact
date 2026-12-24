@@ -1156,6 +1156,13 @@ A format-6 session owns one committed typed value per source cell. Writes evalua
 
 The build reads opcode and roster operands from the validated plan. A lowered instruction references its selected evaluator function directly. A standard call selects the individual function. Its step checks the arguments, charges the evaluation's budget of 65,536 list steps where the current engine charges it and maps a refusal to its trap; the function is the body the current engine runs. That body is in a leaf crate both engines call (`exact-stdlib` for rounding, the extremes, numerals, a list index, trimming, the bounded case mappings the kernel's case link also names, calendar counts and `en-US` times; `exact-num`, `exact-route` and `exact-motion` for number text, routing and the pinned sine and cosine) or in a source both compile (`runner/src/lists.rs`, `runner/src/strings.rs` and the `en-US` entries of `runner/src/format`, each entry its own function, so a product links the entries its plan calls). The byte checks read a plan's every body for its instructions and compare the steps they use with the steps its release product holds, by the evaluator's own two tables of steps, an opcode's and a standard call's (100 steps): a product that holds a step no body of its plan uses is refused by that step, whatever instruction runs it, as the calls product is with the step of `ceil` added, with the `filter` callback step added, and with the dynamic resolver, which holds every step and is refused once by each of the 77 its plan does not use. A plan that needs no session links no evaluator and may hold no step. The calls product's bytes over the state product's are a ratchet on the measured target; a step both products hold is hidden in those bytes and is refused in each product by its own plan (`engine/core-link/tests/link_map.rs`, `engine/core-cost/tests/product.rs`). A call is a step of the body that holds it: the cells its arguments read are that node's dependencies, and an edit no argument reads evaluates nothing (`cargo test -p exact-core-plan a_call_is_evaluated_with_its_node_and_by_no_other_edit`). Of the format's 61 roster functions the core evaluates 53, `map` and `filter` as their opcodes (each VM runs its own callback loop, and a `filter` that keeps every item answers the list it was given on both: `cargo test -p exact-core-plan --test traps a_filter_that_keeps_every_item_answers_its_own_list`), and each agrees with the current engine in every case of the function differential (`cargo test -p exact-core-engine --test comparison calls::`; `engine/core-engine/tests/calls.tsv`). A function's forms are expressions over six state cells, compiled for sixteen draws of the cells' values, with forms at the list budget and one step past it. A form any binding may hold makes two programs on each draw: in one it is a slot's initializer, the derive a text shows at boot and an action's write; in the other the initializer always holds, and the form is an action's write before and after an edit of the cells and a derive that edit arms. A case is a program whose document opens (5,677); a document both engines refuse at boot (83) is compared and is not a case, and a function with no case does not count. A program's open status is recorded apart from what else it came to: the 288 programs of the eight functions the core refuses at admission open nothing, so each of those rows records no case beside its refusal, the rows' cases sum to the 5,677, and the ledger lists the functions not counted (`calls::a_program_refused_at_admission_is_no_case`). Each input must reach its handler, and each refusal, at boot or of a turn, must be the trap the current engine's VM gives for the same body on the same values, which the current engine does not tell a host: a turn both engines refuse, the core by another trap, does not agree (`calls::a_case_counts_only_when_its_document_opens`). A turn's refusal is compared by its kind. The model expects the body's trap, else a write its slot's declared type refuses, else the location table's refusal of the router the turn would commit, read by the current engine's router; the core must report that kind, and its route link's refusal has its own name (`RouterRefused`), so a turn both engines refuse, the core for another kind of reason, does not agree (`calls::a_refusal_of_another_kind_does_not_agree`). Of the cases, 111 expect a trap, 22 the location table's refusal and none a slot's type, which the compiler holds every write to. Each counted function is refused when another roster function's step stands in for its own. The six layout reads, `sharedFiles` and `t` are refused at admission, and a format locale other than `en-US` by the call; `engine/core-plan/tests/awaited.tsv` says what admits each. The evaluator's normal closure reaches neither `exact-kernel` nor `exact-runner`. The table that resolves format-6 operands is a compiler input; the deployed evaluator takes the selected functions. `write_linked_body` appends the Rust slice of selected step symbols to the product source after resolving the whole expression. The build-time link generator in `exact-core-link` emits one body per distinct referenced byte sequence, the evaluator entry when the plan needs a session, and the route, region, clip and layout links when the plan declares a router, a region, a scroll view or overflow, or a formatting container. An unselected link is absent, and admission refuses a plan that needs a link its product lacks. `boot_selected` accepts these links and refuses a body absent from the product, including a direct-slot alias or a literal that no evaluator step runs. The dynamic reader uses the same session and supplies every link. It lives in `exact-core-link` with the current engine's style parser, so `exact-core-plan`, which a generated product names, does not depend on `exact-runner`. The standalone text link uses only its existing text opcode table. Hostless launch supplies the location and initial monotonic clock. A refused location boots `/`, and a refused route verb returns the router unchanged; each refusal is journaled once per commit and only when its turn commits. The session holds the clock, and its range is the same with and without state. A route value is decoded against the declared table for a pure routing operation. An open routed document applies a canonical host URL to its settled router through the same write and binding settlement as an action. The adapter publishes the resulting visits and URL with the turn.
 
+For the membership count in LLP 1172.024 V4, the build checks the slot
+type and callback scope before linking the index. Both the static steps
+and the shared handler table omit it when the only lookups search text
+or use the row index (`only_an_item_count_over_a_list_links_the_membership_index`).
+The evaluator keeps the original length step for branches that reach it
+with another list.
+
 Use the plan's selected lowerer for deferred reads as well. A component
 event can bind an argument at its call site, and a windowed list can
 subscribe to a follow policy. Either path would otherwise retain the
@@ -1963,7 +1970,7 @@ AppKit admits a layout `pan` without a gesture program or pointer handler. The t
 A press may take a trailing `MouseEvent`. Resolve the mounted component
 action and its bound arguments before checking whether the action needs
 this record. Two uses of one row can have different signatures. Fill an
-unsupplied record with false modifiers, zero client coordinates and a
+unsupplied record with false modifiers, zero client and local points and a
 zero click count for keyboard or assistive activation without a pointer.
 On web and AppKit, `detail` is the platform click count. On iOS a
 `UIControl` reads `tapCount` from the ending touch of its `touchUpInside`
@@ -1974,8 +1981,8 @@ a hold can still be a click. A shortcut without a pointer supplies zero.
 
 Check each press that reads `detail`, including through a component action
 prop. Refuse the read on native alert buttons on both mobile hosts and
-on native navigation bar, toolbar, tab bar and menu items on iOS. Their
-callbacks carry no touch. On iOS, interactive glass backgrounds and
+on iOS switches, navigation bar items, toolbar items, tab bar items and
+menu items. Their callbacks can lack a touch. Interactive glass backgrounds and
 segmented radio groups also forward the action without its touch. Use
 an ordinary button on the page when the action needs a count. Products
 that link the iOS press reader keep live list rows so the button gets
@@ -1983,10 +1990,23 @@ the ending touch even in a device release build.
 
 A native pointer activation carries finite client x and y, the four
 integral modifier bits and a positive integer click count, in that order.
-UIKit and Android leave the coordinates and modifiers at their defaults.
+An ending touch counts as at least one tap, including after a hold.
+Android leaves the coordinates and modifiers at their defaults. UIKit
+and AppKit append the finite local x and y in the handler’s border box.
+The engine subtracts the displayed left and top borders once for UIKit
+and AppKit presses and for UIKit and Android double taps. Linux passes
+GTK widget coordinates through unchanged on a double tap. On the web
+and Apple hosts, press offsets `offsetX` and `offsetY` give logical pixels
+from the handler’s padding edge. Undo scrolling and transforms on the
+element and its ancestors. A child hit
+keeps the same origin. Refuse reads on other hosts and on the same
+touchless UIKit controls that cannot supply a count. Native AppKit
+toolbar, menu and status items and alert buttons supply the same
+zeroes as an activation without a pointer.
 Check the payload before action delivery. Bind the fields in declaration
-order and retain the original input for replay. Only link the mobile
-count reader when a press can take the record.
+order and retain the original input for replay. Link the UIKit touch
+reader in `apple/press` only when a press reads the record or the host
+accepts a replacement plan.
 
 The host applies a displayed dialog or popover invocation. If its button
 has no press handler, accept the activation with or without a count.

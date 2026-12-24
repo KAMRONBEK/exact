@@ -120,6 +120,13 @@ pub(crate) fn changing(plan: &Plan) -> bool {
     })
 }
 
+/// A list with a changing role attaches a copy of each card and item to the DOM.
+pub(crate) fn copied(plan: &Plan, site: usize) -> bool {
+    parts(plan).contains_key(&site)
+        && crate::mode::ancestry(plan, Some(NodesId(site as u32)))
+            .any(|id| part(plan, id.0 as usize).computed)
+}
+
 // A retained static placeholder lacks the attributes read by a live ancestor.
 pub(crate) fn needs_rows(plan: &Plan, site: usize) -> bool {
     let ancestors = crate::mode::ancestry(plan, Some(NodesId(site as u32)));
@@ -225,12 +232,23 @@ impl Part {
             let project = |element| through_ranges(plan, &range, element);
             let item = project("({...i,attrs:{...i.attrs,role:'none'}})");
             let section = project("({...i,children:i.children.map(card)})");
+            let project_sections =
+                if crate::list_window::pitch(plan, NodesId(site as u32)).is_some_and(|w| w.lazy) {
+                    // A lazy window holds keys until a slot asks for a section.
+                    format!(
+                        "const section={section};
+                    if(g.children.projectSection)g.children.projectSection(section);
+                    else g.children=g.children.map(section);"
+                    )
+                } else {
+                    format!("g.children=g.children.map({section});")
+                };
             let body = format!("g=>{{
                 if(g.attrs.role==='list')g.attrs.role='group';
                 else {{
                     const item={item};
                     const card=c=>c.tag!=='div'?c:{{...c,attrs:{{...c.attrs,role:'group'}},children:c.children.map(item)}};
-                    g.children=g.children.map({section});
+                    {project_sections}
                 }}
                 return g;
             }}");
@@ -635,13 +653,27 @@ fn stylesheet(plan: &Plan) -> String {
 
     let list = crate::resource::comma(styles.iter().map(|s| format!("[{LIST}=\"{s}\"]")));
     let list = format!(":is({list})");
-    let card = format!("{list}>section>div");
+    let windowed = included(plan).any(|(i, _)| {
+        crate::list_window::pitch(plan, NodesId(i as u32))
+            .is_some_and(|w| w.section_spacing.is_some())
+    });
+    let cards_under = |list: &str| {
+        if windowed {
+            format!(":is({list},{list}>[data-k=window-rail]>[data-section-pos])>section>div")
+        } else {
+            format!("{list}>section>div")
+        }
+    };
+    let card = cards_under(&list);
     let hidden = ":is([style*='display:none;'],[style*='display: none;'])";
     let shown = format!(":not({hidden})");
     let color = separator_color();
     let mut css = format!(
         "{list}{{--exact-background:Canvas;--exact-label:CanvasText;--exact-secondary-label:color-mix(in srgb,CanvasText 72%,Canvas);--exact-tertiary-label:GrayText;--exact-separator:{color}}}"
     );
+    if windowed {
+        css.push_str("[data-section-pos]:not([data-section-pos='1'])>section{margin-top:var(--exact-section-top)!important}");
+    }
     let wrapped = included(plan).any(|(i, _)| part(plan, i).wrapper.is_some());
     let row_selector = if wrapped {
         write!(
@@ -654,7 +686,7 @@ fn stylesheet(plan: &Plan) -> String {
         format!(">[{ROW}]")
     };
     if styles.contains("inset-grouped") {
-        let inset = format!("[{LIST}=inset-grouped]>section>div");
+        let inset = cards_under(&format!("[{LIST}=inset-grouped]"));
         let Some(MetricValue::Number(radius)) = metric("-exact-grouped-card-radius") else {
             unreachable!("the neutral inset surface has a radius");
         };

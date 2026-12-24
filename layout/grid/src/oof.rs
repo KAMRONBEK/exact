@@ -66,10 +66,7 @@ impl GridFrame {
             }
         }
         let mut edges = [[None; 2]; 2];
-        if establishes
-            && style.position == Position::Absolute
-            && inherited.is_none_or(|entry| entry.containing_block.is_none())
-        {
+        if establishes && inherited.is_none_or(|entry| entry.containing_block.is_none()) {
             edges = core::array::from_fn(|axis| {
                 if self.stack_axis() == Some(axis) {
                     return [None; 2];

@@ -242,7 +242,11 @@ fn uikit_release_links_open_brand_colours_and_refuses_fields_without_a_reader() 
         let plan = contract::compile(&plain.replace("accent-color", property)).unwrap();
         let generated = emit(&plan).unwrap();
         assert!(generated.contains("dynamic_bound_with"));
-        assert!(generated.contains("parse_scalar_open_with::<false>"));
+        if id == StyleId::GlassTint {
+            assert!(generated.contains("parse_scalar_open_with::<true>"));
+        } else {
+            assert!(generated.contains("parse_scalar_open_with::<false>"));
+        }
         let binding = plan
             .bindings
             .iter()
@@ -253,6 +257,10 @@ fn uikit_release_links_open_brand_colours_and_refuses_fields_without_a_reader() 
             parse("light-dark(#146428, #ac308580)"),
             Some(Declaration::Paint(expected))
         );
+        // Android links these fields without the sRGB reader.
+        let hex = Value::str("light-dark(#146428, #ac308580)");
+        let without = exact_core_plan::parse_scalar_open_with::<false>(&plan, &binding, &hex);
+        assert_eq!(without, Some(Declaration::Paint(expected)));
         assert_eq!(parse(reset), Some(cleared));
         assert_eq!(parse("not-a-color"), None);
     }
@@ -261,6 +269,38 @@ fn uikit_release_links_open_brand_colours_and_refuses_fields_without_a_reader() 
         assert!(emit(&contract::compile(&source).unwrap())
             .unwrap()
             .contains("PaintOp::accent_color"));
+    }
+    // Only the running app knows the text: a theme name or an sRGB function.
+    let themed = r##"theme:
+  brand="#146428"
+
+component App:
+  state ink = "brand"
+  action change(next: string):
+    ink = next
+  view:
+    main -exact-glass-tint=ink:
+      input type="text" aria-label="Filter" value=ink input=change
+      text "Status"
+"##;
+    let themed_plan = contract::compile(themed).unwrap();
+    emit(&themed_plan).unwrap();
+    let mut bindings = themed_plan.bindings.iter();
+    let binding = bindings
+        .find(|b| b.id == StyleId::GlassTint as u16)
+        .unwrap();
+    for (ink, light, dark) in [
+        ("brand", 0x146428ff, 0x146428ff),
+        ("rgba(20, 100, 40, 0.5)", 0x14642880, 0x14642880),
+        (
+            "light-dark(hsl(0 100% 50%), rgb(0 0 255))",
+            0xff0000ff,
+            0x0000ffff,
+        ),
+    ] {
+        let tint = exact_core_plan::parse_scalar_open(&themed_plan, &binding, &Value::str(ink));
+        let expected = Declaration::Paint(PaintOp::glass_tint([light, dark]));
+        assert_eq!(tint, Some(expected), "{ink}");
     }
 }
 

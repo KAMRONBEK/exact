@@ -283,7 +283,10 @@ pub(super) fn emit(
 }
 
 pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool, session_selection: bool) -> bool {
+    // A document that reads the address uses full paths. Its shared rows need
+    // the same keys in every template the session can load.
     if plan.facts.variable_address
+        || plan.facts.tx_split && crate::url_inputs::needed(plan)
         || plan.facts.cold_region.is_some() && crate::list_window::needs_cold_keys(plan)
         || session_selection && !plan.component_uses.is_empty()
         || crate::control::submit::repeated(plan)

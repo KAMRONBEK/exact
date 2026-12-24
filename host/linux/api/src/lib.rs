@@ -68,7 +68,7 @@ pub struct App {
 #[derive(Clone, Debug)]
 pub enum Payload {
     #[cfg(feature = "providers")]
-    Providers([u8; 32]),
+    Providers(providers::Linked),
     #[cfg(feature = "activities")]
     Activities(Vec<activity::Placement>),
     #[cfg(feature = "activity-queries")]
@@ -612,10 +612,18 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     {
         return Err("Linux application requires a data provider".into());
     }
+    let collection = presenter.collection();
+    #[cfg(feature = "providers")]
+    let collection = if let Some(row) = providers::ReminderLinks::for_app(app, p) {
+        row.check(p, app.images.remote())?;
+        row.features.contains(&"origin")
+    } else {
+        collection
+    };
     if collection_commands || other_commands || app.workspace.is_some() {
         match presenter.base() {
             Provider::Commands => {}
-            provider if provider.collection() && !other_commands && app.workspace.is_none() => {}
+            _ if collection && !other_commands && app.workspace.is_none() => {}
             provider if DATA && provider.data_commands() => {}
             #[cfg(feature = "script")]
             Provider::Script | Provider::Documents => {}
@@ -678,7 +686,6 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         || (app.world.is_none() && !drawing && !p.surfaces.is_empty())
         || !p.sounds.is_empty()
         || !p.keyframes.is_empty()
-        || !p.looks.is_empty()
     {
         return Err("Linux alpha supports static controls without tools, embedded surfaces, sounds or animations".into());
     }
@@ -689,7 +696,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let mut grips = std::collections::BTreeSet::new();
     let mut photo_scales = std::collections::BTreeSet::new();
     let page = metadata::has_page(app.payload.as_ref());
-    let mut checked_bindings = std::collections::BTreeSet::new();
+    // Linux shows the resting style, so it draws no row of a hover or focus look.
+    let looks = p.looks.iter().flat_map(|l| l.bindings.iter());
+    let mut checked_bindings: std::collections::BTreeSet<_> = looks.map(|id| id.0).collect();
     for (site, n) in p.nodes.iter().enumerate() {
         let kind = NodeType::from_wire(n.node_type).ok_or("unknown node kind")?;
         let mut control = None;
@@ -718,7 +727,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             .find(|b| b.kind == BindingKind::Style && b.id == StyleId::PositionArea as u16);
         let button = kind == NodeType::Pressable
             || (kind == NodeType::Control && literal(PropId::Type, "button"));
-        if presenter.collection() {
+        if collection {
             let command = prop_value(PropId::Command).is_some();
             if command != prop_value(PropId::Commandfor).is_some() || (command && !button) {
                 return Err("A collection dialog command needs a button and commandfor".into());
@@ -736,8 +745,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             }
         }
         if root || target || action || popup || area.is_some() {
-            if presenter.collection()
-                || presenter == Provider::Regions
+            if collection {
+                return Err("Use buttons without popover menus in a Linux collection.".into());
+            }
+            if presenter == Provider::Regions
                 || (root
                     && (kind != NodeType::View
                         || !literal(PropId::Popover, "auto")
@@ -1323,10 +1334,7 @@ fn package(app: &App, plan: &Plan, settings: bool) -> Result<Vec<u8>, String> {
     app.images.photos.append(&mut body);
     match &app.payload {
         #[cfg(feature = "providers")]
-        Some(Payload::Providers(id)) => {
-            body.extend_from_slice(id);
-            body.extend_from_slice(&plan.encode());
-        }
+        Some(Payload::Providers(data)) => data.encode(&mut body, plan),
         #[cfg(feature = "activities")]
         Some(Payload::Activities(entry)) => activity::encode(&mut body, entry, plan)?,
         #[cfg(feature = "activity-queries")]

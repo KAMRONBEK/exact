@@ -2,6 +2,12 @@ component App
   state count = 0
   state lines = 40
   state step = 0
+  state narrow = false
+  state detail = false
+  action expand
+    detail = true
+  action side
+    narrow = !narrow
   action advance
     step = step + 1
   action add(n: number)
@@ -19,10 +25,15 @@ component App
         for i in range(lines) key=i
           row width="100%" height=40
             text `Line ${i}`
-      list virtualized=true listStyle="none" width=320 height=200 flex-shrink=0 estimated-item-height=40 scrollFollowEnd=true testId="chat"
+      list virtualized=true listStyle="none" width=(narrow ? 180 : 320) height=200 flex-shrink=0 estimated-item-height=40 scrollFollowEnd=true testId="chat"
         for i in range(count) key=i
-          row id=`message${i}` width="100%" height=40
-            text `Message ${i}`
+          column id=`message${i}` width="100%" height=(detail && i == 16 ? 480 : 40)
+            if detail && i == 16
+              view height=(narrow ? 72 : 48)
+              text "Visible line" testId="reading" height=20
+              text "The morning train leaves the harbour and crosses the river. The afternoon train returns by the same bridge. We can see both from the station garden. There are benches beside the gate and a clock above the ticket office." width="100%" font-size=16 line-height="20px" testId="passage"
+            else
+              text `Message ${i}`
       button "Fill" press=add(14) testId="fill"
       button "Add" press=add(3) testId="add"
       button "Say" press=say testId="say"
@@ -31,3 +42,5 @@ component App
       text `${count}:${lines}` testId="counts"
       button "Advance" press=advance testId="advance"
       text `Step ${step}` testId="step"
+      button "Expand" press=expand testId="expand"
+      button "Side" press=side testId="side"

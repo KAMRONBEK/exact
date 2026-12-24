@@ -358,6 +358,10 @@ impl Pass<'_> {
                     if callback_end > end {
                         return None;
                     }
+                    let indexed = ins.op == Opcode::Filter
+                        && callback_end < end
+                        && exact_plan::bytecode::membership_count(reader.clone(), callback_end)
+                            .is_some_and(|(_, local)| usize::from(local) == work.locals.len());
                     if depth >= 64 {
                         self.analysis_limit = Some(Input::AnalysisCallbackLimit);
                         return None;
@@ -381,9 +385,17 @@ impl Pass<'_> {
                         depth + 1,
                         reads_scope,
                     )?;
-                    let per_item = self.graph.pair(Op::Sum, ONE, inner.steps);
                     let length = self.graph.charge(subject.size, Remedy::List);
-                    let charge = self.callback_steps(length, per_item);
+                    let charge = if indexed {
+                        // Only a nonempty filter can read the selection. Text
+                        // includes has no list charge, so its bound is unchanged.
+                        let reads = self.graph.pair(Op::Minimum, ONE, length);
+                        let scan = self.graph.pair(Op::Product, reads, inner.steps);
+                        self.graph.pair(Op::Sum, length, scan)
+                    } else {
+                        let per_item = self.graph.pair(Op::Sum, ONE, inner.steps);
+                        self.callback_steps(length, per_item)
+                    };
                     work.steps = self.graph.pair(Op::Sum, work.steps, charge);
                     let output = if ins.op == Opcode::Map {
                         inner.value
@@ -820,7 +832,7 @@ impl Pass<'_> {
             Frame | Measure | RangeFrame | QuerySelectorAll | ElementsFromPoint
             | ElementFromPoint => self.opaque(Input::Geometry),
             SharedFiles => self.opaque(Input::SharedFiles),
-            Map | Filter | CalendarDiff | CalendarAdd | ParseNumber => {
+            Map | Filter | CalendarDiff | CalendarAdd | UtcOffsetAt | ParseNumber => {
                 self.unknown_call(Form::Unknown, args, input)
             }
         };

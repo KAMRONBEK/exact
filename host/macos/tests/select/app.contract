@@ -3,6 +3,13 @@ component Pickup:
   state closed = true
   state locked = false
   state swapped = false
+  state fruit = "apple"
+  state picks = 0
+  action pick(v: string):
+    if fruit == "apple":
+      picks = picks + 1
+    if v != "other":
+      fruit = v
   action lock:
     locked = !locked
   action changeHours:
@@ -25,3 +32,8 @@ component Pickup:
         text "Lock"
       button "Swap keys" press=swapKeys aria-label="Swap keys"
       text ("Destination " + destination)
+      select value=fruit change=pick aria-label=(closed ? "Fruit" : "Fresh fruit"):
+        option (fruit == "pear" ? "Granny Smith" : "Apple") value="apple"
+        option "Pear" value="pear"
+        option "Other" value="other"
+      text `value: ${fruit}, picks: ${picks}`

@@ -107,6 +107,7 @@ final class SessionView: UIView {
   var platformFonts: [UInt32: UIFont] = [:]
 
   func controlFace(_ id: UInt32) { buttonFace(id) }
+  func fittedCorners(_ id: UInt32) -> [CGFloat]? { nil }
   func platformFont(_ id: UInt32) -> UIFont {
     platformFonts[id] ?? .preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
   }

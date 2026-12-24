@@ -616,7 +616,9 @@ fn only_virtualized_local_lists_select_the_worker_without_a_store() {
     let plan = contract::compile(&focus).unwrap();
     let edit = select_for_plan(&plan, &opt, true);
     assert!(edit.worker_engine && edit.host_commands && !edit.dialogs);
-    let (_, links) = emit_links(&edit);
+    let (header, links) = emit_links(&edit);
+    assert!(header.contains("exact_worker_field_settled"));
+    assert!(links.contains("func finishSelectPicks() {}"));
     assert!(links.contains("exact_worker_take_window_updates(session, shown, buffer)"));
     assert!(links.contains("host.windowUpdates.drain(host, session, &ack)"));
     assert!(!links.contains("exact_worker_set_presented_dialogs"));
@@ -644,6 +646,8 @@ fn only_virtualized_local_lists_select_the_worker_without_a_store() {
         r#"input type="checkbox" aria-label="Pick""#,
         r#"input type="checkbox" switch aria-label="Notify""#,
         r#"input type="range" aria-label="Limit""#,
+        r#"input type="date" aria-label="Day""#,
+        r#"input type="time" aria-label="Time""#,
         "select aria-label=\"Target\"\n              option \"Next\" value=\"next\"",
     ] {
         let source = source.replace("text `Row ${i}`", control);
@@ -653,9 +657,22 @@ fn only_virtualized_local_lists_select_the_worker_without_a_store() {
             selected.form_controls && selected.worker_engine,
             "{control}"
         );
-        let (_, links) = emit_links(&selected);
+        let (header, links) = emit_links(&selected);
         assert!(links.contains("exact_worker_native"));
         assert!(!links.contains("exact_session_native_decision"));
+        let select = control.starts_with("select");
+        for (source, symbol) in [
+            (&header, "exact_worker_field_settled"),
+            (&links, "macFieldSettled("),
+            (&links, "typealias MacSelectPicks = Set<UInt32>"),
+        ] {
+            assert_eq!(source.contains(symbol), select, "{control}: {symbol}");
+        }
+        assert_eq!(
+            links.contains("func finishSelectPicks() {}"),
+            !select,
+            "{control}"
+        );
     }
     let handler = source
         .replace(
@@ -1090,7 +1107,9 @@ fn only_controlled_content_editors_link_mac_growth() {
         ("", false),
         (r#"field-sizing="fixed""#, false),
         (r#"resize="none""#, false),
+        (r#"markup="markdown""#, false),
         (r#"field-sizing="content""#, true),
+        (r#"field-sizing="content" markup="markdown""#, true),
         (r#"field-sizing="content" resize="none""#, true),
     ] {
         let plan = contract::compile(&format!(
@@ -1114,6 +1133,8 @@ fn only_controlled_content_editors_link_mac_growth() {
         )
         .unwrap_or_else(|error| panic!("{style}: {error}"));
         assert_eq!(swift.contains("applyGrowingEditor("), growing);
+        assert_eq!(swift.contains("class MacGrowingArea:"), growing);
+        assert_eq!(swift.contains("defaultParagraphStyle"), growing, "{style}");
         if growing {
             assert!(selection.native_hints);
         }

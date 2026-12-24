@@ -65,14 +65,14 @@ fn event_payloads_and_attachments_follow_the_runner() {
             }
         );
         assert_eq!(
-            events::arguments(input, 1, false),
-            events::arguments(change, 1, false)
+            events::arguments(input, 1, false, false),
+            events::arguments(change, 1, false, false)
         );
     }
     let menu = admit(E::Contextmenu).unwrap();
     assert_eq!(menu.attachment, Attachment::Listener);
     assert_eq!(
-        events::arguments(menu, 1, false).unwrap(),
+        events::arguments(menu, 1, false, false).unwrap(),
         ["pointerPayload(e)"]
     );
     assert_eq!(admit(E::Key).unwrap().carried, Carried::Key);
@@ -91,7 +91,7 @@ fn event_payloads_and_attachments_follow_the_runner() {
     let release = admit(E::Heightrelease).unwrap();
     assert_eq!(release.attachment, Attachment::HeightDrag);
     assert_eq!(
-        events::arguments(release, 2, false).unwrap(),
+        events::arguments(release, 2, false, false).unwrap(),
         ["e.height", "e.velocity"]
     );
 }

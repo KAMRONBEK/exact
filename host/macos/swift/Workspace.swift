@@ -18,9 +18,9 @@ final class MacWorkspace: NSObject, NSSplitViewDelegate {
   weak var host: SessionView?
   private let names: Set<String>
   private var bindings: [String: UInt32] = [:], initialWidths: [String: CGFloat] = [:]
-  private let split = MacDividers()
+  private let split = MacWorkspaceDividers()
   fileprivate var table: MacDataTable?
-  private let preferences: UserDefaults?
+  private let preferences: MacWorkspacePreferences
   private var layout: MacWorkspaceLayout
   private var lastWidths: [CGFloat] = [], paneFrames: [NSRect] = []
   var showingTable: Bool { layout.table }
@@ -29,13 +29,14 @@ final class MacWorkspace: NSObject, NSSplitViewDelegate {
   private var projecting = false
   var waitingForReview = false
 
-  init?(host: SessionView, preferences: UserDefaults? = .standard) {
+  init?(host: SessionView, name: String, preferences: UserDefaults? = .standard) {
     guard let json = Bundle.main.object(forInfoDictionaryKey: "ExactWorkspace") as? String,
       let options = try? JSONDecoder().decode(Options.self, from: Data(json.utf8))
     else { return nil }
     self.host = host
-    self.preferences = host.isPrimaryWindow ? preferences : nil
-    self.layout = MacWorkspaceLayout.load(from: preferences)
+    self.preferences = MacWorkspacePreferences(
+      defaults: preferences, primary: host.isPrimaryWindow, name: name)
+    self.layout = self.preferences.load()
     self.options = options
     var names = Set(
       options.panes + options.dividers + [
@@ -124,7 +125,7 @@ final class MacWorkspace: NSObject, NSSplitViewDelegate {
       return
     }
     if table == nil {
-      table = MacDataTable(host: host, autosaveName: preferences == nil ? nil : options.rows)
+      table = MacDataTable(host: host, autosaveName: preferences.tableName(options.rows))
     }
     table?.sync(
       scroll: scroll, parent: parent, snapshot: snapshot, root: root,
@@ -151,7 +152,7 @@ final class MacWorkspace: NSObject, NSSplitViewDelegate {
       for (index, name) in options.dividers.enumerated() where current[index] != lastWidths[index] {
         layout.widths[name] = current[index]
       }
-      layout.persist(to: preferences)
+      preferences.save(layout)
     }
     lastWidths = current
     let limits = ranges.map { CGFloat($0.slider.minValue)...CGFloat($0.slider.maxValue) }
@@ -184,14 +185,14 @@ final class MacWorkspace: NSObject, NSSplitViewDelegate {
   func resetPanes() {
     guard let host else { return }
     layout.widths = initialWidths
-    layout.persist(to: preferences)
+    preferences.save(layout)
     fitPanes(in: host, total: host.bounds.width)
   }
 
   func toggleTable() {
     guard let host, let snapshot = host.snapshot else { return }
     layout.table.toggle()
-    layout.persist(to: preferences)
+    preferences.save(layout)
     if showingTable {
       sync(snapshot, whole: true, changed: [], removed: [])
       if let table, table.container.window != nil {
@@ -247,7 +248,7 @@ final class MacWorkspace: NSObject, NSSplitViewDelegate {
   }
 
   func finishResize() {
-    layout.persist(to: preferences)
+    preferences.save(layout)
     commitResize()
     paneFrames = []
     if let snapshot = host?.snapshot { sync(snapshot, whole: false, changed: [], removed: []) }
@@ -259,14 +260,8 @@ final class MacWorkspace: NSObject, NSSplitViewDelegate {
   }
 }
 
-private final class MacDividers: NSSplitView {
+private final class MacWorkspaceDividers: MacDividers {
   private(set) var dragging = false
-
-  override func hitTest(_ point: NSPoint) -> NSView? {
-    guard !isHidden, frame.contains(point), let superview else { return nil }
-    let local = convert(point, from: superview)
-    return arrangedSubviews.dropLast().contains { abs($0.frame.maxX - local.x) <= 3 } ? self : nil
-  }
 
   override func mouseDown(with event: NSEvent) {
     dragging = true

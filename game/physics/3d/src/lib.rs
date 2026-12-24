@@ -249,6 +249,9 @@ mod edge_tests;
 mod through_tests;
 
 #[cfg(test)]
+#[path = "../tests/unit/proofs.rs"]
+mod proof_tests;
+#[cfg(test)]
 #[path = "../tests/unit/publication.rs"]
 mod publication_tests;
 

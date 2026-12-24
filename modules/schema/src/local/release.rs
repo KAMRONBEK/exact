@@ -493,7 +493,7 @@ pub fn linux_providers(
                 plan,
                 id,
                 notifications(),
-                &[("local", &[SCHEDULE])],
+                &[("local", &[SCHEDULE]), ("dismiss", &[CANCEL])],
                 include_bytes!("../../../registry/declarations/notifications.json"),
             )?;
             // Another target's rule can name a slice that this executable leaves out.

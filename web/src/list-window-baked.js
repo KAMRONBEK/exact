@@ -6,7 +6,7 @@ function windowShape(node,row){
 }
 function windowAdopt(state,rows){
   for(const slot of [...state.rail.children]){
-    const i=Number(slot.getAttribute('aria-posinset'))-1,raw=rows[i],baked=slot.dataset.windowItem;
+    const i=Number(/*sections{*/slot.dataset.sectionPos??/*}else{*//*}sections*/slot.getAttribute('aria-posinset'))-1,raw=rows[i],baked=slot.dataset.windowItem;
     const suffix=baked?.lastIndexOf(':')??-1;
     const key=/*continued{*/slot.dataset.k?windowItemKey(slot.dataset.k.slice(2)):/*}else{*//*}continued*/suffix<0?undefined:JSON.stringify(JSON.parse(baked.slice(0,suffix)))+baked.slice(suffix);
     const row=raw&&(typeof windowResolve==='function'?windowResolve(null,raw):raw);

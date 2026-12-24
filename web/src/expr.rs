@@ -34,8 +34,8 @@ pub(crate) use calls::{
 };
 use printer::{call, literal, merge_entries, optional_result};
 pub(crate) use printer::{
-    can_refuse, check_format, conditional, event_arguments, fold_function, page_read, primitive,
-    primitive_arity, print, request_expr,
+    can_refuse, check_format, conditional, event_arguments, fold_function, fold_values, page_read,
+    primitive, primitive_arity, print, request_expr,
 };
 pub(crate) use scripts::{finite_helper, script, SCRIPT_START};
 
@@ -469,7 +469,8 @@ fn lower_checked(
         || ops.iter().any(|i| crate::commands::dialog_command(plan, i));
     // Keep branch, opcode and result temporaries off the stack while
     // recursively lowering the body of an uncached derive.
-    for (at, i) in ops.iter().enumerate() {
+    let mut remaining = ops.iter().enumerate();
+    while let Some((at, i)) = remaining.next() {
         scope.spend(stack.last().map_or(0, |e| e.js.len()))?;
         let mut close_branches = || -> Checked<()> {
             loop {
@@ -715,6 +716,29 @@ fn lower_checked(
                 }
                 Opcode::Map | Opcode::Filter => {
                     let source = pop(&mut stack)?;
+                    if let Some(slot) = printer::selection_slot(
+                        plan,
+                        code,
+                        &ops[at..],
+                        locals.len(),
+                        callbacks.last().map(|c| c.0),
+                    ) {
+                        let selected = printer::load_slot(plan, scope, slot, false)?;
+                        let mut count =
+                            printer::membership_count(&source.js, &selected.js, scope.page);
+                        if scope.page {
+                            *traps = true;
+                            materialize(format!("$v{}", i.pc), &mut count, &mut statements);
+                        }
+                        remaining.nth(2);
+                        // When another branch supplies a list, leave the shared
+                        // length read in place. It only needs this one property.
+                        if joins.last().is_some_and(|join| join.end == id as usize) {
+                            return Ok(Some(entry(format!("({{length:{}}})", count.js), false)));
+                        }
+                        remaining.next();
+                        return Ok(Some(count));
+                    }
                     let list = source.js;
                     // A materialized range must keep its original evaluation point.
                     let call = if scope.page {
@@ -754,38 +778,7 @@ fn lower_checked(
                 Opcode::LoadSlot if plan.router.is_some_and(|r| r.0 == id) => {
                     Some(entry("nav".into(), false))
                 }
-                Opcode::LoadSlot => {
-                    let slot = plan.slots.get(id as usize).ok_or("unreached state")?;
-                    let fold = scope.string_choices
-                        || format_numbers && plan.type_(slot.ty).kind == TypeKind::Number;
-                    if fold && crate::bindings::fixed_slot(plan, id) {
-                        if let Some(value) =
-                            constant(plan, slot.init, &Scope::default()).and_then(known)
-                        {
-                            return Ok(Some(value));
-                        }
-                    }
-                    let option = is_option(slot.ty);
-                    let kind = plan.type_(slot.ty).kind;
-                    let bool_val = kind == TypeKind::Bool;
-                    let scalar_text = bool_val || kind == TypeKind::Number;
-                    let mut value = scope.slot(plan, id, state()?);
-                    if scope.gesture
-                        && crate::control::gesture_values::slots(plan)
-                            .values()
-                            .any(|slot| *slot == id)
-                    {
-                        value = format!("(e._fields?.get({id})??{value})");
-                    }
-                    Some(Entry {
-                        option,
-                        scalar_text,
-                        bool_val,
-                        slot: (option || scope.swatch.is_some() || scope.validate_only)
-                            .then_some(id),
-                        ..entry(value, false)
-                    })
-                }
+                Opcode::LoadSlot => Some(printer::load_slot(plan, scope, id, format_numbers)?),
                 Opcode::LoadDerive
                     if scope
                         .component_def
@@ -1367,9 +1360,9 @@ fn lower_checked(
                     let js = page_read(plan, op, id).ok_or_else(unlowered)?;
                     let row = exact_plan::ResourcesId(id);
                     if plan.pagination(row).is_none()
-                        && !(op == Opcode::CurrentResource && printer::has_current(plan, row))
+                        && !(op == Opcode::CurrentResource && plan.resource(row).each.is_empty())
                     {
-                        return Err("current requires a paginated resource on the web".into());
+                        return Err("current(x) on the web cannot read a resource with `for`. Compare a field of each answer with what the row asks for".into());
                     }
                     Some(if op == Opcode::FailureMoreResource {
                         printer::resource_failure(js)

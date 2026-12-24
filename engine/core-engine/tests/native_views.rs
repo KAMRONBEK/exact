@@ -1190,6 +1190,9 @@ fn file_picker_cancels_only_on_the_original_mount_and_preserves_selection_order(
     );
 }
 
+#[path = "native_views/files.rs"]
+mod files;
+
 #[path = "native_views/audio.rs"]
 mod audio;
 #[cfg(exact_vectors)]

@@ -10,6 +10,39 @@ use exact_plan::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+/// Uses of `keyframes` that `target` accepts and does not play.
+pub fn resting_animations(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> {
+    use exact_core_plan::BindingKey as _;
+    let mut uses = Vec::new();
+    if target != "android" {
+        return uses;
+    }
+    for (index, node) in plan.nodes.iter().enumerate() {
+        for id in node.bindings.iter() {
+            let binding = plan.binding(id);
+            let style = [StyleId::Animation, StyleId::ExitAnimation]
+                .into_iter()
+                .find(|&style| binding.is_style(style));
+            let Some(style) = style else { continue };
+            let mut plays = false;
+            let known = exact_core_plan::binding_closed_values(plan, &binding, |value| {
+                plays |= value.as_str() != Some("none");
+                Some(())
+            });
+            if plays || known.is_none() {
+                let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
+                let message = if style == StyleId::Animation {
+                    "Android does not play `animation`. The view shows its resting styles. To animate a change of `opacity`, `scale` or `translate`, use `transition`."
+                } else {
+                    "Android does not play `-exact-exit-animation`. The view disappears at once."
+                };
+                uses.push((site, message.into()));
+            }
+        }
+    }
+    uses
+}
+
 /// Expand shared declarations in plan order. A node-specific refusal stays
 /// on its owner. An unattached binding still needs a plan-level diagnostic.
 pub fn binding_declarations(
@@ -213,6 +246,7 @@ impl SourceMap {
         let (full, map) = self.unpruned().map_or((plan, self), |(p, m)| (p, m));
         let sites = &map.sites;
         let mut errors = image_refusals(full, target, Some(map));
+        errors.extend(crate::module_targets::reminder_refusal(full, target));
         errors.extend(writing_mode_refusals(full, target, Some(map)));
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
@@ -335,6 +369,25 @@ impl SourceMap {
                 "mouse-detail-target", read.first,
                 format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web, macOS, iOS or Android."),
             ));
+        }
+        for field in ["MouseEvent.offsetX", "MouseEvent.offsetY"] {
+            let Some(read) = sites.event_fields.get(field) else {
+                continue;
+            };
+            if target == "ios" {
+                let plan = self.unpruned().map_or(plan, |(plan, _)| plan);
+                if let Some((node, kind)) = press_detail::unsupported(plan, &read.actions, target) {
+                    errors.push(refusal(
+                        "mouse-offset-target", sites.nodes[node].span,
+                        format!("On iOS a native {kind} supplies no press point. Omit `{field}` here or use an ordinary button in the page."),
+                    ));
+                }
+            } else if !matches!(target, "macos" | "web") {
+                errors.push(refusal(
+                    "mouse-offset-target", read.first,
+                    format!("`{target}` cannot locate a press within its element. Omit `{field}` or target web, iOS or macOS."),
+                ));
+            }
         }
         if let Some(read) = sites.event_fields.get("PointerEvent.characterRange") {
             errors.push(refusal(

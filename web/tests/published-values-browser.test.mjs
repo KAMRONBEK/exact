@@ -1,0 +1,363 @@
+import {expect, test} from 'bun:test';
+import {join} from 'node:path';
+import {importMap, policyOf} from './route-loading/publication-host.mjs';
+import {
+  doubled, heading, press, publishedPages, requested, rows, sections, tabbed, text,
+} from './support/published-pages.mjs';
+
+const {publish, published} = publishedPages();
+
+const counter = `component Counter:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Add" press=add
+      text \`\${count}\` testId="count"
+`;
+test('two permanent counters ship without the binding graph', async () => {
+  const {site} = publish('permanent', `component App:
+  view:
+    column:
+      Counter()
+      Counter()
+
+${counter}`);
+  const html = await Bun.file(join(site, 'index.html')).text();
+  expect(html).toContain('function patch(parent,rows)');
+  // The graph keeps the rows of its last patch on their parent.
+  expect(html).not.toContain('_rows');
+});
+
+published('a component that a condition removes starts afresh when it returns',
+  'fresh-component', `component App:
+  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      button "Toggle" press=toggle
+      if shown:
+        Counter()
+
+${counter}`, '/',
+  async page => {
+    await press(page, 'Add');
+    expect(await text(page, 'count')).toBe('1');
+    await press(page, 'Toggle');
+    await page.getByTestId('count').waitFor({state: 'detached'});
+    await press(page, 'Toggle');
+    expect(await text(page, 'count')).toBe('0');
+  });
+
+published('a text in a grouped list with a changing role follows its state',
+  'grouped-text', `component App:
+  state word = "a"
+  state on = false
+  action next:
+    word = word + "b"
+  action turn:
+    on = !on
+  view:
+    column:
+      for w in ["p", "q"] key=w:
+        text word
+      list listStyle="plain" role=(on ? "list" : "group"):
+        section:
+          text word testId="grouped"
+          text "Other"
+      button "Next" press=next
+      button "Turn" press=turn
+`, '/',
+  async page => {
+    await press(page, 'Next');
+    expect(await text(page, 'grouped')).toBe('ab');
+    await press(page, 'Turn');
+    await press(page, 'Next');
+    expect(await text(page, 'grouped')).toBe('abb');
+  });
+
+// The height cap lets a row paint beyond its box. The list styles every row in place.
+published('text updates in a virtualized list that shows all its rows', 'styled-rows',
+  `component App:
+  state word = "a"
+  action next:
+    word = word + "b"
+  view:
+    column:
+      list virtualized=true height=200:
+        for k in ["p", "q"] key=k:
+          text word max-height=64 testId="row"
+      button "Next" press=next
+`, '/', async page => {
+    await press(page, 'Next');
+    expect(await rows(page)).toEqual(['ab', 'ab']);
+  });
+
+function fragment(title, name, source, check, before) {
+  published(title, name, source, null, async (page, mode, html) => {
+    if (before) {
+      const at = html.lastIndexOf('<script');
+      expect(at).toBeGreaterThan(0);
+      // Keep the activation script inert while the browser uses the published controls.
+      html = html.slice(0, at) + '<template>' + html.slice(at) + '</template>';
+    }
+    const url = 'https://site.example/';
+    await page.route(url + '**', route => {
+      if (route.request().url().endsWith('/names')) return route.fulfill({json: ['One']});
+      const content = route.request().url().endsWith('/shadow')
+        ? `<template shadowrootmode="open">${html}</template>` : html;
+      return route.fulfill({contentType: 'text/html',
+        body: `<!doctype html><div id="mount">${content}</div>`});
+    });
+    for (const path of ['shadow', '']) {
+      await page.goto(url + path);
+      if (before) {
+        await before(page);
+        await page.locator('template').evaluate(t => t.replaceWith(t.content));
+      }
+      await check(page);
+    }
+  }, ['--fragment', 'mount']);
+}
+
+fragment('a fragment activates adjacent button columns beside a conditional counter',
+  'columns', `component App:
+  state shown = true
+  state title = "Ready"
+  action toggle:
+    shown = !shown
+  action choose(value: string):
+    title = value
+  view:
+    column:
+      column:
+        button press=choose("North") testId="north":
+          text title
+      column:
+        button press=choose("South") testId="south":
+          text title
+      button "Toggle" press=toggle
+      if shown:
+        Counter()
+
+${counter}`, async page => {
+    await page.getByTestId('north').click();
+    expect(await text(page, 'south')).toBe('North');
+    await page.getByTestId('south').click();
+    expect(await text(page, 'north')).toBe('South');
+  });
+
+for (const [kind, field, target] of [
+  ['input', 'input aria-label=name', 'input'],
+  ['Markdown link', 'text "[Guide](https://example.com/)" markup="markdown"', 'a'],
+]) {
+  fragment(`a moved row keeps the focus on its ${kind} in a fragment`, 'moved-' + target,
+    `component App:
+  state flipped = false
+  action swap(key: string):
+    flipped = !flipped
+  view:
+    column:
+      for name in (flipped ? ["b", "a", "c"] : ["a", "b", "c"]) key=name:
+        ${field} testId=name keydown=swap
+`, async page => {
+      const row = page.getByTestId('b');
+      const control = await (target === 'a' ? row.getByRole('link') : row).elementHandle();
+      await control.focus();
+      await page.keyboard.press('x');
+      expect(await row.evaluate(node => node === node.parentElement.firstElementChild)).toBe(true);
+      expect(await control.evaluate(node => node.getRootNode().activeElement === node)).toBe(true);
+    });
+}
+
+fragment('a fragment records edits, presses and submits before activation in its own tree', 'record',
+  `component App:
+  state first = ""
+  state second = ""
+  state saved = ""
+  action write(value: string):
+    first = value
+  action change(value: string):
+    second = value
+  action save:
+    saved = saved + "save(" + first + second + ")"
+  action send:
+    saved = saved + "send(" + first + second + ")"
+  view:
+    column:
+      input value=first input=write submit=send aria-label="One"
+      input value=second input=change aria-label="Two"
+      button "Save" press=save
+      text saved testId="saved"
+`, async page => {
+    expect(await text(page, 'saved')).toBe('save(ab)send(cb)');
+    await press(page, 'Save');
+    expect(await text(page, 'saved')).toBe('save(ab)send(cb)save(cb)');
+  }, async page => {
+    const one = page.getByRole('textbox', {name: 'One'});
+    await page.getByRole('textbox', {name: 'Two'}).fill('b');
+    await one.fill('a');
+    await press(page, 'Save');
+    await one.fill('c');
+    await one.press('Enter');
+    expect(await text(page, 'saved')).toBe('');
+  });
+
+fragment('a fragment mounts the rows of a resource in its own tree', 'resource-rows',
+  `source names() -> string[]:
+  url "https://site.example/names"
+component App:
+  resource rows = names() as shape string[] else empty()
+  view:
+    column:
+      for name in rows key=name:
+        input aria-label=name
+`, async page => {
+    await page.getByRole('textbox', {name: 'One'}).waitFor();
+  });
+
+for (const [kind, routes] of [['tab', tabbed(requested)], ['page', requested]]) {
+  published(`a ${kind} that opened the site keeps the label of its button`,
+    'returning-' + kind, doubled(routes.replace(' render=request', '')
+      + sections('', '        text `${double}` testId="row"')), '/',
+    async page => {
+      await page.getByRole('link', {name: 'Second'}).click();
+      await heading(page, 'Second');
+      await page.getByRole('link', {name: 'Home'}).click();
+      await heading(page, 'Home');
+      await page.getByRole('button', {name: 'Next', exact: true}).click();
+      await page.getByRole('link', {name: 'Second'}).click();
+      await heading(page, 'Second');
+      expect(await rows(page)).toEqual(['2']);
+    });
+}
+
+for (const [kind, panes] of [
+  ['stack', `      for t in nav.tabs key=t.name:
+        for entry in t.stack key=entry.id:
+          column navigationKey=\`\${entry.id}\`:
+            input aria-label=entry.name testId=entry.name`],
+  ['fixed', `      column navigationKey="0":
+        text \`Home \${count}\`
+        input aria-label="Home" testId="home"`],
+]) {
+  published(`a covered tab keeps its field when the other tab loads with a ${kind} pane`,
+    'covered-' + kind, doubled(tabbed(requested).replace(' render=request', '')
+      + sections(panes, '        text `${double}` testId="row"')), '/',
+    async page => {
+      const field = page.getByTestId('home');
+      await field.fill('typed draft');
+      await page.getByRole('link', {name: 'Second'}).click();
+      await heading(page, 'Second');
+      await page.getByRole('link', {name: 'Home'}).click();
+      await heading(page, 'Home');
+      expect(await field.inputValue()).toBe('typed draft');
+    });
+}
+
+const sharedEntry = input => requested.replace(' render=request', '') + sections(`      text top(nav).${input}
+      Entry(label="One")
+      Entry(label="Two")`, '') + `component Entry(label: string):
+  view:
+    column:
+      text label
+      input aria-label=label
+`;
+const keepDrafts = names => async page => {
+  const fields = page.getByRole('textbox');
+  await fields.nth(0).fill('first');
+  await fields.nth(1).fill('second');
+  for (const name of names) {
+    await page.getByRole('link', {name}).click();
+    await heading(page, name);
+    expect(await fields.evaluateAll(nodes => nodes.map(node => node.value)))
+      .toEqual(['first', 'second']);
+  }
+};
+published('typed text in a component that two pages share stays after a link when a page shows its fragment',
+  'shared-entry', sharedEntry('fragment'), '/', keepDrafts(['Second', 'Home']));
+published('typed text in a component shared with a path parameter page stays after a link',
+  'shared-path', sharedEntry('params.id').replace('"/second"', '"/second/:id"')
+    .replace('href="/second"', 'href="/second/7"'),
+  '/second/7', keepDrafts(['Home', 'Second']));
+
+for (const data of [false, true]) {
+  const routes = data ? `source names(id: string) -> string[]:
+  url "https://site.example/names/{id}"
+` + requested.replace(' render=request', '') : requested;
+  test(`an automatic menu keeps the script policy of ${data ? 'data' : 'request'} regions`, async () => {
+    const {site, regions} = publish('region-menu-' + data, routes + `component App:
+${data ? '  resource items = names(top(nav).name)' : ''}
+  state count = 0
+  action next:
+    count = count + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      button "Open" popovertarget="menu"
+      column id="menu" role="menu" popover="auto" aria-label="Menu":
+        button "Next" role="menuitem" press=next
+      text count.toString()
+      if top(nav).name == "home":
+        link "Second" href="/second"
+${data ? '      for item in items key=item:\n        text item' : ''}
+`);
+    expect(regions.data === true).toBe(data);
+    expect(regions.policies['index.html']).toBeDefined();
+    for (const [file, policy] of Object.entries(regions.policies)) {
+      const html = await Bun.file(join(site, file)).text();
+      expect(Object.keys(importMap(html).integrity).length).toBeGreaterThan(0);
+      expect(policy).toBe(policyOf(html));
+    }
+  });
+}
+
+const opened = (page, id) => page.getByTestId(id)
+  .evaluate(node => node.matches(':popover-open'));
+
+for (const [kind, opener, action] of [
+  ['popovertarget', 'popovertarget="more"', ''],
+  ['showPopover', 'id="opener" press=reveal', '  action reveal:\n    showPopover("more", source="opener")'],
+]) {
+  published(`Tab leaves a menu opened during parsing with ${kind}`, 'early-' + kind,
+    `component App:
+  state count = 0
+${action}
+  action pick:
+    count = count + 1
+  view:
+    column:
+      button "Menu" popovertarget="menu"
+      column id="more" popover="auto" role="menu" aria-label="More" testId="more":
+        button "Three" role="menuitem" press=pick
+      column id="menu" popover="auto" role="menu" aria-label="Menu" testId="menu":
+        button "One" role="menuitem" press=pick
+        button "More" role="menuitem" ${opener}
+      button "After" press=pick
+`, null,
+    async (page, mode, html) => {
+      const url = 'https://site.example/';
+      await page.route(url, route => route.fulfill({contentType: 'text/html', body: ''}));
+      await page.goto(url);
+      const at = html.lastIndexOf('<script');
+      expect(at).toBeGreaterThan(0);
+      // Pause after activation, before the script that sets the menu tab stops.
+      await page.evaluate(start => { document.open(); document.write(start); }, html.slice(0, at));
+      await press(page, 'Menu');
+      await page.getByRole('menuitem', {name: 'More'}).click();
+      await page.evaluate(end => { document.write(end); document.close(); }, html.slice(at));
+      // The inner menu precedes its opener in the document.
+      await page.waitForFunction(() =>
+        document.querySelector('[data-testid=more] [role=menuitem]').tabIndex === 0);
+      await page.getByRole('menuitem', {name: 'More'}).focus();
+      await page.keyboard.press('Tab');
+      expect(await page.getByTestId('more').evaluate(n => n.contains(document.activeElement))).toBe(true);
+      expect([await opened(page, 'menu'), await opened(page, 'more')]).toEqual([true, true]);
+      await page.getByRole('menuitem', {name: 'One'}).focus();
+      await page.keyboard.press('Shift+Tab');
+      expect(await opened(page, 'menu')).toBe(false);
+    });
+}

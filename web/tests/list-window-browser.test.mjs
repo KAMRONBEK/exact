@@ -351,7 +351,7 @@ function seed(port, mode, name, pivot, substitute, source = '') {
 const measuredSeed = (...args) => seed(...args, '-variable');
 test('a full-band seed fails the mounted-row acceptance after publication', async () => {
   const port = 'document', mode = 'release';
-  seed(port, mode, 'full', /const end=Math\.min\(rows\.length,Math\.max\(first,[^;]+;/, 'const end=rows.length;');
+  seed(port, mode, 'full', /end=Math\.min\(rows\.length,Math\.max\(first,[^;]+;/, 'end=rows.length;');
   expect(await rejectionMessage(withPage(port, mode, page => counts(page, port, mode), '-full'))).toMatch('mount bound for 24 rows');
 });
 

@@ -63,7 +63,17 @@ fn run_presenter(provider: api::Provider, commands: bool) -> Result<(), String> 
     }
     options.entry = entry;
     window(app.name.clone(), options, move |font, channels| {
-        run(data_dir(&app)?, app, plan, catalogue, font, channels, dev)
+        run(
+            data_dir(&app)?,
+            app,
+            plan,
+            catalogue,
+            font,
+            channels,
+            dev,
+            #[cfg(feature = "notifications")]
+            None,
+        )
     })
 }
 
@@ -167,6 +177,7 @@ pub(super) fn run(
     font: text::Font,
     channels: worker::Channels,
     dev: bool,
+    #[cfg(feature = "notifications")] services: Option<crate::providers::Services>,
 ) -> Result<(), String> {
     let Ok(Action::Size(w, h)) = channels.events.recv() else {
         return Ok(());
@@ -178,8 +189,14 @@ pub(super) fn run(
     let Some(mut session) = startup.connect(&app, envelope, path, font, dev)? else {
         return Ok(());
     };
-    #[cfg(feature = "script")]
+    #[cfg(any(feature = "script", feature = "notifications"))]
     let calls = match app.payload {
+        #[cfg(feature = "notifications")]
+        Some(api::Payload::Providers(_)) => Some(script::CollectionCalls::linked(
+            services.ok_or("Missing Linux collection providers")?,
+            channels.input.clone(),
+        )),
+        #[cfg(feature = "script")]
         Some(api::Payload::DeviceScript(_, module)) => Some(script::CollectionCalls::open(
             session.engine.0.engine().plan(),
             module,
@@ -200,7 +217,7 @@ pub(super) fn run(
     engine.resize(viewport(size));
     let mut host = Device {
         wall: timed.then_some(wall),
-        #[cfg(feature = "script")]
+        #[cfg(any(feature = "script", feature = "notifications"))]
         calls,
         session,
         input: channels.input.clone(),
@@ -256,7 +273,7 @@ pub(super) struct Display {
 
 struct Device {
     wall: Option<WallPoll>,
-    #[cfg(feature = "script")]
+    #[cfg(any(feature = "script", feature = "notifications"))]
     calls: Option<script::CollectionCalls<exact_engine_origin::Capability>>,
     session: Started<Local>,
     input: Sender<Action>,
@@ -293,7 +310,7 @@ impl Backend for Device {
         self.settle()
     }
     fn settle(&mut self) -> Result<(), String> {
-        #[cfg(feature = "script")]
+        #[cfg(any(feature = "script", feature = "notifications"))]
         if let Some(calls) = &mut self.calls {
             calls.drain(|capability, reply| {
                 self.session.engine.0.deliver(&capability, reply);
@@ -302,7 +319,7 @@ impl Backend for Device {
         self.session.pump();
         while self.session.engine.0.run() != Verdict::Idle {}
         self.session.post_released();
-        #[cfg(feature = "script")]
+        #[cfg(any(feature = "script", feature = "notifications"))]
         if let Some(calls) = &mut self.calls {
             use exact_engine_api::Calls;
             calls.dispatch(self.session.engine.0.take_calls());
@@ -348,7 +365,7 @@ impl Backend for Device {
         events: &Receiver<Action>,
         #[cfg(feature = "commands")] _: &super::windows::Ticket,
     ) -> Result<(), String> {
-        #[cfg(feature = "script")]
+        #[cfg(any(feature = "script", feature = "notifications"))]
         drop(self.calls);
         let notify = self.input;
         let closing = self.session.begin_close(move || {
@@ -659,6 +676,11 @@ impl Display {
                 *size = worker::dimensions(w, h)?;
                 engine.resize(viewport(*size));
                 self.dirty = true;
+                return Ok(());
+            }
+            #[cfg(feature = "notifications")]
+            Action::Reminder(url) => {
+                reminders::open(engine, &url);
                 return Ok(());
             }
             Action::Back(_) => {

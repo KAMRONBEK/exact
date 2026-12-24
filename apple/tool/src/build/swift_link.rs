@@ -390,6 +390,7 @@ pub(super) struct SwiftFlags {
 }
 
 pub(super) struct SwiftLinkInputs<'a> {
+    pub share_bytecode: Option<&'a [u8]>,
     pub shared_host: bool,
     pub app: &'a str,
     pub app_dir: &'a Path,

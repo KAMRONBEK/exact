@@ -1,8 +1,12 @@
 //! Decode one HEIC or AVIF still with the codecs installed in Windows.
 use exact_linux_api::Raster;
 use windows::{
-    core::Result,
-    Win32::{Foundation::E_INVALIDARG, Graphics::Imaging::*, System::Com::*},
+    core::{Error, Result, HRESULT},
+    Win32::{
+        Foundation::{E_INVALIDARG, RPC_E_CHANGED_MODE},
+        Graphics::Imaging::*,
+        System::Com::*,
+    },
 };
 
 /// The `ftyp` box names the brand at byte eight. A JPEG segment can hold the
@@ -24,13 +28,22 @@ fn target((w, h): (u32, u32), limit: u16) -> Option<(u32, u32)> {
         .then(|| super::scaled((w, h), limit))
 }
 
+/// Whether the thread entered an apartment, which it must then leave.
+fn entered(started: HRESULT) -> Result<bool> {
+    if started == RPC_E_CHANGED_MODE {
+        return Ok(false);
+    }
+    let named = |e: Error| Error::new(e.code(), format!("COM did not start: {}", e.message()));
+    started.ok().map(|()| true).map_err(named)
+}
+
 /// The scaled pixels and the upright size of the frame before scaling.
 pub(super) fn decode(bytes: &[u8], limit: u16) -> Result<(Raster, u32, u32)> {
     // SAFETY: `frame` releases every interface before CoUninitialize, and its
     // stream borrows `bytes` only until then. A thread already in another
     // apartment can use the codecs from there.
     unsafe {
-        let entered = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+        let entered = entered(CoInitializeEx(None, COINIT_MULTITHREADED))?;
         let result = frame(bytes, limit);
         if entered {
             CoUninitialize();

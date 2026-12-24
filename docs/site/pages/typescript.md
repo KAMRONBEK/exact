@@ -402,7 +402,7 @@ ibex gives a call two seconds to run, with a [fresh deadline after a local opera
 
 Without the tools, `exact check ios` still checks the Contract and grants. It warns that it skipped `app.ts` and exits 0 if there are no errors. `exact check ios --strict` fails on that warning. An app with `dataActor` requires the tools even without `--strict`.
 
-Without the tools, the web still builds the Words example and reports `web.ts-check-skipped`. Both `exact check macos` and `exact check linux` fail with `contract-ts-tools-missing` for any `app.ts`. The `exact test` command needs the tools for imports and for public settings. It runs a single-file `app.ts` inline when the app uses neither.
+Without the tools, the web still builds the Words example and reports `web.ts-check-skipped`. Both `exact check macos` and `exact check linux` fail with `contract-ts-tools-missing` for any `app.ts`. `exact check windows` needs the tools when the Contract calls a function of `app.ts`. The `exact test` command needs the tools for imports and for public settings. It runs a single-file `app.ts` inline when the app uses neither.
 
 ## Read a public setting
 

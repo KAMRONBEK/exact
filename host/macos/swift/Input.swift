@@ -25,7 +25,7 @@ extension SessionView {
     let first = forward ? firstContentStop : lastContentStop
     let last = forward ? lastContentStop : firstContentStop
     let wrap = view === self || view === routeSheets.front?.contentView || view === last
-    if wrap || (view is SceneControlView && view.nextKeyView != nil) {
+    if wrap || ((view is SceneControlView || isMacRouteDivider(view)) && view.nextKeyView != nil) {
       let neighbor = forward ? view.nextKeyView : view.previousKeyView
       guard let target = wrap ? first : neighbor, target.window === owner, target.canBecomeKeyView
       else { return false }
@@ -72,6 +72,7 @@ extension SessionView {
       ranked.sort { $0.rank < $1.rank }
       focusables.insert(contentsOf: ranked.map(\.view), at: 0)
     }
+    routeDividers.appendStops(to: &focusables, in: owner)
     firstContentStop = focusables.first
     lastContentStop = focusables.last
     let root = owner === window ? self : owner.contentView
@@ -108,7 +109,7 @@ extension SessionView {
     if let motion { pointerInput.moved(self, motion, hit) }
     interest.update(self, hit, keyboard: false)
     updateHover(hit)
-    if let cursor = pointerInput.cursor(hit) {
+    if let cursor = pointerInput.cursor(hit) ?? macRouteDividerCursor(hit) {
       currentCursor = cursor
     } else if hit == nil {
       // Leave the cursor of a toolbar or another window alone.
@@ -213,7 +214,7 @@ extension SessionView {
   }
 
   @discardableResult
-  func dispatchMacKeyEvent(_ event: NSEvent) -> Bool {
+  func dispatchMacKeyEvent(_ event: NSEvent, toWorld: Bool = true) -> Bool {
     editorIdle.activity()
     // AppKit can forward a key the native editor did not consume.
     if editorData.delivered === event { return true }
@@ -236,7 +237,7 @@ extension SessionView {
         return true
       }
     }
-    return forwardMacWorldKey(self, event: event, down: true)
+    return toWorld && forwardMacWorldKey(self, event: event, down: true)
   }
 
   // Hidden commands have no layout. AppKit sizes native toolbar items separately.
@@ -278,7 +279,11 @@ extension SessionView {
     var mouseValue = ""
     if macMouseValues, let mouse {
       let p = pointerRoot.convert(mouse.locationInWindow, from: nil)
-      mouseValue = "\(p.x),\(p.y),\(macMouseModifiers(mouse)),\(mouse.clickCount)"
+      guard let view = views[id] else { return false }
+      let (owner, box) = (view as? SceneLinkTextView)?.inlineBox ?? (view, view.bounds)
+      let local = owner.convert(mouse.locationInWindow, from: nil)
+      mouseValue =
+        "\(p.x),\(p.y),\(macMouseModifiers(mouse)),\(mouse.clickCount),\(local.x - box.minX),\(local.y - box.minY)"
     }
     if macosHasDialogs && handleAppDialogPress(self, id, snapshot, mouseValue) { return true }
     if macosHasHrefs && followAppHref(self, id, snapshot) { return true }
@@ -365,7 +370,8 @@ extension NSWindow {
     else { return false }
     let atRoot = firstResponder === self || firstResponder === root
     guard let origin = atRoot ? root : firstResponder as? NSView,
-      atRoot || origin is SceneControlView || macTabFocusNode(origin) != nil
+      atRoot || origin is SceneControlView || isMacRouteDivider(origin)
+        || macTabFocusNode(origin) != nil
     else { return false }
     if atRoot && host.dispatchMacKeyEvent(event) { return true }
     if event.modifierFlags.contains(.shift) {

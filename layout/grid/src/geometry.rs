@@ -523,7 +523,9 @@ impl ItemGeometry {
         measure: bool,
         calc: &CalcTable,
     ) -> Result<Self, UnitDiagnostic> {
-        let block_basis = (!measure).then_some(area[1].1);
+        // A caption is a block outside the rows (CSS Tables 3 §3.3), so its height is automatic.
+        let caption = item.0.part == Some(BoxPart::TableCaption);
+        let block_basis = (!measure && !caption).then_some(area[1].1);
         Self::with_block_basis(parent, item, area, measure, block_basis, calc)
     }
 
@@ -540,6 +542,7 @@ impl ItemGeometry {
         let (style, measured) = item;
         let ratio = AspectRatio::preferred(style.aspect_ratio)?;
         let orthogonal = parent.writing.mode.is_vertical() != style.writing.mode.is_vertical();
+        let caption = style.part == Some(BoxPart::TableCaption);
         let alignments = [0, 1].map(|axis| item_alignment(parent_style, style, axis));
         let mut align = alignments.map(|(align, _)| align);
         // Row lanes stack their items along the inline axis, where one only fills the space
@@ -608,7 +611,7 @@ impl ItemGeometry {
                 space.ignore_own_size[child_axis] = sized;
                 space.ignore_own_bounds[child_axis] = sized;
             } else if stretch
-                && !margin[grid_axis].contains(&None)
+                && (caption && grid_axis == 0 || !margin[grid_axis].contains(&None))
                 && style.size[child_axis] == LengthValue::Auto
             {
                 let edges = box_edges(style, space.padding_basis(), calc)?;
@@ -626,8 +629,8 @@ impl ItemGeometry {
                     }
                 }
                 let definite = child_axis == 0
-                    || style.part != Some(BoxPart::TableCell)
-                    || style.has_cell_height(calc);
+                    || !caption
+                        && (style.part != Some(BoxPart::TableCell) || style.has_cell_height(calc));
                 space.fixed[child_axis] = Some((size.min(max).max(min), Definite(definite)));
             }
             space.available[child_axis] = Available::Definite(available_size);

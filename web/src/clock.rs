@@ -226,7 +226,21 @@ pub(crate) fn wire(
         }
         helper.push_str(&frame);
     }
-    helper.push_if(instances, include_str!("clock-instances.js"));
+    if instances {
+        let mut rows = String::from(include_str!("clock-instances.js"));
+        let own = || plan.timers.iter().skip(root);
+        if own().any(|t| t.keyed) {
+            rows.patch("JSON.stringify(k)", "clockKey(k)")?;
+            rows.push_str("function clockKey(k){if(typeof k[0]==='number'&&!Number.isFinite(k[0]))throw Error('NonFiniteKey: use a finite number for the key of a task');return JSON.stringify(k);}");
+        }
+        // The root's change tasks run first. Give the changes of one commit the same time.
+        if own().any(|t| t.change) && plan.timers.iter().take(root).any(|t| t.change) {
+            rows.patch("const n = c.now();", "const n = clockAt = c.now();")?;
+            helper.patch("const n=c.now();", "const n=clockAt??c.now();clockAt=null;")?;
+            rows.push_str("let clockAt;");
+        }
+        helper.push_str(&rows);
+    }
     let origin = optional(reads_clock, || {
         format!(
             concat!(

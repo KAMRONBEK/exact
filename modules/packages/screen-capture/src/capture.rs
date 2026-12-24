@@ -8,7 +8,7 @@ use windows::{
     core::{factory, w, Error, Result, BOOL},
     Graphics::Capture::{GraphicsCaptureItem, GraphicsCaptureSession},
     Win32::{
-        Foundation::{E_ABORT, E_ACCESSDENIED, E_FAIL, LPARAM, POINT, RECT},
+        Foundation::{E_ABORT, E_ACCESSDENIED, E_FAIL, HWND, LPARAM, POINT, RECT},
         Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR},
         System::WinRT::{
             Graphics::Capture::IGraphicsCaptureItemInterop, RoInitialize, RoUninitialize,
@@ -92,10 +92,11 @@ impl<T> Drop for Capture<T> {
 pub struct Consent(());
 
 impl Consent {
-    pub fn request(grants: &GrantSet) -> Result<Self> {
-        Self::authorize(grants, || unsafe {
+    /// Call on the thread of `owner`, the window that asks. The question stays in front of it.
+    pub fn request(grants: &GrantSet, owner: Option<HWND>) -> Result<Self> {
+        Self::authorize(grants, owner, |owner| unsafe {
             MessageBoxW(
-                None,
+                owner,
                 w!("Allow this app to take one screenshot of every display and read the pointer position on your next capture action?"),
                 w!("Capture all displays"),
                 MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION,
@@ -103,10 +104,14 @@ impl Consent {
         })
     }
 
-    fn authorize(grants: &GrantSet, ask: impl FnOnce() -> MESSAGEBOX_RESULT) -> Result<Self> {
+    fn authorize(
+        grants: &GrantSet,
+        owner: Option<HWND>,
+        ask: impl FnOnce(Option<HWND>) -> MESSAGEBOX_RESULT,
+    ) -> Result<Self> {
         grant(grants)?;
         // A dialog that could not open answers 0.
-        (ask() == IDYES)
+        (ask(owner) == IDYES)
             .then_some(Self(()))
             .ok_or_else(|| Error::new(E_ACCESSDENIED, "Screen capture declined"))
     }
@@ -208,15 +213,25 @@ fn monitors() -> Result<Vec<Monitor>> {
         BOOL(1)
     }
     let mut list = Vec::<Monitor>::new();
-    unsafe {
+    let whole = unsafe {
         EnumDisplayMonitors(
             None,
             None,
             Some(visit),
             LPARAM(&mut list as *mut _ as isize),
         )
+    };
+    listed(whole, list)
+}
+
+/// `visit` ends the list at a display that it cannot use, and Windows then has no error to give.
+fn listed(whole: BOOL, list: Vec<Monitor>) -> Result<Vec<Monitor>> {
+    if !whole.as_bool() {
+        return Err(Error::new(
+            E_FAIL,
+            "Windows could not list the displays. Retry capture",
+        ));
     }
-    .ok()?;
     if list.is_empty() {
         return Err(Error::new(E_FAIL, "Connect a display and retry capture"));
     }

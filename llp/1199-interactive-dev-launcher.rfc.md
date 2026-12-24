@@ -141,6 +141,7 @@ Add a dedicated interactive simulator module in `exact-apple-tool`, keeping `app
     7. Pump the transport and call `take()` to present the first frame and arm live wakes.
   - In `ScreenController.viewDidLayoutSubviews()` under `#if RESIDENT`:
     - If `--host-socket <path>` is present, run the listener. For `OpenLive`, lend the monotonic clock before opening so mount timers and `performanceNow()` share a time base. Refuse a failed clock setup. Presenting the opening frame arms the native wake. The listener and its clock choice belong to the development build.
+    - Only a live listener with an active frame span installs a display link. It samples in common run loop modes through tracking, records its callback cost separately and prepares JSON after invalidating the link. A stop or disconnect releases the observer. More than 7,200 complete intervals or loss of the tracked view invalidates the span. A short or invalid span returns a refusal with a remedy (LLP 1172.025 A2a).
     - Else if `--interactive` is in `CommandLine.arguments`, call `first.openInteractive(location)` (where `location` defaults to `"exact3:///"`).
 - **Scope and honest capability boundaries:**
   - Before stamping a launch or reload, `exact dev` runs `Resident::preflight_interactive("dev-interactive", app)`. An initial `exact dev ios` refusal returns `dev.refused`. A shortcut or reload reports the error on standard error. If preflight refuses a reload, the current app keeps running. The next edit repeats the check.

@@ -18,3 +18,6 @@ component App
       scroll testId="s" scroll=moved height=300
         for i in range(10) key=i
           text `${i}` height=300 flex-shrink=0
+      scroll testId="hidden" height=60 opacity=0
+        text "Hidden" height=300
+      textarea value="one" testId="notes" aria-label="Notes" height=80

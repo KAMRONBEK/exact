@@ -77,7 +77,9 @@ impl Cache {
             dir.mode(0o700);
         }
         dir.recursive(true).create(&self.root)?;
+        // Windows locks no file that is open only for appending.
         let lock = File::options()
+            .read(true)
             .create(true)
             .append(true)
             .open(self.root.join(name))?;

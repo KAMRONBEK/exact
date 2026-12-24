@@ -572,11 +572,11 @@ final class Typist: ExactNativeInstance {
         "press:locked",
         "press:Step",
         "wait-for:playtest",
-        "wait-for:playtest:5001",
+        "wait-for:playtest:60001",
         "wait-for::25",
     ];
     let early = run(&format!(
-        "press:playtest;wait-for:locked:5000;{}",
+        "press:playtest;wait-for:locked:60000;{}",
         misses.join(";")
     ));
     let ready = run("press:playtest;wait-for:Step:2000;press:Step");

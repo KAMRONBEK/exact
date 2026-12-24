@@ -135,19 +135,21 @@ fn svg_tint_style(
 /// (`component_def_timers`, `clock-instances.js`): the clock reads each gate, key and
 /// delay before the turn commits and arms the instance's row as it arms the root's.
 fn def_timers(
+    body: &str,
     plan: &Plan,
     def: exact_plan::ComponentDefsId,
     scope: &Scope,
     census: &mut Census,
 ) -> Result<String, String> {
     let Some(row) = plan.component_def_timers.iter().find(|r| r.def == def) else {
-        return Ok(String::new());
+        return Ok(format!("return {body}"));
     };
     let &(owner, _) = plan
         .local_slots(plan.component_def(def).arm)
         .first()
         .ok_or("a def's timers need its local state")?;
-    let mut out = format!("const $o=routeLocal({owner},k).identity;");
+    let mut out = String::new();
+    let mut places = String::new();
     for index in row.timers.start..row.timers.start + row.timers.len {
         let t = &plan.timers[index as usize];
         let site = format!("def_timer:{index}");
@@ -182,13 +184,21 @@ fn def_timers(
             plan.component_name(def),
             plan.str(t.name)
         ));
+        // A child in the body mounts after this instance. Hold its place in the order.
+        places.push_if(
+            plan.component_def_timers.len() > 1,
+            &format!("clockDraft.has(k+':t{index}')||clockDraft.set(k+':t{index}');"),
+        );
         out.push_str(&format!(
             "clockTask($o,k+':t{index}',{name},{interval},{},{},()=>({gate})?[{key}]:null,{delay},()=>{{{sample}{action}}});",
             !t.once && !t.frame,
             t.frame
         ));
     }
-    Ok(out)
+    // The body initializes local state, including initializers that read props.
+    Ok(format!(
+        "{places}const $view={body};const $o=routeLocal({owner},k).identity;{out}return $view"
+    ))
 }
 
 /// Emit one curried action-prop callback for a `component_use_actions` row.
@@ -371,13 +381,7 @@ pub(crate) fn emit_use_call(
         // Emit def-local derives (if any) as local `const _d<k>=...;` bindings or lazy thunks
         // when read inside the body; expressions evaluate them via `expr::lower` in `def_scope`.
         let body = emit_body(plan, def.arm, census, &def_scope, split)?;
-        let timers = def_timers(plan, u.def, &def_scope, census)?;
-        // The body initializes local state, including initializers that read props.
-        let body = if timers.is_empty() {
-            format!("return {body}")
-        } else {
-            format!("const $view={body};{timers}return $view")
-        };
+        let body = def_timers(&body, plan, u.def, &def_scope, census)?;
         let mut params = String::from("k");
         params.push_if(has_props, ",$p");
         params.push_if(has_actions, ",$f");

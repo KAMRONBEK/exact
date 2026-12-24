@@ -154,3 +154,66 @@ component App
     );
     assert!(field.contains("urlEncode("), "{field}");
 }
+
+#[test]
+fn selection_count_indexes_the_selection_in_plain_and_metered_scripts() {
+    let src = r#"component App:
+  state visible: number[256] = []
+  state selected: number[256] = []
+  derive count = visible.filter(id => selected.includes(id)).length
+  view:
+    text count.toString()
+"#;
+    let raw = contract::compile(src).unwrap();
+    let plan = crate::plan::Plan::new(&raw);
+    let code = raw.derives[0].body;
+    let plain = super::expr(&plan, code).unwrap();
+    let metered = super::lower(
+        &plan,
+        code,
+        &super::Scope {
+            page: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let run = crate::tests::bun::run(&format!(
+        r#"
+const s0 = Array.from({{length:256}}, (_,i)=>i), s1 = s0.map(i=>i+256);
+let pageSteps = 512, kept = 0;
+function pageSize() {{ kept++; }}
+function count() {{ return {metered} }}
+if (count() !== 0) throw Error('disjoint pages');
+pageSteps--;
+try {{ count(); throw Error('undercharged'); }}
+catch(e) {{ if(e.message !== 'IterationLimit') throw e; }}
+s0.splice(0,256,NaN,-0,2,2,8);
+s1.splice(0,256,2,NaN,2,0);
+s1.includes = () => {{ throw Error('rescanned'); }};
+if ({plain} !== 4 || count() !== 4 || kept !== 4) throw Error('membership');
+"#
+    ));
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+#[test]
+fn selection_count_shares_a_length_with_another_branch() {
+    let source = r#"component App:
+  state visible = ["a", "b", "b"]
+  state selected = ["b", "b"]
+  state all = false
+  derive count = (all ? visible : visible.filter(id => selected.includes(id))).length
+  view:
+    text count.toString()
+"#;
+    let raw = contract::compile(source).unwrap();
+    let js = super::expr(&crate::plan::Plan::new(&raw), raw.derives[0].body).unwrap();
+    let run = crate::tests::bun::run(&format!(
+        "const s0=['a','b','b'],s1=['b','b'],read=s2=>{js};console.log(read(false),read(true))"
+    ));
+    assert_eq!(run.stdout, b"2 3\n", "{js}");
+}

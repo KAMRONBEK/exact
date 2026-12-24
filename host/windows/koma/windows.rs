@@ -35,7 +35,8 @@ impl Sources for App {
     fn shortcut_registered(&mut self) -> Result<(), String> {
         let grants =
             AppGrantPolicy::parse_json(include_str!("../../../apps/koma/grants.json"))?.app;
-        let consent = Consent::request(&grants).map_err(|e| e.to_string())?;
+        // The window is not shown yet, so the question stands alone.
+        let consent = Consent::request(&grants, None).map_err(|e| e.to_string())?;
         self.start = Some(Box::new(move |reply| {
             let capture = consent
                 .capture_with(&grants, reply.deliver())

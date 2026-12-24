@@ -22,6 +22,10 @@ function windowPageRows(view,keyFn,emit,site,nodeKey,regionId){
   }
   // A refused draft leaves both the key ordinals and their byte count unchanged.
   const rows=Object.create(Array.prototype);
+  /*section-roles{*/rows.projectSection=project=>{
+    const original=emit;
+    emit=(...args)=>original(...args).map(project);
+  };/*}else{*//*}section-roles*/
   rows.length=length;
   rows._page=table;
   rows._parent=parentKey;

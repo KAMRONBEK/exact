@@ -100,6 +100,16 @@ fn progressive_blur_fades_behind_a_sharp_foreground() {
             "context.setFillColor(UIColor.clear",
             "the blur lost the glass under it",
         ),
+        (
+            "context.addPath(effect.outline)",
+            "context.addPath(layer.outline)",
+            "the blur squared the glass under it",
+        ),
+        (
+            "(layer.delegate as? UIVisualEffectView)?.outline ?? layer.outline",
+            "layer.outline",
+            "the blur took red from outside the glass",
+        ),
     ] {
         assert_eq!(blur.matches(find).count(), 1, "{find}");
         let run = progressive_blur_probe(&blur.replace(find, replace));

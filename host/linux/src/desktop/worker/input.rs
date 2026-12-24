@@ -126,6 +126,8 @@ pub(in crate::desktop) enum Action {
     Active(bool),
     #[cfg(feature = "commands")]
     Open(u64, String),
+    #[cfg(feature = "notifications")]
+    Reminder(String),
     Presented(u64),
     Appearance(appearance::System),
     Image(String, u64, Option<api::Raster>),

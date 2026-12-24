@@ -372,7 +372,12 @@ impl WorkerCore {
                                     ..
                                 }
                         );
-                    #[cfg(any(exact_mac_selection, exact_mac_replacements, exact_composition))]
+                    #[cfg(any(
+                        exact_mac_selection,
+                        exact_mac_replacements,
+                        exact_composition,
+                        exact_select_control
+                    ))]
                     {
                         self.requests.input_through = Some(_sequence);
                     }
@@ -1264,16 +1269,15 @@ impl WorkerSession {
         #[cfg(any(exact_host_appkit, test))]
         let editing = match input {
             Event::Text { .. } => true,
-            #[cfg(all(exact_native, exact_composition))]
-            Event::Native {
-                kind: exact_scene::NativeEvent::CompositionEnd,
-                ..
-            } => true,
-            #[cfg(all(exact_native, exact_mac_replacements))]
-            Event::Native {
-                kind: exact_scene::NativeEvent::RangeReplacement,
-                ..
-            } => true,
+            #[cfg(exact_native)]
+            Event::Native { kind, request, .. } => match kind {
+                exact_scene::NativeEvent::ControlChange => {
+                    cfg!(exact_select_control) && request == exact_scene::Kind::Select as u64
+                }
+                exact_scene::NativeEvent::CompositionEnd => cfg!(exact_composition),
+                exact_scene::NativeEvent::RangeReplacement => cfg!(exact_mac_replacements),
+                _ => false,
+            },
             _ => false,
         };
         #[cfg(all(exact_native, exact_geometry_observers))]

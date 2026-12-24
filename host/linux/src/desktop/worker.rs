@@ -631,6 +631,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     host.input(action)?;
                     continue;
                 }
+                #[cfg(feature = "notifications")]
+                Action::Reminder(_) => {
+                    host.input(action)?;
+                    continue;
+                }
                 Action::End => {
                     #[cfg(feature = "transfers")]
                     if transfers.active() {

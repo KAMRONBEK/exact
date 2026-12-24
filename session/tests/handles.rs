@@ -499,3 +499,101 @@ fn pending_host_wait_does_not_resurrect_closed_host_or_duplicate_start_open() {
         "the single host must close cleanly without leaks"
     );
 }
+
+fn verify_app(name: &str) -> support::Scratch {
+    let scratch = support::Scratch::new(name);
+    let app = &scratch.0;
+    std::fs::write(
+        app.join("app.contract"),
+        "component App:\n  view:\n    text \"Ready\"\n",
+    )
+    .unwrap();
+    scratch
+}
+
+/// Simulate two five-second waits without slowing the test down.
+#[test]
+fn verify_waits_past_a_missed_wait_for_the_walks_own_verdict() {
+    use exact_session::api::{self, OpenVerdict, Reply};
+    let scratch = verify_app("verify-waits");
+    // On macOS `/tmp` is a link, and the client names its session after the real path.
+    let app = &scratch.0.canonicalize().unwrap();
+    let socket = exact_session::socket(&exact_session::default_dir(app).unwrap());
+    let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+    let walk = json!({"handle": "s/verify-1", "kind": "verify", "host": "hostless", "url": "",
+        "started_at_ms": 0, "state": "running", "stage": "walk", "stage_elapsed_ms": 0});
+    let done = OpenVerdict {
+        result: json!({"checkpoint": "0.0"}),
+        text: "the receipt".into(),
+        findings: vec![exact_diag::Diagnostic::new(
+            exact_diag::ids::VERIFY_FALSE,
+            "no",
+        )],
+    };
+    let replies = [
+        Ok(Answer::Handle(serde_json::from_value(walk).unwrap())),
+        Err(Refused::new(Code::Missed, "not within the bound")),
+        Err(Refused::new(Code::Missed, "not within the bound")),
+        Ok(Answer::OpenDone(done)),
+    ];
+    let session = std::thread::spawn(move || {
+        let (mut to, _) = listener.accept().unwrap();
+        let mut from = std::io::BufReader::new(to.try_clone().unwrap());
+        for (seq, result) in (1..).zip(replies) {
+            let request: api::Request = api::receive(&mut from).unwrap().unwrap();
+            if seq > 1 {
+                assert_eq!(
+                    request.op,
+                    Op::WaitHandle {
+                        handle: "s/verify-1".into(),
+                        within_ms: 5000,
+                    }
+                );
+            }
+            let reply = Reply {
+                seq,
+                checkpoint: "0.0".into(),
+                result,
+            };
+            api::send(&mut to, &reply).unwrap();
+        }
+    });
+    let output = std::process::Command::new(support::exact_binary())
+        .current_dir(app)
+        .args(["verify", "--json"])
+        .output()
+        .unwrap();
+    session.join().unwrap();
+    let progress = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(progress.matches("s/verify-1").count(), 2, "{progress}");
+    let outcome: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{outcome}");
+    assert_eq!(outcome["findings"][0]["id"], "verify.false");
+}
+
+#[test]
+fn a_terminal_interrupt_cannot_reach_the_walks_session() {
+    use rustix::process::{test_kill_process_group, Pid};
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    let scratch = verify_app("verify-interrupt");
+    let app = &scratch.0;
+    let client = Command::new(support::exact_binary())
+        .args(["verify", "--handle", "--json"])
+        .current_dir(app)
+        .process_group(0)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let group = Pid::from_raw(client.id() as i32).unwrap();
+    let output = client.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    // Ctrl-C targets the client's foreground process group. Probe it without sending a signal.
+    let remaining = test_kill_process_group(group);
+    let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let handle = response["result"]["handle"]["handle"].as_str().unwrap();
+    let receipt = support::exact(app, &["wait", handle, "--within", "30000"]).unwrap();
+    assert_eq!(receipt["exit_code"], 0, "{receipt}");
+    assert_eq!(remaining, Err(rustix::io::Errno::SRCH));
+}

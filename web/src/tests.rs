@@ -229,6 +229,24 @@ fn refusal_precedes_existing_output_and_invalid_mount_changes() {
 }
 
 #[test]
+fn a_fragment_looks_for_the_focus_in_its_own_tree() {
+    let rows =
+        "for k in (n > 0 ? [\"b\", \"a\"] : [\"a\", \"b\"]) key=k:\n        input aria-label=k";
+    let words = "text (n > 0 ? \"document.activeElement\" : \"\")";
+    for (body, asks) in [(rows, true), (words, false)] {
+        let source = format!(
+            "component App:\n  state n = 0\n  action step:\n    n = n + 1\n  view:\n    column:\n      button \"Step\" press=step\n      {body}\n"
+        );
+        let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+        (request.development, request.fragment) = (false, Some("mount".into()));
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert_eq!(html.contains("function focusHere("), asks, "{body}");
+        assert_eq!(html.contains("\"document.activeElement\""), !asks, "{body}");
+    }
+}
+
+#[test]
 fn shared_components_on_a_static_page_ship_no_script() {
     let source = r#"component App:
   view:

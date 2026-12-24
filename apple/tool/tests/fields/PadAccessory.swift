@@ -22,7 +22,7 @@ private final class PhoneField: UITextField {
     let field = PhoneField()
     let next = CommandLine.arguments.last!
     let done = UIBarButtonItem(barButtonSystemItem: .done, target: nil, action: nil)
-    for pad: UIKeyboardType in [.numberPad, .decimalPad] {
+    for pad: UIKeyboardType in [.numberPad, .decimalPad, .phonePad] {
       field.keyboardType = pad
       field.textContentType = nil
       field.returnKeyType = .next

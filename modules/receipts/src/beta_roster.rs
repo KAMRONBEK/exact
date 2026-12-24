@@ -1,4 +1,4 @@
-//! Locked 14-package Public Beta roster verification and 1.0 decentralized package
+//! Locked 15-package Public Beta roster verification and 1.0 decentralized package
 //! SHA-256 digest pinning (`LLP 1209.003` D1, D3).
 
 use crate::{HourlyModuleEvidence, SliceReceipt};
@@ -16,7 +16,7 @@ pub enum WebPolicy {
     SchemaDeclaredRefusal,
 }
 
-/// One row of the locked 14-package Public Beta roster (`LLP 1209.003` D1, amending `LLP 1207` D5).
+/// One row of the locked 15-package Public Beta roster (`LLP 1209.003` D1, amending `LLP 1207` D5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BetaPackageSpec {
     pub package_id: &'static str,
@@ -24,8 +24,8 @@ pub struct BetaPackageSpec {
     pub web_policy: WebPolicy,
 }
 
-/// The exact 14 Beta packages (6 `Attended`, 8 `Unattended`).
-pub const BETA_ROSTER: [BetaPackageSpec; 14] = [
+/// The exact 15 Beta packages (6 `Attended`, 9 `Unattended`).
+pub const BETA_ROSTER: [BetaPackageSpec; 15] = [
     BetaPackageSpec {
         package_id: "@exact/auth-session",
         receipt_class: ReceiptClass::Attended,
@@ -50,6 +50,11 @@ pub const BETA_ROSTER: [BetaPackageSpec; 14] = [
         package_id: "@exact/local-server",
         receipt_class: ReceiptClass::Unattended,
         web_policy: WebPolicy::SchemaDeclaredRefusal,
+    },
+    BetaPackageSpec {
+        package_id: "@exact/location",
+        receipt_class: ReceiptClass::Unattended,
+        web_policy: WebPolicy::E7Receipt,
     },
     BetaPackageSpec {
         package_id: "@exact/notifications",

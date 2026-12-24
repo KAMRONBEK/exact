@@ -959,6 +959,18 @@ func radiusScale(_ r: Radii, _ w: CGFloat, _ h: CGFloat) -> CGFloat {
   let y = max(r[0].1 + r[3].1, r[1].1 + r[2].1)
   return min(1, x > 0 ? w / x : 1, y > 0 ? h / y : 1)
 }
+extension SessionView {
+  /// The horizontal radii that fit the published box, clockwise from the top left.
+  func fittedCorners(_ id: UInt32) -> [CGFloat]? {
+    guard let size = snapshot?.node(id)?.frame.size,
+      let paint: ExactScenePaint = snapshot?.row(id, .paint)
+    else { return nil }
+    let radii = paintRadii(paint)
+    let scale = radiusScale(radii, size.width, size.height)
+    let fitted = radii.map { $0.0 * scale }
+    return fitted.contains { $0 > 0 } ? fitted : nil
+  }
+}
 func insetRadii(_ r: Radii, _ p: ExactScenePaint, _ scale: CGFloat) -> Radii {
   r.indices.map { i in
     let x = i == 0 || i == 3 ? p.left : p.right

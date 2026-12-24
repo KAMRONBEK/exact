@@ -124,7 +124,6 @@ pub struct SessionState<E: Engine> {
     pub(crate) window_io: window::WindowIo,
     #[cfg(not(exact_core_no_std))]
     clock_origin: Option<std::time::Instant>,
-    #[cfg(all(feature = "ibex-carrier", not(exact_core_no_std)))]
     uptime_at_zero: Option<f64>,
     output: String,
     settle: fn(&mut SessionLoader<E>),
@@ -189,7 +188,6 @@ impl<E: Engine> SessionState<E> {
             window_io: window::WindowIo::default(),
             #[cfg(not(exact_core_no_std))]
             clock_origin,
-            #[cfg(all(feature = "ibex-carrier", not(exact_core_no_std)))]
             uptime_at_zero: None,
             output: String::new(),
             settle: |_| {},
@@ -264,56 +262,42 @@ impl<E: Engine> SessionState<E> {
         }
     }
 
-    /// Apple schedules timers against uptime. Bundled app time starts near zero
-    /// because its wall clock already includes all time before launch.
+    /// Apple schedules timers against uptime, which counts from the device's start. The
+    /// session's clock counts from the launch, as `performanceNow()` does on every host: from
+    /// the session's creation where that was recorded, or else from the first clock lent.
     #[inline]
     pub fn resolve_uptime_anchor(
         &self,
-        _sample: impl FnOnce() -> f64,
-        _engine_now: f64,
+        sample: impl FnOnce() -> f64,
+        engine_now: f64,
     ) -> Result<f64, String> {
-        #[cfg(all(feature = "ibex-carrier", not(exact_core_no_std)))]
-        {
-            let sample = validate_live_clock_sample(_sample())?;
-            if let Some(base) = self.uptime_at_zero {
-                return Ok(base);
-            }
-            let elapsed = self
-                .clock_origin
-                .map_or(0., |origin| origin.elapsed().as_secs_f64() * 1000.)
-                .max(if _engine_now.is_finite() {
-                    _engine_now
-                } else {
-                    0.
-                });
-            Ok(sample - elapsed)
+        let sample = validate_live_clock_sample(sample())?;
+        if let Some(base) = self.uptime_at_zero {
+            return Ok(base);
         }
-        #[cfg(not(all(feature = "ibex-carrier", not(exact_core_no_std))))]
-        {
-            Ok(0.)
-        }
+        let elapsed = if engine_now.is_finite() {
+            engine_now
+        } else {
+            0.
+        };
+        #[cfg(not(exact_core_no_std))]
+        let elapsed = self.clock_origin.map_or(elapsed, |origin| {
+            elapsed.max(origin.elapsed().as_secs_f64() * 1000.)
+        });
+        Ok(sample - elapsed)
     }
 
     #[inline]
-    pub fn commit_uptime_anchor(&mut self, _base: f64) {
-        #[cfg(all(feature = "ibex-carrier", not(exact_core_no_std)))]
-        {
-            self.clock_origin
-                .get_or_insert_with(std::time::Instant::now);
-            self.uptime_at_zero.get_or_insert(_base);
-        }
+    pub fn commit_uptime_anchor(&mut self, base: f64) {
+        #[cfg(not(exact_core_no_std))]
+        self.clock_origin
+            .get_or_insert_with(std::time::Instant::now);
+        self.uptime_at_zero.get_or_insert(base);
     }
 
     #[inline]
     pub fn uptime_at_zero(&self) -> f64 {
-        #[cfg(all(feature = "ibex-carrier", not(exact_core_no_std)))]
-        {
-            self.uptime_at_zero.unwrap_or(0.)
-        }
-        #[cfg(not(all(feature = "ibex-carrier", not(exact_core_no_std))))]
-        {
-            0.
-        }
+        self.uptime_at_zero.unwrap_or(0.)
     }
 
     /// Borrow the session engine exclusively for one platform turn.
@@ -1212,6 +1196,8 @@ pub mod gestures;
 pub mod ibex_carrier;
 #[cfg(any(exact_mac_store, feature = "ibex-carrier"))]
 pub mod mac_calls;
+#[cfg(any(test, feature = "share-handler"))]
+mod share_handler;
 #[cfg(all(feature = "tier2-text", exact_core_product, exact_tier2_text))]
 pub mod tier2_text;
 #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]

@@ -299,7 +299,7 @@ component Choice(id: string, choose: action):
         let one = live.target("one").unwrap();
         let two = live.target("two").unwrap();
         for (flags, expected) in [(9, "oneMS17.5/9/2"), (6, "oneCA17.5/9/2")] {
-            live.dispatch_press_at(one, None, &|| mouse_record(flags, 17.5, 9., 2.))
+            live.dispatch_press_at(one, None, &|| mouse_record(flags, 17.5, 9., 2., [0.; 2]))
                 .unwrap();
             assert_eq!(live.slot_by_name("chosen"), Some(&Value::str(expected)));
             live.dispatch_press_at(two, None, &|| panic!("plain action built a record"))
@@ -312,7 +312,7 @@ component Choice(id: string, choose: action):
             live.slot_by_name("chosen") == Some(&Value::str("one0/0/0"))
         };
         assert!(key_opens_chat(None));
-        let seeded_click = mouse_record(0, 0., 0., 1.);
+        let seeded_click = mouse_record(0, 0., 0., 1., [0.; 2]);
         assert!(!key_opens_chat(Some(seeded_click)));
     }
 }

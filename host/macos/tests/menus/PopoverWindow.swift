@@ -53,6 +53,19 @@ extension ExactMacAppDelegate {
     }
     until("popover on the status button") { anchored(to: button) }
     guard let panel = content.window, !window.isVisible else { fatalError("primary window opened") }
+    func sendArrow(_ count: Int) {
+      guard let owner = content.window else { fatalError("popover closed") }
+      let key = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [.function, .numericPad],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: owner.windowNumber,
+        context: nil, characters: "\u{F701}", charactersIgnoringModifiers: "\u{F701}",
+        isARepeat: false, keyCode: 125)!
+      owner.sendEvent(key)
+      until("popover arrow") { host.snapshot?.text(find("keys")) == String(count) }
+    }
+    // Nothing in the popover has focus, so its window is the first responder.
+    guard panel.makeFirstResponder(nil) else { fatalError("popover kept its responder") }
+    sendArrow(1)
     let presentations = dialogs.presentedCount
     // Measure AppKit's border and arrow once, independent of the host's theme.
     until("initial window size") { panel.frame.height >= 100 && content.bounds.height == 100 }
@@ -146,6 +159,7 @@ extension ExactMacAppDelegate {
       }
     }
     checkPagePopover(100)
+    sendArrow(2)
     guard !fixtureActivationRequested else { fatalError("ordinary popover activated the app") }
     guard host.performAccessiblePress(find("resize")) else { fatalError("resize press refused") }
     checkPagePopover(180)

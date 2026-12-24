@@ -25,6 +25,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "fold",
     "keyboard",
     "panes",
+    "press",
     "search",
 ];
 

@@ -17,7 +17,7 @@ Verbs:
   fix              Apply the machine-applicable fixes in a file of records.
   cache            Inspect and prune native development products.
   governs          Print the LLPs, properties, decisions and checks that govern a path.
-  open             Open a URL in the app's session, starting the session if none runs.
+  open             Open a URL. Start a session if needed.
   press            Press the node with a test id, as one turn.
   type             Set a field's text, as one turn.
   back             Go Back, as the platform's Back does.
@@ -36,9 +36,9 @@ Verbs:
   reopen           Reopen a checkpoint: a fresh engine replayed to it.
   style            Print the value a style property has on a node.
   close            End the session, or close one of its hosts.
-  record           Print what turns did, from the session's record.
+  record           Read turns or record live iOS frames.
   why              Explain a request, state, node, style or build target from its record.
-  scroll           Scroll a container to an edge or by pixels.
+  scroll           Scroll a container.
   clock            Advance the session clock.
   studio declare   Declare scenarios from a JSON file without launching them.
   studio select    Make a declared scenario live.
@@ -1715,19 +1715,19 @@ Its result, when it passes:
 ### `open`
 
 ```text
-exact open: Open a URL in the app's session, starting the session if none runs.
+exact open: Open a URL. Start a session if needed.
 
 Usage: exact open [host] <url> [--handle] [--live]
 
-Later opens navigate on the same clock.
 Web opens the development publication. The engine starts on demand.
-With --live, checkpoints read "live". Run exact close ios to switch clocks.
+Later opens keep the clock.
+Live checkpoints read "live". Switch clocks with exact close ios.
 
 Hosts: web, ios; or none, for the session's engine.
-Target: <url>, required. A URL the app's routes declare, such as /notes/2.
+Target: <url>, required. App URL, e.g. /notes/2.
 Flags:
-  --handle  Return a handle. Read the verdict with exact wait.
-  --live    Use device time for iOS Simulator timers and performanceNow(). Disables clock, edits and replay.
+  --handle  Read the handle with exact wait.
+  --live    Use device time on iOS Simulator. Disables clock, edits and replay.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, spawns.
 Progress: none. Cancellation: instant.
@@ -2115,19 +2115,20 @@ Its result, when it passes:
 ### `scroll`
 
 ```text
-exact scroll: Scroll a container to an edge or by pixels.
+exact scroll: Scroll a container.
 
-Usage: exact scroll [host] <test-id> [--to <string>] [--by <string>]
+Usage: exact scroll [host] <test-id> [--to <string>] [--by <string>] [--drag-ms <integer>]
 
-Set the scroll offset and report edge observations. On iOS this moves the scroll view without a touch gesture.
+Set the offset. With --drag-ms, XCTest drags opposite --by on live iOS.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: <test-id>, required. The scroll container test id.
 Arguments:
   --to <string>  optional. start, end or px.
   --by <string>  optional. Signed logical pixels.
+  --drag-ms <integer>  optional. Target drag duration.
 Global flags: --json, --strict, --help.
-Side effects: none.
+Side effects: device, spawns, writes-files.
 Progress: none. Cancellation: instant.
 Refusals: session.no-app, session.not-running, session.no-target, session.conflicting-arguments, session.refused, and the parser's.
 `exact explain <id>` explains a refusal.
@@ -2681,12 +2682,10 @@ exact close: End the session, or close one of its hosts.
 
 Usage: exact close [host]
 
-With no host, closes every host, each releasing what it holds, and ends the
-session, removing its socket and directory. With a host, closes it alone; the
-next verb aimed at it launches it fresh. An app with an origin collection waits
-up to 10 s for its writer to answer the edits it took. Each edit not saved as
-the session ends is a finding: refused by the writer, not confirmed by it, or
-unanswered, which the writer may still have saved as it stopped.
+A named host restarts on next use. Omit it to close all hosts and remove the
+session socket and directory. Origin collections wait up to 10 s for writes.
+Each refused, unconfirmed or unanswered edit yields a finding. An unanswered
+edit may still have been saved.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: none.
@@ -4064,22 +4063,26 @@ Its result, when it passes:
 ### `record`
 
 ```text
-exact record: Print what turns did, from the session's record.
+exact record: Read turns or record live iOS frames.
 
-Usage: exact record [checkpoint] [--since]
+Usage: exact record [host] [checkpoint-or-span] [--frames <string>] [--scroll <string>] [--since]
 
-The last turn, the turn a checkpoint ends at, or with `--since` each turn
-after it (or every turn): input, handler, writes, requests, commit, URL and
-revisions. Moves no checkpoint.
+Read the last turn or a checkpoint's turn. After open ios / --live, use
+record ios <span> --frames start, then --frames stop --json. A gap over
+1.5 times the display link budget is late. scroll_late_share covers only
+drag and deceleration intervals.
 
-Hosts: the session's engine.
-Target: <checkpoint>, optional. The checkpoint whose turn to print.
+Hosts: ios; or none, for the session's engine.
+Target: <checkpoint-or-span>, optional. Checkpoint or span name.
+Arguments:
+  --frames <string>  optional. start or stop on live iOS.
+  --scroll <string>  optional. Scroll test id to track from start.
 Flags:
-  --since  Print every turn after the checkpoint.
+  --since  Print turns after the checkpoint.
 Global flags: --json, --strict, --help.
 Side effects: none.
 Progress: none. Cancellation: instant.
-Refusals: session.no-app, session.not-running, session.unknown-checkpoint, and the parser's.
+Refusals: session.no-app, session.not-running, session.unknown-checkpoint, session.conflicting-arguments, session.refused, session.no-target, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -4088,13 +4091,130 @@ Its result, when it passes:
 ```json
 {
   "additionalProperties": false,
+  "anyOf": [
+    {
+      "required": [
+        "checkpoint",
+        "session",
+        "text",
+        "turns"
+      ]
+    },
+    {
+      "properties": {
+        "recording": {
+          "const": true
+        }
+      },
+      "required": [
+        "checkpoint",
+        "span",
+        "recording"
+      ]
+    },
+    {
+      "required": [
+        "checkpoint",
+        "span",
+        "duration_ms",
+        "observer_ms",
+        "worst_ms",
+        "late_share",
+        "scroll",
+        "scroll_frames",
+        "scroll_worst_ms",
+        "scroll_late_share",
+        "frames"
+      ]
+    }
+  ],
   "properties": {
     "checkpoint": {
-      "description": "`<turns>.<digest>`: what `exact reopen` takes.",
+      "description": "A replay checkpoint or live.",
       "type": "string"
+    },
+    "duration_ms": {
+      "type": "number"
+    },
+    "frames": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "decelerating": {
+            "type": "boolean"
+          },
+          "dragging": {
+            "type": "boolean"
+          },
+          "duration_ms": {
+            "type": "number"
+          },
+          "hitch_ms": {
+            "type": "number"
+          },
+          "offset": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "target_ms": {
+            "type": "number"
+          },
+          "timestamp_ms": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "timestamp_ms",
+          "target_ms",
+          "duration_ms",
+          "hitch_ms",
+          "offset",
+          "dragging",
+          "decelerating"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "late_share": {
+      "maximum": 1,
+      "minimum": 0,
+      "type": "number"
+    },
+    "observer_ms": {
+      "type": "number"
+    },
+    "recording": {
+      "type": "boolean"
+    },
+    "scroll": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "scroll_frames": {
+      "type": "integer"
+    },
+    "scroll_late_share": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "scroll_worst_ms": {
+      "type": [
+        "number",
+        "null"
+      ]
     },
     "session": {
       "description": "The session's name, which qualifies its tickets.",
+      "type": "string"
+    },
+    "span": {
       "type": "string"
     },
     "text": {
@@ -4107,14 +4227,11 @@ Its result, when it passes:
         "type": "object"
       },
       "type": "array"
+    },
+    "worst_ms": {
+      "type": "number"
     }
   },
-  "required": [
-    "checkpoint",
-    "session",
-    "text",
-    "turns"
-  ],
   "type": "object"
 }
 ```
@@ -4764,24 +4881,24 @@ exact verify: Check hostless app facts and print a receipt.
 
 Usage: exact verify [folder] [--depth <integer>] [--states <integer>] [--merge <string>] [--handle]
 
-Walks check errors, controls, reachability, URLs and reply order.
+Stops the previous walk for this app and waits for a verdict.
+Checks errors, controls, reachability, URLs and reply order.
 Exhaustive walks keep every path. In app.test.contract use
 `expect request`, `expect no requests` or `expect fetch "prefix" [method M]`
 with `times == N` or `has header "name"`. Failures replay in fresh sessions.
-Long walks return a handle.
 
 Hosts: none; it takes no host.
-Target: <folder>, optional. App folder (default: the current one).
+Target: <folder>, optional. App folder (defaults to .).
 Arguments:
-  --depth <integer>  optional. Inputs after an open, at most (default 6).
-  --states <integer>  optional. States visited, at most (default 400).
-  --merge <string>  optional. State merge: key (default), exact-state, or path.
+  --depth <integer>  optional. Max inputs after open (default 6).
+  --states <integer>  optional. Max states (default 400).
+  --merge <string>  optional. key (default), exact-state or path.
 Flags:
-  --handle  Return the walk's handle immediately; take its receipt with exact wait.
+  --handle  Return a handle now. Get the verdict with exact wait.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, spawns.
-Progress: none. Cancellation: instant.
-Refusals: session.no-app, session.refused, verify.false, verify.incomplete, and the parser's.
+Progress: events. Cancellation: instant.
+Refusals: session.no-app, session.not-running, session.refused, verify.false, verify.incomplete, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 

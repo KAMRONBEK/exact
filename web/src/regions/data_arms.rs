@@ -8,6 +8,8 @@
 //! A new visit retires both. If the field's module fails to load, the
 //! browser still owns the arrival, so the turn follows it without the field edit.
 //! An ordinary action stays refused until a new attempt (LLP 1177.022 I1).
+//! A document that a guard refuses is empty by then. It opens the page that the guard names as a
+//! document of its own.
 //! A document loads its own routes before activation.
 use super::data_library::{read, splice, through};
 use crate::{census::Census, plan::Plan};
@@ -465,14 +467,13 @@ pub(super) fn split(
             continue;
         }
         if i + 1 == a.statements.len() {
-            if blur || !plan.route_guards.is_empty() {
+            let guards = !plan.route_guards.is_empty();
+            if blur || guards {
                 // A guarded visit can outlive a session change even without a field.
                 // Capture clears the old wait before the entry listener installs the new one.
-                out.push_str(&crate::routes::select_template(
-                    include_str!("blur-retry.js"),
-                    "field-retry",
-                    blur,
-                ));
+                let retry = include_str!("blur-retry.js");
+                let retry = crate::routes::select_template(retry, "field-retry", blur);
+                out.push_str(&crate::routes::select_template(&retry, "guards", guards));
             } else {
                 out.push_str(concat!(
                     "function turn(...a){const o=routeTop(),v=regionTurn(...a),p=v==='CommitRefused'&&turn.error?.regionPending;",

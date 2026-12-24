@@ -1574,6 +1574,11 @@
           "pattern": "^/",
           "description": "A path one of the app's routes matches, as the router matches a location: `/share/` matches no route `/share`."
         },
+        "handle": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The function exported from share.ts that handles shared text inside a standalone iOS extension."
+        },
         "method": {
           "enum": [
             "GET",

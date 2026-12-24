@@ -987,7 +987,7 @@ impl Web {
                 "The web host is closed; launch a new host".into(),
             );
         }
-        if matches!(record, Record::OpenLive(_)) {
+        if matches!(record, Record::OpenLive(_)) || record.needs_live_host() {
             return self.refused_for(
                 exact_diag::ids::SESSION_REFUSED,
                 "Use `exact open ios / --live` for device time.".into(),

@@ -1,13 +1,106 @@
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
-    guard let window, let host = sessionView, let scene = host.snapshot,
-      let control = host.views.values.compactMap({ $0 as? SceneSelectView }).first,
-      let lock = scene.order.first(where: { scene.name($0) == "Lock" }),
-      let swap = scene.order.first(where: { scene.name($0) == "Swap keys" }),
-      let hours = scene.order.first(where: { scene.name($0) == "Hours" })
-    else { fatalError("missing pickup controls") }
+    guard let window, let host = sessionView else { fatalError("missing Pickup window") }
+    func until(_ ready: () -> Bool) {
+      let limit = Date(timeIntervalSinceNow: 10)
+      while !ready() {
+        if Date() > limit { fatalError("Pickup did not settle") }
+        _ = RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05))
+      }
+    }
+    until { host.snapshot != nil && macEditsSettled(host) }
+    guard let scene = host.snapshot, let session = host.session,
+      let hours = scene.order.first(where: { scene.name($0) == "Hours" }),
+      let fruit = scene.order.first(where: { scene.name($0) == "Fruit" }),
+      let select = host.views[fruit] as? SceneSelectView
+    else { fatalError("missing fruit control") }
+    precondition(macCoreOffMain == scene.order.contains { scene.text($0) == "Row 0" })
     window.layoutIfNeeded()
+    let fruitButton = select.popup
+    let menu = fruitButton.menu!
+    func pick(_ key: String, _ code: UInt16) {
+      let center = NotificationCenter.default
+      let token = center.addObserver(
+        forName: NSMenu.didBeginTrackingNotification, object: menu,
+        queue: nil
+      ) { _ in
+        for (text, code) in [(key, code), ("\r", 36)] {
+          let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: text, charactersIgnoringModifiers: text,
+            isARepeat: false, keyCode: code)!
+          NSApp.postEvent(event, atStart: false)
+        }
+      }
+      let timeout = Timer(timeInterval: 10, repeats: false) { _ in
+        fatalError("Fruit menu stayed open")
+      }
+      RunLoop.main.add(timeout, forMode: .eventTracking)
+      fruitButton.performClick(nil)
+      center.removeObserver(token)
+      timeout.invalidate()
+    }
+    func checkFruit(_ title: String, _ picks: Int) {
+      let expected = "value: \(title.lowercased()), picks: \(picks)"
+      until { macEditsSettled(host) && host.selectPicks.isEmpty }
+      precondition(scene.order.contains { scene.text($0) == expected }, expected)
+      precondition(fruitButton.title == title)
+      precondition(menu.items.filter { $0.state == .on }.map(\.title) == [title])
+    }
+    pick("o", 31)
+    checkFruit("Apple", 1)
+    host.routeSheets.applying = true
+    // Keep the worker's label change in flight until after the native pick.
+    var earlier: Revision?
+    if macCoreOffMain {
+      precondition(host.performAccessiblePress(hours))
+      until {
+        earlier = host.protocolOpens.take(session).map(Revision.init)
+        return earlier != nil
+      }
+    }
+    pick("p", 35)
+    var history = [fruitButton.title]
+    if let earlier {
+      try! host.apply(earlier)
+      precondition(
+        fruitButton.accessibilityLabel() == "Fresh fruit" && scene.text(fruit) == "apple")
+      history.append(fruitButton.title)
+      let h = earlier.header
+      var ack = ExactSceneAcknowledgement(
+        session: h.session, revision: h.revision, generation: h.generation)
+      precondition(acknowledgeAppRevision(host, session, &ack))
+    }
+    host.routeSheets.applying = false
+    host.take()
+    until {
+      history.append(fruitButton.title)
+      return macEditsSettled(host)
+    }
+    guard history.allSatisfy({ $0 == "Pear" }) else {
+      fatalError("accepted title history: \(history)")
+    }
+    checkFruit("Pear", 2)
+    precondition(fruitButton.itemTitles == ["Granny Smith", "Pear", "Other"])
+    let revision = scene.header.revision
+    precondition(select.selectValueFromScript("other"))
+    checkFruit("Pear", 2)
+    precondition(scene.header.revision == revision)
+
+    if macCoreOffMain {
+      host.routeSheets.applying = true
+      precondition(select.selectValueFromScript("other") && host.selectPicks.contains(fruit))
+      host.presentRefusal("failed selection")
+      guard host.selectPicks.isEmpty else { fatalError("session error left a pending pick") }
+      return
+    }
+    guard let pickup = scene.order.first(where: { scene.name($0) == "Pickup" }),
+      let control = host.views[pickup] as? SceneSelectView,
+      let lock = scene.order.first(where: { scene.name($0) == "Lock" }),
+      let swap = scene.order.first(where: { scene.name($0) == "Swap keys" })
+    else { fatalError("missing pickup controls") }
     let popup = control.popup
     func check(_ row: Int, _ value: String) {
       let expected = "Destination " + value

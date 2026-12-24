@@ -15,10 +15,16 @@ pub(super) enum Setting {
     Live { slots: BTreeMap<String, String> },
 }
 
-pub(super) fn setting(root: &Path) -> Result<Option<Setting>, String> {
-    contract::Manifest::read(root)?
-        .json
-        .pointer("/host/linux/updates")
+pub(super) fn setting(root: &Path, plan: &exact_plan::Plan) -> Result<Option<Setting>, String> {
+    let manifest = contract::Manifest::read(root)?;
+    let setting = manifest.json.pointer("/host/linux/updates");
+    if setting.is_some() && api::providers::reminders(plan) {
+        return Err(
+            "To use scheduleLocal or cancelLocal on Linux, omit host.linux.updates from app.json."
+                .into(),
+        );
+    }
+    setting
         .map(|value| Setting::deserialize(value).map_err(|e| format!("host.linux.updates: {e}")))
         .transpose()
 }
@@ -38,11 +44,6 @@ impl Setting {
         plan: &exact_plan::Plan,
         release: Option<api::delivery::Release<'_>>,
     ) -> Result<(api::App, Package), String> {
-        if api::providers::reminders(plan) {
-            return Err(
-                "To use scheduleLocal on Linux, omit host.linux.updates from app.json.".into(),
-            );
-        }
         let root = map.compiled_app_root();
         let mut data = Vec::new();
         fs::File::open(root.join("delivery.json"))

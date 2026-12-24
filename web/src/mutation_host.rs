@@ -780,6 +780,41 @@ pub(super) fn trim(
     }
 }
 
+/// What a turn does for the guards: ask them after its writes, and undo their notes if it is refused.
+pub(super) fn guarded_turn(plan: &Plan) -> [(&'static str, String); 6] {
+    let guards = !plan.route_guards.is_empty();
+    let settled = guards && plan.route_hold_slot().is_some();
+    let fence = guards && crate::routes::operations(plan).reset;
+    // A field can cancel an outer reset. Compare each tentative router
+    // with the last published one before guards read its generation.
+    let retained = if crate::routes::expanded(plan) {
+        "nav.tabs.some(([,stack])=>stack.some(e=>e[0]<next))"
+    } else {
+        "nav.stack.some(e=>e[0]<next)"
+    };
+    let mut enforce = String::new();
+    enforce.push_if(fence, &format!("if(routeFenceNext){{const {{next}}=published||saved.navigation;if(nav.next<=next||{retained})routeFenceNext=null;}}"));
+    enforce.push_if(guards, "routeGuardEnforce();");
+    let code = |on, code: &str| pick(on, code).to_owned();
+    [
+        ("/*guard.enforce*/", enforce),
+        (
+            "/*guard.settled*/",
+            code(settled, "routeSettled.add(entry.resource);"),
+        ),
+        ("/*guard.save*/", code(fence, "fence:routeFenceNext,")),
+        (
+            "/*guard.restore*/",
+            code(fence, "routeFenceNext=saved.fence;"),
+        ),
+        ("/*hold.save*/", code(settled, "holding:routeHolding,")),
+        (
+            "/*hold.restore*/",
+            code(settled, "routeHolding=saved.holding;"),
+        ),
+    ]
+}
+
 /// Match only the original source. At the same position a complete hook wins over its prefix.
 pub(crate) fn replace_many(src: &str, pairs: &[(&str, &str)], once: bool) -> Option<String> {
     let mut spans = Vec::new();

@@ -75,9 +75,10 @@ use startup::{app_calls, start_chosen};
 pub use startup::{start_app, start_app_verifying, start_app_with_data, start_deferred};
 use test_driver::CompileMode;
 use waiting::{admission_answer, missed, next_live_reading, Waiting};
-/// The verifier receives only the app directory and request so the walk cannot
-/// move the session's checkpoint (LLP 1172.025 A8).
-pub type Verifier = Arc<dyn Fn(&Path, api::VerifyRequest) -> api::OpenVerdict + Send + Sync>;
+/// The verifier reads the app from disk and cannot move the session's checkpoint.
+/// A replacement or close sets the flag to stop it at the next step (LLP 1172.025 A8).
+pub type Verifier =
+    Arc<dyn Fn(&Path, api::VerifyRequest, Arc<AtomicBool>) -> api::OpenVerdict + Send + Sync>;
 
 /// A carrier bound to one app; `Hosts::carrier` uses the shared host launch type.
 pub type Launch = Box<dyn Fn(&Path) -> Result<Box<dyn exact_session_host::Host>, String> + Send>;

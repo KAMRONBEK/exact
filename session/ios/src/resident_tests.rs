@@ -9,6 +9,7 @@ mod borrowed_simulator;
 mod caltrain;
 #[path = "live_tests.rs"]
 mod live;
+mod live_frames;
 
 pub(super) fn stage_app(source: &Path, destination: PathBuf) -> PathBuf {
     exact_session::copy_app(source, &destination).unwrap();

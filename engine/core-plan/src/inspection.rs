@@ -77,8 +77,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         Default::default()
     };
     for (key, n) in p.section_counts() {
-        // The publisher handles control looks in CSS, outside the session.
-        if theme::skips_table(links, key) || DOCUMENT && key == "table.looks" {
+        if theme::skips_table(links, key) {
             continue;
         }
         record(key, n);
@@ -305,11 +304,28 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     use selected::{BindingPage, CheckedBinding};
     // Candidate indices can outlive a page. Only a full match in the current
     // page permits reuse, including the property and any deferred refusal.
-    let (count, slot) = p.bindings.fact_slots();
+    let (facts, shared) = p.bindings.fact_slots();
+    // A host that shows the resting style reads no look, so a look's rows need no support. A
+    // resting row can hold the same facts, so check each row alone.
+    let ignores_looks = !DOCUMENT && !p.looks.is_empty();
+    let mut looks = p.looks.iter().flat_map(|l| l.bindings.iter()).peekable();
+    let count = if ignores_looks {
+        p.bindings.len()
+    } else {
+        facts
+    };
+    let slot = |id: BindingsId| {
+        if ignores_looks {
+            id.0 as usize
+        } else {
+            shared(id)
+        }
+    };
     let shared_slots = count < p.bindings.len();
     let mut pages = Vec::<BindingPage>::with_capacity(count.div_ceil(PAGE));
-    let mut repeated = (SELECT & BOUND_STYLE != 0 && p.bindings.cacheable_len() != 0)
-        .then(|| exact_plan::BindingCache::new(count));
+    let mut repeated =
+        (SELECT & BOUND_STYLE != 0 && !ignores_looks && p.bindings.cacheable_len() != 0)
+            .then(|| exact_plan::BindingCache::new(count));
     let mut next = 0;
     let mut implied_count = 0;
     let mut refused_layout = 0;
@@ -351,6 +367,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     for (index, b) in p.bindings.iter().enumerate() {
         let id = BindingsId(index as u32);
         let switch_size = SELECT & LISTS != 0 && implicit_control_size(&b);
+        let look = ignores_looks && looks.next_if_eq(&id).is_some();
         if b.kind == BindingKind::Style && !b.written {
             site(AdmissionSite::Binding(id), "style-binding.implied");
             implied_count += usize::from(!switch_size);
@@ -411,9 +428,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         }
         // Grouped switches share the button size ordinal. Count their rule
         // only as implied metadata, separate from any button on the same page.
-        let key = rule_key(b.kind, b.id) | (u128::from(switch_size) << 24);
+        let key =
+            rule_key(b.kind, b.id) | (u128::from(switch_size) << 24) | (u128::from(look) << 25);
         let (rule_idx, _) = rules.get_or_insert_with(key, || {
-            let key = if switch_size {
+            let key = if look {
+                "table.looks".into()
+            } else if switch_size {
                 "style-binding.implied".into()
             } else {
                 binding_name(&b)

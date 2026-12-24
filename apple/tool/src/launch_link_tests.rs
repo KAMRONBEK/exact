@@ -27,6 +27,14 @@ fn host_floor_comes_from_minos_not_the_sdk() {
 }
 
 #[test]
+fn seeded_dtxcode_keeps_the_patch_version() {
+    use dev_host::xcode_number;
+    for (version, number) in [("26.4.1", "2641"), ("27.2", "2720"), ("9.4.1", "0941")] {
+        assert_eq!(xcode_number(version), number);
+    }
+}
+
+#[test]
 fn only_hosts_a_person_runs_link_live_transport() {
     use prebuilt::Recipe;
     use ResidentKind::*;
@@ -239,6 +247,58 @@ component Share:
         fs::write(&path, app.to_string()).unwrap();
         let prepared = prepare_simulator(&source).to_string();
         assert_eq!(prepared, "reached prebuild", "{params}");
+    }
+    let mut handled = app.clone();
+    handled["share_target"]["handle"] = json!("validate");
+    fs::write(&path, handled.to_string()).unwrap();
+    assert_missing_extension(&source, "share_target.handle", "share.ts");
+    if exact_js_ts_build::Tools::resolve().is_ok() {
+        let module = dir.path().join("share.ts");
+        let valid = r#"export function validate({draft}: {draft: string}) {
+          return {outcome: "refused", message: draft} as const
+        }"#;
+        for edit in [
+            valid.replace("validate", "other"),
+            valid.replace("draft", "text"),
+            valid.replace("refused", "invalid"),
+            valid.replace("message: draft", "message: 4"),
+            format!(
+                r#"import {{fetch}} from "exact:http"; {}"#,
+                valid.replace("message: draft", "message: fetch(draft)")
+            ),
+        ] {
+            fs::write(&module, edit).unwrap();
+            assert_missing_extension(&source, "share_target.handle", "share.ts");
+        }
+        fs::write(&module, format!("{valid}\nexport const extra = 1")).unwrap();
+        assert_missing_extension(
+            &source,
+            "share_target.handle",
+            "share.ts exports undeclared",
+        );
+        fs::write(
+            dir.path().join("parser.ts"),
+            "export const label = import.meta.env.SCORE_LABEL;",
+        )
+        .unwrap();
+        fs::write(
+            module,
+            format!(
+                "import {{label}} from './parser'; {}",
+                valid.replace("message: draft", "message: label ?? draft")
+            ),
+        )
+        .unwrap();
+        assert_missing_extension(&source, "share_target.handle", "Declare SCORE_LABEL");
+        handled["env"] = json!(["SCORE_LABEL"]);
+        fs::write(&path, handled.to_string()).unwrap();
+        assert_eq!(prepare_simulator(&source).to_string(), "reached prebuild");
+        handled["env"] = json!(["SCORE_LABEL", "UNUSED"]);
+        fs::write(&path, handled.to_string()).unwrap();
+        assert_missing_extension(&source, "share_target.handle", "Remove unused UNUSED");
+        handled["share_target"]["params"]["url"] = json!("link");
+        fs::write(&path, handled.to_string()).unwrap();
+        assert_missing_extension(&source, "share_target.handle", "only params.text");
     }
     app["worlds"] = json!({"world": "exact-game-plant-life"});
     fs::write(&path, app.to_string()).unwrap();

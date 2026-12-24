@@ -14,6 +14,32 @@ fn choosing_a_pickup_location() {
 }
 
 #[test]
+#[ignore = "exercises the native pop-up with Core on a worker"]
+fn controlled_selection_on_a_worker() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(app.path().join("app.json"), include_str!("app.json")).unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        concat!(
+            include_str!("app.contract"),
+            r#"      list virtualized=true height=100:
+        for i in range(8) key=`r${i}`:
+          row height=40:
+            text `Row ${i}`
+"#
+        ),
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-worker-pickup"),
+        "Pickup",
+        include_str!("PickupWindow.swift"),
+        false,
+    );
+}
+
+#[test]
 #[ignore = "builds a range control and exercises native actions offscreen"]
 fn range_actions_follow_the_authored_step() {
     let app = tempfile::tempdir().unwrap();

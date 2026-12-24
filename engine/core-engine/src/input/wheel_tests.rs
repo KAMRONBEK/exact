@@ -122,7 +122,11 @@ fn wheel_preserves_phases_units_modifiers_and_momentum() {
     for phase in ["began", "changed", "ended", "cancelled"] {
         for momentum in [0, 1] {
             assert_eq!(
-                parse_core_gesture_commit(Wheel, &format!("1,2,-3.5,4,0,9,{phase},{momentum}")),
+                parse_core_gesture_commit(
+                    Wheel,
+                    &format!("1,2,-3.5,4,0,9,{phase},{momentum}"),
+                    [0.; 2]
+                ),
                 Some(vec![Value::record(vec![
                     Value::Number(1.),
                     Value::Number(2.),

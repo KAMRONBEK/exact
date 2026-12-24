@@ -1260,8 +1260,8 @@
         "alert-loses-action"
       ],
       "infrastructure": false,
-      "find": "    guard let captured = s.nativeTarget(id) else { return false }\n    host.nativeInput(captured, .activate, value: detail == 0 ? \"\" : \"0,0,0,\\(detail)\")\n",
-      "replace": "    guard let captured = s.nativeTarget(id) else { return false }\n    if !host.seeded(\"alert-loses-action\") { host.nativeInput(captured, .activate, value: detail == 0 ? \"\" : \"0,0,0,\\(detail)\") }\n"
+      "find": "    guard let captured = s.nativeTarget(id) else { return false }\n    host.nativeInput(captured, .activate, value: value)\n",
+      "replace": "    guard let captured = s.nativeTarget(id) else { return false }\n    if !host.seeded(\"alert-loses-action\") { host.nativeInput(captured, .activate, value: value) }\n"
     },
     {
       "file": "Dialogs.swift",

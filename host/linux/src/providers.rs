@@ -77,9 +77,9 @@ mod commands;
 #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
 pub(crate) use commands::*;
 #[cfg(feature = "notifications")]
-mod notifications;
+pub(crate) mod notifications;
 #[cfg(all(test, feature = "notifications"))]
-mod portal_tests;
+pub(crate) mod portal_tests;
 #[cfg(test)]
 mod tests;
 
@@ -391,6 +391,8 @@ impl Presentation {
 }
 
 pub struct Services {
+    #[cfg(all(feature = "script", feature = "notifications"))]
+    pub(crate) application: Option<crate::worker::Worker<false>>,
     #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
     methods: BTreeMap<String, Method>,
     #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
@@ -402,6 +404,8 @@ pub struct Services {
     workers: BTreeMap<String, Worker>,
     #[cfg(feature = "notifications")]
     reminders: Vec<Job>,
+    #[cfg(feature = "notifications")]
+    destinations: Option<Box<Plan>>,
 }
 
 impl Services {
@@ -446,6 +450,9 @@ impl Services {
             let data_dir = if schema.kind == exact_module_schema::ModuleKind::AppLocal {
                 let slug = exact_module_schema::local::slug(package)?;
                 app_dir.map(|dir| Arc::<Path>::from(dir.join("modules").join(slug)))
+            } else if package == NOTIFICATIONS && exact_module_schema::local::routed_reminders(plan)
+            {
+                app_dir.map(Arc::from)
             } else {
                 None
             };
@@ -521,22 +528,22 @@ impl Services {
         if linked != local.count() {
             return Err("unlinked or duplicate operation".into());
         }
+        let bindings: Vec<_> = schemas
+            .iter()
+            .map(|schema| {
+                let slices = schema.slices.iter().map(|s| s.name.clone()).collect();
+                (schema.package_id.clone(), slices)
+            })
+            .collect();
         let mut door = ModuleDoor::new(1, 1, target, schemas, grants, false)?;
-        for id in workers.keys() {
-            let (slice, permission) = if id == NOTIFICATIONS {
-                ("local", PermissionState::Prompt)
+        for (id, slices) in bindings {
+            let permission = if id == NOTIFICATIONS {
+                PermissionState::Prompt
             } else {
-                ("core", PermissionState::Granted)
+                PermissionState::Granted
             };
-            door.bind_package(
-                id,
-                "default",
-                Binding::Real,
-                [slice.into()].into(),
-                true,
-                permission,
-            )
-            .map_err(|e| format!("{e:?}"))?;
+            door.bind_package(&id, "default", Binding::Real, slices, true, permission)
+                .map_err(|e| format!("{e:?}"))?;
         }
         let shared = Arc::new(Mutex::new(Session {
             door,
@@ -544,6 +551,8 @@ impl Services {
             pending: BTreeMap::new(),
         }));
         Ok(Self {
+            #[cfg(all(feature = "script", feature = "notifications"))]
+            application: None,
             foreground: Arc::default(),
             #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
             mounts: Mounts::default(),
@@ -555,6 +564,9 @@ impl Services {
             workers,
             #[cfg(feature = "notifications")]
             reminders: Vec::new(),
+            #[cfg(feature = "notifications")]
+            destinations: exact_module_schema::local::routed_reminders(plan)
+                .then(|| Box::new(plan.clone())),
         })
     }
 }
@@ -601,13 +613,19 @@ impl Calls for Services {
     }
 
     fn call(&mut self, source: &str, args: &[Value], answer: Answer) {
+        #[cfg(all(feature = "script", feature = "notifications"))]
+        if !self.exports.contains_key(source) {
+            if let Some(worker) = &mut self.application {
+                return worker.call(source, args, answer);
+            }
+        }
         let key = answer.key();
         let prepare = || {
             let export = self.exports.get(source).ok_or("unknown module operation")?;
             let fields = export.arguments(args)?;
             #[cfg(feature = "notifications")]
             if export.package == NOTIFICATIONS {
-                notifications::validate(&fields)?;
+                notifications::validate(&fields, self.destinations.as_deref())?;
             }
             self.shared
                 .lock()
@@ -658,7 +676,7 @@ impl Calls for Services {
         #[cfg(feature = "notifications")]
         if export.package == NOTIFICATIONS {
             // The portal may acknowledge a post before the desktop assigns it
-            // an id. Send just the last value of each id from this turn.
+            // an id. Send only the last valid post or cancellation per id this turn.
             for prior in &mut self.reminders {
                 if prior.arguments["id"] == job.arguments["id"] {
                     prior.superseded = true;

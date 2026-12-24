@@ -186,12 +186,6 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
         "AppKit's materials are uniform and cannot fade like `progressive-blur`",
         "On macOS, choose a uniform material such as `thin`, or `none`.",
     );
-    let presses = report(
-        crate::press_feedback_bindings(plan).map(AdmissionSite::Binding).collect(),
-        "host.macos.press-feedback",
-        "macOS native host does not yet present tactile press feedback (`Table::PressFeedback`)",
-        "remove press-feedback styles (`-exact-press-opacity` / `:active` scale/opacity/background) or target iOS",
-    );
     let animations = report(
         crate::animation_bindings(plan)
             .filter(|id| !all_stops(plan, &plan.binding(*id), |s| s.background.is_none()))
@@ -207,5 +201,5 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
             crate::APPKIT_LITERAL_COLOURS,
         ));
     }
-    (out, presses || animations)
+    (out, animations)
 }

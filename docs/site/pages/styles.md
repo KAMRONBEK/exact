@@ -111,18 +111,18 @@ component App:
       text "Cut"
 ```
 
-This app passes `exact check web`. iOS, Android, macOS and Linux refuse it, because they do not draw `:hover`, `:focus-visible` or `outline`, and macOS also refuses `:active`.
+This app passes `exact check` on the web, iOS, macOS and Android, so one style serves all four. The web draws the `:hover` and `:focus-visible` looks. The other hosts accept them and show the resting style. To show a hover look on a Mac, set a state from the element's [`hover` event](interactions.md#gestures-and-pointer-events) and choose the colour from it. Linux refuses the app for its `:active` look.
 
 | State | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
-| `:hover`, `:focus-visible` | Yes | Refused | Refused | Refused | Refused |
-| `:active` with `background-color` | Yes | Yes | Refused | Not yet | Refused |
-| `:active` with `opacity` or `scale` | Refused | Yes | Refused | Not yet | Refused |
+| `:hover`, `:focus-visible` | Yes | Not yet | Not yet | Not yet | Not yet |
+| `:active` with `background-color` | Yes | Yes | Not yet | Not yet | Refused |
+| `:active` with `opacity` or `scale` | Refused | Yes | Not yet | Not yet | Refused |
 | `:active` with `color` or `cursor` | Yes | Refused | Refused | Refused | Refused |
 | `:disabled`, `:checked` on a literal, such as `disabled=true` | Yes | Yes | Yes | Yes | Yes |
 | `:disabled`, `:checked` on state, such as `aria-pressed=bold` | Refused | Yes | Yes | Yes | Yes |
 
-"Not yet" means that `exact check android` accepts `:active`, but Android does not draw it yet. A native button, one without its own background, border or corner radius, keeps the platform's states: it takes `:active` only, and other states on it are refused with `lower-state-target`. So is `:checked` on `input type="checkbox"`. The [controls reference](controls.md) says when a button is native.
+"Not yet" means that `exact check` accepts the look and the host shows the resting style. A native button, one without its own background, border or corner radius, keeps the platform's states: it takes `:active` only, and other states on it are refused with `lower-state-target`. So is `:checked` on `input type="checkbox"`. The [controls reference](controls.md) says when a button is native.
 
 ## Parts
 
@@ -186,6 +186,10 @@ component App:
 ```
 
 The backdrop follows the dialog’s colour scheme. Switching to dark changes the tint from 40% to 60% black while the field keeps focus and its draft. Set `color-scheme="dark"` on the dialog to keep the darker tint in both schemes.
+
+## Font sizes
+
+A plain number, such as `font-size=14`, is the same size on every host and ignores the reader's text size. A size in `rem` follows it, where the host has one. `1rem` is the platform's body size: 16 on the web and Android, 17 on iOS and 13 on macOS, before the reader changes it. The same `rem` text is therefore smaller on a Mac, like the text of other Mac apps. To set a floor, write `font-size="max(14px, 0.875rem)"`.
 
 ## Bundled fonts
 

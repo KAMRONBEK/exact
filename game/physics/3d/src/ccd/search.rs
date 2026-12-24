@@ -42,17 +42,36 @@ pub(super) fn approach_side(
     }
 }
 
+/// What a search proves of a pair from its clock to the end of the substep.
+/// It holds until the path of either body changes (LLP 1188 D4).
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Proof {
+    /// The pair stays apart or within its resting depth.
+    Clear,
+    /// So does a pair that a prescribed path takes part in. No contact row
+    /// sees that path turn into the other body, so a point that closes at the
+    /// end can still owe an impact.
+    Held,
+}
+
+pub(super) enum Found {
+    /// The seconds to an event, the event, and the advances it took.
+    Meets(f32, Event, u32),
+    Proved(Proof),
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn search(
     (b, flight): (&[Body], &[Flight]),
     &(key, ids, restitution, approach, support): &Sweep,
     (d, ground): (&Derived, &impl ground::Ground),
-    (clock, remain, limit, config, last): (f32, f32, f32, PhysicsConfig, bool),
+    (clock, remain, config, last): (f32, f32, PhysicsConfig, bool),
     budget: u32,
     scratch: &mut GeoScratch,
     #[cfg(test)] fault: crate::support_tests::SupportFault,
     #[cfg(test)] (work, repeat_distance, counts): (&mut u64, bool, &mut [u64; 5]),
-) -> Result<Option<(f32, Event, u32)>, StepError> {
+) -> Result<Found, StepError> {
+    use Found::{Meets, Proved};
     #[cfg(test)]
     {
         counts[1] += 1;
@@ -60,6 +79,12 @@ pub(super) fn search(
     let prescribed = ids
         .into_iter()
         .all(|i| !b[i].dynamic() || flight[i].clamped);
+    let driven = |i: usize| b[i].moving_prescription() || flight[i].carrier.is_some();
+    let held = if !prescribed && ids.into_iter().any(driven) {
+        Proof::Held
+    } else {
+        Proof::Clear
+    };
     let slop = config.slop;
     let ([low, high], local) = ground.shapes(d, key);
     for (i, part) in ids.into_iter().zip([low, high]) {
@@ -67,9 +92,6 @@ pub(super) fn search(
             config.dt / config.substeps as f32,
             part.parts.solid_radius(),
         )?;
-    }
-    if limit == 0. {
-        return Ok(None);
     }
     #[cfg(test)]
     {
@@ -89,7 +111,7 @@ pub(super) fn search(
     let slop = fault.depth(low.body.dynamic() && high.body.dynamic(), slop, slop);
     #[cfg(test)]
     if fault == crate::support_tests::SupportFault::ClampSupport && support == Support::Manifold {
-        return Ok(Some((0., Event::Clamp(V::ZERO), 0)));
+        return Ok(Meets(0., Event::Clamp(V::ZERO), 0));
     }
     // The pair's resting depth, the least of the slop and each solid's
     // inscribed radius, before a response or a turn narrows it (D4).
@@ -122,9 +144,6 @@ pub(super) fn search(
     // core that does not turn still turns in the other body's frame.
     let turns = [low.core_reach, high.core_reach];
     for advances in 0..=budget {
-        if time >= limit {
-            return Ok(None);
-        }
         #[cfg(test)]
         {
             counts[2] += 1;
@@ -305,7 +324,7 @@ pub(super) fn search(
                 work,
             )?
         {
-            return Ok(None);
+            return Ok(Proved(Proof::Clear));
         }
         if !face && turning == 0. {
             if let Some(n) = ids
@@ -315,7 +334,7 @@ pub(super) fn search(
                 .map(|f| f.normal)
             {
                 if plane(n) + allowance - error(n) >= (va - vz).dot(n).max(0.) * left {
-                    return Ok(None);
+                    return Ok(Proved(held));
                 }
             }
         }
@@ -436,6 +455,7 @@ pub(super) fn search(
         let mut region_face = paths::ClosingFace::new();
         let mut face_normal = None;
         let mut coplanar = true;
+        let mut proof = Proof::Clear;
         let mut certify =
             |n: V, sigma: f32, eps: f32, share: f32, region: bool, witness: Option<Witness>| {
                 #[cfg(test)]
@@ -457,7 +477,13 @@ pub(super) fn search(
                     }
                 }
                 let dt = match grant(n, sigma, eps, share, region) {
-                    Some(t) if t == f32::INFINITY => return,
+                    Some(t) if t == f32::INFINITY => {
+                        let beta = closing(n, region);
+                        if beta > 0. && sigma <= beta * left + eps {
+                            proof = held;
+                        }
+                        return;
+                    }
                     Some(t) => (t > 0.).then_some(t),
                     None => None,
                 };
@@ -518,7 +544,7 @@ pub(super) fn search(
             }
             match sigma {
                 Some(sigma) => certify(p.n, sigma, eps, 1., false, None),
-                None => return Ok(None),
+                None => return Ok(Proved(Proof::Clear)),
             }
         }
         #[cfg(test)]
@@ -529,7 +555,7 @@ pub(super) fn search(
         // The relaxed floor may absorb a resting point, but a closing
         // point of a moving pair calls for a velocity change at contact.
         if bound.is_none() {
-            return Ok(None);
+            return Ok(Proved(proof));
         }
         // A clipped contact plane can be nearly parallel to a fast flight.
         // Any separating world axis certifies the same finite convex parts.
@@ -575,7 +601,7 @@ pub(super) fn search(
             };
             let mut best = cells;
             if best == f32::INFINITY {
-                return Ok(None);
+                return Ok(Proved(held));
             }
             for n in [p.n, V::X, -V::X, V::Y, -V::Y, V::Z, -V::Z] {
                 let gap = plane(n);
@@ -584,7 +610,7 @@ pub(super) fn search(
                         let relative = wide::Point::from(va) - wide::Point::from(vz);
                         let closing = relative.dot(n.into()).max(0.) * f64::from(left);
                         if f64::from(gap) > swing + closing + f64::from(error(n)) {
-                            return Ok(None);
+                            return Ok(Proved(Proof::Clear));
                         }
                     }
                     let dt = plane_time(gap, closing(n, false), clock + time, left, |h| {
@@ -593,7 +619,7 @@ pub(super) fn search(
                             + paths::drift_error(&z, vz, rates[1].length(), rz, n, h)
                     });
                     if dt == f32::INFINITY {
-                        return Ok(None);
+                        return Ok(Proved(Proof::Clear));
                     }
                     best = best.max(dt);
                 }
@@ -603,7 +629,7 @@ pub(super) fn search(
             let elapsed = clock - flight[ids[0]].at.max(flight[ids[1]].at);
             if best > 0. && time + best > time && (advances < budget || best >= elapsed * 0.125) {
                 if advances == budget {
-                    return Ok(Some((time + best, Event::Clamp(axis), advances)));
+                    return Ok(Meets(time + best, Event::Clamp(axis), advances));
                 }
                 time += best;
                 tiny = false;
@@ -623,26 +649,26 @@ pub(super) fn search(
         {
             let k = effective(&a, &z, arms, n, n);
             let hit = (k > 0. && k.is_finite()).then_some(Hit(n, arms, vn, k));
-            return Ok(Some((
+            return Ok(Meets(
                 time,
                 hit.map_or(Event::Clamp(n), Event::Impact),
                 advances + 1,
-            )));
+            ));
         }
         if let Some((vn, contact)) = witness {
             if !prescribed && bound.is_some() && vn < -1e-6 && advances < budget {
                 let k = effective(&a, &z, contact, p.n, p.n);
                 let hit = (k > 0. && k.is_finite()).then_some(Hit(p.n, contact, vn, k));
-                return Ok(Some((
+                return Ok(Meets(
                     time,
                     hit.map_or(Event::Clamp(p.n), Event::Impact),
                     advances + 1,
-                )));
+                ));
             }
             if vn >= -1e-6 && turning > 0. {
                 #[cfg(test)]
                 if scratch.hold_turning_seed {
-                    return Ok(Some((time, Event::Clamp(axis), advances)));
+                    return Ok(Meets(time, Event::Clamp(axis), advances));
                 }
                 follows_touch = true;
             }
@@ -671,7 +697,7 @@ pub(super) fn search(
         {
             let left = remain - time;
             if left == 0. {
-                return Ok(None);
+                return Ok(Proved(held));
             }
             #[cfg(test)]
             let probes = std::cell::Cell::new(0);
@@ -705,13 +731,13 @@ pub(super) fn search(
                 counts[4] += probes.get();
             }
             if dt >= left {
-                return Ok(None);
+                return Ok(Proved(held));
             }
             let dt = dt.max(bound.flatten().unwrap_or(0.).min(left));
             // A failed chord grants no face normal. Use the triangle
             // region's separating axis when its own bound expires.
             if advances == budget && (!face || dt > 0.) {
-                return Ok(Some((time + dt, Event::Clamp(p.n), advances)));
+                return Ok(Meets(time + dt, Event::Clamp(p.n), advances));
             }
             if dt > 0. && time + dt > time {
                 time += dt;
@@ -720,16 +746,12 @@ pub(super) fn search(
             }
         }
         let dt = match bound {
-            None => return Ok(None),
-            Some(None) => return Ok(Some((time, Event::Clamp(axis), advances))),
+            None => return Ok(Proved(proof)),
+            Some(None) => return Ok(Meets(time, Event::Clamp(axis), advances)),
             Some(Some(dt)) => dt.min(left),
         };
         if advances == budget || tiny || time + dt == time {
-            return Ok(Some((
-                (time + dt).min(remain),
-                Event::Clamp(axis),
-                advances,
-            )));
+            return Ok(Meets((time + dt).min(remain), Event::Clamp(axis), advances));
         }
         tiny = dt < 1e-7;
         time += dt;

@@ -1352,6 +1352,27 @@ component NotFound
     let detail_x = if cfg!(exact_host_appkit) { 320.0 } else { 0.0 };
     assert_eq!(nodes[&placeholder.node], (detail_x, 0.0, 712.0, 800.0));
 
+    // UIKit can extend the detail controller under the primary column.
+    let node = placeholder.node;
+    let generation = rev
+        .nodes
+        .iter()
+        .find(|n| n.node == node)
+        .unwrap()
+        .generation;
+    let owner = exact_engine_api::ContentOwnerId { node, generation };
+    let mut allocation = exact_engine_api::OwnerSample {
+        width: 1032.,
+        height: 800.,
+        ..Default::default()
+    };
+    allocation.safe_area.left = 320.;
+    allocation.safe_area.top = 86.;
+    assert_eq!(eng.update_owner(owner, Some(allocation)), Verdict::Accepted);
+    let placed = take_and_ack(&mut eng);
+    let frame = placed.nodes.iter().find(|n| n.node == node).unwrap();
+    assert_eq!((frame.x, frame.y, frame.width), (320., 86., 712.));
+
     // The detail replaces its placeholder in the same column.
     let open1 = find_node(&mut eng, "open-1");
     assert_eq!(eng.post(Event::Press { node: open1 }), Verdict::Queued);

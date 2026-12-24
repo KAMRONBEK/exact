@@ -125,6 +125,8 @@ fn launch(
             font,
             channels,
             false,
+            #[cfg(feature = "notifications")]
+            None,
         )
     });
     input.send(Action::Size(540, 480)).unwrap();
@@ -920,10 +922,7 @@ component Notebook:
     );
 }
 
-#[test]
-fn seeded_device_recovery_preserves_the_route_and_rejects_duplicate_retry() {
-    let root = tempfile::tempdir().unwrap();
-    let source = r#"routes nav:
+const ROUTED_NOTES: &str = r#"routes nav:
   home "/":
     note "/notes/:id"
 type Note = {
@@ -943,6 +942,30 @@ component Notebook:
         for n in notes:
           text n.title
 "#;
+
+#[cfg(feature = "notifications")]
+#[test]
+fn seeded_stale_reminder_keeps_the_collection_open() {
+    let root = tempfile::tempdir().unwrap();
+    device(
+        root.path(),
+        ROUTED_NOTES,
+        LaunchUrl::default(),
+        |input, pages| {
+            let list = page(pages);
+            input.send(Action::Presented(list.receipt.id)).unwrap();
+            input.send(Action::Reminder("/removed/42".into())).unwrap();
+            input.send(Action::Reminder("/notes/42".into())).unwrap();
+            let note = wait_for(input, pages, |f| f.url == "/notes/42");
+            assert!(target(&note, "Note 42").is_some());
+        },
+    );
+}
+
+#[test]
+fn seeded_device_recovery_preserves_the_route_and_rejects_duplicate_retry() {
+    let root = tempfile::tempdir().unwrap();
+    let source = ROUTED_NOTES;
     let (owner, mut first, handle) = launch(root.path(), source, LaunchUrl::default());
     let list = page(&mut first);
     assert!(target(&list, "All notes").is_some());

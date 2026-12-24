@@ -23,7 +23,8 @@ impl Sources {
             root,
             plan,
             exact_pkg_notifications::schema,
-            include_bytes!("../../../../host/linux/src/providers/notifications.rs"),
+            // Planning works without the SDK. Link binds the installed source.
+            &[],
         )?;
         if let Some(schema) = reminders {
             out.stage.files.insert(
@@ -58,10 +59,32 @@ impl Sources {
     fn verified(root: &Path, plan: &Plan, app: &api::App) -> Result<(Self, [u8; 32]), String> {
         let sources = Self::collect(root, plan)?;
         let input = sources.identity();
-        if !matches!(&app.payload, Some(api::Payload::Providers(id)) if *id == input) {
+        if !matches!(&app.payload, Some(api::Payload::Providers(data)) if data.input == input) {
             return Err("Linux provider inputs changed during the build".into());
         }
         Ok((sources, input))
+    }
+
+    fn bind_reminders(&mut self, host: &Path) -> Result<(), String> {
+        if !self.stage.files.contains_key("src/reminders.json") {
+            return Ok(());
+        }
+        let path = host.join("src/providers/notifications.rs");
+        let bytes = fs::read(&path).map_err(|e| format!("Linux SDK {}: {e}", path.display()))?;
+        let file = self
+            .stage
+            .files
+            .get_mut("src/release.json")
+            .ok_or("Missing Linux release")?;
+        let mut release: local::Release =
+            serde_json::from_slice(file).map_err(|e| e.to_string())?;
+        let digest = release
+            .implementations
+            .get_mut(local::NOTIFICATIONS)
+            .ok_or("Missing Linux reminder provider")?;
+        *digest = exact_module_schema::digest::sha256_hex(&bytes);
+        *file = serde_json::to_vec(&release).map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     fn identity(&self) -> [u8; 32] {
@@ -122,6 +145,54 @@ pub(super) fn describe(root: &Path, plan: &Plan, dev: bool) -> Result<api::App, 
     api::providers::describe(root, plan, dev, Sources::collect(root, plan)?.identity())
 }
 
+pub(super) fn check_settings(plan: &Plan, drawing: bool) -> Result<(), String> {
+    if drawing {
+        return Err(
+            "To use scheduleLocal or cancelLocal on Linux, omit host.linux.drawing from app.json."
+                .into(),
+        );
+    }
+    if api::services::sends(plan) {
+        return Err("To use scheduleLocal or cancelLocal on Linux, remove startActivity, updateActivity and endActivity.".into());
+    }
+    Ok(())
+}
+
+pub(super) fn reminders(
+    map: &contract::SourceMap,
+    plan: &Plan,
+    dev: bool,
+    release: bool,
+    collection: Option<Vec<u8>>,
+) -> Result<api::App, String> {
+    let root = map.compiled_app_root();
+    if root.join("app.ibc").exists()
+        || exact_static_web::rust_snapshot::package(root)
+            .map_err(|e| e.detail)?
+            .is_some()
+    {
+        return Err("To use scheduleLocal or cancelLocal on Linux, omit app.ibc and rust.module.package. Use app.ts for application calls.".into());
+    }
+    if !contract::kept_secret_names(root).is_empty() {
+        return Err("Use scheduleLocal or cancelLocal without kept secrets on Linux.".into());
+    }
+    let script = root.join("app.ts").exists();
+    api::providers::ReminderLinks::select(collection.is_some(), script).check(plan, false)?;
+    let linked = api::providers::Linked {
+        input: Sources::collect(root, plan)?.identity(),
+        collection,
+        module: script
+            .then(|| super::compile_script(super::calls::compile, map, plan, &[], release))
+            .transpose()?,
+    };
+    if let Some(envelope) = linked.envelope()? {
+        if envelope.plan() != plan {
+            return Err("The Linux collection changed during the build.".into());
+        }
+    }
+    linked.describe(root, plan, dev)
+}
+
 const MANIFEST: &str = r#"
 [workspace]
 resolver = "2"
@@ -146,6 +217,42 @@ panic = "unwind"
 strip = true
 "#;
 
+#[test]
+fn seeded_linux_reminder_binds_the_installed_sdk_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("app.json"),r#"{"app":{"id":"org.example.notes","name":"Notes"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#).unwrap();
+    fs::write(
+        root.join("app.contract"),
+        r#"use cancelLocal from "@exact/notifications"
+component Notes:
+  action clear:
+    cancelLocal(id="one")
+  view:
+    button "Dismiss" press=clear
+"#,
+    )
+    .unwrap();
+    let (app, plan, _) = super::compile(root, false, None).unwrap();
+    let (mut sources, _) = Sources::verified(root, &plan, &app).unwrap();
+    let host = root.join("linux-sdk/host/linux");
+    assert!(sources
+        .bind_reminders(&host)
+        .unwrap_err()
+        .contains("notifications.rs"));
+    fs::create_dir_all(host.join("src/providers")).unwrap();
+    for body in ["original", "replacement"] {
+        fs::write(host.join("src/providers/notifications.rs"), body).unwrap();
+        sources.bind_reminders(&host).unwrap();
+        let release: local::Release =
+            serde_json::from_slice(&sources.stage.files["src/release.json"]).unwrap();
+        assert_eq!(
+            release.implementations[local::NOTIFICATIONS],
+            exact_module_schema::digest::sha256_hex(body.as_bytes())
+        );
+    }
+}
+
 pub(super) fn camera(root: &Path, plan: &Plan, app: &api::App) -> Result<bool, String> {
     let (sources, _) = Sources::verified(root, plan, app)?;
     Ok(sources.camera)
@@ -164,17 +271,25 @@ pub(super) fn link(
         .with_file_name("linux-sdk");
     let io = |e: std::io::Error| format!("Linux module SDK {}: {e}", sdk.display());
     let host = sdk.join("host/linux");
+    sources.bind_reminders(&host)?;
     use api::providers::Transport;
     let (extra, lock) = match api::providers::transport(app, plan) {
         Transport::Offline => ("desktop", "Provider.lock"),
         Transport::Reads => ("reads", "reads.lock"),
         Transport::Sends => ("sends", "sends.lock"),
     };
+    let mut bound = app.clone();
+    let Some(api::Payload::Providers(data)) = &mut bound.payload else {
+        unreachable!()
+    };
     let mut features = extra.to_owned();
-    if sources.stage.files.contains_key("src/reminders.json") {
-        features.push_str(r#"", "notifications"#);
-    }
     let mut lock = lock.to_owned();
+    if let Some(row) = api::providers::ReminderLinks::for_app(app, plan) {
+        for name in row.features {
+            features.push_str(&format!(r#"", "{name}"#));
+        }
+        lock = row.lock.to_owned();
+    }
     for (name, needed) in [("camera", sources.camera), ("clipboard", sources.clipboard)] {
         if needed {
             features.push_str(&format!(r#"", "{name}"#));
@@ -199,8 +314,7 @@ pub(super) fn link(
     ] {
         hash.update(Sha256::digest(part));
     }
-    let mut bound = app.clone();
-    bound.payload = Some(api::Payload::Providers(hash.finalize().into()));
+    data.input = hash.finalize().into();
     let data = api::encode(&bound, plan)?;
     sources.main(&data);
     let sdk = Sdk {

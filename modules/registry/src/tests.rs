@@ -40,7 +40,7 @@ fn standard_package_roster_validates_generates_and_builds_pure_host_support_tabl
             .iter()
             .filter(|p| p.tier == RosterTier::Tier1A)
             .count(),
-        14
+        15
     );
     assert_eq!(
         roster
@@ -54,7 +54,7 @@ fn standard_package_roster_validates_generates_and_builds_pure_host_support_tabl
             .iter()
             .filter(|p| p.wave == RolloutWave::Wave1B)
             .count(),
-        12
+        13
     );
     assert_eq!(
         roster

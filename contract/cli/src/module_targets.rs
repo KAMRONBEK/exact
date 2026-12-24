@@ -166,6 +166,18 @@ pub fn check_plan_target(
     check_target(plan, target, map.map(|m| m.parts().1), input)
 }
 
+pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
+    (target != "linux" && local::routed_reminders(plan)).then(|| {
+        name_error(
+            "contract-module-target-unsupported",
+            format!(
+                "Remove tapUrl from scheduleLocal on {target}. Only Linux opens reminder paths."
+            ),
+            Span::default(),
+        )
+    })
+}
+
 pub(crate) fn form_width_refusal(target: &str, span: Span) -> Option<CompileError> {
     (!matches!(target, "ios" | "macos" | "web")).then(|| name_error(
         "route-sizing",
@@ -232,6 +244,9 @@ fn check_target_with(
     input: &Path,
     declaration: impl Fn(&str, &str) -> Option<Value>,
 ) -> Result<(), Vec<CompileError>> {
+    if let Some(error) = reminder_refusal(plan, target) {
+        return Err(vec![error]);
+    }
     if target != "macos" && exact_core_plan::lists::uses_selection(plan) {
         return Err(vec![list_selection_refusal(target, Span::default())]);
     }

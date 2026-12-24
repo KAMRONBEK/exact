@@ -541,7 +541,12 @@ impl CoreRunner {
             if at > target_ms {
                 break;
             }
-            if !include_timers && !due.is_mutation() {
+            // `land` (`Observe.land`) runs a due `change` task when nothing
+            // landed before it; other timers wait for the clock.
+            if !include_timers
+                && !due.is_mutation()
+                && !(receipts == 0 && matches!(due, Due::Timer(i) if self.plan.timers[i].change))
+            {
                 break;
             }
             if one && receipts > 0 {

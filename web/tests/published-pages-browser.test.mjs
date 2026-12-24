@@ -1,100 +1,13 @@
-import {afterAll, beforeAll, expect, test} from 'bun:test';
-import {copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join, resolve} from 'node:path';
-import {suiteBrowser} from '../../tools/browser/launch.mjs';
-import {webPublisher} from './support/browser.mjs';
+import {expect, test} from 'bun:test';
+import {join} from 'node:path';
+import {doubled, heading, publishedPages, requested, rows, sections, tabbed} from './support/published-pages.mjs';
 
-const root = resolve(import.meta.dir, '../..');
-let browser, dir;
+const {newPage, publish, published} = publishedPages();
 
-beforeAll(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'exact-published-pages-'));
-  browser = await suiteBrowser();
-});
-afterAll(async () => {
-  await browser?.close();
-  if (dir) rmSync(dir, {recursive: true, force: true});
-});
-
-function publish(name, source, dev) {
-  const app = join(dir, name), out = join(app, dev ? 'development' : 'release');
-  mkdirSync(app, {recursive: true});
-  copyFileSync(join(root, 'apps/hello/app.json'), join(app, 'app.json'));
-  writeFileSync(join(app, 'app.contract'), source);
-  const build = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app,
-    '--out', out, '--json', ...(dev ? ['--dev'] : [])], {cwd: root});
-  expect(build.exitCode, build.stdout.toString() + build.stderr.toString()).toBe(0);
-  return out;
-}
-
-// Publishes `source` in both modes and runs `check` on the page at `path`. A page may not report
-// an error.
-function published(title, name, source, path, check) {
-  test(title, async () => {
-    for (const dev of [false, true]) {
-      const site = publish(name, source, dev);
-      const server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
-        const {pathname} = new URL(request.url);
-        const file = Bun.file(join(site, /\.\w+$/.test(pathname) ? pathname : join(pathname, 'index.html')));
-        return await file.exists() ? new Response(file) : new Response(null, {status: 404});
-      }});
-      const context = await browser.newContext(), page = await context.newPage(), errors = [];
-      page.setDefaultTimeout(5000);
-      page.on('pageerror', error => errors.push(error.message));
-      try {
-        await page.goto(new URL(path, server.url).href);
-        await check(page, dev ? 'development' : 'release');
-        expect(errors).toEqual([]);
-      } finally {
-        await context.close();
-        server.stop(true);
-      }
-    }
-  }, 120000);
-}
-
-const heading = (page, name) => page.getByRole('heading', {name, exact: true}).waitFor();
-const rows = page => page.getByTestId('row').allTextContents();
-
-// A release gives a route its own file only when that saves enough.
-const prose = Array.from({length: 45}, (_, i) =>
-  `        text "Paragraph ${i}, long enough for a route to get a file of its own."`).join('\n');
-const sections = (shared, second) => `
-component App:
-  state count = 0
-  action next:
-    count = count + 1
-  action follow(url: string):
-    nav = go(nav, url)
-  view:
-    column navigationKey=\`\${top(nav).id}\` navigate=follow:
-${shared}
-      if top(nav).name == "home":
-        h1 "Home"
-        link "Second" href="/second"
-        button "Next" press=next
-        text \`\${count}\` testId="count"
-${prose}
-      if top(nav).name == "second":
-        h1 "Second"
-        link "Home" href="/"
-        button "Next" press=next
-${second}
-${prose}
-`;
-const requested = `routes nav:
-  home "/"
-  second "/second" render=request
-  notfound render=build
-`;
 const depth = '      text `Depth ${depth(nav)}`';
 const repeated = `        for i in range(3) key=i:
           text \`\${count}\` testId="row"`;
-
 const boxed = `        column:\n${repeated.replaceAll(/^/gm, '  ')}`;
-const tabbed = routes => routes.replace('home', 'tab home').replace('second', 'tab second');
-const doubled = source => source.replace('  action next', '  derive double = count * 2\n  action next');
 const mark = `component Mark(words: string):
   view:
     text words testId="row"
@@ -493,6 +406,158 @@ ${lines('              ')}
     await page.waitForFunction(() => scrollY === 400);
   });
 
+// The second address is known only when the link is followed.
+for (const [name, address] of [['', 'url'], [' of a chosen address', 'n > 0 ? "/about" : url']]) published(
+  `a page under an overlay${name} keeps its place`, `page-overlay${name.length}`, `routes nav:
+  feed "/" render=build
+  photo "/photo/:id" render=request
+  about "/about" render=build
+  notfound render=build
+
+component App:
+  state n = 0
+  state tab = "all"
+  action follow(url: string):
+    nav = go(nav, ${address})
+  action count:
+    n = n + 1
+  action other:
+    tab = tab == "all" ? "mine" : "all"
+  view:
+    view height="100%" navigationKey=\`\${top(nav).id}\` navigate=follow:
+      if top(nav).name == "about":
+        scroll document flex=1 min-height=0 inert=true:
+          for i in range(100) key=i:
+            text \`About \${i}\` height=20
+      else:
+        for name in ["all", "mine"] key=name:
+          column role="tabpanel" display=(tab == name ? "flex" : "none"):
+            scroll document height="100%" inert=(top(nav).name == "photo"):
+              button \`Count \${n}\` press=count
+              button "Other" press=other
+              link "Photo" href="/photo/1"
+              link "About" href="/about"
+              for i in range(100) key=i:
+                text \`Feed \${i}\` height=20
+`, '/',
+  async page => {
+    const follow = name => page.getByRole('link', {name}).evaluate(node => node.click());
+    const settle = (path, shown) => page.waitForFunction(([path, shown]) => location.pathname === path &&
+      [...document.querySelectorAll(shown)].some(node => node.getClientRects().length), [path, shown])
+      .then(() => page.evaluate(() => new Promise(done => requestAnimationFrame(() =>
+        requestAnimationFrame(() => done(scrollY))))));
+    const photo = () => settle('/photo/1', '[inert] button'), feed = () => settle('/', ':not([inert]) > button');
+    await page.evaluate(() => scrollTo(0, 500));
+    // About is inert too, but it is another page.
+    await follow('About');
+    expect(await settle('/about', '[inert]:not(:has(button))')).toBe(0);
+    await page.goBack();
+    expect(await feed()).toBe(500);
+    await follow('Photo');
+    expect(await photo()).toBe(500);
+    await page.goBack();
+    expect(await feed()).toBe(500);
+    // The app shows its other feed without a move of the session.
+    await page.getByRole('button', {name: 'Other'}).evaluate(node => node.click());
+    await page.mouse.move(300, 300);
+    await page.mouse.wheel(0, 200);
+    await page.waitForFunction(() => scrollY === 700);
+    await follow('Photo');
+    expect(await photo()).toBe(700);
+    // The first move of a document installs the session.
+    await page.goto(new URL('/', page.url()).href);
+    await page.evaluate(() => scrollTo(0, 300));
+    await follow('Photo');
+    expect(await photo()).toBe(300);
+  });
+
+published('a page whose code for links loads later keeps its place under an overlay', 'page-later', `routes nav:
+  feed "/" render=build
+  photo "/photo" render=build
+  about "/about" render=build
+  notfound render=build
+
+component App:
+  state filter = ""
+  action edit(value: string):
+    filter = value
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    view height="100%" navigationKey=\`\${top(nav).id}\` navigate=follow:
+      if top(nav).name == "feed" || top(nav).name == "photo":
+        scroll document height="100%" inert=(top(nav).name == "photo"):
+          link "Photo" href="/photo"
+          link "About" href="/about"
+          input aria-label="Filter" value=filter input=edit
+          for i in range(100) key=i:
+            text \`Feed \${i}\` height=20
+      elif top(nav).name == "about":
+        scroll document height="100%":
+          text "${'A page of this size gets a file of its own. '.repeat(30)}"
+          for i in range(100) key=i:
+            text \`About \${i}\` height=20
+      else:
+        text "Nothing here"
+`, '/',
+  async page => {
+    await page.evaluate(() => scrollTo(0, 500));
+    await page.getByRole('link', {name: 'Photo'}).evaluate(node => node.click());
+    await page.waitForFunction(() => location.pathname === '/photo' && document.querySelector('[inert]'));
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    expect(await page.evaluate(() => scrollY)).toBe(500);
+    await page.goBack();
+    await page.waitForFunction(() => location.pathname === '/' && !document.querySelector('[inert]'));
+    await page.getByRole('link', {name: 'About'}).evaluate(node => node.click());
+    await page.getByText('About 0', {exact: true}).waitFor();
+    await page.waitForFunction(() => scrollY === 0);
+    await page.goBack();
+    await page.getByRole('link', {name: 'About'}).waitFor();
+    await page.waitForFunction(() => scrollY === 500);
+  });
+
+published('a photo that is open in another tab shows the top of the page under it', 'page-shared', `routes nav:
+  tab home "/" render=build:
+    photo "/photo" render=build
+  tab news "/news" render=build
+  notfound render=build
+
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    view height="100%" navigationKey=\`\${top(nav).id}\` navigate=follow:
+      row position="fixed" bottom=0 left=0 z-index=2:
+        button "Home" press=pick("home")
+        button "News" press=pick("news")
+      scroll document height="100%" inert=(top(nav).name == "photo"):
+        link "Photo" href="/photo"
+        for i in range(100) key=i:
+          text \`\${nav.tab == "news" ? "News" : "Feed"} \${i}\` height=20
+`, '/',
+  async page => {
+    const photo = async from => {
+      await page.mouse.move(300, 300);
+      await page.mouse.wheel(0, from);
+      await page.waitForFunction(top => scrollY === top, from);
+      await page.getByRole('link', {name: 'Photo'}).evaluate(node => node.click());
+      await page.waitForFunction(() => location.pathname === '/photo' && document.querySelector('[inert]'));
+      return page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(scrollY)))));
+    };
+    expect(await photo(500)).toBe(500);
+    await page.getByRole('button', {name: 'News'}).click();
+    await page.getByText('News 0', {exact: true}).waitFor();
+    await page.waitForFunction(() => scrollY === 0);
+    expect(await photo(800)).toBe(0);
+    expect(await page.getByText('Feed 0', {exact: true}).count()).toBe(1);
+    // A photo that is not open yet opens over the page in view.
+    await page.goto(new URL('/news', page.url()).href);
+    expect(await photo(800)).toBe(800);
+    expect(await page.getByText('News 0', {exact: true}).count()).toBe(1);
+  });
+
 published('keyed rows that read the address appear once',
   'address-rows', `routes nav:
   home "/" render=build
@@ -569,6 +634,145 @@ component Frame:
     expect(await rows(page)).toEqual(shown(0));
     await page.getByRole('button', {name: 'Next'}).click();
     expect(await rows(page)).toEqual(shown(1));
+  });
+
+// The guard reads a list, which the page keeps in a cache of its script.
+const guarded = field => `routes nav:
+  home "/"
+  private "/private"
+    when drafts == [saved] else redirect home
+  denied "/denied"
+    when drafts == ["b"] else redirect home
+component App:
+  state draft = "a"
+  state saved = "a"
+  derive drafts = [draft]
+  action keep:
+    draft = saved
+  view:
+    column:
+${field}      text drafts.join(",")
+      if top(nav).name == "home":
+        h1 "Home"
+      if top(nav).name == "private":
+        h1 "Private"
+      if top(nav).name == "denied":
+        h1 "Denied"
+component Counter():
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    button \`\${count}\` press=add
+`;
+for (const [what, name, field] of [
+  ['a page whose components have state', 'guard-state', '      Counter()\n      Counter()\n'],
+  ['a page with a field', 'guard-field', '      input blur=keep aria-label="Draft"\n'],
+]) published(`a guard over a derived list opens and refuses ${what}`, name, guarded(field), '/private',
+  async page => {
+    await heading(page, 'Private');
+    await page.goto(new URL('/denied', page.url()).href);
+    await heading(page, 'Home');
+  });
+
+const follow = `  action follow(url: string):
+    nav = go(nav, url)
+`;
+for (const [kind, name, {read = '', next = '', pages = '', plain}] of [
+  ['', '', {}],
+  [' that reads the router', '-router', {read: '        text nav.tab\n', next: ' ?next: string = ""'}],
+  [' in an app without a navigate handler', '-plain', {plain: true, pages: '  article "/a/:slug" render=build pages=["intro"]\n'}],
+]) published(`a guard decides every visit to a page${kind}`, `guard-visits${name}`, `routes nav:
+  home "/" render=request
+  private "/private" render=request
+    when allowed else redirect login
+  item "/item/:id"
+    when allowed else redirect login
+${pages}  login "/login"${next} render=request
+component App:
+  state allowed = false
+  state count = 0
+  action allow:
+    allowed = true
+  action leave:
+    allowed = false
+  action add:
+    count = count + 1
+${plain ? '' : follow}  view:
+    column${plain ? '' : ' navigationKey=`${top(nav).id}` navigate=follow'}:
+      if top(nav).name == "home":
+        h1 "Home"
+        button \`Add \${count}\` press=add
+        button "Allow" press=allow
+      if top(nav).name == "private":
+        h1 "Private"
+${read}      if top(nav).name == "item":
+        h1 "Item"
+        button "Leave" press=leave
+${read}      if top(nav).name == "login":
+        h1 "Login"
+        button "Allow" press=allow
+      text \`Count \${count}\`
+      link "Open" href="/private"
+      link "Show" href="/item/7"
+`, '/',
+  async page => {
+    const origin = page.url();
+    const button = name => page.getByRole('button', {name}).click();
+    const link = name => page.getByRole('link', {name}).click();
+    const refused = async () => {
+      await heading(page, 'Login');
+      expect(await page.getByRole('heading').allTextContents()).toEqual(['Login']);
+      expect(new URL(page.url()).pathname).toBe('/login');
+    };
+    const home = async () => {
+      await page.goto(new URL('/', page.url()).href);
+      // The page follows links itself once this module is there.
+      if (await page.evaluate("typeof regionPress === 'string'")) await page.evaluate('import(regionPress).then(() => {})');
+      await button('Add 0');
+    };
+    for (const path of ['/private', '/item/7', '/private#part']) {
+      // A document is loaded each time, also where only the fragment differs.
+      await page.goto('about:blank');
+      await page.goto(new URL(path, origin).href);
+      await refused();
+    }
+    if (next) expect(page.url()).toEndWith('/login?next=%2Fprivate%23part');
+    await home();
+    await link('Open');
+    await refused();
+    await page.goBack();
+    await heading(page, 'Home');
+    await link('Show');
+    await refused();
+    await button('Allow');
+    await link('Open');
+    await heading(page, 'Private');
+    await page.getByText('Count 1', {exact: true}).waitFor();
+    await link('Show');
+    await heading(page, 'Item');
+    await page.goBack();
+    await heading(page, 'Private');
+    await page.goForward();
+    await heading(page, 'Item');
+    await button('Leave');
+    await refused();
+    await page.goBack();
+    expect(await page.getByRole('heading', {name: /Private|Item/}).count()).toBe(0);
+    await page.evaluate(() => {
+      const home = navigation.entries().find(entry => new URL(entry.url).pathname === '/');
+      return navigation.traverseTo(home.key).finished.then(() => {});
+    });
+    await heading(page, 'Home');
+    await page.getByText('Count 1', {exact: true}).waitFor();
+    // The guard turns before the page that it names was ever shown.
+    await home();
+    await button('Allow');
+    await link('Show');
+    await heading(page, 'Item');
+    await button('Leave');
+    await refused();
+    await page.getByText('Count 1', {exact: true}).waitFor();
   });
 
 published('a measured list is the only box, and the app places it', 'manual-list', `routes nav:
@@ -768,3 +972,253 @@ component App:
     await page.waitForFunction(() =>
       document.querySelector('[data-testid=own]').scrollLeft === 0);
   });
+
+// A document is published with its route's own view. The page that a guard names adopts none of it.
+const many = Array.from({length: 60}, (_, i) => i);
+// A page of this length that reads from a server starts in steps.
+const longest = Array.from({length: 1200}, (_, i) => `      text "Row ${i}"\n`).join('');
+for (const [what, name, render, view, read = '', types = ''] of [
+  ['with many buttons', 'refused-buttons', 'client',
+    '      h1 top(nav).name\n' + many.map(i => `      button "Row ${i}" press=open\n`).join('')],
+  ['with many equal rows', 'refused-rows', 'request',
+    '      h1 top(nav).name\n      button "Go" press=open\n' + many.map(i => `      text "Row ${i}"\n`).join('')],
+  ['with other elements in the same places', 'refused-places', 'request', `      input aria-label="Note" value=note input=edit
+      if top(nav).name == "private":
+        h1 "private"
+      if top(nav).name == "login":
+        link "login" href="/"
+`],
+  ['with a server read and very many rows', 'refused-read', 'client', `      h1 top(nav).name
+      for item in items key=item:
+        text \`Item \${item}\`
+${longest}`, '  resource items = loadItems() as shape number[] else empty()\n'],
+  ...['', '      text page.navigationType\n'].map(reading => [
+    `with a file for the view of the named page${reading && ' and a reading of the browser'}`,
+    reading ? 'refused-file-reading' : 'refused-file', 'client', `${reading}      if top(nav).name == "home":
+        h1 "home"
+      if top(nav).name == "private":
+        h1 "private"
+      if top(nav).name == "login":
+        h1 "login"
+${many.slice(20).map(i => `        button "Field ${i} of the login page" press=save\n`).join('')}${many.map(i => `      text "Row ${i}"\n`).join('')}`,
+    `${reading && '  resource page = exactPage() as shape Page\n'}  mutation saved as shape number[]
+  action save:
+    send saved = loadItems()
+`, reading && 'type Page = { navigationType: string }\n']),
+  // The state starts from the first reading of the browser, not from the empty one before it.
+  ['with a component that keeps its first reading', 'refused-state', 'request', `      if top(nav).name == "private":
+        h1 "private"
+      if top(nav).name == "login":
+        Reading(ready=page.navigationType != "")
+component Reading(ready: bool):
+  state initial = ready
+  view:
+    h1 (initial ? "login" : "early")
+`, '  resource page = exactPage() as shape Page\n', 'type Page = { navigationType: string }\n'],
+]) published(`a refused page ${what} leaves nothing behind`, name, `${types}${read.includes('loadItems') ? `source loadItems() -> number[]:
+  url "https://items.invalid/items"
+` : ''}routes nav:
+  home "/" render=${render}
+  private "/private" render=${render}
+    when allowed else redirect login
+  login "/login" render=${render}
+component App:
+  state allowed = false
+  state note = ""
+${read}  action edit(value: string):
+    note = value
+  action open:
+    nav = go(nav, "/private")
+${follow}  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+${view}`, '/private', async (page, mode) => {
+  const main = page.locator('h1, a');
+  const onlyLogin = async () => {
+    await main.filter({hasText: 'login'}).waitFor();
+    expect(await main.allTextContents()).toEqual(['login']);
+    expect(new URL(page.url()).pathname).toBe('/login');
+  };
+  await onlyLogin();
+  if (mode === 'development' || !name.startsWith('refused-file')) return;
+  // The same visit while the login page's file fails to load once, and while the fragment changes
+  // before that file arrives.
+  for (const trouble of ['lost', 'moved']) {
+    let met = false;
+    await page.route('**/*.js', async route => {
+      const response = await route.fetch();
+      if (!met && (await response.text()).includes('Field 20 of the login page')) {
+        met = true;
+        if (trouble === 'lost') return route.abort();
+        await page.evaluate(() => { location.hash = 'part'; });
+      }
+      return route.fulfill({response});
+    });
+    await page.goto(new URL('/private', page.url()).href);
+    await onlyLogin();
+    expect(met).toBe(true);
+    await page.unroute('**/*.js');
+  }
+});
+
+published('a guard reads the fragment of a link on a page with a small script', 'guard-link-part', `routes nav:
+  home "/" render=request
+  invite "/invite" render=request
+    when fragment(top(nav)) != "" else redirect home
+component App:
+  state count = 0
+  action more:
+    count = count + 1
+  view:
+    column:
+      h1 top(nav).name
+      if top(nav).name == "home":
+        button \`Count \${count}\` press=more
+        link "Invite" href="/invite#ticket"
+      if top(nav).name == "invite":
+        text fragment(top(nav))
+        text nav.tab
+`, '/', async (page, mode) => {
+  // A development page has its whole script at once. Its guard is asked before the visit has a fragment.
+  if (mode === 'development') return;
+  await page.getByRole('button', {name: 'Count 0'}).click();
+  await page.getByRole('button', {name: 'Count 1'}).waitFor();
+  await page.getByRole('link', {name: 'Invite'}).click();
+  await heading(page, 'invite');
+  await page.getByText('ticket', {exact: true}).waitFor();
+  expect(page.url()).toEndWith('/invite#ticket');
+});
+
+published('a page beside a guarded one knows its depth and fragment', 'guard-depth', `routes nav:
+  constructor "/" render=request
+  item "/item/:id" render=request
+  private "/private" render=request
+    when "no" == "yes" else redirect constructor
+component App:
+  view:
+    text \`Depth \${depth(nav)} at \${fragment(top(nav))}\`
+`, '/item/7#one', async page => {
+  await page.getByText('Depth 2 at one', {exact: true}).waitFor();
+  await page.evaluate(() => { location.hash = 'two'; });
+  await page.getByText('Depth 2 at two', {exact: true}).waitFor();
+  await page.goto(new URL('/private', page.url()).href);
+  await page.getByText(/^Depth 1 at/).waitFor();
+});
+
+for (const [what, name, home, article] of [
+  ['in a branch of their own', 'guard-documents', 'if top(nav).name == "home"', 'elif top(nav).name == "article"'],
+  ['in the other branch of the live pages', 'guard-documents-else', 'if top(nav).name != "article"', 'else'],
+]) published(`a guarded page beside documents with Markdown ${what}`, name, `routes nav:
+  home "/" render=build
+  article "/a/:slug" render=build pages=["first", "second"]
+  recipe "/r/:slug" render=build pages=["one"]
+  private "/private" render=client
+    when allowed else redirect home
+component App:
+  state allowed = true
+  state count = 0
+  action leave:
+    allowed = false
+  action more:
+    count = count + 1
+  view:
+    column:
+      ${home}:
+        h1 top(nav).name
+        if top(nav).name == "recipe":
+          button \`Count \${count}\` press=more
+        if top(nav).name == "private":
+          button "Leave" press=leave
+      ${article}:
+        text(top(nav).params.slug, markup="markdown")
+${article === 'else' ? '' : `      else:
+        h1 top(nav).name
+        if top(nav).name == "recipe":
+          button \`Count \${count}\` press=more
+        if top(nav).name == "private":
+          button "Leave" press=leave
+`}`, '/private', async page => {
+  await heading(page, 'private');
+  await page.getByRole('button', {name: 'Leave'}).click();
+  await heading(page, 'home');
+  await page.goto(new URL('/r/one', page.url()).href);
+  await page.getByRole('button', {name: 'Count 0'}).click();
+  await page.getByRole('button', {name: 'Count 1'}).waitFor();
+});
+
+published('a guard that reads the fragment decides with it', 'guard-fragment', `routes nav:
+  home "/" render=request
+  invite "/invite" render=request
+    when fragment(top(nav)) != "" else redirect home
+component App:
+  view:
+    h1 top(nav).name
+`, '/invite#ticket', async page => {
+  await heading(page, 'invite');
+  await page.goto(new URL('/invite', page.url()).href);
+  await heading(page, 'home');
+});
+
+for (const [what, name, routes, path] of [
+  ['the first page also decides the pages that open above it', 'guard-first', `  home "/" render=request
+    when "no" == "yes" else redirect login
+  detail "/detail" render=request`, '/detail'],
+  ['the first page also decides a fixed page above it', 'guard-first-fixed', `  home "/" render=request
+    when "no" == "yes" else redirect login
+  detail "/detail" render=build`, '/detail'],
+  ['the first page also decides the page for unknown addresses', 'guard-missing', `  home "/" render=request
+    when "no" == "yes" else redirect login
+  notfound render=build`, '/404.html'],
+  ['the first page of a tab also decides the other tabs', 'guard-tab', `  tab detail "/" render=request
+  tab account "/account" render=request
+    when "no" == "yes" else redirect login`, '/'],
+  ['a page above a tab that stands on another page decides', 'guard-nested-tab', `  section "/section" render=build
+    tab home "/" render=request
+      detail "/detail" render=client
+        when "no" == "yes" else redirect login`, '/detail'],
+]) published(`a guard on ${what}`, name, `routes nav:
+${routes}
+  login "/login" render=request
+component App:
+${follow}  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      h1 top(nav).name
+      link "First" href="/"
+`, path, async page => {
+  await heading(page, 'login');
+  expect(new URL(page.url()).pathname).toBe('/login');
+});
+
+for (const [what, history, guard, initial, from, shown, to] of [
+  ['leaves the address around it alone', 'memory', '"no" == "yes"', '/private', '/around#part', 'login', '/around#part'],
+  ['does not take the fragment around it for its own', 'memory', 'fragment(top(nav)) != ""', '/private', '/around#part', 'login', '/around#part'],
+  ['reads the fragment of the address it was given', 'memory', 'fragment(top(nav)) != ""', '/private#part', '/around', 'private', '/around'],
+  ['reads the fragment of its address in the hash', 'hash', 'fragment(top(nav)) != ""', '/', '/around#/private#part', 'private', '/around#/private#part'],
+  ['changes the address it owns', 'document', '"no" == "yes"', '/private', '/private#part', 'login', '/login?next=%2Fprivate%23part'],
+]) test(`a guard of an embedded app ${what}`, async () => {
+  const {site} = publish('guard-embed', `routes nav:
+  home "/"
+  private "/private"
+    when ${guard} else redirect login
+  login "/login"
+    ?next: string = ""
+component App:
+  view:
+    column:
+      h1 top(nav).name
+`, '--embed', '--history', history);
+  const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: request => {
+    const {pathname} = new URL(request.url);
+    return pathname.endsWith('.js') ? new Response(Bun.file(join(site, pathname))) :
+      new Response(`<div id="host"></div><script type="module">import {mount} from '/index.js';
+mount(document.getElementById('host'), {initialUrl: '${initial}'});</script>`, {headers: {'content-type': 'text/html'}});
+  }});
+  const page = await newPage();
+  try {
+    await page.goto(new URL(from, server.url).href);
+    await heading(page, shown);
+    expect(page.url()).toBe(new URL(to, server.url).href);
+  } finally {
+    await page.close();
+    server.stop(true);
+  }
+}, 120000);

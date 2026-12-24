@@ -189,6 +189,61 @@ fn grouped_list_browser_products() {
                 }),
             );
         };
+        let window = r#"component App:
+  state listed = true
+  state groups = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+  action swap:
+    listed = false
+    groups = [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0, 13, 14, 15, 16, 17, 18, 19]
+  action toggle:
+    listed = !listed
+  view:
+    column:
+      button "Toggle" press=toggle
+      button "Swap" press=swap testId="swap"
+      list listStyle="inset-grouped" virtualized=true height=400 estimated-item-height=160 role=(listed ? "list" : "group"):
+        for s in groups key=s:
+          section:
+            for i in range(2) key=i:
+              row min-height=60:
+                text `Item ${s}.${i}`
+"#;
+        emit(format!("window-{development}"), window.into());
+        emit(
+            format!("window-route-{development}"),
+            r#"routes nav:
+  home "/" render=build
+  detail "/detail" render=request
+  notfound render=build
+component App:
+  state listed = true
+  action change:
+    listed = !listed
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      link "Details" href="/detail"
+      if top(nav).name == "home":
+        button "Change" press=change
+        list listStyle="inset-grouped" virtualized=true height=400 estimated-item-height=160 role=(listed ? "list" : "group"):
+          for i in range(20) key=i:
+            section:
+              row min-height=120:
+                text `Item ${i}`
+"#
+            .into(),
+        );
+        let spacing = app.join("app.forma");
+        std::fs::write(&spacing, "forma gaps\n\ntheme\n  space = 40px\n").unwrap();
+        emit(
+            format!("window-margin-{development}"),
+            window.replace(
+                "section:",
+                r#"section margin-top="space" margin-bottom="calc(16px + 0%)":"#,
+            ),
+        );
+        std::fs::remove_file(spacing).unwrap();
         for (name, body) in [
             (
                 "visibility",

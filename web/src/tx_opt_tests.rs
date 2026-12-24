@@ -236,6 +236,7 @@ fn seeded_tx_tx_wake_floor_interactive_vs_content() {
         file: "pricing/index.html".into(),
         route_name: "pricing".into(),
         has_inline_tabs: false,
+        moves_focus: false,
         has_reactive_each: false,
         has_cold_handlers: true,
     };

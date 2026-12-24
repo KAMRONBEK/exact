@@ -72,8 +72,8 @@ fn full_support_and_evidence() -> (HostSupportTable, HourlyModuleEvidence) {
 }
 
 #[test]
-fn locked_beta_roster_passes_with_six_attended_and_eight_unattended() {
-    assert_eq!(BETA_ROSTER.len(), 14);
+fn locked_beta_roster_passes_with_six_attended_and_nine_unattended() {
+    assert_eq!(BETA_ROSTER.len(), 15);
     assert_eq!(
         BETA_ROSTER
             .iter()
@@ -86,7 +86,7 @@ fn locked_beta_roster_passes_with_six_attended_and_eight_unattended() {
             .iter()
             .filter(|p| p.receipt_class == ReceiptClass::Unattended)
             .count(),
-        8
+        9
     );
     let (table, evidence) = full_support_and_evidence();
     let shipped: Vec<&str> = BETA_ROSTER.iter().map(|p| p.package_id).collect();

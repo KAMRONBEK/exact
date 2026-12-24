@@ -152,6 +152,24 @@ pub fn instructions_of<'a>(
     })
 }
 
+/// At the start of a filter callback, recognize `slot.includes(local)` followed
+/// immediately by the filter's length. The caller checks the receiver type,
+/// the item local and that the length is inside the enclosing callback.
+pub fn membership_count(mut body: Reader<'_>, end: usize) -> Option<(crate::SlotsId, u16)> {
+    let slot = decode(&mut body).ok()?;
+    let item = decode(&mut body).ok()?;
+    let includes = decode(&mut body).ok()?;
+    let length = decode(&mut body).ok()?;
+    (slot.op == Opcode::LoadSlot
+        && item.op == Opcode::LoadLocal
+        && includes.op == Opcode::Call
+        && includes.args[0] == Stdlib::Includes as u64
+        && length.pc == end
+        && length.op == Opcode::Call
+        && length.args[0] == Stdlib::Length as u64)
+        .then_some((crate::SlotsId(slot.args[0] as u32), item.args[0] as u16))
+}
+
 /// The field concatenated by a complete `resource.map(page => page.items).flat()` expression.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PageProjection {
@@ -363,8 +381,8 @@ fn page_call_allowed(function: Stdlib, direct: bool) -> bool {
         | ToUpperCase | T | ToFixed | FormatNumber | FormatDecimal | FormatTime | Length
         | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth | Params | SearchParam
         | Trim | First | At | FormatDate | StartsWith | EndsWith | ParseNumber | Ceil | Round
-        | CalendarDiff | CalendarAdd | Open | Push | Replace | Back | Select | Go | Reset
-        | FormatDay | Sin | Cos | Fragment => true,
+        | CalendarDiff | CalendarAdd | UtcOffsetAt | Open | Push | Replace | Back | Select | Go
+        | Reset | FormatDay | Sin | Cos | Fragment => true,
     }
 }
 
@@ -381,8 +399,8 @@ pub const fn stdlib_list_stepped(function: Stdlib) -> bool {
         | QuerySelectorAll | Open | Push | Replace | Back | Select | Go | Reset | SharedFiles
         | PerformanceNow | FormatTime | Length | IsEmpty | ToString | Floor | Max | Min | Stack
         | Top | Depth | Params | SearchParam | Trim | First | At | FormatDate | StartsWith
-        | EndsWith | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | FormatDay | Sin
-        | Cos | Fragment => false,
+        | EndsWith | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | UtcOffsetAt
+        | FormatDay | Sin | Cos | Fragment => false,
     }
 }
 
@@ -400,7 +418,7 @@ pub const fn stdlib_checks_string_extent(function: Stdlib) -> bool {
         | Back | Select | Go | Reset | SharedFiles | PerformanceNow | FormatTime | Length
         | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth | Params | SearchParam
         | Trim | First | At | FormatDate | StartsWith | EndsWith | ParseNumber | Ceil | Round
-        | CalendarDiff | CalendarAdd | FormatDay | Sin | Cos | Fragment => false,
+        | CalendarDiff | CalendarAdd | UtcOffsetAt | FormatDay | Sin | Cos | Fragment => false,
     }
 }
 
@@ -408,7 +426,9 @@ pub const fn stdlib_checks_string_extent(function: Stdlib) -> bool {
 pub const fn stdlib_returns_option(function: Stdlib) -> bool {
     use Stdlib::*;
     match function {
-        First | At | ParseNumber | CalendarDiff | CalendarAdd | ElementFromPoint => true,
+        First | At | ParseNumber | CalendarDiff | CalendarAdd | UtcOffsetAt | ElementFromPoint => {
+            true
+        }
         Join | Concat | Slice | Includes | IndexOf | Split | Sum | Range | Flat | SortBy
         | EncodeRouteSegment | EncodeURIComponent | ReplaceAll | EscapeHtml | ToLowerCase
         | ToUpperCase | T | ToFixed | FormatNumber | FormatDecimal | Map | Filter | Frame

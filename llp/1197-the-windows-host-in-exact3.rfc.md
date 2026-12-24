@@ -27,7 +27,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 - **Display stills.** The optional `screen-capture` link exposes
   [the Windows provider](../modules/packages/screen-capture/src/capture.rs)
   to Rust hosts under LLP 1172.008.000. Before arming a capture action,
-  call `Consent::request` with the session's grants. Require `native.module`
+  call `Consent::request` with the session's grants and the window that
+  asks, which then owns the question. Require `native.module`
   for `screen-capture` with `captureScreens` and ask for one capture of all
   displays. Drop unused consent on session teardown. The action consumes
   consent and checks the current grants. The worker samples the physical
@@ -5079,7 +5080,10 @@ dismissal against the picker window itself.
     for the original field, selection and revision outside composition.
     [Check cancellation, a stale selection, navigation and undo](../host/windows/form/tests/desktop/actions.rs).
   - On the first plain Enter in a Markdown list item, apply the
-    shared newline command to the current line alone. Split a
+    shared newline command to the block around the line, as the line
+    alone does not tell a list from a paragraph. In a long block, begin
+    at the first line within 4,096 bytes that must start a quote, a list
+    item or another block. Split a
     nonempty item or continue the list at the end. Keep the first
     task's state and start the second unchecked. Join changes to
     inline markers and the list prefix in one replacement. Use a
@@ -5087,7 +5091,7 @@ dismissal against the picker window itself.
     would fall away from the end of the replacement. Leave later
     lines untouched. An empty item loses its prefix at the end. Keep the change
     and caret movement in one undo step. Skip fenced code and tables.
-    [Bound the input](../host/windows/editor/tests/markdown.rs) to
+    [Bound the line](../host/windows/editor/tests/markdown.rs) to
     4,096 UTF-8 bytes before copying, excluding the line ending.
     Keep literal breaks for Shift+Enter, key repeats, selections,
     longer lines and a continuation that exceeds the field limit.
@@ -6701,7 +6705,9 @@ requests focus but does not make a row focusable.
 Follow component calls and slot fills. Require one path from the candidate
 to the page without a literal `aria-hidden=true` and, unless
 `Sources::SCROLL_BUTTONS` is set, outside scroll regions and lists.
-Admission leaves open bindings, inert subtrees and layout to presentation.
+Refuse a candidate with a literal `inert=true` or `display="none"` of its own.
+Admission leaves open bindings, inert or undisplayed containers and layout to
+presentation.
 A loose plan or a focused shortcut alone cannot reserve a key. The general
 package import and generated selection remain open under LLP 1172.008.000.
 

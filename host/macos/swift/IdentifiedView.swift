@@ -1,6 +1,10 @@
 import AppKit
 import Darwin
 
+@MainActor protocol MacResizeReader: NSView {
+  func captureReader() -> (() -> Void)?
+}
+
 /// Track direct assignments too so row updates need no native identifier lookup.
 class SceneIdentifiedView: NSView {
   private(set) var axIdentifier = ""

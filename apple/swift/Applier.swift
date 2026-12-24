@@ -164,6 +164,7 @@ final class SessionView: UIView {
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
   let radioGroups = RadioGroups()
+  var selectPicks = initialSelectPicks(SessionView.self)
   #if TEST_IDENTIFIERS
     var testIdentifiers = TestIdentifiers()
   #endif
@@ -813,6 +814,7 @@ final class SessionView: UIView {
     if let refusal { refuse(refusal) }
   }
   func refuse(_ message: String) {
+    selectPicks = initialSelectPicks(SessionView.self)
     settleBarSelection(self, false)
     NSLog("Exact refused: %@", message)
     let refusal = Refusal(message)
@@ -836,6 +838,7 @@ final class SessionView: UIView {
     publication.unapplied = false
     publication.failure = nil
     setViewportAck(self, nil)
+    selectPicks = initialSelectPicks(SessionView.self)
     settleBarSelection(self, false)
     fieldCompletionAcknowledged(false)
     #if DIALOG_COMMANDS
@@ -1099,6 +1102,8 @@ final class SessionView: UIView {
 #endif
 private func appliedScrollMarginWidth(_: some UIView, _: UInt32) -> CGFloat { 0 }
 private func hasRefreshControl(_: some UIView, _: UIScrollView) -> Bool { false }
+struct NoSelectPicks {}
+private func initialSelectPicks<T: UIView>(_: T.Type) -> NoSelectPicks { .init() }
 private func initialPublication<T: UIView>(_: T.Type)
   -> (sequence: UInt64, unapplied: Bool, failure: String?)
 {

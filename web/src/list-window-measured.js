@@ -35,7 +35,7 @@ function measuredWindowExtent(state,observer,/*control.width-parameter*/signal,s
             continue;
           }
         }/*}else{*//*}window-image*/
-        pending.set(key,height);
+        pending.set(key,height/*sections{*/-(state.sectionInset&&slot.dataset.sectionPos==='1'?state.sectionInset:0)/*}else{*//*}sections*/);
       }
     }
     return !invalid&&pending.size>0;
@@ -60,8 +60,11 @@ function measuredWindowExtent(state,observer,/*control.width-parameter*/signal,s
   }
   fonts.addEventListener('loading',settle,{signal});
   if(fonts.status==='loading')settle();
-  function adjust(i,from,to){
-    const delta=(to??pitch)-(from??pitch);
+  /*sections{*/
+  // Cache the height without the inset so a key can move through the first position.
+  const size=(i,h)=>h===undefined?pitch:i===0?h+state.sectionInset:h;
+  /*}else{*//*}sections*/function adjust(i,from,to){
+    const delta=/*sections{*/size(i,to)-size(i,from)/*}else{*/(to??pitch)-(from??pitch)/*}sections*/;
     if(!delta)return false;
     for(i++;i<=state.next.length;i+=i&-i){
       /*control.work-add*/
@@ -174,11 +177,12 @@ function measuredWindowExtent(state,observer,/*control.width-parameter*/signal,s
     }
     /*}else{*//*}window-element*/
     if(!anchor)return offset;
-    const h=heights.get(anchor.k);
+    const h=heights.get(anchor.k);/*sections{*/
+    const extent=size(state.keys.get(anchor.k),h);/*}else{*//*}sections*/
     // Delivery can place slots before the rail can accommodate the restored offset.
     const depth=placing?Math.min(anchor.d,d):anchor.d;
     if(h!==undefined&&!placing)anchor=undefined;
-    return offset+Math.min(depth,Math.max(0,(h??pitch)-1))-d;
+    return offset+Math.min(depth,Math.max(0,/*sections{*/extent/*}else{*/(h??pitch)/*}sections*/-1))-d;
   };
   state.move=offset=>{
     /*control.work-correct*/

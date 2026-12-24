@@ -1240,6 +1240,21 @@ fn build_window_fixture(
         compile.arg(path);
     }
     let mut links = work.join("Links.swift");
+    if name == "Pickup" {
+        // Hold the pick's frame at the same boundary as a sheet resize.
+        let source = fs::read_to_string(&links)
+            .unwrap()
+            .replace(
+                "struct AppRouteSheets {",
+                "final class AppRouteSheets { var applying = false",
+            )
+            .replace(
+                "func deferTake() -> Bool { false }",
+                "func deferTake() -> Bool { applying }",
+            );
+        links = root.join("Links.swift");
+        fs::write(&links, source).unwrap();
+    }
     if name == "TextExport" {
         links = export::isolated_panel(&links, &root);
     }
@@ -1291,6 +1306,7 @@ fn build_window_fixture(
         (calls, "Calls"),
         (selected.scroll, "Scroll"),
         (selected.scroll, "ScrollReports"),
+        (selected.scroll, "ListReader"),
         (selected.scroll, "RowRecycle"),
         (menus, "Menus"),
         (menus && !selected.menu_shortcuts, "NoMenuShortcuts"),

@@ -257,7 +257,7 @@ impl Provider {
     pub fn protocol(self) -> String {
         let flavor = match self {
             #[cfg(feature = "providers")]
-            Self::Providers => "rust-module-v2",
+            Self::Providers => "rust-module-v3",
             #[cfg(feature = "activities")]
             Self::Activities => "local-activities-v1",
             #[cfg(feature = "activity-queries")]

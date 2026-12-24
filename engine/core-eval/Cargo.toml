@@ -13,6 +13,7 @@ exact-plan = { path = "../../plan" }
 exact-num = { path = "../../num" }
 exact-stdlib = { path = "../stdlib" }
 exact-route = { path = "../../route" }
+tz-rs = { version = "0.7.3", default-features = false, features = ["alloc"] }
 
 [target.'cfg(not(exact_core_no_std))'.dependencies]
 exact-motion = { path = "../../motion" }

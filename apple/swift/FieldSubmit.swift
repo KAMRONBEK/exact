@@ -20,7 +20,7 @@ extension SessionView {
     }
     let id = UInt32(clamping: field.tag)
     let submits = (snapshot?.node(id)?.flags ?? 0) & SceneFlag.fieldSubmit != 0
-    let pad = field.keyboardType == .numberPad || field.keyboardType == .decimalPad
+    let pad = [.numberPad, .decimalPad, .phonePad].contains(field.keyboardType)
     guard field.traitCollection.userInterfaceIdiom == .phone, field.inputView == nil,
       field.textContentType != .oneTimeCode, pad, submits
     else {

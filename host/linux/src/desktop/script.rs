@@ -1,18 +1,23 @@
 //! Connect the shared application worker to GTK packages and collections.
 use super::*;
+#[cfg(all(feature = "origin", feature = "script"))]
+use crate::worker::Request;
 #[cfg(feature = "documents")]
 pub(super) use crate::worker::Store;
+#[cfg(feature = "script")]
 pub(super) use crate::worker::Worker;
-#[cfg(feature = "account")]
+#[cfg(all(feature = "account", feature = "script"))]
 use crate::worker::QUEUE_CAPACITY;
 #[cfg(feature = "origin")]
-use crate::{worker::Request, Answer};
+use crate::Answer;
+#[cfg(feature = "script")]
 use exact_plan::Plan;
-#[cfg(feature = "account")]
+#[cfg(all(feature = "account", feature = "script"))]
 use std::sync::mpsc::SyncSender;
 #[cfg(feature = "origin")]
 use std::sync::Arc;
 
+#[cfg(feature = "script")]
 pub fn run<const MOTION: bool>() -> Result<(), String> {
     let provider = api::MotionWindow::Script.presenter(MOTION);
     let Some((bundle, dev, entry)) = entry::package_for::<MOTION>(provider)? else {
@@ -33,8 +38,16 @@ pub fn run<const MOTION: bool>() -> Result<(), String> {
 }
 
 #[cfg(feature = "origin")]
+enum Destination {
+    #[cfg(feature = "script")]
+    Script(Worker<false>),
+    #[cfg(feature = "notifications")]
+    Linked(Box<crate::providers::Services>),
+}
+
+#[cfg(feature = "origin")]
 pub(super) struct CollectionCalls<C> {
-    worker: Worker<false>,
+    worker: Destination,
     replies: Arc<crate::answer::Mailbox>,
     pending: HashMap<u64, C>,
     next: u64,
@@ -42,6 +55,7 @@ pub(super) struct CollectionCalls<C> {
 
 #[cfg(feature = "origin")]
 impl<C> CollectionCalls<C> {
+    #[cfg(feature = "script")]
     pub(super) fn open(
         plan: &Plan,
         module: Vec<u8>,
@@ -53,14 +67,26 @@ impl<C> CollectionCalls<C> {
         ))
     }
 
+    #[cfg(feature = "notifications")]
+    pub(super) fn linked(services: crate::providers::Services, input: Sender<Action>) -> Self {
+        Self::new(Destination::Linked(Box::new(services)), move || {
+            let _ = input.send(Action::Wake);
+        })
+    }
+
+    #[cfg(feature = "script")]
     fn attach(worker: Worker<false>, input: Sender<Action>) -> Self {
-        let replies = Arc::new(crate::answer::Mailbox::default());
         let live = Arc::downgrade(&worker._owner);
-        replies.wake_with(Box::new(move || {
+        Self::new(Destination::Script(worker), move || {
             if live.upgrade().is_some() {
                 let _ = input.send(Action::Wake);
             }
-        }));
+        })
+    }
+
+    fn new(worker: Destination, wake: impl Fn() + Send + 'static) -> Self {
+        let replies = Arc::new(crate::answer::Mailbox::default());
+        replies.wake_with(Box::new(wake));
         Self {
             worker,
             replies,
@@ -74,11 +100,31 @@ impl<C> CollectionCalls<C> {
             let id = self.next;
             self.next = id.checked_add(1).expect("application call id exhausted");
             self.pending.insert(id, call.capability);
-            self.worker.enqueue(Request {
-                source: call.source,
-                args: call.args,
-                answer: Answer::to(id, self.replies.clone()),
-            });
+            let answer = Answer::to(id, self.replies.clone());
+            match &mut self.worker {
+                #[cfg(feature = "script")]
+                Destination::Script(worker) => worker.enqueue(Request {
+                    source: call.source,
+                    args: call.args,
+                    answer,
+                }),
+                #[cfg(feature = "notifications")]
+                Destination::Linked(services) => {
+                    use crate::Calls;
+                    use exact_plan::Value;
+                    match Value::from_bytes(&call.args) {
+                        Ok(Value::List(args)) => services.call(&call.source, &args, answer),
+                        Ok(arg) => services.call(&call.source, &[arg], answer),
+                        Err(e) => answer.give(Err(format!("Invalid collection call: {e:?}"))),
+                    }
+                }
+            }
+        }
+        #[cfg(feature = "notifications")]
+        match &mut self.worker {
+            Destination::Linked(services) => crate::Calls::flush_reminders(&mut **services),
+            #[cfg(feature = "script")]
+            Destination::Script(_) => {}
         }
     }
 
@@ -94,11 +140,11 @@ impl<C> CollectionCalls<C> {
     }
 }
 
-#[cfg(feature = "account")]
+#[cfg(all(feature = "account", feature = "script"))]
 mod account;
-#[cfg(feature = "account")]
+#[cfg(all(feature = "account", feature = "script"))]
 pub(super) use account::AccountCalls;
 
-#[cfg(all(test, feature = "origin"))]
+#[cfg(all(test, feature = "origin", feature = "script"))]
 #[path = "script_tests.rs"]
 mod tests;

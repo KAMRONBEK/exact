@@ -3,7 +3,25 @@ component App:
     share(text="Puzzle 0:39 + 5% & #place café")
   action link:
     share(url="https://example.org/a+b?x=1&y=%26z#part-2")
+  action practice:
+    share(text="Practice 0:39")
+  action invalid:
+    share(text="Puzzle 0:75")
+  action sendThrow:
+    share(text="Throw")
+  action sendMultiline:
+    share(text="Multiline")
+  action sendOversized:
+    share(text="Oversized")
+  action sendTimeout:
+    share(text="Timeout")
   view:
     main:
       button press=send "Share score"
+      button press=practice "Share practice"
+      button press=invalid "Share invalid"
+      button press=sendThrow "Throw"
+      button press=sendMultiline "Multiline"
+      button press=sendOversized "Oversized"
+      button press=sendTimeout "Timeout"
       button press=link "Share link"

@@ -92,7 +92,7 @@ fn failures(lowering: impl Fn(&[u8]) -> Result<Vec<Step>, String>) -> (Vec<Strin
                 wire.push(Opcode::Return as u8);
                 let case = format!("{op:?} operand {at} = {index}");
                 let outcome = catch_unwind(AssertUnwindSafe(|| {
-                    let _ = write_linked_body(&wire, &mut String::new());
+                    let _ = write_linked_body(&wire, None, &mut String::new());
                     lowering(&wire).map(|steps| run(&steps, &p, &mut Snapshot))
                 }));
                 match (outcome, len) {
@@ -349,14 +349,14 @@ fn lowered_steps_keep_only_execution_storage_and_resolve_forward_targets() {
     assert_eq!(steps.len(), 1029);
     assert_eq!(steps[1].operand, 1027);
     let mut source = String::from("steps: ");
-    write_linked_body(&wire, &mut source).unwrap();
+    write_linked_body(&wire, Option::None, &mut source).unwrap();
     assert!(source.starts_with("steps: &[") && source.contains("pc: 2, operand: 1027"));
     assert_eq!(run(&steps, &plan(), &mut Snapshot), Ok(Value::Bool(true)));
     assert_eq!(steps.capacity(), steps.len());
     wire[3..7].copy_from_slice(&(target + 1).to_le_bytes());
     assert!(lower(&wire).is_err());
     let len = source.len();
-    assert!(write_linked_body(&wire, &mut source).is_err());
+    assert!(write_linked_body(&wire, Option::None, &mut source).is_err());
     assert_eq!(source.len(), len);
 }
 

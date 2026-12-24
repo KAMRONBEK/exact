@@ -181,8 +181,7 @@ impl Positioned {
             };
             // CSS Position 3 §3.5.2: a grid that establishes the containing
             // block also supplies the positioned grid area's static rectangle.
-            let static_grid_area =
-                establishes && inherited.is_none() && style.position == Position::Absolute;
+            let static_grid_area = establishes && inherited.is_none();
             let physical = axis ^ usize::from(writing.mode.is_vertical());
             Axis {
                 scrolls: containing

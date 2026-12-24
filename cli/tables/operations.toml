@@ -595,19 +595,19 @@ output = '''
 
 [[operation]]
 verb = "open"
-summary = "Open a URL in the app's session, starting the session if none runs."
+summary = "Open a URL. Start a session if needed."
 description = """
-Later opens navigate on the same clock.
 Web opens the development publication. The engine starts on demand.
-With --live, checkpoints read "live". Run exact close ios to switch clocks."""
+Later opens keep the clock.
+Live checkpoints read "live". Switch clocks with exact close ios."""
 handler = "exact_session::cli::open"
 flags = [
-  { name = "handle", help = "Return a handle. Read the verdict with exact wait." },
-  { name = "live", help = "Use device time for iOS Simulator timers and performanceNow(). Disables clock, edits and replay." },
+  { name = "handle", help = "Read the handle with exact wait." },
+  { name = "live", help = "Use device time on iOS Simulator. Disables clock, edits and replay." },
 ]
 hosts = ["web", "ios"]
 engine = true
-target = { name = "url", required = true, help = "A URL the app's routes declare, such as /notes/2." }
+target = { name = "url", required = true, help = "App URL, e.g. /notes/2." }
 side_effects = ["writes-files", "spawns"]
 progress = "none"
 cancellation = "instant"
@@ -1623,12 +1623,10 @@ output = '''
 verb = "close"
 summary = "End the session, or close one of its hosts."
 description = """
-With no host, closes every host, each releasing what it holds, and ends the
-session, removing its socket and directory. With a host, closes it alone; the
-next verb aimed at it launches it fresh. An app with an origin collection waits
-up to 10 s for its writer to answer the edits it took. Each edit not saved as
-the session ends is a finding: refused by the writer, not confirmed by it, or
-unanswered, which the writer may still have saved as it stopped."""
+A named host restarts on next use. Omit it to close all hosts and remove the
+session socket and directory. Origin collections wait up to 10 s for writes.
+Each refused, unconfirmed or unanswered edit yields a finding. An unanswered
+edit may still have been saved."""
 handler = "exact_session::cli::close"
 hosts = ["web", "ios"]
 engine = true
@@ -1652,28 +1650,64 @@ output = '''
 
 [[operation]]
 verb = "record"
-summary = "Print what turns did, from the session's record."
+summary = "Read turns or record live iOS frames."
 description = """
-The last turn, the turn a checkpoint ends at, or with `--since` each turn
-after it (or every turn): input, handler, writes, requests, commit, URL and
-revisions. Moves no checkpoint."""
+Read the last turn or a checkpoint's turn. After open ios / --live, use
+record ios <span> --frames start, then --frames stop --json. A gap over
+1.5 times the display link budget is late. scroll_late_share covers only
+drag and deceleration intervals."""
 handler = "exact_session::cli::turns_recorded"
-hosts = []
+hosts = ["ios"]
 engine = true
-target = { name = "checkpoint", required = false, help = "The checkpoint whose turn to print." }
-flags = [{ name = "since", help = "Print every turn after the checkpoint." }]
+target = { name = "checkpoint-or-span", required = false, help = "Checkpoint or span name." }
+flags = [{ name = "since", help = "Print turns after the checkpoint." }]
+args = [
+  { name = "frames", type = "string", required = false, help = "start or stop on live iOS." },
+  { name = "scroll", type = "string", required = false, help = "Scroll test id to track from start." },
+]
 side_effects = []
 progress = "none"
 cancellation = "instant"
-refusals = ["session.no-app", "session.not-running", "session.unknown-checkpoint"]
+refusals = ["session.no-app", "session.not-running", "session.unknown-checkpoint", "session.conflicting-arguments", "session.refused", "session.no-target"]
 refused = '{ "type": "object", "description": "Refused once the session answered: the checkpoint it stands at.", "additionalProperties": false, "required": ["checkpoint"], "properties": { "checkpoint": { "type": "string" } } }'
 output = '''
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["checkpoint", "session", "text", "turns"],
+  "anyOf": [
+    {"required": ["checkpoint", "session", "text", "turns"]},
+    {"required": ["checkpoint", "span", "recording"], "properties": {"recording": {"const": true}}},
+    {"required": ["checkpoint", "span", "duration_ms", "observer_ms", "worst_ms", "late_share", "scroll", "scroll_frames", "scroll_worst_ms", "scroll_late_share", "frames"]}
+  ],
   "properties": {
-    "checkpoint": { "type": "string", "description": "`<turns>.<digest>`: what `exact reopen` takes." },
+    "checkpoint": { "type": "string", "description": "A replay checkpoint or live." },
+    "span": {"type":"string"},
+    "recording": {"type":"boolean"},
+    "duration_ms": {"type":"number"},
+    "observer_ms": {"type":"number"},
+    "worst_ms": {"type":"number"},
+    "late_share": {"type":"number","minimum":0,"maximum":1},
+    "scroll": {"type":["string","null"]},
+    "scroll_frames": {"type":"integer"},
+    "scroll_worst_ms": {"type":["number","null"]},
+    "scroll_late_share": {"type":["number","null"]},
+    "frames": {
+      "type":"array",
+      "items": {
+        "type":"object",
+        "additionalProperties":false,
+        "required":["timestamp_ms","target_ms","duration_ms","hitch_ms","offset","dragging","decelerating"],
+        "properties": {
+          "timestamp_ms":{"type":"number"},
+          "target_ms":{"type":"number"},
+          "duration_ms":{"type":"number"},
+          "hitch_ms":{"type":"number"},
+          "offset":{"type":["number","null"]},
+          "dragging":{"type":"boolean"},
+          "decelerating":{"type":"boolean"}
+        }
+      }
+    },
     "session": { "type": "string", "description": "The session's name, which qualifies its tickets." },
     "text": { "type": "string", "description": "The turns as lines, as printed." },
     "turns": { "type": "array", "items": { "type": "object", "description": "One turn: input, handler, writes, issued, cancelled, completed, commit, url, revisions." } }
@@ -1742,14 +1776,18 @@ output = '''
 
 [[operation]]
 verb = "scroll"
-summary = "Scroll a container to an edge or by pixels."
-description = """Set the scroll offset and report edge observations. On iOS this moves the scroll view without a touch gesture."""
+summary = "Scroll a container."
+description = """Set the offset. With --drag-ms, XCTest drags opposite --by on live iOS."""
 handler = "exact_session::cli::scroll"
 hosts = ["web", "ios"]
 engine = true
 target = { name = "test-id", required = true, help = "The scroll container test id." }
-args = [{ name = "to", type = "string", required = false, help = "start, end or px." }, { name = "by", type = "string", required = false, help = "Signed logical pixels." }]
-side_effects = []
+args = [
+  { name = "to", type = "string", required = false, help = "start, end or px." },
+  { name = "by", type = "string", required = false, help = "Signed logical pixels." },
+  { name = "drag-ms", type = "integer", min = 1, max = 10000, required = false, help = "Target drag duration." },
+]
+side_effects = ["device", "spawns", "writes-files"]
 progress = "none"
 cancellation = "instant"
 refusals = ["session.no-app", "session.not-running", "session.no-target", "session.conflicting-arguments", "session.refused"]
@@ -2045,26 +2083,26 @@ output = """
 verb = "verify"
 summary = "Check hostless app facts and print a receipt."
 description = """
-Walks check errors, controls, reachability, URLs and reply order.
+Stops the previous walk for this app and waits for a verdict.
+Checks errors, controls, reachability, URLs and reply order.
 Exhaustive walks keep every path. In app.test.contract use
 `expect request`, `expect no requests` or `expect fetch "prefix" [method M]`
-with `times == N` or `has header "name"`. Failures replay in fresh sessions.
-Long walks return a handle."""
+with `times == N` or `has header "name"`. Failures replay in fresh sessions."""
 handler = "crate::ops::verify::verify"
-target = { name = "folder", required = false, help = "App folder (default: the current one)." }
+target = { name = "folder", required = false, help = "App folder (defaults to .)." }
 flags = [
-    { name = "handle", help = "Return the walk's handle immediately; take its receipt with exact wait." },
+    { name = "handle", help = "Return a handle now. Get the verdict with exact wait." },
 ]
 hosts = []
 args = [
-    { name = "depth", type = "integer", required = false, min = 0, max = 32, help = "Inputs after an open, at most (default 6)." },
-    { name = "states", type = "integer", required = false, min = 1, max = 100000, help = "States visited, at most (default 400)." },
-    { name = "merge", type = "string", required = false, help = "State merge: key (default), exact-state, or path." },
+    { name = "depth", type = "integer", required = false, min = 0, max = 32, help = "Max inputs after open (default 6)." },
+    { name = "states", type = "integer", required = false, min = 1, max = 100000, help = "Max states (default 400)." },
+    { name = "merge", type = "string", required = false, help = "key (default), exact-state or path." },
 ]
 side_effects = ["writes-files", "spawns"]
-progress = "none"
+progress = "events"
 cancellation = "instant"
-refusals = ["session.no-app", "session.refused", "verify.false", "verify.incomplete"]
+refusals = ["session.no-app", "session.not-running", "session.refused", "verify.false", "verify.incomplete"]
 refused = '{ "type": "object", "description": "Refused once the session answered: the checkpoint it stands at.", "additionalProperties": false, "required": ["checkpoint"], "properties": { "checkpoint": { "type": "string" } } }'
 output_defs = "verification"
 output = '''

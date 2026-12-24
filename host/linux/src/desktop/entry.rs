@@ -7,6 +7,11 @@ use std::ffi::OsString;
 pub struct LaunchUrl(Option<String>);
 
 impl LaunchUrl {
+    #[cfg(feature = "notifications")]
+    pub(crate) fn reminder(path: &str) -> Self {
+        Self(Some(path.to_owned()))
+    }
+
     pub fn split(args: &[OsString]) -> Result<(Self, &[OsString]), String> {
         if !args.iter().any(|arg| arg == "--url") {
             return Ok((Self::default(), args));
@@ -22,7 +27,7 @@ impl LaunchUrl {
         Ok((Self(Some(path.into())), &[]))
     }
 
-    #[cfg(feature = "signed-updates")]
+    #[cfg(any(feature = "signed-updates", feature = "notifications"))]
     pub fn explicit(&self) -> bool {
         self.0.is_some()
     }
@@ -169,6 +174,10 @@ pub(super) fn package_for<const MOTION: bool>(
             _ => Package::read::<MOTION>(&bytes, provider, false, &entry).map(drop)?,
         }
         return Ok(None);
+    }
+    #[cfg(feature = "notifications")]
+    if provider == api::Provider::Providers && args.len() == 1 && args[0] == "--dbus" {
+        return Ok(Some((Package(bytes), false, entry)));
     }
     if !args.is_empty() && !dev {
         return Err("unexpected Linux host arguments".into());

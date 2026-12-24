@@ -54,8 +54,6 @@ pub(super) fn manifest_id(
     };
     exact_apple_stamp::plist::validate_bundle_id(id)
         .map_err(|error| Failure::check(error.message))?;
-    reject_if!(id.contains('_') =>
-        Failure::check("use only letters, digits, periods and hyphens in the iOS bundle identifier"));
     Ok(Some(id.to_owned()))
 }
 

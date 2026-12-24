@@ -5,13 +5,8 @@ import Foundation
 private let macFontWeights: [NSFont.Weight] = [
   .ultraLight, .thin, .light, .regular, .medium, .semibold, .bold, .heavy, .black,
 ]
-private let macTabularNumberAttributes: [NSFontDescriptor.AttributeName: Any] = [
-  .featureSettings: [
-    [
-      NSFontDescriptor.FeatureKey.typeIdentifier: kNumberSpacingType,
-      .selectorIdentifier: kMonospacedNumbersSelector,
-    ]
-  ]
+private let macTabularNumbers: [NSFontDescriptor.FeatureKey: Int] = [
+  .typeIdentifier: kNumberSpacingType, .selectorIdentifier: kMonospacedNumbersSelector,
 ]
 
 func macTextWeight(_ css: UInt32) -> NSFont.Weight {
@@ -23,10 +18,22 @@ func macTextWeight(_ css: UInt32) -> NSFont.Weight {
       + (macFontWeights[hi].rawValue - macFontWeights[lo].rawValue) * (clamped - CGFloat(lo)))
 }
 
+// Named medium and semibold use 510 and 590. Apply the axis once, after choosing the slant.
+func macSystemTextWeight(_ font: CTFont, _ weight: UInt32) -> CTFont {
+  guard weight > 400 && weight < 700 else { return font }
+  let descriptor = CTFontDescriptorCreateWithAttributes(
+    [kCTFontVariationAttribute: [0x7767_6874: weight]] as CFDictionary)
+  return CTFontCreateCopyWithAttributes(font, 0, nil, descriptor)
+}
+
 func resolveMacFont(
   size: CGFloat, weight: UInt32, slant: UInt32, numeric: UInt32, family: UInt32 = 0
 ) -> NSFont {
-  let points = max(1, size)
+  let font = macDesign(max(1, size), weight, slant, family)
+  return macNumericFont(family < 3 ? macSystemTextWeight(font, weight) : font, numeric)
+}
+
+func macDesign(_ points: CGFloat, _ weight: UInt32, _ slant: UInt32, _ family: UInt32) -> NSFont {
   let w = weight == 0 ? NSFont.Weight.regular : macTextWeight(weight)
   var font =
     family == 5 || family == 6
@@ -45,13 +52,13 @@ func resolveMacFont(
   {
     font = italic
   }
-  return macNumericFont(font, numeric)
+  return font
 }
 
 func macNumericFont(_ font: NSFont, _ numeric: UInt32) -> NSFont {
   guard numeric == 1 else { return font }
   return NSFont(
-    descriptor: font.fontDescriptor.addingAttributes(macTabularNumberAttributes),
+    descriptor: font.fontDescriptor.addingAttributes([.featureSettings: [macTabularNumbers]]),
     size: font.pointSize) ?? font
 }
 
@@ -493,7 +500,7 @@ func measureMacLabel(
       // Check the actual runs for later characters and gaps in a custom face.
       let fitsUnwrapped = width.isInfinite || advance <= width
       if fitsUnwrapped || (title && CFArrayGetCount(CTLineGetGlyphRuns(line)) == 1) {
-        let h = Float(ceil(height))
+        let h = Float(height)
         return (
           ExactSceneMetrics(
             width: Float(min(width, advance)), height: h, baseline: clampBaseline(base, height: h)),
@@ -512,7 +519,7 @@ func measureMacLabel(
 
 private func emptyMacMetrics(_ font: CTFont, _ lineHeight: CGFloat?) -> ExactSceneMetrics {
   let asc = CTFontGetAscent(font)
-  let h = Float(ceil(lineHeight ?? (asc + CTFontGetDescent(font) + CTFontGetLeading(font))))
+  let h = Float(lineHeight ?? ceil(asc + CTFontGetDescent(font) + CTFontGetLeading(font)))
   let baseline = macLineBaseline(asc, CTFontGetDescent(font), lineHeight)
   return ExactSceneMetrics(width: 0, height: h, baseline: clampBaseline(baseline, height: h))
 }
@@ -543,7 +550,7 @@ private func measureMacLines(
     (maxLineW, totalH) = (max(maxLineW, metrics.width), totalH + metrics.height)
     if i == 0 { firstBaseline = metrics.baseline }
   }
-  let h = Float(ceil(totalH))
+  let h = Float(totalH)
   return ExactSceneMetrics(
     width: Float(min(maxW, maxLineW)), height: h, baseline: clampBaseline(firstBaseline, height: h))
 }
@@ -598,6 +605,11 @@ struct MacLabel: Hashable {
   func updateLayer(allowDefer: Bool)
 }
 
+@MainActor protocol MacReadingText: NSView {
+  /// Finds the line at `point` now and returns its height in the current layout when called.
+  func readingLine(at point: CGPoint) -> (() -> CGFloat?)
+}
+
 // Drawing uses the retained label so scrolling never needs a snapshot read.
 final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAccessibilityLeaf {
   var edgeLayers: MacBorderLayers?
@@ -610,7 +622,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
 
   // Only a painted label retains a scene paint row. A color or edge
   // change can reuse the glyphs while the label stays a painted box.
-  private final class LabelPaint {
+  final class LabelPaint {
     var row: ExactScenePaint
     init(_ paint: ExactScenePaint) { row = paint }
   }

@@ -1137,7 +1137,8 @@ fn prepare_inner(
         let bytes = files.get_mut(file).expect("a published document exists");
         if let Some(script) = tabs_by_document.remove(file) {
             tab_scripted.insert(file.clone());
-            tab_keys::emit(bytes, options.fragment.as_deref(), script);
+            let range = import_map.get_mut(file).map(|(range, _)| range);
+            tab_keys::emit(bytes, options.fragment.as_deref(), script, range);
         }
         if options.fragment.is_none() {
             bytes.reserve_exact(output::DOCUMENT_END.len());

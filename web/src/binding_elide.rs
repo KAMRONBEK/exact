@@ -205,8 +205,7 @@ pub(crate) fn passive_lists(plan: &Plan) -> bool {
         if !plan.component_uses.is_empty()
             || !plan.resource_pages.is_empty()
             || crate::resource::sources::platforms(plan)
-            || plan.slots.iter().any(|s| s.owner.is_some())
-            || crate::bindings::graph_controls(plan)
+            || crate::bindings::row_controls_or_local_state(plan)
             || crate::mode::retained(plan)
         {
             return false;

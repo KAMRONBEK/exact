@@ -745,14 +745,20 @@ fn declare(file: &mut File, modules: &HashMap<String, ModuleDecl>, errors: &mut 
                 continue;
             };
             let sub: serde_json::Value = serde_json::from_str(&m.substitute).unwrap_or_default();
-            let Some(declares) = sub["declares"].as_object() else {
-                continue;
-            };
+            let declares = sub["declares"].as_object();
             for arg in args {
                 let Expr::NamedArg(option, value, at) = arg else {
                     continue;
                 };
-                if declares.contains_key(option) {
+                // Target admission needs the presence of a destination even when
+                // the application computes the path at run time.
+                if m.package == exact_module_schema::local::NOTIFICATIONS && option == "tapUrl" {
+                    found.entry(m.name.clone()).or_default().push((
+                        option.clone(),
+                        true.into(),
+                        *at,
+                    ));
+                } else if declares.is_some_and(|d| d.contains_key(option)) {
                     if let Some(v) = written_out(value) {
                         found
                             .entry(m.name.clone())

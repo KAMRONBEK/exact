@@ -1,6 +1,6 @@
 import UIKit
 
-/// UIKit owns the pop-up indicator, selection and menu transition.
+/// UIKit owns the pop-up indicator and menu transition. The scene owns the selection.
 final class SceneSelect: UIButton {
   weak var host: SessionView?
   fileprivate var faceDirection: UIUserInterfaceLayoutDirection?
@@ -26,6 +26,16 @@ extension Snapshot {
   }
 }
 
+func initialSelectPicks(_: SessionView.Type) -> [UInt32: (menu: UIMenu, ready: Bool)] { [:] }
+
+// An empty take after the input turn covers both a quiet refusal and any deferred frames.
+@MainActor func finishSelectPicks(_ host: SessionView) {
+  for (id, pick) in host.selectPicks where pick.ready {
+    host.selectPicks[id] = nil
+    if (host.views[id] as? SceneSelect)?.menu === pick.menu { host.syncSelectFace(id) }
+  }
+}
+
 extension SessionView {
   func resetRecycledSelect(_ view: UIView) {
     (view as? SceneSelect)?.removeOptions()
@@ -35,8 +45,9 @@ extension SessionView {
     guard let snapshot, let select = views[id] as? SceneSelect, let node = snapshot.node(id) else {
       return
     }
+    select.isEnabled = node.flags & SceneFlag.disabled == 0 && !snapshot.inert(id)
+    if let pick = selectPicks[id], select.menu === pick.menu { return }
     let options = snapshot.children(id).map(snapshot.selectOption)
-    select.isEnabled = node.flags & SceneFlag.disabled == 0
     let chosen: Int?
     let bound: ExactSceneText? = snapshot.row(id, .text)
     if bound != nil {
@@ -64,7 +75,15 @@ extension SessionView {
             })
           else { return }
         }
-        self.deliverSelectValue(id, option.value)
+        self.selectPicks[id] = (menu, false)
+        let finish = { [weak self] (_: Bool) in
+          guard let self, self.selectPicks[id]?.menu === menu else { return }
+          self.selectPicks[id]?.ready = true
+          self.take()
+        }
+        if !self.deliverSelectValue(id, option.value, completion: finish) {
+          DispatchQueue.main.async { finish(false) }
+        }
       }
     }
     select.semanticContentAttribute =

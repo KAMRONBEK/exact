@@ -1288,14 +1288,15 @@ fn ibex_live_clock_anchors_at_construction_and_validates_samples() {
 
 #[cfg(not(feature = "ibex-carrier"))]
 #[test]
-fn non_ibex_session_keeps_zero_uptime_anchor() {
+fn a_session_without_ibex_counts_from_the_first_clock_lent() {
     let mut session = hello(3);
-    assert_eq!(
-        session.resolve_uptime_anchor(|| 250_000_000., 0.).unwrap(),
-        0.
-    );
-    session.commit_uptime_anchor(123.);
-    assert_eq!(session.uptime_at_zero(), 0.);
+    let uptime = 1_209_600_000.;
+    let base = session.resolve_uptime_anchor(|| uptime, 0.).unwrap();
+    session.commit_uptime_anchor(base);
+    assert_eq!((base, session.uptime_at_zero()), (uptime, uptime));
+    // A second lend keeps the first clock's zero.
+    let later = session.resolve_uptime_anchor(|| uptime + 50., 0.).unwrap();
+    assert_eq!(later, base);
 }
 
 #[test]

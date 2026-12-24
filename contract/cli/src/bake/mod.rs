@@ -1307,6 +1307,9 @@ component App:
       view height="70%" testId="whole"
       view height="45.67%" testId="hundredths"
       view height="0.78125%" testId="finer"
+      view height="env(viewport-segment-height 1 0, 50%)" testId="fallback"
+      view height="env(viewport-segment-height 1 0)" testId="absent"
+        view height=30
 "#,
         )
         .unwrap();
@@ -1314,7 +1317,13 @@ component App:
         session
             .compute_layout(session.roots()[0], 200., 100.)
             .unwrap();
-        for (name, height) in [("whole", 7000.), ("hundredths", 4567.), ("finer", 78.125)] {
+        for (name, height) in [
+            ("whole", 7000.),
+            ("hundredths", 4567.),
+            ("finer", 78.125),
+            ("fallback", 5000.),
+            ("absent", 30.),
+        ] {
             let id = session.tree().find_by_test_id(name)[0];
             assert_eq!(session.frame(id).height, height, "{name}");
         }

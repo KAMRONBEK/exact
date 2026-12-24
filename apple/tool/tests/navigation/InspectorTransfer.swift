@@ -1,5 +1,7 @@
 import UIKit
 
+func exact_session_set_split_width(_: UnsafeMutableRawPointer, _: UInt32, _: UInt32) -> Int32 { 0 }
+
 @MainActor func engineSplitColumnFrames(_ host: SessionView, activeCols: [UInt32], height: CGFloat)
   -> [CGRect]
 {
@@ -203,6 +205,23 @@ extension SessionView {
       return !empty.isNavigationBarHidden && empty.navigationBar.topItem === page.navigationItem
     }
     let blank = empty?.topViewController
+    let split = empty?.splitViewController
+    check(split?.preferredSplitBehavior == .automatic, "fixed sidebar forced tiled layout")
+    let bounded = home.route + 1
+    splitSpecs[bounded] = (320, 250, 420)
+    entryByNode[home.node]?.route = bounded
+    columns.layoutColumns(self, outlet: 100)
+    check(split?.preferredSplitBehavior == .tile, "bounded sidebar did not tile")
+    reportedColumns = [
+      CGRect(x: 0, y: 0, width: 300, height: 700),
+      CGRect(x: 300, y: 0, width: 750, height: 700),
+    ]
+    columns.layoutColumns(self, outlet: 100)
+    check(split?.preferredPrimaryColumnWidth == 300, "ignored a new fitted width")
+    entryByNode[home.node] = home
+    reportedColumns = [leading, trailing]
+    columns.layoutColumns(self, outlet: 100)
+    check(split?.preferredSplitBehavior == .automatic, "fixed sidebar inherited tiled layout")
     check(
       hasSidebarItem() && empty?.splitViewController != nil
         && sidebar.splitViewController === empty?.splitViewController,

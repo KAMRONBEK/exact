@@ -371,3 +371,32 @@ fn a_box_moved_with_its_dialog_stays_after_an_edit() {
     s.turn(|t| t.set_layout_style(after, taller)).unwrap();
     assert_eq!(s.layout_output(inside).unwrap().rect.height, 1920);
 }
+
+/// The positioned box above the absolute one places it past a static box, and the root places the
+/// fixed box past them all. The boxes are Chromium's and Firefox's.
+#[test]
+fn a_fixed_box_in_an_absolute_one_is_placed_from_its_parent() {
+    use exact_core::layout_seam::{Constraints, LayoutKind::Container};
+    use exact_core::style_ir::{StylePropId as P, StyleValue as V};
+    let (mut s, _) = generated::session(Seed::None, 0);
+    let position = |keyword, more: &[_]| {
+        let mut style = vec![(P::POSITION, V::Keyword(keyword))];
+        style.extend_from_slice(more);
+        generated::site(&style)
+    };
+    let boxes = s
+        .turn(|t| {
+            let bounds = Constraints::new(20480, 20480);
+            let mut node = |parent, style| t.layout_node("", parent, Container, bounds, style);
+            let root = node(None, Default::default())?;
+            let relative = position(1, &[(P::PAD_TOP, V::Length(192))]);
+            let relative = node(Some(root), relative)?;
+            let between = node(Some(relative), Default::default())?;
+            let absolute = node(Some(between), position(2, &[]))?;
+            let fixed = node(Some(absolute), position(4, &[(P::HEIGHT, V::Length(256))]))?;
+            Ok([between, absolute, fixed])
+        })
+        .unwrap();
+    let tops = boxes.map(|slot| s.layout_output(slot).unwrap().rect.y);
+    assert_eq!(tops, [192, 0, 0]);
+}

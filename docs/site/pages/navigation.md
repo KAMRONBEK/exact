@@ -85,6 +85,8 @@ component Search:
         text "Search" role="heading" aria-level=1
 ```
 
+The screens of a stack share the `outlet`. Give the outermost element of each one `position="absolute"` and `inset=0`, as here. On the web, the screen below keeps its place in the layout, so a screen without them starts beneath it, after a blank gap.
+
 This app passes `exact check` on the web, iOS, macOS and Android. For Linux, remove `split width=320 minWidth=700 empty=NoMessage`, the route's `modal` and the column's `navigationPresentation="modal"`.
 
 `follow` replaces an open message at the top of the stack, so `back(nav)` returns to the list. The browser keeps its own history. After you follow links to two messages, the browser's Back button returns to the first message.
@@ -216,8 +218,17 @@ tab mail "/" split width=320 minWidth=700 empty=NoMessage Mail:
 | --- | --- | --- |
 | `width` | The list's width | 320 |
 | `minWidth` | The window width at which the split opens | 600 |
-| `minPane`, `maxPane` | How narrow and wide the list can get. On the web they add a divider to drag. | |
+| `minPane`, `maxPane` | The smallest and largest list widths. Set both to allow resizing. | |
 | `empty` | A component for the detail side while nothing is open. It can have no state. | Blank |
+
+For example, `library "/" split Library width=440 minPane=390 maxPane=610 empty=Empty:` starts the list at 440 points. Drag its edge to give the list between 390 and 610 points. The article wraps to fit the remaining space. Opening another article keeps the chosen width. A smaller window can temporarily narrow the list.
+
+| Host | List width |
+| --- | --- |
+| Web | Drag the divider. |
+| iPadOS 26 or later | Drag the edge between two columns in a regular-width window. |
+| macOS | Drag the divider or use Tab to focus it and press Left or Right. Double-click to return to `width`. |
+| Earlier iPadOS, Android, Linux and Windows | The declared width stays fixed where the host shows a split. |
 
 **On iOS, use [the standalone `core` build](platforms/ios.md#build-the-app) to see both columns.** `exact dev ios` and apps stamped by `exact build ios` use a prebuilt host that shows one screen at a time, even on a wide iPad. When you declare a split, `exact dev ios` warns you and prints the build command. If you also read `splitCollapsed`, the host cannot report the split state, so the preview refuses to launch.
 

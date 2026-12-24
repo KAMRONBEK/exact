@@ -225,6 +225,12 @@ impl super::Running {
             return Err(Refused::new(Code::NoHost, "Use `exact open ios / --live`."));
         }
         let first = !self.held.contains_key(name);
+        if first && !matches!(record, Record::OpenLive(_)) {
+            return Err(Refused::new(
+                Code::Busy,
+                "Run `exact open ios / --live` first.",
+            ));
+        }
         if !first && !self.live(name) {
             return Err(Refused::new(
                 Code::Busy,

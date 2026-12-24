@@ -143,13 +143,16 @@ than the beta still needs that reason answered.
 ## Packages
 
 - **Push registration events for app-owned modules** are deferred to 1.0. Until then, iOS, macOS and Android refuse `requires notifications.push` on selected app-owned modules (LLP 1209.003 D2).
-- **More than the beta's packages.** The beta ships the locked 14 consumer-derived packages
+- **More than the beta's packages.** The beta ships the locked 15 consumer-derived packages
   ([LLP 1209.003](../llp/1209.003-beta-packages-lifecycle-and-external-distribution.rfc.md) D1,
   amending LLP 1207 D5), each qualified on the web, iOS and Android on a device (or an explicit
   schema-declared refusal on the web). Any additional beta package requires a recorded trade or
   waiver. A package directory that is a schema and a reducer double with no native code is not a
   package. The owner waiver of 2026-12-23 admits `@exact/in-app-browser` for
-  the food log's source links. Last commit holding the 49 retired schema-only stub package directories: `700ac3ab9`.
+  the food log's source links. The owner waiver of 2026-12-24 admits
+  `@exact/location` for a transit app that lists the stations near you. It
+  reads the position once while the app is open; following movement, regions
+  and background location stay deferred. Last commit holding the 49 retired schema-only stub package directories: `700ac3ab9`.
 
 ## Recorded beta waivers (2026-12-04, amended 2026-12-23)
 
@@ -287,6 +290,8 @@ than the beta still needs that reason answered.
 - **Press click counts** (LLP 1190 C10, LLP 1252 D3). The owner waiver
   of 2026-12-23 covers `MouseEvent.detail` on web, AppKit, UIKit and
   Android. A press without a pointer sequence has a click count of zero.
+  The waiver also covers `MouseEvent.offsetX` and `offsetY` on the web,
+  AppKit and UIKit. Android, Linux and Windows refuse these two reads.
 
 - **Beta Notes voice notes on iOS and the web** (LLP 1209.003 D1, LLP 1172.008.000 §3.5).
   Granted on 2026-12-18 under the owner's delegation for the backlog run,

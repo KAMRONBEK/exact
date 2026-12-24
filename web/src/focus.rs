@@ -132,16 +132,62 @@ pub(crate) fn wire_rows(plan: &Plan, hooks: &mut crate::control_emission::RowHoo
     }
 }
 
+/// The selectors of the pages of a plan that keeps covered pages in the document. A covered page
+/// has its own copy of each id. After its turn opens a page, `commandTargets` takes the copy in
+/// that page. `commandVisit` is the visit that was on top when the turn began. Any other command
+/// reaches its own page and what no other page covers, and a covered page does not reach the page
+/// on top. The box around all pages also matches `page`, but its element has no key of its own.
+pub(crate) struct Pages {
+    /// Any page.
+    page: &'static str,
+    /// A page below the one on top. The list of a wide split stays visible there.
+    under: &'static str,
+    /// A page below another that is inert.
+    covered: &'static str,
+}
+pub(crate) fn pages(plan: &Plan) -> Option<Pages> {
+    let split = crate::routes::split::selected(plan);
+    let paged = split
+        || crate::resource::outlet_key(plan).is_some()
+        || crate::plan::has_prop(
+            plan.bindings.iter(),
+            exact_kernel_style::PropId::NavigationKey,
+        );
+    let pick = |plain, all| if split { all } else { plain };
+    let covered = r#"[data-route-pane=""][inert]"#;
+    (crate::routes::joined(plan) && paged).then(|| Pages {
+        page: pick("[data-route-pane]", "[data-route-pane],[data-route-top]"),
+        under: pick(
+            covered,
+            r#"[data-route-pane=""][inert],[data-route-top="false"]"#,
+        ),
+        covered: pick(
+            covered,
+            r#":is([data-route-pane=""],[data-route-top="false"])[inert]"#,
+        ),
+    })
+}
+
 pub(crate) fn runtime(
     development: bool,
     select_text: bool,
     reveal: bool,
     geometry: bool,
     target_action: bool,
-    mounted: bool,
+    pages: Option<Pages>,
 ) -> Result<String, String> {
     const APPLY: &str = "if(apply)return apply(node);";
-    let targets = choose(mounted, "liveTargets(group.nodes)", "group.nodes");
+    let covers = pages.is_some();
+    let targets = choose(
+        covers,
+        "commandTargets(group,key)",
+        "focusRowTargets(group.rows,key)||group.nodes",
+    );
+    let ambiguous = choose(
+        covers,
+        "return warnFocus(id,nodes.size?'ambiguous':'inert');",
+        "return warnFocus(id,'ambiguous');",
+    );
     let (args, check_aria, action) = match (geometry, select_text || reveal || target_action) {
         (true, _) => (",apply,includeAriaHidden", "!includeAriaHidden&&", APPLY),
         (_, true) => (",apply", "", APPLY),
@@ -149,18 +195,23 @@ pub(crate) fn runtime(
     };
     let refusal = |warning| if development { warning } else { "return;" };
     let missing = "const outside=r.ownerDocument.getElementById(id);return warnFocus(id,outside&&!r.contains(outside)?'outside the mount':'missing');";
+    let mut target =
+        crate::routes::select_template(include_str!("focus-target.js"), "covered", covers);
+    if let Some(pages) = pages {
+        target = target
+            .replace("COVERED", pages.covered)
+            .replace("UNDER", pages.under)
+            .replace("PAGE", pages.page);
+    }
     let mut script = crate::control_emission::parts(
-        include_str!("focus-target.js"),
+        target,
         &[
             ("targets", targets),
             ("target-arg", args),
             ("check-aria", check_aria),
             ("target-action", action),
             ("focus-missing", refusal(missing)),
-            (
-                "focus-ambiguous",
-                refusal("return warnFocus(id,'ambiguous');"),
-            ),
+            ("focus-ambiguous", refusal(ambiguous)),
             ("focus-inert", refusal("return warnFocus(id,'inert');")),
             (
                 "focus-hidden",

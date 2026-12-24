@@ -28,18 +28,27 @@ enum Android {
     Served(&'static str, &'static [&'static str]),
     /// The hybrid host generates calls to each presenting operation in this file.
     Presentation(&'static str),
+    /// The hybrid host generates calls to each ordinary operation in this file, whose
+    /// platform calls need these permissions.
+    Called(&'static str, &'static [&'static str]),
     /// Refused with a declared reason that carries this phrase.
     Refused(&'static str),
 }
 
-use Android::{Presentation, Refused, Served};
+use Android::{Called, Presentation, Refused, Served};
 
+const COARSE_LOCATION: &str = "android.permission.ACCESS_COARSE_LOCATION";
 const INTERNET: &str = "android.permission.INTERNET";
 const NETWORK_STATE: &str = "android.permission.ACCESS_NETWORK_STATE";
 
 /// Every slice of every Beta roster package, by package and slice.
-const SLICES: [(&str, &str, Android); 23] = [
+const SLICES: &[(&str, &str, Android)] = &[
     ("@exact/in-app-browser", "core", Presentation("Browser.kt")),
+    (
+        "@exact/location",
+        "core",
+        Called("Location.kt", &[COARSE_LOCATION]),
+    ),
     (
         "@exact/auth-session",
         "core",
@@ -75,6 +84,7 @@ const SLICES: [(&str, &str, Android); 23] = [
             &["android.permission.POST_NOTIFICATIONS"],
         ),
     ),
+    ("@exact/notifications", "dismiss", Refused("cancelLocal")),
     (
         "@exact/notifications",
         "push",
@@ -313,7 +323,7 @@ fn served_failures(
     slice: &str,
     adapter: &str,
     permissions: &[&str],
-    presentation: bool,
+    called_after_press: Option<bool>,
 ) -> Vec<String> {
     let schema = &package.schema;
     let subject = format!("{}:{slice}", schema.package_id);
@@ -338,7 +348,7 @@ fn served_failures(
         let Some(text) = package.sources.get(file) else {
             return false;
         };
-        if presentation {
+        if let Some(press) = called_after_press {
             let ops: Vec<_> = schema
                 .operations
                 .iter()
@@ -346,9 +356,9 @@ fn served_failures(
                 .collect();
             return !ops.is_empty()
                 && ops.iter().all(|op| {
-                    op.requires_user_activation
+                    op.requires_user_activation == press
                         && text.contains(&format!(
-                            "suspend fun {}(context: ExactModuleContext,",
+                            "suspend fun {}(context: ExactModuleContext",
                             op.name
                         ))
                 });
@@ -484,15 +494,18 @@ fn roster_failures(packages: &[Package]) -> Vec<String> {
             }
         }
     }
-    for (id, slice, android) in &SLICES {
+    for (id, slice, android) in SLICES {
         let Some(package) = packages.iter().find(|p| p.schema.package_id == *id) else {
             continue;
         };
         failures.extend(match android {
             Served(adapter, permissions) => {
-                served_failures(package, slice, adapter, permissions, false)
+                served_failures(package, slice, adapter, permissions, None)
             }
-            Presentation(adapter) => served_failures(package, slice, adapter, &[], true),
+            Presentation(adapter) => served_failures(package, slice, adapter, &[], Some(true)),
+            Called(adapter, permissions) => {
+                served_failures(package, slice, adapter, permissions, Some(false))
+            }
             Refused(phrase) => refused_failures(package, slice, phrase),
         });
     }
@@ -504,9 +517,7 @@ fn every_beta_slice_is_served_or_refused_on_android_as_declared() {
     let packages = beta_packages();
     assert_eq!(packages.len(), BETA_ROSTER.len());
     assert_eq!(roster_failures(&packages), Vec::<String>::new());
-    let served = SLICES
-        .iter()
-        .filter(|(_, _, a)| matches!(a, Served(..) | Presentation(..)));
+    let served = SLICES.iter().filter(|(_, _, a)| !matches!(a, Refused(_)));
     println!(
         "{} Beta slices: {} served, {} refused on Android",
         SLICES.len(),

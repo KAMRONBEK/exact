@@ -42,6 +42,17 @@ fn weight_trait(css: u16) -> f64 {
     from + (f64::from(STOPS[(i + 1).min(8)]) - from) * p.fract()
 }
 
+// The Mac system face uses 510 for medium and 590 for semibold.
+// Select the design and slant before setting the requested axis value.
+fn system_font(base: &CtFont, weight: u16, italic: bool) -> CtFont {
+    let face = base.with_weight(FontWeight::System(weight_trait(weight), italic));
+    if cfg!(target_os = "macos") && (401..700).contains(&weight) {
+        face.with_weight(FontWeight::Axis(weight))
+    } else {
+        face
+    }
+}
+
 /// One bundled font face declared on a custom family (`LLP 1019`, `Wave 5a B6`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BundledFaceSpec {
@@ -265,10 +276,14 @@ impl Fonts {
         if let Some(&index) = self.system_faces.get(&(weight, italic)) {
             return FontId(index);
         }
-        let font = self.faces[0]
-            .font
-            .with_weight(FontWeight::System(weight_trait(weight), italic));
-        let id = self.intern(&font);
+        let font = system_font(&self.faces[0].font, weight, italic);
+        // Adjacent weights can share a PostScript name. Keep each
+        // system instance under its own weight and slant key.
+        let id = if cfg!(target_os = "macos") {
+            self.push(font.postscript_name(), font)
+        } else {
+            self.intern(&font)
+        };
         self.system_faces.insert((weight, italic), id.0);
         id
     }
@@ -340,7 +355,7 @@ impl Fonts {
         self.custom_resolved = FastHashMap::default();
         let sys = CtFont::system(16.);
         for (&(weight, italic), &idx) in &self.system_faces {
-            let font = sys.with_weight(FontWeight::System(weight_trait(weight), italic));
+            let font = system_font(&sys, weight, italic);
             self.faces[idx as usize] = Face::new(font.postscript_name(), font);
         }
         self.faces[0] = Face::new(sys.postscript_name(), sys);

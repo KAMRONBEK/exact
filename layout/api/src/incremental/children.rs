@@ -607,9 +607,7 @@ impl LayoutJob {
             let mut next = self.tree.parent(node);
             while positioned && next != Some(above) {
                 let Some(between) = next else { return false };
-                if position == Position::Absolute
-                    && self.tree.style(between).position != Position::Static
-                {
+                if self.tree.style(between).contains_positioned(position) {
                     return false;
                 }
                 next = self.tree.parent(between);

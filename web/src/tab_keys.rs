@@ -392,24 +392,64 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     }
 }
 
-pub(crate) fn emit(html: &mut Vec<u8>, root: Option<&str>, script: Script) {
-    let keys = install(script, root.is_some());
-    if root.is_none() {
-        let end = "<script></script>".len() + crate::output::DOCUMENT_END.len();
-        html.reserve_exact(keys.len() + end);
-    }
-    html.extend_from_slice(b"<script>");
-    if let Some(root) = root {
-        // A script inside a shadow tree has no currentScript.
-        html.extend_from_slice(b"(()=>{const h=document.getElementById(");
-        html.extend_from_slice(crate::resource::quote(root).as_bytes());
-        html.extend_from_slice(b");const r=document.currentScript?h:h?.shadowRoot;if(!r||h.hasAttribute('data-exact-tabs'))return;h.setAttribute('data-exact-tabs','');");
+pub(crate) fn emit(
+    html: &mut Vec<u8>,
+    root: Option<&str>,
+    script: Script,
+    import_map: Option<&mut std::ops::Range<usize>>,
+) {
+    use crate::control_emission::optional;
+
+    let inline = |js: String, separate_menu| {
+        let mut out = String::with_capacity(js.len() + "<script></script>".len());
+        out.push_str("<script>");
+        if let Some(id) = root {
+            // A script inside a shadow tree has no currentScript.
+            let host = crate::resource::quote(id);
+            out.push_str(&format!("(()=>{{const h=document.getElementById({host});const r=document.currentScript?h:h?.shadowRoot;"));
+            out.push_str(if separate_menu {
+                "if(!r||r._exactMenu)return;r._exactMenu=1;"
+            } else {
+                "if(!r||h.hasAttribute('data-exact-tabs'))return;h.setAttribute('data-exact-tabs','');"
+            });
+        }
+        out.push_str(&js);
+        out.push_if(root.is_some(), "})();");
+        out.push_str("</script>");
+        out
+    };
+    let keys = install(
+        Script {
+            menu: false,
+            ..script
+        },
+        root.is_some(),
+    );
+    let early = optional(script.menu, || {
+        let target = if root.is_some() { "r" } else { "document" };
+        inline(menu_listener(target), !keys.is_empty())
+    });
+    let keys = optional(!keys.is_empty(), || inline(keys, false));
+    html.reserve_exact(early.len() + keys.len() + crate::output::DOCUMENT_END.len());
+    // Listen before the first menu can open. A command can open a submenu
+    // without leaving an invoker attribute that tells us the opening order.
+    if script.menu {
+        const END: &[u8] = b"</head>";
+        let at = if root.is_some() {
+            0
+        } else {
+            html.windows(END.len())
+                .position(|w| w == END)
+                .expect("a published document has a head")
+        };
+        html.splice(at..at, early.bytes());
+        // Transaction maps precede this script in the head. Region maps follow it in the body.
+        if let Some(range) = import_map.filter(|range| range.start >= at) {
+            range.start += early.len();
+            range.end += early.len();
+        }
     }
     html.extend_from_slice(keys.as_bytes());
-    if root.is_some() {
-        html.extend_from_slice(b"})();");
-    }
-    html.extend_from_slice(b"</script>");
 }
 
 // The web projects only focusable button and link members. Plain toolbars
@@ -445,6 +485,16 @@ fn rules(panels: bool) -> String {
     rules.to_string()
 }
 
+fn menu_listener(root: &str) -> String {
+    // The browser moves focus once the key's dispatch is over, when the event has no phase.
+    // Alt+Tab switches windows, where the focus goes nowhere, but reaches buttons in Safari.
+    // The lowest menu between the popover that lost focus and the one that gained it closes.
+    let mut out = String::from("(root=>{");
+    out.extend(include_str!("menu-tab.js").lines().map(str::trim));
+    out.push_str(&format!("}})({root});"));
+    out
+}
+
 fn install(script: Script, fragment: bool) -> String {
     let root = if fragment { "r" } else { "document" };
     let mut out = String::new();
@@ -452,12 +502,7 @@ fn install(script: Script, fragment: bool) -> String {
         out.push_str(&crate::press_keys::install(root));
     }
     if script.menu {
-        // The browser moves focus once the key's dispatch is over, when the event has no phase.
-        // Alt+Tab switches windows, where the focus goes nowhere, but reaches buttons in Safari.
-        // The lowest menu between the popover that lost focus and the one that gained it closes.
-        out.push_str("(root=>{");
-        out.extend(include_str!("menu-tab.js").lines().map(str::trim));
-        out.push_str(&format!("}})({root});"));
+        out.push_str(&menu_listener(root));
     }
     let Some(selected) = script.keys else {
         return out;

@@ -25,17 +25,15 @@ unsafe extern "C" fn host_uptime() -> f64 {
     f64::from_bits(HOST_UPTIME_BITS.load(Ordering::SeqCst))
 }
 
-#[cfg(all(not(exact_apple_canvas), feature = "ibex-carrier"))]
+#[cfg(not(exact_apple_canvas))]
 unsafe extern "C" fn fixed_uptime() -> f64 {
     250_000_000.0
 }
 
-#[cfg(feature = "ibex-carrier")]
 unsafe extern "C" fn nan_uptime() -> f64 {
     f64::NAN
 }
 
-#[cfg(feature = "ibex-carrier")]
 unsafe extern "C" fn inf_uptime() -> f64 {
     f64::INFINITY
 }
@@ -169,7 +167,6 @@ fn captured_post_open_and_deferred_lends_preserve_wall_time_and_active_wakes() {
     ack_revision(&mut session, &rev0);
 
     HOST_UPTIME_BITS.store(uptime.to_bits(), Ordering::SeqCst);
-    #[cfg(feature = "ibex-carrier")]
     {
         assert!(!captured::lend(&mut session, nan_uptime, |e| e.now_ms()));
         assert!(!captured::lend(&mut session, inf_uptime, |e| e.now_ms()));
@@ -177,7 +174,6 @@ fn captured_post_open_and_deferred_lends_preserve_wall_time_and_active_wakes() {
     }
     assert!(captured::lend(&mut session, host_uptime, |e| e.now_ms()));
     let base = session.uptime_at_zero();
-    #[cfg(feature = "ibex-carrier")]
     {
         let elapsed = uptime - base;
         assert!(
@@ -193,7 +189,6 @@ fn captured_post_open_and_deferred_lends_preserve_wall_time_and_active_wakes() {
     let arm1 = unsafe { Box::from_raw(arm1_ptr) };
 
     // Invalid replacements after commit must fail without retiring the active arm (B1).
-    #[cfg(feature = "ibex-carrier")]
     {
         assert!(!captured::lend(&mut session, nan_uptime, |e| e.now_ms()));
         assert!(!captured::lend(&mut session, inf_uptime, |e| e.now_ms()));
@@ -228,7 +223,6 @@ fn captured_post_open_and_deferred_lends_preserve_wall_time_and_active_wakes() {
         .expect("text row after post-open wake");
     let (ticks, wall) = text.split_once(':').unwrap();
     assert_eq!(ticks, "1");
-    #[cfg(feature = "ibex-carrier")]
     {
         let diff = wall.parse::<f64>().unwrap() - known_epoch;
         assert!(
@@ -269,7 +263,6 @@ fn captured_post_open_and_deferred_lends_preserve_wall_time_and_active_wakes() {
     .unwrap();
     let mut deferred = Session::prepared::<false>(deferred_engine).unwrap();
     HOST_UPTIME_BITS.store(uptime.to_bits(), Ordering::SeqCst);
-    #[cfg(feature = "ibex-carrier")]
     {
         assert!(!captured::lend(&mut deferred, nan_uptime, |e| e.now_ms()));
         assert_eq!(deferred.uptime_at_zero(), 0.);
@@ -280,7 +273,6 @@ fn captured_post_open_and_deferred_lends_preserve_wall_time_and_active_wakes() {
         deferred.engine().unwrap().engine.set_time(known_epoch, 0.),
         Verdict::Accepted
     );
-    #[cfg(feature = "ibex-carrier")]
     {
         let boot_now = deferred.engine().unwrap().engine.now_ms();
         let expected_boot = uptime - deferred.uptime_at_zero();
@@ -298,7 +290,6 @@ fn captured_post_open_and_deferred_lends_preserve_wall_time_and_active_wakes() {
     let darm_ptr = captured::deadline(&mut deferred, uptime, &mut dwhen, &mut dleeway);
     assert!(!darm_ptr.is_null());
     let darm = unsafe { Box::from_raw(darm_ptr) };
-    #[cfg(feature = "ibex-carrier")]
     assert!(
         darm.time.at_ms < 5_000.,
         "deferred engine deadline must exclude 250M ms uptime: {}",
@@ -318,7 +309,6 @@ fn captured_post_open_and_deferred_lends_preserve_wall_time_and_active_wakes() {
         .expect("deferred text row after wake");
     let (dticks, dwall) = dtext.split_once(':').unwrap();
     assert_eq!(dticks, "1");
-    #[cfg(feature = "ibex-carrier")]
     {
         let diff = dwall.parse::<f64>().unwrap() - known_epoch;
         assert!(
@@ -352,7 +342,7 @@ fn captured_post_open_and_deferred_lends_preserve_wall_time_and_active_wakes() {
         .contains("Ended"));
 }
 
-#[cfg(all(not(exact_apple_canvas), feature = "ibex-carrier"))]
+#[cfg(not(exact_apple_canvas))]
 #[test]
 fn captured_lend_floors_committed_clock_even_without_pending_timer() {
     let source = "\

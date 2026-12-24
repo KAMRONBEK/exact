@@ -20,7 +20,7 @@ corpus/persist	0	0	4	0	0
 corpus/properties	21	0	0	0	0
 corpus/records	12	0	0	0	0
 corpus/resources	14	0	2	0	0
-corpus/routes	22	0	3	2	5
+corpus/routes	23	0	2	2	5
 corpus/rows	16	0	2	0	0
 corpus/shell	2	0	2	0	0
 corpus/text	36	0	0	0	0
@@ -363,7 +363,7 @@ case	corpus/routes	"corpus/routes/entry-shared-files-negative-id.contract: a for
 case	corpus/routes	"corpus/routes/forged.contract: a forged router is refused or traps"	refused	resources.entry
 case	corpus/routes	"corpus/routes/forged.contract: a router saved and restored is valid"	refused	resources.entry
 case	corpus/routes	"corpus/routes/fragment.contract: a fragment-only change keeps the visit"	equal
-case	corpus/routes	"corpus/routes/fragment.contract: go pops to the visit and writes its fragment"	differs	authored expectation: after step 8: Text("top", "2|/item/9|%C3%A9%3C%3E%60%22x#y|2") does not hold; the runner shows:
+case	corpus/routes	"corpus/routes/fragment.contract: go pops to the visit and writes its fragment"	equal
 case	corpus/routes	"corpus/routes/fragment.contract: go without a fragment returns to the visit as it was"	equal
 case	corpus/routes	"corpus/routes/fragment.contract: go selects another tab's top and writes its fragment"	equal
 case	corpus/routes	"corpus/routes/location-values.contract: mixed case capture and text query names"	equal

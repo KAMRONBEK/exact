@@ -922,6 +922,9 @@ pub(crate) fn wire(
             script.push_str(&stack(&HELPER, popovers));
         }
     }
+    let activated = crate::routes::activated(plan, development);
+    let pages = crate::focus::pages(plan).filter(|_| selection.focus && activated);
+    let covers = pages.is_some();
     if selection.focus {
         let focus = crate::focus::runtime(
             development,
@@ -935,7 +938,7 @@ pub(crate) fn wire(
                 || selection.request_fullscreen
                 || selection.range
                 || selection.fields,
-            plan.facts.mounted_refs,
+            pages,
         )?;
         script.push_str(&idref::field::read_authored(plan, &focus));
         if plan.facts.mounted_refs {
@@ -944,6 +947,7 @@ pub(crate) fn wire(
                 "interest",
                 crate::tooltip::has_interest(plan),
             );
+            let references = crate::routes::select_template(&references, "covered", covers);
             let names = idref::field::names(plan);
             let references = crate::routes::select_template(&references, "form", names.is_some());
             script.push_str(&references.replace("FIELD_NAMES", &names.unwrap_or_default()));
@@ -1022,8 +1026,9 @@ pub(crate) fn wire(
         if selection.locale {
             crate::texts::publish(plan, &mut turn)?;
         }
-        let kept = crate::routes::activated(plan, development) && scrolls_placed(plan);
+        let kept = activated && scrolls_placed(plan);
         let turn = crate::routes::select_template(&turn, "kept", kept);
+        let turn = crate::routes::select_template(&turn, "covered", covers);
         script.push_str(&crate::routes::select_template(
             &turn,
             "commit-blur",

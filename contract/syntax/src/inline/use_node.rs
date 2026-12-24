@@ -922,7 +922,7 @@ fn prepare_use<'a>(
     let row_task = !c.tasks.is_empty()
         && ctx.gates.iter().any(|g| matches!(g, Gate::Row))
         && !ctx.gates.iter().any(|g| matches!(g, Gate::Local))
-        && c.supports_frame_tasks();
+        && c.supports_frame_tasks(true);
     if row_task {
         ctx.task_frames.entry(c.name.clone()).or_insert(*span);
     }
@@ -959,6 +959,9 @@ fn prepare_use<'a>(
                 task.gate = t.gate.as_ref().map(|e| subst_expr(e, &mut child));
                 task.key = t.key.as_ref().map(|e| subst_expr(e, &mut child));
                 task.timer.0 = subst_expr(&t.timer.0, &mut child);
+                if let Some(Expr::Call(action, ..)) = child.map().get(&t.timer.1) {
+                    task.timer.1.clone_from(action);
+                }
                 ctx.framed_tasks.push(task);
             }
         }

@@ -182,3 +182,41 @@ fn date_picker_in_a_scroll_without_handlers_needs_shown_input() {
     let captured = CapturedInputs::for_plan(&plan, false, scroll, false, false).unwrap();
     assert!(captured.shown);
 }
+
+#[test]
+fn only_bounded_splits_link_the_ipad_divider() {
+    for (limits, resize) in [("", false), (" minPane=390 maxPane=610", true)] {
+        let source = format!(
+            r#"routes nav:
+  library "/" split Library width=440{limits} empty=Empty:
+    article "/article" Article
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      outlet
+component Library:
+  view:
+    link href="/article":
+      text "Article"
+component Empty:
+  view:
+    text "Choose an article"
+component Article:
+  view:
+    text "Reading"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut hooks = crate::build::swift_hooks::SwiftHooks {
+            owner: crate::build::swift_hooks::owner_policy(&plan),
+            ..Default::default()
+        };
+        hooks.configure_window_hosts(&plan, true, false, false, false, false);
+        let mut sources = Vec::new();
+        hooks.attach_window_sources(&mut sources);
+        hooks.select_editors(false, false, &mut sources);
+        for file in ["Inspector.swift", "SplitResize.swift"] {
+            assert_eq!(sources.iter().any(|p| p.ends_with(file)), resize, "{file}");
+        }
+    }
+}

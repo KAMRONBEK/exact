@@ -64,7 +64,10 @@ pub(crate) struct TxDoc {
     pub url: String,
     pub file: String,
     pub route_name: String,
+    /// A key script stands beside the session.
     pub has_inline_tabs: bool,
+    /// The key script moves focus or closes menus, which a sleeping page cannot do.
+    pub moves_focus: bool,
     pub has_reactive_each: bool,
     pub has_cold_handlers: bool,
 }
@@ -405,11 +408,27 @@ fn split_tx(
     }
     let common_bound = common_bound.unwrap_or_default();
     let canonical_session = build_canonical_session(&common_bound, &any_written);
+    crate::bindings::select_graph(plan);
+    let scoped = crate::bindings::scoped(plan);
+    // Scopes retire rows that leave the page and keep covered panes mounted.
+    // Without scopes a returning page can reuse a row with missing children.
+    let expire = optional(!scoped, || {
+        let mut js = pick(
+            common_bound.contains("bindingCache"),
+            "bindingCache.clear();",
+        )
+        .to_owned();
+        // Keep a covered pane's children until it is visible. Its next
+        // version must differ so the full template supplies all labels.
+        if common_bound.contains("regionCache") {
+            js.push_str("for(const e of regionCache.values())e.inputs=[Symbol()];");
+        }
+        js
+    });
 
     // 3. Emit one template expression per route (including proved static routes so live
     // sessions can SPA-navigate into them with live root state intact).
-    crate::bindings::select_graph(plan);
-    let instances = crate::bindings::scoped(plan) || routes::expanded(plan);
+    let instances = scoped || routes::expanded(plan);
     let flat = !plan.regions.is_empty();
     let reached_len = resource::slots(plan).len();
 
@@ -598,6 +617,7 @@ const loadNav=()=>navMod?Promise.resolve(navMod):(navLoad??=loadRegion(regionNav
     let mut_decl = pick(any_hoisted_mutations, "function regionRegisterMutations(srcs,muts){for(const[s,req]of srcs)if(!sources[s])sources[s]=req;for(const[m,dec,th]of muts)if(!mutations[m].decode){mutations[m].decode=dec;mutations[m].then=th;}}");
     type RouteMeta = (String, BTreeMap<String, String>, Option<regions::Map>);
     let mut route_meta: std::collections::HashMap<(&str, bool), RouteMeta> = Default::default();
+    let cold_start = format!("const tasks=[];if(!coldReady&&name!==coldRoute){{if(!regionLoads.has(coldRoute)){{const cp=regionPaths[coldRoute];if(cp)regionLoads.set(coldRoute,loadRegion(cp).then(m=>{{const f=m.default(regionContext());regionViews.set(coldRoute,f);coldReady=true;{expire}return f;}}).finally(()=>regionLoads.delete(coldRoute)));}}if(regionLoads.has(coldRoute))tasks.push(regionLoads.get(coldRoute));}}if(!regionViews.has(name)){{");
     let mut entries = BTreeMap::new();
     for doc in tx_docs {
         let html = std::str::from_utf8(files.get(&doc.file).ok_or("Missing tx document")?)
@@ -634,7 +654,7 @@ const loadNav=()=>navMod?Promise.resolve(navMod):(navLoad??=loadRegion(regionNav
         let cold = optional(doc_has_keep, || format!("const coldRoute={route_lit};"));
         let ready = pick(doc_has_keep, "coldReady=false,");
         let (start, end) = if doc_has_keep {
-            ("const tasks=[];if(!coldReady&&name!==coldRoute){if(!regionLoads.has(coldRoute)){const cp=regionPaths[coldRoute];if(cp)regionLoads.set(coldRoute,loadRegion(cp).then(m=>{const f=m.default(regionContext());regionViews.set(coldRoute,f);coldReady=true;return f;}).finally(()=>regionLoads.delete(coldRoute)));}if(regionLoads.has(coldRoute))tasks.push(regionLoads.get(coldRoute));}if(!regionViews.has(name)){",
+            (cold_start.as_str(),
              "tasks.push(regionLoads.get(name));}return tasks.length?Promise.all(tasks):undefined;")
         } else {
             (

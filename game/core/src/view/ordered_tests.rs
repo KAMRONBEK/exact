@@ -26,6 +26,40 @@ fn overlay_retains_reordered_keys_and_retires_only_absent_rows() {
     }
 }
 
+#[test]
+fn overlay_logs_new_rows_then_removals_in_previous_declaration_order() {
+    use crate::Change::{Added, Removed};
+
+    let mut view = View::default();
+    let entity = |index| Entity {
+        index,
+        generation: 0,
+    };
+    let mut apply = |ids: &[u32]| {
+        let since = view.looks().serial();
+        let mut tick = view.tick();
+        for &id in ids {
+            tick.look(entity(id), A(0));
+        }
+        let run = tick.run;
+        view.apply(run, false, false);
+        view.looks()
+            .changes(since)
+            .map(|row| (row.change(), row.owner().clone()))
+            .collect::<Vec<_>>()
+    };
+    apply(&[2, 8, 1, 5]);
+    assert_eq!(
+        apply(&[2, 5, 7, 4, 7]),
+        [
+            (Added, Owner::Entity(entity(7))),
+            (Added, Owner::Entity(entity(4))),
+            (Removed, Owner::Entity(entity(8))),
+            (Removed, Owner::Entity(entity(1))),
+        ]
+    );
+}
+
 #[cfg(debug_assertions)]
 #[test]
 fn overlay_publication_visits_only_its_current_bands() {

@@ -1,10 +1,8 @@
 //! List-step and render multiplicity estimates for an admitted compiler plan.
 //!
-//! The VM checks the list-step meter in `step` in `runner/src/vm.rs`.
-//! Callback entry reaches it from `runner/src/machine.rs`, and list calls
-//! use it from `runner/src/vm/list_call.rs`. The estimate adds charges along
-//! a path, takes the larger bound at a branch, and multiplies each callback's
-//! entry and body charges by the subject length.
+//! The estimate adds charges along a path and takes the larger bound at a
+//! branch. A callback runs once per item. An indexed membership count
+//! scans the selection at most once across all items (LLP 1172.024 V4).
 use crate::sharing::FnvBuildHasher;
 use code::{Cached, Evaluation, Frame, Scope};
 use exact_plan::{

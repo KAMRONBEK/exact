@@ -337,6 +337,7 @@ release window and a virtualized list on the worker.
 
 3. **Single-owner session serialization, synchronous `focusout` enqueue, and field-editor IME fencing:**
    - **One owner thread (main thread in Slice 1, matching iOS `SessionView`):** All `exact_session_*`, `exact_carrier_*`, `exact_session_font_ref`, scroll reports, and input posts run strictly on the main actor / main `DispatchQueue` (with `URLCarrier`'s `wire` queue performing network I/O asynchronously and posting completions back onto the main queue — never concurrently touching the session handle, `P2`/`P12`).
+   - A native popover has its own window. AppKit chains it to the window it was shown from, which for a status item belongs to the menu bar. Follow the popover's window with a responder that hands declined keys to the owning session, also when nothing in the popover has focus. Such a key does not reach a game behind the popover. The status popover exercises send ArrowDown through both a menu bar popover and a zoomed page popover.
    - **Launch keys.** When a window becomes key or a focusable subtree changes, let the session view take keys if the window is still its own first responder. Preserve any live responder, including a field that received autofocus. A plain field earlier in document order must not capture list keys. A worker window can take keyboard focus before it has a scene. Hold its keystrokes through the first scene and deliver them to the resulting responder (LLP 1258.001 D2.1).
    - **Field blur ordering:** Record the field and generation when AppKit ends editing. Enqueue its blur before the next focus, key, shortcut, press or text input, or on the next main loop turn if idle. Drop the pending blur when the field retires. A window losing key status preserves logical focus. No input waits for an engine round trip (P2, LLP 1253.000 D3).
    - **Field borders.** For a field with `appearance="none"`, use the same widths, colors and corner radii as a box. A uniform border stays on the backing layer. A scroll view clears that layer’s background and border when it updates the layer, so a text area paints them again after each update. Keep separate edges in place while their paint, scale and bounds are unchanged. Remove them and any corner mask when restoring the native bezel. The field exercises sample a half-point underline on a password field at 2× before and after resize, a one-point underline on a text area and the distinct bottom color and corner mask of a recipient field across editing and reuse.
@@ -546,6 +547,10 @@ that only reads the zone needs the notifications without a timer.
 #### Selectable paragraphs
 
 For a selectable paragraph (LLP 1263.001 D2), one read-only `NSTextView` draws the text and handles pointer selection, accessibility and Copy. Suppress the static glyph image and duplicate accessibility element. Remove the reader on reuse. Make the paragraph read-only from creation and give it no text input context. Turning off editing on a new view can wait for keyboard services on the main thread. Set its enabled text checking types to zero before installing the first string. Checking static text starts spelling services on the main thread and can delay the next document. Install populated TextKit 2 storage for the first string. Editing empty storage and setting a redundant range can start keyboard input discovery on the main thread. Keep subsequent updates in place and leave editable fields under their own checking policy. Test the initial storage, checking mask, range retention on repaint and clearing on replacement on both delivery paths.
+
+The reader makes no autoresizing constraints. The text around it has none, so
+in a window that uses any, AppKit would size that text to zero to satisfy
+those of the reader. Its frame follows the text in `layout()`.
 
 Check paragraph selection geometry on both delivery paths (LLP 1258.001
 D3.1). In `selection_commands_on_appkit`, expose just the middle of three
@@ -1171,11 +1176,14 @@ count the arguments bound at each use. Only the selected mouse binding
 names the native activation event. A plain button can therefore compile
 without the native event type. On release, send the viewport
 position in points, the Shift, Control, Option and Command bits and
-the release event’s `clickCount` on the shown activation. An Origin
+the release event’s `clickCount`, followed by the point converted into
+the handler’s view on the shown activation (LLP 1190 C10). An Origin
 session posts the activation directly because it already carries the
-displayed target. Space and the accessibility press action supply zero
-for `MouseEvent.detail`. Ordinary buttons, dialog controls and presses
-after pointer capture use the same release sample. A cancelled drag
+displayed target. Space, the accessibility press action and native
+toolbar, menu, status and alert actions have no release sample.
+They supply zero for both points and `MouseEvent.detail`. Ordinary
+buttons, controls in a sheet and presses after pointer capture use
+the same release sample. A cancelled drag
 never creates a press. A worker preserves the activation for module
 calls made by the handler. The pointer exercises cover direct and
 worker delivery, including a following press without a mouse.
@@ -1191,8 +1199,9 @@ A primary mouse press captures the nearest enabled listener under the pointer. A
 Use the paragraph’s line positions for inline links. Each visible fragment
 belongs to its link control even when that control has no frame of its own.
 The viewport hit test chooses the same control for cursor updates and presses.
-Expose the union of a link’s fragments as its accessibility frame. Keep
-paragraph children in document order because their frames can be empty.
+Use the union of a link’s fragments for its accessibility frame and the
+origin of its press coordinates. Keep paragraph children in document
+order because their frames can be empty.
 The two pointer windows check the pointing hand on a box with `cursor="pointer"`,
 a standalone link and both lines of a wrapped link. They check adjacent
 text, activation by mouse and accessibility, and the link’s frame and
@@ -1532,6 +1541,21 @@ reported key and offset. The navigation inset test moves the live clip
 between updates and trims rows at constant height. It also restores a row
 at 360 after an 80-point trim during a gesture. Release must leave the
 clip at 360.
+
+#### Reading across a width change
+
+When a resting list changes width away from either end, keep its first
+visible text at the same height in the viewport. For a paragraph that
+starts above the clip, follow the character near the horizontal centre
+of the first visible line through wrapping. Use the label's own layout.
+Ignore nested scroll views, and leave a position that the inspector
+reader holds to that reader. Only restore the same mounted label with
+unchanged text and row count. Apply authored positions and explicit
+reveals afterward.
+
+The Mail placement tests narrow and widen one row, rewrap a plain and a
+shaped paragraph, then resize at the end. Check the text position and the
+end on both session owners.
 
 #### Jumping to the end of a list
 
@@ -2399,6 +2423,14 @@ its pane for the same entry route and authorization epoch during this
 run. Its frame is stored like that of any named window (LLP 1253.001 D2).
 Closing the window still retires its session.
 
+For `host.macos.workspace`, read the name after the window registry has
+recorded its target. The main window keeps `ExactWorkspace.Layout.1`.
+Append a period and the target name for each named window. Use the same
+suffix for the table's column autosave name. An unnamed window reads the
+main pane widths and table visibility. It uses no column autosave name
+and writes neither setting. Save each chosen width even when
+the window can only display a narrower pane.
+
 The four dimensions in `host.macos.window` measure content in points.
 `width` and `height` set the main window's opening size. Apply `minWidth`
 and `minHeight` to the main window and every named window with
@@ -2561,6 +2593,11 @@ system fonts requested by labels, links and button titles. Match the
 size, weight, slant, digit spacing and family. Resolve additional
 faces normally. Release the lookup table at the end of the pass so
 the next update can use the current system settings.
+
+For the system sans serif design, apply the requested weight between
+400 and 700 on the `wght` axis after choosing the slant. The named
+medium and semibold faces use 510 and 590. Labels, native controls and
+shaped text must agree on the advance (LLP 1186.003).
 
 A list can use a bundled face, an installed family or a stack that falls
 back to a system design. The window and worker resolve the same face,
@@ -3061,6 +3098,15 @@ or a row moves into view, request display for the returning labels.
 This applies to both plain labels and shaped glyph lines. A window
 snapshot draws both even outside the preparation margin. The row
 drawing check compares a deferred glyph image with its visible pixels.
+
+A shaped label paints its background and border independently of the
+glyph bitmap. Resolve the box colors in the current appearance and clear
+the box on reuse. Direct drawing and the bitmap use the same antialiased
+stroke weight. For accessibility, map the shaped clusters’ UTF-8 byte
+ranges to UTF-16 ranges and their rectangles to screen coordinates.
+A point in either half of a cluster returns its entire source range.
+Check both directions and the painted layer in
+`macos_appkit_idle_layer_memory_and_pixel_parity`.
 
 On a painted label, reuse square edges and single-color rounded rings
 across size and color changes. Update the mask when the radii change
@@ -3571,10 +3617,14 @@ breaks keeps its intrinsic advance up to the available width. If it
 overflows, use the full offer. A word break can fall short of the
 room AppKit needs to tighten the title and place the ellipsis.
 
-Measure height and baseline from the visible lines. A fallback font in
-the first line can change both, while one beyond the clamp must change
-neither. Publish the baseline on the whole point where AppKit and Core
-Text draw the line: round the ascent and descent, then center them in
+Measure height and baseline from the visible lines. A fallback font on
+the first line can change its natural height and baseline. Keep the
+fractional part of an explicit line height through measurement on
+both the worker and the direct path (LLP 1245.001 D2). A fallback
+font beyond the clamp changes neither height nor baseline.
+
+Publish the baseline on the whole point where AppKit and Core Text
+draw the line. Round the ascent and descent, then center them in
 the line height with a half point upwards. For one-line titles, try a frame first if the first 64 UTF-8
 bytes contain non-ASCII text. This bounds the cost of choosing which
 measurement to try. On the line path reuse an overflowing line only

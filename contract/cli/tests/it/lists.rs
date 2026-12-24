@@ -1418,3 +1418,57 @@ fn index_of_and_split_take_list_steps() {
         );
     }
 }
+
+#[test]
+fn selection_count_tracks_both_lists_across_pages() {
+    let mut r = boot(&corpus("selection-count.contract"));
+    let count = |r: &Runner<Coins>| shown(r, "count");
+    assert_eq!(count(&r), "0 visible of 0 selected");
+    r.act("selectAll", vec![]).unwrap();
+    assert_eq!(count(&r), "256 visible of 256 selected");
+    r.act("page", vec![Value::Number(256.)]).unwrap();
+    assert_eq!(count(&r), "0 visible of 256 selected");
+    r.act("page", vec![Value::Number(128.)]).unwrap();
+    assert_eq!(count(&r), "128 visible of 256 selected");
+}
+
+#[test]
+fn selection_count_bounds_only_the_direct_item_lookup() {
+    use contract_lower::{termination_bounds, Bound, Site};
+
+    let src = corpus("selection-count.contract");
+    for (expression, steps) in [
+        ("visible.filter(id => selected.includes(id)).length", 512),
+        (
+            "visible.filter((id, i) => selected.includes(i)).length",
+            65_792,
+        ),
+        (
+            "visible.filter(id => selected.includes(id + 1)).length",
+            65_792,
+        ),
+        (
+            "visible.filter(id => selected.includes(id)).slice(0, 1).length",
+            65_793,
+        ),
+        (
+            "visible.map(x => visible.filter(id => selected.includes(id))).length",
+            256 * 65_793,
+        ),
+        (
+            "visible.slice(0, 32).filter(id => selected.includes(id)).length",
+            320,
+        ),
+    ] {
+        let program = src.replace(
+            "visible.filter(id => selected.includes(id)).length",
+            expression,
+        );
+        let plan = contract::compile(&program).unwrap();
+        let bound = termination_bounds(&plan)
+            .into_iter()
+            .find(|e| matches!(e.site, Site::Derive(_)))
+            .unwrap();
+        assert_eq!(bound.steps, Bound::AtMost(steps), "{expression}");
+    }
+}

@@ -158,6 +158,14 @@ pub(crate) fn content(plan: &Plan, site: usize) -> Result<Option<Content>, Strin
     parse(plan, site, &source).map(Some)
 }
 
+pub(crate) fn may_have_links(plan: &Plan, site: usize) -> bool {
+    match content(plan, site) {
+        Ok(Some(text)) => !text.links_allowed(|_| false),
+        Ok(None) => false,
+        Err(_) => true, // A live Markdown row can receive links with its data.
+    }
+}
+
 fn fixed_text(plan: &Plan, code: exact_plan::Code) -> Result<Option<String>, String> {
     match crate::lowering::text(plan, code) {
         text @ Ok(Some(_)) => text,

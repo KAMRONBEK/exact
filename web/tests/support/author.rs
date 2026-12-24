@@ -392,18 +392,20 @@ fn author_static_translate_requires_a_zero_z_offset() {
 }
 
 #[test]
-fn author_inline_link_example_publishes() {
+fn element_reference_examples_publish() {
     let reference =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(REFERENCE)).unwrap();
-    let [example] = blocks(&reference, "contract")
+    let [link, label] = blocks(&reference, "contract")
         .try_into()
-        .expect("inline-link example in the element reference");
+        .expect("the link and label examples in the element reference");
+    let markdown = guide();
+    let manifest = blocks(&markdown, "json")[0];
+    checked_site(manifest, label, false).unwrap();
     let mut source = String::from("component App:\n  view:\n    main:\n");
-    for line in example.lines() {
+    for line in link.lines() {
         source.push_str(&format!("      {line}\n"));
     }
-    let markdown = guide();
-    let work = checked_site(blocks(&markdown, "json")[0], &source, false).unwrap();
+    let work = checked_site(manifest, &source, false).unwrap();
     let html = fs::read_to_string(work.path().join("site/index.html")).unwrap();
     let (_, anchor) = html
         .split_once(r#"See </span><a href="https://example.org/details""#)

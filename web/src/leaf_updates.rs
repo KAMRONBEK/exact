@@ -95,11 +95,28 @@ pub(crate) fn slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
                 eligible.remove(&id);
             }
         };
+        // A split page without binding scopes redraws its rows. Copies on that page
+        // need not disable leaf updates for a loop confined to another page.
+        let lists = std::cell::LazyCell::new(|| {
+            plan.regions
+                .iter()
+                .filter(|region| region.kind == exact_plan::RegionKind::Each)
+                .map(|region| crate::regions::one_page(plan, region.arm))
+                .collect::<BTreeSet<_>>()
+        });
+        let may_link = |arm| {
+            !plan.facts.tx_split
+                || crate::bindings::app_needs_instances(plan)
+                || crate::regions::one_page(plan, arm)
+                    .is_none_or(|name| lists.contains(&None) || lists.contains(&Some(name)))
+        };
         for (id, node) in plan.nodes.iter().enumerate() {
             // List styling copies each immediate row before the DOM attaches it.
-            let copied = flat
-                && node.parent.is_some_and(|parent| {
-                    props::has_prop(plan, parent.0 as usize, PropId::Virtualized)
+            let copied = crate::grouped::copied(plan, id)
+                || crate::mode::parent(plan, &node).is_some_and(|parent| {
+                    let site = parent.0 as usize;
+                    props::binding(plan, site, PropId::Virtualized)
+                        .is_some_and(|b| crate::list_window::styles_rows(plan, site, b))
                 });
             let leaf = matches!(plan.children(Some(NodesId(id as u32)), node.arm), ([], []));
             let repeated = plan.repeated(node.arm);
@@ -131,7 +148,7 @@ pub(crate) fn slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
                         Some(PropId::Checked | PropId::AccessibilityChecked) => flat,
                         _ => false,
                     };
-                if copied || !leaf || !direct || !plain {
+                if !leaf || !direct || !plain || copied && may_link(node.arm) {
                     exclude(reads);
                 }
             }
@@ -170,7 +187,7 @@ fn row_slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
         };
         if plan.facts.tx_split && !left.is_empty() && !agree(plan) {
             let shared = plan.nodes.iter();
-            for node in shared.filter(|node| !crate::regions::one_page(plan, node.arm)) {
+            for node in shared.filter(|node| crate::regions::one_page(plan, node.arm).is_none()) {
                 for binding in crate::plan::bindings(plan, &node) {
                     let read = active::access(plan, binding.expr, Opcode::LoadSlot);
                     left.retain(|slot| !read.contains(slot));

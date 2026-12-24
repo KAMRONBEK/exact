@@ -30,6 +30,13 @@ mod desktop {
         pub multiple: bool,
     }
 
+    impl FileInput {
+        /// Each file has four fields.
+        pub(crate) fn admits(&self, wire: &str) -> bool {
+            self.multiple || wire.split('\0').nth(4).is_none()
+        }
+    }
+
     /// The binding and constraints that must survive while a desktop picker is open.
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct Picker {
@@ -210,7 +217,7 @@ mod desktop {
             };
             if !self
                 .picker(node)
-                .is_some_and(|p| p.kind == Kind::File && !p.read_only)
+                .is_some_and(|p| !p.read_only && p.file.is_some_and(|f| f.admits(value)))
             {
                 return Ok(false);
             }

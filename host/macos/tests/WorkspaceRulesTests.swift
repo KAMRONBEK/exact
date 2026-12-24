@@ -28,6 +28,28 @@ struct WorkspaceRulesTests {
       restored.fitted(
         names: ["foreign", "source"], defaults: [216, 280],
         limits: limits, total: 1160) == [216, 380])
+    func saved(_ name: String, primary: Bool = false) -> MacWorkspacePreferences {
+      MacWorkspacePreferences(defaults: defaults, primary: primary, name: name)
+    }
+    let first = saved("", primary: true)
+    precondition(first.load().widths["source"] == 380)
+    var main = first.load()
+    main.widths["source"] = 260
+    first.save(main)
+    let library = saved("library")
+    library.save(restored)
+    precondition(saved("library").load().widths["source"] == 380)
+    let unnamed = saved("")
+    precondition(unnamed.load().widths["source"] == 260 && unnamed.load().table)
+    unnamed.save(restored)
+    precondition(unnamed.tableName("rows") == nil)
+    precondition(first.tableName("rows") == "rows")
+    precondition(library.tableName("rows") == "rows.library")
+    let reopened = UserDefaults(suiteName: key)!
+    let primary = MacWorkspacePreferences(defaults: reopened, primary: true, name: "")
+    let second = MacWorkspacePreferences(defaults: reopened, primary: false, name: "library")
+    precondition(primary.load().widths["source"] == 260)
+    precondition(second.load().widths["source"] == 380)
     layout.widths = ["source": -10, "items": 4000]
     precondition(
       layout.fitted(

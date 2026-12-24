@@ -77,3 +77,13 @@ test('seeded wrong lowerings differ in Chrome', async () => {
     expect(differences(found).some(d => d.startsWith(s.id)), `${s.seed} is refused`).toBe(true);
   }
 }, 120000);
+
+for (const part of ['branches', 'names']) {
+  test(`offset ${part} agree with the runner on both sides of a press`, async () => {
+    for (const {html, labels} of data.offsets[part]) {
+      const {value} = await show(html, ['value']);
+      const flip = () => evaluate(`document.querySelector('button').click(); ${texts}.value`);
+      expect([value, await flip(), await flip()]).toEqual([...labels, labels[0]]);
+    }
+  });
+}

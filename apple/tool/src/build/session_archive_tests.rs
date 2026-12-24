@@ -488,3 +488,21 @@ fn popover_side_skips_uikit_menus() {
     let links = exact_core_link::emit_uikit(&menu, false, false, true, false).unwrap();
     assert!(!links.contains("PaintOp::popover_side"));
 }
+
+#[test]
+fn share_handler_has_its_own_archive_and_device_size_flags() {
+    for (target, shipping) in [
+        ("aarch64-apple-ios", true),
+        ("aarch64-apple-ios-sim", false),
+    ] {
+        let (_, _, args) =
+            SessionArchive::default().recipe("private", target, "rust-share", "session");
+        assert!(args
+            .windows(2)
+            .any(|w| w == ["--target-dir", "private/rust-share"]));
+        assert!(args
+            .windows(2)
+            .any(|w| w == ["--features", "share-handler"]));
+        assert_eq!(args.iter().any(|arg| arg.contains("mergefunc")), shipping);
+    }
+}

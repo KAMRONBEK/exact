@@ -849,7 +849,7 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
     }
 
     // 4. A page follows a string that another page's rows leave to their leaves.
-    for (const app of ['columns', 'paired', 'grouped', 'shared']) for (const start of ['/second', '/']) {
+    for (const app of ['columns', 'paired', 'grouped', 'together', 'shared']) for (const start of ['/second', '/']) {
       currentRoot = join(dir, app);
       const {targetId, evaluate} = await openPage(start);
       try {

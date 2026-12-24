@@ -158,7 +158,10 @@ impl Ios {
                 let watch = releases::Releases::watch(&self.socket, notice);
                 self.releases = Some(watch.map_err(refused)?);
             }
-            let mut answer = self.exchange(&record);
+            let mut answer = match record {
+                Record::Drag { duration_ms, .. } => self.drag(&record, duration_ms),
+                _ => self.exchange(&record),
+            };
             if matches!(answer, Ok(Answered::Opened(Ok(_)))) {
                 self.live = true;
                 self.open_reused = Some(self.open_reused.is_some());

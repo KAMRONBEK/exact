@@ -43,7 +43,7 @@ component App:
             "host":{"linux":{(key):setting}}
         })
         .to_string();
-        for cmd in ["exact check linux", PLAN] {
+        for cmd in ["exact check linux", "exact build linux --plan", PLAN] {
             let (out, _) = run(
                 cmd,
                 &[
@@ -96,6 +96,82 @@ component App:
         let deps = host["debian_depends"].as_str().unwrap();
         assert_eq!(deps.contains("xdg-desktop-portal"), portal);
     }
+}
+
+#[test]
+fn seeded_linux_reminder_names_conflicting_workers_and_activities() {
+    let source = br#"use scheduleLocal as post from "@exact/notifications"
+component App:
+  action remind:
+    post(id="one", title="Review")
+  view:
+    button "Remind" press=remind
+"#;
+    let with_grant = |mut manifest: Value| {
+        manifest["packages"] = json!(["@exact/notifications"]);
+        manifest["grants"] = json!(["notifications.deliver"]);
+        manifest.to_string()
+    };
+    let conflict = |name: &str, files: Files| {
+        for cmd in ["exact check linux", "exact build linux --plan"] {
+            let (out, _) = run(cmd, files);
+            assert_ne!(out.exit_code, 0, "{cmd} {name}");
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|e| e.message.contains("scheduleLocal") && e.message.contains(name)),
+                "{cmd} {name} {:?}",
+                out.findings
+            );
+        }
+    };
+    let mut manifest = json!({"app":{"id":"org.example.notes","name":"Notes"}});
+    let plain = with_grant(manifest.clone());
+    for (name, file, content) in [
+        ("app.ibc", "app.ibc", "stale"),
+        (
+            "kept secrets",
+            "app.ts",
+            "export const grants = 'secret.keep app.session';",
+        ),
+    ] {
+        conflict(
+            name,
+            &[
+                ("app.contract", source),
+                ("app.json", plain.as_bytes()),
+                (file, content.as_bytes()),
+            ],
+        );
+    }
+    manifest["rust"] = json!({"module":{"package":"sample-logic"}});
+    let rust = with_grant(manifest);
+    conflict(
+        "rust.module.package",
+        &[("app.contract", source), ("app.json", rust.as_bytes())],
+    );
+    let departure = include_str!("../../../host/linux/trials/gtk/departure/app.contract").replace(
+        "  action follow:",
+        "  action follow:\n    post(id=\"one\", title=\"Trip\")",
+    );
+    let app = format!("use scheduleLocal as post from \"@exact/notifications\"\n{departure}");
+    let manifest = with_grant(
+        serde_json::from_str(include_str!(
+            "../../../host/linux/trials/gtk/departure/app.json"
+        ))
+        .unwrap(),
+    );
+    conflict(
+        "startActivity",
+        &[
+            ("app.contract", app.as_bytes()),
+            ("app.json", manifest.as_bytes()),
+            (
+                "activities.contract",
+                include_bytes!("../../../host/linux/trials/gtk/departure/activities.contract"),
+            ),
+        ],
+    );
 }
 
 #[test]
@@ -511,5 +587,34 @@ component App:
         linked::open(&bytes, "test.app", &target).unwrap();
         let wrong = target.replace("drawing-live-v1", "drawing-next-v1");
         assert!(linked::open(&bytes, "test.app", &wrong).is_err());
+    }
+}
+
+#[test]
+fn seeded_linux_reminder_destination_needs_a_host_that_delivers_it() {
+    let source = br#"use scheduleLocal as post from "@exact/notifications"
+component Notes:
+  action remind:
+    post(id="one", title="Review", tapUrl="/")
+  view:
+    button "Remind" press=remind
+"#;
+    let manifest = json!({
+        "app":{"id":"org.example.notes","name":"Notes"},
+        "packages":["@exact/notifications"], "grants":["notifications.deliver"],
+        "permissions":{"android.permission.POST_NOTIFICATIONS":"Show reminders"}
+    })
+    .to_string();
+    for host in ["ios", "macos", "android", "web"] {
+        let (out, _) = run(
+            &format!("exact check {host}"),
+            &[("app.contract", source), ("app.json", manifest.as_bytes())],
+        );
+        assert_ne!(out.exit_code, 0, "{host}");
+        assert!(
+            out.findings.iter().any(|e| e.message.contains("tapUrl")),
+            "{host} {:?}",
+            out.findings
+        );
     }
 }

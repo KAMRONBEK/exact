@@ -164,3 +164,44 @@ fn the_document_states_the_base_tables_language() {
         assert!(page.contains(missing), "{missing}: {page}");
     }
 }
+
+/// A document that shows a translated text loads the reader's language, also if it has only links.
+#[test]
+fn a_translated_page_asks_for_the_readers_language() {
+    let source = r#"routes nav:
+  home "/" render=request
+  about "/about" render=request
+component App:
+  state message = ""
+  action say:
+    message = t("add")
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=`${top(nav).id}` navigate=follow:
+      if top(nav).name == "home":
+        text t("add")
+        link "About" href="/about"
+      if top(nav).name == "about":
+        text "About"
+component Badge(label: string):
+  view:
+    text label
+"#;
+    // Two calls share the component, so its text reads the argument of the call.
+    let badges = "Badge(label=t(\"add\"))\n        Badge(label=\"fixed\")";
+    let press = "text message\n        button \"Say\" press=say";
+    for shown in ["text t(\"add\")", badges, press] {
+        let source = source.replace("text t(\"add\")", shown);
+        let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        install_tables(&request.app);
+        let site = crate::prepare(&request).unwrap();
+        let page = |file: &str| std::str::from_utf8(&site.files[file]).unwrap();
+        assert!(
+            page("index.html").contains("fetch('/exact-texts/'"),
+            "{shown}"
+        );
+        assert!(!page("about/index.html").contains("<script"), "{shown}");
+    }
+}

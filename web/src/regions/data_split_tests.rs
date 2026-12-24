@@ -366,7 +366,7 @@ fn boot_samples_only_opening_field_types() {
         super::boot(
             "runtime",
             &[("home", "home")],
-            false,
+            Default::default(),
             drawings,
             Default::default(),
             markup,

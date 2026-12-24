@@ -219,7 +219,7 @@ fn notebook_script(path: &str, runner: &str) {
             "  resource summary = heading(draft) as shape string else empty()\n  resource wall",
         )
         .replace("    column gap=8:", "    column gap=8:\n      text summary");
-    fs::write(root.join("app.contract"), source).unwrap();
+    fs::write(root.join("app.contract"), &source).unwrap();
     fs::write(
         root.join("app.ts"),
         r#"import type { TypeScriptSources } from "./app.contract";
@@ -229,7 +229,8 @@ export const heading: TypeScriptSources["heading"] = preview;"#,
     .unwrap();
     let build = || super::compile(root, false, None);
     let module = root.join("preview.ts");
-    fs::write(&module, "export const preview = (s: string) => s.trim();").unwrap();
+    let preview = "export const preview = (s: string) => s.trim();";
+    fs::write(&module, preview).unwrap();
     if exact_js_ts_build::Tools::resolve().is_err() {
         assert!(build().err().unwrap().contains("EXACT_TS_TOOLS_DIR"));
         return;
@@ -244,9 +245,198 @@ export const heading: TypeScriptSources["heading"] = preview;"#,
     assert!(super::needs_verification(presenter, false));
     assert!(!super::can_prelaunch(presenter));
     fs::write(
-        module,
+        &module,
         "export const preview = (s: string): string => s.length;",
     )
     .unwrap();
     assert!(build().err().unwrap().contains("app.ts"));
+    fs::write(&module, preview).unwrap();
+    let manifest = root.join("app.json");
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    json["packages"] = serde_json::json!(["@exact/notifications"]);
+    json["grants"] = serde_json::json!(["notifications.deliver"]);
+    fs::write(manifest, json.to_string()).unwrap();
+    let body = source
+        .replace(
+            "  action add:",
+            r#"  action remind:
+    post(id="one", title=summary, tapUrl="/")
+  action add:"#,
+        )
+        .replace(
+            "      text summary",
+            r#"      button "Remind" press=remind"#,
+        );
+    fs::write(
+        root.join("app.contract"),
+        format!("use scheduleLocal as post from \"@exact/notifications\"\n{body}"),
+    )
+    .unwrap();
+    if path == "fixtures/local" {
+        let (linked, plan, _) = build().unwrap();
+        assert_eq!(linked.provider(&plan), super::api::Provider::Providers);
+        assert!(super::debian_dependencies(&linked, &plan, false)
+            .contains("xdg-desktop-portal (>= 1.20)"));
+        let bytes = super::api::encode(&linked, &plan).unwrap();
+        use sha2::{Digest, Sha256};
+        let decode = super::api::providers::decode;
+        assert!(decode(&bytes, [0; 32]).is_err());
+        let (_, decoded) = decode(&bytes, Sha256::digest(&bytes).into()).unwrap();
+        assert_eq!(decoded, plan);
+    } else {
+        let reason = build().err().unwrap();
+        assert!(
+            reason.contains("scheduleLocal") && reason.contains("account partition"),
+            "{reason}"
+        );
+    }
+}
+
+const COLLECTION_REMINDER: &str = r#"use scheduleLocal as post from "@exact/notifications"
+routes nav:
+  home "/":
+    note "/notes/:id"
+type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (id)
+component Notes:
+  action remind:
+    post(id="one", title="Review", tapUrl=path("note", "42"))
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=`${top(nav).id}` navigate=follow:
+      button "Remind" press=remind
+      list virtualized=true height=200 estimated-item-height=48:
+        for n in notes:
+          row height=48:
+            text n.title
+"#;
+
+fn reminder_app() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let manifest = serde_json::json!({
+        "app":{"id":"org.example.notes","name":"Notes"},
+        "packages":["@exact/notifications"],
+        "grants":["notifications.deliver","clipboard.write"]
+    });
+    std::fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+    dir
+}
+
+fn collection_reminder(source: &str) -> Result<super::api::Provider, String> {
+    let dir = reminder_app();
+    let root = dir.path();
+    std::fs::write(root.join("app.contract"), source).unwrap();
+    let (app, plan, _) = super::compile(root, false, None)?;
+    Ok(app.provider(&plan))
+}
+
+#[test]
+fn seeded_collection_reminder_can_handle_external_navigation() {
+    assert_eq!(
+        collection_reminder(COLLECTION_REMINDER).unwrap(),
+        super::api::Provider::Providers
+    );
+    let untargeted = COLLECTION_REMINDER.replace(", tapUrl=path(\"note\", \"42\")", "");
+    let reason = collection_reminder(&untargeted).unwrap_err();
+    assert!(reason.contains("Navigate"), "{reason}");
+}
+
+#[test]
+fn seeded_collection_reminder_checks_menus_and_shortcuts() {
+    for (control, diagnostic) in [
+        (
+            r#"button "Options" popovertarget="menu"
+      column id="menu" popover="auto" role="menu" position="absolute":
+        button "Remind" role="menuitem" press=remind"#,
+            "popover",
+        ),
+        (r#"text "Notes" aria-keyshortcuts="Escape""#, "shortcut"),
+    ] {
+        let source = COLLECTION_REMINDER.replace(
+            "list virtualized",
+            &format!("{control}\n      list virtualized"),
+        );
+        let reason = collection_reminder(&source).unwrap_err();
+        assert!(reason.contains(diagnostic), "{reason}");
+    }
+}
+
+#[test]
+fn seeded_linux_reminder_presenters_match_the_sdk() {
+    use std::fs;
+    for (collection, script, lock) in [
+        (false, false, "Provider.lock"),
+        (true, false, "origin-Provider.lock"),
+        (false, true, "script-Provider.lock"),
+        (true, true, "script-origin-Provider.lock"),
+    ] {
+        let dir = reminder_app();
+        let root = dir.path();
+        let mut source = COLLECTION_REMINDER.to_owned();
+        if !collection {
+            source.truncate(source.find("      list virtualized").unwrap());
+            source.replace_range(
+                source.find("type Note").unwrap()..source.find("component Notes").unwrap(),
+                "",
+            );
+        }
+        if script {
+            fs::write(
+                root.join("app.ts"),
+                "export const heading = (s: string) => s.trim();",
+            )
+            .unwrap();
+            source = source
+                .replace(
+                    "  action remind:",
+                    "  resource summary = heading(\"42\") as shape string else empty()\n  action remind:",
+                )
+                .replace("title=\"Review\"", "title=summary");
+        }
+        let build = |body: &str| {
+            fs::write(root.join("app.contract"), body).unwrap();
+            super::compile(root, false, None)
+        };
+        let row = super::api::providers::ReminderLinks::select(collection, script);
+        assert_eq!(row.lock, lock);
+        assert_eq!(row.features.contains(&"origin"), collection);
+        assert_eq!(row.features.contains(&"script"), script);
+        assert!(!row.commands());
+        let accepted = build(&source);
+        if script && exact_js_ts_build::Tools::resolve().is_err() {
+            assert!(accepted.err().unwrap().contains("EXACT_TS_TOOLS_DIR"));
+        } else {
+            let (app, plan, _) = accepted.unwrap();
+            let linked = super::api::providers::ReminderLinks::for_app(&app, &plan).unwrap();
+            assert_eq!(linked.lock, lock);
+        }
+        let page = "type Page = { hasFocus: bool }\ncomponent Notes:\n  resource page = exactPage() as shape Page";
+        let network = "source fetch() -> number:\n  url \"https://example.org/count\"\ncomponent Notes:\n  resource count = fetch() as shape number";
+        for (part, variant) in [
+            (
+                "commands",
+                source.replace("press=remind", "press=remind title=\"Post\""),
+            ),
+            (
+                "copyText",
+                source.replace("  action remind:", "  action remind:\n    copyText(\"42\")"),
+            ),
+            ("exactPage", source.replace("component Notes:", page)),
+            ("network", source.replace("component Notes:", network)),
+        ] {
+            let reason = build(&variant)
+                .err()
+                .expect("unsupported reminder combination");
+            assert!(
+                reason.contains("scheduleLocal")
+                    && reason.contains(part)
+                    && reason.contains("omit"),
+                "{lock} with {part} gave {reason:?}"
+            );
+        }
+    }
 }

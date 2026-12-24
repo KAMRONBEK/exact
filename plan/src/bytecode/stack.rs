@@ -28,12 +28,33 @@ pub fn inputs_in_scope(code: &[u8], mut available: impl FnMut(Op, usize) -> bool
             _ => {}
         }
     }
-    !check_flow || locals_in_scope(code).is_some()
+    !check_flow || locals_in_scope(code, |_, _, _| {}).is_some()
+}
+
+/// Only link the index when a filter searches a list for its current item.
+pub fn uses_membership_count(plan: &Plan, code: &[u8]) -> bool {
+    if !code.contains(&(Op::Filter as u8)) {
+        return false;
+    }
+    let mut found = false;
+    locals_in_scope(code, |body, end, depth| {
+        if let Some((id, local)) = super::membership_count(body, end) {
+            found |= u32::from(local) == depth
+                && plan
+                    .slots
+                    .get(id.0 as usize)
+                    .is_some_and(|s| plan.type_(s.ty).kind == List);
+        }
+    });
+    found
 }
 
 // Outside a callback a local must exist on every incoming path. Within
 // a callback all paths must agree on the stack carried to the next item.
-fn locals_in_scope(code: &[u8]) -> Option<()> {
+fn locals_in_scope(
+    code: &[u8],
+    mut filter: impl FnMut(crate::bytes::Reader<'_>, usize, u32),
+) -> Option<()> {
     use Op::{BindLocal, DropLocal, Filter, Jump, JumpIfFalse, JumpIfNone, LoadLocal, Map, Return};
     let mut reader = crate::bytes::Reader::new(code);
     let mut depths = alloc::vec![u32::MAX; code.len() + 1];
@@ -73,6 +94,9 @@ fn locals_in_scope(code: &[u8]) -> Option<()> {
                     continue;
                 }
                 if matches!(step.op, Map | Filter) {
+                    if step.op == Filter && callbacks.last().is_none_or(|&(end, _)| arg < end) {
+                        filter(reader.clone(), arg, depth);
+                    }
                     // An empty list skips the body. Each iteration adds item and index.
                     (arg > reader.position()).then_some(())?;
                     depth += 2;

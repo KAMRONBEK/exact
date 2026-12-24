@@ -52,7 +52,7 @@ test "go pops to the visit and writes its fragment":
   tap "go-moves"
   expect text "top" == "2|/item/7|moves|2"
   tap "replace-encoded"
-  expect text "top" == "2|/item/9|%C3%A9%3C%3E%60%22x#y|2"
+  expect text "top" == "4|/item/9|%C3%A9%3C%3E%60%22x#y|2"
 
 test "go without a fragment returns to the visit as it was":
   tap "open-moves"

@@ -439,6 +439,18 @@ pub fn schema() -> ModuleSchema {
                 doc: "Local notifications, channels, triggers, and background actions.".into(),
             },
             SliceDecl {
+                name: "dismiss".into(),
+                link_unit: "exact_pkg_notifications_dismiss".into(),
+                shared_rust_core: None,
+                host_services: vec![],
+                grants: vec![GrantSpec::Capability {
+                    name: "notifications.deliver".into(),
+                }],
+                contributions: vec![],
+                required_config_keys: vec![],
+                doc: "Withdraw a local reminder posted by this Linux session.".into(),
+            },
+            SliceDecl {
                 name: "push".into(),
                 link_unit: "exact_pkg_notifications_push".into(),
                 shared_rust_core: Some("exact-pkg-notifications".into()),
@@ -484,34 +496,31 @@ pub fn schema() -> ModuleSchema {
                     Target::Ios,
                     "UNUserNotificationCenter",
                     vec!["local".into(), "push".into()],
-                    "Remove pushEvents() on iOS. Use it only on the web.",
+                    "Remove pushEvents() and cancelLocal() on iOS. Use pushEvents() on the web.",
                 ),
                 limited(
                     Target::Android,
                     "NotificationManagerFcm",
                     vec!["local".into()],
-                    "Remote push delivery has no Android adapter. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web.",
+                    "Remote push delivery has no Android adapter. Remove subscribePush(), unsubscribePush(), pushEvents() and cancelLocal().",
                 ),
-                TargetSupport {
-                    target: Target::Web,
-                    supported: true,
-                    min_os: None,
-                    refusal_reason: None,
-                    binding: Some("createNotificationsSession".into()),
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Unattended,
-                },
+                limited(
+                    Target::Web,
+                    "createNotificationsSession",
+                    vec!["local".into(), "push".into(), "events".into()],
+                    "Remove cancelLocal(). It requires Linux.",
+                ),
                 limited(
                     Target::Macos,
                     "UNUserNotificationCenter",
                     vec!["local".into()],
-                    "macOS supports scheduleLocal only. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web.",
+                    "macOS supports scheduleLocal only. Remove subscribePush(), unsubscribePush(), pushEvents() and cancelLocal().",
                 ),
                 limited(
                     Target::Linux,
                     "org.freedesktop.portal.Notification",
-                    vec!["local".into()],
-                    "Linux supports scheduleLocal only. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web.",
+                    vec!["local".into(), "dismiss".into()],
+                    "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web.",
                 ),
                 refused(Target::Windows, desktop),
                 refused(Target::Tvos, "tvOS does not show interactive notification banners."),
@@ -549,6 +558,12 @@ pub fn schema() -> ModuleSchema {
                         doc: "Text below the title.".into(),
                     },
                     FieldDecl {
+                        name: "tapUrl".into(),
+                        ty: TypeRef::String { max_bytes: Some(2048) },
+                        optional: true,
+                        doc: "Local application path opened by a Linux reminder.".into(),
+                    },
+                    FieldDecl {
                         name: "requestPermission".into(),
                         ty: TypeRef::Bool,
                         optional: true,
@@ -575,6 +590,33 @@ pub fn schema() -> ModuleSchema {
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Schedule a local notification.".into(),
+            },
+            OperationDecl {
+                name: "cancelLocal".into(),
+                slice: "dismiss".into(),
+                affinity: ExecutionAffinity::Pool,
+                sync_from_owner: false,
+                args: vec![FieldDecl {
+                    name: "id".into(),
+                    ty: TypeRef::String { max_bytes: Some(128) },
+                    optional: false,
+                    doc: "Identifier passed to scheduleLocal.".into(),
+                }],
+                result: TypeRef::Unit,
+                errors: vec!["PermissionDenied".into(), "Unavailable".into()],
+                resources: vec![],
+                coordinators: vec!["user-notification-center".into()],
+                contention: ContentionPolicy::Queue,
+                retain_lease_across_callbacks: false,
+                callbacks: vec![],
+                durable: None,
+                grants: vec![GrantSpec::Capability {
+                    name: "notifications.deliver".into(),
+                }],
+                read_only: false,
+                requires_user_activation: false,
+                requires_foreground: false,
+                doc: "Withdraw this session's local reminder. An unknown id has no effect.".into(),
             },
             OperationDecl {
                 name: "subscribePush".into(),
@@ -689,10 +731,13 @@ impl L1Reducer for NotificationsReducer {
                 request_id,
                 operation,
                 args,
-            } if operation == "scheduleLocal" => {
+            } if matches!(operation.as_str(), "scheduleLocal" | "cancelLocal") => {
                 if let Some(arr) = next.durable["scheduled"].as_array_mut() {
                     if let Some(id) = args.get("id") {
-                        arr.push(id.clone());
+                        arr.retain(|posted| posted != id);
+                        if operation == "scheduleLocal" {
+                            arr.push(id.clone());
+                        }
                     }
                 }
                 (

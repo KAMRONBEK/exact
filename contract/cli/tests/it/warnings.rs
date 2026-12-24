@@ -1136,6 +1136,37 @@ fn a_full_width_box_with_padding_is_named_with_its_repair() {
     assert_eq!(warned(styled), [(WIDTH_PADDING.to_string(), 7)]);
 }
 
+/// A native button is as wide as its parent, and a link in a block is inline on the web.
+#[test]
+fn a_full_width_button_or_link_with_padding_is_named_when_it_overflows() {
+    let source = r##"style Wide
+  padding=16 width="100%"
+
+style Save = Wide with
+  background-color="AccentColor"
+
+component App
+  view
+    column
+      button "native" class=Wide
+      button class=Save
+        text "a class"
+      button padding=16 width="100%" appearance="none"
+        text "inline"
+      button class=Save box-sizing="border-box"
+        text "repaired"
+      link href="/a" class=Wide
+        text "in a column"
+      box
+        button class=Save
+          text "in a block"
+        link href="/a" class=Wide
+          text "inline on the web"
+"##;
+    let named = [11, 13, 17, 20].map(|line| (WIDTH_PADDING.to_string(), line));
+    assert_eq!(warned(source), named);
+}
+
 #[test]
 fn what_fits_or_the_compiler_cannot_see_is_not_named_for_width_and_padding() {
     for (case, view) in [

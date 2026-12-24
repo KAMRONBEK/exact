@@ -339,8 +339,9 @@ internal class ExactFieldHost(
     }
 
     private fun place(node: SceneNode, root: Int, density: Float): Boolean {
+        // A field that `opacity` hides still takes the keyboard, as in CSS. A tap passes it by.
         if (node.inert || node.isCovered || (node.isDialogRoot && root != node.id) ||
-            node.opacity <= 0f || node.width <= 0f || node.height <= 0f
+            node.width <= 0f || node.height <= 0f
         ) return false
         val cv = canvasView
         if (!placement.resolve(scene, node, root, density) { cv?.gestureTransform(it) }) return false
@@ -419,6 +420,7 @@ internal class ExactFieldHost(
             if (promptOnly) {
                 val fieldH = node.height.coerceAtLeast(44f)
                 syncPromptGeometry(binding, promptStackY, fieldH, density)
+                binding.view.alpha = placement.alpha
                 promptStackY += fieldH + 8f
             } else {
                 syncGeometry(binding, node, density)
@@ -886,6 +888,7 @@ internal class ExactFieldHost(
         val lPx = (placement.x * density).roundToInt()
         val tPx = (placement.y * density).roundToInt()
         val edit = binding.view
+        edit.alpha = placement.alpha
         if (rootLayout is FieldScrollLayout) {
             rootLayout.assignPort(edit, placement.port)
             if (placement.port != 0) {

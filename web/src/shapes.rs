@@ -381,7 +381,11 @@ fn column(plan: &Plan, proof: &Plan, census: &Census, id: usize) -> Option<Colum
 impl Shapes {
     pub fn select(plan: &Plan, census: &Census) -> Self {
         let mut out = Self::default();
-        if !plan.facts.binding_graph.get() || crate::regions::eligible(plan) {
+        // A fragment can run in a shadow root, where currentScript cannot locate the table.
+        if census.fragment.is_some()
+            || !plan.facts.binding_graph.get()
+            || crate::regions::eligible(plan)
+        {
             return out;
         }
         // Literal projection cannot register a helper in the page being inspected.

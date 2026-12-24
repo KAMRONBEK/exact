@@ -114,6 +114,7 @@ fn transactional_fact(plan: &Plan) -> bool {
         || sources::platforms(plan)
         || crate::admission::auth::declared(plan)
         || sources::keyed(plan)
+        || !sources::failures(plan).current.is_empty()
         || plan
             .resources
             .iter()
@@ -1069,11 +1070,7 @@ impl<'a> NodeContext<'a> {
                         children
                     };
                     let children = match props::binding(plan, id, PropId::Virtualized) {
-                        Some(b)
-                            if window.is_some() || !crate::list_window::styles_rows(plan, b) =>
-                        {
-                            children
-                        }
+                        Some(b) if !crate::list_window::styles_rows(plan, id, b) => children,
                         Some(b) => {
                             let enabled = lower(plan, b.expr, scope)?;
                             let estimate = props::binding(plan, id, PropId::EstimatedItemHeight)
@@ -1290,7 +1287,8 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         return Err("resource routes or mutations".into());
     }
     let mut js = crate::expr::SCRIPT_START.to_owned();
-    js.push_str("const r=document.currentScript.parentElement;");
+    let root = crate::embed_build::script_root(census.fragment.as_deref());
+    js.push_str(&format!("const r={root};"));
     let extended = sources::extended(plan);
     let maximum_start = js.len();
     for (id, index) in slots(plan).iter().enumerate() {

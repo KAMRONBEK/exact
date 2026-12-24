@@ -61,14 +61,20 @@ pub(super) fn collection(
     release: bool,
 ) -> Result<(api::App, exact_plan::Plan), String> {
     let root = map.compiled_app_root();
-    if api::providers::reminders(plan.plan()) {
-        return Err("On Linux, use scheduleLocal in a standalone app without collections.".into());
-    }
-    if drawing::setting(root)?.is_some() {
-        return Err("Linux drawings need an ordinary Contract app.".into());
-    }
-    if updates::setting(root)?.is_some() {
+    if updates::setting(root, plan.plan())?.is_some() {
         return Err("Linux updates do not support collections.".into());
+    }
+    let drawing = drawing::setting(root)?;
+    if api::providers::reminders(plan.plan()) {
+        providers::check_settings(plan.plan(), drawing.is_some())?;
+        if plan.account_partition().is_some() {
+            return Err("Use scheduleLocal or cancelLocal with a device-local collection on Linux. Omit the account partition.".into());
+        }
+        let app = providers::reminders(map, plan.plan(), dev, release, Some(bytes))?;
+        return Ok((app, plan.plan().clone()));
+    }
+    if drawing.is_some() {
+        return Err("Linux drawings need an ordinary Contract app.".into());
     }
     let script = root.join("app.ts").exists();
     if script
@@ -124,7 +130,7 @@ pub(super) fn check(
     map: &contract::SourceMap,
     plan: &exact_plan::Plan,
 ) -> Result<api::App, String> {
-    if let Some(setting) = updates::setting(map.compiled_app_root())? {
+    if let Some(setting) = updates::setting(map.compiled_app_root(), plan)? {
         return setting.prepare(map, plan, None).map(|(app, _)| app);
     }
     ordinary(map, plan, false, None).map(|(app, _)| app)
@@ -138,18 +144,15 @@ fn ordinary(
 ) -> Result<(api::App, Option<exact_plan::Plan>), String> {
     use exact_static_web::rust_snapshot;
     let root = map.compiled_app_root();
-    let package = rust_snapshot::package(root).map_err(|e| e.detail)?;
     let drawing = drawing::setting(root)?;
     if api::providers::reminders(plan) {
-        if drawing.is_some() {
-            return Err(
-                "To use scheduleLocal on Linux, omit host.linux.drawing from app.json.".into(),
-            );
-        }
-        if package.is_some() || root.join("app.ts").exists() || root.join("app.ibc").exists() {
-            return Err("Use scheduleLocal without an app worker on Linux. Omit app.ts, app.ibc and rust.module.package.".into());
-        }
+        providers::check_settings(plan, drawing.is_some())?;
+        return Ok((
+            providers::reminders(map, plan, dev, release.is_some(), None)?,
+            None,
+        ));
     }
+    let package = rust_snapshot::package(root).map_err(|e| e.detail)?;
     if let Some(drawing) = drawing {
         let name = package
             .as_deref()
@@ -246,7 +249,7 @@ fn compile(
     match compiled {
         contract::PortCompiled::Ordinary(mut plan, map) => {
             select_scroll_views(&map, &mut plan);
-            if let Some(setting) = updates::setting(root)? {
+            if let Some(setting) = updates::setting(root, &plan)? {
                 if release.is_none() {
                     return Err("Use exact build linux --release for an update-enabled app. Use a test channel for rehearsal.".into());
                 }
@@ -370,7 +373,15 @@ fn stamp(
         }
     }
     let package = release
-        .map(|(version, depends)| debian(dir.path(), app, version, depends))
+        .map(|(version, depends)| {
+            debian(
+                dir.path(),
+                app,
+                version,
+                depends,
+                exact_module_schema::local::routed_reminders(plan),
+            )
+        })
         .transpose()
         .map_err(|e| format!("Debian package: {e}"))?;
     Ok(Product {
@@ -384,7 +395,9 @@ fn stamp(
 fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) -> String {
     use exact_plan::{BindingKind, Opcode, StrId};
     let mut packages = vec!["libgtk-4-1 (>= 4.14)", "libc6 (>= 2.39)"];
-    if camera || api::providers::reminders(plan) {
+    if exact_module_schema::local::routed_reminders(plan) {
+        packages.push("xdg-desktop-portal (>= 1.20)");
+    } else if camera || api::providers::reminders(plan) {
         packages.push("xdg-desktop-portal");
     }
     if camera {
@@ -428,6 +441,7 @@ fn debian(
     app: &api::App,
     version: &str,
     dependencies: &str,
+    routed: bool,
 ) -> std::io::Result<PathBuf> {
     let temp = tempfile::tempdir_in(dir)?;
     let root = temp.path();
@@ -461,7 +475,21 @@ fn debian(
         Default::default()
     };
     fs::write(control.join("control"),format!("Package: {id}\nVersion: {version}\nArchitecture: amd64\nMaintainer: Exact Linux\nDepends: {dependencies}\nDescription: {name}{details}\n"))?;
-    let handler = if matches!(app.payload, Some(api::Payload::Account(_))) {
+    let handler = if routed {
+        let services = root.join("usr/share/dbus-1/services");
+        fs::create_dir_all(&services)?;
+        let service = services.join(format!("{id}.service"));
+        fs::write(
+            &service,
+            format!("[D-BUS Service]\nName={id}\nExec=/usr/lib/{id}/app --dbus\n"),
+        )?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(service, fs::Permissions::from_mode(0o644))?;
+        }
+        "\nDBusActivatable=true".into()
+    } else if matches!(app.payload, Some(api::Payload::Account(_))) {
         format!(" %u\nMimeType=x-scheme-handler/{id};")
     } else {
         String::new()

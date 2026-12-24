@@ -693,12 +693,13 @@ impl SwiftHooks {
         let _ = writeln!(
             out,
             "typealias PlatformControl = {}\ntypealias PlatformScroll = {}\ntypealias PlatformBox = {}\ntypealias PlatformLabel = {}",
-            swift(self.appearance, "SceneControl", "SceneControlBase"),
+            swift(self.press_detail && !self.appearance, "PressControl", swift(self.appearance, "SceneControl", "SceneControlBase")),
             swift(self.appearance, "SceneScroll", scroll),
             swift(self.appearance, "SceneBox", "UIView"),
             swift(self.typography, "TypographyLabel", label)
         );
         self.emit_scroll_base(out, scroll);
+        self.emit_press_activation(out);
         swift_sources! { out;
             self.account_view && self.back_history => ["let exact_session_traverse = exact_account_view_traverse\n"];
             self.window_host && !self.back_history => [r#"struct HistoryPops {
@@ -990,8 +991,8 @@ struct HistoryPop {
             self.moving_mounts => [include_str!("../../../swift/MovingMounts.swift")];
             self.ordered_materials => [include_str!("../../../glass/MaterialMounts.swift")];
             self.recycled_glass_groups => [include_str!("../../../glass/GroupMounts.swift")];
-            self.press_detail => [include_str!("../../../swift/PressDetail.swift")]
-                else "extension SessionView { @objc func press(_ control: UIControl) { controlPress(control, detail: 0) } }\n";
+            self.press_detail => [include_str!("../../../press/PressDetail.swift")]
+                else "extension SessionView { @objc func press(_ control: UIControl) { controlPress(control, value: \"\") } }\n";
             self.shortcuts => [
                 include_str!("../../../keyboard/Shortcuts.swift"),
                 swift(self.menu_commands, include_str!("../../../system-bars/MenuCommands.swift"), ""),

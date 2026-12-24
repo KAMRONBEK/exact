@@ -38,12 +38,31 @@ fn parse_n(s: &str, expected: usize) -> Option<Vec<f64>> {
     (out.len() == expected).then_some(out)
 }
 
-pub(super) fn mouse(value: &str) -> Option<Value> {
-    let [x, y, flags, detail] = parse_n(value, 4)?[..] else {
+// Use the displayed border, even if the action changes the element's style.
+pub(super) fn padding_edge(scene: &exact_scene::Snapshot, node: u32) -> [f64; 2] {
+    scene
+        .row::<exact_scene::Paint>(node)
+        .map_or([0.; 2], |(paint, _)| [paint.left.into(), paint.top.into()])
+}
+
+pub(super) fn mouse(value: &str, edge: [f64; 2]) -> Option<Value> {
+    // Android supplies the count without an element point.
+    let count = if value.matches(',').count() == 3 {
+        4
+    } else {
+        6
+    };
+    let nums = parse_n(value, count)?;
+    let [x, y, flags, detail, ..] = nums[..] else {
         return None;
     };
-    if !(x as f32).is_finite()
-        || !(y as f32).is_finite()
+    let offset = match nums[4..] {
+        [u, v] => [u - edge[0], v - edge[1]],
+        _ => [0.; 2],
+    };
+    if ![x, y, offset[0], offset[1]]
+        .iter()
+        .all(|&n| (n as f32).is_finite())
         || !(0.0..=15.0).contains(&flags)
         || flags.fract() != 0.0
         || detail < 1.0
@@ -51,12 +70,19 @@ pub(super) fn mouse(value: &str) -> Option<Value> {
     {
         return None;
     }
-    Some(exact_core_plan::mouse_record(flags as u8, x, y, detail))
+    Some(exact_core_plan::mouse_record(
+        flags as u8,
+        x,
+        y,
+        detail,
+        offset,
+    ))
 }
 
 pub(super) fn parse_core_gesture_commit(
     kind: exact_scene::NativeEvent,
     value: &str,
+    edge: [f64; 2],
 ) -> Option<Vec<Value>> {
     use exact_scene::NativeEvent::*;
     let pixel = |v: f64| (v as f32).is_finite();
@@ -106,7 +132,7 @@ pub(super) fn parse_core_gesture_commit(
                 TransformRelease => 6,
                 _ => return None,
             };
-            let nums = parse_n(value, count)?;
+            let mut nums = parse_n(value, count)?;
             let valid = match kind {
                 DoubleTap | Pan => nums.iter().copied().all(pixel),
                 PanRelease => true,
@@ -118,6 +144,10 @@ pub(super) fn parse_core_gesture_commit(
             };
             if !valid {
                 return None;
+            }
+            if kind == DoubleTap {
+                nums[0] -= edge[0];
+                nums[1] -= edge[1];
             }
             let values = nums.into_iter().map(Value::Number).collect();
             if kind == DoubleTap {
@@ -169,7 +199,7 @@ where
         value: &str,
     ) -> Option<bool> {
         use exact_scene::NativeEvent::{Pan, PanRelease};
-        parse_core_gesture_commit(kind, value)?;
+        parse_core_gesture_commit(kind, value, [0.; 2])?;
         if kind == PanRelease && self.finishing_pan(target, kind).is_some() {
             return Some(true);
         }
@@ -198,7 +228,12 @@ where
         writes: &mut Vec<Write>,
     ) -> Verdict {
         let session = self.session.as_ref().expect("mounted target");
-        let Some(args) = parse_core_gesture_commit(kind, value) else {
+        let edge = if kind == NativeEvent::DoubleTap && !value.is_empty() {
+            padding_edge(self.view.scene.snapshot(), target.node)
+        } else {
+            [0.; 2]
+        };
+        let Some(args) = parse_core_gesture_commit(kind, value, edge) else {
             return Verdict::AppRefused;
         };
         let slot = self.live_native_slot(target, true);

@@ -1,9 +1,9 @@
-check = "cargo test -p exact-linux --lib --features notifications providers::portal_tests"
+check = "cargo test -p exact-linux --lib --features notifications -- providers::portal_tests desktop::reminders"
 
 gate = false
 platform = "linux"
 package = "exact-linux"
-paths = ["host/linux", "modules/packages/notifications", "modules/registry/declarations/notifications.json"]
+paths = ["host/linux", "modules/schema", "modules/packages/notifications", "modules/registry/declarations/notifications.json"]
 requires = ["command -v dbus-run-session", "pkg-config --atleast-version=4.14 gtk4"]
 
 reason = "Exercise session reminders and worker shutdown against a private notification portal."

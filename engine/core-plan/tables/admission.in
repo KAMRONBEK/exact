@@ -151,6 +151,8 @@ admission! {
         ("table.hatches", Metadata),
         ("table.icons", Metadata),
         ("table.keyframes", Metadata),
+        // A page's CSS draws a hover or focus look; every other host shows the resting style.
+        ("table.looks", Metadata),
         ("node.Control", Node(LayoutKind::Container)),
         ("node.Pressable", Node(LayoutKind::Link)),
         ("table.params", Metadata),

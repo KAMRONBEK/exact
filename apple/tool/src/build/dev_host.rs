@@ -19,6 +19,17 @@ pub(super) fn linked_minimum(build: &str) -> Result<String> {
     Ok(version.to_owned())
 }
 
+/// `DTXcode` packs major, minor and patch: Xcode 26.4.1 is `2641`.
+pub(super) fn xcode_number(version: &str) -> String {
+    let parts: Vec<u32> = version
+        .trim()
+        .split('.')
+        .filter_map(|p| p.parse().ok())
+        .collect();
+    let part = |i: usize, or| parts.get(i).copied().unwrap_or(or);
+    format!("{:02}{}{}", part(0, 16), part(1, 0), part(2, 0))
+}
+
 fn detect_sdk_metadata(simulator: bool, executable: &Path) -> Result<SdkMetadata> {
     let (_, platform_name, _) = catalogue::names(simulator);
     let query = |flag: &str| run("xcrun", &strings(&["--sdk", platform_name, flag]));
@@ -33,16 +44,7 @@ fn detect_sdk_metadata(simulator: bool, executable: &Path) -> Result<SdkMetadata
     let mut xcode_build = "16A242d".to_string();
     for line in xcode_out.lines() {
         if let Some(ver) = line.strip_prefix("Xcode ") {
-            let parts: Vec<u32> = ver
-                .trim()
-                .split('.')
-                .filter_map(|p| p.parse().ok())
-                .collect();
-            xcode = format!(
-                "{:02}{}0",
-                parts.first().copied().unwrap_or(16),
-                parts.get(1).copied().unwrap_or(0)
-            );
+            xcode = xcode_number(ver);
         } else if let Some(b) = line.strip_prefix("Build version ") {
             xcode_build = b.trim().to_string();
         }

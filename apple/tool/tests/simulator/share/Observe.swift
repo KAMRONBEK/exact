@@ -38,24 +38,50 @@ final class Observe: XCTestCase {
     continueAfterFailure = false
     let sender = XCUIApplication(bundleIdentifier: "com.example.sender")
     let league = XCUIApplication(bundleIdentifier: "com.example.league")
-    let send = sender.buttons["Share score"].firstMatch
     let target = sender.cells["League"].firstMatch
-    let score = league.staticTexts["Puzzle 0:39 + 5% & #place café"].firstMatch
-    for cold in [true, false] {
+    for (button, title, line) in [
+      ("Share invalid", "Can't accept share", "That isn't a puzzle result."),
+      ("Share practice", "✓", "Practice time: 39 seconds"),
+    ] {
+      sender.launch()
+      let source = sender.buttons[button].firstMatch
+      expect(source)
+      source.tap()
+      expect(target)
+      target.tap()
+      expect(sender.staticTexts[title].firstMatch)
+      let result = sender.staticTexts[line].firstMatch
+      expect(result)
+      sender.buttons["OK"].firstMatch.tap()
+      expect(result, present: false)
+      if button == "Share practice" { expect(target, present: false) }
+      XCTAssertEqual(sender.state, .runningForeground)
+      XCTAssertEqual(league.state, .notRunning)
+    }
+    let score = "Puzzle 0:39 + 5% & #place café"
+    for (index, (button, draft)) in [
+      ("Share score", score), ("Share score", score), ("Throw", "Throw"),
+      ("Multiline", "Multiline"), ("Oversized", "Oversized"), ("Timeout", "Timeout"),
+    ].enumerated() {
+      let send = sender.buttons[button].firstMatch
       sender.launch()
       expect(send)
       send.tap()
       expect(target)
+      let start = ContinuousClock.now
       target.tap()
       expect(target, present: false)
+      if button == "Timeout" {
+        XCTAssertGreaterThanOrEqual(start.duration(to: .now), .seconds(9))
+      }
       XCTAssertEqual(sender.state, .runningForeground)
-      if cold {
+      if index == 0 {
         XCTAssertEqual(league.state, .notRunning)
         league.launch()
       } else {
         league.activate()
       }
-      expect(score)
+      expect(league.staticTexts[draft].firstMatch)
       league.launch()
       expect(league.staticTexts["Home"].firstMatch)
     }

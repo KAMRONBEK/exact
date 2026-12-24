@@ -462,8 +462,9 @@ impl Looks {
         log_kept: bool,
     ) -> Vec<RowKey> {
         let mut keys = Vec::with_capacity(new.len());
+        // Keep every declaration's touched stamp valid through the removal pass.
+        self.prepare(self.serial);
         for (key, mut value, _) in new {
-            self.prepare(self.serial);
             let slot = self.locate(&key);
             let changed = slot.is_none_or(|slot| self.judge(slot, Some(&*value)).1);
             let mut resolved = self.prepare_row(&key, &*value, (slot, changed, None), None, false);
@@ -471,21 +472,13 @@ impl Looks {
             self.reserve_publish();
             self.publish(&mut value, &mut resolved, None);
             self.finish_overlay_batch();
+            self.prepare_batch();
             keys.push(key);
         }
-        self.prepare(self.serial);
-        // Stable views and append-only changes need only one linear pass.
-        // On churn, index references rather than sorting the declarations:
-        // both publication order and the order of removals are observable.
+        // Skip the shared prefix and check the remaining rows in their previous order.
         let shared = old.iter().zip(&keys).take_while(|(a, b)| a == b).count();
-        if shared < old.len() {
-            let mut retained: Vec<_> = keys.iter().collect();
-            retained.sort_unstable();
-            for key in &old[shared..] {
-                if retained.binary_search(&key).is_err() {
-                    self.remove(key, None, delta);
-                }
-            }
+        for key in &old[shared..] {
+            self.remove(key, None, delta);
         }
         self.reserve_publish();
         self.finish_overlay_batch();
@@ -633,11 +626,14 @@ impl Looks {
     }
     pub(crate) fn prepare(&mut self, serial: u64) {
         self.epoch += 1;
+        self.preparing = serial;
+        self.prepare_batch();
+    }
+    fn prepare_batch(&mut self) {
         #[cfg(debug_assertions)]
         {
             self.publication_writes = 0;
         }
-        self.preparing = serial;
         self.pending.clear();
         if let Some(p) = &mut self.projection {
             p.state.prepare();

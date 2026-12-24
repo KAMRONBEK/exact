@@ -464,7 +464,9 @@ pub(crate) fn reads_in(
 }
 
 pub(crate) fn needed(plan: &Plan) -> bool {
+    // A parameter shell and the templates it loads must agree on full row paths.
     first_read(plan, false).is_some()
+        || plan.facts.tx_split && crate::routes::has_pattern_shell(plan)
 }
 
 /// A cold shared shell cannot expose a href based on its sample URL.

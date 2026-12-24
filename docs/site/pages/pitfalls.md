@@ -61,13 +61,13 @@ component App:
 
 `position="absolute"` with `inset=0` fills the nearest ancestor that has a `position`. When no ancestor has one, that is the whole screen. Set `position="relative"` on the card or row that the overlay belongs to.
 
-### A fixed width shrinks to the text inside
+### An element with `flex=0` is as narrow as its longest word
 
-`flex=0` sets the starting size to zero, so `width=120` has no effect and the element is only as wide as its content. Use `flex="none"` to keep the width.
+`flex=0` starts from a size of zero, as in CSS, so `width=120` has no effect and a button that reads “Copy result” puts each word on its own line. With `flex="none"` the element keeps its `width`, or the width of its text when it has none.
 
 ### A full-width box is wider than its parent
 
-Padding is added to a `width` of `100%`. A box with `padding=20` is 340 wide in a parent of 300. Add `box-sizing="border-box"`. The compiler warns with `lower-width-padding`.
+Padding is added to a `width` of `100%`. A box with `padding=20` is 340 wide in a parent of 300. So is a button with its own background or border, but a native button includes its padding. Add `box-sizing="border-box"`. The compiler warns with `lower-width-padding`.
 
 ### A scroll area doesn't scroll
 
