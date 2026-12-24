@@ -50,6 +50,8 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
     use PropId as P;
     let named = |name, tags| Attribute(name, Printer::String, Target::Svg(tags));
     let svg = |tags| named(id.name(), tags);
+    let cell = Target::Html(&["th", "td"]);
+    let media = Target::Html(&["video", "audio"]);
     match id {
         P::Id => Attribute("id", Printer::String, Target::Any),
         P::TestId => Attribute("data-testid", Printer::String, Target::Any),
@@ -207,26 +209,26 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::NavigationScroll => Inert("the browser scrolls the author's document; no platform bar follows this scroller"),
         P::DisabledStyled => Inert("authored CSS owns disabled paint; the web adds no native dimming overlay"),
         P::Hatch => Inert("a hatch for other hosts keeps the authored element"),
-        P::Scope => Attribute("scope", Printer::String, Target::Html("th")),
-        P::ColSpan => Attribute("colspan", Printer::Number, Target::Html("th td")),
-        P::RowSpan => Attribute("rowspan", Printer::Number, Target::Html("th td")),
+        P::Scope => Attribute("scope", Printer::String, Target::Html(&["th"])),
+        P::ColSpan => Attribute("colspan", Printer::Number, cell),
+        P::RowSpan => Attribute("rowspan", Printer::Number, cell),
         P::Editable => Attribute("readonly", Printer::InversePresence, Target::Input),
-        P::Datetime => Attribute("data-exact-epoch", Printer::Number, Target::Html("time")),
-        P::TimeFormat => Attribute("data-exact-time", Printer::String, Target::Html("time")),
+        P::Datetime => Attribute("data-exact-epoch", Printer::Number, Target::Html(&["time"])),
+        P::TimeFormat => Attribute("data-exact-time", Printer::String, Target::Html(&["time"])),
         P::Dataset => Elsewhere("declared data words project to individual HTML attributes"),
         P::NativeId | P::Sandbox => NotYet("this element or compound value needs its browser cases"),
-        P::Src => Attribute("src", Printer::Media, Target::Media),
-        P::Poster => Attribute("poster", Printer::Image, Target::Video),
-        P::Autoplay => Attribute("autoplay", Printer::Presence, Target::Media),
-        P::Controls => Attribute("controls", Printer::Presence, Target::Media),
-        P::Loop => Attribute("loop", Printer::Presence, Target::Media),
-        P::Muted => Attribute("muted", Printer::Presence, Target::Media),
-        P::Playsinline => Attribute("playsinline", Printer::Presence, Target::Video),
-        P::Disablepictureinpicture => Attribute("disablepictureinpicture", Printer::Presence, Target::Media),
-        P::Disableremoteplayback => Attribute("disableremoteplayback", Printer::Presence, Target::Media),
-        P::Preload => Attribute("preload", Printer::String, Target::Media),
-        P::Crossorigin => Attribute("crossorigin", Printer::String, Target::Media),
-        P::Controlslist => Attribute("controlslist", Printer::String, Target::Media),
+        P::Src => Attribute("src", Printer::Media, media),
+        P::Poster => Attribute("poster", Printer::Image, Target::Html(&["video"])),
+        P::Autoplay => Attribute("autoplay", Printer::Presence, media),
+        P::Controls => Attribute("controls", Printer::Presence, media),
+        P::Loop => Attribute("loop", Printer::Presence, media),
+        P::Muted => Attribute("muted", Printer::Presence, media),
+        P::Playsinline => Attribute("playsinline", Printer::Presence, Target::Html(&["video"])),
+        P::Disablepictureinpicture => Attribute("disablepictureinpicture", Printer::Presence, media),
+        P::Disableremoteplayback => Attribute("disableremoteplayback", Printer::Presence, media),
+        P::Preload => Attribute("preload", Printer::String, media),
+        P::Crossorigin => Attribute("crossorigin", Printer::String, media),
+        P::Controlslist => Attribute("controlslist", Printer::String, media),
         P::Volume | P::PlaybackRate | P::CurrentTime | P::Paused | P::PreservesPitch
         | P::PlaybackVisibilityThreshold => {
             Elsewhere("the media controller synchronizes live playback properties")
@@ -245,7 +247,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::IntersectMargin => Attribute("data-exact-intersect-margin", Printer::String, Target::Any),
         P::ReachMargin => List("data-exact-margin", Printer::String),
         P::ButtonStyle => Inert("native button appearance is supplied by authored CSS on the web"),
-        P::Destructive => Attribute("data-destructive", Printer::Boolean, Target::HtmlButton),
+        P::Destructive => Attribute("data-destructive", Printer::Boolean, Target::Html(&["button"])),
         P::GroupedRowSeparator => GroupedRow(crate::grouped::ROW),
         P::ListStyle => Attribute(crate::grouped::LIST, Printer::String, Target::Any),
         P::GroupedAction => Inert("the compiler's sheet places and colours the action as a button row"),

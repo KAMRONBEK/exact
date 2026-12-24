@@ -86,18 +86,16 @@ pub(crate) enum Target {
     Field,
     Value,
     Button,
-    HtmlButton,
     Dialog,
-    Html(&'static str),
+    Html(&'static [&'static str]),
     Image,
-    Media,
-    Video,
     Link,
     Svg(&'static str),
 }
 
 impl Target {
     pub(super) fn accepts(self, tag: &str, namespace: &str) -> bool {
+        let form_control = || matches!(tag, "input" | "textarea" | "button" | "select");
         match self {
             Target::Any => true,
             Target::Input => matches!(tag, "input" | "textarea"),
@@ -105,26 +103,14 @@ impl Target {
                 tag,
                 "feColorMatrix" | "feTurbulence" | "feFuncR" | "feFuncG" | "feFuncB" | "feFuncA"
             ),
-            Target::Type | Target::FormControl => {
-                matches!(tag, "input" | "textarea" | "button" | "select")
-            }
-            Target::Disableable => {
-                matches!(
-                    tag,
-                    "input" | "textarea" | "button" | "select" | "option" | "fieldset"
-                )
-            }
+            Target::Type | Target::FormControl => form_control(),
+            Target::Disableable => form_control() || matches!(tag, "option" | "fieldset"),
             Target::Field => matches!(tag, "input" | "textarea" | "select"),
             Target::Value => matches!(tag, "input" | "textarea" | "select" | "option" | "progress"),
             Target::Button => matches!(tag, "button" | "input"),
-            Target::HtmlButton => tag == "button" && namespace == HTML,
             Target::Dialog => tag == "dialog",
-            Target::Html(tags) => {
-                namespace == HTML && tags.split_ascii_whitespace().any(|t| t == tag)
-            }
+            Target::Html(tags) => namespace == HTML && tags.contains(&tag),
             Target::Image => tag == "img",
-            Target::Media => matches!(tag, "video" | "audio") && namespace == HTML,
-            Target::Video => tag == "video" && namespace == HTML,
             Target::Link => matches!(tag, "a" | "use" | "image"),
             Target::Svg(tags) => {
                 namespace == SVG && tags.split_ascii_whitespace().any(|t| t == tag)

@@ -252,7 +252,6 @@ fn cases() -> Value {
                 | props::Target::Field
                 | props::Target::Value => (N::TextInput, "input"),
                 props::Target::Image => (N::Image, "img"),
-                props::Target::Media | props::Target::Video => (N::Video, "video"),
                 props::Target::Svg(tags) => match tags.split_ascii_whitespace().next().unwrap() {
                     "svg" => (N::SvgViewport, "svg"),
                     "polyline" => (N::SvgPolyline, "polyline"),
@@ -270,9 +269,13 @@ fn cases() -> Value {
                     tag if tag.starts_with("fe") => (N::SvgFe, tag),
                     _ => panic!("SVG scope needs a literal reference"),
                 },
-                props::Target::Button | props::Target::HtmlButton => (N::Control, "button"),
+                props::Target::Button => (N::Control, "button"),
                 props::Target::Dialog => (N::View, "dialog"),
-                props::Target::Html(tag) => (N::View, tag),
+                props::Target::Html(tags) => match tags[0] {
+                    "video" => (N::Video, "video"),
+                    "button" => (N::Control, "button"),
+                    tag => (N::View, tag),
+                },
                 props::Target::Link => (N::SvgUse, "use"),
                 props::Target::Any => (N::View, "div"),
             };
