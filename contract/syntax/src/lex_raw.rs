@@ -125,13 +125,12 @@ pub fn scan_raw(src: &str) -> Vec<RawToken> {
             pos += 2;
             col += 2;
             RawKind::Slashdash
-        } else if let Some(dashes) = (b == b'-'
+        } else if let Some(len) = (b == b'-'
             && matches!(bytes.get(pos + 1), Some(b'-' | b'w' | b'a' | b'e')))
-        .then(|| vendor_attr_dashes(src, pos))
+        .then(|| vendor_attr_len(src, pos))
         .flatten()
         {
-            pos += dashes;
-            scan_ident_tail(bytes, &mut pos);
+            pos += len;
             col += (pos - start) as u32;
             RawKind::Ident
         } else if b.is_ascii_alphabetic() || b == b'_' {
@@ -270,27 +269,26 @@ pub fn split_unit_number(slice: &str) -> Option<(&str, &'static str)> {
     Some((&slice[..split], unit))
 }
 
-pub(crate) fn vendor_attr_dashes(src: &str, pos: usize) -> Option<usize> {
-    let rest_all = &src[pos..];
-    let bytes = src.as_bytes();
-    for p in ["-webkit-", "-apple-", "-exact-", "--"] {
-        if rest_all.starts_with(p)
-            && bytes
-                .get(pos + p.len())
-                .is_some_and(|n| (*n as char).is_ascii_alphabetic())
-        {
-            let dashes = p.find(|c| c != '-').unwrap_or(p.len());
-            let tail = &rest_all[dashes..];
-            let end = tail
-                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
-                .unwrap_or(tail.len());
-            let after = tail[end..].trim_start_matches([' ', '\t']);
-            if after.starts_with('=') && !after.starts_with("==") {
-                return Some(dashes);
-            }
+pub(crate) fn vendor_attr_len(src: &str, pos: usize) -> Option<usize> {
+    let rest = &src[pos..];
+    let len = if let Some(name) = rest.strip_prefix("--") {
+        2 + name
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            .count()
+    } else {
+        let prefix = ["-webkit-", "-apple-", "-exact-"]
+            .into_iter()
+            .find(|p| rest.starts_with(p))?;
+        if !rest.as_bytes().get(prefix.len())?.is_ascii_alphabetic() {
+            return None;
         }
-    }
-    None
+        let mut end = 1;
+        scan_ident_tail(rest.as_bytes(), &mut end);
+        end
+    };
+    let after = rest[len..].trim_start_matches([' ', '\t']);
+    (after.starts_with('=') && !after.starts_with("==")).then_some(len)
 }
 
 fn scan_ident_tail(bytes: &[u8], pos: &mut usize) {

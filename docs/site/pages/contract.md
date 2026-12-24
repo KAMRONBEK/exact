@@ -361,6 +361,8 @@ component App:
 
 The two labels show `$12.50` and `$25.00`. On the web, `floor`, `ceil`, `round`, `max`, `min` and `toFixed` also work when the number changes.
 
+For a distance, write `sqrt(x * x + y * y)`. To place a point on a circle, use `cx + r * cos(angle)` and `cy + r * sin(angle)` with the angle in radians. All three functions work in a package’s `fn` and in a live `derive`. The web prints the same digits as the native hosts, including after a state change.
+
 To check a function each time the app compiles, add an [assertion](testing.md#check-values-when-the-app-compiles).
 
 ### Lists and strings

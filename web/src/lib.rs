@@ -571,10 +571,27 @@ fn prepare_inner(
     } else {
         grouped::PointerChecks::default()
     };
-    let pointer_local_insets = projection::styles::reads_local_inset(&census.pointer.css);
+    let mut pointer_local_insets = projection::styles::reads_local_inset(&census.pointer.css);
     resource::sources::omit_unread_viewport(&mut compiled);
     census.row_markup = None;
     let readers_plan = plan::Plan::new(&compiled);
+    // A later action can select an inset expression absent from the opening markup.
+    if expr::dataset::has_custom_properties(&readers_plan) {
+        for text in compiled.strings.iter().filter(|s| {
+            s.contains("--exact-")
+                || s.as_bytes()
+                    .windows(4)
+                    .any(|w| w.eq_ignore_ascii_case(b"var("))
+        }) {
+            // A template can split an inset name across strings. Never feed an
+            // unbounded fragment to the recursive CSS reader.
+            if !contract_lower::dataset::custom_value(text) {
+                pointer_local_insets = u32::MAX;
+                break;
+            }
+            pointer_local_insets |= projection::styles::reads_local_inset(text);
+        }
+    }
     let mut replies = live_replies::Replies::read(manifest, &readers_plan, map).map_err(
         input_error("Check the event_streams and web_live_markdown declarations in app.json"),
     )?;
@@ -1163,8 +1180,12 @@ fn prepare_inner(
     regions::record_policies(&plan, census, &split, &files, &import_map)
         .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the region boot"))?;
     if uses_sdui {
-        sdui::publish::attach(&document_files, &mut files)
-            .map_err(|why| refusal(diagnostic::STATIC, why, "Restore SDUI publication"))?;
+        sdui::publish::attach(
+            &document_files,
+            &mut files,
+            expr::dataset::has_custom_properties(&plan),
+        )
+        .map_err(|why| refusal(diagnostic::STATIC, why, "Restore SDUI publication"))?;
     }
     if !census.edit_only && census.embed.is_none() {
         files.entry("404.html".into()).or_insert_with(|| {

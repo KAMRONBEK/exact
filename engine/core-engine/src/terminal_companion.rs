@@ -777,6 +777,8 @@ where
                 let (name, args) = match cmd {
                     #[cfg(exact_mac_text_export)]
                     TextExport(..) => continue,
+                    #[cfg(all(exact_native, exact_android_frames))]
+                    ReloadFrame(_) => continue,
                     #[cfg(any(not(exact_core_product), exact_audio_reports))]
                     SeekAudio(..) => continue,
                     // The terminal collects its own scroll commands.

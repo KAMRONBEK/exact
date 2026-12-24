@@ -149,7 +149,7 @@ def rosterTy (name : String) (ts : List Ty) : Option Ty :=
   else if name = "toString" then
     match ts with | [t] => if t.displayable then .some .string else .none | _ => .none
   else if name = "floor" then match ts with | [.number] => .some .number | _ => .none
-  else if name = "ceil" ∨ name = "round" ∨ name = "sin" ∨ name = "cos" then match ts with | [.number] => .some .number | _ => .none
+  else if name = "ceil" ∨ name = "round" ∨ name = "sin" ∨ name = "cos" ∨ name = "sqrt" then match ts with | [.number] => .some .number | _ => .none
   else if name = "sum" then
     match ts with | [.list .number] | [.list .unknown] => .some .number | _ => .none
   else if name = "range" then match ts with | [.number] => .some (.list .number) | _ => .none

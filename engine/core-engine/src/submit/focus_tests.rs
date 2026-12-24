@@ -419,3 +419,88 @@ fn legend_diagnostic_names_the_wrapper() {
         );
     }
 }
+
+#[cfg(exact_native)]
+#[test]
+fn a_covered_or_disabled_row_still_hears_that_the_pointer_left() {
+    use exact_scene::NativeEvent::{HoverEnter, HoverLeave};
+    let plan = contract::compile(
+        r#"component App
+  state log = ""
+  state covered = false
+  state off = false
+  action over(entered: bool)
+    log = log + (entered ? "+" : "-")
+  action cover
+    covered = true
+  action turn
+    off = true
+  view
+    column
+      button press=cover testId="cover"
+        text "Cover"
+      button press=turn testId="off"
+        text "Off"
+      column inert=covered
+        view hover=over disabled=off testId="row"
+          text "Row"
+      text log testId="log"
+"#,
+    )
+    .unwrap();
+    for (press, shown) in [
+        ("cover", true),
+        ("cover", false),
+        ("off", true),
+        ("off", false),
+    ] {
+        let mut host = Host::new(&plan);
+        host.engine.install_hover_receiver();
+        host.engine.open("/").unwrap();
+        host.apply(&Op::Present);
+        let row = host.node("row");
+        let hover = |host: &mut Host, kind| {
+            let revision = host.scene.header.revision;
+            let generation = host.scene.item(row).unwrap().node.generation;
+            let event = Event::Shown {
+                revision,
+                generation,
+                input: Box::new(Event::Native {
+                    target: Target::new(revision, row, generation),
+                    kind,
+                    request: 0,
+                    value: String::new(),
+                }),
+            };
+            match host.engine.admit_shown_input(event, true) {
+                Ok(input) => {
+                    assert_eq!(host.engine.post(input), Verdict::Queued);
+                    host.engine.run()
+                }
+                Err(verdict) => verdict,
+            }
+        };
+        assert_eq!(hover(&mut host, HoverEnter), Verdict::Accepted);
+        host.apply(&Op::Present);
+        host.apply(&Op::Press(press));
+        if shown {
+            host.apply(&Op::Present);
+        }
+        assert_eq!(
+            hover(&mut host, HoverEnter),
+            Verdict::Dropped,
+            "{press} {shown}"
+        );
+        assert_eq!(
+            hover(&mut host, HoverLeave),
+            Verdict::Accepted,
+            "{press} {shown}"
+        );
+        host.apply(&Op::Present);
+        let node = host.node("log");
+        assert_eq!(
+            host.engine.sync(Question::Text { node }).unwrap(),
+            Answered::Texts(vec!["+-".to_owned()])
+        );
+    }
+}

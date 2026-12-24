@@ -17,6 +17,7 @@ const val KIND_VIDEO = 7
 const val KIND_SVG = 8
 const val KIND_NATIVE_VIEW = 9
 const val KIND_PROGRESS = 10
+const val KIND_FRAME = 11
 
 const val FLAG_PRESSABLE = 1 shl 0
 const val FLAG_EDITABLE = 1 shl 1

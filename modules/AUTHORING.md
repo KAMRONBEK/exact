@@ -55,11 +55,21 @@ reinstalls the bundle and relaunches the app. Press Read again to see
 “ready”. Edit the return value in `modules/meter/ios/Meter.swift` and
 save. Exact names the file and links a new executable.
 
-Reuse lasts for one run of `exact dev` and covers plain Swift providers,
-including shared Apple sources. If the app also links a provider from the
-toolchain, a Swift package, a framework or a resource bundle, Exact links
-again on every save. Check the [simulator build plan](#build-for-a-phone)
-if a feature prevents linking.
+Reuse lasts for one run of `exact dev`. It covers plain Swift providers,
+including shared Apple sources, and one self-contained Swift library in
+`ios/SDK/<Product>/`. Use SwiftPM’s default source layout with Swift files
+only. For example, import `MeterKit` in `Meter.swift` and return
+`reading()` from `read`. Changing the string in
+`ios/SDK/MeterKit/Sources/MeterKit/Reading.swift` triggers a new link even
+when the provider and `modules/Package.resolved` stay the same.
+
+Exact links on every save for packages with dependencies, custom target
+paths, exclusions, build settings or resources. It builds a library that
+uses `#filePath` or another source location directive in place so it sees
+the original paths. Toolchain providers, frameworks, resource bundles
+and inputs Exact cannot verify also require a new link.
+Check the [simulator build plan](#build-for-a-phone) if a feature
+prevents linking.
 
 The installed CLI uses the simulator SDK pinned by the toolchain.
 If you built the CLI from source, keep Git and the Exact checkout available.

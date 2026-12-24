@@ -1,6 +1,7 @@
 component App:
   state tools = ["Bold", "Italic", "Underline", "Code"]
   state active = 0
+  state replaced = false
   state removed = false
   state blocked = false
   state choice = "red"
@@ -11,11 +12,13 @@ component App:
       active = next
       match tools.at(next):
         case some(name):
-          focus(name)
+          focus(`tool-${name}`)
         case none:
           active = 0
   action cut:
     tools = tools.filter((_, i) => i != active)
+  action replaceTab:
+    replaced = true
   action remove:
     removed = true
   action disable:
@@ -27,13 +30,17 @@ component App:
       button "Before" testId="before"
       row role="toolbar" aria-label="Tools" keydown=move:
         for name, i in tools key=name:
-          button name id=name testId=name tabindex=(i == active ? 0 : -1) press=cut
+          button name id=`tool-${name}` testId=name tabindex=(i == active ? 0 : -1) press=cut
       row role="tablist" aria-label="Views":
-        button "One" role="tab" aria-selected=true testId="one"
+        if replaced:
+          button "Updated" role="tab" aria-controls="panel-one" aria-selected=true testId="new-one"
+        else:
+          button "One" role="tab" aria-controls="panel-one" aria-selected=true testId="one"
         if !removed:
           button "Two" role="tab" press=remove testId="two"
         button "Skip" role="tab" disabled=true testId="skip"
         button "Three" role="tab" disabled=blocked press=disable testId="three"
+      text "First panel" role="tabpanel" id="panel-one"
       row role="radiogroup" aria-label="Color":
         button "Red" role="radio" aria-checked=(choice == "red") testId="red"
         button "Blue" role="radio" aria-checked=(choice == "blue") press=choose testId="blue"
@@ -41,3 +48,4 @@ component App:
         button "Open" role="menuitem" testId="open"
         button "Save" role="menuitem" testId="save"
       button "After" testId="after"
+      button "Replace" display="none" press=replaceTab testId="replace"

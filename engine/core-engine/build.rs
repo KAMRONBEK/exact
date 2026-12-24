@@ -27,6 +27,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_popover_side)");
     println!("cargo:rustc-check-cfg=cfg(exact_interest)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_canvas)");
+    println!("cargo:rustc-check-cfg=cfg(exact_android_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_open_url)");
     println!("cargo:rustc-check-cfg=cfg(exact_popovers)");
     println!("cargo:rustc-check-cfg=cfg(exact_selection_events)");

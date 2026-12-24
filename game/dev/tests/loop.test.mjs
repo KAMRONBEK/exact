@@ -1065,31 +1065,31 @@ for await (const chunk of Bun.stdin.stream()) {
     }
   });
 
-  test.each(['successful', 'failed'])('a startup edit supersedes a %s compile before notification', async outcome => {
+  test.each([
+    ['compile', 'success'], ['compile', 'failure'], ['schema', 'success'], ['schema', 'failure'],
+  ])('a startup edit supersedes the first %s before notification (%s)', async (part, outcome) => {
     const game = makeFakeGame();
     const cacheRoot = makeTemp('exact-loop-start-');
     const source = join(game.dir, 'src/lib.rs');
     const events = [];
+    const run = stage => async ({ snapshotDir }) => {
+      const artifactPath = join(snapshotDir, 'src/lib.rs');
+      const text = readFileSync(artifactPath, 'utf8');
+      if (stage === part && text !== 'fixed') {
+        writeFileSync(source, 'fixed');
+        return { ok: outcome === 'success', artifactPath, schemaSource: text, stderr: 'obsolete build' };
+      }
+      if (stage === 'schema') events.push(text);
+      return { ok: true, artifactPath, schemaSource: text };
+    };
     const loop = createWebBuildLoop({
-      game, cacheRoot,
-      webServer: { broadcast: name => events.push(name) },
-      compileWasm: async ({ snapshotDir }) => {
-        const artifactPath = join(snapshotDir, 'src/lib.rs');
-        if (readFileSync(artifactPath, 'utf8') !== 'fixed') {
-          writeFileSync(source, 'fixed');
-          return { ok: outcome === 'successful', artifactPath, stderr: 'obsolete build' };
-        }
-        return { ok: true, artifactPath };
-      },
-      generateSchema: async ({ snapshotDir }) => {
-        events.push(readFileSync(join(snapshotDir, 'src/lib.rs'), 'utf8'));
-        return { ok: true, schemaSource: 'export {};' };
-      },
+      game, cacheRoot, webServer: { broadcast: name => events.push(name) },
+      compileWasm: run('compile'), generateSchema: run('schema'),
     });
-
     const result = await loop.trigger();
     expect(events).toEqual(['fixed', 'generation']);
     expect(readFileSync(join(cacheRoot, result.wasmUrl), 'utf8')).toBe('fixed');
+    expect(readFileSync(join(cacheRoot, result.schemaUrl), 'utf8')).toBe('fixed');
   });
 
   test('window commands wait for a newline and finish in order before EOF or quit', async () => {

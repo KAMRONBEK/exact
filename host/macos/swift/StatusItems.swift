@@ -111,11 +111,9 @@ final class MacStatusItems: NSObject {
   }
 
   private func makeMenu(_ snapshot: Snapshot, _ id: UInt32) -> NSMenu? {
-    guard let inv: ExactSceneInvocation = snapshot.row(id, .invocation),
-      inv.command == 4 || inv.command == 6, snapshot.role(inv.target) == .menu
-    else { return nil }
-    observed.formUnion(snapshot.subtree([inv.target]))
-    let rows = collectAppContextMenuItems(snapshot, inv.target)
+    guard let target = macSubmenu(snapshot, id) else { return nil }
+    observed.formUnion(snapshot.subtree([target]))
+    let rows = collectAppContextMenuItems(snapshot, target)
     guard quitTitle != nil || !rows.isEmpty else { return nil }
     let menu = NSMenu()
     menu.autoenablesItems = false

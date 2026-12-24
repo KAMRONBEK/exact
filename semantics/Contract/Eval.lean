@@ -368,6 +368,7 @@ def stdlib (env : Env) (f : String) (args : List Value) : Result Value :=
     else .error (.unsupported "`calendarAdd` of a unit it does not take")
   | "toFixed", vs => formatting env.prog.strings "toFixed" vs
   | "formatDecimal", vs => formatting env.prog.strings "formatDecimal" vs
+  | "sqrt", [.num x] => .ok (.num x.sqrt)
   | "sin", [.num x] => .ok (.num x.sin)
   | "cos", [.num x] => .ok (.num x.cos)
   | "sum", [.list xs] =>
@@ -394,7 +395,7 @@ def stdlib (env : Env) (f : String) (args : List Value) : Result Value :=
   | "length", _ | "isEmpty", _ | "floor", _ | "max", _ | "min", _ | "first", _ | "at", _
   | "includes", _ | "startsWith", _ | "endsWith", _ | "trim", _ | "join", _
   | "encodeURIComponent", _ | "slice", _ | "replaceAll", _ | "concat", _ | "indexOf", _
-  | "sin", _ | "cos", _ | "sum", _ | "sortBy", _ | "range", _ | "flat", _
+  | "sqrt", _ | "sin", _ | "cos", _ | "sum", _ | "sortBy", _ | "range", _ | "flat", _
   | "split", _ | "ceil", _ | "round", _ | "parseNumber", _ | "calendarDiff", _ | "calendarAdd", _ =>
     .error (.type s!"`{f}` of arguments it does not take")
   | f, vs => routing env f vs

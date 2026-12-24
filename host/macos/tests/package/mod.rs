@@ -66,9 +66,44 @@ fn seeded_bundle_damage_preserves_the_previous_release() {
 }
 
 #[test]
-#[ignore = "builds and verifies a real UDZO disk image with hdiutil"]
+#[ignore = "mounts a UDZO image and verifies the app before and after copying it"]
 fn seeded_bundle_damage_preserves_a_verified_image() {
     check_damaged_bundle(true);
+}
+
+fn check_image_install(dmg: &Path) {
+    let dir = tempfile::tempdir().unwrap();
+    let volume = dir.path().join("volume");
+    let app = volume.join("Sample.app");
+    let copy = dir.path().join("Sample.app");
+    let verify = |path: &Path| {
+        Command::new("/usr/bin/codesign")
+            .args(["--verify", "--deep", "--strict"])
+            .arg(path)
+            .status()
+    };
+    fs::create_dir(&volume).unwrap();
+    assert!(Command::new("/usr/bin/hdiutil")
+        .args(["attach", "-readonly", "-nobrowse", "-mountpoint"])
+        .arg(&volume)
+        .arg(dmg)
+        .status()
+        .unwrap()
+        .success());
+    // Detach before asserting so a broken signature cannot leave a mounted volume.
+    let link = fs::read_link(volume.join("Applications"));
+    let mounted = verify(&app);
+    let copied = Command::new("/usr/bin/ditto").arg(&app).arg(&copy).status();
+    assert!(Command::new("/usr/bin/hdiutil")
+        .arg("detach")
+        .arg(&volume)
+        .status()
+        .unwrap()
+        .success());
+    assert_eq!(link.unwrap(), Path::new("/Applications"));
+    assert!(copied.unwrap().success());
+    let installed = verify(&copy).unwrap();
+    assert!(mounted.unwrap().success() && installed.success());
 }
 
 fn check_damaged_bundle(build_image: bool) {
@@ -126,6 +161,7 @@ fn check_damaged_bundle(build_image: bool) {
         let package = package_dmg(&product, dir.path(), None).unwrap();
         assert_eq!(package.dmg, dmg);
         assert_eq!(fs::metadata(&dmg).unwrap().len(), package.dmg_bytes);
+        check_image_install(&dmg);
     } else {
         fs::write(&dmg, b"previous release").unwrap();
     }

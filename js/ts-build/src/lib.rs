@@ -71,7 +71,10 @@ impl Tools {
         &self.checker
     }
 
+    /// The tools in `dir`, or in the versioned folder that the installer makes in it.
     pub fn resolve_in(dir: &Path) -> Result<Self, BuildError> {
+        let versioned = dir.join(TOOLS_CACHE_SUBDIR);
+        let dir = if versioned.is_dir() { &versioned } else { dir };
         let executable = |name: &Path| -> Option<PathBuf> {
             let path = dir.join(name).with_extension(env::consts::EXE_EXTENSION);
             path.canonicalize().ok().filter(|path| path.is_file())
@@ -116,7 +119,7 @@ fn platform_checker() -> PathBuf {
 fn missing_tools(reason: &str) -> BuildError {
     BuildError::new(
         "contract-ts-tools-missing",
-        format!("{reason}; set `{TOOLS_DIR_ENV}` to the TypeScript tools directory"),
+        format!("{reason}; set `{TOOLS_DIR_ENV}` to the folder that holds `{TOOLS_CACHE_SUBDIR}`"),
     )
 }
 

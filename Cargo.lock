@@ -855,6 +855,7 @@ dependencies = [
  "contract-analyze",
  "contract-syntax",
  "contract-types",
+ "cssparser 0.37.0",
  "exact-color",
  "exact-forma",
  "exact-kernel-style",

@@ -135,7 +135,7 @@ class SceneControl: SceneControlBase {
   }
   var slop = UIEdgeInsets.zero
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-    sceneHit(self, point, event)
+    menuHitHook(self, sceneHit(self, point, event))
   }
   override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
     bounds.inset(by: slop).contains(point)
@@ -178,9 +178,9 @@ private func sceneHitChild(
   let p = child.convert(point, from: view)
   if !mayHit(child, p, event) { return nil }
   guard
-    let hit =
+    let target =
       takesSceneHit(child) ? sceneHit(child, p, event) : child.hitTest(p, with: event),
-    cssCanReceive(hit)
+    cssCanReceive(target), let hit = menuHitHook(child, target)
   else { return nil }
   let panSurface = (event?.type ?? .touches) == .touches && isSceneScrollSurface(hit)
   if panSurface && resolvingLocalDrop(hit) { return hit }
@@ -1026,6 +1026,7 @@ private func notifyScrollRebalanceImages(_: some UIView) {}
 private func paragraphOwner(_: some UIView, _: UInt32) -> Bool { false }
 private func isNativeViewContainer(_: some UIView) -> Bool { false }
 private func isInlineLabel(_: some UIView) -> Bool { false }
+private func menuHitHook(_: some UIView, _ hit: UIView?) -> UIView? { hit }
 private func localDropHit(_: some UIView, clipped: Bool) -> Bool? { nil }
 private func resolvingLocalDrop(_: some UIView) -> Bool { false }
 

@@ -1,4 +1,4 @@
-//! Release Swift reflection metadata and stripped iOS export tests (LLP 1258.002 D3).
+//! Release Swift metadata, class registration and stripped iOS export tests (LLP 1258.002 D3).
 use super::*;
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -238,6 +238,47 @@ component App:
             .any(|line| line.split_whitespace().next_back() == Some("_ios_provider_hook")),
         "missing _ios_provider_hook in stripped iOS exports:\n{dyld}"
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_release_keeps_private_classes_registered_with_the_objective_c_runtime() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let source = dir.join("main.swift");
+    fs::write(
+        &source,
+        r#"import Foundation
+private final class Hidden: NSObject {}
+let view: NSObject = Hidden()
+print(Bundle(for: type(of: view)) === Bundle.main)
+"#,
+    )
+    .unwrap();
+    let app = dir.join("app");
+    let mut compile = strings(&[
+        "swiftc",
+        "-Osize",
+        "-whole-module-optimization",
+        source.to_str().unwrap(),
+        "-Xlinker",
+        "-dead_strip",
+        "-o",
+        app.to_str().unwrap(),
+    ]);
+    compile.extend(macos_release_swift_flags(false));
+    let with = |extra: &[&str]| {
+        let mut args = compile.clone();
+        args.extend(strings(extra));
+        run_swift(&args, dir).unwrap();
+        run(app.to_str().unwrap(), &[])
+    };
+    assert_eq!(with(&[]).unwrap(), "true");
+    // Seed: the runtime aborts when it meets an instance whose class is not listed.
+    let refused = with(&["-Xfrontend", "-conditional-runtime-records"])
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("no class for metaclass"), "{refused}");
 }
 
 #[cfg(target_os = "macos")]

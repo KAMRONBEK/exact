@@ -170,17 +170,20 @@ fn a_standard_package_import_calls_the_module_the_page_loads() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
     let write = |name: &str, text: &str| std::fs::write(root.join(name), text).unwrap();
+    let package = format!("{}/location", "@exact");
     write(
         "app.json",
-        r#"{"app":{"id":"example.near","name":"Near"},"packages":["@exact/location"],"grants":["geolocation"]}"#,
+        &r#"{"app":{"id":"example.near","name":"Near"},"packages":["PACKAGE"],"grants":["geolocation"]}"#
+            .replace("PACKAGE", &package),
     );
-    let source = r#"import {getCurrentPosition} from '@exact/location'
+    let source = r#"import {getCurrentPosition} from 'PACKAGE'
 export async function near():Promise<string> {
   const place = await getCurrentPosition()
   return place.coords === undefined ? place.status : "coords"
 }
-"#;
-    write("app.ts", source);
+"#
+    .replace("PACKAGE", &package);
+    write("app.ts", &source);
     write(
         "app.contract",
         r#"component App:

@@ -849,6 +849,36 @@ component App:
 }
 
 #[test]
+fn android_check_warns_about_each_keyboard_event_it_does_not_send() {
+    let source = r#"component App:
+  state last = ""
+  action pressed(key: string):
+    last = key
+  action done:
+    last = ""
+  view:
+    main keycapture=pressed:
+      input keydown=pressed submit=done aria-label="Guess"
+      button "Hold" press=done keyup=pressed
+      text last
+"#;
+    let warned = |command| {
+        let out = run_app(command, source);
+        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+        let read = |f: &exact_diag::Diagnostic| {
+            assert_eq!(f.id, "check.warning", "{f:?}");
+            let event = f.message.split('`').nth(1).unwrap().to_owned();
+            (f.range.as_ref().unwrap().line, event)
+        };
+        out.findings.iter().map(read).collect::<Vec<_>>()
+    };
+    let expected = [(8, "keycapture"), (9, "keydown"), (10, "keyup")];
+    let expected = expected.map(|(line, event)| (line, event.to_owned()));
+    assert_eq!(warned("exact check android"), expected);
+    assert!(warned("exact check macos").is_empty());
+}
+
+#[test]
 fn android_check_warns_about_each_animation_it_does_not_play() {
     let source = r#"keyframes pulse:
   from opacity=0.4

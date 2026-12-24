@@ -20,6 +20,7 @@ plan_answers \
     --has-field-sizing \
     --has-font-typography \
     --has-fonts \
+    --has-frames \
     --has-gradients \
     --has-haptic-commands \
     --has-hit-slop \
@@ -81,6 +82,7 @@ read -r \
     has_field_sizing \
     has_font_typography \
     has_fonts \
+    has_frames \
     has_gradients \
     has_haptics \
     has_hit_slop \

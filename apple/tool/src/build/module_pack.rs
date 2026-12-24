@@ -100,6 +100,12 @@ fn checked_dir(root: &Path, host: &HostPackManifest) -> Result<(PathBuf, Index)>
 
 type Inputs = Vec<(String, String)>;
 
+fn changed_input<'a>(old: &'a Inputs, new: &'a Inputs) -> Option<&'a str> {
+    let common = new.iter().zip(old).take_while(|(a, b)| a == b).count();
+    let longer = if old.len() > new.len() { old } else { new };
+    longer.get(common).map(|(name, _)| name.as_str())
+}
+
 /// A single pre-signing executable, private to one interactive launcher.
 /// The launcher fixes the compiler options and environment for the run.
 #[derive(Default)]
@@ -120,13 +126,7 @@ impl SimulatorLink {
             eprintln!("exact dev (iOS): linking Swift modules without a cached executable");
             return Ok(false);
         };
-        let common = inputs.iter().zip(old).take_while(|(a, b)| a == b).count();
-        let longer = if old.len() > inputs.len() {
-            old
-        } else {
-            inputs
-        };
-        if let Some((name, _)) = longer.get(common) {
+        if let Some(name) = changed_input(old, inputs) {
             eprintln!("exact dev (iOS): relinking because {name} changed");
             return Ok(false);
         }
@@ -237,18 +237,9 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
     let mut args = strings(&[
         "--sdk", sdk_name, "swiftc", "-sdk", &sdk, "-target", &triple,
     ]);
-    let provider_args = packages.attach_installed(&ctx, &dir).map_err(|error| {
-        let snapshot = work.join("inputs");
-        let original = app.display().to_string();
-        let error = error.replace(&snapshot.display().to_string(), &original);
-        // The compiler command uses ./path and Swift drops ./ from file locations.
-        if let Ok(relative) = snapshot.strip_prefix(std::env::current_dir().unwrap_or_default()) {
-            return error
-                .replace(&format!("./{}", relative.display()), &original)
-                .replace(&relative.display().to_string(), &original);
-        }
-        error
-    })?;
+    let provider_args = packages
+        .attach_installed(&ctx, &dir)
+        .map_err(|error| source_paths(error, &work, app))?;
     args.extend(provider_args);
     for name in FILES
         .iter()
@@ -284,6 +275,23 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
         });
     }
     Ok(())
+}
+
+fn source_paths(mut error: String, work: &Path, app: &Path) -> String {
+    let snapshot = work.join("inputs");
+    let original = app.display().to_string();
+    // SwiftPM resolves symlinks before it passes paths to the compiler.
+    if let Ok(real) = snapshot.canonicalize() {
+        error = error.replace(&real.display().to_string(), &original);
+    }
+    let error = error.replace(&snapshot.display().to_string(), &original);
+    // The compiler command uses ./path and Swift drops ./ from file locations.
+    if let Ok(relative) = snapshot.strip_prefix(std::env::current_dir().unwrap_or_default()) {
+        return error
+            .replace(&format!("./{}", relative.display()), &original)
+            .replace(&relative.display().to_string(), &original);
+    }
+    error
 }
 
 pub fn stamp_icons(

@@ -31,7 +31,8 @@ impl Value {
     }
 }
 
-pub(super) type Scope<'a> = BTreeMap<&'a str, Value>;
+// A published value that cannot be inlined still shadows its parent.
+pub(super) type Scope<'a> = BTreeMap<&'a str, Option<Value>>;
 
 pub(super) fn resolve(
     text: &str,
@@ -132,6 +133,9 @@ fn tokens<'i>(
                     .rev()
                     .find_map(|scope| scope.get(name.as_ref()))
                 {
+                    let value = value.as_ref().ok_or_else(|| args.new_custom_error(
+                        format!("pass the value of {name} explicitly to this Contract style")
+                    ))?;
                     *remaining = remaining.checked_sub(value.text.len() + 1).ok_or_else(|| args.new_custom_error("inlining these properties exceeds 16 MiB; keep the repeated value in the app design".to_owned()))?;
                     out.changed = true;
                     out.append(&value.text, value.first, value.last);

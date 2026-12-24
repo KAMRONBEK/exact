@@ -4,7 +4,7 @@ const BLOCKS: &str = r##"component App:
   view:
     column(testId="base", width=360, height=48, position="relative", overflow="hidden", background-color="#ffffff", border-radius=0):
       text("██████████████████", position="absolute", left=-3, top=-20, width=900, font-size=72, opacity=0.5, color="#ff0000")
-      box(position="absolute", left=92, top=0, width=22, height=48, background-color="#0000ff")
+      box(testId="toolbar", position="absolute", left=92, top=0, width=22, height=48, background-color="#0000ff")
 "##;
 
 fn program() -> Program {
@@ -760,6 +760,15 @@ mod native {
         assert!((126..=130).contains(&a));
         assert_eq!(frame.pixel(100, 24), Some(0xff0000ff));
         assert_eq!(frame.pixel(365, 24), Some(0xffffffff));
+        #[cfg(feature = "titlebar")]
+        {
+            labels.toolbar = Some(host.find("toolbar").unwrap());
+            let shared = paint_native(&host.view(), surface, &mut labels).frame;
+            assert_eq!(shared.pixel(100, 24), Some(0));
+            let opaque = paint_native(&host.view(), Surface::default(), &mut labels).frame;
+            assert_eq!(opaque.pixel(100, 24), Some(0xff0000ff));
+            labels.check().unwrap();
+        }
     }
 
     #[test]

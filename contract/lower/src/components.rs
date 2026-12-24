@@ -137,11 +137,19 @@ pub(crate) fn component_inputs(c: &Component) -> impl Iterator<Item = &contract_
     c.props.iter().chain(&c.injects)
 }
 
-pub(crate) fn component_reads(component: &Component) -> (BTreeSet<&str>, Vec<usize>) {
+pub(crate) fn component_reads(
+    component: &Component,
+    web_target: bool,
+) -> (BTreeSet<&str>, Vec<usize>) {
     if component.props.is_empty() && component.injects.is_empty() && component.derives.is_empty() {
         return Default::default();
     }
-    fn view<'a>(nodes: &'a [Node], names: &mut BTreeSet<&'a str>, bound: &mut Vec<&'a str>) {
+    fn view<'a>(
+        nodes: &'a [Node],
+        web_target: bool,
+        names: &mut BTreeSet<&'a str>,
+        bound: &mut Vec<&'a str>,
+    ) {
         for node in nodes {
             if let Node::Each { list, key, .. } = node {
                 expr_reads(list, names, bound);
@@ -152,12 +160,16 @@ pub(crate) fn component_reads(component: &Component) -> (BTreeSet<&str>, Vec<usi
                 expr_reads(key, names, bound);
                 bound.truncate(start);
             } else if let Node::Element {
-                positional, attrs, ..
+                tag,
+                positional,
+                attrs,
+                ..
             } = node
             {
                 for value in positional.iter().chain(
                     attrs
                         .iter()
+                        .filter(|a| web_target || !crate::dataset::custom(tag, &a.name))
                         .flat_map(contract_syntax::inline::attribute_values),
                 ) {
                     expr_reads(value, names, bound);
@@ -170,14 +182,14 @@ pub(crate) fn component_reads(component: &Component) -> (BTreeSet<&str>, Vec<usi
             for (children, binds) in node.scoped_child_lists() {
                 let start = bound.len();
                 bound.extend(binds.iter());
-                view(children, names, bound);
+                view(children, web_target, names, bound);
                 bound.truncate(start);
             }
         }
     }
     let (mut names, mut bound) = (BTreeSet::new(), Vec::new());
-    view(&component.view, &mut names, &mut bound);
-    crate::components_frames::extra_framed_reads(component, &mut names);
+    view(&component.view, web_target, &mut names, &mut bound);
+    crate::components_frames::extra_framed_reads(component, web_target, &mut names);
     let order = derive_order(component, &mut names);
     (names, order)
 }
@@ -259,7 +271,7 @@ impl<'a> Lowerer<'a> {
                 root
             });
             let start = self.b.plan().derives.len() as u32;
-            let (read, derives) = component_reads(c);
+            let (read, derives) = component_reads(c, self.cx.web_target);
             let mut props = Vec::with_capacity(ct.props.len());
             let def_name = context.def_name(&c.name);
             for (pi, p) in component_inputs(c).enumerate() {

@@ -114,6 +114,21 @@ fn seeded_installed_typescript_package_checks_with_its_platform_binary() {
 }
 
 #[test]
+fn tools_are_found_from_the_folder_that_holds_the_versioned_one() {
+    let root = tempfile::tempdir().unwrap();
+    let versioned = root.path().join(TOOLS_CACHE_SUBDIR);
+    let error = Tools::resolve_in(root.path()).unwrap_err();
+    assert!(error.message.contains(TOOLS_CACHE_SUBDIR), "{error}");
+    for name in ["bin/esbuild", "lib/tsc"] {
+        let tool = versioned.join(name);
+        fs::create_dir_all(tool.parent().unwrap()).unwrap();
+        fs::write(tool.with_extension(env::consts::EXE_EXTENSION), name).unwrap();
+    }
+    let direct = Tools::resolve_in(&versioned).unwrap();
+    assert_eq!(Tools::resolve_in(root.path()).unwrap(), direct);
+}
+
+#[test]
 fn define_args_are_mode_specific_sorted_json_literals() {
     let env = PublicEnv::try_from_pairs([("Z_LAST", "tail"), ("A_FIRST", "quote\"\n\\")]).unwrap();
     assert_eq!(env.keys().collect::<Vec<_>>(), ["A_FIRST", "Z_LAST"]);

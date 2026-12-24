@@ -432,6 +432,11 @@ pub(crate) fn script(
     }
     page.view_helpers = f.expr_helpers.get();
     f.expr_helpers.set(head_helpers.union(page.view_helpers));
+    // The opening document also patches rows from sibling route modules.
+    if (f.tx_split || census.split_regions) && crate::expr::dataset::has_custom_properties(cap_plan)
+    {
+        crate::expr::Helper::Custom.require(plan);
+    }
     // A split page's continuation takes over lists that the first script has already filled.
     let continued = census.split_regions && census.list_windows.enabled();
     let adopt_windows = page.window_baked || continued;
@@ -1000,13 +1005,7 @@ pub(crate) fn script(
         routes.push_str(&runtime);
         inert = format!("if(!row.split){{{inert}}}");
     }
-    row_hooks
-        .attrs
-        .insert_str(0, crate::bindings::data_attr_step(plan));
-    row_hooks.attrs.insert_str(0, guard);
-    if census.sdui_document {
-        row_hooks.attrs.push_str(crate::sdui::publish::STYLE_WRITE);
-    }
+    crate::bindings::attribute_steps(plan, &mut row_hooks.attrs, guard, census.sdui_document);
     row_hooks.settle_cancelled_input = !routed;
     row_hooks.artwork = crate::projection::nodes::split_artwork(plan);
     row_hooks.layout_pan = events::layout_pan(plan);
@@ -1153,7 +1152,7 @@ pub(crate) fn script(
     js.push_str(&dom);
     js.push_str(&row_hooks.listeners);
     if census.list_windows.enabled() {
-        js.push_str(&crate::list_window::runtime(
+        let mut windows = crate::list_window::runtime(
             development,
             // Kept heights serve a restore. A page with only `manual` boxes has none.
             (
@@ -1178,7 +1177,9 @@ pub(crate) fn script(
                 crate::resource::repeat_keys_qualified(plan, instances, census.session_selection),
                 crate::projection::nodes::scoped_ids(plan),
             ),
-        )?);
+        )?;
+        crate::list_window::recycle_styles(&mut windows, plan, census)?;
+        js.push_str(&windows);
     } else if kinds.contains(&E::Intersect) {
         js.push_str(include_str!("list-window-intersection.js"));
     }

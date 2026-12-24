@@ -36,7 +36,7 @@ generated/actions	16	0	0	0	0
 generated/state	32	0	0	0	0
 operators	51	0	0	0	0
 regions	4	0	0	0	0
-roster	52	0	2	0	1
+roster	53	0	2	0	1
 row-slots	224	0	0	0	0
 style-turns	2	0	0	0	0
 turns	2	0	0	0	0
@@ -1109,6 +1109,7 @@ case	roster	"formatDecimal"	equal
 case	roster	"formatDay"	equal
 case	roster	"sin"	equal
 case	roster	"cos"	equal
+case	roster	"sqrt"	equal
 case	generated/state	"state-0"	equal
 case	generated/state	"state-1"	equal
 case	generated/state	"state-2"	equal

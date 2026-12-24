@@ -116,6 +116,23 @@ fn dev_refuses_missing_app_contract() {
 }
 
 #[test]
+fn dev_once_reports_a_contract_error_as_the_error_it_is() {
+    let dir = temp_dir("once-error");
+    let source = format!("{SAMPLE_APP}    text missing\n");
+    fs::write(dir.join("app.contract"), source).unwrap();
+    fs::write(dir.join("app.json"), SAMPLE_MANIFEST).unwrap();
+    let out = crate::run(&["dev".into(), "--once".into()], &dir);
+    assert_eq!(out.verdict, Verdict::Findings);
+    let [finding] = out.findings.as_slice() else {
+        panic!("{:?}", out.findings)
+    };
+    assert_eq!(finding.id, "web.input-invalid");
+    assert!(finding.message.contains("`missing`"), "{finding:?}");
+    assert_eq!(finding.range.as_ref().unwrap().line, 4);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn dev_refuses_pick_with_once_or_web() {
     let dir = temp_dir("pick-refused");
     fs::write(dir.join("app.contract"), SAMPLE_APP).unwrap();

@@ -353,8 +353,6 @@ struct MacInterest {
   @discardableResult @inline(__always) func dismiss(_ host: SessionView) -> Bool { false }
 }
 "#);
-    swift_sources!(swift; selected.hover => [include_str!("../swift/Hover.swift")]
-        else "extension SessionView { @inline(__always) func updateHover(_ hit: NSView?) {} }\n");
     emit_router_and_href_links(selected, header, swift);
     emit_dialog_and_menu_links(selected, swift);
     emit_chrome_material_and_scope_links(selected, swift);

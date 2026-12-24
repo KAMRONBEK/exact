@@ -430,3 +430,159 @@ fn sharing_a_composite_variable_with_text_preserves_its_spelling() {
         );
     }
 }
+
+#[test]
+fn element_custom_properties_cost_no_native_plan_bytes() {
+    let source = r#"component App:
+  state progress = 42
+  view:
+    column:
+      box:
+        text progress
+      Meter(progress=42)
+      Meter(progress=75)
+component Meter:
+  props:
+    progress: number
+  view:
+    column
+"#;
+    let declared = source
+        .replace(
+            "box:",
+            "box --slider-progress=`${progress}%` --2-axis=2 --unused=none:",
+        )
+        .replace("    column\n", "    column --progress=progress\n");
+    let app = crate::diagnostics::App::new("element-properties");
+    let path = app.write("app.contract", &declared);
+    let mut session = contract::CompileSession::default();
+    for host in ["ios", "macos", "android", "linux", "web"] {
+        session
+            .check_target(&path, Some(host), &mut Default::default())
+            .unwrap();
+    }
+    let bytes = |target| {
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&path, target).unwrap()
+        else {
+            unreachable!()
+        };
+        plan.encode()
+    };
+    let native = ["ios", "macos", "android", "linux"].map(|host| (host, bytes(host)));
+    let web = bytes("web");
+    app.write("app.contract", source);
+    for (host, plan) in native {
+        assert_eq!(plan, bytes(host), "{host}");
+    }
+    assert_ne!(web, bytes("web"));
+}
+
+#[test]
+fn custom_property_nesting_is_bounded() {
+    let compile = |n| {
+        let value = format!("{}red{}", "(".repeat(n), ")".repeat(n));
+        contract::compile(&format!(
+            "component App:\n  view:\n    box --ink=\"{value}\"\n"
+        ))
+    };
+    compile(64).unwrap();
+    let e = compile(65).unwrap_err();
+    assert!(
+        e.message.contains("--ink") && e.message.contains("64"),
+        "{e}"
+    );
+}
+
+#[test]
+fn registered_insets_remain_style_rows() {
+    contract::compile(
+        r#"style Padding:
+  --exact-safe-area-inset-top="8px"
+component App:
+  view:
+    box class=Padding:
+      @media (min-width: 700px):
+        --exact-safe-area-inset-bottom="0px"
+"#,
+    )
+    .unwrap();
+}
+
+#[test]
+fn custom_property_refusals_name_the_declaration_and_remedy() {
+    for (name, value, hint) in [
+        ("--exact-a", "1", "reserved"),
+        ("--route-width", "1", "reserved"),
+        ("--sheet-width", "1", "reserved"),
+        ("--sheet-height", "1", "reserved"),
+        ("--sheet-clear", "1", "reserved"),
+        ("--sheet-side", "1", "reserved"),
+        ("--sheet-end", "1", "reserved"),
+        ("--x-a", "2", "reserved"),
+        ("--Name", "1", "lowercase"),
+        ("--bool", "true", "value ? 1 : 0"),
+        ("--flag", "some(false)", "value ? 1 : 0"),
+        ("--ink", r#""red;position:fixed""#, "one CSS value"),
+        ("--ink", r#"some("red;position:fixed")"#, "one CSS value"),
+        ("--ink", r#"(flag ? "red;" : "blue")"#, "one CSS value"),
+        ("--ink", r#"(flag ? none : some("red;"))"#, "one CSS value"),
+        (
+            "--ink",
+            r#"(match some(flag) { case some(x) => "red;", case none => "blue" })"#,
+            "one CSS value",
+        ),
+        ("--ink", r#""red!important""#, "one CSS value"),
+        ("--ink", r#""red}""#, "one CSS value"),
+        ("--ink", r#""foo(""#, "one CSS value"),
+        ("--ink", r#""foo(])""#, "one CSS value"),
+        ("--ink", r#""'abc""#, "one CSS value"),
+        ("--ink", r#""a<b""#, "one CSS value"),
+    ] {
+        let source =
+            format!("component App:\n  state flag = false\n  view:\n    box {name}={value}\n");
+        let e = contract::compile(&source).unwrap_err();
+        assert!(e.message.contains(name) && e.message.contains(hint), "{e}");
+    }
+    for source in [
+        "style Card:\n  --ink=1\ncomponent App:\n  view:\n    box class=Card\n",
+        "component App:\n  view:\n    box:\n      :hover:\n        --ink=1\n",
+        "component App:\n  view:\n    dialog:\n      ::backdrop:\n        --ink=1\n",
+        "component App:\n  view:\n    box:\n      @media (min-width: 700px):\n        --ink=1\n",
+    ] {
+        let e = contract::compile(source).unwrap_err();
+        assert!(
+            e.message.contains("--ink") && e.message.contains("on the element"),
+            "{e}"
+        );
+    }
+}
+
+#[test]
+fn custom_property_literals_are_checked_in_components_and_enum_matches() {
+    let unused =
+        "component App:\n  view:\n    box\ncomponent Other:\n  view:\n    box --ink=some(false)\n";
+    for (attr, hint) in [
+        ("--Name=1", "lowercase"),
+        ("--ink=\"red;\"", "one CSS value"),
+    ] {
+        let svg = unused.replace("box --ink=some(false)", &format!("svg {attr}"));
+        let Err(e) = contract::compile(&svg) else {
+            panic!("accepted {svg}")
+        };
+        assert!(e.message.contains(hint), "{e}");
+    }
+    let e = contract::compile(unused).unwrap_err();
+    assert!(
+        e.message.contains("--ink") && e.message.contains("value ? 1 : 0"),
+        "{e}"
+    );
+    for source in [
+        "component App:\n  view:\n    box\ncomponent Other:\n  view:\n    box --ink=\"red;\"\n",
+        "component App:\n  state n = 3\n  view:\n    Cell(score=n * 2)\ncomponent Cell:\n  props:\n    score: number\n  view:\n    box --ink=(score > 0 && score < 10 ? \"red;\" : \"blue\")\n",
+        "enum Mark = Small | Large\ncomponent App:\n  state mark = Mark.Small\n  view:\n    box --ink=(match mark { case Small => \"a;b\", case Large => \"blue\" })\n",
+    ] {
+        let Err(e) = contract::compile(source) else { panic!("accepted {source}") };
+        assert!(e.message.contains("--ink") && e.message.contains("one CSS value"), "{e}");
+    }
+}

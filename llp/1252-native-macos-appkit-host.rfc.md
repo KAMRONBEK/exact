@@ -366,6 +366,8 @@ release window and a virtualized list on the worker.
    - Script timings cover the work on the main thread. A worker runs the engine's turn elsewhere, so its report adds `script.timing: "host"`, and the timings leave out that turn. They include presses that the engine later dropped. Without the key, a timing covers the engine's turn too. Compare timings only between reports that agree on the key.
    - A native view can schedule a callback beyond the last local turn. In `--exact-script`, `wait-for:<testId>:<milliseconds>` checks the same mounted target as `press` before yielding and on main run-loop turns. Require a nonempty identifier and an integer from 1 to 5000 ms. Invalid steps and expired waits enter `script.missed`. Only expirations add `script.timeouts` entries with `test_id` and elapsed `waited_ms`. Continue the script in either case. Plans without identifiers need only the deadline. `seeded_probe_waits_only_for_the_named_mount` checks a queued mount, a refused press on a mounted button and a timeout in a packaged app.
    - A probe requires `--exact-probe <report.json>`. An optional `--exact-snapshot-png <image.png>` uses a distinct path. Check the paths before running the script. Replace the PNG atomically, then replace the report atomically so readers can use the new report as the completion signal. A capture or write failure leaves the previous report intact. Print a diagnostic and keep interactive sessions open. With `--exact-exit-after-probe`, remove the control socket and exit with status 1. Metal pixel availability remains a separate field under LLP 1258.000 D3. `seeded_probe_failures_do_not_claim_a_capture` checks invalid destinations and a successful capture.
+   - If a context action leaves a menu without a choice, wait for the first one in a later scene. A loading text or a separator is not a choice. Cancel the wait on another click, a key, loss of key status or replacement of the request or its owner. A button that opens or toggles another menu supplies a submenu, also when that menu is authored inside this one. A row that toggles its own menu stays a choice. Before dispatch, check the leaf and each invoker against the current scene. The deferred menu exercises cover both session owners, including a disabled invoker and a lost key window.
+   - A loaded module can present a context menu or selection popup (LLP 1172.008.003 D5). Preserve AppKit tracking on refusal. Match an option by its original item so equal titles can carry different values.
    - A scripted `contextmenu` step counts when the host accepts the request. A listener on the target or an ancestor can handle the event without opening a menu. Record a refused request in `script.missed` and continue. The packaged mailbox checks both cases and a menu on a parent row.
    - A scripted `focus` step counts when the host accepts the focus request, including for a field that already owns its editor. Record a refused request in `script.missed` and continue, so a later success cannot hide it. `seeded_probe_waits_only_for_the_named_mount` focuses an enabled field twice, then a disabled field and a text label.
    - A scripted `blur` counts only when the named control holds focus and AppKit accepts the change. Use the input window and deliver the same event as the app’s `blur()`. On refusal, record the step in `script.missed`, preserve the edit and continue. Use the same focus owner for `focused_test_id`. A native module owns its editor and a segmented control represents the selected item. A box, scroll view or game canvas owns focus only as first responder. `seeded_probe_waits_only_for_the_named_mount` checks an uncommitted draft, a module that can refuse to end editing and a tab row. `seeded_worker_probe_misses_text_a_person_cannot_type` checks refused, accepted and repeated blurs on the worker. The Plant Life probe checks focus on the canvas and on a button inside it.
@@ -1190,7 +1192,7 @@ overlapping buttons and a tab strip as their ancestors change state.
 
 Start a window hit at the top of the AppKit view hierarchy in window coordinates. A toolbar can take the point before the next scene moves the underlying control. Use a hit for hover, cursor, context menus, pointer capture or text drops only when it belongs to the active viewport. An uncovered control can accept input inside additional safe-area padding. A safe-area rectangle cannot decide which view owns the point.
 
-When the window loses key status, end the drag and the hover independently. Send one leave to the live hover owner and clear the local cursor without setting the cursor in another window. Ignore late motion and cursor updates while inactive. The pointer exercises check the leave count and the next entry after reactivation.
+When the window loses key status, end the drag and the hover independently. Send one leave to each live hover owner and clear the local cursor without setting the cursor in another window. Ignore late motion and cursor updates while inactive. The pointer exercises check the leave count and the next entry after reactivation.
 
 The document and its route sheets share one primary pointer capture. Only the foreground input window can begin one. Its viewport is the session view in a document and the flipped content pane in a route sheet. Accept only hits inside that viewport. Leave unclaimed events and separate native dialog windows to AppKit.
 
@@ -2723,14 +2725,24 @@ target out of view before trying its old menu again. It also sends
 right clicks to a plain row and a button inside a listening row
 (LLP 1258.001 D2).
 
-A hover handler can run on the same worker as a virtualized list. From
-one AppKit hit, the nearest enabled ancestor or hit view with a hover
-handler owns the transition. A button inside that row can take clicks and
-set the hand cursor without hiding the row action. Post leave and enter
-against one displayed revision, then take the next one. During live
-scrolling clear the old target before recycling and wait until settlement
-to hit-test for a new hover target. The mail test moves onto Archive,
-crosses into a sibling row and scrolls that row out of view and back.
+Start at the scene node that owns the AppKit hit, including a field, form
+control, video or selectable paragraph. Follow its scene parents through
+layout groups that have no view of their own. Enter each enabled hover
+listener from the outside in. Leave from the inside out.
+Moving between children keeps the parent hovered. Post all crossings against
+one displayed revision before taking another. A press without prior motion
+delivers pointer down before the hover it causes and before release. Only
+apps with hover listeners repeat the hit after pointer down. Check that
+the receiving window still owns the pointer because a handler can open a
+sheet. This hit updates hover without starting a tooltip delay or changing
+the cursor.
+
+Keep the generation of each entered node. A panel or a disabled state can
+block entry while the same mount still needs its leave. When a list moves,
+leave its rows before reuse. The scroll view and its ancestors stay hovered
+while the pointer remains over them. Wait for scrolling to settle before
+hit-testing the rows again. The mail test moves onto Archive, crosses into
+a sibling row and scrolls that row out of view and back.
 
 Raster images, system symbols and SVG can appear in a worker list.
 An option whose icon comes from data shows the same system symbol as a

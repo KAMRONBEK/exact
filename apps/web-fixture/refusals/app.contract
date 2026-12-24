@@ -5,7 +5,7 @@ component App:
   state count = 0
   action run:
     focus()
-    count = sin(count)
+    count = formatDecimal(count, 0).length
   view:
     column:
       image "symbol:sf/flag.checkered" alt="Finish"

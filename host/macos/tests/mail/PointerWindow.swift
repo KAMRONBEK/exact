@@ -256,28 +256,29 @@ extension ExactMacAppDelegate {
     guard let button = host.views[find("drag")!] else { fatalError("missing drag button") }
     let center = midpoint(button)
     send(.leftMouseDown, center.x, y: center.y)
+    precondition(host.hoveredNode == find("drag"), "a down without motion missed hover")
     send(.leftMouseUp, center.x, [.shift], y: center.y)
     until("press after up") {
-      text("edges") == "DU/1" && text("detail").hasPrefix("dragS/")
+      text("edges") == "DHU/1" && text("detail").hasPrefix("dragS/")
         && text("detail").hasSuffix("/1")
     }
     send(.leftMouseDown, center.x, y: center.y, at: t)
     send(.leftMouseDragged, center.x + 15, y: center.y, at: t + 0.0625)
     send(.leftMouseUp, center.x + 15, y: center.y, at: t + 0.25)
     until("pointer drag and pan with a pause before release") {
-      text("edges") == "DUDMU/1" && text("pan-state") == "39/2/MMRCMMRMKMR/0/0"
+      text("edges") == "DHUDMU/1" && text("pan-state") == "39/2/MMRCMMRMKMR/0/0"
     }
     send(.leftMouseDown, center.x, y: center.y)
     send(.leftMouseDragged, center.x + 7, y: center.y)
     until("pan before replacement") {
-      text("edges") == "DUDMUDM/1" && text("pan-state") == "46/2/MMRCMMRMKMRM/0/0"
+      text("edges") == "DHUDMUDM/1" && text("pan-state") == "46/2/MMRCMMRMKMRM/0/0"
     }
     _ = host.performAccessiblePress(find("replace")!)
     until("replacement") { find("other") != nil }
     send(.leftMouseUp, center.x, y: center.y)
     _ = host.performAccessiblePress(find("other")!)
     until("only the explicit press and no stale release") {
-      text("edges") == "DUDMUDM/2" && text("pan-state") == "46/2/MMRCMMRMKMRM/0/0"
+      text("edges") == "DHUDMUDM/2" && text("pan-state") == "46/2/MMRCMMRMKMRM/0/0"
     }
     let prefix = checkCursor("paragraph", 8, .arrow)
     let moved = checkCursor("paragraph", 48, .pointingHand)
@@ -295,14 +296,14 @@ extension ExactMacAppDelegate {
     host.updatePointerTarget(windowPoint: divider)
     guard host.currentCursor == .resizeLeftRight else { fatalError("missing exposed cursor") }
     send(.leftMouseDown, 70, y: y)
-    until("capture before toolbar") { text("edges") == "DUDMUDMB/2" }
+    until("capture before toolbar") { text("edges") == "DHUDMUDMB/2" }
     window.toolbar = NSToolbar(identifier: "navigation")
     window.layoutIfNeeded()
     guard !window.contentLayoutRect.contains(divider),
       host.hitTest(host.superview!.convert(divider, from: nil)) === strip
     else { fatalError("toolbar did not cover the divider") }
     send(.leftMouseUp, 70, y: y)
-    until("release under toolbar") { text("edges").hasPrefix("DUDMUDMBE") }
+    until("release under toolbar") { text("edges").hasPrefix("DHUDMUDMBE") }
     _ = host.performAccessiblePress(find("other")!)
     until("press after toolbar") { text("edges").hasSuffix("/3") }
     NSCursor.crosshair.push()
@@ -314,7 +315,7 @@ extension ExactMacAppDelegate {
       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
       context: nil, eventNumber: 1, clickCount: 1, pressure: 0.5)!
     let captured = host.pointerInput.route(host, down)
-    guard !cursor, !captured, text("edges") == "DUDMUDMBE/3" else {
+    guard !cursor, !captured, text("edges") == "DHUDMUDMBE/3" else {
       fatalError(
         "toolbar hit reached content, cursor=\(cursor) capture=\(captured) \(text("edges"))")
     }

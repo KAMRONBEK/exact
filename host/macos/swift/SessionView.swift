@@ -42,7 +42,7 @@ final class SessionView: SessionViewBase {
   var fieldFocus: (node: UInt32, generation: UInt32, ending: Bool)?
   let interest = MacInterest()
   var liveRegions = MacLiveRegions()
-  var hoveredNode: UInt32?
+  var hoverPath = MacHoverPath()
   var currentCursor: NSCursor = .arrow
   let pointerInput = AppPointerInput()
   var scrollReportsStorage, fieldStorage, transportStorage, callsStorage: AnyObject?
@@ -70,6 +70,7 @@ final class SessionView: SessionViewBase {
   var externalLinks = AppExternalLinks()
   var installedColourScopes: Set<UInt32> = []
   var hiddenByScene: Set<UInt32> = []
+  var pendingContextMenu: (request: UInt64, retry: (() -> Void)?)?
   var lastContextMenuItems:
     [(title: String, nodeId: UInt32, enabled: Bool, destructive: Bool, checked: Bool)] = []
   let appHandle: UnsafeMutableRawPointer?
@@ -81,6 +82,7 @@ final class SessionView: SessionViewBase {
   var isWindowKey = false {
     didSet {
       if !isWindowKey {
+        pendingContextMenu = nil
         editorIdle = AppEditorIdle()
         interest.update(self, nil, keyboard: true)
         openingKeys.cancel()
@@ -201,6 +203,7 @@ final class SessionView: SessionViewBase {
       matching: [.keyDown, .leftMouseDown, .rightMouseDown]
     ) { [weak self] event in
       guard let self else { return event }
+      pendingContextMenu = nil
       if event.window === window { editorIdle.activity() }
       flushPendingFocusOut()
       // Only AppKit-supplied windows lack our sendEvent override.
@@ -482,6 +485,7 @@ final class SessionView: SessionViewBase {
           scrollGeometry.schedule(self)
           drainAppHostCommands(self, session, ack)
           refreshAppSelection(self)
+          pendingContextMenu?.retry?()
         }
       }
       drainClipboardWrites(self)

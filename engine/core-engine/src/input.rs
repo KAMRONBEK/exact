@@ -11,24 +11,10 @@ mod kinds;
 mod media;
 #[cfg(exact_geometry_observers)]
 pub(crate) mod observations;
+mod windows;
 #[cfg(exact_native)]
 pub(crate) use kinds::native_kind;
-
-/// Clock batches project each turn immediately but issue window intents together.
-#[derive(Default)]
-pub(super) struct WindowCommit {
-    routed: bool,
-    reset: bool,
-    opened: Vec<(String, Option<String>, bool)>,
-}
-
-impl WindowCommit {
-    pub(super) fn append(&mut self, next: Self) {
-        self.routed |= next.routed;
-        self.reset |= next.reset;
-        self.opened.extend(next.opened);
-    }
-}
+pub(crate) use windows::WindowCommit;
 
 #[cfg(not(exact_core_no_std))]
 pub(super) fn field_kind(action: &FieldAction) -> EventKind {
@@ -318,10 +304,9 @@ where
         kind: exact_scene::NativeEvent,
     ) -> Option<SlotId> {
         use exact_scene::NativeEvent as E;
-        // Finishing an existing drag needs the original mount, even under a modal.
+        // Finishing a drag or hover needs the original mount, even under a modal.
         let finish = match kind {
-            E::DragEnd => Some(EventKind::Dragend),
-            E::LocalLeave => Some(EventKind::Dragleave),
+            E::DragEnd | E::LocalLeave | E::HoverLeave => native_kind(kind),
             // Sound goes on behind a modal.
             #[cfg(any(not(exact_core_product), exact_audio_reports))]
             E::Play | E::Pause | E::Ended | E::MediaError | E::TimeUpdate | E::DurationChange => {
@@ -745,9 +730,15 @@ where
         let Some(event_kind) = native_kind(kind) else {
             return self.dispatch_native_size(target, request, value);
         };
-        let listener = || {
-            self.live_native_slot(target, true)
-                .filter(|&id| session.handler(id, event_kind).is_some())
+        let listener = |event| {
+            let slot = if event == EventKind::Dragleave
+                || matches!(kind, NativeEvent::HoverLeave | NativeEvent::DragEnd)
+            {
+                session.shown_target(&self.view.numbers, target.node, target.generation)
+            } else {
+                self.live_native_slot(target, true)
+            };
+            slot.filter(|&id| session.handler(id, event).is_some())
         };
         match kind {
             NativeEvent::Navigate => {
@@ -822,12 +813,7 @@ where
                     return Verdict::AppRefused;
                 }
                 let delivery = |event| {
-                    let id = if event == EventKind::Dragleave {
-                        session.shown_target(&self.view.numbers, target.node, target.generation)?
-                    } else {
-                        self.live_native_slot(target, true)?
-                    };
-                    session.handler(id, event)?;
+                    let id = listener(event)?;
                     let reader = session.reader();
                     let row = reader.get(id)?;
                     let payload = crate::native::local_drop(&row.properties, value, event)?;
@@ -850,12 +836,7 @@ where
                 if request != 0 || !value.is_empty() {
                     return Verdict::AppRefused;
                 }
-                let slot = if kind == NativeEvent::DragStart {
-                    self.live_native_slot(target, true)
-                } else {
-                    session.shown_target(&self.view.numbers, target.node, target.generation)
-                };
-                let Some(id) = slot.filter(|&id| session.handler(id, event_kind).is_some()) else {
+                let Some(id) = listener(event_kind) else {
                     return Verdict::Dropped;
                 };
                 self.deliver_action(id, event_kind, None, writes)
@@ -873,6 +854,10 @@ where
                     Some((k, n)) => (Some(k), n.node_type == NodeType::Image as u8),
                     None => (None, false),
                 };
+                #[cfg(exact_android_frames)]
+                if node == Some(Kind::WebView) && self.stale_document(kind, target, value) {
+                    return Verdict::Dropped;
+                }
                 // An earlier timer can change the source or close a dialog in this turn.
                 #[cfg(exact_android_image_events)]
                 if image
@@ -919,7 +904,7 @@ where
             }
             #[cfg(any(not(exact_core_product), exact_composition))]
             NativeEvent::MarkedInput | NativeEvent::CompositionEnd => {
-                let Some(id) = listener() else {
+                let Some(id) = listener(event_kind) else {
                     return Verdict::Dropped;
                 };
                 if !matches!(
@@ -1009,7 +994,7 @@ where
                 let Some(record) = record else {
                     return Verdict::AppRefused;
                 };
-                match listener() {
+                match listener(event_kind) {
                     Some(id) => self.deliver_action(id, event_kind, Some(record), writes),
                     None => Verdict::Dropped,
                 }
@@ -1029,7 +1014,7 @@ where
                 self.deliver_key(id, EventKind::Key, event, writes)
             }
             NativeEvent::HoverEnter | NativeEvent::HoverLeave => {
-                let Some(id) = listener() else {
+                let Some(id) = listener(event_kind) else {
                     return Verdict::Dropped;
                 };
                 let entered = kind == NativeEvent::HoverEnter;
@@ -1270,95 +1255,6 @@ where
             }
         }
         Verdict::Accepted
-    }
-
-    pub(super) fn project_changes(&mut self, slots: &[SlotsId], offset_only: bool) -> WindowCommit {
-        self.project_window(self.router_changed(slots), offset_only)
-    }
-
-    pub(super) fn router_changed(&self, slots: &[SlotsId]) -> bool {
-        ROUTES && self.plan.router.is_some_and(|id| slots.contains(&id))
-    }
-
-    pub(super) fn project_window(&mut self, routed: bool, offset_only: bool) -> WindowCommit {
-        if routed {
-            self.reproject(self.window.split_geometry());
-        }
-        let session = self.session.as_mut().expect("committed session");
-        #[cfg(feature = "display-list-seek")]
-        let display = self.window.display_list_seek;
-        #[cfg(not(feature = "display-list-seek"))]
-        let display = false;
-        if const { SELECT & WINDOWS != 0 && !Self::HOST_REVEALS }
-            && !display
-            && !session.hostless_lists()
-        {
-            for (_, args) in
-                session.drain_command_overloads(|name, n| name == "scrollIntoView" && n == 7)
-            {
-                if let [id, key, _, _, _, _, _] = args.as_slice() {
-                    let Some(list_id) = id.as_str() else { continue };
-                    self.view.forget_frames();
-                    let _ = session.seek_window_by_id(list_id, key);
-                }
-            }
-        }
-        let commands = session.drain_named_commands("openWindow");
-        let mut opened = Vec::new();
-        for args in commands {
-            if let Some(url) = args.first().and_then(Value::as_str) {
-                let reuse_override = args.get(1).and_then(Value::as_bool);
-                let (target_id, reuse) =
-                    Self::window_target(session, &self.window, url, reuse_override)
-                        .unwrap_or((None, reuse_override.unwrap_or(false)));
-                opened.push((url.to_owned(), target_id, reuse));
-            }
-        }
-        if offset_only {
-            self.view.status.scrolled(session.core());
-        } else {
-            self.view.status.changed(routed);
-        }
-        WindowCommit {
-            routed,
-            reset: session.take_did_reset() && self.record_reset(),
-            opened,
-        }
-    }
-
-    fn collect_surface_messages(&mut self) {
-        let Some(session) = self
-            .session
-            .as_mut()
-            .filter(|session| !session.commands().is_empty())
-        else {
-            return;
-        };
-        for (_, args) in
-            session.drain_command_overloads(|name, arity| name == "postMessage" && arity == 2)
-        {
-            if let (Some(text), Some(target)) = (args[0].as_str(), args[1].as_str()) {
-                self.window.surface_messages.push(crate::SurfaceMessage {
-                    target: target.to_owned(),
-                    text: text.to_owned(),
-                });
-            }
-        }
-    }
-
-    pub(super) fn apply_changes(&mut self, windows: WindowCommit) {
-        self.collect_surface_messages();
-        if windows.routed {
-            self.sync_window_target();
-        }
-        if windows.reset {
-            self.broadcast_auth_fence_if_attached();
-        }
-        for (url, target_id, reuse) in windows.opened {
-            self.push_open_intent(url, target_id, reuse);
-        }
-        #[cfg(all(exact_native, not(exact_core_no_std)))]
-        self.collect_dialog_commands();
     }
 
     /// Live views renewed in place by row rebinding since the previous read.

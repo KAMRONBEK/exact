@@ -746,7 +746,7 @@ id = "dev.refused"
 layer = "cli"
 class = "environment"
 severity = "error"
-title = "The development launcher could not start or reach its target"
+title = "`exact dev` could not build or launch the app"
 rule = """
 `exact dev` could not bind its local port, build the app, resolve an eligible
 simulator, or launch the requested host. Read the message and fix, then retry.

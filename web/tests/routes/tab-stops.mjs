@@ -71,6 +71,7 @@ const recovery = {
     await stop(p,'toolbar','Underline');
   },
   async 'tab removed then neighbour disabled'(p) {
+    await p.evaluate(`document.querySelectorAll('[role=tab]').forEach(n=>n.setAttribute('aria-controls','shared'))`);
     await focus(p,'one');
     await key(p,'ArrowRight','two');
     await key(p,'Enter','three');
@@ -91,18 +92,51 @@ const recovery = {
     await key(p,'ArrowLeft','one');
     await stop(p,'tablist','one');
   },
+  async 'replacement keeps focus for the next arrow'(p) {
+    await focus(p,'one');
+    await p.evaluate(`${node('replace')}.click()`);
+    assert.equal(await active(p),'new-one');
+    await stop(p,'tablist','new-one');
+    await key(p,'ArrowRight','two');
+    assert.equal(await selected(p),'new-one');
+  },
+  async 'replacement keeps the Tab stop while focus is elsewhere'(p) {
+    await focus(p,'after');
+    await stop(p,'tablist','one');
+    await p.evaluate(`${node('replace')}.click()`);
+    await stop(p,'tablist','new-one');
+    assert.equal(await active(p),'after');
+  },
+  async 'a panel must identify one tab before and after replacement'(p) {
+    const one=node('one'), two=node('two');
+    const share=id=>`${one}.setAttribute('aria-controls','${id}')`;
+    await p.evaluate(`${two}.setAttribute('aria-controls','details')`);
+    for(const [from,to] of [['details','other'],['other','details'],['other details','other']]){
+      await p.evaluate(share(from));
+      await focus(p,'two');
+      await p.evaluate(`${share(to)};${two}.replaceWith(${two}.cloneNode(true))`);
+      assert.equal(await active(p),'three',`sibling controls "${from}" then "${to}"`);
+    }
+  },
+  async 'a declared reference names one panel before it mounts'(p) {
+    const two=node('two');
+    const reference=id=>`${two}.dataset.exactRefAriaControls='${id}'`;
+    for(const [from,to,expected] of [[' details ','details','two'],[' ',' ','three'],['a b','a b','three']]){
+      await focus(p,'two');
+      await p.evaluate(reference(from));
+      await p.evaluate(`${two}.replaceWith(${two}.cloneNode(true));${reference(to)}`);
+      assert.equal(await active(p),expected,`declared "${from}" then "${to}"`);
+    }
+  },
   async 'late list uses its previous order and leaves other groups alone'(p) {
-    await p.evaluate(`(()=>{
-      const late=document.createElement('div');
-      late.role='tablist';
-      for(const id of ['a','b','c','d']){
-        const button=document.createElement('button');
-        button.role='tab';button.dataset.testid=id;button.textContent=id;
-        late.append(button);
-      }
-      document.body.append(late);
-    })()`);
+    const buttons=['a','b','c','d'].map(id=>
+      `<button role="tab" data-testid="${id}" data-exact-ref-aria-controls="panel-${id}">${id}</button>`);
+    const list=`<div role="tablist">${buttons.join('')}</div>`;
+    await p.evaluate(`document.body.insertAdjacentHTML('beforeend',${JSON.stringify(list)})`);
     await focus(p,'b');
+    await p.evaluate(`${node('b')}.replaceWith(${node('b')}.cloneNode(true))`);
+    assert.equal(await active(p),'b');
+    assert.equal(await index(p,'b'),'0');
     await p.evaluate(`${node('a')}.remove();${node('b')}.remove();${node('c')}.ariaDisabled='true'`);
     assert.equal(await active(p),'d');
     assert.equal(await p.evaluate(`${node('d')}.tabIndex`),0);
@@ -975,6 +1009,8 @@ export function tabStopTests({test,tab,afterAll}) {
   }
   test('tab lists release focus bytes stay under the ceiling',async()=>{
     await (built??=fixtures());
+    const plain=readFileSync(join(output,'local-fragment-recovery','release','index.html'),'utf8');
+    assert.ok(!plain.includes('aria-controls'),'a list without panels omits panel recovery');
     const {tab_focus:{brotli:ceiling}}=Bun.TOML.parse(
       readFileSync(new URL('../../ratchets/tab_focus.toml',import.meta.url),'utf8'));
     const brotli=body=>brotliCompressSync(body,{params:{

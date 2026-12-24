@@ -57,7 +57,7 @@ Set the oldest macOS the app supports in `host.macos.minimumOS`. The default is 
 exact build macos
 ```
 
-The build writes an ad hoc signed app bundle, `.exact/build/macos/<name>.app`, which runs on the Mac that built it.
+The build writes an ad hoc signed app bundle, `.exact/build/macos/<name>.app`, which runs on the Mac that built it. Its icon is the largest PNG in `icons` of `app.json`, taking one with the `any` purpose first. macOS 26 and later round the corners of a full square. Earlier versions show the picture as drawn.
 
 To share the app, build a release signed with a Developer ID and notarize it:
 

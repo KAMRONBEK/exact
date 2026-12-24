@@ -766,7 +766,7 @@ fn is_attr_assignment_line(s: &str) -> bool {
     let bytes = s.as_bytes();
     let mut i = 0usize;
     if s.starts_with('-') {
-        return crate::lex_raw::vendor_attr_dashes(s, 0).is_some();
+        return crate::lex_raw::vendor_attr_len(s, 0).is_some();
     }
     if bytes
         .first()

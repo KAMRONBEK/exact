@@ -44,6 +44,9 @@ component App:
     describe("drag", e)
   action edge(name: string):
     edges = edges + name
+  action hoverDrag(entered: bool):
+    if entered && clicks == 0:
+      edges = edges + "H"
   action replace:
     replaced = true
   action start(e: PointerEvent):
@@ -84,7 +87,7 @@ component App:
       if replaced:
         button "Other" pointerup=edge("O") press=click width=140 height=36 testId="other"
       else:
-        button "Drag" pan=shift panrelease=lift pointerdown=edge("D") pointermove=edge("M") pointerup=edge("U") press=click width=140 height=36 testId="drag"
+        button "Drag" hover=hoverDrag pan=shift panrelease=lift pointerdown=edge("D") pointermove=edge("M") pointerup=edge("U") press=click width=140 height=36 testId="drag"
       row height=36:
         button "Replace" press=replace testId="replace"
         button "Pick" press=describe("pick") testId="pick" width=100

@@ -118,17 +118,9 @@ extension SessionView {
     defer { batchRecycleAllowed = nil }
     let recyclePlan = prepareMacRowRecycle(snapshot, revision, removed)
     // Send leave while the retiring hover target still belongs to the displayed revision.
-    if let hov = hoveredNode, let session, let hNode = snapshot.node(hov),
-      (hNode.flags & SceneFlag.nativeHover) != 0,
-      (hNode.flags & SceneFlag.disabled) == 0, !snapshot.inert(hov)
-    {
-      let removedInWhole = whole && !revision.nodes.contains(where: { $0.node == hov })
-      if removed.contains(hov) || appRowRecycleContainsOld(recyclePlan, hov) || removedInWhole {
-        hoveredNode = nil
-        let hTarget = ExactSceneTarget(
-          revision: snapshot.header.revision, node: hov, generation: hNode.generation)
-        _ = postAppNativeEvent(session, hTarget, 8, "", snapshot)
-      }
+    leaveHover { hov in
+      removed.contains(hov) || appRowRecycleContainsOld(recyclePlan, hov)
+        || (whole && !revision.nodes.contains { $0.node == hov })
     }
     var transitions = MacTransitions(self, snapshot, revision)
     var focusTopologyChanged = whole || !removed.isEmpty || macTabRanksChanged(revision, snapshot)
@@ -313,7 +305,6 @@ extension SessionView {
     var toDetach: [NSView] = []
     toDetach.reserveCapacity(batchSize)
     for id in retiring.reversed() {
-      if hoveredNode == id { hoveredNode = nil }
       if fieldFocus?.node == id { fieldFocus = nil }
       retireAppBoxShadow(self, id)
       guard let view = retireView(id, detach: !batchRetire, recycle: recycle) else { continue }

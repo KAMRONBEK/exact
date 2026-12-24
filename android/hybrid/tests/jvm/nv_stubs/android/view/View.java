@@ -162,8 +162,14 @@ public class View {
     }
     public Runnable frameForTest;
     public void setWillNotDraw(boolean value) {}
-    public void setPivotX(float value) {}
-    public void setPivotY(float value) {}
+    private float pivotX, pivotY;
+    public void setPivotX(float value) { pivotX = value; }
+    public void setPivotY(float value) { pivotY = value; }
+    public float getPivotX() { return pivotX; }
+    public float getPivotY() { return pivotY; }
+    public void setTranslationX(float value) {}
+    public void setTranslationY(float value) {}
+    public void setLayerType(int type, android.graphics.Paint paint) {}
     public void layout(int l, int t, int r, int b) {
         setPositionForTest(l, t);
         setSizeForTest(r - l, b - t);

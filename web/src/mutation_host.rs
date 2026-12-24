@@ -96,6 +96,24 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
     ] {
         runtime.push_str(part);
     }
+    if crate::expr::Helper::Custom.needed(plan) {
+        let bind = "if(node.getAttribute('style')!==value)node.setAttribute('style',value);";
+        let ordinary = if census.sdui_document {
+            "$sduiStyle(node,value,hostStyles[site]);"
+        } else {
+            bind
+        };
+        runtime.patch(
+            bind,
+            &format!(
+                "if(node._customAttrs)$customStyle(node,value,hostStyles[site]);else {ordinary}"
+            ),
+        )?;
+        runtime.patch(
+            "node._hostStyleRevision=hostStyleRevision;\n        node.setAttribute('style',value+node._hostStyleSuffix);",
+            "hostReturnStyle(node);",
+        )?;
+    }
     let components = !plan.component_uses.is_empty();
     let callers = |t| {
         crate::routes::select_template(t, "mounted-caller", components && census.session_selection)

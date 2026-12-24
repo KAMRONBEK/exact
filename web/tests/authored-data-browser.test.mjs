@@ -27,7 +27,7 @@ beforeAll(async () => {
         expect(answer, 'a request has a declared reply').toBeDefined();
         return Response.json(await answer.promise);
       }
-      if (!/^((false|true)-(8|64)-(0|1)-false|(resource|refused-recovery)-(false|true)|cache-(false|true)-(1|2)|(snapshot-constant|snapshot-constant-seeded|input|plain-input|aggregate|aggregate-single|aggregate-many|projected-record|projected-record-cold|window-input|plain-window-input)-(false|true))$/.test(fixture)) {
+      if (!/^((false|true)-(8|64)-(0|1)-false|(resource|property|refused-recovery)-(false|true)|cache-(false|true)-(1|2)|(snapshot-constant|snapshot-constant-seeded|input|plain-input|aggregate|aggregate-single|aggregate-many|projected-record|projected-record-cold|window-input|plain-window-input)-(false|true))$/.test(fixture)) {
         return new Response('', { status: 404 });
       }
       let html = await Bun.file(join(root, fixture, 'site/index.html')).text();
@@ -208,6 +208,7 @@ async function resourcePage(development, pending, seed = '', fixture = 'resource
     `[...document.querySelectorAll('*')].some(node => node.exact?.${field}.length >= ${count})`);
   await settled('work', 3);
   return {
+    ink: () => evaluate("getComputedStyle(document.querySelector('[data-testid=pane]')).getPropertyValue('--ink')"),
     delivered: count => settled('deliveries', count),
     verdict: () => evaluate("[...document.querySelectorAll('*')].find(node=>node.exact?.deliveries).exact.deliveries.at(-1).verdict"),
     pending: () => evaluate('document.querySelector(\'[data-testid="pending"]\').textContent'),
@@ -514,6 +515,15 @@ for (const development of modes) {
     expect(await read(live)).toEqual(coldAfter);
   });
 
+  test(`an invalid custom property leaves the resource available (development=${development})`, async () => {
+    const [answer, pause, resume] = Array.from({ length: 3 }, () => Promise.withResolvers());
+    const page = await resourcePage(development, { answer: [answer], pause: [pause], resume: [resume] }, '', 'property');
+    answer.resolve('red\0blue');
+    await page.delivered(1);
+    expect(await page.reading()).toEqual(['ready', 'present', null]);
+    expect(await page.ink()).toBe('');
+  });
+
   test(`a refused resource value stays out and a fresh reply sets the attribute (development=${development})`, async () => {
     const [refused, accepted, pause, resume] = Array.from({ length: 4 }, () => Promise.withResolvers());
     const page = await resourcePage(development, { answer: [refused, accepted], pause: [pause], resume: [resume] });
@@ -533,6 +543,7 @@ for (const development of modes) {
     accepted.resolve('warmer');
     await delivered(4);
     expect(await reading()).toEqual(['ready', 'present', 'warmer']);
+    expect(await page.ink()).toBe('warmer');
   });
 
   test(`a refused resource recovery records the refusal (development=${development})`, async () => {
@@ -575,4 +586,221 @@ test('the resource check detects a refused value kept by the release turn', asyn
   expect(await page.reading()).toEqual(['ready', 'empty', null]);
   pause.resolve(true);
   resume.resolve(true);
+});
+
+for (const development of modes) test(`custom properties reach a linked stylesheet, development=${development}`, async () => {
+  const site = join(root, `slider-${development}`, 'site');
+  const html = await Bun.file(join(site, 'index.html')).text();
+  const server = Bun.serve({
+    hostname: '127.0.0.1', port: 0,
+    fetch(request) {
+      const {pathname, search} = new URL(request.url);
+      if (pathname !== '/') return new Response(Bun.file(join(site, pathname)));
+      const document = search ? html.replace('--slider-progress:42%', '--slider-progress:42%;--ink:red;position:fixed') : html;
+      return new Response(document, {headers: {'content-type': 'text/html'}});
+    },
+  });
+  routeServers.push(server);
+  const open = async (cold, seed = '') => {
+    const page = await tab();
+    if (cold) await page.send('Emulation.setScriptExecutionDisabled', {value: true});
+    await page.send('Page.navigate', {url: server.url.href + seed});
+    await fixtureReady(page, 'slider', "document.readyState==='complete' && !!document.querySelector('[data-testid=slider]')");
+    return page.evaluate;
+  };
+  const read = evaluate => evaluate(`(() => {
+    const el = document.querySelector('[data-testid=slider]'), style = getComputedStyle(el);
+    return [style.getPropertyValue('--slider-progress'), el.firstElementChild.offsetWidth,
+      style.getPropertyValue('--ink'), el.style.position, style.getPropertyValue('--ratio'), el.dataset.tone];
+  })()`);
+  const start = ['42%', 84, '', '', '1.25', '42'];
+  expect(await read(await open(true))).toEqual(start);
+  expect((await read(await open(true, '?unchecked')))[3]).toBe('fixed');
+  const evaluate = await open(false);
+  expect(await read(evaluate)).toEqual(start);
+  await evaluate(`{
+    const style = document.querySelector('[data-testid=slider]').style;
+    style.setProperty('--external','keep');
+    style.setProperty('--ratio','2');
+  }`);
+  await evaluate("document.querySelector('button').click()");
+  expect(await read(evaluate)).toEqual(['75%', 180, 'blue', '', '2', '75']);
+  await evaluate("document.querySelectorAll('button')[1].click()");
+  expect(await read(evaluate)).toEqual(['', 20, '', '', '2', '0']);
+  expect(await evaluate("document.querySelector('[data-testid=slider]').style.getPropertyValue('--external')")).toBe('keep');
+  if (development) {
+    await evaluate("document.querySelector('button').click()");
+    expect(await evaluate(`(() => {
+      const node = document.querySelector('[data-testid=slider]');
+      document.body.sessionHost.setTokens({[node.dataset.site]:'height:16px;'}, document.body.exactInspector?.sites ?? []);
+      return [node.offsetHeight, getComputedStyle(node).getPropertyValue('--slider-progress')];
+    })()`)).toEqual([16, '75%']);
+  }
+});
+
+async function propertyPage(name, selector, {path = '/', cold = false, init} = {}) {
+  const site = join(root, name, 'site');
+  const headers = name.startsWith('surface') ? {
+    'Content-Security-Policy': (await Bun.file(join(site, 'sdui-csp.json')).json()).policies['index.html'],
+  } : {};
+  const shell = name === 'shell' && (await Bun.file(join(site, 'routes.json')).json())
+    .find(row => row.pattern === '/items/:id').document;
+  const server = Bun.serve({
+    hostname: '127.0.0.1', port: 0,
+    fetch(request) {
+      const {pathname} = new URL(request.url);
+      const file = pathname === path ? shell || 'index.html' : pathname === '/order' ? 'order/index.html' : pathname;
+      return new Response(Bun.file(join(site, file)), {headers: pathname === path ? headers : {}});
+    },
+  });
+  routeServers.push(server);
+  const page = await tab();
+  if (init) {
+    await page.send('Page.enable');
+    await page.send('Page.addScriptToEvaluateOnNewDocument', {source: init});
+  }
+  if (cold) await page.send('Emulation.setScriptExecutionDisabled', {value: true});
+  await page.send('Page.navigate', {url: new URL(path, server.url).href});
+  await fixtureReady(page, name, `document.readyState==='complete' && !!document.querySelector('${selector}')`);
+  return page;
+}
+
+test('a custom property alone selects the host inset', async () => {
+  const {evaluate} = await propertyPage('inset', '[data-testid=pane]', {cold: true});
+  const read = selector => `getComputedStyle(document.querySelector('${selector}')).getPropertyValue('--window-top').trim()`;
+  expect(await evaluate(read('[data-testid=pane]'))).toBe('0px');
+  for (const fixture of ['fixed-edge', 'live-inset', 'named-edge']) {
+    const live = await propertyPage(fixture, 'button');
+    expect(await live.evaluate(read('button'))).toBe('23px');
+    await live.evaluate("document.querySelector('button').click()");
+    expect(await live.evaluate(read('button'))).toBe('0px');
+  }
+});
+
+async function checkGradient({evaluate}) {
+  expect(await evaluate(`(() => {
+    const input = document.querySelector('input');
+    // Resolve the native track's background on the input with the same variables.
+    const track = [...document.styleSheets].flatMap(sheet => [...sheet.cssRules])
+      .flatMap(rule => [...rule.cssRules ?? []]).find(rule => rule.selectorText?.includes('::-webkit-slider-runnable-track'));
+    input.style.background = track.style.background;
+    const style = getComputedStyle(input);
+    return [style.getPropertyValue('--progress'), style.backgroundImage.includes('linear-gradient')];
+  })()`)).toEqual(['42', true]);
+}
+
+test('an authored progress value leaves the range gradient intact', async () => {
+  await checkGradient(await propertyPage('range', 'input'));
+});
+
+for (const name of ['large', 'surface-repeated']) test(`${name} removes a conditional style on the first action`, async () => {
+  const read = page => page.evaluate(`[...document.querySelectorAll('main>div')].flatMap(node=>{
+    const style=getComputedStyle(node), n=style.getPropertyValue('--n');
+    return n ? [[node.offsetWidth,style.opacity,n]] : [];
+  })`);
+  const initial = Array(50).fill([32, '0.5', '1']);
+  expect(await read(await propertyPage(name, 'button', {cold: true}))).toEqual(initial);
+  const page = await propertyPage(name, 'button');
+  expect(await read(page)).toEqual(initial);
+  await page.evaluate(`{
+    document.querySelector('main>div').style.setProperty('--n','9');
+    document.querySelector('button').click();
+  }`);
+  expect(await read(page)).toEqual([[32, '1', '9'], ...Array(49).fill([32, '1', '1'])]);
+  if (name === 'surface-repeated') {
+    expect(await page.evaluate("document.querySelector('main>div').className")).toBe('');
+  }
+});
+
+test('the URL shell publishes its actual path parameter', async () => {
+  const page = await propertyPage('shell', '[data-testid=pane]', {path: '/items/rose'});
+  expect(await page.evaluate("getComputedStyle(document.querySelector('[data-testid=pane]')).getPropertyValue('--item')")).toBe('rose');
+});
+
+test('one custom property rule applies in HTML and on every live write', async () => {
+  const expected = [...Array(11).fill(''), 'green', "'ok!;'", 'fn(!)', 'a\\!'];
+  for (const cold of [true, false]) {
+    const {evaluate} = await propertyPage('values', 'button', {cold});
+    const read = () => evaluate(`[...document.querySelectorAll('main>div')].map(n=>
+      n.style.position || n.style.getPropertyValue('--ink'))`);
+    expect(await read()).toEqual(expected);
+    if (cold) {
+      // Inspect the source attribute too. CSSOM alone can hide a refused declaration.
+      expect(await evaluate("[...document.querySelectorAll('main>div')].map(n=>n.getAttribute('style'))"))
+        .toEqual(expected.map(value => value ? `--ink:${value};` : null));
+      continue;
+    }
+    const toggle = () => evaluate("document.querySelector('button').click()");
+    await toggle();
+    expect(await read()).toEqual(expected.map(() => 'blue'));
+    await toggle();
+    expect(await read()).toEqual(expected);
+  }
+});
+
+test('a viewport list adopts unchanged properties without a first write', async () => {
+  const {evaluate} = await propertyPage('viewport', 'button', {init: `
+    window.writes = 0;
+    const set = CSSStyleDeclaration.prototype.setProperty;
+    CSSStyleDeclaration.prototype.setProperty = function(name, ...args) {
+      if (name === '--n') writes++;
+      return set.call(this, name, ...args);
+    };
+  `});
+  expect(await evaluate("[...document.querySelectorAll('div')].map(n => n.style.getPropertyValue('--n')).filter(Boolean)"))
+    .toEqual(Array.from({length: 10}, (_, i) => String(i)));
+  expect(await evaluate('writes')).toBe(0);
+});
+
+test('a sibling route keeps the range gradient and updates its own properties', async () => {
+  const page = await propertyPage('split', 'input');
+  await page.evaluate("window.start=document;document.querySelector('a').click()");
+  await fixtureReady(page, 'order', "!!document.querySelector('[data-testid=pane] input')");
+  await checkGradient(page);
+  expect(await page.evaluate(`(() => {
+    const pane=document.querySelector('[data-testid=pane]'), read=()=>getComputedStyle(pane).getPropertyValue('--qty');
+    const initial=read();
+    pane.querySelector('button').click();
+    return [window.start===document,initial,read()];
+  })()`)).toEqual([true, '1', '2']);
+});
+
+for (const name of ['surface', 'surface-dev']) test(`${name} preserves static and live styles with custom properties`, async () => {
+  const {evaluate} = await propertyPage(name, 'button');
+  const read = () => evaluate(`(() => {
+    const pane = document.querySelector('[data-testid=pane]');
+    return [pane.offsetWidth, pane.offsetHeight, getComputedStyle(pane).getPropertyValue('--ink')];
+  })()`);
+  const clip = () => evaluate("getComputedStyle(document.querySelector('[data-testid=clip]')).clipPath");
+  const path = await clip();
+  expect(path.length).toBeGreaterThan(256);
+  expect(await read()).toEqual([100, 40, 'green']);
+  const editing = name === 'surface-dev';
+  if (editing) {
+    await evaluate(`{
+      const pane = document.querySelector('[data-testid=pane]');
+      document.body.sessionHost.setTokens({[pane.dataset.site]:'height:60px;'}, document.body.exactInspector?.sites ?? []);
+    }`);
+    expect(await read()).toEqual([100, 60, 'green']);
+  }
+  await evaluate("document.querySelector('button').click()");
+  expect(await read()).toEqual([200, editing ? 60 : 40, '']);
+  expect(await clip()).toBe(path);
+});
+
+for (const name of ['recycle', 'surface-recycle', 'surface-plain']) test(`${name} drops custom properties owned by the previous row`, async () => {
+  const page = await propertyPage(name, '[data-testid=list]');
+  // The list installs its first window in an animation frame. Only later scrolls reuse rows.
+  await page.evaluate('new Promise(requestAnimationFrame)');
+  await page.evaluate(`{
+    const list=document.querySelector('[data-testid=list]');
+    window.firstRows=new Set([...list.querySelectorAll('*')].filter(n=>n.style.getPropertyValue('--a')));
+    list.scrollTop=4300;
+  }`);
+  await fixtureReady(page, 'recycled rows', "[...firstRows].some(n=>n.isConnected && Number(n.textContent.slice(5)) >= 60)");
+  const next = name === 'surface-plain'
+    ? "n.style.height==='32px'"
+    : "n.style.getPropertyValue('--b')===n.textContent.slice(5)";
+  expect(await page.evaluate(`[...firstRows].filter(n=>n.isConnected).every(n=>
+    !n.style.getPropertyValue('--a') && ${next})`)).toBe(true);
 });

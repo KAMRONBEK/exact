@@ -326,7 +326,10 @@ private fun hitTestNode(
             return true
         }
     }
-    if (EXACT_NATIVE_VIEWS_ENABLED && nativeViewsEnabled && node.kind == KIND_NATIVE_VIEW && node.shownWidth > 0f && effH > 0f) {
+    if (((WEB_FRAMES && node.kind == KIND_FRAME) ||
+            (EXACT_NATIVE_VIEWS_ENABLED && nativeViewsEnabled && node.kind == KIND_NATIVE_VIEW)) &&
+        node.shownWidth > 0f && effH > 0f
+    ) {
         if (!pointInsideRoundedNativeNode(node, nx, ny, effH)) return false
         if (!node.isDisabled) out.nativeViewId = node.id
         out.hitAny = true
@@ -336,7 +339,7 @@ private fun hitTestNode(
     if (!node.hasGesture && !node.isReorderHandle && !node.isScrollable &&
         node.bgColor == 0 && (!EXACT_GRADIENTS_ENABLED || !scene.gradients.isPainted(node.id)) &&
         (!node.isPressable || node.isDisabled) && node.hitPolicy == 0) return false
-    if (EXACT_NATIVE_VIEWS_ENABLED && nativeViewsEnabled &&
+    if ((WEB_FRAMES || (EXACT_NATIVE_VIEWS_ENABLED && nativeViewsEnabled)) &&
         !node.hasGesture && !node.isReorderHandle && !node.isScrollable &&
         (!node.isPressable || node.isDisabled) && node.hitPolicy == 0 &&
         node.shownWidth > 0f && effH > 0f && !pointInsideRoundedNativeNode(node, nx, ny, effH)

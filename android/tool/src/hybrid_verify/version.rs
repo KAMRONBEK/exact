@@ -26,6 +26,28 @@ pub fn hybrid_settings(app: &std::path::Path, play: bool) -> Result<String> {
     Ok(format!("{package}:{fields}:{label}"))
 }
 
+/// Write the app's icon resources under `res`. Return whether `app.json` lists a PNG icon.
+pub fn stage_icon(app: &std::path::Path, res: &std::path::Path) -> Result<bool> {
+    let Some(png) = super::app_manifest(app)?.png_icon(app, "maskable")? else {
+        return Ok(false);
+    };
+    // A launcher shows at least the middle 72 of an adaptive icon's 108 units, so the inset
+    // is a sixth of its side.
+    let adaptive = br#"<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+<background android:drawable="@android:color/white" />
+<foreground><inset android:drawable="@drawable/exact_app_icon" android:inset="16.667%" /></foreground>
+</adaptive-icon>"#;
+    for (folder, name, bytes) in [
+        ("drawable-nodpi", "exact_app_icon.png", &png[..]),
+        ("mipmap-anydpi-v26", "exact_app_icon.xml", adaptive),
+    ] {
+        let write = std::fs::create_dir_all(res.join(folder))
+            .and_then(|()| std::fs::write(res.join(folder).join(name), bytes));
+        write.map_err(|e| format!("stage the app icon: {e}"))?;
+    }
+    Ok(true)
+}
+
 pub(super) struct ApkVersion<'a> {
     pub(super) code: Option<&'a str>,
     pub(super) name: Option<&'a str>,

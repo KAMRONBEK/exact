@@ -147,6 +147,22 @@ def div (a b : F64) : F64 :=
   else if a.mag = 0 then make s 0 0
   else round s (a.mag * 2 ^ 1074) b.mag
 
+/-- The positive root of a nonzero finite binary64 is normal. Scale its
+significand to 53 bits before rounding. The squared significand is an integer
+(`x.sig` has at most 53 bits), so it cannot equal the midpoint squared,
+`m² + m + 1/4`. -/
+def sqrt (x : F64) : F64 :=
+  if x.isNaN then nan
+  else if x.isFinite && x.sig == 0 then x
+  else if x.sign then nan
+  else if x.isInf then x
+  else
+    let e := x.uexp + 1074
+    let p := (x.sig.log2 + e) / 2 - 52
+    let a := x.sig <<< (e - 2 * p)
+    let m := a.sqrt
+    round false ((if m*m + m < a then m+1 else m) <<< p) 1
+
 /-- `a % b` as C's `fmod` (Rust's `%` on `f64`): exact, the sign of `a`.
 Both are integers on one grid, so it is the integer remainder. -/
 def fmod (a b : F64) : F64 :=

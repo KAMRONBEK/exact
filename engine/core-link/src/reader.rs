@@ -62,14 +62,8 @@ pub fn documents(
             // Computed sources can only supply HTML data. They never name bundle files.
             continue;
         };
-        if let Some((header, _)) = src.split_once(',') {
-            if header.eq_ignore_ascii_case("data:text/html")
-                || header.eq_ignore_ascii_case("data:text/html;charset=utf-8")
-                || header.eq_ignore_ascii_case("data:text/html;base64")
-                || header.eq_ignore_ascii_case("data:text/html;charset=utf-8;base64")
-            {
-                continue;
-            }
+        if html_data(src) {
+            continue;
         }
         let path = src
             .strip_prefix("app:/")
@@ -154,7 +148,10 @@ fn frame<'a>(
                 .iter()
                 .any(|key| PropId::from_name(key) == Some(prop)) =>
             {
-                return Err(refuse("cannot use browser or partition settings"));
+                return Err(refuse(&format!(
+                    "cannot use browser or partition settings. Remove `{}`",
+                    prop.name()
+                )));
             }
             _ => {}
         }
@@ -206,4 +203,65 @@ fn bundled_source(plan: &Plan, node: exact_plan::NodesRow) -> Result<&str, Strin
     }
     page.src
         .ok_or_else(|| "The bundled page requires a literal source.".into())
+}
+
+fn html_data(src: &str) -> bool {
+    src.split_once(',').is_some_and(|(header, _)| {
+        header.eq_ignore_ascii_case("data:text/html")
+            || header.eq_ignore_ascii_case("data:text/html;charset=utf-8")
+            || header.eq_ignore_ascii_case("data:text/html;base64")
+            || header.eq_ignore_ascii_case("data:text/html;charset=utf-8;base64")
+    })
+}
+
+pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), String> {
+    use exact_core_plan::{binding_closed_values, node_bindings, BindingKey};
+    let refuse = |reason: &str| format!("Android iframe {reason}.");
+    frame(plan, node, &[Load], refuse)?;
+    for b in node_bindings(plan, &node) {
+        if b.is_prop(PropId::Sandbox) && !matches!(b.direct_text(plan), Some("" | "allow-scripts"))
+        {
+            return Err(refuse(r#"requires sandbox="" or sandbox="allow-scripts""#));
+        }
+        if b.is_prop(PropId::Src)
+            && binding_closed_values(plan, &b, |v| {
+                let src = v.as_str()?;
+                (html_data(src)
+                    || exact_core_fetch::normalized_request_url(src)
+                        .is_some_and(|url| url.starts_with("https://")))
+                .then_some(())
+            })
+            .is_none()
+        {
+            return Err(refuse(
+                "requires a checked `src`. Use an HTTPS address or a data:text/html page",
+            ));
+        }
+    }
+    Ok(())
+}
+
+// Lowering appends a third argument to iframe posts and emits None for
+// an omitted ignoreCache. Canvas posts have only the text and surface name.
+pub(crate) fn android_command(plan: &Plan) -> Option<String> {
+    for action in plan.actions.iter() {
+        let mut last = None;
+        for op in exact_plan::bytecode::instructions_of(plan.code_at(action.body)).flatten() {
+            if op.op == Opcode::Command {
+                match plan.str(StrId(op.args[0] as u32)) {
+                    "reload" if op.args[1] != 0 && last != Some(Opcode::None) => {
+                        return Some("cannot use `ignoreCache`. Call `reload(id)`".into())
+                    }
+                    "postMessage" if op.args[1] == 3 => {
+                        return Some(
+                            "cannot receive `postMessage`. Remove the call or name a canvas".into(),
+                        )
+                    }
+                    _ => {}
+                }
+            }
+            last = Some(op.op);
+        }
+    }
+    None
 }

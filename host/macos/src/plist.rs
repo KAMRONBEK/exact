@@ -5,6 +5,9 @@ use exact_apple_tool::build::native_views::local::Packages;
 use exact_apple_tool::build::xml_escape;
 use std::fmt::Write;
 
+/// The app's icon under `Resources`.
+pub(crate) const ICON: &str = "ExactAppIcon.icns";
+
 fn string_entry(xml: &mut String, key: &str, value: &str) {
     let key = xml_escape(key);
     let value = xml_escape(value);
@@ -33,6 +36,7 @@ pub(crate) fn render_plan_plist(
     plan: &exact_plan::Plan,
     packages: &Packages,
     digest: Option<&str>,
+    icon: bool,
 ) -> Result<String, String> {
     use exact_plan::BindingKind::Prop;
     use exact_schema::PropId;
@@ -40,6 +44,9 @@ pub(crate) fn render_plan_plist(
     if let Some(digest) = digest {
         let key = "ExactPlanSHA256";
         writeln!(menus, "  <key>{key}</key><string>{digest}</string>").unwrap();
+    }
+    if icon {
+        string_entry(&mut menus, "CFBundleIconFile", ICON);
     }
     if !packages.callbacks.is_empty() {
         menus.push_str("  <key>ExactAuthenticationSchemes</key><array>\n");

@@ -1201,17 +1201,26 @@ extension ExactMacAppDelegate {
     precondition(host.hoveredNode == find("sheet-pad"))
     checkPointer("E")
     precondition(host.currentCursor == .resizeLeftRight)
-    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-      let event = NSEvent.mouseEvent(
+    func padEvent(_ type: NSEvent.EventType) -> NSEvent {
+      NSEvent.mouseEvent(
         with: type, location: point, modifierFlags: [],
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: paneWindow.windowNumber,
         context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 0.5 : 0)!
-      paneWindow.sendEvent(event)
     }
+    paneWindow.sendEvent(padEvent(.leftMouseDown))
+    paneWindow.sendEvent(padEvent(.leftMouseUp))
     let y = Int(pane.convert(point, from: nil).y)
-    checkPointer("ED14/9/\(y)U")
+    let afterMotion = "ED14/9/\(y)U"
+    checkPointer(afterMotion)
     host.updatePointerTarget(windowPoint: .zero)
-    checkPointer("ED14/9/\(y)UL")
+    checkPointer(afterMotion + "L")
+    let down = padEvent(.leftMouseDown)
+    guard !host.routePointer(down, from: window), host.hoveredNode == nil else {
+      fatalError("the covered document handled the sheet's mouse down")
+    }
+    paneWindow.sendEvent(down)
+    paneWindow.sendEvent(padEvent(.leftMouseUp))
+    checkPointer(afterMotion + "LD14/9/\(y)EU")
     button(paneWindow, "All").performClick(nil)
     until("return to all addresses") {
       mounted("address")?.bounds.size == resized && find("recent") == nil

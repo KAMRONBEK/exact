@@ -237,7 +237,7 @@ pub struct Session {
     pub(crate) snapshot_auth_epoch: u64,
     #[cfg(all(exact_native, exact_dialogs))]
     pub(crate) dialogs: dialogs::DialogHostState,
-    #[cfg(any(exact_list_reveals, exact_field_commands))]
+    #[cfg(any(exact_list_reveals, exact_field_commands, exact_android_frames))]
     host_commands: Vec<exact_core_engine::HostCommand>,
     #[cfg(all(exact_native, exact_native_views))]
     pub(crate) live_native_views: BTreeSet<u32>,
@@ -522,7 +522,7 @@ impl Session {
             sent_backdrops: Vec::new(),
             #[cfg(all(exact_native, exact_hrefs))]
             snapshot_auth_epoch,
-            #[cfg(any(exact_list_reveals, exact_field_commands))]
+            #[cfg(any(exact_list_reveals, exact_field_commands, exact_android_frames))]
             host_commands: Vec::new(),
             #[cfg(all(exact_native, exact_dialogs))]
             dialogs: dialogs::DialogHostState {

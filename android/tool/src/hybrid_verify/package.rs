@@ -246,8 +246,9 @@ fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
          ExactPickerHostStubKt CaretStubKt CompositionStubKt FieldLengthStubKt FieldCommandsStubKt ProgressStubKt ChildOrderStubKt MaterialBackdropStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
         FieldSchemeStubKt ExactDynamicPaletteStubKt
          ExactLocalCallsStubKt ExactWallClockStubKt PreferredLanguagesStubKt OffsetWakeStubKt ExactPageStubKt WindowSchemeStubKt MotionPreferenceStubKt KeyboardMotionStubKt
-         ExactNativeViewHostStubKt GrowingFieldStubKt InputEditTextStubKt DeliveryStubKt"
+         ExactNativeViewHostStubKt ExactFrameHostStubKt GrowingFieldStubKt InputEditTextStubKt DeliveryStubKt"
         .split_whitespace()
+        .chain(src.join("ExactFrameHostStub.kt").is_file().then_some("ExactFrameHost"))
         .chain(placement.then_some("PlacementStub"))
         .chain(placement.then_some("PlacementNative"))
         .chain(commands.then_some("SceneCommandsKt"))
@@ -276,11 +277,24 @@ fn link(
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('"', "&quot;");
-    let xml = hybrid_manifest(expected.min_sdk)
+    let mut xml = hybrid_manifest(expected.min_sdk)
         .replace("EXACT_PACKAGE", &expected.package)
         .replace("EXACT_APP_NAME", &label);
+    let app = opts.app_dir.as_deref();
+    let icon = stage_icon(
+        app.ok_or("Missing Android app directory")?,
+        &dir.join("icon"),
+    )?;
+    if icon {
+        let named = r#"<application android:icon="@mipmap/exact_app_icon""#;
+        xml = xml.replacen("<application", named, 1);
+        let mut compile = sdk.command(&sdk.aapt2);
+        compile.current_dir(dir).args(["compile", "--dir", "icon"]);
+        run(compile.args(["-o", "icon.zip"]), "compile the app icon")?;
+    }
     write_manifest(dir, &xml)?;
     let mut command = manifest_link(sdk, dir);
+    command.args(icon.then_some("icon.zip"));
     if let Some(code) = version.code {
         command.arg("--version-code").arg(code);
     }

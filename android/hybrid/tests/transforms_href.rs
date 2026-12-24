@@ -486,7 +486,7 @@ fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
     )
     .unwrap();
     let video_kt = std::fs::read_to_string(
-        root.join("app/src/main/java/exact/android/video/ExactVideoHost.kt"),
+        root.join("app/src/main/java/exact/android/video/VideoGeometry.kt"),
     )
     .unwrap();
     let activity_kt =

@@ -1,10 +1,12 @@
 package exact.android
 
+import android.graphics.Canvas
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 internal class VideoProjection(
@@ -240,4 +242,83 @@ internal fun projectMediaGeometry(
         scale = effScale,
         rotationDeg = effRotate,
     )
+}
+
+// Clear the enclosing canvas before a translucent ancestor opens its own layer.
+// Clearing only that layer would leave an opaque background over the media.
+internal fun punchMediaDescendants(
+    canvas: Canvas,
+    scene: SceneState,
+    container: SceneNode,
+    wPx: Float,
+    hPx: Float,
+    density: Float,
+    viewHeightPx: Float,
+    hiddenReorderRowId: Int,
+    transformFor: (Int) -> GestureController.TransformState?,
+    ancestorCheck: (Int) -> Boolean,
+    punchLeaf: (Canvas, SceneNode, Float, Float) -> Unit,
+    depth: Int = 0,
+) {
+    if (depth >= MAX_SCENE_DEPTH || container.children.isEmpty()) return
+    val scSave = canvas.save()
+    if (container.isScrollable) {
+        canvas.clipRect(0f, 0f, wPx, hPx)
+        canvas.translate(
+            -(container.scrollX * density).roundToInt().toFloat(),
+            -(scene.shownScrollY(container) * density).roundToInt().toFloat(),
+        )
+    } else if (container.clipEnabled) {
+        canvas.clipRect(
+            container.clipX * density,
+            container.clipY * density,
+            (container.clipX + container.shownClipW) * density,
+            (container.clipY + container.shownClipH) * density,
+        )
+    }
+    for (cid in container.children) {
+        val child = scene.nodes[cid] ?: continue
+        if (child.isCovered || child.isDialogRoot || child.opacity <= 0f || child.id == hiddenReorderRowId) continue
+        val surface = child.kind == KIND_VIDEO || (WEB_FRAMES && child.kind == KIND_FRAME)
+        val isAncestor = ancestorCheck(child.id)
+        if (!surface && !isAncestor) continue
+        val cgt = transformFor(child.id)
+        if (cgt != null && cgt.opacity <= 0f) continue
+        val colEntry = scene.columnOf(child.id)
+        val cxPx = (child.shownX + scene.transforms.dx(child) + (colEntry?.colX ?: 0f)) * density
+        val cyPx = (child.shownY + scene.transforms.dy(child)) * density
+        val cwPx = child.shownWidth * density
+        val cEffH = cgt.heightOr(child.shownHeight)
+        val chPx = cEffH * density
+        val cSave = canvas.save()
+        if (cgt != null && cgt.hasNonIdentity()) {
+            canvas.translate(cxPx + cgt.tx * density, cyPx + cgt.ty * density)
+            if (cgt.rotateDeg != 0f) canvas.rotate(cgt.rotateDeg, cwPx * 0.5f, chPx * 0.5f)
+            if (cgt.scale != 1f) canvas.scale(cgt.scale, cgt.scale, cwPx * 0.5f, chPx * 0.5f)
+        } else {
+            canvas.translate(cxPx, cyPx)
+        }
+        if (colEntry != null && colEntry.colW > 0f) {
+            canvas.clipRect(0f, 0f, colEntry.colW * density, chPx.coerceAtLeast(viewHeightPx))
+        }
+        if (surface) punchLeaf(canvas, child, cwPx, chPx)
+        if (isAncestor) {
+            punchMediaDescendants(
+                canvas,
+                scene,
+                child,
+                cwPx,
+                chPx,
+                density,
+                viewHeightPx,
+                hiddenReorderRowId,
+                transformFor,
+                ancestorCheck,
+                punchLeaf,
+                depth + 1,
+            )
+        }
+        canvas.restoreToCount(cSave)
+    }
+    canvas.restoreToCount(scSave)
 }

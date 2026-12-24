@@ -102,7 +102,7 @@ These are the system interface's own rules, from its guide to writing an app (`d
   - Borrow the children when their paint ranks are nondecreasing. A missing rank is zero. On an inversion, sort a copy stably so ties keep source order. Check the fill sequence with and without an inversion.
   - Text below the clip needs no line breaking. Wrapped text can overflow the box above the clip. Each extra line consumes at least one byte. Skip wrapping when even one line per byte plus the first line, at the scaled cell height, cannot reach the clip. Stop breaking words and paragraphs once the next line starts at or below the clip’s bottom edge. Measurement still visits every line. If all 16 scaled columns of a glyph lie left of the clip, advance the pen without painting its dots. Stop looking up glyphs once the pen reaches the clip's right edge. Partially visible lines keep the same pixels as a full draw cropped to the clip.
   - For opaque text at scale one, a glyph cell that fits wholly inside a rectangular clip writes its ink bits directly. Compare the result with single-dot fills, including the fallback at clipped edges, rounded corners, and partial alpha.
-  - Each edge of a box is moved to the nearest pixel boundary, so boxes that share an edge in layout share it on the display. A pixel is in a shape when its centre is. Nothing is antialiased.
+  - Each edge of a box is moved to the nearest pixel boundary, so boxes that share an edge in layout share it on the display. A pixel is in a shape when its centre is, except at the rim of a circular picture with `smooth-pictures`.
     Round edges, corner radii and border widths to whole layout pixels,
     with ties away from zero. Form each edge in layout precision before
     widening to add the signed half pixel. The next smaller value than
@@ -115,6 +115,20 @@ These are the system interface's own rules, from its guide to writing an app (`d
     then costs bounded work per visible row and the products fit.
   - For opaque fills with four equal corners under a rectangular clip, fit the radii once. Each row has equal insets on both sides. Write the intersection of that span and the visible rectangle. The filled pixels must match those selected by inversion, including a clipped or oversized corner.
   - A presenter can collect opaque fills with equal circular corners under rectangular clips. Keep the fitted radius, unclipped box and visible edges in paint order. Cap the list at 65,536 and the longest box edge at 16,384 pixels so doubled distances fit the shader's integer arithmetic. At the first unsupported draw or exceeded bound, replay the prefix into the frame and finish there in the same walk. Input and scroll records are collected on either path.
+  - With `smooth-pictures`, blend the rim of an unbordered circular picture
+    over one pixel centred on the edge. The default painter keeps whole
+    pixels at the rim. Four equal circular radii must reach half the square before
+    fitting. A rounded square with a straight segment keeps its original edges.
+    Composite the picture over its background before applying coverage once
+    so an opaque photo hides its placeholder. A circular clip with the same
+    bounds also supplies the rim. A bordered picture keeps the hard edges
+    of its border and padding even when the fitted image spans the outer box
+    (`seeded_opposite_borders_keep_the_picture_inside_the_padding_edge`).
+    Sample from the full fitted picture,
+    even when `object-fit="cover"` extends past the box. Preserve the inherited
+    crop, source alpha and box opacity with nearest and filtered sampling
+    (`circular_picture_blends_the_rim_without_painting_outside_the_clip`,
+    `seeded_circular_cover_keeps_source_and_box_opacity_with_both_filters`).
   - A CPU presenter can select the dark values of authored colours and neutral
     roles. Check a covering panel's opacity in its active colour scheme.
     A translucent panel keeps the pixels and input targets beneath it
@@ -126,7 +140,8 @@ These are the system interface's own rules, from its guide to writing an app (`d
     across two windows, resize and expose. Resolve a native editor's
     dark Field and FieldText roles inside its local colour scheme.
     For a compositor backdrop, the presenter names a box in the current revision.
-    Clear only the visible pixels of that box in paint order. Its children
+    Clear its visible pixels and those of any additional boxes the presenter
+    selects with `Native::is_backdrop`, in paint order. Its children
     and later siblings blend over transparent black. Store premultiplied
     channels and preserve coverage through focus inversion and scaling.
     The ordinary display stays opaque. Compare a single walk against black

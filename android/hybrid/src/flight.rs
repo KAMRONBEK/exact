@@ -63,6 +63,7 @@ impl Session {
             exact_android_open_url,
             exact_list_reveals,
             exact_field_commands,
+            all(exact_native, exact_android_frames),
             exact_app_scheme,
             not(exact_core_product)
         )) {
@@ -77,6 +78,8 @@ impl Session {
             match command {
                 #[cfg(exact_android_open_url)]
                 OpenUrl(url) => self.engine.android_launches().push(url),
+                #[cfg(all(exact_native, exact_android_frames))]
+                ReloadFrame(_) => self.host_commands.push(command),
                 #[cfg(exact_list_reveals)]
                 Reveal(..) | RevealInsets(..) => self.host_commands.push(command),
                 #[cfg(exact_field_commands)]
@@ -115,7 +118,7 @@ impl Session {
         if self.dialogs.pending_tail_sync || !self.dialogs.deferred_invokers.is_empty() {
             return true;
         }
-        #[cfg(any(exact_list_reveals, exact_field_commands))]
+        #[cfg(any(exact_list_reveals, exact_field_commands, exact_android_frames))]
         if !self.host_commands.is_empty() {
             return true;
         }
@@ -213,7 +216,11 @@ impl Session {
             if self.engine.refuse(ack) != Verdict::Accepted {
                 return false;
             }
-            #[cfg(all(exact_native, exact_dialogs, exact_field_commands))]
+            #[cfg(all(
+                exact_native,
+                exact_dialogs,
+                any(exact_field_commands, exact_android_frames)
+            ))]
             self.host_commands.clear();
             self.need_whole_delta = !skip_reset;
         } else {
@@ -242,7 +249,11 @@ impl Session {
         }
         // Deliver the accepted scene's commands with its dialog stack before
         // another revision can replace their targets.
-        #[cfg(all(exact_native, exact_dialogs, exact_field_commands))]
+        #[cfg(all(
+            exact_native,
+            exact_dialogs,
+            any(exact_field_commands, exact_android_frames)
+        ))]
         if !self.host_commands.is_empty() {
             let h = self.snapshot.header;
             self.encode_tail_only(h.revision, h.generation);
@@ -354,7 +365,7 @@ impl Session {
             self.loan(whole, true);
             return Some(&self.delta_buf);
         };
-        #[cfg(any(exact_list_reveals, exact_field_commands))]
+        #[cfg(any(exact_list_reveals, exact_field_commands, exact_android_frames))]
         self.engine
             .take_scene_commands(ack, &mut self.host_commands);
         let renewed = self.engine_mut().take_renewed_views();
@@ -371,12 +382,20 @@ impl Session {
         let force_whole = self.pending_theme_refresh || self.need_whole_delta;
         self.pending_theme_refresh = false;
         let whole = rev.header.whole != 0 || force_whole;
-        #[cfg(all(exact_native, exact_dialogs, exact_field_commands))]
+        #[cfg(all(
+            exact_native,
+            exact_dialogs,
+            any(exact_field_commands, exact_android_frames)
+        ))]
         let held = (self.engine.has_in_flight_dialog_commands()
             || !self.dialogs.deferred_invokers.is_empty())
         .then(|| std::mem::take(&mut self.host_commands));
         self.encode_delta_with_ids(&rev, &renewed, &renamed, force_whole, rev_has_pos_only_move);
-        #[cfg(all(exact_native, exact_dialogs, exact_field_commands))]
+        #[cfg(all(
+            exact_native,
+            exact_dialogs,
+            any(exact_field_commands, exact_android_frames)
+        ))]
         if let Some(commands) = held {
             self.host_commands = commands;
         }

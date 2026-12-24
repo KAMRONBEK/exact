@@ -341,6 +341,7 @@ pub(crate) fn has_virtualized_list(plan: &Plan) -> bool {
 /// Both cold paths require a complete document with the ordinary row lifecycle.
 pub(crate) fn cold_rows(plan: &Plan, census: &crate::census::Census) -> bool {
     !plan.facts.route_options.client_shell
+        && !crate::expr::dataset::has_custom_properties(plan)
         && !census.list_windows.enabled()
         && !has_virtualized_list(plan)
         && !census.mode_children

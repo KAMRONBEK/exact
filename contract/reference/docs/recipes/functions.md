@@ -14,7 +14,7 @@ what to write for a name Contract lacks. The web's methods are called on their v
   `xs.indexOf(x) -> number` · `xs.join(sep)` · `sum(xs)` · `sortBy(xs, x => key)`, stable ·
   `range(n)`.
 - **Numbers:** `floor(n)` · `ceil(n)` · `round(n)` · `min(a, b)` · `max(a, b)` ·
-  `sin(rad)` · `cos(rad)` · `+ - * / %`.
+  `sqrt(x)` · `sin(rad)` · `cos(rad)` · `+ - * / %`.
 - **Formatting:** `formatNumber(n, "decimal"|"percent"|"compact")`, `(n, "decimal"|"percent", 1)`,
   `(n, "currency", "USD")` · `n.toFixed(d)` · `formatDecimal(cents, 2)` ·
   `formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow")` ·

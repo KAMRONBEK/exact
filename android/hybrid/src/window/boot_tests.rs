@@ -1042,3 +1042,115 @@ fn a_restored_destination_selects_and_reaches_the_external_launcher() {
         );
     }
 }
+
+#[test]
+fn iframe_boot_requires_the_presenter_and_load_tracks_the_published_source() {
+    let plan = contract::compile(
+        r#"component App:
+  state count = 0
+  action loaded:
+    count = count + 1
+    reload("tab")
+  view:
+    column:
+      text count.toString()
+      iframe id="tab" src="data:text/html,Hello" sandbox="allow-scripts" load=loaded height=200
+"#,
+    )
+    .unwrap();
+    let result = Session::boot(
+        &plan.encode(),
+        1,
+        exact_engine_api::DEFAULT_VIEWPORT,
+        Default::default(),
+        crate::FixedMeasure,
+    );
+    #[cfg(not(all(exact_native, exact_android_frames)))]
+    assert!(result
+        .err()
+        .expect("missing iframe presenter")
+        .contains("exact_android_frames"));
+    #[cfg(all(exact_native, exact_android_frames))]
+    {
+        let mut session = result.unwrap();
+        let bytes = session.take_and_acknowledge_delta().unwrap();
+        let offset = bytes.windows(4).position(|tag| tag == b"EXWF").unwrap();
+        let id = u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap());
+        assert_eq!(
+            &bytes[offset + 8..offset + 33],
+            b"\x03\x14\0\0\0data:text/html,Hello"
+        );
+        let rev = session.snapshot().header.revision;
+        let generation = session.snapshot().item(id).unwrap().node.generation;
+        let load = exact_scene::NativeEvent::Load as u32;
+        assert!(!session.native_event(rev, id, generation, load, "data:text/html,Old".into(), 1));
+        assert!(session.take_delta().is_none());
+        assert!(session.native_event(rev, id, generation, load, "data:text/html,Hello".into(), 2));
+        let bytes = session.take_and_acknowledge_delta().unwrap();
+        assert!(bytes
+            .windows(8)
+            .any(|w| &w[..4] == b"EXWR" && w[4..] == id.to_le_bytes()));
+        assert!(session.take_delta().is_none());
+        assert!(session
+            .snapshot()
+            .tables()
+            .sides
+            .texts
+            .values()
+            .any(|(_, text)| text == "1"));
+    }
+}
+
+#[cfg(all(exact_native, exact_android_frames, exact_dialogs))]
+#[test]
+fn iframe_reload_waits_for_the_dialog_and_a_refused_turn_drops_it() {
+    let plan = contract::compile(
+        r#"component App:
+  action refresh:
+    reload("tab")
+    showModal("notice")
+  view:
+    column:
+      button "Refresh" press=refresh
+      iframe id="tab" src="data:text/html,Hello" height=200
+      dialog id="notice":
+        text "Notice"
+"#,
+    )
+    .unwrap();
+    for refuse in [true, false] {
+        let mut session = open_with_kept(&Store::default(), &plan, None);
+        press(&mut session, 1);
+        let reloads = |b: &[u8]| b.windows(4).filter(|&tag| tag == b"EXWR").count();
+        assert_eq!(reloads(session.take_delta().unwrap()), 0);
+        if refuse {
+            assert!(session.rollback_failed_take());
+        } else {
+            assert!(session.acknowledge_in_flight());
+        }
+        assert_eq!(
+            reloads(&session.take_and_acknowledge_delta().unwrap()),
+            usize::from(!refuse)
+        );
+    }
+}
+
+#[cfg(all(not(exact_native), exact_android_frames, exact_field_commands))]
+#[test]
+fn iframe_reload_with_a_dynamic_non_frame_target_does_not_enter_the_field_tail() {
+    let plan = contract::compile(
+        r#"component App:
+  state name = "tab"
+  action go:
+    reload(name)
+  view:
+    column id="tab":
+      button "Refresh" press=go
+"#,
+    )
+    .unwrap();
+    let mut session = open_with_kept(&Store::default(), &plan, None);
+    press(&mut session, 1);
+    session.take_and_acknowledge_delta();
+    assert!(session.take_delta().is_none());
+}

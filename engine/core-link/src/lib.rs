@@ -531,6 +531,7 @@ fn link_product<const EMIT: bool>(
     select(
         plan::HOST_COMMANDS,
         plan_uses_host_commands(p)
+            || android && plan::any_command(p, |name, n| name == "reload" && n == 2)
             || (android || apple) && (plan_uses_element_scroll(p) || has("command.openURL"))
             || apple && has("command.share")
             || host == AdmissionHost::UIKit && has("command.fastSeek")

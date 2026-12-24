@@ -62,6 +62,13 @@ fn the_reversal_reverse_names_is_the_list_last_to_first() {
 
 #[test]
 fn each_refused_form_names_an_edit_that_compiles() {
+    for name in ["floor", "sqrt", "sin", "cos"] {
+        let call = format!("{name}(n)");
+        let (id, message) = refused(&format!("Math.{call}"));
+        assert_eq!(id, "syntax-method-call");
+        assert!(message.contains(&format!("write `{call}`")), "{message}");
+        contract::compile(&app(&call)).unwrap();
+    }
     // (written, the id, words the message holds, the edit it names)
     let rows: &[(&str, &str, &str, &str)] = &[
         (
@@ -101,12 +108,6 @@ fn each_refused_form_names_an_edit_that_compiles() {
             "type-refused-idiom",
             "`x.toString()`",
             "n.toString()",
-        ),
-        (
-            "Math.floor(n)",
-            "syntax-method-call",
-            "write `floor(n)`",
-            "floor(n)",
         ),
         (
             "\"Total: \" + n",

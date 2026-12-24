@@ -114,12 +114,49 @@ unsafe fn check_cutout(cutout: &Cutout, client: RECT, (left, height): (i32, i32)
     DeleteDC(dc);
 }
 
+extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        if msg == WM_GETTITLEBARINFOEX && GetWindowLongPtrW(hwnd, GWLP_USERDATA) != 0 {
+            // Report a button larger than the client without relying on the minimum window size.
+            let mut rect = RECT::default();
+            let mut top = POINT::default();
+            GetClientRect(hwnd, &mut rect);
+            ClientToScreen(hwnd, &mut top);
+            rect.left -= 32;
+            rect.bottom += 32;
+            OffsetRect(&mut rect, top.x, top.y);
+            (*(l as *mut TITLEBARINFOEX)).rgrect[5] = rect;
+            return 1;
+        }
+        DefWindowProcW(hwnd, msg, w, l)
+    }
+}
+
+unsafe fn check_clipped_button(hwnd: HWND, bar: &TitleBar) {
+    let original = bar.inset();
+    let top = origin(hwnd);
+    let page = client(hwnd);
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, 1);
+    SendMessageW(hwnd, WM_ACTIVATE, WA_ACTIVE as WPARAM, 0);
+    assert_eq!(bar.inset(), (page.right, page.bottom));
+    assert_ne!(hit(hwnd, top.x - 16, top.y + 100), HTCLOSE);
+    assert_ne!(hit(hwnd, top.x + 100, top.y + page.bottom + 16), HTCLOSE);
+    let mut window = RECT::default();
+    assert_ne!(GetWindowRect(hwnd, &mut window), 0);
+    let w = window.right - window.left + 64;
+    let h = window.bottom - window.top + 64;
+    let flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+    SendMessageW(hwnd, WM_ENTERSIZEMOVE, 0, 0);
+    assert_ne!(SetWindowPos(hwnd, null_mut(), 0, 0, w, h, flags), 0);
+    assert_eq!(bar.inset(), (page.right + 32, page.bottom + 32));
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+    SendMessageW(hwnd, WM_EXITSIZEMOVE, 0, 0);
+    assert_eq!(bar.inset(), original);
+}
+
 #[test]
 #[ignore = "requires a signed-in Windows session"]
 fn system_buttons_and_resize_edges_answer_as_they_did_before() {
-    extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-        unsafe { DefWindowProcW(hwnd, msg, w, l) }
-    }
     const ALL: u32 = WS_OVERLAPPEDWINDOW;
     unsafe {
         let class = w!("TitleBarProbe");
@@ -189,6 +226,7 @@ fn system_buttons_and_resize_edges_answer_as_they_did_before() {
                     let left = page.right - width;
                     let reported = buttons.iter().map(|(r, _)| r.left - top.x).min();
                     assert_eq!(Some(left), reported, "{what}");
+                    let close = buttons[2].0;
                     for (r, code) in buttons {
                         assert!(r.bottom - top.y <= height, "{what}");
                         let (x, y) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
@@ -202,6 +240,44 @@ fn system_buttons_and_resize_edges_answer_as_they_did_before() {
                     }
                     assert_eq!(at(100, height), HTCLIENT, "{what}");
                     check_cutout(&cutout, page, (left, height));
+                    // A repaint can arrive before the new frame or the next measurement.
+                    let wider = RECT {
+                        right: page.right + 80,
+                        ..page
+                    };
+                    check_cutout(&cutout, wider, (left + 80, height));
+
+                    if style == ALL && !zoomed {
+                        assert!(bar.set_margins(hwnd, (120, height + 10)));
+                        SendMessageW(hwnd, WM_ACTIVATE, WA_ACTIVE as WPARAM, 0);
+                        cutout.set_dark(hwnd, true);
+                        let white = exact_windows::Frame::new(1, 1, 0xffffffff);
+                        cutout.tint(hwnd, &white, page.right as u32);
+                        cutout.reset_tint(hwnd);
+                        until("the dark system frame after a white page", || {
+                            let mut dark = 0u32;
+                            let attr = DWMWA_USE_IMMERSIVE_DARK_MODE as u32;
+                            let out = (&mut dark as *mut u32).cast();
+                            DwmGetWindowAttribute(hwnd, attr, out, 4) < 0 || dark != 0
+                        });
+                        cutout.set_dark(hwnd, false);
+                        let mut window = RECT::default();
+                        assert_ne!(GetWindowRect(hwnd, &mut window), 0);
+                        let w = window.right - window.left + width;
+                        let h = window.bottom - window.top;
+                        let flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+                        SendMessageW(hwnd, WM_ENTERSIZEMOVE, 0, 0);
+                        assert_ne!(SetWindowPos(hwnd, null_mut(), 0, 0, w, h, flags), 0);
+                        // The old Close position now belongs to the page.
+                        let x = (close.left + close.right) / 2;
+                        let y = (close.top + close.bottom) / 2;
+                        assert_eq!(hit(hwnd, x, y), HTCLIENT, "{what}");
+                        assert_eq!(hit(hwnd, x + width, y), HTCLOSE, "{what}");
+                        SendMessageW(hwnd, WM_EXITSIZEMOVE, 0, 0);
+                        assert_eq!(bar.inset(), (width, height), "{what}");
+                        check_cutout(&cutout, client(hwnd), (left + width, height));
+                        check_clipped_button(hwnd, &bar);
+                    }
 
                     // F11 takes the frame away, and the page gets the room under it.
                     let mut placement = WINDOWPLACEMENT {

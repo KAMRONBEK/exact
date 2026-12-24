@@ -1,0 +1,20 @@
+component App:
+  state choice = "first"
+  state count = 0
+  action commit(value: string):
+    choice = value
+    count = count + 1
+  action save:
+    count = count + 1
+  view:
+    column:
+      sample-menu width=10 height=10
+      select value=choice change=commit testId="select" aria-label="Folder" width=180 height=28:
+        option "Folder" value="first"
+        option "Folder" value="second"
+        option "Closed" value="closed" disabled=true
+      button "Message" contextPopover="actions" testId="message"
+      column id="actions" popover="auto" role="menu":
+        button "Archive" press=save popovertarget="actions" popovertargetaction="hide"
+      text count testId="count"
+      text choice testId="choice"

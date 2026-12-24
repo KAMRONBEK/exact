@@ -1236,6 +1236,11 @@ impl crate::CoreSession {
         self.scene.pending.edits.len()
     }
 
+    /// Edits to existing rows, excluding creations and removals.
+    pub fn pending_update_count(&self) -> u32 {
+        self.scene.pending.updates
+    }
+
     /// Row edits in slot order, including removals. Sibling reordering alone
     /// changes no row. Readers that only need identities can skip the row copies.
     pub fn pending_edit_ids(&self) -> impl Iterator<Item = SlotId> + '_ {

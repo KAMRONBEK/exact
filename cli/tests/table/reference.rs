@@ -270,14 +270,14 @@ fn migrate_locates_the_end_of_an_unfinished_file() {
 
 #[test]
 fn migrate_labels_a_converted_position_without_claiming_a_source_range() {
-    let source = "component App:\n  view:\n    column(id=\"été\", --pad=4, gap=2)\n";
+    let source = "shape Note\n  id: string\ncomponent App:\n  view:\n    column(id=\"été\", --pad=4, gap=2)\n";
     let errors = migration_refusals(source);
     let [error] = errors.as_slice() else {
         panic!("{errors:?}");
     };
     assert!(error.range.is_none());
     assert!(error.message.starts_with(
-        "[syntax-expected-expression] At line 3, column 21 after the syntax conversion, "
+        "[syntax-expected-expression] At line 6, column 21 after the syntax conversion, "
     ));
 }
 

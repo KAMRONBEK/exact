@@ -472,8 +472,6 @@ fn button_invocations_open_and_dismiss_an_ordinary_uikit_popover() {
 #[test]
 fn page_button_opens_the_menu_beside_it_and_routes_the_choice() {
     use crate::failure_tests::{Host, Op};
-    use exact_engine_api::*;
-    use exact_scene::{Authored, DialogPart, Invocation, NativeEvent, Role, Target};
     let source = r#"component App:
   state picked = "First"
   action pick(value: string):
@@ -496,6 +494,10 @@ fn page_button_opens_the_menu_beside_it_and_routes_the_choice() {
         ),
         source.replace("        column id=", "      row:\n        column id="),
         source.replace("action=\"hide\"", "action=\"show\""),
+        source.replace(
+            "testId=\"open\"",
+            "appearance=\"none\" role=\"menuitem\" testId=\"open\"",
+        ),
     ] {
         let plan = contract::compile(&invalid).unwrap();
         let mut h = Host::new(&plan);
@@ -505,6 +507,17 @@ fn page_button_opens_the_menu_beside_it_and_routes_the_choice() {
             "{invalid}"
         );
     }
+    for face in ["", "appearance=\"none\" ", "backgroundMaterial=\"glass\" "] {
+        page_menu_routes_the_choice(
+            &source.replace("testId=\"open\"", &format!("{face}testId=\"open\"")),
+        );
+    }
+}
+
+fn page_menu_routes_the_choice(source: &str) {
+    use crate::failure_tests::{Host, Op};
+    use exact_engine_api::*;
+    use exact_scene::{Authored, DialogPart, Invocation, NativeEvent, Role, Target};
     let plan = contract::compile(source).unwrap();
     let mut h = Host::new(&plan);
     let opened = h.apply(&Op::Open("/"));

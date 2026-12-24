@@ -110,6 +110,8 @@ impl Session {
                 k if crate::fields::picker(k) => 3,
                 k if k == Kind::Field as u32 => 4,
                 k if k == Kind::Scroll as u32 => 5,
+                #[cfg(exact_android_frames)]
+                k if k == Kind::WebView as u32 => 11,
                 #[cfg(exact_dynamic_colours)]
                 k if k == Kind::Progress as u32 => 10,
                 #[cfg(exact_canvas_images)]
@@ -247,7 +249,7 @@ impl Session {
         {
             return false;
         }
-        #[cfg(any(exact_list_reveals, exact_field_commands))]
+        #[cfg(any(exact_list_reveals, exact_field_commands, exact_android_frames))]
         if !self.host_commands.is_empty() {
             return false;
         }

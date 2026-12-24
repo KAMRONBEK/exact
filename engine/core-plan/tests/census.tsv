@@ -258,7 +258,7 @@ used	nodes.surface	10
 used	opcode.Add	531
 used	opcode.BindLocal	3790
 used	opcode.Bool	1273
-used	opcode.Call	3866
+used	opcode.Call	3867
 used	opcode.CappedResource	1
 used	opcode.Command	385
 used	opcode.Concat	2627
@@ -297,7 +297,7 @@ used	opcode.Ne	371
 used	opcode.Neg	174
 used	opcode.None	740
 used	opcode.Not	840
-used	opcode.Number	13529
+used	opcode.Number	13530
 used	opcode.PendingMoreResource	2
 used	opcode.PendingMutation	22
 used	opcode.PendingResource	94
@@ -314,7 +314,7 @@ used	opcode.Str	27590
 used	opcode.Sub	453
 used	opcode.Unit	898
 used	opcode.Unwrap	950
-used	pool.code	275102
+used	pool.code	275113
 used	pool.data	834
 used	pool.strings	13418
 used	prop.accessibilityBusy	3
@@ -489,6 +489,7 @@ used	stdlib.first	86
 used	stdlib.flat	12
 used	stdlib.floor	134
 used	stdlib.formatDate	2
+used	stdlib.formatDecimal	1
 used	stdlib.formatTime	19
 used	stdlib.frame	2
 used	stdlib.go	17
@@ -496,7 +497,7 @@ used	stdlib.includes	88
 used	stdlib.indexOf	28
 used	stdlib.isEmpty	12
 used	stdlib.join	52
-used	stdlib.length	350
+used	stdlib.length	351
 used	stdlib.max	179
 used	stdlib.min	66
 used	stdlib.open	6
@@ -510,7 +511,6 @@ used	stdlib.reset	1
 used	stdlib.round	361
 used	stdlib.searchParam	4
 used	stdlib.select	18
-used	stdlib.sin	1
 used	stdlib.slice	119
 used	stdlib.sortBy	6
 used	stdlib.split	31

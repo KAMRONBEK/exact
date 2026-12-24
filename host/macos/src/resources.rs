@@ -136,7 +136,7 @@ fn reserve(to: &str, names: &mut BTreeMap<String, (String, bool)>) -> Result<(),
     let root = folded(tail.split('/').next().unwrap());
     const RESERVED: &str = "choose a name outside the host's reserved bundle resources";
     reject_if!(root.ends_with(".lproj") || matches!(root.as_ref(),
-        "plan.bin" | "origin.plan" | "app.ibc" | "vectors.bin" | "font-stacks.json"
+        "plan.bin" | "origin.plan" | "app.ibc" | "exactappicon.icns" | "vectors.bin" | "font-stacks.json"
         | "assets" | "exactimages" | "webviews" | "delivery.json" | "delivery-assets.json"
         | "info.plist" | "infoplist.strings" | "coderesources" | "_codesignature") => RESERVED);
     tail.split('/').try_for_each(component)?;

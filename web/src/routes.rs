@@ -873,8 +873,8 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         .unwrap()
         .0;
     let runtime = format!("{helper}{runtime}").replace("node.onclick=row.press||null;", "");
-    let runtime = crate::head::simple_patch(plan, &runtime, census)?;
     let view = crate::resource::children(plan, None, None, census)?;
+    let runtime = crate::head::simple_patch(plan, &runtime, census)?;
     census.emitted_component_defs.clear();
     let view_functions = census.view_functions.take();
     let mut runtime = crate::resource::each_runtime(plan, &runtime, false)?;

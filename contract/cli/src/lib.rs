@@ -141,7 +141,7 @@ pub use manifest::{
 pub use map::{
     binding_declarations, cache_only_image, compile_path_mapped_inline,
     compile_path_mapped_with_omissions, compile_path_mapped_with_omissions_and_warnings,
-    contract_revision, contract_revision_label, paint_row, plan_digest, resting_animations,
+    contract_revision, contract_revision_label, paint_row, plan_digest, unheeded_uses,
     ComponentLocations, DevelopmentLocation, DevelopmentTable, SourceMap,
 };
 pub use module_rust::module_rust;

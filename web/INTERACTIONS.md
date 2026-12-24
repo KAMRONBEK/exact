@@ -84,7 +84,9 @@ On a page with only fixed tab lists, each list linked to a panel gets one Tab st
 
 Radio groups without key handlers keep one Tab stop, and on pages that already use focus recovery, all tab lists without key handlers do too. When focus leaves one of these groups, its stop moves to the selected tab or checked radio. If no available member is selected or checked, the stop stays on the last focused one.
 
-Lists whose tabs can disappear or become disabled also keep one Tab stop. Removing or disabling the focused tab moves focus to the next enabled tab, or back one at the end. The same recovery works for a toolbar whose buttons bind `tabindex`. Write its arrow keys in a `keydown` action and keep the index in state within the bounds of the list. An explicit `focus(id)` in the action takes precedence.
+Lists whose tabs can disappear or become disabled also keep one Tab stop. When you replace a focused tab, give both buttons the same `aria-controls` value naming one panel. The replacement takes the focus if it is available and no other tab names that panel before or after the change. The panel can mount later.
+
+Otherwise, removing or disabling the focused tab moves focus to the next enabled tab, or back one at the end. The same recovery works for a toolbar whose buttons bind `tabindex`. Write its arrow keys in a `keydown` action and keep the index in state within the bounds of the list. An explicit `focus(id)` in the action takes precedence.
 
 ## Declare editor shortcuts
 

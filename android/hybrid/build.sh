@@ -274,6 +274,12 @@ host_tool exact-android-tool \
 
 nv_stage=$(mktemp -d "${TMPDIR:-/tmp}/.exact-nv-stage.XXXXXX")
 nv_stage=$(CDPATH= cd -P -- "$nv_stage" && pwd)
+# A Play worker adds its own icon.
+icon_res="$nv_stage/icon"
+if [ -z "$play_input" ]; then
+    host_tool exact-android-tool stage-icon "$app_dir" "$icon_res"
+    if [ -d "$icon_res" ]; then export EXACT_ANDROID_ICON="$icon_res"; fi
+fi
 EXACT_AAPT2="$build_tools/aapt2" EXACT_ANDROID_JAR="$android_jar" EXACT_ANDROID_PACKAGE="$pkg" \
     KOTLIN_STDLIB="$kotlin_stdlib" host_tool exact-android-tool \
     stage-native-views "$stage/assets/app.plan" "$app_dir" "$nv_stage/src" > "$stage/providers.meta"
@@ -404,6 +410,7 @@ for option in \
     "$has_wall_clock:--cfg exact_wall_clock" \
     "$has_page:--cfg exact_page" \
     "$has_reduced_motion:--cfg exact_reduced_motion" \
+    "$has_frames:--cfg exact_android_frames" \
     "$has_video:--cfg exact_video" \
     "$has_field_commands:--cfg exact_field_commands" \
     "$has_list_reveals:--cfg exact_list_reveals" \
@@ -856,6 +863,7 @@ for f in "$host_dir"/*.kt; do
         "$has_set_scheme:scheme/AppScheme.kt" \
         "$has_hrefs:ExactExternalLinkStub.kt" \
         "$has_ibc:ExactIbexBootStub.kt" \
+        "$has_frames:ExactFrameHostStub.kt" \
         "$has_video:ExactVideoHostStub.kt" \
         "$has_dialogs:ExactDialogHostStub.kt" \
         "$has_routes:ExactPredictiveBackStub.kt" \
@@ -877,6 +885,10 @@ if [ "$has_wall_clock" = "1" ]; then
         *) echo "Update exact-android-tool to report the offset wake." >&2; exit 1 ;;
     esac
     set -- "$@" "$host_dir/clock/ExactWallClock.kt" "$host_dir/$version_source" "$host_dir/$languages_source"
+fi
+if [ "$has_frames" = 1 ]; then
+    set -- "$@" "$host_dir"/frames/*.kt
+    [ "$has_video" = 1 ] || set -- "$@" "$host_dir/video/VideoGeometry.kt"
 fi
 if [ "$has_video" = "1" ]; then
     set -- "$@" "$host_dir/video/VideoGeometry.kt" "$host_dir/video/ExactVideoHost.kt"
@@ -1132,6 +1144,10 @@ compile_host() {
             PressDetailStubKt.class ExactExternalLinkStubKt.class \
             HitSlopStubKt.class
     )
+    if [ "$has_frames" = 0 ]; then
+        rm -f "$stage/classes/exact/android/ExactFrameHostStubKt.class" \
+            "$stage/classes/exact/android/ExactFrameHost.class"
+    fi
     if [ "$has_field_commands$has_list_reveals" = "00" ]; then
         rm -f "$stage/classes/exact/android/SceneCommandsKt.class"
     fi
@@ -1242,17 +1258,19 @@ if [ -f "$nv_stage/src/AndroidManifest.xml" ]; then
     manifest="$nv_stage/src/AndroidManifest.xml"
 fi
 
-python3 - "$manifest" "$stage/AndroidManifest.xml" "$pkg" "$app_name" "$world_game" "$allow_cleartext" "$api_level" <<'PYEOF'
+python3 - "$manifest" "$stage/AndroidManifest.xml" "$pkg" "$app_name" "$world_game" "$allow_cleartext" "$api_level" "${EXACT_ANDROID_ICON:-}" <<'PYEOF'
 from pathlib import Path
 import sys
 from xml.sax.saxutils import quoteattr
-source, output, package, label, game, cleartext, minimum = sys.argv[1:]
+source, output, package, label, game, cleartext, minimum, icon = sys.argv[1:]
 xml = Path(source).read_text().replace('"EXACT_PACKAGE"', quoteattr(package))
 xml = xml.replace('android:minSdkVersion="29"', f'android:minSdkVersion="{minimum}"')
 if game:
     xml = xml.replace('<application', '<uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />\n    <application', 1)
 if cleartext == '1':
     xml = xml.replace('<application', '<application android:usesCleartextTraffic="true"', 1)
+if icon:
+    xml = xml.replace('<application', '<application android:icon="@mipmap/exact_app_icon"', 1)
 Path(output).write_text(xml.replace('"EXACT_APP_NAME"', quoteattr(label)))
 PYEOF
 delivery_manifest
@@ -1306,6 +1324,9 @@ fi
 set --
 if [ -f "$nv_stage/src/resources.zip" ]; then
     set -- --stable-ids "$nv_stage/src/resource-ids.txt" "$nv_stage/src/resources.zip"
+elif [ -n "${EXACT_ANDROID_ICON:-}" ]; then
+    "$build_tools/aapt2" compile --dir "$icon_res" -o "$stage/icon.zip"
+    set -- "$stage/icon.zip"
 fi
 if [ -n "$version_code" ]; then
     set -- "$@" --version-code "$version_code"

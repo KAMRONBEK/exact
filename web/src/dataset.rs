@@ -1,12 +1,47 @@
 use super::{collect, entry, known, lower_checked, quote, Checked, Entry, Helper};
 use crate::events::Template;
+use crate::projection::props::{html_attribute, part_rule};
 use crate::{active, plan::Plan};
+use exact_kernel_style::PropValue;
 use exact_plan::bytecode::Instruction;
 use exact_plan::{Code, Opcode, Stdlib, Value};
+use std::fmt::Write;
 use std::ops::Range;
 
 #[path = "dataset-format.rs"]
 mod format;
+
+pub(crate) fn attributes(
+    plan: Option<&Plan>,
+    value: &PropValue,
+    custom: &mut String,
+) -> Result<String, String> {
+    let invalid = "dataset needs a record of text values";
+    let text = value.as_str().ok_or(invalid)?;
+    let data: std::collections::BTreeMap<String, String> =
+        serde_json::from_str(text).map_err(|_| invalid)?;
+    let mut out = String::new();
+    for (word, value) in data {
+        if contract_lower::part_colors::property(&word).is_some() {
+            continue;
+        }
+        let name = field_name(&word)?;
+        if name.starts_with("--") {
+            if !value.is_empty() && contract_lower::dataset::custom_value(&value) {
+                write!(custom, "{name}:{value};").unwrap();
+            }
+            continue;
+        }
+        if let Some(plan) = plan {
+            part_rule(plan, &name, &value)?;
+        }
+        if value.contains('\0') {
+            return Err(format!("{name} needs text without NUL"));
+        }
+        out.push_str(&html_attribute(&name, &value).replace('\r', "&#13;"));
+    }
+    Ok(out)
+}
 
 pub(crate) fn collect_dataset(
     plan: &Plan,
@@ -42,6 +77,25 @@ pub(crate) fn collect_native_props(
     scope.authored_data = Scope::NativeView;
     let (js, errors) = collect(plan, code, &scope);
     errors.into_iter().next().map_or(Ok(js), Err)
+}
+
+// A route can mount rows from another arm in the same document. Check the
+// whole plan. NativeProps keys are sorted, so a custom name comes first.
+pub(crate) fn has_custom_properties(plan: &Plan) -> bool {
+    *plan.facts.custom_properties.get_or_init(|| {
+        plan.bindings.iter().any(|b| {
+            crate::projection::props::dataset(&b)
+                && exact_plan::bytecode::instructions(plan.code(b.expr))
+                    .next()
+                    .and_then(Result::ok)
+                    .is_some_and(|i| {
+                        i.op == Opcode::Str
+                            && plan
+                                .str(exact_plan::StrId(i.args[0] as u32))
+                                .starts_with("--")
+                    })
+        })
+    })
 }
 
 pub(crate) fn guarded_dataset_resources(plan: &Plan) -> bool {
@@ -94,15 +148,22 @@ pub(super) fn definitions() -> String {
 fn lower(plan: &Plan, pairs: Vec<Entry>) -> Checked<Entry> {
     let mut fields = Vec::with_capacity(pairs.len() / 2);
     let mut dynamic = false;
+    let mut custom = false;
     let mut pairs = pairs.into_iter();
     while let (Some(key), Some(value)) = (pairs.next(), pairs.next()) {
         let name = word(&key)?;
         dynamic |= value.value.is_none();
         if let Some(field) = attribute(plan, &name, value)? {
+            custom |= name.starts_with("--");
             fields.push(field);
         }
     }
-    Ok(object(fields, dynamic))
+    let mut result = object(fields, dynamic);
+    if custom {
+        Helper::Custom.require(plan);
+        result.js = format!("$customData({})", result.js);
+    }
+    Ok(result)
 }
 
 fn word(key: &Entry) -> Checked<String> {
@@ -111,6 +172,14 @@ fn word(key: &Entry) -> Checked<String> {
         .as_ref()
         .and_then(Value::as_str)
         .ok_or_else(|| "dataset needs a declared data word".to_string())?;
+    field_name(raw)
+}
+
+pub(crate) fn field_name(raw: &str) -> Checked<String> {
+    if raw.starts_with("--") {
+        contract_lower::dataset::custom_name(raw)?;
+        return Ok(raw.to_owned());
+    }
     if raw == "exact-gesture" {
         return Ok("data-exact-gesture".into());
     }
@@ -141,7 +210,11 @@ fn attribute(plan: &Plan, name: &str, value: Entry) -> Checked<Option<String>> {
         },
         None => {
             Helper::Data.require(plan);
-            format!("$dataValue({key},{})", value.js)
+            if name.starts_with("--") {
+                format!("$customValue({})", value.js)
+            } else {
+                format!("$dataValue({key},{})", value.js)
+            }
         }
     };
     Ok(Some(format!("{key}:{text}")))

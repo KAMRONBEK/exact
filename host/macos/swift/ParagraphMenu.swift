@@ -2,10 +2,10 @@ import AppKit
 
 @MainActor class MacParagraphBase: NSTextView {
   private weak var host: SessionView?
-  private var node: UInt32 = 0
+  private(set) var node: UInt32 = 0
   private weak var handledClick: NSEvent?
 
-  func bindMenu(_ host: SessionView, _ id: UInt32) {
+  func bindOwner(_ host: SessionView, _ id: UInt32) {
     self.host = host
     node = id
   }

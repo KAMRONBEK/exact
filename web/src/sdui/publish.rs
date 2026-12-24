@@ -119,10 +119,9 @@ fn find_tag_attr(
     }
 }
 
-/// Hoist static HTML `style="..."` attributes into deduplicated `.x3s-N{...}` rules inside
-/// `<head><style>` so SDUI documents pass strict hash-only `style-src` CSP v2 with zero
-/// `'unsafe-inline'` and zero `'unsafe-hashes'` (`LLP 1210.000` D5.2).
-fn hoist_inline_styles(html: &str) -> String {
+/// SDUI permits hashed stylesheets and CSSOM writes (LLP 1210.000 D5.2).
+/// Only documents without custom properties can share a class across rows.
+fn document_styles(html: &str, custom: bool) -> String {
     let mut rules = BTreeMap::new();
     let mut sheet = String::new();
     let mut out = String::with_capacity(html.len());
@@ -155,6 +154,17 @@ fn hoist_inline_styles(html: &str) -> String {
             continue;
         };
         let decl = unescape_html_attr(tag[value].trim());
+        if custom {
+            // The hash-only policy requires a stylesheet even when each row
+            // needs its own rule. The first live comparison retires its marker.
+            let marker = format!(r#"data-exact-style="{}""#, sheet.len());
+            sheet.push_str(&format!("[{marker}]{{{decl}}}"));
+            out.push_str(&tag[..attr.start]);
+            out.push(' ');
+            out.push_str(&marker);
+            out.push_str(&tag[attr.end..]);
+            continue;
+        }
         let id = rules.len();
         let class = rules.entry(decl).or_insert_with_key(|decl| {
             let class = format!("x3s-{id}");
@@ -183,8 +193,17 @@ fn hoist_inline_styles(html: &str) -> String {
     out
 }
 
-/// Precedes the ordinary attribute guard in both DOM writers (LLP 1210.000 D5).
-pub(crate) const STYLE_WRITE: &str = "if(name==='style'){const sv=String(value);const bad=/[\\\\;{}<>]|[\\x00-\\x1f\\x7f]|url\\(|image-set\\(|@import|expression\\(|javascript:|data:|\\/\\*/i;if(node._x3st!==sv){node._x3st=sv;for(let p=node.style.length-1;p>=0;p--)node.style.removeProperty(node.style[p]);for(const d of sv.split(';')){const c=d.indexOf(':');if(c>0){const k=d.slice(0,c).trim(),val=d.slice(c+1).trim();if(k&&val.length<=256&&!bad.test(k)&&!bad.test(val))node.style.setProperty(k,val);}}}}else ";
+pub(crate) const STYLE_BODY: &str = "const sv=String(value);const bad=/[\\\\;{}<>]|[\\x00-\\x1f\\x7f]|url\\(|image-set\\(|@import|expression\\(|javascript:|data:|\\/\\*/i;if(node._x3st!==sv){node._x3st=sv;for(let p=node.style.length-1;p>=0;p--)node.style.removeProperty(node.style[p]);for(const d of sv.split(';')){const c=d.indexOf(':');if(c>0){const k=d.slice(0,c).trim(),val=d.slice(c+1).trim();if(k&&val.length<=256&&!bad.test(k)&&!bad.test(val))node.style.setProperty(k,val);}}}";
+
+/// The base style and a row with custom properties share one CSSOM writer.
+pub(crate) fn style_write(plan: &crate::plan::Plan) -> String {
+    let body = if crate::expr::Helper::Custom.needed(plan) {
+        "node.removeAttribute('data-exact-style');$sduiStyle(node,value);"
+    } else {
+        STYLE_BODY
+    };
+    format!("if(name==='style'){{{body}}}else ")
+}
 
 /// Hash inline blocks in document order, filtering on the opening tag's attributes.
 fn inline_hashes<'a>(
@@ -212,6 +231,7 @@ fn inline_hashes<'a>(
 pub(crate) fn attach(
     document_files: &BTreeSet<String>,
     files: &mut BTreeMap<String, Vec<u8>>,
+    custom: bool,
 ) -> Result<(), String> {
     let mut modules = BTreeMap::new();
     let mut module_meta = serde_json::Map::new();
@@ -250,7 +270,7 @@ pub(crate) fn attach(
         let Ok(raw_html) = std::str::from_utf8(raw) else {
             continue;
         };
-        let mut updated = hoist_inline_styles(raw_html);
+        let mut updated = document_styles(raw_html, custom);
         let Some(head_close) = updated.find("</head>") else {
             continue;
         };

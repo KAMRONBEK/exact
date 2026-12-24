@@ -262,6 +262,69 @@ fn a_caption_edited_in_a_keyed_button_keeps_its_bar() {
 }
 
 #[test]
+fn settling_a_pager_publishes_only_the_changed_pages() {
+    for rows in [16, 128] {
+        assert_eq!(page_turns(91, rows), page_turns(181, rows), "{rows} rows");
+    }
+}
+
+fn page_turns(pages: usize, rows: usize) -> [(u64, u64, u64); 4] {
+    let width = pages * 360;
+    let source = format!(
+        r#"component App:
+  state current = 0
+  state target = 0
+  action position(x: number, y: number):
+    target = round(x / 360)
+  action commit:
+    current = target
+  view:
+    column:
+      text `Page ${{current}}`
+      scroll testId="p" width=360 height=440 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scroll=position scrollend=commit:
+        row width={width} height=440 flex-shrink=0:
+          for i in range({pages}) key=i:
+            column width=360 height=440 flex-shrink=0 scroll-snap-align="start":
+              if i >= current - 1 && i <= current + 1:
+                for j in range({rows}) key=j:
+                  text `Page ${{i}} row ${{j}}`
+"#
+    );
+    let plan = contract::compile(&source).unwrap();
+    let mut delta = boot_pager(&plan, pages, Seed::None);
+    let mut whole = boot_pager(&plan, pages, Seed::FullProjection);
+    ["360", "720", "360", "0"].map(|offset| {
+        let before = delta.engine.table_work().unwrap();
+        scroll_pager(&mut delta, offset);
+        scroll_pager(&mut whole, offset);
+        assert_eq!(present_one(&mut delta), present_one(&mut whole));
+        let after = delta.engine.table_work().unwrap();
+        assert_eq!(delta.scene.tables(), whole.scene.tables());
+        assert_eq!(
+            delta.engine.view.last.as_ref().unwrap().tables,
+            whole.engine.view.last.as_ref().unwrap().tables
+        );
+        (
+            after.sites_projected - before.sites_projected,
+            after.bytes_copied - before.bytes_copied,
+            after.entries_compared - before.entries_compared,
+        )
+    })
+}
+
+#[test]
+fn replacing_a_page_with_stacking_does_not_copy_more_than_a_walk() {
+    pager_settles(
+        91,
+        "i",
+        r#"
+            if i == current
+              for j in range(48) key=j
+                text `Row ${j}` opacity=0.8"#,
+    );
+}
+
+#[test]
 fn opacity_swap_does_not_copy_more_than_a_walk() {
     pager_settles(2, "i", " opacity=(i == current ? 1 : 0.6)");
 }
@@ -498,4 +561,51 @@ fn a_label_edit_can_accompany_a_change_to_snap_padding() {
     assert_eq!(host.apply(&Op::Press("toggle")), "(Queued, Accepted)");
     present_one(&mut host);
     assert_eq!(padding(&host), 16.);
+}
+
+#[test]
+fn structural_edits_keep_snap_rows_in_scroller_coordinates() {
+    for spacing in ["", " scroll-padding-left=inset"] {
+        let source = format!(
+            r#"component App:
+  state expanded = false
+  state inset = 0
+  state pad = 0
+  state active = true
+  state centered = false
+  action toggle:
+    expanded = !expanded
+    centered = !centered
+  action move:
+    expanded = !expanded
+    pad = pad + 12
+  action space:
+    expanded = !expanded
+    inset = inset + 7
+  action axes:
+    expanded = !expanded
+    active = !active
+  view:
+    column:
+      button "Toggle" press=toggle testId="toggle"
+      button "Move" press=move testId="move"
+      button "Space" press=space testId="space"
+      button "Axes" press=axes testId="axes"
+      scroll overflow-x="auto" overflow-y="hidden" width=200 height=100 scroll-snap-type=(active ? "x mandatory" : "none"){spacing}:
+        row height=100:
+          row width=3600 height=100 flex-shrink=0 margin-left=pad:
+            for i in range(16) key=i:
+              column width=200 height=100 flex-shrink=0 scroll-snap-align=(i == 0 && centered ? "center" : "start"):
+                text `Page ${{i}}`
+                if i == 0 && expanded:
+                  text "New" scroll-snap-align="end"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut delta = boot_pager(&plan, 16, Seed::None);
+        let mut whole = boot_pager(&plan, 16, Seed::FullProjection);
+        for step in ["toggle", "move", "axes", "axes", "space", "move", "toggle"] {
+            compare(&mut delta, &mut whole, step);
+        }
+    }
 }

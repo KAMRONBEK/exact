@@ -229,9 +229,41 @@ fn the_same_picture_fits_each_box_and_stays_inside_it() {
     assert_eq!(row(12), [white; 4]);
     assert_eq!(row(13), [black, black, white, white]);
     assert_eq!(row(16), [grey, black, white, white]);
-    assert_eq!(row(17), [white, black, black, white]);
-    assert_eq!(row(18), [black, black, black, white]);
+    // The square clips the middle of the wide picture. The parent cuts off
+    // the last column without moving the circle or its samples.
+    if cfg!(feature = "smooth-pictures") {
+        assert_eq!(row(17), [0x9e_9e9e, 0x15_1515, 0x15_1515, white]);
+        assert_eq!(row(18), [0x15_1515, black, black, white]);
+    } else {
+        assert_eq!(row(17), [white, black, black, white]);
+        assert_eq!(row(18), [black, black, black, white]);
+    }
     assert_eq!(row(23), [0xff0000, grey, black, black]);
+}
+
+#[cfg(feature = "smooth-pictures")]
+#[test]
+fn seeded_circular_cover_keeps_source_and_box_opacity_with_both_filters() {
+    let (mut host, _) = boot(
+        r#"component App
+  view
+    image "scope" width=8 height=8 border-radius=4 object-fit="cover" opacity=0.5 aria-label="Photo"
+"#,
+    );
+    for height in [1, 64] {
+        host.smooth_pictures_with(Box::new(move |_| {
+            Some(Picture {
+                width: 2 * height,
+                height,
+                pixels: vec![0x0000_0080; (2 * height * height) as usize],
+            })
+        }));
+        let frame = host.frame().unwrap();
+        assert_eq!(frame.pixel(0, 0), Some(0xffff_ffff));
+        assert_eq!(frame.pixel(1, 0), Some(0xfff3_f3f3));
+        assert_eq!(frame.pixel(4, 4), Some(0xffbf_bfbf));
+        assert_eq!(frame.pixel(8, 4), Some(0xffff_ffff));
+    }
 }
 
 #[test]
@@ -413,4 +445,72 @@ fn clipped_picture_keeps_its_source_coordinates() {
         expected.fill(cell, SQUARE, clip, colour);
     }
     assert_eq!(actual, expected);
+}
+
+#[cfg(feature = "smooth-pictures")]
+#[test]
+fn seeded_opaque_circle_hides_its_placeholder_even_at_the_rim() {
+    let (mut host, drawn) = boot(
+        r#"component App
+  view
+    column
+      image "scope" width=8 height=8 border-radius=4 aria-label="Plain"
+      image "scope" width=8 height=8 border-radius=4 background-color="red" aria-label="Photo"
+      image "scope" width=8 height=8 border-radius=4 background-color="red" object-fit="contain" aria-label="Letterbox"
+"#,
+    );
+    assert_eq!(at(&mut host, 2, 8), 0xff0000);
+    drawn.borrow_mut().next = Some(picture([BLACK; 8]));
+    host.settle().unwrap();
+    let frame = host.frame().unwrap();
+    for y in 0..8 {
+        for x in 0..8 {
+            assert_eq!(frame.pixel(x, y + 8), frame.pixel(x, y), "pixel {x},{y}");
+        }
+    }
+    assert_eq!(frame.pixel(2, 16), Some(0xffff_4f4f));
+    assert_eq!(frame.pixel(2, 18), Some(0xff00_0000));
+    drawn.borrow_mut().next = Some(picture([0x0000_0080; 8]));
+    assert_eq!(at(&mut host, 4, 12), 0x7f0000);
+    assert_eq!(at(&mut host, 2, 8), 0xa74f4f);
+}
+
+#[cfg(feature = "smooth-pictures")]
+#[test]
+fn seeded_odd_rounded_squares_keep_their_straight_edges() {
+    let (mut host, drawn) = boot(
+        r#"component App
+  view
+    column
+      image "scope" width=5 height=5 border-radius=2 aria-label="Five"
+      image "scope" width=3 height=3 border-radius=1 aria-label="Three"
+      image "scope" width=5 height=5 border-radius=3 aria-label="Circle"
+"#,
+    );
+    drawn.borrow_mut().next = Some(picture([BLACK; 8]));
+    let pixels = [(0, 0), (1, 0), (0, 5)].map(|(x, y)| at(&mut host, x, y));
+    assert_eq!(pixels, [0xffffff, 0, 0]);
+    assert_eq!(at(&mut host, 0, 8), 0xd3d3d3);
+}
+
+#[test]
+fn seeded_opposite_borders_keep_the_picture_inside_the_padding_edge() {
+    let (mut host, drawn) = boot(
+        r#"component App
+  view
+    column
+      image "scope" width=6 height=8 border-left="1px solid blue" border-right="1px solid blue" border-radius=4 background-color="red" object-fit="cover" aria-label="Photo"
+      column width=8 height=8 border-radius=4 overflow="hidden"
+        image "scope" width=6 height=8 border-left="1px solid blue" border-right="1px solid blue" border-radius=4 background-color="red" object-fit="none" aria-label="Clipped"
+"#,
+    );
+    let rim = |host: &mut Host| [0, 8].map(|y| at(host, 3, y));
+    assert_eq!(rim(&mut host), [0xff0000; 2]);
+    drawn.borrow_mut().next = Some(Picture {
+        width: 8,
+        height: 8,
+        pixels: vec![BLACK; 64],
+    });
+    assert_eq!(rim(&mut host), [0; 2]);
+    assert_eq!(at(&mut host, 0, 4), 0xff);
 }

@@ -369,8 +369,13 @@ fn source_build_packages_paragraph_from_checkout() {
 fn build_source_fixture(body: &str, export: &str) {
     let dir = tempfile::tempdir().unwrap();
     write_app(dir.path(), body);
+    let manifest =
+        r#"{"app":{"id":"com.exact.hello","name":"Hello"},"icons":[{"src":"assets/sample.png"}]}"#;
+    fs::write(dir.path().join("app.json"), manifest).unwrap();
     let apk = package_source(dir.path());
     let bytes = fs::read(&apk).unwrap();
+    let icon = b"res/mipmap-anydpi-v26/exact_app_icon.xml";
+    assert!(bytes.windows(icon.len()).any(|w| w == icon));
     let zip = verify::zip_directory(Cursor::new(&bytes)).unwrap();
     let lib = zip
         .entries(&bytes, None, INVALID_ZIP)
@@ -684,7 +689,8 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     let field = src.join("FieldCommandsStub.kt");
     let list = src.join("ListRevealsStub.kt");
     let placement = src.join("PlacementStub.kt");
-    for file in [&field, &list, &placement] {
+    let frame = src.join("ExactFrameHostStub.kt");
+    for file in [&field, &list, &placement, &frame] {
         fs::write(file, []).unwrap();
     }
     let staged = Features::default().kotlin_sources(src, src).unwrap();
@@ -692,6 +698,8 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     let omitted = || compile_only_classes(src).collect::<HashSet<_>>();
     assert_eq!(omitted(), expected);
 
+    fs::remove_file(frame).unwrap();
+    assert!(!omitted().contains("ExactFrameHost"));
     fs::remove_file(placement).unwrap();
     let plain = omitted();
     assert!(plain.contains("StatusBarStubKt"));

@@ -430,6 +430,10 @@ impl<const SELECT: u32> Sites<SELECT> {
         self.snap || self.reorder
     }
 
+    pub(crate) fn local_snap(&self) -> bool {
+        self.snap && !self.reorder && !self.snap_spacing
+    }
+
     /// A leaf has no descendant snap targets. Scroll margins and padding
     /// can change outside the node delta, and a handle can name another row.
     pub(super) fn stage_dependent_rows(
@@ -440,8 +444,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         updates: &[TextNode],
         fresh: &mut exact_scene::Sides,
     ) -> bool {
-        if !self.reorder
-            && !self.snap_spacing
+        if self.local_snap()
             && updates.iter().all(|row| {
                 last.rows
                     .index(row.id)

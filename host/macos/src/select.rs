@@ -405,7 +405,7 @@ selection_flags! {
         scale_keyframes: true => "macScaleKeyframes" derived(base.fades && exact_core_link::appkit_scale_keyframes(plan)),
         transitions: true,
         layout_transitions: true,
-        hover: true [input] from handles(plan, &[Hover]),
+        hover: true [input] => "macosHasHover" from handles(plan, &[Hover]),
         pointer: true [input],
         wheel: true from handles(plan, &[Wheel]),
         history_swipe: true from handles(plan, &[Historyswipe]),

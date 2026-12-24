@@ -24,7 +24,7 @@ mod selection_sites;
 mod style_sites;
 
 pub(crate) use admission_sites::check_saved_host_support;
-pub use admission_sites::{binding_declarations, cache_only_image, resting_animations};
+pub use admission_sites::{binding_declarations, cache_only_image, unheeded_uses};
 pub use component_locations::ComponentLocations;
 
 /// Whether an attribute writes paint rows alone (LLP 1122 D14): `set-row`

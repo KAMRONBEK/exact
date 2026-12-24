@@ -94,7 +94,7 @@ Use `:hover::slider-thumb` and `:active::slider-thumb` to change the shadow on h
 
 ## Themes and animation
 
-Leave `color-scheme` unset to inherit the scheme. Use `light` or `dark` to fix a subtree’s scheme, or call `setScheme("system" | "light" | "dark")` inside an action to build a theme toggle. Form controls use browser defaults unless you set `background-color` or `color`. Set `opacity` on `disabled` buttons with an explicit `background-color`.
+Leave `color-scheme` unset to inherit the scheme. Use `light` or `dark` to fix a subtree’s scheme, or call `setScheme("system" | "light" | "dark")` inside an action to build a theme toggle. Form controls use browser defaults unless you set `background-color` or `color`. A button that draws its own background [fades while it is disabled](../docs/site/pages/controls.md#buttons).
 
 To set the accent for the whole page, declare `AccentColor` in the [`theme` block of `app.forma`](../docs/site/pages/forma.md#write-a-design). Checkboxes, switches, sliders and progress bars use that accent. So do links in the default link color and text and fills that use `AccentColor`.
 

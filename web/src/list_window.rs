@@ -726,6 +726,29 @@ impl Selection {
     }
 }
 
+pub(crate) fn recycle_styles(
+    windows: &mut String,
+    plan: &Plan,
+    census: &crate::census::Census,
+) -> Result<(), String> {
+    if !census.list_windows.recycle || !crate::expr::Helper::Custom.needed(plan) {
+        return Ok(());
+    }
+    // A recycled node changes owners even when both rows have a style attribute.
+    windows.after(
+        "function windowReuse(node,row){",
+        "if(node._customAttrs||row.attrs.$css)node.removeAttribute('style');node._customStyle=node._customAttrs=node._row=null;",
+    )?;
+    let mut step = crate::bindings::custom_step(plan).to_owned();
+    if census.sdui_document {
+        windows.after("function windowReuse(node,row){", "node._x3st=null;")?;
+        if !census.development {
+            step.push_str("if(name==='style'){$sduiStyle(node,value);continue;}");
+        }
+    }
+    windows.after("const value=attrs[name];", &step)
+}
+
 #[derive(Default)]
 pub(crate) struct Adoption<'a> {
     pub publication: Option<&'a crate::viewport_list::Adoption>,

@@ -402,6 +402,12 @@ fn transform_and_hover_reads_follow_the_selected_scene() {
         let selected = select_for_plan(&plan, &config, true);
         assert_eq!(selected.native_hints, transform || hover, "{attrs}");
         let (_, links) = emit_links(&selected);
+        assert_eq!(
+            links.contains("let macosHasHover: Bool = true"),
+            hover,
+            "{attrs}"
+        );
+        assert_eq!(links.contains("typealias MacHoverPath"), hover, "{attrs}");
         let reads = |name: &str| links.contains(name) || common.iter().any(|s| s.contains(name));
         assert_eq!(
             (reads("transforms"), reads("SceneNativeEvent")),

@@ -121,7 +121,6 @@ extension SessionView {
     var detached: MacRecycledViews = []
     detached.reserveCapacity(plan.count)
     for (old, new) in plan {
-      if hoveredNode == old { hoveredNode = nil }
       if fieldFocus?.node == old { fieldFocus = nil }
       guard let view = views.removeValue(forKey: old) else { continue }
       resetRecycledMacView(view, oldId: old, newId: new)

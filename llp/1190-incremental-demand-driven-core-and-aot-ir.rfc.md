@@ -1751,16 +1751,32 @@ only a snap or reorder plan allocates a cache. The authored rows
 are fixed at construction, so their slice and the cache pointer fit
 in the space of one vector (`plain_sites_fit_the_authored_vector`).
 
-Before opening a snap delta, count one read and one projection per
-edit, plus a paint input check when stacking is active. When that
-count reaches the number of retained nodes, walk the tree once and
-emit snap rows during the walk. This avoids copying the retained
-projection when most nodes change.
+Moving a retained node to another parent requires a full projection.
+Without scroll spacing or reorder handles, publish the snap rows of
+created and rebuilt nodes with their other rows. Keep the remaining
+targets if no surviving wrapper changes kind or origin and no rebuilt
+scroller adds, changes or removes its snap port. Otherwise rebuild the
+dependent tables. A scroller that starts snapping can give an aligned
+descendant its first target row.
+
+Estimate the work before opening a snap delta. Count each edit once.
+Count another visit for each update to a retained node. When stacking,
+scroll spacing or reorder handles can force a table comparison, count
+that second visit for every edit. Active stacking adds a third visit
+per edit. When the estimate reaches the number of retained nodes,
+walk the tree once and emit snap rows during the walk.
+
+In `settling_a_pager_publishes_only_the_changed_pages`, changing the
+page twice and returning twice must project the same number of nodes,
+copy the same bytes and compare the same number of entries at 91 and
+181 slots. Run both 16 and 128 rows per populated page. Every revision
+and both the applied and retained tables must match a full projection.
 
 In `scene_wide_tests`, each of the 20 mixed edits must match the
 revision from a full projection and project fewer nodes. A label edit
 must also copy fewer bytes. Swapping opacity on two pages and replacing
-every key and label on two or 91 pages must match a full projection
+every key and label on two or 91 pages and exchanging two pages of
+48 stacking rows must each match a full projection
 without copying more bytes or comparing more entries.
 
 During a list refill, index a published row by slot and check its

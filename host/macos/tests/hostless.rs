@@ -695,7 +695,10 @@ fn macos_p1_incremental_hit_testing_field_ime_and_subsystem_regressions_hold() {
     );
     assert!(controls.contains("removeAppMaterialFromBox(self)"));
     assert!(controls.contains("appearance = nil"));
-    assert!(row_recycle.contains("if hoveredNode == old { hoveredNode = nil }"));
+    assert!(
+        applier.find("leaveHover {").unwrap()
+            < applier.find("var transitions = MacTransitions").unwrap()
+    );
     assert!(row_recycle.contains("view.setAccessibilityIdentifier(\"\")"));
     assert!(row_recycle.contains("view.appearance = nil"));
     assert!(scroll.contains("host?.clearMacScrollReports(for: oldId)"));
@@ -1094,7 +1097,7 @@ fn macos_wave5_dogfood_regressions_hold() {
     assert!(scroll.contains(
         "let originClamped = abs(clamped.x - cur.x) > 0.5 || abs(clamped.y - cur.y) > 0.5"
     ));
-    assert!(scroll.contains("hovView.isDescendant(of: scroll)"));
+    assert!(scroll.contains("leaveHover { hovered in"));
     assert!(applier.contains("appRowRecycleContainsOld(recyclePlan, hov)"));
 
     // 5. Preserve toolbar hit testing and the content size across toolbar changes.

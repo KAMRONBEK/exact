@@ -913,16 +913,12 @@ pub(super) fn embedded_release_flags() -> &'static [&'static str] {
 fn macos_release_swift_flags(app_swift: bool) -> Vec<String> {
     let mut compile: Vec<_> =
         swift_args("-Xfrontend", ["-internalize-at-link", "-mergeable-traps"]).collect();
-    // AppKit can look up an app view by class name when it starts observing it.
-    // App code can also inspect stored fields with Mirror.
+    // `-conditional-runtime-records` must stay out: it leaves a private class with an
+    // Objective-C superclass out of the class list, and the runtime then aborts the app when
+    // UIKit or AppKit looks the class up.
+    // App code can inspect stored fields with Mirror.
     if !app_swift {
-        compile.extend(swift_args(
-            "-Xfrontend",
-            [
-                "-conditional-runtime-records",
-                "-disable-reflection-metadata",
-            ],
-        ));
+        compile.extend(swift_args("-Xfrontend", ["-disable-reflection-metadata"]));
     }
     compile
 }

@@ -1692,8 +1692,7 @@ padding-top="var(--exact-safe-area-inset-top)"` on a box at the route's top. A r
 clearance adds to its own padding unless that padding reads the inset (then the larger
 counts), and `-exact-safe-area="top"` (or `none`, or other edges) on the route turns it off,
 as `ignoresSafeArea`: a scroller at the route's top then starts under the bar, and
-its first box pads `var(--exact-safe-area-inset-top)` itself. A box may set
-`--exact-safe-area-inset-bottom="0px"` for its subtree.
+its first box pads `var(--exact-safe-area-inset-top)` itself. Names starting with `--exact-` are reserved for the host.
 
 - A scroller's last row sits its `padding-bottom` above UIKit's inset: subtract the inset
   from the original's gap rather than adding `env(safe-area-inset-bottom)`.
@@ -1703,6 +1702,17 @@ and https://exact.expo.dev/docs/learn/styles#safe-areas-and-layout-regions
 
 ## var: a design token by CSS's `var(--name)`, and a stylesheet's custom properties
 names: var(), custom-property, custom-properties, tokens.css
+
+Write `--slider-progress=progress` on a built-in element that takes styles to publish a
+CSS custom property to a web stylesheet or the DOM. Children inherit it. Put it on `svg`
+itself for SVG content. On an app-owned native view, `--accent` is a module prop.
+Use lowercase letters, digits and hyphens after `--`. Exact reserves `--exact-*`,
+`--x-*`, `--route-width`, `--sheet-width`,
+`--sheet-height`, `--sheet-side`, `--sheet-end` and `--sheet-clear`. CSS functions and
+blocks can nest up to 64 levels. A string can supply units such as `"42%"`. Numbers
+have no unit. Both can be optional, and `none` or `""` removes the declaration.
+Choose the value on the element, outside style, media and state blocks.
+Native hosts check the declaration and omit it from the plan.
 
 `var(--name)` in a style row is the token `name` of the app's design (`app.forma`, or a root
 `theme`), and compiles exactly as writing `name` does: folded, or on the web `var(--x-name)`

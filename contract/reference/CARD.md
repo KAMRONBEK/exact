@@ -60,6 +60,7 @@ sin(rad) -> number
 s.slice(start, end?) -> text|list
 sortBy(xs, x => key, "desc"?) -> T[]  (stable)
 text.split(separator) -> string[]
+sqrt(x) -> number
 stack(router) -> Entry[]
 text.startsWith(prefix) -> bool
 sum(xs) -> number
@@ -204,7 +205,7 @@ a test, and verify: Tests start empty. `clock data`/`settle` land replies/transi
     clock data
     reload
     expect text "n" == "1"
-composing a screen: One focal point. Emphasis is `buttonStyle="filled"`, not paint. Search: `input(type="search")` in `header`. Forms use `grouped-form`; empty lists use `EmptyState` with a `button` indented under `:`.
+composing a screen: Use `buttonStyle="filled"` for one primary action. Put `input(type="search")` in `header`. Use `grouped-form` for forms. In empty lists, indent a `button` under `EmptyState:`.
   use SummaryCard from "exact:content"
   column(gap=16, padding=16):
     SummaryCard(label="Streak", value="12", detail="days in a row", progress=none, symbol=none)
@@ -231,7 +232,7 @@ component App:
 - Numeric `min`/`max`/`step`. A negative `min` adds ± to `inputmode="decimal"`.
 - `type T = { ... }`, `enum E = A | B`, `x with { f: v }`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `&&`/`||`/`!`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
 - Use `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.
-- Not in Contract (`vocab <name>`): abs pow sqrt sort reduce contains padStart parseInt.
+- Not in Contract: abs pow sort reduce contains padStart parseInt.
 idioms with code (vocab <name>): scroll loading plural choice select screen notfound modal confirm date persist swipe task mutation resource source match for if let fn shape props inject derive action stepper gradients menu search menubar ::placeholder glass bar-buttons haptics status-bar toast titlebar share use members svg env safe-area var media css cache rtl data pages
 symbol roles: back close compose add microphone send search copy select-text more delete forward home person messages notifications settings repeat activity bookmark document select reorder list cart sort filter heart reply share ellipsis photo play pause skip-back-15 skip-forward-15 skip-back-30 skip-forward-30 speaker speaker-mute moon pin link checkmark forward-chevron at hashtag follow sign-out quote feeds calendar book layers lock people stop circle alert minus-circle pencil waveform info camera star minus chart sparkles refresh menu adjust chooser download install open-app download-pending package mail emoji translate bag phone smartphone article radio history; with a <role>-fill: bookmark select heart home notifications person play pause stop star alert info bag
 ````

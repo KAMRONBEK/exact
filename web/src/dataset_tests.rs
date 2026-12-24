@@ -7,6 +7,9 @@ impl Helper {
             Helper::Slice => ("$slice", "slug.slice(0, 1)"),
             Helper::Number => ("$num", "parseNumber(slug)"),
             Helper::Parsed => ("$parsed", "parseNumber(Row(text=slug).text)"),
+            Helper::Trig => return None,
+            Helper::Sin => ("$sin", "sin(count)"),
+            Helper::Cos => ("$cos", "cos(count)"),
             Helper::Fixed => ("$fixed", "count.toFixed(2)"),
             Helper::Decimal => ("$decimal", r#"formatNumber(count, "decimal")"#),
             Helper::Styled => ("$styled", r#"formatNumber(count, "percent")"#),
@@ -25,7 +28,8 @@ impl Helper {
             Helper::EscapeHtml => ("$escapeHtml", "escapeHtml(slug)"),
             Helper::Sort => ("$sort", "sortBy([count, 1], x => x).length"),
             Helper::Data => ("$dataValue", "slug"),
-            Helper::PressRole
+            Helper::Custom
+            | Helper::PressRole
             | Helper::SelectIds
             | Helper::StringExtent
             | Helper::CheckedConcat

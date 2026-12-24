@@ -77,6 +77,7 @@ fn a_step_is_held_exactly_when_a_body_of_the_plan_uses_it() {
             "format_decimal",
             "round",
             "sin",
+            "sqrt",
             "to_fixed",
             "to_string",
             "to_upper_case",

@@ -82,3 +82,18 @@ fn seeded_names_differ_only_in_case() {
     };
     assert!(error.contains("unique alternate_icons"), "{error}");
 }
+
+#[test]
+fn an_icns_file_holds_one_centred_picture_of_1024_pixels() {
+    let mut wide = Pixmap::new(64, 32).unwrap();
+    wide.fill(Color::BLACK);
+    let file = icns(&wide.encode_png().unwrap()).unwrap();
+    let length = |at: usize| u32::from_be_bytes(file[at..at + 4].try_into().unwrap()) as usize;
+    assert_eq!((&file[..4], length(4)), (&b"icns"[..], file.len()));
+    assert_eq!((&file[8..12], length(12)), (&b"ic10"[..], file.len() - 8));
+    let picture = Pixmap::decode_png(&file[16..]).unwrap();
+    assert_eq!((picture.width(), picture.height()), (1024, 1024));
+    let alpha = |y| picture.pixel(512, y).unwrap().alpha();
+    assert_eq!([alpha(100), alpha(512), alpha(924)], [0, 255, 0]);
+    assert!(icns(b"text").unwrap_err().contains("app.json icons"));
+}

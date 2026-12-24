@@ -108,6 +108,61 @@ fn references(
     }
 }
 
+/// Follow each published expression back to its producers. A shared input
+/// can have several callers, each in its own component scope.
+pub(super) fn published_inputs(file: &File) -> BTreeSet<contract_syntax::Span> {
+    let components = || file.components.iter().chain(&file.members).enumerate();
+    let mut pending = Vec::new();
+    for (id, c) in components() {
+        for node in Node::walk(&c.view) {
+            if let Node::Element { tag, attrs, .. } = node {
+                for a in attrs
+                    .iter()
+                    .filter(|a| crate::dataset::custom(tag, &a.name))
+                {
+                    pending.push((id, &a.value));
+                }
+            }
+        }
+    }
+    let mut published = BTreeSet::new();
+    if pending.is_empty() {
+        return published;
+    }
+    let ids: BTreeMap<_, _> = components().map(|(id, c)| (&c.name, id)).collect();
+    let mut sources = BTreeMap::new();
+    for f in &file.fns {
+        sources.insert(Name::Function(f.name.clone()), vec![(usize::MAX, &f.body)]);
+    }
+    for (id, c) in components() {
+        for d in &c.derives {
+            sources.insert(Name::Local(id, d.name.clone()), vec![(id, &d.expr)]);
+        }
+        for node in Node::walk(&c.view) {
+            if let Node::Use { name, args, .. } = node {
+                let Some(&target) = ids.get(name) else {
+                    continue;
+                };
+                for a in args {
+                    sources
+                        .entry(Name::Local(target, a.name.clone()))
+                        .or_default()
+                        .push((id, &a.value));
+                }
+            }
+        }
+    }
+    while let Some((id, e)) = pending.pop() {
+        published.insert(e.span());
+        references(e, id, &mut Vec::new(), true, &mut |key, _| {
+            if let Some(values) = sources.remove(&key) {
+                pending.extend(values);
+            }
+        });
+    }
+    published
+}
+
 fn view(nodes: &[Node], component: usize, bound: &mut Vec<String>, reads: &mut Reads) {
     for node in nodes {
         let mut note = |expr: &Expr, style: Option<&Attr>| {

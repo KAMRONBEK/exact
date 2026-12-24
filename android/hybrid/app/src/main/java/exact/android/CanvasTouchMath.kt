@@ -272,7 +272,7 @@ internal fun pointInsideRoundedNativeNode(
 }
 
 /** Whether an app can show a view behind the canvas. */
-internal const val EXACT_HOLES_ENABLED = EXACT_NATIVE_VIEWS_ENABLED || EXACT_VIDEO_ENABLED
+internal const val EXACT_HOLES_ENABLED = EXACT_NATIVE_VIEWS_ENABLED || EXACT_VIDEO_ENABLED || WEB_FRAMES
 
 /** Whether [id] lies inside the box [ancestor]. */
 internal fun SceneState.isWithin(id: Int, ancestor: Int): Boolean {

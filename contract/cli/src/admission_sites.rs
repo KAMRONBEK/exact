@@ -5,19 +5,30 @@ use contract_syntax::Span;
 use exact_core_plan::AdmissionSite;
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{
-    bytecode::Instruction, ActionsId, BindingKind, BindingsId, NodesId, Opcode, Plan, StrId,
+    bytecode::Instruction, ActionsId, BindingKind, BindingsId, EventKind, NodesId, Opcode, Plan,
+    StrId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-/// Uses of `keyframes` that `target` accepts and does not play.
-pub fn resting_animations(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> {
+/// Uses of `keyframes` and of keyboard events that `target` accepts and does nothing with.
+pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> {
     use exact_core_plan::BindingKey as _;
     let mut uses = Vec::new();
     if target != "android" {
         return uses;
     }
     for (index, node) in plan.nodes.iter().enumerate() {
+        for id in node.handlers.iter() {
+            let event = match plan.handler(id).event {
+                EventKind::Key => "keydown",
+                EventKind::Keycapture => "keycapture",
+                EventKind::Keyup => "keyup",
+                _ => continue,
+            };
+            let site = AdmissionSite::Handler(NodesId(index as u32), id);
+            uses.push((site, format!("Android does not send `{event}`, so its action never runs, even with a hardware keyboard. Offer the same action as a button, or as `submit` on a field.")));
+        }
         for id in node.bindings.iter() {
             let binding = plan.binding(id);
             let style = [StyleId::Animation, StyleId::ExitAnimation]

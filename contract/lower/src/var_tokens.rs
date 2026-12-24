@@ -18,7 +18,8 @@
 //!   are left for the kernel, which reads them.
 //! - A component's argument, a `fn`'s result and a `derive`'s value that is
 //!   one `var()` naming a token is that token, as a row reads it once the
-//!   component is expanded or the call made. Any other argument is
+//!   component is expanded or the call made. A prop published as a CSS
+//!   custom property keeps the original text. Any other argument is
 //!   left as written, since it may be text; where it reaches a style row, a
 //!   `var()` in it naming no token is refused there ([`carried`]).
 
@@ -145,6 +146,13 @@ pub struct Rewritten {
 /// name, refuse and drop each row with another, and write a component
 /// argument that is one such `var()` as the name.
 pub fn rewrite(file: &mut File, tokens: &Tokens) -> Rewritten {
+    let mut out = rewrite_rows(file, tokens);
+    out.fallbacks.extend(rewrite_inputs(file, tokens));
+    out
+}
+
+/// Resolve style rows before the loader scopes keyframe and motion names.
+pub fn rewrite_rows(file: &mut File, tokens: &Tokens) -> Rewritten {
     let mut out = Rewritten::default();
     for s in file
         .styles
@@ -160,19 +168,32 @@ pub fn rewrite(file: &mut File, tokens: &Tokens) -> Rewritten {
         }
     }
     bindings::rewrite(file, tokens, &mut out);
-    // A `fn`'s or a `derive`'s value that is one `var()` naming a token, through `?:` and `match`, is that token,
-    // as a component's argument is: what reaches a row by a call (`background-color=typeColor(t)`) names it there.
-    let mut refused = None;
+    for c in file.components.iter_mut().chain(file.members.as_mut()) {
+        rewrite_element_attrs(&mut c.view, &mut |attrs| rows(attrs, tokens, &mut out));
+    }
+    out
+}
+
+/// Resolve whole token references after imports have their program names.
+/// A value forwarded to a custom property must reach the browser as CSS.
+pub fn rewrite_inputs(file: &mut File, tokens: &Tokens) -> Vec<(Span, String)> {
+    let published = bindings::published_inputs(file);
+    let mut out = Rewritten::default();
+    let mut rewrite = |e: &mut Expr| {
+        if !published.contains(&e.span()) {
+            value(e, tokens, Mode::Whole, &mut out, &mut None);
+        }
+    };
     for f in &mut file.fns {
-        value(&mut f.body, tokens, Mode::Whole, &mut out, &mut refused);
+        rewrite(&mut f.body);
     }
     for c in file.components.iter_mut().chain(file.members.as_mut()) {
         for d in &mut c.derives {
-            value(&mut d.expr, tokens, Mode::Whole, &mut out, &mut refused);
+            rewrite(&mut d.expr);
         }
-        nodes(&mut c.view, tokens, &mut out);
+        arguments(&mut c.view, &mut rewrite);
     }
-    out
+    out.fallbacks
 }
 
 /// An app's design as [`Tokens::of`] reads it: `app.forma`'s text, its
@@ -252,10 +273,10 @@ impl<'a> FileTokens<'a> {
     }
 }
 
-fn rewrite_element_attrs(nodes: &mut [Node], write_attrs: &mut impl FnMut(&mut [Attr])) {
+fn rewrite_element_attrs(nodes: &mut [Node], write_attrs: &mut impl FnMut(&mut Vec<Attr>)) {
     for node in nodes {
         if let Node::Element { attrs, .. } = node {
-            write_attrs(attrs.as_mut_slice());
+            write_attrs(attrs);
         }
         for list in node.child_lists_mut() {
             rewrite_element_attrs(list, write_attrs);
@@ -435,27 +456,15 @@ fn call_name(call: &str) -> &str {
     inner.split([',', ')']).next().unwrap_or_default().trim()
 }
 
-fn nodes(list: &mut [Node], tokens: &Tokens, out: &mut Rewritten) {
+fn arguments(list: &mut [Node], rewrite: &mut impl FnMut(&mut Expr)) {
     for node in list {
-        match node {
-            Node::Element {
-                attrs, children, ..
-            } => {
-                rows(attrs, tokens, out);
-                nodes(children, tokens, out);
+        if let Node::Use { args, .. } = node {
+            for a in args {
+                rewrite(&mut a.value);
             }
-            Node::Use { args, children, .. } => {
-                for a in args.iter_mut() {
-                    let mut refused = None;
-                    value(&mut a.value, tokens, Mode::Whole, out, &mut refused);
-                }
-                nodes(children, tokens, out);
-            }
-            node => {
-                for list in node.child_lists_mut() {
-                    nodes(list, tokens, out);
-                }
-            }
+        }
+        for children in node.child_lists_mut() {
+            arguments(children, rewrite);
         }
     }
 }
@@ -735,12 +744,6 @@ pub(crate) fn host_property(name: &str) -> bool {
         || edge(env::WINDOW_PREFIX)
         || edge(env::SCREEN_PREFIX)
         || env::Region::ALL.iter().any(|r| edge(r.prefix()))
-}
-
-pub(crate) fn reads_owner(text: &str) -> bool {
-    calls(text, false, &mut None)
-        .iter()
-        .any(|call| matches!(call, Found::Call { name, .. } if host_property(name)))
 }
 
 /// Each `var(` in `text` outside a quoted string, in order.

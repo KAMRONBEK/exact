@@ -2,7 +2,7 @@
 mod css;
 
 use contract_syntax::lex_raw::{scan_raw, RawKind};
-use contract_syntax::migrate::{converted, is_retired, migrate_checked, press_property};
+use contract_syntax::migrate::{converted, is_retired, migrate_with_format, press_property};
 use contract_syntax::{Attr, Expr, File, Node, Span, SyntaxError, TemplatePart};
 use css::Scope;
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 /// Migrate retired syntax and scoped style values in one file.
 pub fn migrate_source(source: &str) -> Result<String, Vec<SyntaxError>> {
-    let (migrated, edits) = migrate_checked(source, scoped_edits)?;
+    let (migrated, edits) = migrate_with_format(source, scoped_edits)?;
     if edits.is_empty() {
         return Ok(migrated);
     }
@@ -248,8 +248,8 @@ fn task_warning(root: &str, child: &str, task: &contract_syntax::Task) -> Syntax
 
 type Edits = Vec<(Range<usize>, String)>;
 
-/// The edits that replace a file's scoped properties with their values, in source order.
-fn scoped_edits(source: &str) -> Result<Edits, Vec<SyntaxError>> {
+/// Resolve local reads in either syntax. Only a pre-Slate file retires the declarations.
+fn scoped_edits(source: &str, legacy: bool) -> Result<Edits, Vec<SyntaxError>> {
     if !source.contains("--")
         || !scan_raw(source)
             .iter()
@@ -265,7 +265,7 @@ fn scoped_edits(source: &str) -> Result<Edits, Vec<SyntaxError>> {
             _ => return Err(partial.errors),
         },
     };
-    let mut editor = Editor::new(source, &file);
+    let mut editor = Editor::new(source, &file, legacy);
     let mut errors = Vec::new();
     match editor.file(&mut errors) {
         Err(error) if errors.len() < crate::MAX_DIAGNOSTICS => errors.push(error),
@@ -323,16 +323,18 @@ fn literal(expr: &Expr) -> Option<&str> {
 struct Editor<'a> {
     source: &'a str,
     file: &'a File,
+    legacy: bool,
     lines: Vec<usize>,
     edits: Vec<(Range<usize>, String)>,
     remaining: usize,
 }
 
 impl<'a> Editor<'a> {
-    fn new(source: &'a str, file: &'a File) -> Self {
+    fn new(source: &'a str, file: &'a File, legacy: bool) -> Self {
         Self {
             source,
             file,
+            legacy,
             lines: std::iter::once(0)
                 .chain(source.match_indices('\n').map(|(at, _)| at + 1))
                 .collect(),
@@ -345,7 +347,7 @@ impl<'a> Editor<'a> {
         let file = self.file;
         for style in &file.styles {
             for attr in style.attrs.iter().chain(&style.media) {
-                if property_name(&attr.name).starts_with("--") {
+                if self.legacy && property_name(&attr.name).starts_with("--") {
                     return Err(manual(attr.span, "move the declaration from the reusable style to its owning element or app design"));
                 }
             }
@@ -435,7 +437,7 @@ impl<'a> Editor<'a> {
             | Node::WithStyle { attrs, .. }
             | Node::Section { attrs, .. } => attrs.as_slice(),
             Node::Use { .. } | Node::Slot { .. } | Node::Children { .. }
-                if errors.is_empty() && !scopes.is_empty() =>
+                if self.legacy && errors.is_empty() && !scopes.is_empty() =>
             {
                 return Err(manual(
                     node.span(),
@@ -445,14 +447,21 @@ impl<'a> Editor<'a> {
             _ => &[],
         };
         for a in attrs {
-            if !a.name.starts_with("--") && property_name(&a.name).starts_with("--") {
+            if self.legacy && !a.name.starts_with("--") && property_name(&a.name).starts_with("--")
+            {
                 return Err(manual(
                     a.span,
                     "make the state-dependent declaration explicit in each affected style",
                 ));
             }
         }
-        let declarations: Vec<_> = attrs.iter().filter(|a| a.name.starts_with("--")).collect();
+        let declarations: Vec<_> = attrs
+            .iter()
+            .filter(|a| match node {
+                Node::Element { tag, .. } => contract_lower::dataset::custom(tag, &a.name),
+                _ => self.legacy && a.name.starts_with("--"),
+            })
+            .collect();
         let local = !declarations.is_empty();
         if local {
             if !matches!(node, Node::Element { .. }) {
@@ -462,25 +471,33 @@ impl<'a> Editor<'a> {
                 ));
             }
             scopes.push(Scope::new());
-            define(&declarations, scopes, &mut self.remaining, errors)?;
-            if errors.is_empty() {
+            define(
+                &declarations,
+                scopes,
+                self.legacy,
+                &mut self.remaining,
+                errors,
+            )?;
+            if self.legacy && errors.is_empty() {
                 for declaration in declarations {
                     self.remove(declaration)?;
                 }
             }
         }
         if errors.is_empty() && !scopes.is_empty() {
-            if matches!(node, Node::Element { tag, .. } if tag == "outlet") {
+            if self.legacy && matches!(node, Node::Element { tag, .. } if tag == "outlet") {
                 return Err(manual(
                     node.span(),
                     "pass the inherited value into the routed component at this outlet",
                 ));
             }
             for attr in attrs {
-                if matches!(
-                    attr.name.as_str(),
-                    "class" | "style" | contract_syntax::ast::STYLE_LIST_ATTR
-                ) {
+                if self.legacy
+                    && matches!(
+                        attr.name.as_str(),
+                        "class" | "style" | contract_syntax::ast::STYLE_LIST_ATTR
+                    )
+                {
                     return Err(manual(attr.span, "make the referenced style's inherited values explicit before migrating this element"));
                 }
                 // A retired press row is refused under its authored name, before it moves.
@@ -520,6 +537,7 @@ impl<'a> Editor<'a> {
                 for arm in arms { self.expression(&arm.body, scopes)?; }
             }
             Expr::Number(..) | Expr::Bool(..) | Expr::None(_) => {}
+            _ if !self.legacy => {}
             _ => return Err(manual(self.extent(e), "make the computed style's possible CSS values explicit before replacing inherited properties")),
         }
         Ok(())
@@ -529,6 +547,7 @@ impl<'a> Editor<'a> {
 fn define<'a>(
     attrs: &[&'a Attr],
     scopes: &mut [Scope<'a>],
+    legacy: bool,
     remaining: &mut usize,
     errors: &mut Vec<SyntaxError>,
 ) -> Result<(), SyntaxError> {
@@ -537,16 +556,23 @@ fn define<'a>(
         let text = match (literal(&a.value), &a.value) {
             (Some(text), _) => text.to_owned(),
             (_, Expr::Number(value, _)) => value.to_string(),
+            _ if !legacy => {
+                scopes.last_mut().unwrap().insert(a.name.as_str(), None);
+                continue;
+            }
             _ => {
                 return Err(manual(
                     a.span,
-                    format!("pass the computed value of {} explicitly", a.name),
+                    format!("Keep {} on the element for a web stylesheet. To use its computed value in a Contract style, pass the value explicitly", a.name),
                 ))
             }
         };
-        let value =
-            css::resolve(&text, &[], false, remaining).map_err(|why| manual(a.span, why))?;
-        pending.insert(a.name.as_str(), (a.span, text, value.reads));
+        let reads = match css::resolve(&text, &[], false, remaining) {
+            Ok(value) => value.reads,
+            Err(_) if !legacy => BTreeSet::new(),
+            Err(why) => return Err(manual(a.span, why)),
+        };
+        pending.insert(a.name.as_str(), (a.span, text, reads));
     }
     // A declaration inherits its parent's computed value. A declaration on
     // this element shadows it even when the new declaration is later in source.
@@ -565,7 +591,8 @@ fn define<'a>(
     while let Some(name) = ready.pop() {
         let (span, text, _) = pending.remove(name).unwrap();
         let value = match css::resolve(&text, scopes, true, remaining) {
-            Ok(value) => value,
+            Ok(value) => Some(value),
+            Err(_) if !legacy => None,
             Err(why) => {
                 // Keep this name shadowed while checking independent declarations.
                 // No edits are applied when any declaration needs a decision.
@@ -573,7 +600,7 @@ fn define<'a>(
                 if errors.len() >= crate::MAX_DIAGNOSTICS {
                     return Ok(());
                 }
-                css::Value::default()
+                Some(css::Value::default())
             }
         };
         scopes.last_mut().unwrap().insert(name, value);
@@ -585,7 +612,13 @@ fn define<'a>(
             }
         }
     }
-    if let Some((name, (span, _, _))) = pending.first_key_value() {
+    if !legacy {
+        // A cycle can still be published. Refuse only a Contract read that needs its value.
+        scopes
+            .last_mut()
+            .unwrap()
+            .extend(pending.keys().map(|name| (*name, None)));
+    } else if let Some((name, (span, _, _))) = pending.first_key_value() {
         return Err(manual(
             *span,
             format!("{name} depends on a property cycle; resolve its value before migration"),

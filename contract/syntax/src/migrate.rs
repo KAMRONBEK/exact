@@ -35,6 +35,14 @@ pub fn migrate_checked<T>(
     src: &str,
     check: impl Fn(&str) -> Result<T, Vec<SyntaxError>>,
 ) -> Result<(String, T), Vec<SyntaxError>> {
+    migrate_with_format(src, |text, _| check(text))
+}
+
+/// Pass the original file's pre-Slate status to the check after conversion.
+pub fn migrate_with_format<T>(
+    src: &str,
+    check: impl Fn(&str, bool) -> Result<T, Vec<SyntaxError>>,
+) -> Result<(String, T), Vec<SyntaxError>> {
     let (mut parsed, mut edits) = crate::parser::parsed_with_edits(src, 0);
     let needs_slate = parsed
         .as_ref()
@@ -77,10 +85,10 @@ pub fn migrate_checked<T>(
         crate::parse(&after).map_err(|e| vec![converted(&after, e)])?;
         after
     };
-    let mut errors = match check(&after) {
+    let mut errors = match check(&after, needs_slate) {
         Ok(result) => return Ok((after, result)),
         Err(errors) if after == source => errors,
-        Err(errors) => match check(source) {
+        Err(errors) => match check(source, needs_slate) {
             Err(original) => original,
             Ok(_) => return Err(errors.into_iter().map(|e| converted(&after, e)).collect()),
         },

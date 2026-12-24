@@ -2106,7 +2106,7 @@ It has no machine-applicable fix: its fixes are steps to complete.
 <a id="dev.refused"></a>
 ### `dev.refused`
 
-The development launcher could not start or reach its target. environment, error; emitted by cli.
+`exact dev` could not build or launch the app. environment, error; emitted by cli.
 
 ```text
 `exact dev` could not bind its local port, build the app, resolve an eligible
@@ -2120,7 +2120,7 @@ Failing input:
   $ exact dev ios --pick --once
 
 Its record:
-  error[dev.refused] environment: The development launcher could not start or reach its target
+  error[dev.refused] environment: `exact dev` could not build or launch the app
     `--pick` requires an interactive terminal (cannot be used with `--once`, `--json`, `--no-interactive`, or non-TTY stdio)
     expected  --sim <udid|name>
     lost      The development launcher did not complete.

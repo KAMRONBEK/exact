@@ -171,7 +171,7 @@ button-access = [
     "windows/Win32_UI_Accessibility",
 ]
 full-screen = []
-titlebar = ["button-access", "directwrite", "windows-sys/Win32_Graphics_Dwm", "windows-sys/Win32_UI_Controls", "windows-sys/Win32_UI_Shell"]
+titlebar = ["button-access", "directwrite", "windows-sys/Win32_UI_Accessibility", "windows-sys/Win32_Graphics_Dwm", "windows-sys/Win32_UI_Controls", "windows-sys/Win32_UI_Shell"]
 player = [
     "full-screen",
     "button-access",

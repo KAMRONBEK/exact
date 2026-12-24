@@ -341,6 +341,20 @@ links, configuration secrets and signing keys out of resource trees. Run
 `exact check macos` to check declarations and `exact build macos` to compile the
 Swift entry points.
 
+### Presenting a menu on macOS
+
+A loaded `ExactModule` can adopt `ExactMenuPresenter` to draw context menus
+and selection popups in its own window. The host calls
+`presentMenu(_:in:at:selected:style:finish:)` on the main actor. The anchor
+point is in the supplied view's coordinates. A selection popup also supplies
+its selected item. Use `style(item)` during the call to read the destructive
+and checkable flags.
+
+Return `false` to decline. If no module accepts, AppKit tracks the menu.
+Return `true` to present it, then call `finish` once with the chosen leaf or
+`nil` on dismissal. Keep the menu intact and return an original item. Two
+items with the same title can have different values.
+
 ## Package views
 
 In the separate package runtime, native view implementations conform to `ExactNativeView` from the ABI-stable

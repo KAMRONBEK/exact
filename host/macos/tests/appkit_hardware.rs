@@ -566,6 +566,15 @@ fn build_window_fixture(
     if !config.url_schemes.is_empty() {
         compile.arg(work.join("ProtocolRoutes.swift"));
     }
+    if name == "Presenter" {
+        compile
+            .arg(work.join("AppModules.swift"))
+            .arg(ws.join("modules/apple-runtime/ExactAppModules.swift"))
+            .arg(ws.join("apple/native-views/NativeProviders.swift"))
+            .arg(ws.join("apple/native-views/NativeMount.swift"))
+            .arg(ws.join("apple/native-views/NativeViewHost.swift"))
+            .arg(app.join("modules/apple/Presenter.swift"));
+    }
     if name == "ProcessIdentity" {
         compile
             .arg(work.join("AppModules.swift"))

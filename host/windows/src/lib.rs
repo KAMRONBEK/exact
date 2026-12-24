@@ -50,6 +50,8 @@ pub use picture::PicturePreview;
 mod playlist;
 #[cfg(feature = "player")]
 pub use playlist::PlaylistNames;
+#[cfg(all(feature = "titlebar", any(windows, test)))]
+mod caption;
 #[cfg(all(windows, feature = "titlebar"))]
 pub mod titlebar;
 #[cfg(windows)]

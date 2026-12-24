@@ -798,6 +798,13 @@ impl Pass<'_> {
                 }),
                 None => Value::measured(first.size, Form::Number, input),
             },
+            Sqrt => match first.number() {
+                Some(n) => self.number(exact_motion::math::sqrt(n)),
+                None => {
+                    let size = self.graph.pair(Op::Maximum, ONE, first.size);
+                    Value::measured(size, Form::Number, input)
+                }
+            },
             Sin | Cos => Value::measured(ONE, Form::Number, input),
             Trim => Value::measured(first.size, Form::Text, input),
             Stack => {

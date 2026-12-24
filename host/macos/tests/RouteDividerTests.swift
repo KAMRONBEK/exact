@@ -59,6 +59,7 @@ struct RouteDividerTests {
     window.isReleasedWhenClosed = false
     defer { window.close() }
     let host = SessionView(frame: frame)
+    host.userInterfaceLayoutDirection = .leftToRight
     window.contentView = host
     host.addSubview(host.views[1]!)
     host.addSubview(host.article)
@@ -170,5 +171,27 @@ struct RouteDividerTests {
     host.routeRoots.entries[0].route = 2
     host.take()
     precondition(!(host.hitTest(NSPoint(x: 440, y: 200)) is MacDividers))
+    host.routeRoots = Snapshot()
+    host.outlet.size.width = 1200
+    for direction in [NSUserInterfaceLayoutDirection.leftToRight, .rightToLeft] {
+      host.userInterfaceLayoutDirection = direction
+      host.views[1]!.frame = CGRect(x: 760, y: 0, width: 440, height: 430)
+      inner.frame = CGRect(x: 0, y: 0, width: 760, height: 430)
+      host.take()
+      guard let mirrored = host.hitTest(NSPoint(x: 760, y: 200)) as? MacDividers else {
+        preconditionFailure("right-to-left page")
+      }
+      precondition(mirrored.accessibilityValue() as? CGFloat == 440)
+      precondition(window.makeFirstResponder(mirrored))
+      press(124)
+      precondition(mirrored.accessibilityValue() as? CGFloat == 424, "right arrow shrinks the list")
+      precondition(mirrored.accessibilityPerformIncrement())
+      precondition(mirrored.accessibilityValue() as? CGFloat == 440, "increment widens the list")
+      host.views[1]!.frame.origin.x = 0
+      inner.frame.origin.x = 440
+      host.take()
+      let standard = host.hitTest(NSPoint(x: 440, y: 200)) as? MacDividers
+      precondition(standard?.accessibilityValue() as? CGFloat == 440, "left-to-right page")
+    }
   }
 }

@@ -563,7 +563,7 @@ impl Parser<'_> {
                     | TokenKind::Indent
                     | TokenKind::Dedent
                     | TokenKind::Eof
-                    | TokenKind::Punct("," | ")" | "]" | "}" | ";" | "{"),
+                    | TokenKind::Punct("," | ")" | "]" | "}" | ";" | "{" | ":"),
                 ),
                 _,
             ) => true,

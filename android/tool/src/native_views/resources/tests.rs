@@ -39,6 +39,24 @@ fn seeded_resource_inventory_refuses_replaced_files_and_unrelated_providers() {
 }
 
 #[test]
+fn an_app_icon_needs_no_library_inventory() {
+    let verify = |names: &[&str]| {
+        let mut receipt = Receipt::default();
+        for &name in names {
+            receipt.files.insert(name.into(), String::new());
+        }
+        receipt.verify(None, None)
+    };
+    let icon = [
+        "resources.arsc",
+        "res/drawable-nodpi-v4/exact_app_icon.png",
+        "res/mipmap-anydpi-v26/exact_app_icon.xml",
+    ];
+    verify(&icon).unwrap();
+    assert!(verify(&[&icon[..], &["res/layout/card.xml"]].concat()).is_err());
+}
+
+#[test]
 fn seeded_only_raw_resources_go_without_a_known_extension() {
     for (name, admitted) in [
         ("res/raw/registration", true),

@@ -1,0 +1,36 @@
+component App:
+  state ready = false
+  state locked = false
+  state target = ""
+  state saved = 0
+  state rows = range(20)
+  action open:
+    target = "Message"
+  action load:
+    ready = true
+  action clear:
+    ready = false
+  action lock:
+    locked = true
+  action save:
+    saved = saved + 1
+  view:
+    column width="100%" height="100%":
+      button "Message" contextmenu=open contextPopover="actions" testId="message"
+      column id="actions" popover="auto" role="menu":
+        if ready:
+          button "Move" role="menuitem" popovertarget="folders" disabled=locked testId="move"
+          column id="folders" popover="auto" role="menu":
+            button "Archive" press=save popovertarget="folders" popovertargetaction="hide" testId="archive"
+          button "Flag" press=save popovertarget="actions" testId="flag"
+        else:
+          text "Loading folders"
+      button "Load" press=load testId="load"
+      button "Clear" press=clear testId="clear"
+      button "Lock" press=lock testId="lock"
+      text target testId="target"
+      text saved testId="saved"
+      list virtualized=true listStyle="none" width=200 height=100 estimated-item-height=40:
+        for i in rows key=i:
+          row height=40:
+            text `Row ${i}`

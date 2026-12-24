@@ -345,6 +345,26 @@ fn render_findings(label: &str, source: &str) -> Vec<contract::CompileError> {
 }
 
 #[test]
+fn square_root_preserves_range_warnings() {
+    let findings = |count: &str| {
+        let source = render(
+            "  state n = 2",
+            &format!("    column\n      for i in range({count}) key=i\n        text i.toString()"),
+        );
+        render_findings("sqrt", &source)
+            .into_iter()
+            .map(|w| (w.id, w.message))
+            .collect::<Vec<_>>()
+    };
+    let expected = [findings("100000"), findings("n")];
+    assert!(expected.iter().all(|warnings| !warnings.is_empty()));
+    assert_eq!(
+        [findings("sqrt(10000000000)"), findings("sqrt(n)")],
+        expected
+    );
+}
+
+#[test]
 fn range_and_route_row_remedies_clear_their_findings() {
     let range = "component App\n  state n = 2\n  view\n    column\n      for item, i in range(n) key=i\n        text item.toString()\n";
     let route = "routes nav\n  home \"/\"\n  detail \"/item/:id\"\ncomponent App\n  view\n    column\n      for item, i in params(nav, \"id\") key=i\n        text item\n";

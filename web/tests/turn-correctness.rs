@@ -158,11 +158,31 @@ fn stateless_instance_cache_fixture_publishes() {
 
 #[test]
 fn enclosed_navigation_fixture_publishes() {
-    publish(
-        "enclosed",
-        include_str!("../../apps/web-fixture/navigation-shell/app.contract"),
-        true,
-    );
+    let mut tabs = include_str!("../../apps/web-fixture/navigation-shell/app.contract")
+        .replace("`${top(nav).id}`", "top(nav).url")
+        .replace(
+            "navigationKey=`${entry.id}`",
+            r#"navigationKey=entry.url navigationPresentation=(entry.name == "firstNote" ? "modal" : "")"#,
+        );
+    let split = "?folder: uint = 1 split width=96 minPane=80 maxPane=160 minWidth=320";
+    for (name, path) in [("first", "/"), ("second", "/second")] {
+        let tab = format!("tab {name} {path:?}");
+        let route = format!("{tab} {split}:\n    {name}Note \"/{name}/note\"");
+        tabs = tabs.replacen(&tab, &route, 1);
+    }
+    let app = format!("{tabs}          column navigationSplit=\"placeholder\"\n");
+    publish_with("enclosed", &app, true, |out| {
+        let html = std::fs::read_to_string(out.join("index.html")).unwrap();
+        assert!(html.contains(r#"data-exact-visit="0""#));
+        assert!(html.contains(r#"data-exact-visit="1""#));
+        let modal = std::fs::read_to_string(out.join("first/note/index.html")).unwrap();
+        let list = modal.split_once(r#"data-exact-visit="0""#).unwrap().1;
+        let attrs = list.split_once('>').unwrap().0;
+        assert!(
+            attrs.contains("data-route-list") && attrs.contains(" inert"),
+            "{attrs}"
+        );
+    });
 }
 
 #[test]

@@ -47,6 +47,11 @@ impl Label<'_> {
 }
 
 pub trait Native {
+    /// Additional visible boxes that expose the same system backdrop as the panel.
+    fn is_backdrop(&self, _node: u32) -> bool {
+        false
+    }
+
     /// Return `Some(Glass::Filter)` to soften the current CPU frame or
     /// `Some(Glass::Canvas)` when effects are off. `None` ignores the material.
     #[cfg(feature = "glass")]

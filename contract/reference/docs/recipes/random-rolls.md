@@ -10,8 +10,7 @@ Contract has no built-in random function: a draw comes from a seed passed to a p
 To deal or shuffle a list, use a function in `app.ts`
 ([randomness and a shuffle](random-and-shuffle.md)). Dozens of rolls a second need no source. `roll(seed, k, n)` is a whole number from 0 to `n - 1`, the `k`th
 draw of the stream `seed` names. Copy its three `fn`s. They use only integer `*`, `%` and
-`floor`, every product below 2^47, then one division, so every host rolls the same. A `sin`
-hash would not, because `Math.sin` can differ between engines. The state is a counter, so the
+`floor`, every product below 2^47, then one division, so every host rolls the same. The state is a counter, so the
 same seed and count roll the same again.
 
 On the web and Linux the seed is new at each launch. On iOS, Android and macOS it is always 0,

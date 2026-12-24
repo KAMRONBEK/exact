@@ -364,6 +364,13 @@ impl Loader<'_, '_> {
         let library = library::read(&self.sources, self.app_root);
         match self.scope() {
             Ok((mut file, mut scopes)) => {
+                if let Some(tokens) = &self.vars {
+                    self.sources
+                        .var_fallbacks
+                        .extend(contract_lower::var_tokens::rewrite_inputs(
+                            &mut file, tokens,
+                        ));
+                }
                 contract_syntax::normalize_merged(&mut file)
                     .map_err(|e| resolve(&self.sources, vec![e.into()]))?;
                 let escaped = contract_lower::params::escaped(&file, &owned);
@@ -981,7 +988,7 @@ impl Loader<'_, '_> {
     /// syntax's refusals, and dropped.
     fn vars(&mut self, file: &mut File) {
         let Some(tokens) = &self.vars else { return };
-        let found = contract_lower::var_tokens::rewrite(file, tokens);
+        let found = contract_lower::var_tokens::rewrite_rows(file, tokens);
         let sources = &self.sources;
         let refused = found.refused.into_iter();
         (self.refused.errors).extend(refused.map(|e| sources.resolve(e.into())));

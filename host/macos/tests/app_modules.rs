@@ -159,3 +159,20 @@ fn origin_does_not_link_the_core_text_scale_entry() {
     selected.captured = None;
     assert!(!emit_links(&selected).0.contains("text_scale"));
 }
+
+#[test]
+fn menu_presentation_requires_a_module_and_an_authored_menu_or_control() {
+    let cfg = MacosAppConfig::defaults_for("demo");
+    let plain = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    let choices = contract::compile(include_str!("select/app.contract")).unwrap();
+    let menu = contract::compile(include_str!("menus/context.contract")).unwrap();
+    for (plan, eligible) in [(&plain, false), (&choices, true), (&menu, true)] {
+        let mut selected = select_for_plan(plan, &cfg, true);
+        assert!(!emit_links(&selected).1.contains("ExactMenuPresenter"));
+        selected.archive_plan.app_modules = true;
+        assert_eq!(
+            emit_links(&selected).1.contains("ExactMenuPresenter"),
+            eligible
+        );
+    }
+}

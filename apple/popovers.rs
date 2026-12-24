@@ -533,8 +533,34 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             && handles(&plan.node(id), EventKind::Press)
             && labels.iter().all(|&label| text_label(id, label))
     };
+    // A button with its own face, such as a background or glass, lowers to a pressable.
+    let bare_button = |id| {
+        let n = plan.node(id);
+        n.node_type == NodeType::Pressable as u8
+            && standalone(plan, &n)
+            && word(id, AccessibilityRole).as_deref() == Some("button")
+    };
+    // The engine moves the buttons of a page's own header and bottom toolbar into native bars,
+    // which have native items only.
+    let in_bar = |id| {
+        let none = |b: BindingsRow| all_closed_words(plan, &b, |s| s == "none");
+        let drawn = |p| {
+            node_styles(plan, &plan.node(p)).any(|b| b.id == StyleId::Appearance as u16 && none(b))
+        };
+        route_of(id).is_some_and(|route| {
+            let bar = !prop(route, NavigationBar).is_some_and(none);
+            mounts.ancestors(&plan.node(id)).iter().any(|&p| {
+                child_ids(route).contains(&p)
+                    && !drawn(p)
+                    && (has(p, ToolbarPlacement)
+                        || bar
+                            && prop(p, SemanticTag)
+                                .is_some_and(|b| !all_closed_words(plan, &b, |s| s != "header")))
+            })
+        })
+    };
     let opener = |id, root| {
-        button(id)
+        (button(id) || bare_button(id) && !in_bar(id))
             && names(id, root)
             && !has(id, Popovertargetaction)
             && plan.node(id).handlers.len == 0

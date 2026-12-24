@@ -158,7 +158,7 @@ internal class ExactVideoHost(
         transformFor: (Int) -> GestureController.TransformState?,
         punchLeaf: (Canvas, SceneNode, Float, Float) -> Unit,
     ) {
-        punchVideoDescendants(
+        punchMediaDescendants(
             canvas = canvas,
             scene = scene,
             container = container,
@@ -1200,89 +1200,6 @@ internal class ExactVideoHost(
             val sourceKind = if (bundled) "bundled" else "remote"
             val kind = err.javaClass.simpleName.ifEmpty { "Throwable" }
             return "video setup failed node=$nodeId source=$sourceKind error=$kind"
-        }
-
-        /**
-         * Punch `PorterDuff.Mode.CLEAR` holes for visible descendant videos into the enclosing
-         * canvas BEFORE opening a translucent ancestor's `saveLayerAlpha`. Inside the alpha layer
-         * the video still clears ancestor backgrounds painted before it, while siblings painted
-         * after the video composite cleanly over the cleared hole on restore.
-         */
-        fun punchVideoDescendants(
-            canvas: Canvas,
-            scene: SceneState,
-            container: SceneNode,
-            wPx: Float,
-            hPx: Float,
-            density: Float,
-            viewHeightPx: Float,
-            hiddenReorderRowId: Int,
-            transformFor: (Int) -> GestureController.TransformState?,
-            ancestorCheck: (Int) -> Boolean,
-            punchLeaf: (Canvas, SceneNode, Float, Float) -> Unit,
-            depth: Int = 0,
-        ) {
-            if (depth >= MAX_SCENE_DEPTH || container.children.isEmpty()) return
-            val scSave = canvas.save()
-            if (container.isScrollable) {
-                canvas.clipRect(0f, 0f, wPx, hPx)
-                canvas.translate(
-                    -(container.scrollX * density).roundToInt().toFloat(),
-                    -(scene.shownScrollY(container) * density).roundToInt().toFloat(),
-                )
-            } else if (container.clipEnabled) {
-                canvas.clipRect(
-                    container.clipX * density,
-                    container.clipY * density,
-                    (container.clipX + container.shownClipW) * density,
-                    (container.clipY + container.shownClipH) * density,
-                )
-            }
-            for (cid in container.children) {
-                val child = scene.nodes[cid] ?: continue
-                if (child.isCovered || child.isDialogRoot || child.opacity <= 0f || child.id == hiddenReorderRowId) continue
-                val isVideo = child.kind == KIND_VIDEO
-                val isAncestor = ancestorCheck(child.id)
-                if (!isVideo && !isAncestor) continue
-                val cgt = transformFor(child.id)
-                if (cgt != null && cgt.opacity <= 0f) continue
-                val colEntry = scene.columnOf(child.id)
-                val cxPx = (child.shownX + scene.transforms.dx(child) + (colEntry?.colX ?: 0f)) * density
-                val cyPx = (child.shownY + scene.transforms.dy(child)) * density
-                val cwPx = child.shownWidth * density
-                val cEffH = cgt.heightOr(child.shownHeight)
-                val chPx = cEffH * density
-                val cSave = canvas.save()
-                if (cgt != null && cgt.hasNonIdentity()) {
-                    canvas.translate(cxPx + cgt.tx * density, cyPx + cgt.ty * density)
-                    if (cgt.rotateDeg != 0f) canvas.rotate(cgt.rotateDeg, cwPx * 0.5f, chPx * 0.5f)
-                    if (cgt.scale != 1f) canvas.scale(cgt.scale, cgt.scale, cwPx * 0.5f, chPx * 0.5f)
-                } else {
-                    canvas.translate(cxPx, cyPx)
-                }
-                if (colEntry != null && colEntry.colW > 0f) {
-                    canvas.clipRect(0f, 0f, colEntry.colW * density, chPx.coerceAtLeast(viewHeightPx))
-                }
-                if (isVideo) punchLeaf(canvas, child, cwPx, chPx)
-                if (isAncestor) {
-                    punchVideoDescendants(
-                        canvas,
-                        scene,
-                        child,
-                        cwPx,
-                        chPx,
-                        density,
-                        viewHeightPx,
-                        hiddenReorderRowId,
-                        transformFor,
-                        ancestorCheck,
-                        punchLeaf,
-                        depth + 1,
-                    )
-                }
-                canvas.restoreToCount(cSave)
-            }
-            canvas.restoreToCount(scSave)
         }
 
         fun computeVideoAncestors(scene: SceneState, videoIds: Set<Int>): HashSet<Int> {

@@ -29,7 +29,7 @@ pub(super) fn draw(
         };
         if let Some(picture) = artwork.artist.borrow_mut().draw(&art) {
             let nearest = crate::frame::Sampling::Nearest;
-            frame.blit(&picture, dest, &[], grid.clip(clip), alpha, nearest);
+            frame.blit(&picture, dest, &[], grid.clip(clip), (alpha, 0), nearest);
         }
     };
     if let Some(symbol) = artwork.symbols.get(&id) {

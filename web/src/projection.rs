@@ -4,7 +4,10 @@ use crate::{
     css_sheet::Hoist,
     diagnostic::{refusal, STATIC},
     events::Template,
-    grouped, provenance,
+    grouped,
+    plan::Plan,
+    provenance,
+    routes::split,
 };
 use exact_core_engine::style_snapshot::SsrOccurrence::{Component, Fill, Row};
 use exact_core_engine::{project_static_snapshot_at, DevStyleSnapshot, SsrInstanceStep, SsrNode};
@@ -150,7 +153,7 @@ struct Context<'a> {
     runner: &'a DevStyleSnapshot,
     path: String,
     row_markup: Option<&'a crate::markup::row::Bake>,
-    plan: &'a crate::plan::Plan<'a>,
+    plan: &'a Plan<'a>,
     ranges: Option<(provenance::NodeRanges<'a>, &'a Path)>,
     routes: &'a [(String, String)],
     census: &'a mut crate::census::Census,
@@ -163,7 +166,7 @@ struct Context<'a> {
 }
 
 pub(crate) fn frame_region<'a>(
-    plan: &'a crate::plan::Plan,
+    plan: &'a Plan,
     arm: Option<ArmsId>,
     depth: u64,
 ) -> Option<&'a exact_plan::RegionsRow> {
@@ -182,7 +185,7 @@ pub(crate) fn project(
     turn_candidate: bool,
 ) -> Result<Page, Box<Diagnostic>> {
     project_plan(
-        crate::plan::Plan::new(runner.plan()),
+        Plan::new(runner.plan()),
         runner,
         Some((map, app)),
         routes,
@@ -192,7 +195,7 @@ pub(crate) fn project(
 }
 
 pub(crate) fn project_plan<'p>(
-    mut plan: crate::plan::Plan<'p>,
+    mut plan: Plan<'p>,
     runner: &'p DevStyleSnapshot,
     sources: Option<(&'p contract::SourceMap, &Path)>,
     routes: &[(String, String)],
@@ -326,9 +329,7 @@ pub(crate) fn project_plan<'p>(
         census,
         live,
         split,
-        split_root: split
-            .then(|| crate::routes::split::cold_root(plan, runner))
-            .flatten(),
+        split_root: split.then(|| split::cold_root(plan, runner)).flatten(),
         outlet: ColdOutlet::Absent,
         ids: props::MountedIds::default(),
     };
@@ -488,7 +489,7 @@ pub(crate) fn project_plan<'p>(
     );
     context.census.local_insets |= plan.facts.local_insets.get();
     if split {
-        page.split_style = crate::routes::split::style_for(plan, context.census.embed.is_some());
+        page.split_style = split::style_for(plan, context.census.embed.is_some());
     }
     if context.census.refusals.is_empty() {
         context.ids.check(runner, context.census);
@@ -646,10 +647,7 @@ fn open(
         .then(|| crate::list_window::pitch(plan, site))
         .flatten()
         .filter(|w| *live || w.complete(runner.collection(node.id)));
-    if cold_mount
-        && window.is_none()
-        && !(*split && crate::routes::split::pane(plan, site.0 as usize))
-    {
+    if cold_mount && window.is_none() && !(*split && split::pane(plan, site.0 as usize)) {
         if census.split_regions {
             page.region_site(site);
         }
@@ -829,6 +827,7 @@ fn open(
         page.cold.mounted = true;
         page.cold.discrete |= kind == 1;
     }
+    let mut custom = String::new();
     let mut row_id = String::new();
     if *live && census.split_regions {
         page.region_site(site);
@@ -902,8 +901,8 @@ fn open(
         ));
     }
     if *split && namespace == nodes::HTML && crate::resource::navigation_shell(plan, site) {
-        let top = crate::routes::split::cold_shell_top(plan, runner, &node, |site, key| {
-            outlet.covers(plan, site, key, census.pattern_cover)
+        let top = split::cold_shell_top(plan, runner, &node, |site, key| {
+            outlet.covers(plan, site, Some(key), census.pattern_cover)
         });
         attrs.push_str(&format!(r#" data-route-top="{top}""#));
         if !top {
@@ -933,10 +932,13 @@ fn open(
     let mut img_src_at = None;
     let form = crate::active::events::form(plan, &authored);
     let mut form_attrs = (form && *split && !plan.route_splits.is_empty()).then(String::new);
-    let shared = split
-        .then(|| crate::routes::split::cold_component_key(plan, runner, &node, site))
+    let visit = split
+        .then(|| split::cold_visit_key(plan, runner, &node, site))
         .flatten();
-    let implied = shared.as_ref().map(|key| (PropId::NavigationKey, key));
+    let implied = visit
+        .as_ref()
+        .filter(|_| node.props.str(PropId::NavigationKey).is_none())
+        .map(|key| (PropId::NavigationKey, key));
     for (id, value) in node.props.iter().chain(implied) {
         let key = format!("property {}:{}", site.0, id.name());
         census.want(key.clone());
@@ -948,6 +950,14 @@ fn open(
         };
         let result = (|| -> Result<(), Box<Diagnostic>> {
             match id {
+                PropId::Dataset => {
+                    let fields = crate::expr::dataset::attributes(Some(plan), value, &mut custom)
+                        .map_err(needs)?;
+                    if !custom.is_empty() {
+                        census.local_insets |= styles::reads_local_inset(&custom);
+                    }
+                    attrs.push_str(&fields);
+                }
                 PropId::ImageSource if inline_symbol => {
                     let art =
                         props::symbol(plan, value.as_str().unwrap_or_default()).map_err(needs)?;
@@ -969,25 +979,28 @@ fn open(
                         NodeType::Text | NodeType::SvgText | NodeType::SvgTSpan
                     ) => {}
                 PropId::NavigationKey if namespace == nodes::HTML => {
-                    use crate::routes::split;
                     let key = value.as_str();
-                    let covered = outlet.covers(plan, site, key, census.pattern_cover);
+                    let id = visit.as_ref().and_then(|v| v.as_str());
+                    let covered = match id {
+                        Some(id) => !split::cold_top(plan, runner, id),
+                        None => outlet.covers(plan, site, key, census.pattern_cover),
+                    };
                     let list = (split_root.as_deref() == key)
                         .then(|| split::width(plan, site.0 as usize))
                         .flatten();
-                    let pane = *split && (shared.is_some() || split::pane(plan, site.0 as usize));
+                    let pane = *split && (implied.is_some() || split::pane(plan, site.0 as usize));
                     let attrs = form_attrs.as_mut().unwrap_or(&mut attrs);
                     let shown = pane
                         && split::append_cold_split_attrs(
                             plan,
                             runner,
-                            key,
+                            id.or(key),
                             census.embed.is_some(),
                             covered,
                             list,
                             attrs,
                         );
-                    split::append_cold_modal_attrs(plan, runner, site.0 as usize, &node, attrs);
+                    split::append_cold_modal_attrs(plan, runner, site.0 as usize, &node, id, attrs);
                     if covered {
                         page.covered = true;
                         collect_links = false;
@@ -1010,8 +1023,8 @@ fn open(
                 PropId::NavigationKey => {}
                 PropId::NavigationSplit
                     if *split
-                        && crate::routes::split::width(plan, site.0 as usize).is_some()
-                        && !crate::routes::split::stack_root(&node, runner) =>
+                        && split::width(plan, site.0 as usize).is_some()
+                        && !split::stack_root(&node, runner) =>
                 {
                     return Err(at(unsupported(
                         "navigationSplit belongs on the stack's root visit pane",
@@ -1019,12 +1032,12 @@ fn open(
                     .into());
                 }
                 PropId::NavigationSplit
-                    if *split && crate::routes::split::is_placeholder(plan, site.0 as usize) =>
+                    if *split && split::is_placeholder(plan, site.0 as usize) =>
                 {
                     attrs.push_str(" data-route-split-empty=\"\"");
                 }
-                id if *split && crate::routes::split::owns_property(plan, site.0 as usize, id) => {}
-                id if crate::routes::split::browser_default(id, || value.as_str()) => {}
+                id if *split && split::owns_property(plan, site.0 as usize, id) => {}
+                id if split::browser_default(id, || value.as_str()) => {}
                 PropId::Fe => {}
                 PropId::SemanticTag => {
                     if value.as_str() == Some("remote-surface") {
@@ -1212,12 +1225,13 @@ fn open(
                 .push_str(&styles::html_css(&dyn_css, styles::HtmlCss::Attribute));
             page.html.push('"');
         }
-    } else if !css.is_empty() {
+    } else if !css.is_empty() || !custom.is_empty() {
         if share && hoist == Hoist::Site {
             page.html.push_str(&census.css_sheet.html_attr(&css));
         } else {
             let css = styles::html_css(&css, styles::HtmlCss::Attribute);
-            page.html.push_str(&format!(" style=\"{css}\""));
+            page.html
+                .push_str(&format!(" style=\"{css}{}\"", escape(&custom)));
         }
     }
     // Group the attributes shared across rows before the item identifier.

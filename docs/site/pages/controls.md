@@ -34,6 +34,8 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 
 A `button` uses the host's default appearance. Styles such as `width`, `margin`, `opacity` or `flex-grow` keep that appearance. A `background-color`, a border or a corner radius turns it into a plain box that draws your styles. `appearance="none"` asks for the plain box even without those styles. `appearance="auto"` asks for the default appearance, and `exact check` refuses it with a background (`lower-button-style-attr`).
 
+On the web and macOS, a plain box fades to 45% while it is `disabled`. To draw your own disabled look on the web, write an `opacity`, or read the same state in the button's `background-color`, `color`, border or `filter`. `opacity=1` keeps full strength. On macOS, only an `opacity` other than 1 replaces the fade.
+
 ```contract
 component App:
   state count = 0

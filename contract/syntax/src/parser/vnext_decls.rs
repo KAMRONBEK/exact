@@ -525,6 +525,7 @@ impl Parser<'_> {
                 );
             }
         };
+        Self::check_property_owner(&aname, aspan, owner)?;
         self.next(); // `=`
         let value = self.attr_value()?;
         let value = self.apply_physical_unit(value)?;

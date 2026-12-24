@@ -339,8 +339,7 @@ fn callback_runs_are_bounded_per_evaluation_and_the_trap_is_named() {
 }
 
 /// `sum` is `xs.reduce((a, x) => a + x, 0)`: left to right from +0, a list step an item on
-/// the evaluation's budget. `sin` and `cos` are `Math`'s (its ring of LEDs), through the
-/// pinned `libm`.
+/// the evaluation's budget. Division exposes the sign of the square root of zero.
 #[test]
 fn sum_totals_a_list_on_the_budget_and_sin_and_cos_are_maths() {
     let src = r#"type Lane = {
@@ -357,6 +356,7 @@ component A:
       text sum([0.1, 0.2, 0.3]).toString() testId="order"
       text sum([-0]).toString() testId="zero"
       text sum(xs).toString() testId="big"
+      text `${sqrt(25)} ${sqrt(-1)} ${1 / sqrt(-0)} ${sqrt(1 / 0)}` testId="roots"
       text `${sin(0)} ${cos(0)} ${round(sin(3.141592653589793 / 2) * 1000)} ${round(cos(3.141592653589793) * 1000)} ${sin(1)} ${cos(1)}` testId="trig"
 "#;
     struct Xs(usize);
@@ -393,7 +393,7 @@ component A:
     assert_eq!(text("order"), "0.6000000000000001");
     assert_eq!(text("zero"), "0");
     assert_eq!(text("big"), "65536");
-    // `Math.sin(1)` and `Math.cos(1)` as JavaScriptCore and V8 print them.
+    assert_eq!(text("roots"), "5 NaN -Infinity Infinity");
     assert_eq!(
         text("trig"),
         "0 1 1000 -1000 0.8414709848078965 0.5403023058681398"

@@ -200,21 +200,25 @@ where
         };
         let sites = &self.view.sites;
         let entries = &self.view.entries;
-        // A snap delta reads each edit, projects it and may check its paint
-        // inputs. Walk once when those visits would cover the retained tree.
+        // A direct splice projects new rows once and retires removed rows
+        // by number. Charge the extra comparison and paint checks to updates.
         let based = allowed
             && self.view.last.as_ref().is_some_and(|last| {
-                let visits = 2 + usize::from(sites.stacking);
-                !sites.snap
-                    || visits * (core.pending_edit_count() as usize) < last.tables.items.len()
+                if !sites.snap {
+                    return true;
+                }
+                let edits = core.pending_edit_count() as usize;
+                let compared = if sites.local_snap() && !sites.stacking {
+                    core.pending_update_count() as usize
+                } else {
+                    edits
+                };
+                edits + (1 + usize::from(sites.stacking)) * compared < last.tables.items.len()
             });
         let (mut change, structural, stacking) =
             self.view
                 .pending_projection::<EDITS>(core, &self.view.numbers, based);
-        let direct = based
-            && self.view.scene.based()
-            && (!structural || !sites.scene_wide())
-            && !self.receiver.needs_text_comparison();
+        let direct = based && self.view.scene.based() && !self.receiver.needs_text_comparison();
         #[cfg(exact_host_appkit)]
         let history = sites.history_policy || entries.history.is_some();
         // A structural change can replace a guard without touching the root.
@@ -271,6 +275,8 @@ where
                         let scene = self.view.scene.snapshot();
                         if let Some(fresh) = fresh_stacking.take_if(|_| {
                             direct
+                                && (!sites.scene_wide()
+                                    || sites.local_snap() && built.keeps_snap(last))
                                 && (const { SELECT & exact_core_plan::NATIVE_BAR == 0 }
                                     || !sites.navigation
                                     || built.stage_nav(last, pushed, scene))

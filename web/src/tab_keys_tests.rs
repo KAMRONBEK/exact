@@ -97,6 +97,56 @@ fn recovery_is_selected_by_the_group_that_can_lose_its_stop() {
 }
 
 #[test]
+fn a_tab_that_names_a_panel_and_can_leave_its_list_selects_replacement() {
+    let first = r#"button "One" role="tab" aria-controls="panel""#;
+    let other = r#"button "Two" role="tab" aria-controls="panel""#;
+    let conditional =
+        format!("if !gone:\n        column:\n          {first}\n      else:\n        {other}");
+    for (list, tabs, expected) in [
+        ("", conditional.clone(), true),
+        (" keydown=remember", conditional, false),
+        ("", format!("{first} disabled=gone"), false),
+        ("", first.to_owned(), false),
+        (
+            "",
+            "if !gone:\n        button \"One\" role=\"tab\"".into(),
+            false,
+        ),
+        (
+            "",
+            "for name in [\"One\", \"Two\"] key=name:\n        Tab(name=name)".into(),
+            true,
+        ),
+    ] {
+        let compiled = contract::compile(&format!(
+            r#"component App:
+  state gone = false
+  state key = ""
+  action hide:
+    gone = true
+  action remember(value: string):
+    key = value
+  view:
+    column:
+      row role="tablist"{list}:
+        {}
+      column role="tabpanel" id="panel"
+      button "Hide" press=hide
+      text key
+
+component Tab(name: string):
+  view:
+    button name role="tab" aria-controls="panel"
+"#,
+            tabs.replace('\n', "\n  ")
+        ))
+        .unwrap();
+        let script = select(&Plan::new(&compiled)).script;
+        assert_eq!(script.is_some_and(|s| s.replace), expected, "{list} {tabs}");
+    }
+}
+
+#[test]
 fn a_menu_with_one_item_selects_recovery_where_it_can_take_focus() {
     for (popover, expected) in [
         ("", None),
@@ -300,6 +350,7 @@ component Item:
         keys: Some(Keys::Menus),
         menu: true,
         fieldset: false,
+        replace: false,
         press: false,
     };
     assert_eq!(script, Some(expected));

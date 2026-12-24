@@ -2153,13 +2153,13 @@
       "name": "sin",
       "params": ["number"],
       "returns": "number",
-      "_comment": "@ref LLP 1017.003 §Refused: JavaScript's `Math.sin` and CSS's `sin()`, of radians. The native runners compute it with `libm` (`exact_motion::math`), the same bits on every target; the web's JS target is `Math.sin`, which ECMA-262 lets differ in the last bits. NaN and the infinities are NaN."
+      "_comment": "@ref LLP 1172.011 E10: Every host computes `sin` and `cos` in radians with the same bits as the runner's pinned `libm` 0.2.16. NaN and the infinities are NaN."
     },
     {
       "name": "cos",
       "params": ["number"],
       "returns": "number",
-      "_comment": "@ref LLP 1017.003 §Refused: JavaScript's `Math.cos` and CSS's `cos()`, of radians, computed as `sin` is."
+      "_comment": "@ref LLP 1172.011 E10: Every host computes `sin` and `cos` in radians with the same bits as the runner's pinned `libm` 0.2.16."
     },
     {
       "name": "sum",
@@ -2226,6 +2226,12 @@
       "params": ["number", "string"],
       "returns": "option<number>",
       "_comment": "@ref LLP 1172.013 E3. Minutes east of UTC at the given Unix milliseconds in a named IANA zone."
+    },
+    {
+      "name": "sqrt",
+      "params": ["number"],
+      "returns": "number",
+      "_comment": "@ref LLP 1172.011 E10: IEEE 754 square root, rounded to nearest. Negative zero keeps its sign. Negative inputs give NaN."
     }
   ],
   "_sources": "LLP 1027 D2: the data seam's signatures. One row per data-source name the app's `resource` and `send` declarations use, with the parameter types and the result type every use agrees on (the compiler refuses a disagreement by name). An executor that marshals by shape \u2014 the TypeScript module's \u2014 reads this table at bind; a Rust crate ignores it. formatVersion 3.",

@@ -35,6 +35,8 @@ pub enum ReplacementSelection {
 pub enum HostCommand<Id = u32, Target = u32> {
     SetScheme(u8),
     Focus(Id),
+    #[cfg(all(exact_native, exact_android_frames))]
+    ReloadFrame(Id),
     SelectText(Id),
     ReplaceText(Id, Box<TextReplacement>),
     TextRange(Id, Box<TextRange>),
@@ -129,6 +131,8 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
     let (id, args) = args.split_first()?;
     let id = id.as_str().filter(|s| !s.is_empty())?.to_owned();
     match (name, args) {
+        #[cfg(all(exact_native, exact_android_frames))]
+        ("reload", [Value::Option(None)]) => Some(ReloadFrame(id)),
         ("focus", _) => Some(Focus(id)),
         #[cfg(exact_field_commands)]
         ("blur", []) => Some(BlurField(id)),
@@ -336,13 +340,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
-    /// Deliver reveals and focus in action order with the frame. URLs still
+    /// Deliver reveals, focus and reloads in action order. URLs still
     /// wait for acknowledgement and the account check.
-    #[cfg(any(exact_list_reveals, exact_field_commands))]
+    #[cfg(any(exact_list_reveals, exact_field_commands, exact_android_frames))]
     pub fn take_scene_commands(&mut self, shown: Acknowledgement, out: &mut Vec<HostCommand>) {
         if let Some((ack, commands)) = &mut self.window.in_flight_host_commands {
             if *ack == shown {
                 out.extend(commands.extract_if(.., |c| match c {
+                    #[cfg(all(exact_native, exact_android_frames))]
+                    ReloadFrame(_) => true,
                     Reveal(..) | RevealInsets(..) => cfg!(exact_list_reveals),
                     #[cfg(exact_field_commands)]
                     Focus(_) | Blur | BlurField(_) => true,
@@ -369,6 +375,8 @@ where
         let drained = session.drain_command_overloads(|name, n| match name {
             #[cfg(any(exact_modal_blur, not(exact_core_product)))]
             exact_core_plan::BLUR_BEFORE_MODAL => true,
+            #[cfg(all(exact_native, exact_android_frames))]
+            "reload" => n == 2,
             "setScheme" | "blur" => true,
             // The test viewport handles field focus but cannot present a window or a selection.
             "focus" => n != 0 || !authored,
@@ -554,6 +562,8 @@ where
             let node = |id: &str| target(id).map(|t| t.node);
             let command = match cmd {
                 Focus(id) => node(&id).map(Focus),
+                #[cfg(all(exact_native, exact_android_frames))]
+                ReloadFrame(id) => node(&id).map(ReloadFrame),
                 #[cfg(exact_field_commands)]
                 BlurField(id) => node(&id).map(BlurField),
                 SelectText(id) => node(&id).map(SelectText),

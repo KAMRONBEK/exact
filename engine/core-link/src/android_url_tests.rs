@@ -29,19 +29,18 @@ fn origins_and_canvas_elements_cannot_request_the_hybrid_url_bridge() {
 }
 
 #[test]
-fn android_canvas_links_refuse_open_url_without_the_bridge() {
+fn android_canvas_links_select_reload_and_require_the_open_url_bridge() {
     let canvas = Some(super::NativeTarget {
         host: exact_core_plan::AdmissionHost::AndroidCanvas,
         scene_admission: None,
     });
     let emit = |body: &str| {
         let plan = contract::compile(&format!(
-            "component App:\n  state n = 0\n  action go:\n    {body}\n  view:\n    button press=go:\n      text \"Open\"\n"
+            "component App:\n  state n = 0\n  action go:\n    {body}\n  view:\n    column:\n      iframe id=\"tab\" src=\"data:text/html,Hi\" height=100\n      button \"Open\" press=go\n"
         ))
         .unwrap();
         super::emit_for(&plan, false, false, false, canvas, false, false).map(|(links, _)| links)
     };
-    // The same button and action without openURL emits, so only the command decides.
     let drain = |links: &str| {
         let mask = links
             .lines()
@@ -53,6 +52,7 @@ fn android_canvas_links_refuse_open_url_without_the_bridge() {
         mask & exact_core_plan::HOST_COMMANDS != 0
     };
     assert!(!drain(&emit("n = n + 1").unwrap()));
+    assert!(drain(&emit(r#"reload("tab")"#).unwrap()));
     let open = emit("openURL(\"https://example.com\")");
     if exact_core_plan::ANDROID_URL_BRIDGE {
         assert!(drain(&open.unwrap()));

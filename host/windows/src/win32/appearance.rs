@@ -8,7 +8,6 @@ use std::sync::{
     Arc, Mutex,
 };
 use windows::{Foundation::TypedEventHandler, UI::ViewManagement::UISettings};
-use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 
 /// The person changed the text size.
 pub(super) const RESCALE: u32 = WM_APP + 45;
@@ -39,13 +38,7 @@ fn system(index: SYS_COLOR_INDEX) -> u32 {
 }
 
 fn contrast() -> Option<Contrast> {
-    let mut state = HIGHCONTRASTW {
-        cbSize: size_of::<HIGHCONTRASTW>() as u32,
-        ..Default::default()
-    };
-    let target = (&raw mut state).cast();
-    let read = unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, state.cbSize, target, 0) };
-    (read != 0 && state.dwFlags & HCF_HIGHCONTRASTON != 0).then(|| Contrast {
+    high_contrast().then(|| Contrast {
         window: system(COLOR_WINDOW),
         text: system(COLOR_WINDOWTEXT),
         link: system(COLOR_HOTLIGHT),

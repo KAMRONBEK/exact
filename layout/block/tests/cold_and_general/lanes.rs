@@ -308,3 +308,25 @@ fn row_lanes_are_as_wide_as_their_items_in_their_rows() {
         ],
     );
 }
+
+/// An item that the lanes place counts in all of them, and its height widens the box with a
+/// ratio in it to 261px. The two lanes with an automatic minimum grow to that and leave
+/// nothing to the first.
+#[test]
+fn a_ratio_that_an_item_stretches_widens_the_lanes() {
+    let zero = GridTrackSize::Length(px(0.));
+    let mut lanes = style(Display::GridLanes);
+    lanes.grid.columns = vec![
+        GridTrackSize::MinMax(Box::new((zero, GridTrackSize::Fr(1.)))),
+        GridTrackSize::Fr(2.),
+        GridTrackSize::Fr(1.),
+    ];
+    let mut item = style(Display::Flex);
+    item.size[1] = px(87.);
+    let mut ratio = style(Display::Block);
+    ratio.aspect_ratio = Some(AspectRatio::new(3., 1.));
+    assert_boxes(
+        node(lanes, vec![node(item, vec![node(ratio, vec![])])]),
+        &[[0., 0., 320., 87.], [0., 0., 0., 87.], [0., 0., 261., 87.]],
+    );
+}

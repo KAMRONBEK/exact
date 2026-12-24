@@ -672,16 +672,17 @@ pub(crate) fn may_need_root_guard(plan: &Plan, id: usize) -> bool {
             // A container's finite check does not inspect the numbers inside it.
             Field if numeric => return true,
             Call if numeric && reads_item(i.args[0] as u8) => return true,
-            op if arithmetic(op) || crate::expr::can_refuse(plan, &i) => return true,
+            _ if arithmetic(&i) || crate::expr::can_refuse(plan, &i) => return true,
             _ => {}
         }
     }
     !inherited
 }
 
-pub(crate) fn arithmetic(op: Opcode) -> bool {
+pub(crate) fn arithmetic(i: &Instruction) -> bool {
     use Opcode::*;
-    matches!(op, Add | Sub | Mul | Div | Rem | CallFn)
+    matches!(i.op, Add | Sub | Mul | Div | Rem | CallFn)
+        || i.op == Call && i.args[0] == Stdlib::Sqrt as u64
 }
 
 fn candidate(plan: &Plan, id: u32) -> bool {
@@ -718,7 +719,7 @@ pub(crate) fn summarize(plan: &Plan, roots: Vec<Code>) -> Effects {
         }
         e.nonliteral = true;
         match i.op {
-            op if arithmetic(op) => e.arithmetic = true,
+            _ if arithmetic(&i) => e.arithmetic = true,
             Concat => e.concat = true,
             Call if i.args[0] == exact_plan::Stdlib::Range as u64 => e.range = true,
             Call if i.args[0] == exact_plan::Stdlib::ToFixed as u64 => e.to_fixed = true,

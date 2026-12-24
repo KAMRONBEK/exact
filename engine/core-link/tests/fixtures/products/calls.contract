@@ -6,7 +6,7 @@ component App:
   state born = "2024-02-29"
   state label = ""
   action refresh:
-    label = `${word.trim().toUpperCase()} ${formatDecimal(round(n * 105), 2)} ${sin(n).toFixed(3)}`
+    label = `${word.trim().toUpperCase()} ${formatDecimal(round(n * 105), 2)} ${sin(sqrt(n)).toFixed(3)}`
   view:
     view:
       text label

@@ -39,8 +39,10 @@ impl Resources {
         let package = crate::hybrid_verify::build_package()?;
         let tmp = dir.join(".resources");
         let resources = tmp.join("res");
-        for (idx, archive) in self.0.values().enumerate() {
-            let input = tmp.join(&archive.digest).join("res");
+        let archives = self.0.values().map(|a| tmp.join(&a.digest).join("res"));
+        // Without a library's resources, the builder compiles the icon itself.
+        let icon = std::env::var_os("EXACT_ANDROID_ICON").filter(|_| !self.0.is_empty());
+        for (idx, input) in archives.chain(icon.map(Into::into)).enumerate() {
             for kind in fs::read_dir(&input).map_err(io)? {
                 let kind = kind.map_err(io)?.file_name();
                 let folder = resources.join(&kind);
@@ -214,7 +216,8 @@ impl Receipt {
 
     pub(crate) fn verify(mut self, manifest: Option<&[u8]>, modules: Option<&[u8]>) -> Result<()> {
         let Some(bytes) = manifest else {
-            if self.files.len() > 1 {
+            let own = |name: &String| name == "resources.arsc" || name.contains("/exact_app_icon.");
+            if !self.files.keys().all(own) {
                 return Err("Android library resources require ExactResources.json".into());
             }
             return Ok(());

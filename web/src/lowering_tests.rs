@@ -137,13 +137,6 @@ fn only_stored_text_carries_the_size_check() {
     }
 }
 
-#[test]
-fn seeded_live_sine_is_still_refused() {
-    let source = MATH_BUTTON.replace("ceil(cents / 100)", "sin(cents / 100)");
-    let error = build(&source).unwrap_err();
-    assert!(error.contains("resource standard function:Sin"), "{error}");
-}
-
 pub(crate) const CONSTANT_BUTTON: &str = r#"data ROWS: number = 6
 
 component App:

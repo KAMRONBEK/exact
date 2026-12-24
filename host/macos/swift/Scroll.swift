@@ -1346,16 +1346,11 @@ extension SessionView {
     let offset = axis.offset
     let previous = scroll.lastClipOffset
     // Leave a moving row before reuse. A range change alone can leave it in place.
-    if let hov = hoveredNode, interactive || axis.position != previous,
-      let hovView = views[hov], hovView.isDescendant(of: scroll),
-      let session, let hNode = snapshot.node(hov),
-      (hNode.flags & SceneFlag.nativeHover) != 0,
-      (hNode.flags & SceneFlag.disabled) == 0, !snapshot.inert(hov)
-    {
-      hoveredNode = nil
-      let hTarget = ExactSceneTarget(
-        revision: snapshot.header.revision, node: hov, generation: hNode.generation)
-      _ = postAppNativeEvent(session, hTarget, 8, "", snapshot)
+    if interactive || axis.position != previous {
+      leaveHover { hovered in
+        let path = Swift.sequence(first: hovered) { UInt32(exactly: snapshot.parent($0)) }
+        return path.dropFirst().contains(id)
+      }
     }
     // A larger clip can bring the end closer without any scroll motion.
     let delta = offset - min(axis.maximum, Double(axis.across ? previous.x : previous.y))

@@ -799,6 +799,7 @@ component NotFound
               for (const fn of [...(listeners.get(type) || [])]) fn(ev);
             }},
             appendChild(child) {{
+              child.remove();
               child.parentElement = this;
               this.children.push(child);
               return child;
@@ -815,7 +816,7 @@ component NotFound
           return el;
         }};
         globalThis.document = {{ createElement: makeEl, activeElement: null }};
-        const host = makeEl('div');
+        let host = makeEl('div');
         const r = host;
         const routeRows = [
           {{ name: 'folders', anc: [] }},
@@ -861,9 +862,10 @@ component NotFound
         if (max0 !== Math.min(600, 1000 - w1 - 240)) throw Error(`sep0 aria-valuemax=${{max0}}, expected ${{Math.min(600, 1000 - w1 - 240)}}`);
         if (max1 !== Math.min(600, 1000 - w0 - 240)) throw Error(`sep1 aria-valuemax=${{max1}}, expected ${{Math.min(600, 1000 - w0 - 240)}}`);
 
-        // 2. Container shrinks to 920 px: detail retains 240 px without overwriting saved preferences.
-        host.clientWidth = 920;
-        roCallback([{{ contentBoxSize: [{{ inlineSize: 920 }}] }}]);
+        // 2. The last measurement excludes 40 px of padding from the host width.
+        host.clientWidth = 960;
+        const measurement = inlineSize => ({{ target: host, contentBoxSize: [{{ inlineSize }}] }});
+        roCallback([measurement(1000), measurement(920)]);
         w0 = px(fNode, '--exact-col-width');
         w1 = px(nNode, '--exact-col-width');
         detailOffset = px(dNode, '--exact-detail-offset');
@@ -878,36 +880,37 @@ component NotFound
 
         // 3. Expand to 1,200 px and drag/keyboard-resize both separators aggressively.
         host.clientWidth = 1200;
-        roCallback([{{ contentBoxSize: [{{ inlineSize: 1200 }}] }}]);
-        const sep1 = sepFor('notes');
-        const w0BeforeDrag = px(fNode, '--exact-col-width');
-        const w1BeforeDrag = px(nNode, '--exact-col-width');
-        sep1.dispatch('pointerdown', {{ button: 0, pointerId: 1, clientX: w0BeforeDrag + w1BeforeDrag, preventDefault() {{}} }});
-        sep1.dispatch('pointermove', {{ pointerId: 1, clientX: 2000 }});
-        sep1.dispatch('pointerup', {{ pointerId: 1 }});
-        w0 = px(fNode, '--exact-col-width');
-        w1 = px(nNode, '--exact-col-width');
-        detailOffset = px(dNode, '--exact-detail-offset');
-        if (1200 - detailOffset < 240) {{
-          throw Error(`drag of sep1 starved detail: w0=${{w0}}, w1=${{w1}}, detail=${{1200 - detailOffset}}`);
-        }}
-        const sep0 = sepFor('folders');
-        sep0.dispatch('pointerdown', {{ button: 0, pointerId: 2, clientX: w0, preventDefault() {{}} }});
-        sep0.dispatch('pointermove', {{ pointerId: 2, clientX: 2000 }});
-        sep0.dispatch('pointerup', {{ pointerId: 2 }});
-        w0 = px(fNode, '--exact-col-width');
-        w1 = px(nNode, '--exact-col-width');
-        detailOffset = px(dNode, '--exact-detail-offset');
-        if (1200 - detailOffset < 240) {{
-          throw Error(`drag of sep0 starved detail: w0=${{w0}}, w1=${{w1}}, detail=${{1200 - detailOffset}}`);
-        }}
-        sep1.dispatch('keydown', {{ key: 'End', preventDefault() {{}} }});
-        w0 = px(fNode, '--exact-col-width');
-        w1 = px(nNode, '--exact-col-width');
-        detailOffset = px(dNode, '--exact-detail-offset');
-        if (1200 - detailOffset < 240) {{
-          throw Error(`keyboard End on sep1 starved detail: w0=${{w0}}, w1=${{w1}}, detail=${{1200 - detailOffset}}`);
-        }}
+        roCallback([]);
+        if (px(fNode, '--exact-col-width') !== 500) throw Error('empty delivery missed the host width');
+        roCallback([measurement(1200)]);
+        const checkDetail = action => {{
+          const width = host.clientWidth - px(dNode, '--exact-detail-offset');
+          if (!(width >= 240)) throw Error(`${{action}} left only ${{width}}px for detail`);
+        }};
+        const gripX = sep => parseFloat(sep.style.insetInlineStart);
+        const dragRight = (name, pointerId) => {{
+          const sep = sepFor(name);
+          sep.dispatch('pointerdown', {{ button: 0, pointerId, clientX: gripX(sep), preventDefault() {{}} }});
+          sep.dispatch('pointermove', {{ pointerId, clientX: 2000, buttons: 1 }});
+          checkDetail(`drag ${{name}}`);
+        }};
+        dragRight('notes', 1);
+        sepFor('notes').dispatch('pointerup', {{ pointerId: 1 }});
+        dragRight('folders', 2);
+
+        // Replace the panel mid-drag, release over the note, then hover on the new divider.
+        host = makeEl('div');
+        host.clientWidth = 1200;
+        for (const pane of [fNode, nNode, dNode]) host.appendChild(pane);
+        api.routeSplitDeclCommit();
+        dNode.dispatch('pointerup', {{ pointerId: 2, buttons: 0 }});
+        const key = api.routeSplitKeyPrefix + 'folders';
+        const released = store.get(key);
+        const next = sepFor('folders');
+        next.dispatch('pointermove', {{ pointerId: 2, buttons: 0, clientX: gripX(next) - 1 }});
+        if (store.get(key) !== released) throw Error(`Hover resized folders from ${{released}} to ${{store.get(key)}}`);
+        sepFor('notes').dispatch('keydown', {{ key: 'End', preventDefault() {{}} }});
+        checkDetail('End on notes');
         "#,
         rt = serde_json::to_string(split_runtime).unwrap(),
     );

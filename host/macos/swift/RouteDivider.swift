@@ -31,16 +31,20 @@ final class AppRouteDividers {
         $0.modal_group == 0 && $0.column < 3 && host.routeRoots.visible.contains($0.node)
       }
     for entry in visible where entry.column < 2 {
+      let columns = visible.lazy.filter { $0.outlet == entry.outlet }
       guard let spec = macRouteDividers[entry.route], !snapshot.inert(entry.node),
         let page = host.views[entry.node],
-        let next = visible.first(where: {
-          $0.outlet == entry.outlet && $0.column == entry.column + 1
-        })
+        let next = columns.first(where: { $0.column == entry.column + 1 })
       else { continue }
       let pane = page.convert(page.bounds, to: host)
       let placement = host.placement(entry.outlet, in: snapshot)
       let outlet = placement.parent.convert(placement.frame, to: host)
-      let rtl = host.userInterfaceLayoutDirection == .rightToLeft
+      // The outlet can lay out its columns in the opposite direction from AppKit.
+      let nextPane = host.views[next.node].flatMap {
+        $0.superview == nil ? nil : $0.convert($0.bounds, to: host)
+      }
+      let rtl =
+        nextPane.map { $0.midX < pane.midX } ?? (host.userInterfaceLayoutDirection == .rightToLeft)
       let edge = rtl ? pane.minX : pane.maxX
       let bottom = outlet.height > 0 ? outlet.maxY : host.bounds.maxY
       guard pane.width > 0, pane.minY < bottom, edge > outlet.minX, edge < outlet.maxX else {
@@ -48,9 +52,7 @@ final class AppRouteDividers {
       }
       // The inner list can shrink to its minimum when the outer divider moves.
       var other = rtl ? outlet.maxX - pane.maxX : pane.minX - outlet.minX
-      if entry.column == 0
-        && visible.contains(where: { $0.outlet == entry.outlet && $0.column == 2 })
-      {
+      if entry.column == 0 && columns.contains(where: { $0.column == 2 }) {
         other += macRouteDividers[next.route]?.1 ?? host.views[next.node]?.frame.width ?? 0
       }
       let limit = MacPaneResize.width(
@@ -60,9 +62,7 @@ final class AppRouteDividers {
       active.append(divider)
       divider.route = entry.route
       // An unpainted outlet can be flattened into its parent.
-      let last = visible.last {
-        $0.outlet == entry.outlet && host.views[$0.node]?.superview != nil
-      }
+      let last = columns.last { host.views[$0.node]?.superview != nil }
       let anchor = host.views[entry.outlet] ?? last.flatMap { host.views[$0.node] } ?? page
       divider.update(host, anchor, pane, edge, bottom, spec.0, spec.1...limit)
     }

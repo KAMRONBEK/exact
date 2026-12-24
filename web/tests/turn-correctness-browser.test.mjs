@@ -4,6 +4,7 @@ import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {cdpBrowser} from '../../tools/browser/launch.mjs';
 import {blurRedirectTests} from './support/blur-redirects.mjs';
+import {captureColdPanels,enclosed,repeatedVisit,wantedEnclosed} from './support/enclosed.mjs';
 import {fixtureReady} from './support/browser.mjs';
 import {seedChunk} from './route-loading/literal-browser.mjs';
 import {routeScripts} from './support/route-scripts.mjs';
@@ -99,24 +100,21 @@ test('unreleased cache entries fail the same mounted-row bound',async()=>{
  expect(lifetimeFailures(rows).length).toBe(2);console.info('TURN_SEED_REFUSED=unreleased stateless cache entries');
 });
 
-async function enclosed(evaluate,send){
- const read=()=>evaluate(`['first','second'].map(name=>{const n=get('press-'+name);return n?[!!n.closest('[inert]'),getComputedStyle(n).visibility,n.textContent]:null;})`);
- const states=[await read()];
- for(const name of ['second','first']){
-  await evaluate(`document.body.routeCheck.move('select','${name}')`);states.push(await read());
-  const point=await evaluate(`(()=>{const b=get('press-${name}')?.getBoundingClientRect();return b?{x:b.x+b.width/2,y:b.y+b.height/2}:null;})()`);
-  if(point)for(const type of ['mousePressed','mouseReleased'])await send('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});
- }
- return {states,last:await read()};
-}
-const wantedEnclosed={states:[[[false,'visible','0'],null],[[true,'hidden','0'],[false,'visible','0']],[[false,'visible','1'],[true,'hidden','1']]],last:[[false,'visible','2'],[true,'hidden','1']]};
-test('navigation dependencies cross enclosing tab containers in both directions',async()=>{
- expect(await page('enclosed',enclosed)).toEqual(wantedEnclosed);
+test('the active split tab takes clicks and owns its divider in both directions',async()=>{
+ expect(await page('enclosed',enclosed,captureColdPanels)).toEqual(wantedEnclosed);
 });
 
 test('omitting the enclosing container navigation input fails the same tab check',async()=>{
  const from="kept('n6',k,[s0,nav,items]";
- expect(await page('enclosed',enclosed,s=>once(s,from,"kept('n6',k,[s0,items]"))).not.toEqual(wantedEnclosed);
+ expect(await page('enclosed',enclosed,s=>captureColdPanels(once(s,from,"kept('n6',k,[s0,items]")))).not.toEqual(wantedEnclosed);
+});
+
+test('a modal blocks both visits to the same split URL',async()=>{
+ expect(await page('enclosed',repeatedVisit)).toEqual({
+  visits:['/','/?folder=2','/','/first/note','/second'],
+  top:[['false',true],['false',true],['true',false]],
+  modal:true,inert:[true,true,true,false],dividers:0,
+ });
 });
 
 async function refusal(evaluate){return evaluate(`(()=>{const states=[[get('count').textContent,document.body.exact.verdict]];click('refuse');states.push([get('count').textContent,document.body.exact.verdict]);click('accept');states.push([get('count').textContent,document.body.exact.verdict]);return states;})()`)}

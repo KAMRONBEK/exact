@@ -12,7 +12,23 @@ final class TestAction: NSView {
 struct ExactSceneTarget {
   let revision: UInt64, node: UInt32, generation: UInt32
 }
-enum SceneNativeEvent: UInt32 { case refresh = 28 }
+enum SceneNativeEvent: UInt32 {
+  case hoverenter = 7
+  case hoverleave = 8
+  case refresh = 28
+}
+struct HoverEffect { var interactive: UInt32 = 1 }
+func snapshotEffectRow(_ s: Snapshot, _ id: UInt32) -> HoverEffect? { nil }
+@MainActor func macScrollDocumentNode(_ v: NSView) -> UInt32? {
+  (v as? FlippedDocumentView)?.scrollOwner?.nodeId
+}
+@MainActor func macScrollDocumentContainer(_ view: NSView) -> NSView? {
+  (view as? SceneScrollView)?.flippedDoc
+}
+func macHoverControlNode(_ view: NSView) -> UInt32? { nil }
+@MainActor func macScrollIsLive(_ v: NSView) -> Bool {
+  (v as? SceneScrollView)?.isLiveScrolling == true
+}
 enum SceneTable { case paint, scrollplacement, chrome, refresh, site }
 struct ExactSceneRefresh { let flags: UInt32 }
 

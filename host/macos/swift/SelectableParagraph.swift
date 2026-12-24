@@ -79,7 +79,7 @@ import AppKit
     if text.isSelectable != enabled { text.isSelectable = enabled }
     text.setAccessibilityHidden(view.axHidden)
     text.setAccessibilityIdentifier(view.axIdentifier)
-    text.bindMenu(host, id)
+    text.bindOwner(host, id)
     text.selectionWatch.bind(host, id, view, text)
   }
 }

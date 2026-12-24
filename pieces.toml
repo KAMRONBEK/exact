@@ -531,6 +531,11 @@ grow = [
   [52, "A date, time or number field keeps what a person is typing while the app ignores an unfinished value or corrects a finished one."],
   [21, "These lines share the facts that read the plan alone between the routes of a site, hand each document the input verdict of its plan, and classify the viewport reads of all declarations together."],
   [117, "A page that adopts its published markup without comparing it has to know from its history entry and its address that the markup is what the view would draw."],
+  [22, "A disabled button that draws its own background is dimmed unless its author gave it a disabled look."],
+  [37, "Keep keyboard focus on a replacement tab for the same panel. Remember the current Tab stop's unique panel before an edit."],
+  [201, "Contract functions can compute distances and angles with matching square roots, sines and cosines on every host, and only pages that use trigonometry include its code."],
+  [260, "Web stylesheets can read a component’s current value before activation and after each change."],
+  [24, "Keep the divider in the active split tab. Use the stack entry's visit ID to select the top pane and track its modal, even when two entries have the same URL."],
 ]
 
 [[piece]]
@@ -867,6 +872,7 @@ grow = [
   [11, "The iOS development host accepts `overflow-wrap=\"anywhere\"` on the text that owns a paragraph and refuses it where a run would need its own wrapping."],
   [135, "The iOS builder requests HealthKit only for selected providers with approved health grants and validates and bundles named Home Screen icons before signing."],
   [15, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
+  [19, "A Mac app's icon file is drawn from a PNG of any size."],
 ]
 
 [[piece]]
@@ -1795,6 +1801,8 @@ grow = [
   [41, "Apple select controls keep accepted choices visible while the app responds and restore the title and checkmark when it declines a pick."],
   [14, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
   [1, "Send a picked date with the displayed scene revision. The date picker kept the revision of the moment when its calendar opened."],
+  [128, "Open the system menu from bare buttons on iOS. The iOS build refused a role=\"menu\" popover whose button has its own face: a background, border, radius, glass or appearance=\"none\"."],
+  [164, "An app with a self-contained Swift library can reuse its simulator executable after a Contract edit, relink when the library changes and report errors at the original source paths."],
 ]
 
 [[piece]]
@@ -2773,6 +2781,10 @@ grow = [
   [132, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
   [48, "Open a published page without \"loading\" for reads that state holds back. A published page treated every resource without an answer as pending."],
   [20, "A forest settles once, when it is built, which loops and conditions can pass on their children, so that a loop of plain rows does not look for a reuse it cannot have at every render."],
+  [8, "Open the system menu from bare buttons on iOS. The iOS build refused a role=\"menu\" popover whose button has its own face: a background, border, radius, glass or appearance=\"none\"."],
+  [9, "Give the engine's window projection a file of its own. The file for engine input had 1,496 lines of the 1,500 allowed, so the next change to it would not fit."],
+  [103, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
+  [32, "A snap pager can select a page synchronously and publish its changed content without copying unchanged pages."],
 ]
 
 [[piece]]
@@ -2804,6 +2816,7 @@ grow = [
   [9, "Distinguish unavailable external privacy categories from stale rows while requiring the full list in the queue (LLP 1172.025 B4)."],
   [11, "Simulator checks for apps with worker calls or HTTP grants compile each app’s generated core links and archive in a private directory isolated from other builds."],
   [1, "Repair daily checks that fail on a sound tree. Five daily rows failed for reasons of their own:"],
+  [23, "Read the manifests of a revision with one Git process. The queue looks up package directories in both revisions when a change touches a unit file."],
 ]
 
 [[piece]]
@@ -3899,6 +3912,7 @@ grow = [
   [12, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
   [51, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
   [10, "A button hands the titles it can show to the layout."],
+  [2, "A snap pager can select a page synchronously and publish its changed content without copying unchanged pages."],
 ]
 
 [[piece]]
@@ -3997,6 +4011,7 @@ grow = [
   [74, "Linux apps with device collections and TypeScript can post and dismiss reminders and open each reminder’s destination once, including after relaunch."],
   [349, "Apps can edit routes and areas beneath tappable prices on MapKit and MapLibre GL JS while retaining the camera and omitting overlay code from maps that only use the camera."],
   [5, "A declaration marks the operations that need a press, and a cancelled reminder is not posted after its permission prompt."],
+  [12, "Opens a macOS menu whose rows load after the click and lets an app's module draw menus."],
 ]
 
 [[piece]]
@@ -4149,6 +4164,7 @@ grow = [
   [11, "Android panels and cards play layout transitions with their children inside."],
   [9, "Reads the hit slop of a control and widens its box by it in the canvas hit test."],
   [2, "Only an app that names a button's titles links their layout."],
+  [71, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
 ]
 
 [[piece]]
@@ -4195,7 +4211,9 @@ grow = [
   [343, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
   [2, "A Contract resource can repeat a local query when inputs change or a page advances, discard stale replies and reject a provider that would repeat a write."],
   [14, "Stage the location provider with its permission, and generate enum values for local calls."],
+  [36, "A local Android build shows the icon of `app.json`."],
   [3, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
+  [1, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
 ]
 
 [[piece]]
@@ -4677,6 +4695,7 @@ grow = [
   [10, "The Windows host passes an app's calls to native modules, and cancels one that the page no longer waits for."],
   [132, "Koma takes one consented still of every display from a global shortcut or a button, keeps the picture in its session, and checks its own question on a private desktop."],
   [22, "A photo that cannot be read because COM did not start says so, and a global shortcut needs a button that a person can reach."],
+  [164, "Desktop apps can keep Windows caption buttons visible and clickable through resizes and colour changes and show smooth circular photos without a placeholder halo."],
 ]
 
 [[piece]]
@@ -4983,6 +5002,7 @@ grow = [
   [29, "Linux and Windows run an app's native modules with the same code, and a call that its own action cancels never starts."],
   [2, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
   [457, "Linux apps with device collections and TypeScript can post and dismiss reminders and open each reminder’s destination once, including after relaunch."],
+  [91, "Desktop apps can keep Windows caption buttons visible and clickable through resizes and colour changes and show smooth circular photos without a placeholder halo."],
 ]
 
 [[piece]]
@@ -5528,9 +5548,12 @@ grow = [
   [3, "Keep selectable text visible beside glass and video controls on macOS. A text with `user-select=\"text\"` could shrink to nothing on macOS: it showed no words and took no press."],
   [57, "Growing Mac editors preserve fractional line spacing after Markdown formatting and keep the last line reachable under a height limit at any page zoom."],
   [120, "Keeps the line a person is reading in place when a list changes width."],
+  [11, "A Mac app built or run locally shows the icon of `app.json`."],
   [31, "Apple select controls keep accepted choices visible while the app responds and restore the title and checkmark when it declines a pick."],
   [171, "Gives a mouse wheel on macOS the distance and ease people know from a browser."],
   [125, "End a field's edit on a press of blank space on macOS. A press on blank space left the field's editor running in a scroll area, a route sheet, a dialog and a glass panel."],
+  [44, "Keep a row hovered as the pointer crosses nested AppKit controls and deliver each enter and leave in order, even when a sheet covers the row."],
+  [172, "Opens a macOS menu whose rows load after the click and lets an app's module draw menus."],
 ]
 
 [[piece]]

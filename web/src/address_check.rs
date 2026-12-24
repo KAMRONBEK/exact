@@ -79,8 +79,8 @@ pub(crate) fn carries(function: Stdlib) -> bool {
         | FormatNumber | Frame | Measure | At | Slice | ReplaceAll | EscapeHtml | ToLowerCase
         | Concat | Split | ElementFromPoint | ElementsFromPoint | QuerySelectorAll
         | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | UtcOffsetAt | ToFixed
-        | FormatDecimal | FormatDay | Sin | Cos | Sum | SortBy | ToUpperCase | Range | Flat
-        | RangeFrame | SharedFiles | Fragment => true,
+        | FormatDecimal | FormatDay | Sin | Cos | Sqrt | Sum | SortBy | ToUpperCase | Range
+        | Flat | RangeFrame | SharedFiles | Fragment => true,
     }
 }
 

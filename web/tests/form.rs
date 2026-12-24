@@ -682,7 +682,7 @@ fn turns_name_every_refused_operation_on_the_same_node() {
   action change
     n = n + 1
   view
-    button press=change aria-label=(sin(n).toString()) aria-pressed=(cos(n) > 0)
+    button press=change aria-label=formatDecimal(n, 0) aria-pressed=((calendarDiff(n.toString(), "2024-01-01", "years") ?? 0) > 0)
       text "Change"
 "#,
     )
@@ -691,7 +691,7 @@ fn turns_name_every_refused_operation_on_the_same_node() {
     let result = build(&options(app, &out, false));
     assert_eq!(result.exit_code, 1, "{:#?}", result.findings);
     let reasons: Vec<_> = result.findings.iter().map(|d| d.message.as_str()).collect();
-    for name in ["Sin", "Cos"] {
+    for name in ["FormatDecimal", "CalendarDiff"] {
         assert!(
             reasons
                 .iter()

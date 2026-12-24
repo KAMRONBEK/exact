@@ -308,6 +308,24 @@ impl Built {
         }
     }
 
+    /// A splice keeps each surviving node under the same parent. A held target
+    /// can still move with a wrapper or gain or lose a snapping ancestor.
+    #[cfg(exact_native)]
+    pub(crate) fn keeps_snap(&self, last: &Projection) -> bool {
+        self.rows.snapports.is_empty()
+            && !self
+                .rebuilt_removals
+                .iter()
+                .any(|r| r.table == Table::SnapPort as u32)
+            && self.items.iter().all(|(i, next)| {
+                let old = &last.tables.items[*i];
+                old.children.is_empty()
+                    || next.children.is_empty()
+                    || (old.node.kind, old.node.x, old.node.y)
+                        == (next.node.kind, next.node.x, next.node.y)
+            })
+    }
+
     #[cfg(exact_native)]
     pub(crate) fn stage_nav(
         &mut self,
@@ -1097,6 +1115,10 @@ impl<const SELECT: u32> Sites<SELECT> {
             #[cfg(exact_native)]
             self.stage_native_host(core, node, &host, Some(&host.children), built)?;
             let sides = built.fresh_rows.get_or_insert_with(Box::default);
+            #[cfg(exact_native)]
+            if self.local_snap() {
+                self.snap_row(core, &reader, &host.row, sides);
+            }
             let item = self.row(core, host, sides)?;
             core.table_work().count(|c| c.sites_projected += 1);
             built.fresh.push(Fresh { id, item });
@@ -1129,7 +1151,12 @@ impl<const SELECT: u32> Sites<SELECT> {
             .collect();
         let host = HostRow::update(node, row, read).map_err(fault)?;
         #[cfg(exact_native)]
-        self.stage_native_host(core, node, &host, children.as_deref(), built)?;
+        {
+            self.stage_native_host(core, node, &host, children.as_deref(), built)?;
+            if self.local_snap() {
+                self.snap_row(core, &core.reader(), &host.row, fresh);
+            }
+        }
         let record = self.row(core, host, fresh)?.node;
         self.keep_paint_order(node, &last.tables.sides, fresh);
         core.table_work().count(|c| {

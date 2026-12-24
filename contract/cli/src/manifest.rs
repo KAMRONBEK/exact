@@ -325,6 +325,40 @@ impl Manifest {
         Ok(placement)
     }
 
+    /// The largest PNG in `icons`, taking one drawn for `purpose` (`any` or `maskable`) first.
+    pub fn png_icon(&self, app_dir: &Path, purpose: &str) -> Result<Option<Vec<u8>>, String> {
+        let mut best = None;
+        for icon in self.json["icons"].as_array().into_iter().flatten() {
+            let src = icon["src"].as_str().unwrap_or_default();
+            let path = src.strip_prefix('/').unwrap_or(src);
+            let purposes = icon["purpose"].as_str().unwrap_or("any");
+            let serves = |name| purposes.split_whitespace().any(|p| p == name);
+            if !path.to_ascii_lowercase().ends_with(".png")
+                || !(serves("any") || serves("maskable"))
+            {
+                continue;
+            }
+            let refuse = |why: &str| format!("app.json: the icon {src:?} {why}");
+            let file = app_dir.join(path).canonicalize();
+            let file = file.map_err(|e| refuse(&format!("cannot be read: {e}")))?;
+            let root = app_dir.canonicalize().map_err(|e| e.to_string())?;
+            if !file.starts_with(root) {
+                return Err(refuse("is outside the app's folder"));
+            }
+            let bytes = std::fs::read(file).map_err(|e| refuse(&format!("cannot be read: {e}")))?;
+            // A PNG starts with its signature and an IHDR chunk, whose first field is the width.
+            let width = bytes
+                .get(16..20)
+                .filter(|_| bytes.starts_with(b"\x89PNG\r\n\x1a\n"))
+                .ok_or_else(|| refuse("is not a PNG"))?;
+            let rank = (serves(purpose), width.to_vec());
+            if best.as_ref().is_none_or(|(other, _)| rank > *other) {
+                best = Some((rank, bytes));
+            }
+        }
+        Ok(best.map(|(_, bytes)| bytes))
+    }
+
     /// `app.json` in `app_dir`, or the derived defaults: `com.exact.<name>`
     /// and the directory's name capitalized.
     pub fn read(app_dir: &Path) -> Result<Self, String> {

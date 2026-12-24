@@ -301,7 +301,7 @@ final class MacRouteSheet: NSWindow {
   override func sendEvent(_ event: NSEvent) {
     if let host = inputHost, let session = host.session {
       if host.shortcutInput.hold(event, session) { return }
-      if host.pointerInput.route(host, event, from: self) { return }
+      if host.routePointer(event, from: self) { return }
       if routeAppEditorKey(host, self, event) { return }
       if handleContentTab(event, host, from: pane) { return }
     }

@@ -678,32 +678,40 @@ fn node<'scene, const HARDWARE: bool>(
             out.frame.fill(area, corners, clip, palette.pick(tint));
         }
     }
+    let source = meta.and_then(|m| m.image_source.as_deref());
+    let picture = source.and_then(|key| view.pictures.get(key).filter(|_| alpha != 0));
+    let mut background = 0;
     if let Some(p) = fill.filter(|_| !moving && !navigation.transparent(id)) {
         let mut paint = palette.resolve(snapshot, id, *p);
         radii = corners(&paint);
-        if let Some(background) = change.background {
-            paint.background_light = background;
+        paint.background_light = change.background.unwrap_or(paint.background_light);
+        widths = [paint.top, paint.right, paint.bottom, paint.left].map(pixel);
+        if cfg!(feature = "smooth-pictures") && picture.is_some() && widths == [0; 4] {
+            background = paint.background_light;
+        } else {
+            boxed::<HARDWARE>(
+                &mut out.frame,
+                &paint,
+                (rect, radii, widths),
+                from.clip,
+                alpha,
+                batch,
+                native,
+            );
         }
-        widths = boxed::<HARDWARE>(
-            &mut out.frame,
-            &paint,
-            (rect, radii),
-            from.clip,
-            alpha,
-            batch,
-            native,
-        );
     }
-    if from.surface.is_some_and(|s| s.backdrop == Some(id))
-        && kind == Kind::Box
+    if kind == Kind::Box
+        && from
+            .surface
+            .and_then(|s| s.backdrop)
+            .is_some_and(|panel| panel == id || native.is_backdrop(id))
         && !delegated
         && alpha != 0
     {
         out.frame
             .clear(grid.rect(rect), grid.radii(radii), grid.clip(from.clip));
     }
-    let source = meta.and_then(|m| m.image_source.as_deref());
-    if let Some(picture) = source.and_then(|key| view.pictures.get(key).filter(|_| alpha != 0)) {
+    if let Some(picture) = picture {
         finish::<HARDWARE>(&mut out.frame, batch, native);
         // Fit in layout units. Clip to the same physical edges that the border uses.
         let outer = (grid.rect(rect), grid.radii(radii));
@@ -718,8 +726,14 @@ fn node<'scene, const HARDWARE: bool>(
         let [x, y, w, h] = crate::frame::image_box(fit, rect.w, rect.h, iw, ih).map(|n| n as f32);
         let dest = grid.rect(Rect::snap(rect.x as f32 + x, rect.y as f32 + y, w, h));
         let clip = grid.clip(from.clip);
-        out.frame
-            .blit(picture, dest, mask, clip, alpha, from.sampling);
+        out.frame.blit(
+            picture,
+            dest,
+            mask,
+            clip,
+            (alpha, background),
+            from.sampling,
+        );
     }
     #[cfg(feature = "artwork")]
     if alpha != 0 && (source.is_some() || kind == Kind::Svg) {
@@ -1149,22 +1163,20 @@ fn control_inset(quads: &mut Vec<Quad>, rect: Rect, radii: Radii, clip: Clip, rg
     true
 }
 
-/// Return border widths for clipping descendants and fitting pictures.
 fn boxed<const HARDWARE: bool>(
     frame: &mut Frame,
     paint: &Paint,
-    (rect, radii): (Rect, Radii),
+    (rect, radii, widths): (Rect, Radii, [i32; 4]),
     clip: Clip,
     alpha: u32,
     batch: &mut Option<&mut Vec<Quad>>,
     native: &mut impl Native,
-) -> [i32; 4] {
+) {
     let grid = native.grid();
     let area = grid.rect(rect);
     let corners = grid.radii(radii);
     let clip = grid.clip(clip);
     let rgba = faded(paint.background_light, alpha);
-    let widths = [paint.top, paint.right, paint.bottom, paint.left].map(pixel);
     if let Some(quads) = batch {
         let handled = if widths == [0; 4] {
             rgba & 255 == 0 || solid(quads, area, corners, clip, rgba)
@@ -1172,7 +1184,7 @@ fn boxed<const HARDWARE: bool>(
             area.intersect(clip.rect).is_empty()
         };
         if handled {
-            return widths;
+            return;
         }
         finish::<HARDWARE>(frame, batch, native);
     }
@@ -1187,7 +1199,6 @@ fn boxed<const HARDWARE: bool>(
         .map(|colour| faded(colour, alpha));
         frame.border(area, corners, grid.widths(rect, widths), colours, clip);
     }
-    widths
 }
 
 /// A control the scene leaves to its host, drawn plainly (above). Returns the

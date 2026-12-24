@@ -658,6 +658,69 @@ fn grouped_header_records_its_named_font_reader() {
 }
 
 #[test]
+fn android_frames_admit_only_served_pages_and_commands() {
+    let source = r#"component App:
+  state count = 0
+  action loaded:
+    count = count + 1
+  action received(data: string):
+    count = 0
+  action again:
+    reload("tab")
+  view:
+    column:
+      iframe id="tab" src="https://example.com/" sandbox="allow-scripts" load=loaded height=200
+      button "Reload" press=again
+      text count.toString()
+"#;
+    let check = |src: &str| {
+        let plan = contract::compile(src).unwrap();
+        require_presenters(&plan, Some(android_targets()[0]))
+    };
+    check(source).unwrap();
+    let canvas = source
+        .replace(
+            "      iframe",
+            "      canvas surface=world() width=100 height=100\n      iframe",
+        )
+        .replace(r#"reload("tab")"#, r#"postMessage("hi", "world")"#);
+    check(&canvas).unwrap();
+    let url = "https://example.com/";
+    check(
+        &source
+            .replace(url, "data:text/html,Credits")
+            .replace("allow-scripts", ""),
+    )
+    .unwrap();
+    for (from, to, key) in [
+        (url, "file:///deck/index.html", "src"),
+        (url, "/deck/index.html", "src"),
+        (url, "javascript:run()", "src"),
+        (url, "data:text/html", "src"),
+        ("allow-scripts", "allow-popups", "sandbox"),
+        ("load=loaded", "message=received", "message="),
+        (
+            r#"reload("tab")"#,
+            r#"postMessage("hi", "tab")"#,
+            "postMessage",
+        ),
+        (
+            r#"reload("tab")"#,
+            r#"reload("tab", ignoreCache=true)"#,
+            "ignoreCache",
+        ),
+        (
+            r#"reload("tab")"#,
+            r#"reload("tab", ignoreCache=(count > 0))"#,
+            "ignoreCache",
+        ),
+    ] {
+        let error = check(&source.replace(from, to)).unwrap_err();
+        assert!(error.contains(key) && error.contains("iframe"), "{error}");
+    }
+}
+
+#[test]
 fn ios_scroll_timeline_keeps_point_offsets_and_is_local_to_uikit() {
     let source = r#"keyframes fade
   from opacity=0

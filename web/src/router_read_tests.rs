@@ -501,10 +501,10 @@ fn a_read_only_sibling_keeps_the_initial_value_in_markup() {
 
 #[test]
 fn an_unsupported_local_action_identifies_its_button() {
-    let app = MIXED.replacen("count + 1", "sin(count)", 1);
+    let app = MIXED.replacen("count + 1", "formatDecimal(count, 0).length", 1);
     let (_temp, mut request) = fixture(&app);
     request.development = false;
-    let error = crate::regressions_tests::refused(&request, "Sin");
+    let error = crate::regressions_tests::refused(&request, "FormatDecimal");
     let range = error.range.unwrap();
     assert_eq!(&app[range.start..range.end], r#"button "Run" press=run"#);
 }
@@ -594,6 +594,47 @@ assert.equal(button.getAttribute('style'), 'width:21px;');
 assert.deepEqual(walk(root), ['Show', 'Ready', 'Ready']);
 "#,
     );
+}
+
+#[test]
+fn cold_split_only_sizes_the_last_visit_in_the_first_column() {
+    use super::{split::append_cold_split_attrs, Plan};
+    use exact_core_engine::project_static_snapshot_at;
+
+    let source = r#"routes nav:
+  folders "/" ?folder: uint = 1 split width=240 minWidth=600:
+    note "/note"
+component App:
+  view:
+    text top(nav).url
+"#;
+    let raw = contract::compile(source).unwrap();
+    let routes = exact_core_route::Routes::new(&raw).unwrap();
+    let table = &routes.table;
+    let (mut router, _) = table.launch("/", false);
+    for url in ["/?folder=2", "/note"] {
+        let (next, refusal) = exact_route::push(table, router, url);
+        assert!(refusal.is_none());
+        router = next;
+    }
+    let slots = [("nav", routes.value(&router))];
+    let snapshot = project_static_snapshot_at(&raw, "/note", None, &slots).unwrap();
+    let plan = Plan::new(&raw);
+    for (visit, col, list) in [("0", 0, false), ("1", 0, true), ("2", 1, false)] {
+        let mut attrs = String::new();
+        append_cold_split_attrs(
+            &plan,
+            &snapshot,
+            Some(visit),
+            false,
+            col == 0,
+            None,
+            &mut attrs,
+        );
+        let column = format!(r#"data-route-col="{col}""#);
+        assert!(attrs.contains(&column), "{attrs}");
+        assert_eq!(attrs.contains("data-route-list"), list, "{attrs}");
+    }
 }
 
 #[test]

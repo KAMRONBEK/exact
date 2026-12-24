@@ -19,7 +19,11 @@ pub(crate) fn visit_depth(plan: &Plan, site: &exact_plan::ComponentUsesRow) -> O
     if plan.route_splits.is_empty() || site.parent.is_some() {
         return None;
     }
-    for (depth, (_, id)) in plan.arm_path(site.arm).enumerate() {
+    stack_depth(plan, site.arm)
+}
+
+fn stack_depth(plan: &Plan, arm: Option<exact_plan::ArmsId>) -> Option<u64> {
+    for (depth, (_, id)) in plan.arm_path(arm).enumerate() {
         let region = plan.region(id);
         if region.kind == exact_plan::RegionKind::Each {
             return crate::route_scroll::entries(plan, id, false).map(|_| depth as u64);
@@ -31,24 +35,34 @@ pub(crate) fn visit_depth(plan: &Plan, site: &exact_plan::ComponentUsesRow) -> O
     None
 }
 
-pub(crate) fn cold_component_key(
+// Two entries can have the same URL. The stack row identifies the visit.
+pub(crate) fn visit_id(
+    plan: &Plan,
+    scope: &crate::expr::Scope,
+    arm: Option<exact_plan::ArmsId>,
+) -> Option<String> {
+    let entry = scope.row_item(plan, stack_depth(plan, arm)?)?;
+    Some(format!("{entry}[0]"))
+}
+
+pub(crate) fn cold_visit_key(
     plan: &Plan,
     runner: &DevStyleSnapshot,
     node: &SsrNode<'_>,
     site: exact_plan::NodesId,
 ) -> Option<exact_kernel_style::PropValue> {
     use exact_core_engine::style_snapshot::SsrOccurrence::{Component, Fill, Row};
+    let mut visit = node.props.str(PropId::NavigationKey).is_some();
     if plan.route_splits.is_empty()
-        || node.props.str(PropId::NavigationKey).is_some()
-        || crate::mode::parent(plan, &plan.node(site)).is_some()
+        || !visit && crate::mode::parent(plan, &plan.node(site)).is_some()
     {
         return None;
     }
-    let mut visit = false;
     for step in runner.view_occurrences(node.id).rev() {
         match step {
             Component(id) => visit = visit_depth(plan, plan.component_use(id)).is_some(),
             Row(region, Value::Number(id), _) if visit => {
+                crate::route_scroll::entries(plan, region, false)?;
                 // A slot fill has its caller's frames but a different DOM parent.
                 let stack = plan.region(region);
                 let host = crate::mode::dom_parent(plan, stack.parent, stack.arm);
@@ -62,22 +76,31 @@ pub(crate) fn cold_component_key(
     None
 }
 
+pub(crate) fn cold_top(plan: &Plan, runner: &DevStyleSnapshot, visit: &str) -> bool {
+    selected_stack(plan, runner)
+        .and_then(|stack| stack.last())
+        .and_then(visit_key)
+        .as_deref()
+        == Some(visit)
+}
+
 pub(crate) fn cold_shell_top(
     plan: &Plan,
     runner: &DevStyleSnapshot,
     node: &SsrNode<'_>,
-    covered: impl Fn(exact_plan::NodesId, Option<&str>) -> bool,
+    covered: impl Fn(exact_plan::NodesId, &str) -> bool,
 ) -> bool {
     node.child_nodes().any(|child| {
         let Some(site) = runner.view_site(child.id) else {
             return false;
         };
-        let shared = cold_component_key(plan, runner, &child, site);
-        let key = child
+        if let Some(visit) = cold_visit_key(plan, runner, &child, site) {
+            return visit.as_str().is_some_and(|id| cold_top(plan, runner, id));
+        }
+        child
             .props
             .str(PropId::NavigationKey)
-            .or_else(|| shared.as_ref()?.as_str());
-        key.is_some() && !covered(site, key)
+            .is_some_and(|key| !covered(site, key))
     })
 }
 
@@ -392,6 +415,7 @@ pub(crate) fn append_cold_modal_attrs(
     runner: &DevStyleSnapshot,
     site: usize,
     node: &exact_core_engine::SsrNode<'_>,
+    visit: Option<&str>,
     attrs: &mut String,
 ) {
     if owns_modal_presentation(plan, site)
@@ -404,6 +428,7 @@ pub(crate) fn append_cold_modal_attrs(
         if let Some(key) = node.props.str(PropId::NavigationKey).filter(|_| {
             node.props.str(PropId::NavigationPresentation) == Some("modal") && has_form_width(plan)
         }) {
+            let key = visit.unwrap_or(key);
             let name = tabs(plan, runner).and_then(|tabs| {
                 tabs.flat_map(|tab| tab.stack.iter())
                     .find(|visit| visit_key(visit).as_deref() == Some(key))
@@ -732,15 +757,16 @@ fn cold_decl_split_info(
             owner.get_or_insert(index);
             previous = route;
         }
-        if found.is_none() && visit_key(entry).as_deref() == Some(key) {
-            found = Some((i + 1 == stack.len(), route.map_or(0, |_| column), route));
+        if let Some((_, selected, pane)) = &mut found {
+            if *selected == column {
+                *pane = None;
+            }
+        } else if visit_key(entry).as_deref() == Some(key) {
+            found = Some((i + 1 == stack.len(), column, route));
         }
     }
     let (top, selected, route) = found?;
-    let spec = route
-        .filter(|_| top || selected < column)
-        .and_then(split_for)
-        .map(|s| (s.width, threshold(s)));
+    let spec = route.and_then(split_for).map(|s| (s.width, threshold(s)));
     let fold_hide = !embed && !top && spec.is_some() && selected == 0 && column >= 2;
     Some((spec, selected, fold_hide))
 }
@@ -794,11 +820,17 @@ pub(crate) fn cold_modal(plan: &Plan, node: &SsrNode<'_>, runner: &DevStyleSnaps
         .and_then(|id| runner.view_node(id))
         .is_some_and(|parent| {
             parent.child_nodes().any(|pane| {
-                pane.props.str(PropId::NavigationPresentation) == Some("modal")
-                    && pane
-                        .props
-                        .str(PropId::NavigationKey)
-                        .is_some_and(|key| above.contains(key))
+                if pane.props.str(PropId::NavigationPresentation) != Some("modal") {
+                    return false;
+                }
+                let visit = runner
+                    .view_site(pane.id)
+                    .and_then(|site| cold_visit_key(plan, runner, &pane, site));
+                visit
+                    .as_ref()
+                    .and_then(|v| v.as_str())
+                    .or_else(|| pane.props.str(PropId::NavigationKey))
+                    .is_some_and(|id| above.contains(id))
             })
         })
 }

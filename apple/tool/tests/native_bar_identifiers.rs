@@ -760,6 +760,7 @@ final class SessionView: UIView {
   var presses: [UInt32] = []
   func nativeInput(_ id: UInt32, _ event: Event) { presses.append(id) }
   var aims: [UInt32] = []
+  var glass: UIView?
   func postNativeInput(_ id: UInt32, _ event: Event) -> Bool {
     aims.append(id)
     return true
@@ -781,6 +782,8 @@ final class SessionView: UIView {
     return (home, item)
   }
 }
+
+@MainActor func materialMountTargetHook(_ host: SessionView, _ view: UIView) -> UIView { host.glass ?? view }
 
 extension SessionView {
   func buttonSymbolEntry(_ scene: Snapshot, _ ids: inout [UInt32]) -> (UInt32, String, ExactSceneImageStyle?)? {
@@ -884,14 +887,88 @@ extension SessionView {
     host.presses = []
   }
 
-  @MainActor static func main() {
-    let window = UIWindow(frame: UIScreen.main.bounds)
-    func check(_ condition: Bool, _ reason: String) {
-      if !condition {
-        fputs("FAIL: \(reason)\n", stderr)
-        exit(2)
+  @MainActor static func check(_ condition: Bool, _ reason: String) {
+    if !condition {
+      fputs("FAIL: \(reason)\n", stderr)
+      exit(2)
+    }
+  }
+
+  /// A button with its own face is a plain control. The pull-down needs a UIButton.
+  @MainActor static func checkBareButton(_ host: SessionView, _ scene: Snapshot) {
+    final class Bare: UIControl {
+      override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.insetBy(dx: -8, dy: -8).contains(point)
       }
     }
+    let bare = Bare(frame: CGRect(x: 0, y: 0, width: 80, height: 40))
+    bare.tag = 10
+    host.views[10] = bare
+    host.addSubview(bare)
+    func covers(_ view: UIView) -> [ControlMenuButton] { view.subviews.compactMap { $0 as? ControlMenuButton } }
+    bindButtonMenu(host, bare, scene.node(10))
+    bindButtonMenu(host, bare, scene.node(10))
+    check(covers(bare).count == 1 && covers(bare)[0].showsMenuAsPrimaryAction && covers(bare)[0].frame == bare.bounds,
+          "a bare button has no pull-down over its whole area")
+    let cover = covers(bare)[0]
+    check(!cover.isAccessibilityElement, "a bare button is read twice")
+    bare.isEnabled = false
+    bindButtonMenu(host, bare, scene.node(10))
+    bare.isEnabled = true
+    check(cover.isEnabled, "a button lost its menu while it was disabled")
+    let icon = UIImageView(frame: bare.bounds)
+    bare.addSubview(icon)
+    check(menuHit(bare, icon) === cover && menuHit(bare, bare) === cover, "a touch on an icon missed the pull-down")
+    check(menuHit(bare, nil) == nil && menuHit(host, icon) === icon, "a pull-down took a touch outside its button")
+    check(cover.point(inside: CGPoint(x: -4, y: 20), with: nil) && !cover.point(inside: CGPoint(x: -9, y: 20), with: nil),
+          "the pull-down has another touch area than its button")
+    var pressed = false
+    bare.addAction(UIAction { _ in pressed = true }, for: .touchDown)
+    bare.addAction(UIAction { _ in pressed = false }, for: .touchCancel)
+    cover.sendActions(for: .touchDown)
+    check(pressed, "a bare button does not show its press")
+    cover.sendActions(for: .touchCancel)
+    check(!pressed, "a bare button stays pressed")
+    let glass = UIView(frame: bare.bounds)
+    bare.addSubview(glass)
+    host.glass = glass
+    bindButtonMenu(host, bare, scene.node(10))
+    check(covers(bare).isEmpty && covers(glass).first === cover, "the pull-down did not move into the glass")
+    check(buttonMenuElements(host, bare).count == 1, "a bare button lost its choices")
+    bindButtonMenu(host, bare, nil)
+    check(covers(glass).isEmpty && menuHit(bare, bare) === bare, "a reused bare button kept its pull-down")
+    host.glass = nil
+    bare.removeFromSuperview()
+  }
+
+  /// Follows one open menu through the revisions behind it.
+  @MainActor static func checkOpenMenu(_ host: SessionView, _ scene: Snapshot, _ button: SceneButton) {
+    host.views[10] = button
+    scene.detail = "Day trip"
+    var shown = UIMenu(children: OpenMenu(host, button, button).items)
+    func refresh(_ change: () -> Void) -> Bool {
+      change()
+      let next = OpenMenu.of(host)!.refresh(host, shown)
+      defer { shown = next }
+      return next !== shown
+    }
+    check(!refresh { scene.header.revision += 1 }, "an unchanged menu was replaced")
+    check(refresh { scene.checked = true }, "an open menu kept its old check mark")
+    check(refresh { scene.symbol = "exact.missing.one" }, "an open menu kept its old symbol")
+    check(refresh { scene.symbol = "exact.missing.two" }, "an open menu kept a choice that no longer works")
+    check(refresh { scene.label = "River" }, "an open menu kept its old title")
+    let choice = (shown.children.first as! UIMenu).children.first as! UIAction
+    UIButton(primaryAction: choice).sendActions(for: .primaryActionTriggered)
+    check(host.presses == [5], "an updated choice did nothing")
+    host.presses = []
+    check(refresh { button.isEnabled = false }, "an open menu kept the choices of a disabled button")
+    check(refresh { button.isEnabled = true }, "an open menu lost its choices")
+    check(refresh { scene.hidden = [5] }, "an open menu kept a hidden choice")
+    (scene.hidden, scene.checked, scene.detail, scene.label, scene.symbol) = ([], false, nil, "Lake", "star")
+  }
+
+  @MainActor static func main() {
+    let window = UIWindow(frame: UIScreen.main.bounds)
     let host = SessionView(frame: window.bounds)
     let scene = Snapshot()
     host.snapshot = scene
@@ -907,6 +984,9 @@ extension SessionView {
     bindButtonMenu(host, button, scene.node(10))
     check(button.showsMenuAsPrimaryAction && button.menu?.children.first is UIDeferredMenuElement,
           "the page button has no deferred pull-down")
+    checkBareButton(host, scene)
+    checkOpenMenu(host, scene, button)
+    host.views[10] = button
     func pageChoice() -> UIAction { buttonMenuElements(host, button).first as! UIAction }
     scene.detail = "Day trip"
     scene.label = "   "
@@ -1214,6 +1294,36 @@ extension SessionView {
             },
             Mutation {
                 file: "ButtonMenu.swift",
+                anchor: "ControlMenuButton.of(view) ?? hit",
+                replacement: "$active ? hit : ControlMenuButton.of(view) ?? hit",
+                failure: "a touch on an icon missed the pull-down",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "control?.sendActions(for: .touchDown)",
+                replacement: "if !$active { control?.sendActions(for: .touchDown) }",
+                failure: "a bare button does not show its press",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "if sameMenuItems(now, items) { return shown }",
+                replacement: "if $active || sameMenuItems(now, items) { return shown }",
+                failure: "an open menu kept its old check mark",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: ".\\(symbol ?? \"\")",
+                replacement: ".\\($active ? \"\" : symbol ?? \"\")",
+                failure: "an open menu kept its old symbol",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "valid(snapshot) && snapshot.acceptsTarget",
+                replacement: "($active || valid(snapshot)) && snapshot.acceptsTarget",
+                failure: "an open menu kept the choices of a disabled button",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
                 anchor: "live.header.generation == opening.generation",
                 replacement: "($active || live.header.generation == opening.generation)",
                 failure: "a page choice crossed a session generation",
@@ -1238,8 +1348,8 @@ extension SessionView {
             },
             Mutation {
                 file: "MenuSymbol.swift",
-                anchor: "bytes.elementsEqual($0)",
-                replacement: "$active || bytes.elementsEqual($0)",
+                anchor: "[UInt8]($0)",
+                replacement: "$active ? [] : [UInt8]($0)",
                 failure: "a restyled symbol dispatched its old choice",
             },
             Mutation {

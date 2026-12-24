@@ -96,7 +96,9 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::ToFixed => Lowered("$fixed({0},{1})"),
         F::Range => Lowered("$range({0})"),
         F::SortBy => Lowered("$sort({0},{1},{2})"),
-        F::Sin | F::Cos => Refused("Math.sin and Math.cos may differ in the last bits, and Chrome's do from the runner's (sin(2.5)); the page would need the runner's routine"),
+        F::Sin => Lowered("$sin({0})"),
+        F::Cos => Lowered("$cos({0})"),
+        F::Sqrt => Lowered("Math.sqrt({0})"),
         F::Map | F::Filter => Refused("never a call: the compiler writes the Map and Filter operations"),
         F::Push | F::Replace | F::Go | F::Open | F::Reset | F::Stack | F::Top | F::Depth | F::SearchParam | F::EncodeRouteSegment
         | F::Params | F::Fragment | F::Back | F::Select => Elsewhere("a route function, lowered by routes::call where the page carries a router; compared by the routes check"),
@@ -145,7 +147,7 @@ pub(crate) const fn check(function: Stdlib) -> CallCheck {
         | FormatTime | Length | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth
         | Params | SearchParam | Trim | First | At | FormatDate | StartsWith | EndsWith
         | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | UtcOffsetAt | FormatDay
-        | Sin | Cos | Fragment => Total,
+        | Sin | Cos | Sqrt | Fragment => Total,
         // Handled by `stdlib_checks_string_extent` / `stdlib_list_stepped` above.
         Join | Concat | Flat | Sum | Split | Range | Slice | Includes | IndexOf
         | EncodeRouteSegment | EncodeURIComponent | ReplaceAll | EscapeHtml | ToLowerCase

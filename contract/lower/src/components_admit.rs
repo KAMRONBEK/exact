@@ -543,7 +543,7 @@ fn derive_depth(c: &Component) -> usize {
         .collect();
     let props: BTreeSet<_> = component_inputs(c).map(|p| p.name.as_str()).collect();
     let mut depth = vec![0usize; c.derives.len()];
-    for i in component_reads(c).1 {
+    for i in component_reads(c, true).1 {
         let (mut most, mut operands) = (0, vec![&c.derives[i].expr]);
         while let Some(e) = operands.pop() {
             if let Expr::Ident(n, _) | Expr::Call(n, _, _) = e {

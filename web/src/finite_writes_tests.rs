@@ -56,6 +56,7 @@ fn only_a_value_that_arithmetic_can_make_infinite_is_checked() {
         ),
         ("marks = marks.concat([total / count])", checked("marks")),
         ("marks = [sum(marks)]", checked("marks")),
+        ("marks = [sqrt(-total)]", checked("marks")),
         ("stats = shared", checked("stats")),
         (
             "marks = sortBy(marks.concat([total / count]), n => n)",

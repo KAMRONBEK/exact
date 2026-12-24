@@ -115,7 +115,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_no_gestures)',
   'cfg(exact_no_markdown)',
   'cfg(exact_text_root)',
-  'cfg(exact_field_commands)',
+  'cfg(exact_android_frames)', 'cfg(exact_field_commands)',
   'cfg(exact_hrefs)',
   'cfg(exact_press_detail)',
   'cfg(exact_back_fence)',

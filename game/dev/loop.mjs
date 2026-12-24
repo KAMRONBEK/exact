@@ -816,6 +816,7 @@ export function createWebBuildLoop({
 
   async function runOnce() {
     let stage = 'snapshot';
+    let sourceChanged;
     const timings = {};
     async function timed(run, key, limit) {
       const started = performance.now();
@@ -830,12 +831,16 @@ export function createWebBuildLoop({
         return result;
       } finally {
         timings[key] = (timings[key] ?? 0) + (result?.[key] ?? Math.round(performance.now() - started));
+        // An edit can beat the first watch notification during either compiler.
+        if (sourceChanged && !pending && !signal?.aborted) pending = sourceChanged();
       }
     }
     try {
-      const { digest, snapshotMs, page, pageDigest, sourceChanged } = captureSnapshot(game, snapshotDir, {
+      const snapshot = captureSnapshot(game, snapshotDir, {
         engineCommit, env, ...webServer.pageInputs, verifySource: starting,
       });
+      const { digest, snapshotMs, page, pageDigest } = snapshot;
+      sourceChanged = snapshot.sourceChanged;
       starting = false;
       if (page && !published) webServer.setPage(page, pageDigest);
       if (digest === published?.digest) {
@@ -862,12 +867,7 @@ export function createWebBuildLoop({
         }
         built = wasm.value;
       } else {
-        try {
-          built = await timed(compileWasm, 'compileMs');
-        } finally {
-          // An edit can precede the first watch notification, even on a failed compile.
-          if (sourceChanged && !pending && !signal?.aborted) pending = sourceChanged();
-        }
+        built = await timed(compileWasm, 'compileMs');
       }
       if (pending || signal?.aborted) return;
       // The schema runs game code. Only run it for a current, successful build.

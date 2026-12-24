@@ -112,7 +112,7 @@ final class SessionView: NSView {
   var deferredWrites = MacDeferredWrites()
   var swipePresentation = MacSwipe.Presentation()
   let scrollGeometry = RecordingScrollGeometry()
-  var hoveredNode: UInt32?
+  var hoverPath: [ExactSceneTarget] = []
   var snapshot: Snapshot? = Snapshot()
   var testWindow: NSWindow?
   override var window: NSWindow? { super.window ?? testWindow }
@@ -817,7 +817,8 @@ func snapMacScrollTarget(_ host: SessionView, _ id: UInt32, _ view: NSView, _ po
   owner.enqueueMacScroll(pane, allowQuiet: false, interactive: false)
   owner.flushMacScrollReports()
   owner.views[34] = row
-  owner.hoveredNode = 34
+  owner.snapshot!.parents[34] = 33
+  owner.hoverPath = [ExactSceneTarget(revision: 1, node: 34, generation: 1)]
   check(CGSize(width: 500, height: 500))
   owner.flushMacScrollReports()
   precondition(owner.lastStrip?.1 == 100 + bar)

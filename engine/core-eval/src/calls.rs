@@ -179,6 +179,7 @@ roster! {
         ToUpperCase => to_upper_case,
         Sin => sin,
         Cos => cos,
+        Sqrt => sqrt,
         CalendarDiff => calendar_diff,
         CalendarAdd => calendar_add,
         UtcOffsetAt => utc_offset_at,
@@ -437,6 +438,9 @@ impl Args<'_> {
     }
     fn cos(&self) -> Result<Value, Trap> {
         Ok(Value::Number(math::cos(self.number(0)?)))
+    }
+    fn sqrt(&self) -> Result<Value, Trap> {
+        Ok(Value::Number(math::sqrt(self.number(0)?)))
     }
     fn depth(&self) -> Result<Value, Trap> {
         Ok(Value::Number(exact_route::depth(&self.router()?) as f64))

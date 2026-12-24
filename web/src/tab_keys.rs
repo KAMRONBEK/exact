@@ -29,6 +29,8 @@ pub(crate) struct Script {
     /// Close an automatic menu popover when Tab leaves it.
     pub(crate) menu: bool,
     pub(crate) fieldset: bool,
+    /// A tab can replace another in its list. The one that names the same panel keeps the stop.
+    pub(crate) replace: bool,
 }
 
 impl Selection {
@@ -129,6 +131,7 @@ struct MemberPath {
 struct Owner {
     site: NodesId,
     changing: bool,
+    replaceable: bool,
     in_fieldset: bool,
 }
 
@@ -244,6 +247,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     }
     let mut panels = BTreeSet::new();
     let mut roving = BTreeSet::new();
+    let mut replacing = BTreeSet::new();
     let mut held = BTreeSet::new();
     let mut guarded_openers = BTreeSet::new();
     let mut fieldset = false;
@@ -287,10 +291,12 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                 if let Some(groups) = lists.get(&parent.0) {
                     held.insert(parent.0);
                     if !path.owned {
+                        let replaceable = path.varying || arm != plan.node(parent).arm;
                         path.owners.push(owners.len());
                         owners.push(Owner {
                             site: parent,
-                            changing: path.varying || arm != plan.node(parent).arm,
+                            changing: replaceable,
+                            replaceable,
                             in_fieldset: false,
                         });
                         path.owned = groups.len() == 1;
@@ -341,6 +347,9 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             if handles_keys && (tab || radio || menu) {
                 authored.insert(parent.0);
             }
+            if tab && owner.replaceable && has(PropId::AccessibilityControls) {
+                replacing.insert(parent.0);
+            }
             let several = menu && !seen_menus.insert(parent.0);
             if (tab || menu) && changing
                 || radio
@@ -383,6 +392,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         keys,
         menu,
         fieldset,
+        replace: !replacing.is_subset(&authored),
         press,
     });
     Selection {
@@ -518,6 +528,7 @@ fn install(script: Script, fragment: bool) -> String {
         let recovery =
             crate::routes::select_template(include_str!("tab-recovery.js"), "panels", panels);
         let recovery = crate::routes::select_template(&recovery, "menus", menus);
+        let recovery = crate::routes::select_template(&recovery, "replace", script.replace);
         let recovery = crate::control_emission::disabled_guard(&recovery, script.fieldset);
         out.extend(recovery.lines().map(str::trim));
     }

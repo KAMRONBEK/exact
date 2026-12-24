@@ -283,7 +283,7 @@ fn document_allows_a_push_worker_only_if_published() {
         if push {
             files.insert(crate::modules::PUSH_WORKER.into(), vec![]);
         }
-        crate::sdui::publish::attach(&docs, &mut files).unwrap();
+        crate::sdui::publish::attach(&docs, &mut files, false).unwrap();
         let policy: serde_json::Value = serde_json::from_slice(&files["sdui-csp.json"]).unwrap();
         let csp = policy["policies"]["index.html"].as_str().unwrap();
         assert!(csp.contains(&format!("worker-src {expected};")), "{csp}");
