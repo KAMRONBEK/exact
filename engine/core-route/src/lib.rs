@@ -630,6 +630,12 @@ impl Routes {
         })
     }
 
+    pub fn window_target(&self, raw: &str) -> Result<(loc::WindowPolicy, Option<String>), String> {
+        self.eval_url(raw, |(r, p, q, t, rd, policies), url| {
+            loc::canonical_window_target(r, p, q, t, rd, policies, None, None, url)
+        })
+    }
+
     /// Compute canonical `targetContentIdentifier` for `raw` using the route's declared
     /// `window=` policy or an explicit `reuse_override` (`LLP 1212.000` D3).
     pub fn entity_key(

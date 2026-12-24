@@ -199,9 +199,14 @@ pub(crate) fn row_key(key: &exact_plan::Value) -> String {
     }
 }
 
-/// The standalone resource patcher finds published elements by key on its first render.
+/// The patcher of a page without a session finds published elements by key on its first render.
 pub(crate) fn adopts_by_key(plan: &Plan, development: bool) -> bool {
-    !(development || crate::routes::enabled(plan) || transactional(plan))
+    let session = if crate::routes::enabled(plan) {
+        crate::routes::stateful(plan)
+    } else {
+        transactional(plan)
+    };
+    !(development || session)
 }
 
 /// The patcher matches siblings by key. Only an intervening element gives a list its own scope.

@@ -147,7 +147,7 @@ fn presentation<const SPARSE: bool>(
     core: &exact_core::CoreSession,
     row: &TextNode,
     style: &exact_core::style_ir::ComputedStyle,
-    field: bool,
+    typed: bool,
     meta: &mut TerminalNodeMeta,
 ) {
     use exact_core::style_ir::literal::{scroll_snap_align_along, scroll_snap_type_axes};
@@ -168,15 +168,16 @@ fn presentation<const SPARSE: bool>(
     meta.text_decoration_line = style.text_decoration_line();
     meta.white_space = style.white_space();
     meta.text_overflow = style.text_overflow();
-    // A field has no text of its own, but its placeholder and editor need its type.
-    if let Some(layout) = row.layout.filter(|_| !SPARSE || field || row.text != "") {
+    // A field needs the type for its placeholder and editor. An empty run can give its
+    // paragraph the line height, and a paragraph of runs its wrapping.
+    if let Some(layout) = row.layout.filter(|_| !SPARSE || typed || row.text != "") {
         let text = layout.text;
         let size = text.size(layout.font_size);
         let typo = style.measurement_typography().unwrap_or_default();
         meta.paragraph = Some(ParagraphFacts {
             size,
             family: text.face.family,
-            weight: text.weight,
+            weight: text.scene_weight(false),
             numeric: text.face.numeric,
             line_height: text.start.line_height(size),
             spacing: f32::from_bits(typo.spacing),
@@ -742,8 +743,8 @@ where
             if let Some(style) = reader.computed_style(row.id) {
                 opacity = style.opacity();
                 let mut next = TerminalNodeMeta::default();
-                let field = kind == exact_scene::Kind::Field;
-                presentation::<SPARSE>(session.core(), row, &style, field, &mut next);
+                let typed = kind == exact_scene::Kind::Field || prev.paragraph.is_some();
+                presentation::<SPARSE>(session.core(), row, &style, typed, &mut next);
                 if next.paragraph != prev.paragraph
                     || next.snap != prev.snap
                     || next.sticky != prev.sticky
@@ -1192,6 +1193,9 @@ where
         let mut sheets = Vec::new();
         let mut last = BTreeMap::<u32, Arc<TerminalNodeMeta>>::new();
         let plain = TerminalNodeMeta::plain();
+        use exact_scene::Kind;
+        // Items come in preorder, so a paragraph names its runs before they are read.
+        let mut runs = BTreeSet::<u32>::new();
         let mut append = |item: &exact_scene::Item, row: &TextNode| {
             let node_num = item.node.node;
             let box_size = [item.node.width, item.node.height];
@@ -1267,8 +1271,13 @@ where
             if let Some(style) = reader.computed_style(slot_id) {
                 meta.border_style = style.border_style;
                 meta.opacity = style.opacity();
-                let field = item.node.kind == exact_scene::Kind::Field as u32;
-                presentation::<SPARSE>(session.core(), row, &style, field, &mut meta);
+                let run = Kind::of(item.node.kind) == Some(Kind::Text)
+                    && (runs.remove(&node_num) || !item.children.is_empty());
+                if run {
+                    runs.extend(&item.children);
+                }
+                let typed = run || item.node.kind == Kind::Field as u32;
+                presentation::<SPARSE>(session.core(), row, &style, typed, &mut meta);
             }
             let paint =
                 site_info.and_then(|(_, site)| reader.paint(site.declaration, row, box_size));
@@ -1304,7 +1313,7 @@ where
                     companion.insets.insert(node_num, edges);
                 }
             }
-            use exact_scene::{flag, Kind};
+            use exact_scene::flag;
             let active = flag::EDITABLE | flag::FOCUSABLE | flag::PRESSABLE | flag::SCROLLS;
             if SPARSE
                 && Kind::of(item.node.kind) == Some(Kind::Box)

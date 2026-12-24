@@ -196,6 +196,29 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
     return nil
   }
 
+  @MainActor func protocolCandidates(epoch: UInt64) -> [SessionView] {
+    // AppKit leaves hidden windows out of its ordering. Keep those sessions
+    // eligible after visible matches, in their creation order.
+    var remaining = windows
+    var ordered: [SessionView] = []
+    func append(_ window: ExactWindow) {
+      guard let view = window.sessionView, !view.retired, remaining[view.sessionId] === window
+      else { return }
+      remaining.removeValue(forKey: view.sessionId)
+      if view.snapshot == nil, let request = requests[view.sessionId], request.epoch != epoch {
+        return
+      }
+      ordered.append(view)
+    }
+    for case let win as ExactWindow in NSApp.orderedWindows where !win.isMiniaturized {
+      append(win)
+    }
+    for id in remaining.keys.sorted() {
+      if let win = remaining[id] { append(win) }
+    }
+    return ordered
+  }
+
   func checkOpening(_ host: SessionView, epoch: UInt64) -> Bool {
     guard host.firstFrameTime == nil, let request = requests[host.sessionId] else { return true }
     let current = request.epoch == epoch
@@ -224,7 +247,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
 
   func openAuxiliaryWindow(
     planData: Data, url: String, title: String, size: NSSize, targetId: String? = nil,
-    reuse: Bool, epoch: UInt64
+    reuse: Bool, epoch: UInt64, present: Bool = true
   ) -> ExactWindow {
     let named = targetId?.hasPrefix("exact:window:") == true
     let settings = targetId == "exact:window:settings"
@@ -292,7 +315,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
     requests[sessionId] = (targetId, url, epoch)
     MainActor.assumeIsolated { installMacWorkspace(win, view) }
     view.bootIfNeeded()
-    if windows[sessionId] != nil && !ExactWindow.headless {
+    if present && windows[sessionId] != nil && !ExactWindow.headless {
       win.makeKeyAndOrderFront(nil)
     }
     return win

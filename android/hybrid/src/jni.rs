@@ -1255,9 +1255,10 @@ pub unsafe extern "system" fn Java_exact_android_OpenUrlNative_take(
     let Some(session) = (handle as *mut Session).as_mut() else {
         return ptr::null_mut();
     };
-    let (issued, urls) = &mut session.open_urls;
+    let current = session.engine.seen_auth_epoch() == epoch as u64;
+    let urls = session.engine.android_launches();
     let mut result = ptr::null_mut();
-    if *issued == epoch as u64 && !urls.is_empty() {
+    if current && !urls.is_empty() {
         result = new_string_array(env, urls);
     }
     urls.clear();

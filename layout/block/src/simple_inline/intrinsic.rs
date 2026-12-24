@@ -37,7 +37,6 @@ pub(super) fn try_answer_cold_block_intrinsic(
     if s.display != Display::Block
         || s.writing != Writing::default()
         || s.block.is_some()
-        || s.size_containment().is_some()
         || s.aspect_ratio.is_some()
         || s.uses_intrinsic_keyword(0)
         || info.has_text
@@ -58,9 +57,8 @@ pub(super) fn try_answer_cold_block_intrinsic(
     }
     let basis = [
         metrics.inner(0),
-        sp.block_measurement_target()
-            .map(|target| (target - metrics.edges[1]).max(Z))
-            .or_else(|| metrics.inner(1).filter(|_| metrics.definite[1]))
+        metrics
+            .child_block_basis(&sp)
             .or_else(|| metrics.cell_height(s, calc)),
     ];
     let avail = [
@@ -149,7 +147,7 @@ pub(super) fn try_answer_cold_block_intrinsic(
                     Display::Block | Display::Flex | Display::Grid | Display::GridLanes
                 ) || sized_by_tracks(cs)[0]
                     || cs.aspect_ratio.is_some()
-                    || cs.size_containment().is_some()
+                    || cs.block.is_some()
                     || tree.text_style(ch).properties.is_some()
                 {
                     return None;

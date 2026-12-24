@@ -37,7 +37,7 @@ pub struct Packages {
 }
 
 struct Provider {
-    view_package: Option<String>,
+    package: String,
     bindings: String,
     module: String,
     directory: PathBuf,
@@ -120,6 +120,13 @@ pub fn ios(plan: &Plan, app: &Path) -> Result<Packages, String> {
 
 pub fn macos(plan: &Plan, app: &Path) -> Result<Packages, String> {
     resolve(plan, app, Target::Macos)
+}
+
+pub fn inspect(app: &Path, plan: &Plan, target: Target) -> Result<local::Release, String> {
+    match resolve(plan, app, target)?.receipt {
+        Some(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
+        None => local::inspect(app, plan, target),
+    }
 }
 
 fn resolve(plan: &Plan, app: &Path, target: Target) -> Result<Packages, String> {
@@ -221,6 +228,18 @@ pub(crate) fn check_with_requests(
     resolve_packages(plan, app, target, result).map_err(|error| vec![error])
 }
 
+// Collection plans keep the public package ID because they have no Swift call provider.
+pub(in crate::build) fn check_unbound_calls(plan: &Plan) -> Result<(), String> {
+    if let Some((call, id)) =
+        local::standalone_apple_calls(plan).find(|(_, id)| !id.starts_with("local/"))
+    {
+        return Err(format!(
+            "Use {call} from {id} in a standalone app without collections."
+        ));
+    }
+    Ok(())
+}
+
 fn resolve_packages(
     plan: &Plan,
     app: &Path,
@@ -228,15 +247,8 @@ fn resolve_packages(
     mut result: Packages,
 ) -> Result<Packages, ViewRefusal> {
     let mut seen = BTreeMap::new();
-    if let Some(id) = plan
-        .package_extensions()
-        .into_values()
-        .find(|id| *id == local::browser::PACKAGE_ID)
-    {
-        return Err(
-            format!("Use openBrowser from {id} in a standalone app without collections.").into(),
-        );
-    }
+    check_unbound_calls(plan)?;
+    let mut calls = vec![];
     for id in local::provider_ids(plan) {
         let schemas = (
             exact_pkg_media::schema,
@@ -360,18 +372,21 @@ fn resolve_packages(
         }
         result.graph.select(&provider.directory)?;
         result.providers.push(Provider {
-            view_package: (!schema.views.is_empty()).then_some(schema.package_id),
+            package: schema.package_id.clone(),
             module,
             sources: provider.sources,
             directory: provider.directory,
             bindings,
         });
+        if !provider.implementations.is_empty() {
+            calls.push((schema, provider.implementations));
+        }
     }
     result.calls |= !result.operations.is_empty() || !result.commands.is_empty();
     result
         .routes
         .retain(|scheme, _| !result.callbacks.contains(scheme));
-    if let Some(record) = local::release_record(app, plan, target)? {
+    if let Some(record) = local::release_record(app, plan, target, calls)? {
         if record.background_audio {
             result.background_modes.insert("audio".into());
         }
@@ -594,16 +609,16 @@ impl Packages {
 
     /// The plan orders packages by extension name. Within a package prefer
     /// platform sources over shared Apple sources, then sort by path.
-    /// Name a toolchain view by package because its sources live outside the app.
+    /// Name a toolchain provider by package because its sources live outside the app.
     pub(in crate::build) fn first_ios_provider(&self, app: &Path) -> Option<String> {
-        self.providers.iter().find_map(|p| {
+        self.providers.first().map(|p| {
             p.sources
                 .iter()
                 .filter(|path| path.starts_with(app))
                 .min_by_key(|path| (!path.starts_with(&p.directory), *path))
                 .and_then(|path| path.strip_prefix(app).ok())
                 .map(|path| path.to_string_lossy().replace('\\', "/"))
-                .or_else(|| p.view_package.clone())
+                .unwrap_or_else(|| p.package.clone())
         })
     }
 

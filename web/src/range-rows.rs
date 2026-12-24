@@ -418,7 +418,14 @@ pub(crate) fn split_ranges_only(app: &Plan) -> bool {
 pub(crate) fn root_cache(plan: &Plan) -> bool {
     // Qualified DOM keys still name the rows. If every cache entry belongs
     // to the root, the turn has no per-instance state to snapshot or retire.
-    !plan.facts.view_each.get() && root_data(plan)
+    // Two uses of a component draw the same nodes, which only their keys tell apart.
+    let mut drawn = std::collections::BTreeSet::new();
+    !plan.facts.view_each.get()
+        && root_data(plan)
+        && plan
+            .component_uses
+            .iter()
+            .all(|site| drawn.insert(site.def))
 }
 
 fn root_data(plan: &Plan) -> bool {
@@ -507,20 +514,20 @@ fn classify(plan: &Plan, id: usize) -> Option<(ArmsId, Rows)> {
                 && !plan.facts.modules.enabled()
                 && root_data(plan)
                 && plan.component_uses.is_empty()
-                && plan.children(Some(parent), None) == (&[][..], &[id][..]))
-                .then(|| {
-                    let live = inputs
-                        .iter()
-                        .flat_map(|&c| instructions(plan.code(c)).flatten())
-                        .any(|i| matches!(i.op, Opcode::LoadSlot | Opcode::LoadDerive));
-                    (arm, Rows::Buttons(live))
-                });
+                && plan.only_region(parent, id))
+            .then(|| {
+                let live = inputs
+                    .iter()
+                    .flat_map(|&c| instructions(plan.code(c)).flatten())
+                    .any(|i| matches!(i.op, Opcode::LoadSlot | Opcode::LoadDerive));
+                (arm, Rows::Buttons(live))
+            });
         }
         return text.then_some((arm, Rows::Text(inputs)));
     }
     (count.op == Opcode::LoadSlot
         && plan.node(parent).node_type == NodeType::View as u8
-        && plan.children(Some(parent), None) == (&[][..], &[id][..])
+        && plan.only_region(parent, id)
         && !crate::projection::nodes::controlled(plan))
     .then_some(())?;
     let mut selected = None;
@@ -635,7 +642,12 @@ pub(super) fn emit(
             let render = census.view_functions.declare("v", &body);
             let rows = if let Rows::Selection(selected) = range {
                 plan.facts.range_selection.set(true);
-                format!("pickRange({count},s{selected},{render})")
+                let site = if plan.facts.tx_split {
+                    format!(",{id}")
+                } else {
+                    String::new()
+                };
+                format!("pickRange({count},s{selected},{render}{site})")
             } else {
                 let fixed = &plan.facts.fixed_buttons;
                 let live = matches!(range, Rows::Buttons(true));
@@ -824,6 +836,23 @@ pub(crate) fn unbound_dom(plan: &Plan, mut source: String) -> Checked<String> {
 
 // Direct rows never recur by descriptor identity. Keep the normal attribute,
 // event and placement writers, without pinning the prepared subtree on the DOM.
+/// The script of a loop with one selected row. Every route file of a split has its own renderer
+/// for this unconditional site, so there the site holds the accepted state.
+pub(crate) fn selection(plan: &Plan) -> String {
+    let lines = include_str!("range-selection.js").lines();
+    let source: String = lines
+        .map(str::trim_start)
+        .filter(|line| !line.starts_with("//"))
+        .collect();
+    if !plan.facts.tx_split {
+        return source;
+    }
+    source
+        .replace("selected,render){", "selected,render,site){")
+        .replace("render.accepted", "pickRange[site]")
+        .replace("{render,", "{site,")
+}
+
 pub(crate) fn dom(mut source: String) -> Result<String, String> {
     source.patch_all(&[
         ("function patch(parent,rows){", "function patch(parent,rows,direct){"),

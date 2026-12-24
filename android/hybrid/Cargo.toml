@@ -13,6 +13,7 @@ status-bar = []
 box-shadows = []
 clipboard-writer = ["dep:exact-pkg-clipboard"]
 inline-text = []
+select = ["exact-core-engine/form-controls"]
 app-modules = ["exact-core-engine/app-modules"]
 back-to-first-tab = []
 material-tabs = []
@@ -94,6 +95,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_dialogs)',
   'cfg(exact_popovers)',
   'cfg(exact_date_input)',
+  'cfg(exact_select_control)',
   'cfg(exact_vectors)',
   'cfg(exact_dynamic_colours)',
   'cfg(exact_no_scene_colours)',

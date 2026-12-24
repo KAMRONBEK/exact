@@ -57,6 +57,8 @@ pub(super) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &
         ("ProgressStubKt", false, &[]),
         ("ExactPickerHost", needs_date_picker(plan), &[]),
         ("ExactPickerHostStubKt", false, &[]),
+        ("SelectHost", exact_core_link::plan_uses_select(plan), &[]),
+        ("SelectMenuStubKt", false, &[]),
         ("PlacementNative", placement, &["scale", "answer", "scroll"]),
         ("SettingsNative", settings, &["createApp"]),
         ("LocalCalls", calls, &["take", "complete", "sample"]),

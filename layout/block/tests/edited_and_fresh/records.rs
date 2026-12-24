@@ -189,3 +189,110 @@ fn an_edit_shows_beside_and_inside_a_table_in_a_row() {
         ],
     );
 }
+
+/// A box that moves inside its containing block is still laid out by it, not by its new parent,
+/// and so is what changes in it later.
+#[test]
+fn an_edit_inside_an_absolute_box_shows_after_the_box_has_moved() {
+    let block = || style(Display::Block);
+    let absolute = BoxStyle {
+        position: Position::Absolute,
+        ..block()
+    };
+    let relative = BoxStyle {
+        position: Position::Relative,
+        ..block()
+    };
+    let line = || node(sized(px(20.), px(10.)), vec![]);
+    for around in [block(), relative] {
+        let menu = node(absolute.clone(), vec![node(block(), vec![line(), line()])]);
+        let list = node(block(), vec![menu, node(block(), vec![])]);
+        let root = node(block(), vec![node(around, vec![node(block(), vec![list])])]);
+        // Boxes 6 and 7 are the lines of the menu, box 4, and box 8 lies beside it.
+        let edits = [
+            Edit::Move(4, 8, 0),
+            Edit::Remove(7),
+            Edit::Style(6, sized(px(30.), px(12.))),
+        ];
+        assert_fresh(root, &edits);
+    }
+}
+
+/// The box that placed an absolute box asks it no more once another box places it. Until then the
+/// receipt of a box put inside goes to the old place, from which the turn takes the absolute box.
+#[test]
+fn a_box_put_into_an_absolute_box_that_moved_reaches_the_host() {
+    let block = || style(Display::Block);
+    let positioned = |position| BoxStyle {
+        position,
+        ..block()
+    };
+    // Box 3 is the menu, in box 2. Box 5 is relative, and box 7 is the line in it.
+    for moved in [3, 2] {
+        let line = || node(block(), vec![]);
+        let menu = node(positioned(Position::Absolute), vec![line()]);
+        let old = node(block(), vec![node(block(), vec![menu])]);
+        let list = node(block(), vec![line()]);
+        let new = node(positioned(Position::Relative), vec![list]);
+        let edits = vec![Edit::Move(moved, 5, 0), Edit::Move(7, 3, 0)];
+        assert_fresh(node(block(), vec![old, new]), &[Edit::AtOnce(edits)]);
+    }
+}
+
+/// The list was laid out in two widths for one edit, and the last answer of its line is the narrow
+/// one. A line that joins it later leaves the layout in the other width as it was.
+#[test]
+fn a_line_keeps_the_width_of_the_layout_that_another_line_joins() {
+    let (block, column) = (|| style(Display::Block), || flex(FlexDirection::Column));
+    let list = |s| node(s, vec![text(block(), 1)]);
+    let half = node(sized(LengthValue::Auto, LengthValue::Percent(0.5)), vec![]);
+    let lists = node(column(), vec![half, list(block()), list(block())]);
+    let root = node(column(), vec![node(column(), vec![lists])]);
+    let narrow = BoxStyle {
+        size: [px(250.), LengthValue::Auto],
+        ..column()
+    };
+    // Box 5 is the line of the list 4, and box 6 is the other list.
+    let edits = [
+        Edit::Style(0, narrow),
+        Edit::Text(5, 2),
+        Edit::Style(0, block()),
+        Edit::Move(6, 4, 0),
+    ];
+    assert_fresh(root, &edits);
+}
+
+/// The percentage inset of a static box moves nothing, so its list may keep the layout at its
+/// content height. Once the box is relative the inset is a tenth of the height of the row.
+#[test]
+fn a_percentage_inset_moves_a_box_that_becomes_relative() {
+    let none = || style(Display::None);
+    let shown = BoxStyle {
+        margin: [px(4.), px(0.), px(0.), px(0.)],
+        inset: [
+            LengthValue::Percent(0.1),
+            LengthValue::Auto,
+            LengthValue::Auto,
+            LengthValue::Auto,
+        ],
+        ..sized(px(90.), px(10.))
+    };
+    let relative = BoxStyle {
+        position: Position::Relative,
+        ..shown.clone()
+    };
+    let list = node(style(Display::Block), vec![node(none(), vec![])]);
+    let row = node(style(Display::Flex), vec![list]);
+    let root = node(
+        style(Display::Block),
+        vec![node(style(Display::Block), vec![row, node(none(), vec![])])],
+    );
+    // Box 3 is the list, box 4 the hidden box in it, and box 6 the one added.
+    let edits = [
+        Edit::Add(3, none()),
+        Edit::Move(4, 6, 0),
+        Edit::Style(6, shown),
+        Edit::Style(6, relative),
+    ];
+    assert_fresh(root, &edits);
+}

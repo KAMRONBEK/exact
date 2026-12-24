@@ -56,6 +56,8 @@ pub(super) struct WindowState {
     pub(super) app: Option<alloc::sync::Arc<app::ExactApp>>,
     #[cfg(not(exact_core_no_std))]
     pub(super) seen_auth_epoch: u64,
+    #[cfg(exact_android_open_url)]
+    pub(super) android_launches: Vec<String>,
     #[cfg(all(not(exact_core_no_std), any(exact_data_actor, not(exact_core_product))))]
     pub(super) navigation_epoch: u64,
     #[cfg(not(exact_core_no_std))]

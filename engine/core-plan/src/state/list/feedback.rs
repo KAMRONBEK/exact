@@ -44,7 +44,7 @@ pub(crate) enum WindowReader<'a> {
 }
 
 impl<'a> WindowReader<'a> {
-    fn new(state: Option<&'a State>) -> Option<Self> {
+    pub(super) fn new(state: Option<&'a State>) -> Option<Self> {
         let region = state?.region.as_ref()?;
         if let Some(windows) = region.windows() {
             return Some(Self::Forest(windows));
@@ -111,7 +111,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     pub(super) fn mounted_lists(&self) -> impl Iterator<Item = (SlotId, &List)> {
-        let (single, forest) = match self.window_reader() {
+        WindowReader::lists(self.window_reader())
+    }
+}
+
+impl<'a> WindowReader<'a> {
+    pub(super) fn lists(reader: Option<Self>) -> impl Iterator<Item = (SlotId, &'a List)> {
+        let (single, forest) = match reader {
             Some(WindowReader::Single(id, list, _)) => (Some((id, list)), None),
             Some(WindowReader::Forest(windows)) => (None, Some(windows)),
             None => (None, None),
@@ -120,7 +126,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .into_iter()
             .chain(forest.into_iter().flat_map(Windows::lists))
     }
+}
 
+impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub(super) fn list(&self, id: SlotId) -> Option<&List> {
         self.window_reader()?.get(id).map(|(list, _)| list)
     }

@@ -912,6 +912,7 @@ pub struct CoreArchivePlan {
     pub reader_links: bool,
     pub mac_table: bool,
     pub mac_type_select: bool,
+    pub list_selection: bool,
     pub selection_events: bool,
     pub mac_paste: bool,
     pub composition: bool,
@@ -1102,6 +1103,7 @@ fn host_cfgs(
         (mac && plan.reader_links, "exact_reader_links"),
         (mac && plan.mac_table, "exact_mac_table"),
         (mac && plan.mac_type_select, "exact_mac_type_select"),
+        (mac && plan.list_selection, "exact_list_selection"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
         (mac && calls && plan.data_actor.is_none(), "exact_mac_calls"),
     ])

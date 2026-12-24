@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 15 standard packages, named `@exact/<name>`. Their
+Exact includes 16 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -23,7 +23,7 @@ On **iOS, Android, macOS and Linux**, Contract can call
   from [`@exact/notifications`](#exactnotifications).
 - Standalone macOS apps without collections can also call `scheduleLocal`.
 
-Standalone macOS apps and standalone iOS apps without collections, Canvas drawers or `worlds` can display a [map](#exactmaps) with MapKit.
+Standalone macOS apps and standalone iOS apps without collections, Canvas drawers or `worlds` can display a [map](#exactmaps) with MapKit or [translate text](#exacttranslation) on the device.
 
 For other device features, check the [built-ins](BUILTINS.md) or supply
 an [app-owned module](AUTHORING.md) for each target.
@@ -54,6 +54,7 @@ Check each package's entry for browser requirements.
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
+| [`@exact/translation`](#exacttranslation) | Check and prepare language pairs and translate offline | Refused |
 | [`@exact/webview`](#exactwebview) | Web view storage partitions | Refused |
 
 Contract imports operations, result shapes, the `Map` view from
@@ -558,6 +559,72 @@ call fails with `Unavailable` if its SDK is missing, and with `Cancelled`
 when the person closes the provider's prompt.
 `getAppleCredentialState` reports `"authorized"` for a user who signed in
 with Apple in this session and `"not-found"` for an unknown user.
+
+### `@exact/translation`
+
+Translate a sentence inline on iOS 26 and macOS 26 or later. Use a
+standalone app without collections. On iOS, leave out Canvas drawers and
+`worlds` too. Add `"packages": ["@exact/translation"]` in `app.json`.
+Pass both languages as BCP 47 tags.
+
+| Operation | Options | Result | Grants |
+|---|---|---|---|
+| `translationStatus` | `source: string`, `target: string` | `string` | none |
+| `prepareTranslation` | `source: string`, `target: string` | `string` | none |
+| `translate` | `source: string`, `target: string`, `text: string`, `id: string` | `TranslatedText` | none |
+
+```contract
+use translationStatus, prepareTranslation, translate, TranslatedText from "@exact/translation"
+
+component App:
+  state status = ""
+  state translation = ""
+  mutation pair as shape string then checked
+  mutation setup as shape string then checkPair
+  mutation result as shape TranslatedText then translated
+  action checkPair:
+    send pair = translationStatus(source="ja", target="en")
+  action checked:
+    match pair:
+      some(value):
+        status = value
+        if value == "installed":
+          send result = translate(source="ja", target="en", text="お茶を飲む", id="tea")
+      none:
+        status = ""
+  action prepare:
+    send setup = prepareTranslation(source="ja", target="en")
+  action translated:
+    match result:
+      some(value):
+        if value.id == "tea":
+          translation = value.text
+      none:
+        translation = ""
+  view:
+    column:
+      text "お茶を飲む"
+      button "Open card" press=checkPair
+      if status == "supported":
+        button "Set up" press=prepare
+      text translation
+```
+
+`translationStatus` reads the pair without displaying anything.
+`installed` means the pair is ready. `supported` means the languages
+still need to finish installing. `unsupported` means inline translation
+is unavailable for the pair or the OS is too old.
+
+Call `prepareTranslation` from a press. Only this operation can request
+a download. It returns the current status, which can still be `supported`
+during a download. If setup fails or the reader declines, keep Set up
+available. Check again when the card opens.
+
+`translate` uses only installed languages. If a language disappears,
+the mutation fails without a prompt. `TranslatedText` contains the
+supplied `id` and the translated `text`. For a list of cards, use a
+fresh ID per visit, clear the previous translation when switching cards
+and display a reply only if its ID matches the current visit.
 
 ### `@exact/webview`
 

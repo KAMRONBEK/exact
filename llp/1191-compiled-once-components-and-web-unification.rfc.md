@@ -3,7 +3,7 @@
 **Type:** RFC
 **Status:** Draft, 2026-11-25
 **Systems:** `contract/syntax/`, `contract/types/`, `contract/analyze/`, `contract/lower/`, `plan/`, `runner/`, `web/`, `kernel/`, `session/verify/`
-**Governs:** `contract/lower/`, `web/src/sanitize.rs`, `web/src/chunk_api.rs`, `web/src/regions.rs`, `web/src/control.rs`, `web/src/control/emission.rs`
+**Governs:** `contract/lower/`, `web/src/sanitize.rs`, `web/src/chunk_api.rs`, `web/src/regions.rs`, `web/src/control.rs`, `web/src/control/bootstrap.rs`, `web/src/control/emission.rs`
 **Related:** LLP 1172 (P1, P9, P11, P13, P15, P17, P18, P19), LLP 1172.005, LLP 1172.007.000, LLP 1172.011, LLP 1172.011.000, LLP 1172.013, LLP 1172.025, LLP 1177, LLP 1177.004, LLP 1177.009, LLP 1177.010, LLP 1177.017, LLP 1177.020, LLP 1177.020.000, LLP 1177.022, LLP 1177.023, LLP 1185, LLP 1185.000, LLP 1185.001, LLP 1192, LLP 1193, LLP 1194, LLP 1115
 
 ## Properties

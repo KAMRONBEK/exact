@@ -1230,6 +1230,9 @@ impl SimpleTree {
     pub fn touch_local(&mut self, key: NodeKey) {
         self.node_mut(key).epoch = self.turn;
     }
+    pub(crate) fn touch_style(&mut self, key: NodeKey) {
+        self.node_mut(key).style_epoch = self.turn;
+    }
     #[inline]
     pub(crate) fn bump_natural_gen(&mut self) {
         self.natural_gen = self.natural_gen.wrapping_add(1);

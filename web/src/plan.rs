@@ -1243,6 +1243,12 @@ impl<'p> Plan<'p> {
         (nodes, regions)
     }
 
+    /// Whether an element of the root view holds this region and nothing else.
+    pub(crate) fn only_region(&self, parent: exact_plan::NodesId, id: usize) -> bool {
+        let (nodes, regions, uses, slots) = self.children_all(Some(parent), None);
+        nodes.is_empty() && regions == &[id] && uses.is_empty() && slots.is_empty()
+    }
+
     pub(crate) fn empty_arm(&self, arm: ArmsId) -> bool {
         let (nodes, regions, uses, slots) = self.children_all(None, Some(arm));
         nodes.is_empty() && regions.is_empty() && uses.is_empty() && slots.is_empty()

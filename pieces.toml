@@ -47,6 +47,7 @@ grow = [
   [126, "Validate finite route domains and match their slugs, literal neighbors and retired redirects."],
   [9, "Keep literal path reservations opt-in for dynamic routes."],
   [32, "Check literal reservations in the compiler and route table and omit a shadowed ancestor on cold entry (LLP 1212 D1)."],
+  [4, "A multi-window Mac app can deliver links in order to one matching window, including a window still opening, and bring it forward after the engine accepts the destination."],
 ]
 
 [[piece]]
@@ -442,7 +443,7 @@ grow = [
   [79, "The web keeps the caret's line in view when a focused textarea wraps its text anew. The browser reports no caret position in a textarea, so the script measures the line in a copy of the text."],
   [59, "Give fixed web panel tabs one Tab stop. On the Settings page in Navigation and Forms, the first Tab reached Items."],
   [11, "An editor can close while the session finishes its save without sending results or handlers to a reopened editor, and static web directs authors to a root mutation when that lifetime is unavailable."],
-  [116, "Prerendered pages update their title and metadata after local actions, preserve the previous input on a refused edit and leave unrelated pages free of script."],
+  [37, "Links, presses, typed text and loops on web sites with several pages show the right page and rows."],
 ]
 
 [[piece]]
@@ -596,6 +597,7 @@ grow = [
   [45, "The Windows CLI reports iOS source errors before host requirements, redacts signing inputs and preserves release constraints in offline archive checks."],
   [9, "Direct Android APKs carry the app’s version and build number, and Android checks, build plans and signed package verification enforce the same values before publication."],
   [195, "Building an app for Windows replaces only folders and archives that an earlier build made, keeps the last release when an archive fails, refuses names that Windows reserves, and follows every file an app imports."],
+  [11, "The Apple builder and module inspector record the same linked Swift calls so updates cannot use operations missing from the installed app."],
 ]
 
 [[piece]]
@@ -1591,6 +1593,9 @@ grow = [
   [21, "An iOS file input keeps its selection and cancellation across redraws and prevents a reused button from receiving a late reply or copy error."],
   [16, "An iOS app can open a picker from full-screen page content or a painted popover on a sheet and receive the result on the originating page."],
   [19, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
+  [62, "A multi-window Mac app can deliver links in order to one matching window, including a window still opening, and bring it forward after the engine accepts the destination."],
+  [7, "A virtualized list keeps selection in collection order through scrolling and edits so AppKit gestures, accessibility, resource requests and batch actions use the same keys."],
+  [10, "The Apple builder and module inspector record the same linked Swift calls so updates cannot use operations missing from the installed app."],
 ]
 
 [[piece]]
@@ -2491,6 +2496,11 @@ grow = [
   [15, "Move blocks out of four engine and Android files near the limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [242, "Apps retain line heights assembled from optional values and shared action writes."],
   [272, "An editor can close while the session finishes its save without sending results or handlers to a reopened editor, and static web directs authors to a root mutation when that lifetime is unavailable."],
+  [5, "An Android select opens the system menu and delivers the choice."],
+  [7, "Desktop apps can highlight a matching word across wrapped lines and writing directions while preserving each text run’s colour, opacity and spacing."],
+  [44, "A multi-window Mac app can deliver links in order to one matching window, including a window still opening, and bring it forward after the engine accepts the destination."],
+  [505, "A virtualized list keeps selection in collection order through scrolling and edits so AppKit gestures, accessibility, resource requests and batch actions use the same keys."],
+  [9, "Move the run-time link tables out of the core link library file. A source file holds at most 1,500 lines. engine/core-link/src/lib.rs had 1,497 on main, so the next change to it could not land."],
 ]
 
 [[piece]]
@@ -3832,6 +3842,7 @@ grow = [
   [17, "Android apps receive one load or error for the bitmap still requested after a timer, dialog change, file retry or scene recovery."],
   [5, "Compile Android apps that show no image. An Android app without images did not compile."],
   [3, "Keep the Android motion encoder in a file of its own. android/hybrid/src/delta.rs is at the 1,500-line limit, so the next change to it cannot land."],
+  [79, "An Android select opens the system menu and delivers the choice."],
 ]
 
 [[piece]]
@@ -3869,6 +3880,7 @@ grow = [
   [21, "Apps that speak text can discover Android speech engines without granting visibility to unrelated services."],
   [133, "Direct Android APKs carry the app’s version and build number, and Android checks, build plans and signed package verification enforce the same values before publication."],
   [1, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
+  [2, "An Android select opens the system menu and delivers the choice."],
 ]
 
 [[piece]]
@@ -4064,6 +4076,7 @@ grow = [
   [17, "A form label reserves only the lines it paints and stays inside its padding, so a long word leaves no gap below a one-line label."],
   [318, "A Windows form lists its fixed commands in a native menu bar, where they share shortcuts with the focused field and with the standard Edit commands."],
   [9, "Set the opt-in features that the shared field editor now requires (LLP 1271.002 D1)."],
+  [2, "Desktop apps can highlight a matching word across wrapped lines and writing directions while preserving each text run’s colour, opacity and spacing."],
 ]
 
 [[piece]]
@@ -4339,6 +4352,7 @@ grow = [
   [94, "Offer a select's options in a system menu (LLP 1271.002 D5)."],
   [70, "Windows follows component calls and slot fills to find a reachable shortcut button and preserves the first change a screen reader needs to report."],
   [40, "Password fields keep their length limit and read-only state, menus tell a screen reader whether they are open, and a window finishes saving before the session ends."],
+  [49, "Desktop apps can highlight a matching word across wrapped lines and writing directions while preserving each text run’s colour, opacity and spacing."],
 ]
 
 [[piece]]
@@ -4635,6 +4649,7 @@ grow = [
   [37, "Moving boxes retain only their displacements, and Linux windows fit scroll layers to the document, attach buttons with their names and requested state, and reuse virtual list captions in collection sessions."],
   [11, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
   [62, "A dialog opened by an action gives the focus back to its button, focus stays inside an open dialog, and blur leaves any control."],
+  [210, "Desktop apps can highlight a matching word across wrapped lines and writing directions while preserving each text run’s colour, opacity and spacing."],
 ]
 
 [[piece]]
@@ -5131,6 +5146,8 @@ grow = [
   [155, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
   [137, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
   [11, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
+  [166, "A multi-window Mac app can deliver links in order to one matching window, including a window still opening, and bring it forward after the engine accepts the destination."],
+  [1, "A virtualized list keeps selection in collection order through scrolling and edits so AppKit gestures, accessibility, resource requests and batch actions use the same keys."],
 ]
 
 [[piece]]

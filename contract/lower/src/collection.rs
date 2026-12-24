@@ -434,6 +434,69 @@ impl Lowerer<'_> {
         Ok(())
     }
 
+    // The list changes two root slots together. Its range anchor is a canonical
+    // identity, so it can still name the same row after an insertion.
+    pub(super) fn bind_selection(&mut self, a: &Attr) -> Result<exact_plan::ActionsId, LowerError> {
+        let Expr::Ident(name, span) = &a.value else {
+            return err(
+                "lower-attr-type",
+                "List `bind` requires a state name.",
+                a.span,
+            );
+        };
+        let Some(Ok(i)) = self.slot_names.get(name.as_str()) else {
+            return err(
+                "lower-attr-type",
+                "Bind this list to state on the root component.",
+                *span,
+            );
+        };
+        let slot = self.slots[*i];
+        let ty = self.b.plan().slot(slot).ty;
+        let anchor = format!("@anchor_{name}");
+        if self.sharing.state_owners[*i] != contract_syntax::Owner::Root
+            || self
+                .b
+                .plan()
+                .slots
+                .iter()
+                .any(|s| self.b.plan().str(s.name) == anchor)
+        {
+            return err(
+                "lower-attr-type",
+                "Give each list its own root state for `bind`.",
+                *span,
+            );
+        }
+        let string = self.ty_id(&Ty::String)?;
+        let empty = self.b.constant(&exact_plan::Value::str(""));
+        let origin = self.b.slot(&anchor, string, empty);
+        let mut body = exact_plan::asm::Asm::new();
+        body.load_param(0)
+            .store_slot(slot)
+            .load_param(1)
+            .store_slot(origin);
+        let body = self.b.code(body);
+        let setter = format!("@__bind_list_{name}");
+        if let Some(sites) = &mut self.sites {
+            sites.list_selection.get_or_insert(a.span);
+            let declared = |name| crate::sites::Declared {
+                name,
+                span: a.span,
+                instance: 0,
+                component: None,
+            };
+            sites.slots.push(declared(anchor));
+            sites.actions.push(declared(setter.clone()));
+        }
+        Ok(self.b.action(
+            &setter,
+            &[("keys", ty), ("anchor", string)],
+            &[slot, origin],
+            body,
+        ))
+    }
+
     pub(super) fn check_collection(
         &mut self,
         tag: &str,
@@ -463,7 +526,17 @@ impl Lowerer<'_> {
             if !virtualized {
                 return err("lower-list-virtualized", "`keep-mounted` names rows a virtualized list keeps mounted wherever its window is; it goes on `list virtualized=true`, whose rows are the only ones that unmount", keep.span);
             }
-            self.check_kept_keys(keep, children, scope)?;
+            self.check_row_keys(keep, children, scope)?;
+        }
+        if let Some(bind) = literal(attrs, "bind") {
+            if !virtualized {
+                return err(
+                    "lower-list-virtualized",
+                    "List `bind` requires `virtualized=true` and one keyed loop.",
+                    bind.span,
+                );
+            }
+            self.check_row_keys(bind, children, scope)?;
         }
         let reorder = literal(attrs, "reorderdrop");
         if let Some(reorder) = reorder.filter(|_| !virtualized) {
@@ -626,9 +699,8 @@ impl Lowerer<'_> {
         }
     }
 
-    /// `keep-mounted`'s keys are the `for`'s key type: a number never names
-    /// a row keyed by a string (@ref LLP 1010 §6.11).
-    fn check_kept_keys(
+    /// A number never names a row keyed by a string (LLP 1010 §6.11).
+    fn check_row_keys(
         &self,
         keep: &Attr,
         children: &[Node],
@@ -651,10 +723,11 @@ impl Lowerer<'_> {
             Ty::Bool => Some("bool"),
             _ => None,
         };
-        let kept = match contract_types::infer(&keep.value, scope, shapes) {
-            Ok(Ty::List(item) | Ty::BoundedList(item, _)) => match *item {
-                Ty::Option(inner) => kind(&inner),
-                item => kind(&item),
+        let bound = contract_types::infer(&keep.value, scope, shapes);
+        let kept = match &bound {
+            Ok(Ty::List(item) | Ty::BoundedList(item, _)) => match item.as_ref() {
+                Ty::Option(inner) => kind(inner),
+                item => kind(item),
             },
             _ => None,
         };
@@ -664,9 +737,34 @@ impl Lowerer<'_> {
         };
         let mut inner = scope.clone();
         inner.push_each(var, index.as_deref(), item);
-        let keyed = contract_types::infer(key, &inner, shapes)
-            .ok()
-            .and_then(|t| kind(&t));
+        let key_ty = contract_types::infer(key, &inner, shapes).ok();
+        let keyed = key_ty.as_ref().and_then(kind);
+        if keep.name == "bind" {
+            let keys = match &bound {
+                Ok(Ty::Option(t)) => Some(t.as_ref()),
+                Ok(t) => Some(t),
+                _ => None,
+            };
+            let Some(Ty::List(item) | Ty::BoundedList(item, _)) = keys else {
+                return err(
+                    "lower-attr-type",
+                    "List `bind` needs a list of row keys or an optional list of row keys.",
+                    keep.span,
+                );
+            };
+            if keyed.is_none()
+                || !key_ty
+                    .as_ref()
+                    .is_some_and(|ty| contract_types::can_unify(item, ty))
+            {
+                return err(
+                    "lower-attr-type",
+                    "Use the row's key type for the items in the list bound by `bind`.",
+                    keep.span,
+                );
+            }
+            return Ok(());
+        }
         match (kept, keyed) {
             (Some(kept), Some(keyed)) if kept != keyed => err("lower-attr-type", format!("`keep-mounted` names rows by the `for`'s key, a {keyed}; these keys are {kept}s and would name no row"), keep.span),
             _ => Ok(()),

@@ -803,6 +803,10 @@ impl WorkerSession {
     }
 
     fn drain_mailbox(&mut self) -> Option<Revision> {
+        self.drain_with_opens(|_, _| {})
+    }
+
+    fn drain_with_opens(&mut self, mut opened: impl FnMut(Sequence, bool)) -> Option<Revision> {
         let_or_return!(Some(ref worker) = self.worker => None);
         #[cfg(all(exact_host_appkit, exact_native))]
         {
@@ -835,8 +839,11 @@ impl WorkerSession {
                         self.error = format!("worker turn {v:?}");
                     }
                 },
-                Notification::Opened { result: Err(r), .. } => {
-                    self.error = format!("open refused: {r:?}");
+                Notification::Opened { sequence, result } => {
+                    opened(sequence, result.is_ok());
+                    if let Err(r) = result {
+                        self.error = format!("open refused: {r:?}");
+                    }
                 }
                 Notification::Stopped { panicked: true, .. } => {
                     if let Some(err) = self.meta.0.lock().unwrap().error.take() {

@@ -1296,6 +1296,22 @@ fn image_sizing_can_become_automatic() {
 }
 
 #[test]
+fn only_a_select_ships_its_menu() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    let select = r#"select aria-label="Size":
+      option "Small" value="s""#;
+    for (body, opens) in [(r#"text "Hello""#, false), (select, true)] {
+        let sources = Features::for_plan(&hello_plan(dir.path(), body))
+            .kotlin_sources(&root, dir.path())
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("SelectMenuStub.kt"), !opens);
+        assert_eq!(has("pickers/SelectMenu.kt"), opens);
+    }
+}
+
+#[test]
 fn only_a_field_selects_keyboard_motion() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);

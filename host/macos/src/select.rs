@@ -170,6 +170,7 @@ selection_flags! {
         mac_reader: false,
         reader_links: false [shown] derived(!base.reader_navigations.is_empty()),
         mac_table: false,
+        list_selection: false [input] from exact_core_plan::lists::uses_selection(plan),
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
         selection_events: true,
         mac_paste: true [shown] derived(base.field && handles(plan, &[Paste])),
@@ -320,6 +321,7 @@ selection_flags! {
         replace_text: true,
         context_menus: true [shown],
         menu_titles: true from !crate::menu_titles::for_language(&config.lang).is_empty(),
+        protocol_handlers: true,
         multi_window: true [standard_library] => "macosHasMultiWindow" from exact_core_link::plan_uses_open_window(plan)
             || !plan.route_windows.is_empty()
             || plan_uses_window_links(plan),
@@ -357,7 +359,7 @@ selection_flags! {
         pointer: true [input],
         wheel: true from handles(plan, &[Wheel]),
         history_swipe: true from handles(plan, &[Historyswipe]),
-        mouse_press: true [input] => "macMouseValues" from plan.takes_mouse_record(),
+        mouse_press: true [input] => "macMouseValues" derived(base.archive_plan.list_selection || plan.takes_mouse_record()),
         focus_events: true => "macFocusEvents" from handles(plan, &[Focusin, Focusout]),
         field_keys: true [input] derived(base.key_capture || base.focus_events || handles(plan, &[Key, Focus, Blur])),
         editor_keys: true,

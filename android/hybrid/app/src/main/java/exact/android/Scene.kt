@@ -319,10 +319,8 @@ class SceneState : ProgressOwner() {
         nodeChunkCounts = SceneNode.EMPTY_INTS
         nodeChunksEnabled = false
         if (SCROLL_SNAP) clearSnap()
-        if (DATE_PICKERS) {
-            if (hardReset) dismissPicker()
-            clearPickers()
-        }
+        if (DATE_PICKERS) clearPickers(hardReset)
+        if (SELECT_MENUS) clearSelects(hardReset)
         imageNodesByUrl.clear()
         if (NATIVE_CONTROLS) forgetControls()
         editableIds.clear()
@@ -479,6 +477,7 @@ class SceneState : ProgressOwner() {
                 scrollRequests?.remove(id)
                 val old = removeNodeEntry(id)
                 if (DATE_PICKERS) removePicker(id)
+                if (SELECT_MENUS) removeSelect(id)
                 if (SCROLL_SNAP) removeSnap(id)
                 vectorRemoveHook?.invoke(id)
                 layoutMotion.remove(id)
@@ -741,6 +740,7 @@ class SceneState : ProgressOwner() {
                 if (STATUS_BAR_STYLE) readStatus(node, buf)
                 if (BOX_SHADOWS) readShadow(node, buf)
                 if (DATE_PICKERS) removePicker(id)
+                if (SELECT_MENUS) removeSelect(id)
                 node.fieldHints = if (FIELD_LENGTH && buf.hasLimit()) buf.readLimitedField() else when (val tag = buf.get().toInt() and 0xFF) {
                     0 -> null
                     1, 3, 5, 6, 7 -> buf.readFieldHints(tag)
@@ -750,6 +750,7 @@ class SceneState : ProgressOwner() {
                         null
                     }
                     4 -> FieldHints(0, 0, buf.float, buf.float, buf.float, buf.float)
+                    8 -> if (SELECT_MENUS) readSelect(node, buf) else error("unexpected select")
                     else -> error("unexpected field_hints tag $tag")
                 }
             }
@@ -1014,6 +1015,7 @@ class SceneState : ProgressOwner() {
         if (layoutMotion.commit(whole)) rebuildGestureAncestors()
         check(buf.remaining() == 0) { "trailing ${buf.remaining()} unconsumed delta bytes" }
         if (DATE_PICKERS) reconcilePicker()
+        if (SELECT_MENUS) reconcileMenu()
         return commands
     }
 

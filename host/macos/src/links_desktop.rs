@@ -561,6 +561,59 @@ fn emit_window_links(selected: &SelectedPlan, header: &mut String, swift: &mut S
     let opens = !selected.worker_engine && !selected.viewport;
     writeln!(swift, "let macWindowOpensAtCreation = {opens}").unwrap();
     let windows = selected.multi_window && !selected.origin;
+    if windows && selected.protocol_handlers {
+        header.push_str(
+            "typedef struct { uint64_t id; const char *opening; } ExactWindowCandidate;\n\
+             bool exact_app_protocol_window(void *, const uint8_t *, size_t, const ExactWindowCandidate *, size_t, uint64_t *);\n",
+        );
+        swift.push_str(include_str!("../swift/ProtocolOpens.swift"));
+        swift_sources!(header; selected.worker_engine => [
+            "int32_t exact_worker_protocol_open(void *, const uint8_t *, size_t, uint64_t *);\n",
+            "void *exact_worker_take_protocol(void *, uint64_t *, bool *);\n"
+        ]);
+        swift_sources!(swift; selected.worker_engine => [r#"extension AppProtocolOpens {
+  func send(_ session: UnsafeMutableRawPointer, _ url: String) -> Bool {
+    Array(url.utf8).withUnsafeBufferPointer {
+      exact_worker_protocol_open(session, $0.baseAddress, $0.count, &waiting) != 0
+    }
+  }
+  func take(_ session: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? {
+    if waiting == 0 { return exact_session_take(session) }
+    return exact_worker_take_protocol(session, &waiting, &accepted)
+  }
+}
+"#] else r#"extension AppProtocolOpens {
+  func send(_ session: UnsafeMutableRawPointer, _ url: String) -> Bool {
+    accepted = Array(url.utf8).withUnsafeBufferPointer {
+      exact_session_open(session, $0.baseAddress, $0.count)
+    }
+    return true
+  }
+  func take(_ session: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? {
+    exact_session_take(session)
+  }
+}
+"#);
+    } else {
+        swift.push_str(
+            r#"struct AppProtocolOpens {
+  @inline(__always) func finish(_ host: SessionView) {}
+  @inline(__always) func take(_ session: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? {
+    exact_session_take(session)
+  }
+}
+@MainActor func openMacProtocol(_ app: ExactMacAppDelegate, _ route: String) {
+  let views = NSApp.windows.compactMap { ($0 as? ExactWindow)?.sessionView }
+  guard let view = views.first(where: { $0.isPrimaryWindow && !$0.retired }),
+    let session = view.session else { return }
+  let opened = Array(route.utf8).withUnsafeBufferPointer {
+    exact_session_open(session, $0.baseAddress, $0.count)
+  }
+  if opened { view.take() }
+}
+"#,
+        );
+    }
     hooks! { swift, windows;
         "closeAuxiliarySessions(_ app: ExactMacAppDelegate)" =>
             "(app.windowRegistryStorage as? MacWindowRegistry)?.teardownAuxiliarySessions()";

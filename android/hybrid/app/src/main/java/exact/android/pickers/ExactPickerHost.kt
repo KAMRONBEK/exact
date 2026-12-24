@@ -17,7 +17,10 @@ open class ExactPickerHost {
     internal val pickers = HashMap<Int, PickerValue>()
     internal var activePicker: PickerRequest? = null
 
-    internal fun clearPickers() = pickers.clear()
+    internal fun clearPickers(hardReset: Boolean) {
+        if (hardReset) dismissPicker()
+        pickers.clear()
+    }
     internal fun removePicker(id: Int) { pickers.remove(id) }
 
     internal fun readPicker(node: SceneNode, buf: ByteBuffer) {

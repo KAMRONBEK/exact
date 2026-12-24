@@ -1,0 +1,38 @@
+test "decline, then retry":
+  answer call "translationStatus" with "supported"
+  tap "tea"
+  clock data
+  expect text "original" == "お茶を飲む"
+  fail call "prepareTranslation" as unavailable times 1
+  tap "setup"
+  clock data
+  expect refusal "setup"
+  expect text "original" == "お茶を飲む"
+  expect text "setup" == "Set up"
+  answer call "prepareTranslation" with "installed"
+  answer call "translationStatus" with "installed"
+  answer call "translate" with {"id":"tea","text":"Drink tea"}
+  tap "setup"
+  clock data
+  expect text "original" == "お茶を飲む"
+  expect text "translation" == "Drink tea"
+
+test "a reply for the previous card leaves the new card untranslated":
+  answer call "translationStatus" with "installed"
+  answer call "translate" with {"id":"tea","text":"Drink tea"}
+  tap "tea"
+  clock data
+  expect text "translation" == "Drink tea"
+  tap "book"
+  clock data
+  expect text "original" == "本を読む"
+  expect state translation == ""
+  expect no failures
+
+test "unsupported pairs keep the original":
+  answer call "translationStatus" with "unsupported"
+  tap "tea"
+  clock data
+  expect text "original" == "お茶を飲む"
+  expect state status == "unsupported"
+  expect no failures

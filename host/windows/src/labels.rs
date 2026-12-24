@@ -5,12 +5,12 @@ pub mod hardware;
 mod markdown;
 mod runs;
 pub use runs::Face;
-use runs::Runs;
+use runs::{Runs, Span};
 
 use display::{
     font::ParagraphFacts,
     frame::{inner, Clip, Grid, Radii},
-    paint::{finish, Label, Native, Palette, Quad, View},
+    paint::{fill_inline, finish, Label, Native, Palette, Quad, View},
     Frame, Rect,
 };
 use exact_scene::{
@@ -26,6 +26,7 @@ use std::{
 use windows::{
     core::{w, Result, HRESULT},
     Win32::{
+        Foundation::ERROR_INSUFFICIENT_BUFFER,
         Graphics::{
             Direct2D::{Common::*, *},
             DirectWrite::*,
@@ -301,20 +302,18 @@ impl Labels {
         self.measure.check()
     }
 
-    /// `nested` holds the runs of a paragraph whose texts are its children.
+    /// `nested` holds the runs of a joined paragraph or a title.
     fn prepare(
         &mut self,
         view: &View<'_>,
-        frame: &Frame,
+        frame: &mut Frame,
         label: Label<'_>,
         nested: Option<Runs>,
+        batch: &mut Option<&mut Vec<Quad>>,
     ) -> Result<Option<Ink>> {
         let clip = self.grid.clip(label.clip).within(frame.bounds());
-        let blank = match &nested {
-            Some(runs) => runs.chars.is_empty(),
-            None => label.text.is_empty(),
-        };
-        if clip.rect.is_empty() || blank || label.ink & 255 == 0 {
+        let blank = label.text.is_empty() || (label.runs.is_empty() && label.ink & 255 == 0);
+        if clip.rect.is_empty() || blank {
             return Ok(None);
         }
         let snapshot = view.snapshot;
@@ -330,6 +329,11 @@ impl Labels {
             Some(runs) => runs.spans[0].face,
             None => Face::of(view, id),
         };
+        // Measurement also takes the line height from the first run.
+        let lead = match label.runs {
+            [] => Some(facts),
+            _ => view.companion.node(label.face).and_then(|m| m.paragraph),
+        };
         // Only a paragraph follows these. A caption stays on its one line.
         let body = !label.button && !label.field(view);
         let style = Style {
@@ -339,7 +343,7 @@ impl Labels {
             break_words: label.break_words,
             clamp: if body { facts.clamp } else { 0 },
             balance: body && facts.balance,
-            height: facts.line_height,
+            height: lead.and_then(|p| p.line_height),
         };
         #[cfg(exact_markdown_labels)]
         let wire = snapshot
@@ -361,26 +365,32 @@ impl Labels {
         let key = (style, rect.w, rect.h, !body, alignment, ellipsis);
         // The same layout may still be in a displayed text layer. Set its
         // alignments only on a miss. Every paint recomputes origin and clip.
+        let plain = nested.as_ref().is_none_or(Runs::plain);
         let place = hash(label.text, &key);
-        let frame = self.frame;
-        let cached = self.layouts.get_mut(&place).filter(|laid| {
-            nested.is_none() && laid.shape == key && laid.text.as_ref() == label.text
-        });
+        let now = self.frame;
+        let cached = self
+            .layouts
+            .get_mut(&place)
+            .filter(|laid| plain && laid.shape == key && laid.text.as_ref() == label.text);
         #[cfg(exact_markdown_labels)]
         let cached = cached.filter(|_| wire.is_none());
         let mut inks = Vec::new();
         let layout = if let Some(laid) = cached {
-            laid.frame = frame;
+            laid.frame = now;
             laid.layout.clone()
         } else {
-            let cacheable = nested.is_none() && label.text.len() <= 256;
-            let runs = nested.unwrap_or_else(|| {
+            let cacheable = plain && label.text.len() <= 256;
+            let own;
+            let runs = if let Some(runs) = &nested {
+                runs
+            } else {
                 let mut runs = Runs::default();
                 runs.push(label.text, style.space, face, None);
-                runs.finish(style.space)
-            });
+                own = runs.finish(style.space);
+                &own
+            };
             let size = (rect.w as f32, rect.h as f32);
-            let (layout, _) = self.measure.layout(&runs, &style, size)?;
+            let (layout, _) = self.measure.layout(runs, &style, size)?;
             #[cfg(exact_markdown_labels)]
             if let Some(wire) = wire.filter(|_| style.space.preserves()) {
                 markdown::paint(&layout, style.face, label.text, wire)?;
@@ -413,7 +423,7 @@ impl Labels {
                     text: label.text.into(),
                     shape: key,
                     layout: layout.clone(),
-                    frame,
+                    frame: now,
                 };
                 self.layouts.insert(place, laid);
             }
@@ -431,10 +441,26 @@ impl Labels {
             0 if style.rtl => spare,
             _ => 0.,
         };
+        let (sx, sy) = self.grid.scale();
+        let rect = self.grid.rect(rect);
+        if let Some(runs) = &nested {
+            backgrounds(&layout, label, runs, |hit, rgba| {
+                let area = Rect::snap(
+                    rect.x as f32 + (hit.left + shift) * sx,
+                    rect.y as f32 + hit.top * sy,
+                    hit.width * sx,
+                    hit.height * sy,
+                );
+                fill_inline::<true>(frame, batch, self, area, clip, rgba);
+            })?;
+        }
+        // The brush of a run holds its own opacity.
+        let mixed = !inks.is_empty();
+        if !mixed && label.ink & 255 == 0 {
+            return Ok(None);
+        }
         unsafe {
             let edges = layout.GetOverhangMetrics()?;
-            let (sx, sy) = self.grid.scale();
-            let rect = self.grid.rect(rect);
             let edge = |v: f32| -(v.ceil() as i32) - 2;
             let ink = rect
                 .inset([
@@ -452,8 +478,8 @@ impl Labels {
                 transform: Matrix3x2::scale(sx, sy)
                     * Matrix3x2::translation(rect.x as f32 + shift * sx, rect.y as f32),
                 inks,
-                color: color(label.ink | 255),
-                opacity: label.ink & 255,
+                color: color(if mixed { label.ink } else { label.ink | 255 }),
+                opacity: if mixed { 255 } else { label.ink & 255 },
                 clip,
                 bounds: ink,
                 at: 0,
@@ -476,7 +502,7 @@ impl Labels {
         nested: Option<Runs>,
         batch: &mut Option<&mut Vec<Quad>>,
     ) -> Result<()> {
-        let Some(mut ink) = self.prepare(view, frame, label, nested)? else {
+        let Some(mut ink) = self.prepare(view, frame, label, nested, batch)? else {
             return Ok(());
         };
         if ink.clip.round.is_some() || ink.opacity != 255 || self.pending.len() == 4096 {
@@ -490,6 +516,41 @@ impl Labels {
             self.paint(frame, &ink)
         }
     }
+}
+
+// Each line or bidi segment of a marked range has its own rectangle.
+// Resolve it on every paint, even when the layout's text is unchanged.
+fn backgrounds(
+    layout: &IDWriteTextLayout,
+    label: Label<'_>,
+    runs: &Runs,
+    mut fill: impl FnMut(&DWRITE_HIT_TEST_METRICS, u32),
+) -> Result<()> {
+    let mut hits = vec![DWRITE_HIT_TEST_METRICS::default(); 4];
+    let marked = runs
+        .of(label)
+        .filter(|(run, _)| !run.backgrounds.is_empty());
+    for (run, Span { range, .. }) in marked {
+        let mut count = 0;
+        let query = |out: &mut [DWRITE_HIT_TEST_METRICS], n: &mut u32| unsafe {
+            layout.HitTestTextRange(range.startPosition, range.length, 0., 0., Some(out), n)
+        };
+        if let Err(e) = query(&mut hits, &mut count) {
+            if e.code() != HRESULT::from_win32(ERROR_INSUFFICIENT_BUFFER.0) {
+                return Err(e);
+            }
+            hits.resize(count as usize, Default::default());
+            query(&mut hits, &mut count)?;
+        }
+        for hit in &hits[..count as usize] {
+            if !hit.isTrimmed.as_bool() {
+                for &rgba in &run.backgrounds {
+                    fill(hit, rgba);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(super) struct Ink {
@@ -700,27 +761,14 @@ impl Native for Labels {
         label: Label<'_>,
         batch: &mut Option<&mut Vec<Quad>>,
     ) -> bool {
-        if let Err(e) = self.draw(view, frame, label, None, batch) {
+        let nested = (!label.runs.is_empty()).then(|| Runs::joined(view, label));
+        if let Err(e) = self.draw(view, frame, label, nested, batch) {
             self.measure.failure.set(Some(e.code()));
         }
         true
     }
 
-    fn paragraph(
-        &mut self,
-        view: &View<'_>,
-        frame: &mut Frame,
-        label: Label<'_>,
-        palette: Palette,
-        batch: &mut Option<&mut Vec<Quad>>,
-    ) -> bool {
-        let runs = Runs::nested(view, label.id, palette);
-        if runs.spans.is_empty() {
-            return false;
-        }
-        if let Err(e) = self.draw(view, frame, label, Some(runs), batch) {
-            self.measure.failure.set(Some(e.code()));
-        }
+    fn shapes(&self) -> bool {
         true
     }
 
@@ -797,3 +845,7 @@ impl Native for Labels {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/labels/cache.rs"]
+mod cache;

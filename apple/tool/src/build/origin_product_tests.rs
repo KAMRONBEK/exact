@@ -1012,6 +1012,24 @@ fn archive_argument(args: &mut [String]) -> Result<&mut String> {
 }
 
 #[test]
+fn list_selection_requires_an_appkit_binding() {
+    for appkit_host in [false, true] {
+        for list_selection in [false, true] {
+            let flags = origin_product::target_flags(&CoreArchivePlan {
+                appkit_host,
+                list_selection,
+                catalogue: "rust-native".into(),
+                ..Default::default()
+            });
+            assert_eq!(
+                flags.contains(&"exact_list_selection"),
+                appkit_host && list_selection
+            );
+        }
+    }
+}
+
+#[test]
 #[ignore = "links the origin field and dialog sources against the iOS simulator SDK"]
 fn origin_input_and_modal_blur_link_together() -> Result<()> {
     let seed = SeedDirectory::new("modal")?;

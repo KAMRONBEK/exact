@@ -168,8 +168,6 @@ pub struct Session {
     transport: QueueTransport,
     #[cfg(all(target_os = "android", feature = "clipboard-writer"))]
     clipboard: clipboard::Writes,
-    #[cfg(exact_android_open_url)]
-    open_urls: (u64, Vec<String>),
     pub(crate) snapshot: Snapshot,
     pub(crate) roots: Vec<u32>,
     pub(crate) cover_roots: BTreeSet<u32>,
@@ -453,8 +451,6 @@ impl Session {
             transport: QueueTransport::new(),
             #[cfg(all(target_os = "android", feature = "clipboard-writer"))]
             clipboard: Default::default(),
-            #[cfg(exact_android_open_url)]
-            open_urls: Default::default(),
             snapshot: Snapshot::default(),
             roots: Vec::new(),
             cover_roots: BTreeSet::new(),
@@ -788,6 +784,10 @@ impl Session {
         }
         #[cfg(exact_native)]
         {
+            #[cfg(exact_select_control)]
+            if let Some(choices) = exact_core_engine::forms::Choices::read(&self.snapshot, node) {
+                return self.choose(node, choices, &value, now_ms);
+            }
             let input = exact_engine_api::ShownInput::text(node, value, secure_at_capture);
             self.run_displayed(revision, generation, input, now_ms, false)
         }
@@ -801,6 +801,27 @@ impl Session {
             self.pump_loader(now_ms);
             matches!(v, Verdict::Accepted | Verdict::Idle | Verdict::Dropped)
         }
+    }
+
+    /// Choose the option that the menu showed as `title NUL value`, if it is still offered.
+    #[cfg(all(exact_native, exact_select_control))]
+    fn choose(
+        &mut self,
+        node: u32,
+        choices: exact_core_engine::forms::Choices,
+        shown: &str,
+        now_ms: u64,
+    ) -> bool {
+        let same = |c: &&exact_core_engine::forms::Choice| {
+            c.enabled && shown.split_once('\0') == Some((c.title.as_str(), c.value.as_str()))
+        };
+        let Some(choice) = choices.options.iter().find(same) else {
+            return false;
+        };
+        self.drain_engine();
+        let chosen = self.engine_mut().choose(node, choice) == Ok(true);
+        self.pump_loader(now_ms);
+        chosen
     }
 
     /// Post and run a field submit (`Event::Submit`) against a displayed submittable field

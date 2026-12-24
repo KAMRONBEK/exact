@@ -32,6 +32,7 @@ pub(crate) struct Features {
     backdrop_blur: bool,
     material_backdrop: bool,
     child_order: bool,
+    select: bool,
     tier2: bool,
     colours: bool,
     viewport_scheme: bool,
@@ -87,6 +88,7 @@ impl Features {
             scroll_snap: exact_core_plan::native_tables::uses_scroll_snap(plan),
             rounded_clips: link::plan_uses_android_rounded_clips(plan),
             child_order: crate::needs_child_order(plan),
+            select: link::plan_uses_select(plan),
             paragraphs: link::plan_uses_paragraphs(plan),
             inline_controls: link::plan_uses_inline_controls(plan),
             link_role: link::plan_uses_link_role(plan),
@@ -133,6 +135,7 @@ impl Features {
             (self.scroll_snap, "scroll", "ScrollSnap"),
             (self.rounded_clips, "scroll", "RoundedClips"),
             (self.child_order, "order", "ChildOrder"),
+            (self.select, "pickers", "SelectMenu"),
             (self.gradients, "gradients", "ExactGradients"),
             (self.material_backdrop, "glass", "MaterialBackdrop"),
             (self.progress, "controls", "Progress"),
@@ -364,6 +367,7 @@ pub(crate) fn compile_rust(
         (features.colours, "--cfg=exact_dynamic_colours"),
         (features.viewport_scheme, "--cfg=exact_viewport_scheme"),
         (features.child_order, "--cfg=exact_android_child_order"),
+        (features.select, "--cfg=exact_select_control"),
         (features.gradients, "--cfg=exact_gradients"),
         (features.material_backdrop, "--cfg=exact_material_backdrop"),
         (features.backdrop_blur, "--cfg=exact_backdrop_blur"),
@@ -388,6 +392,7 @@ pub(crate) fn compile_rust(
         command("build", "exact-android")
             .args(features.paragraphs.then_some("--features=inline-text"))
             .args(features.tier2.then_some("--features=tier2-text"))
+            .args(features.select.then_some("--features=select"))
             .args(["--target", RUST_TARGET])
             .args(["--config", "profile.host-dev.strip=false"])
             .env("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", clang)

@@ -268,6 +268,8 @@ impl StepContext<'_> {
             || obs.held == Held::Below
             || obs.missed != Missed::Nothing
             || obs.standing != 0
+            // The run was asked in another space too, and the last answer can be for that one.
+            || obs.several_layouts()
         {
             return None;
         }
@@ -568,13 +570,47 @@ impl LayoutJob {
         loop {
             match self.asked_above(at, true) {
                 Ok(above) => at = above,
-                Err(asked) => return asked,
+                Err(asked) => {
+                    return asked && (!self.state.txn.moved || self.contained(node, slices).await)
+                }
             }
             walked += 1;
             if walked % super::LEVELS == 0 {
                 slices.charge().await;
             }
         }
+    }
+
+    /// Whether each positioned box of that walk still has the containing block that asked for it.
+    /// Where it moved, itself or with a box around it, another one can ask it, and compares it
+    /// with none of its layouts.
+    async fn contained(&self, mut node: NodeKey, slices: &LayoutCheckpoints) -> bool {
+        let mut walked = 0;
+        let asker = |node| self.state.caches.observation(&node)?.parent();
+        while let Some(above) = asker(node) {
+            let position = self.tree.style(node).position;
+            let positioned = matches!(position, Position::Absolute | Position::Fixed);
+            let mut next = self.tree.parent(node);
+            while positioned && next != Some(above) {
+                let Some(between) = next else { return false };
+                if position == Position::Absolute
+                    && self.tree.style(between).position != Position::Static
+                {
+                    return false;
+                }
+                next = self.tree.parent(between);
+                walked += 1;
+                if walked % super::LEVELS == 0 {
+                    slices.charge().await;
+                }
+            }
+            node = above;
+            walked += 1;
+            if walked % super::LEVELS == 0 {
+                slices.charge().await;
+            }
+        }
+        true
     }
 
     /// One level of the walk: the box above `node`, its record and whether it gave several
@@ -651,10 +687,11 @@ impl LayoutJob {
         slot.is_some_and(|held| held == layout || live)
     }
 
-    // A containing block can ask a positioned descendant directly. Only a
-    // change of tree parent severs the moved box's link to its previous caller.
-    pub(super) fn forget_parent_run(&mut self, node: NodeKey) {
-        if self.state.caches.observation(&node).is_some() {
+    // The tree parent a box moves away from asks it no more. A containing block above
+    // that parent can: it asks a positioned descendant directly, wherever that moves inside it.
+    pub(super) fn forget_parent_run(&mut self, node: NodeKey, old_parent: Option<NodeKey>) {
+        let obs = self.state.caches.observation(&node);
+        if obs.is_some_and(|obs| obs.parent() == old_parent) {
             self.state.save_observed_for_txn(node);
             let obs = self.state.caches.observation_mut(&node).unwrap();
             obs.set_parent(None);

@@ -113,6 +113,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android image handlers require --cfg exact_native"
     } else if !cfg!(exact_video) && link::plan_uses_video(plan) {
         "Android node.Video requires --cfg exact_video"
+    } else if !(native && cfg!(exact_select_control)) && link::plan_uses_select(plan) {
+        "select requires --cfg exact_native --cfg exact_select_control"
     } else if !(native && cfg!(exact_date_input)) && needs_date_picker(plan) {
         "date inputs require --cfg exact_native --cfg exact_date_input"
     } else if let Err(error) =

@@ -118,6 +118,7 @@ fn registry() -> SolverRegistry {
     let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
     registry.flex = exact_layout_flex::flex_factory;
     exact_layout_grid::register_grid(&mut registry);
+    exact_layout_columns::register_columns(&mut registry);
     registry.register_measured_leaves();
     registry
 }

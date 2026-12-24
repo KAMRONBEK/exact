@@ -279,6 +279,13 @@ impl Session {
             if _item.node.kind == Kind::Date as u32 && bit & (MASK_TEXT_STR | MASK_META_STR) != 0 {
                 *entry |= MASK_META_STR | MASK_TEXT_STR;
             }
+            #[cfg(all(exact_native, exact_select_control))]
+            if let Some(select) = crate::fields::changed_select(snapshot, id, bit) {
+                *masks.entry(select).or_insert_with(|| {
+                    order.push(select);
+                    0
+                }) |= MASK_META_STR | MASK_TEXT_STR;
+            }
         };
 
         if !whole {
@@ -1078,7 +1085,14 @@ impl Session {
             }
 
             if mask & MASK_TEXT_STR != 0 {
-                push_row_str(&mut buf, self.snapshot.row::<Text>(id));
+                #[cfg(all(exact_native, exact_select_control))]
+                let chosen = crate::fields::chosen_title(&self.snapshot, id);
+                #[cfg(not(all(exact_native, exact_select_control)))]
+                let chosen = None::<String>;
+                match chosen {
+                    Some(title) => push_str(&mut buf, &title),
+                    None => push_row_str(&mut buf, self.snapshot.row::<Text>(id)),
+                }
             }
 
             if mask & MASK_META_STR != 0 {
@@ -1392,7 +1406,7 @@ fn push_row_str<R>(buf: &mut Vec<u8>, row: Option<&(R, String)>) {
 }
 
 #[inline]
-fn push_str(buf: &mut Vec<u8>, s: &str) {
+pub(crate) fn push_str(buf: &mut Vec<u8>, s: &str) {
     let bytes = s.as_bytes();
     push_u32(buf, bytes.len() as u32);
     buf.extend_from_slice(bytes);

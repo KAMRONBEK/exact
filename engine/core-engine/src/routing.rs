@@ -575,9 +575,8 @@ where
             },
             &mut writes,
         );
-        if broadcast && verdict == Verdict::Accepted && self.window.record_reset(&self.plan) {
-            #[cfg(not(exact_core_no_std))]
-            Self::discard_android_urls(self.session.as_mut(), &mut self.window);
+        if broadcast && verdict == Verdict::Accepted && self.record_reset() {
+            self.session.as_mut().unwrap().discard_launches();
             self.broadcast_auth_fence_if_attached();
         }
         self.record(Cause::Open(self.url.clone()), verdict, writes);
@@ -1079,14 +1078,17 @@ where
     pub(crate) fn sync_auth_fence(&mut self) -> bool {
         false
     }
-}
 
-impl WindowState {
-    pub(super) fn record_reset(&mut self, plan: &Plan) -> bool {
-        let guarded = !plan.route_guards.is_empty();
+    pub(super) fn record_reset(&mut self) -> bool {
+        let guarded = !self.plan.route_guards.is_empty();
         #[cfg(all(not(exact_core_no_std), any(exact_data_actor, not(exact_core_product))))]
-        if !guarded || self.app.is_none() {
-            self.navigation_epoch += 1;
+        if !guarded || self.window.app.is_none() {
+            self.window.navigation_epoch += 1;
+        }
+        // Retire launches before a later timer in this wake can issue a new one.
+        #[cfg(not(exact_core_no_std))]
+        if guarded {
+            self.discard_window_launches();
         }
         guarded
     }

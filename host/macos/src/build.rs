@@ -490,7 +490,10 @@ struct PresentedApp {
 impl PresentedApp {
     fn select_modules(&self, config: &MacosAppConfig, release: bool) -> SelectedPlan {
         let views = self.packages.local_views();
-        select::select_with_modules(&self.plan, config, release, views, self.packages.calls)
+        let mut selected =
+            select::select_with_modules(&self.plan, config, release, views, self.packages.calls);
+        selected.protocol_handlers = self.packages.has_protocol_handlers();
+        selected
     }
 
     fn select(&self, config: &mut MacosAppConfig, release: bool) -> SelectedPlan {

@@ -53,6 +53,15 @@ impl StyleTarget {
     }
 }
 
+impl MountedRegion {
+    pub(super) fn reads_any(&self, changed: &BTreeSet<usize>) -> bool {
+        match &self.rows {
+            Some((k, rows)) => (k.fns.reads_any)(rows.as_ref(), changed),
+            None => self.reads.reads_any(changed),
+        }
+    }
+}
+
 impl State {
     fn eval_binding<const DATA: bool>(
         &self,
@@ -228,6 +237,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let mut retired = Vec::new();
         let operation = |turn: &mut Turn<'_>| {
             let ActionIntents {
+                #[cfg(any(not(exact_core_product), exact_list_selection))]
+                boot_questions,
                 mut writes,
                 mut journal,
                 mut demands,
@@ -339,6 +350,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 state,
                 candidate: Candidate::default(),
                 affected: state.graph.clock_readers(clock_changed),
+                #[cfg(any(not(exact_core_product), exact_list_selection))]
+                questions: boot_questions,
+                #[cfg(all(exact_core_product, not(exact_list_selection)))]
                 questions: BTreeMap::new(),
             };
             #[cfg(feature = "app-modules")]
@@ -472,6 +486,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
             // Settle independent derives before route guards (LLP 1212.001 D1).
             // The same evaluator then settles the rest against the admitted route.
+            #[cfg(any(not(exact_core_product), exact_list_selection))]
+            let mut selection_passes = 0;
             let mut guarding = !self.plan.route_guards.is_empty();
             let router = self.plan.router.map(|s| s.0 as usize);
             let hold = self.plan.route_hold_slot().map(|s| s.0 as usize);
@@ -610,6 +626,25 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     }
                 }
                 if !guarding {
+                    #[cfg(any(not(exact_core_product), exact_list_selection))]
+                    if SELECT & crate::WINDOWS != 0 {
+                        // A collection can itself read the keys being ordered.
+                        let reordered = staging
+                            .reconcile_selection::<DATA, SELECT>(
+                                turn,
+                                &locals,
+                                self.styles.as_deref(),
+                                &refused_style,
+                            )
+                            .map_err(|e| region_fault(&self.plan, e, &mut refuse))?;
+                        if reordered || !staging.affected.is_empty() {
+                            selection_passes += 1;
+                            if selection_passes == 16 {
+                                return Err(CoreFault::CycleDetected);
+                            }
+                            continue;
+                        }
+                    }
                     break;
                 }
                 guarding = false;
@@ -654,10 +689,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 } else {
                     None
                 };
-                let reads_changed = match &region.rows {
-                    Some((k, rows)) => (k.fns.reads_any)(rows.as_ref(), &changed),
-                    None => region.reads.reads_any(&changed),
-                };
+                let reads_changed = region.reads_any(&changed);
                 let inputs_changed =
                     reads_changed || windows.is_some_and(|w| w.reads_changed(&changed));
                 if !inputs_changed && !locals.is_empty() && region.live.unread(&locals) {
@@ -1083,6 +1115,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     store.save(&self.plan, id, &state.graph.slots[id.0 as usize].value);
                 }
             }
+        }
+        if turn_did_reset && !self.plan.route_guards.is_empty() {
+            self.discard_launches();
         }
         Ok(self.rested(written))
     }
