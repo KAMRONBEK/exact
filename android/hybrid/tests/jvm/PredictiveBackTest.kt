@@ -719,6 +719,16 @@ object PredictiveBackTest {
         requireEquals(600, outClip[2], "clip right")
         requireEquals(80, outClip[3], "clip bottom")
 
+        // During a layout transition the clip moves with the ancestor, as the field does.
+        scroller.layoutSample = doubleArrayOf(0.0, 140.0, 412.0, 300.0)
+        val moved = ExactPredictiveBack.computeLocalFieldClip(
+            scene = clipScene, fieldNodeId = 5, outgoingRootId = 4,
+            fieldLeftPx = 40, fieldTopPx = 372, fieldWidthPx = 600, fieldHeightPx = 80,
+            density = 2f, outClip = outClip,
+        )
+        requireEquals(true, moved && outClip.contentEquals(intArrayOf(0, 20, 600, 80)), "the clip moves with its scroller")
+        scroller.layoutSample = null
+
         // Unclipped field inside scroller returns false.
         val notClipped = ExactPredictiveBack.computeLocalFieldClip(
             scene = clipScene,

@@ -66,6 +66,8 @@ pub enum WindowEvent {
     Sheet(ContentOwnerId, OwnerSample, Box<SheetGeometry>),
     #[cfg(any(exact_host_appkit, test))]
     Inspector(u64, ContentOwnerId, bool),
+    #[cfg(exact_mac_split_resize)]
+    SplitWidth(u32, u32),
     #[cfg(any(exact_host_appkit, test))]
     Column(
         ContentOwnerId,
@@ -969,6 +971,14 @@ where
     ) -> Enqueued {
         let event = WindowEvent::Sheet(owner, sample, Box::new(geometry));
         self.window(event, Admission::ReserveOrWake)
+    }
+
+    #[cfg(exact_mac_split_resize)]
+    pub fn set_split_width(&self, route: u32, width: u32) -> Enqueued {
+        self.window(
+            WindowEvent::SplitWidth(route, width),
+            Admission::ReserveOrWake,
+        )
     }
 
     #[cfg(any(exact_host_appkit, test))]

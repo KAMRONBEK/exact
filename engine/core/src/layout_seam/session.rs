@@ -886,6 +886,16 @@ impl Turn<'_> {
             Ok(())
         })
     }
+    /// Set or clear the other titles of a native button, `\n`-separated, on its caption.
+    pub fn set_sizing_titles(&mut self, id: SlotId, titles: Option<&str>) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            if let Some(driver) = s.layout_links.driver.as_mut() {
+                driver.set_text_reservation(id, titles)?;
+            }
+            s.layout.needs_flush = true;
+            Ok(())
+        })
+    }
     /// Update or clear `\n`-separated measurement reservation candidates on a text node.
     pub fn set_text_reservation(
         &mut self,

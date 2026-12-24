@@ -318,9 +318,8 @@ fn entry<'a>(bytes: &'a [u8], central: &'a [u8], aar: bool) -> Option<(Entry<'a>
     ))
 }
 
-pub(crate) fn aar_manifest(bytes: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn library_entries(bytes: &[u8]) -> Result<std::collections::HashMap<&str, Entry<'_>>> {
     let invalid = "File is not a zip file. Supply a valid JAR or AAR.";
-    let missing = "expected unique Android library entries and manifest. Supply a valid AAR with AndroidManifest.xml.";
     // Unlike the SDK's APKs, library ZIPs can carry a comment and data descriptors.
     let end = bytes
         .windows(22)
@@ -331,10 +330,17 @@ pub(crate) fn aar_manifest(bytes: &[u8]) -> Result<Vec<u8>> {
         .entries(bytes, None, invalid)
         .map(|item| item.map(|e| (e.name, e)))
         .collect::<Result<std::collections::HashMap<_, _>>>()?;
+    if entries.len() != dir.count {
+        bail!("expected unique Android library entries. Supply a valid JAR or AAR.");
+    }
+    Ok(entries)
+}
+
+pub(crate) fn aar_manifest(bytes: &[u8]) -> Result<Vec<u8>> {
+    let entries = library_entries(bytes)?;
     let entry = entries
         .get("AndroidManifest.xml")
-        .filter(|_| entries.len() == dir.count)
-        .ok_or(missing)?;
+        .ok_or("expected unique Android library entries and manifest. Supply a valid AAR with AndroidManifest.xml.")?;
     let mut data = Vec::new();
     entry
         .extract(&mut data)

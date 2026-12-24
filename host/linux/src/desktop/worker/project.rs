@@ -283,10 +283,11 @@ pub(super) fn project<const MOTION: bool>(
                 .is_some_and(|name| panes.contains(name));
         let mut runs = Vec::new();
         let mut caption = || {
-            if let Some(&child) = item.children.first() {
+            let mut shown = item.children.iter().filter(|&&id| !scene.display_none(id));
+            if let Some(&child) = shown.next() {
                 let mut text = String::new();
                 runs = text::runs(scene, companion, palette, child, &mut text);
-                if item.children.len() == 1 && !runs.is_empty() {
+                if shown.next().is_none() && !runs.is_empty() {
                     return text;
                 }
             }
@@ -343,10 +344,6 @@ pub(super) fn project<const MOTION: bool>(
             {
                 delegated.extend(item.children.iter().copied());
                 let title = caption();
-                if role==Role::Menuitem && scene.row::<exact_scene::Label>(node).is_none() {
-                    name=item.children.iter().filter(|&&id|scene.row::<Authored>(id).is_none_or(|(a,_)|a.state & state::HIDDEN ==0))
-                        .filter_map(|&id|scene.row::<Text>(id).map(|(_,text)|text.as_str())).collect::<Vec<_>>().join(" ");
-                }
                 if name.is_empty() {
                     name = title.clone();
                 }
@@ -413,7 +410,8 @@ pub(super) fn project<const MOTION: bool>(
             Kind::Field => paint::field_value(scene, companion, host.view.typed, node).to_owned(),
             _ if symbol.is_some() || photo.is_some() || graphic.is_some() => String::new(),
             Kind::Box if flags & (flag::SCROLLS | flag::EDITABLE | flag::PRESSABLE) == 0 => {
-                passive = background.is_none()
+                passive = meta.semantic_tag.as_deref() != Some("label")
+                    && background.is_none()
                     && material(palette, &meta).is_none()
                     && sticky.is_none()
                     && !parts.contains_key(&node)
@@ -482,7 +480,8 @@ pub(super) fn project<const MOTION: bool>(
             rect.y -= origin.y;
         }
         let style_node = if matches!(kind, Kind::Button | Kind::Pressable) {
-            item.children.first().copied().unwrap_or(node)
+            let mut shown = item.children.iter().filter(|&&id| !scene.display_none(id));
+            shown.next().copied().unwrap_or(node)
         } else {
             node
         };

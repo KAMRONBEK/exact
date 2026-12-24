@@ -22,6 +22,12 @@ use exact_kernel_style::PropId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
+#[derive(Clone, Copy, Default)]
+struct Mouse {
+    event: bool,
+    offsets: bool,
+}
+
 /// The end of an inline activation; its opening is `crate::expr::SCRIPT_START`.
 const SCRIPT_END: &str = "})();</script>";
 
@@ -40,7 +46,9 @@ const SCRIPT_END: &str = "})();</script>";
 /// The media events from before the first held press come first.
 fn runtime(
     library: Option<&str>,
-    mouse: bool,
+    enabled: &str,
+    arrow: &str,
+    mouse: Mouse,
     drawings: Pressed,
     checkbox: bool,
     media: bool,
@@ -144,7 +152,7 @@ fn runtime(
             "{change}}}}};",
             "r.removeEventListener('click',door,true);door.held=null;",
             "{rewind}{after}{redrawn}{early}",
-            "let last{initial};for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n){enabled})n.{click};}}",
+            "let last{initial};for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n){enabled}){arrow}n.{click};}}",
             "if(last)put(now,last);{finish}}},error=>{{regionOpening=null;throw error;}});}}"
         ),
         finish = finish,
@@ -155,7 +163,8 @@ fn runtime(
             media,
             "const early=r._media;r._media=null;for(const[,send]of early??[])send();"
         ),
-        event = pick(mouse || media, ",e"),
+        event = pick(mouse.event || media || !arrow.is_empty(), ",e"),
+        arrow = arrow,
         // The activation can draw an icon again, under the same parent. The new icon has the
         // printed one's key with a prefix.
         // Find it before a media event or a press can change the image again.
@@ -172,17 +181,11 @@ fn runtime(
             checkbox && media,
             "if(n.type==='checkbox'&&!open(n))change(n,n.value,!n.checked);else "
         ),
-        enabled = if drawings.in_control {
-            "&&!n.closest(':disabled,[inert]')"
-        } else if mouse {
-            "&&!n.closest(':disabled')"
-        } else {
-            ""
-        },
-        click = if drawings.any && !mouse {
+        enabled = enabled,
+        click = if drawings.any && !mouse.event {
             "click?.()"
         } else {
-            crate::active::events::replay_click(mouse)
+            crate::active::events::replay_click(mouse.event, mouse.offsets)
         },
         library = library.unwrap_or_default(),
         begin = begin,
@@ -211,6 +214,12 @@ const RUNTIME_NAMES: [&str; 5] = [
     "regionModule",
 ];
 
+pub(crate) fn in_tab_panel(plan: &Plan, region_id: exact_plan::RegionsId) -> bool {
+    let row = plan.region(region_id);
+    crate::mode::dom_parent(plan, row.parent, row.arm)
+        .is_some_and(|parent| crate::output::is_tabpanel(plan, parent.0 as usize))
+}
+
 /// Only a tab panel may defer visits to unloaded routes (LLP 1243.001 D4).
 /// An ordinary list can display all the stacks at once.
 pub(crate) fn tab_panel_active_expr(
@@ -220,9 +229,7 @@ pub(crate) fn tab_panel_active_expr(
     joined: bool,
 ) -> Option<String> {
     let (_, depth) = crate::route_scroll::entry_frame(plan, region_id).flatten()?;
-    let row = plan.region(region_id);
-    let parent = crate::mode::dom_parent(plan, row.parent, row.arm)?;
-    if !crate::output::is_tabpanel(plan, parent.0 as usize) {
+    if !in_tab_panel(plan, region_id) {
         return None;
     }
     let tab = scope.item(depth, joined)?;
@@ -243,7 +250,7 @@ pub(crate) fn tab_panel_active_expr(
 fn boot(
     runtime: &str,
     routes: &[(&str, &str)],
-    mouse: bool,
+    mouse: Mouse,
     drawings: Pressed,
     cold: ColdControls,
     markup: &[u8],
@@ -263,7 +270,7 @@ fn boot(
 fn capture(
     setup: &str,
     open: &str,
-    mouse: bool,
+    mouse: Mouse,
     drawings: Pressed,
     cold: ColdControls,
     markup: &[u8],
@@ -290,7 +297,7 @@ fn capture(
         concat!(
             "<script>{{{setup}const s=document.currentScript,r=s.parentNode,d=e=>{{",
             "if(e){{if(e.target.closest('a[href]'))return;",
-            "e.preventDefault();e.stopImmediatePropagation();{icon}d.held.push([{pressed},d.values(){event}]);}}",
+            "e.preventDefault();e.stopImmediatePropagation();{icon}{point}d.held.push([{pressed},d.values(){event}]);}}",
             "{open}.catch(e=>{{{refuse};console.error(e)}})}};",
             "d.values=()=>{snapshot}{values}{end};",
             "{take}{defer}d.held=[];r.addEventListener('click',d,true);d()}}",
@@ -309,8 +316,9 @@ fn capture(
             drawings.fallback,
             "const t=e.target,a=t.click?t.matches('img')&&t:t.closest('svg[data-k]'),n=a&&a.closest('button,[role]:not([role=img])')||a||t;"
         ),
+        point = crate::active::events::hold_point(mouse.offsets),
         pressed = if drawings.fallback { "n" } else { "e.target" },
-        event = match (drawings.redrawn, mouse) {
+        event = match (drawings.redrawn, mouse.event) {
             (true, _) => ",e,n.parentNode",
             (_, true) => ",e",
             _ => "",
@@ -343,7 +351,7 @@ fn shell_boot(
     runtime: &str,
     manifest: &str,
     codec: &str,
-    mouse: bool,
+    mouse: Mouse,
     drawings: Pressed,
     cold: ColdControls,
     markup: &[u8],
@@ -377,11 +385,11 @@ fn shell_boot(
 
 /// The routes a cold entry of `route` stands on, itself first: its parents, and the root under
 /// a not-found route, as the router opens it.
-fn chain<'p>(plan: &'p Plan, route: usize) -> Vec<&'p str> {
+pub(crate) fn chain<'p>(plan: &'p Plan, route: usize) -> Vec<&'p str> {
     let row = &plan.routes[route];
     let mut chain = vec![plan.str(row.name)];
     let mut parent = match row.notfound {
-        true => (route != 0).then_some(0),
+        true => crate::routes::first_root(plan),
         false => row.parent.map(|p| p.0 as usize),
     };
     while let Some(at) = parent {
@@ -612,14 +620,27 @@ pub(crate) fn split(
     }
     let manifest = serde_json::to_string(&templates).unwrap();
     let drawings = pressed(plan);
-    let mouse = drawings.in_control || plan.takes_mouse_record();
+    let mouse = Mouse {
+        event: drawings.in_control || plan.takes_mouse_record(),
+        offsets: plan.uses_mouse_offsets(),
+    };
     let checkbox = plan.view_nodes().any(|(site, _)| {
         let kind = crate::projection::props::literal(plan, site, PropId::Type);
         matches!(kind.as_deref(), Some("checkbox" | "switch"))
     });
     let cooperative = census.cooperative_boot;
+    let enabled = if drawings.in_control {
+        "&&!n.closest(':disabled:not(fieldset),[inert]')"
+    } else {
+        pick(mouse.event, "&&!n.closest(':disabled:not(fieldset)')")
+    };
     let mut source = runtime(
         library.as_deref(),
+        &crate::control_emission::disabled_guard(
+            enabled,
+            mouse.event && !plan.disabled_fieldsets().is_empty(),
+        ),
+        plan.facts.tab_keys.replay_arrow(),
         mouse,
         drawings,
         checkbox,
@@ -695,6 +716,10 @@ pub(crate) fn split(
             }
         }
         let markup = &html[..range.start];
+        let mouse = Mouse {
+            event: mouse.event || plan.facts.tab_keys.menus(),
+            ..mouse
+        };
         let boot = if let Some(codec) = &census.shell_codec {
             shell_boot(
                 plan, &runtime, &manifest, codec, mouse, drawings, cold, markup,

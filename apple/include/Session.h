@@ -4,8 +4,15 @@
 #include "Scene.h"
 
 typedef void (*ExactMeasure)(const uint8_t *, size_t, float, float, ExactSceneMetrics *);
+void *exact_links_create_deferred(void);
 void *exact_session_create(const uint8_t *, size_t, uint64_t, float, float, float, ExactMeasure, void *);
 bool exact_session_open(void *, const uint8_t *, size_t);
+bool exact_session_receive_state(void *, const uint8_t *, size_t);
+bool exact_watch_clock(void *, double (*)(void));
+bool exact_watch_time(void *, double unix_ms, double utc_offset);
+bool exact_watch_wake(void *);
+double exact_watch_wait(void *);
+void exact_session_take_haptics(void *, void *, void (*)(void *, uint8_t));
 bool exact_session_resize(void *, float, float, float);
 const uint8_t *exact_session_error(void *, size_t *);
 void *exact_session_take(void *);
@@ -16,6 +23,7 @@ void exact_revision_release(void *);
 bool exact_session_press(void *, const ExactSceneTarget *);
 bool exact_session_text(void *, const ExactSceneTarget *, const uint8_t *, size_t);
 bool exact_session_back(void *);
+bool exact_session_traverse(void *, ExactSceneAcknowledgement, uint32_t, uint64_t, uint64_t);
 bool exact_session_dismiss_modal(void *, uint64_t, uint32_t);
 void *exact_app_create(const uint8_t *, size_t);
 void exact_app_destroy(void *);
@@ -26,6 +34,7 @@ void *exact_session_create_in_app(void *, uint64_t, bool, bool, float, float, fl
 void exact_session_set_webpage_origin(void *, const uint8_t *, size_t);
 void exact_session_set_dual_screen(void *, bool);
 void exact_session_set_fold_geometry(void *, bool, uint32_t, uint32_t);
+int32_t exact_session_set_split_width(void *, uint32_t, uint32_t);
 int32_t exact_session_set_modal_bounds(void *, uint32_t, float, float);
 const uint8_t *exact_session_target_id(void *, size_t *);
 bool exact_session_sync_auth_fence(void *);
@@ -56,6 +65,7 @@ bool exact_snapshot_inert(const void *, uint32_t);
 const uint32_t *exact_snapshot_order(const void *, size_t *);
 bool exact_snapshot_has_modal(const void *);
 void exact_snapshot_scroll_extent(const void *, uint32_t, float *, float *);
+void exact_snapshot_scroll_extent_inset(const void *, uint32_t, float, float *, float *);
 const ExactSceneEntry *exact_snapshot_entries(const void *, size_t *);
 const uint8_t *exact_snapshot_error(const void *, size_t *);
 void exact_snapshot_free(void *);
@@ -242,7 +252,7 @@ typedef struct {
     bool routed, controller, regions, padding, scroll_credit, dynamic_padding, reserved;
 } ExactInsetReaders;
 ExactInsetReaders exact_session_inset_readers(void *);
-void exact_session_sheet_preferences(void *, void *, void (*)(void *, uint32_t, bool), void (*)(void *, uint32_t, bool, const bool *, const bool *, size_t));
+void exact_session_sheet_preferences(void *, void *, void (*)(void *, uint32_t, bool, double), void (*)(void *, uint32_t, bool, const bool *, const bool *, size_t));
 void exact_session_route_stops(void *, void *, void (*)(void *, uint32_t, size_t, const char *, double));
 bool exact_session_reads_native_hierarchy(void *, bool routed);
 bool exact_session_viewport_cover(void *);

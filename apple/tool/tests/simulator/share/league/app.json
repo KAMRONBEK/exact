@@ -5,6 +5,7 @@
   },
   "share_target": {
     "action": "/share",
+    "handle": "submitShared",
     "method": "GET",
     "params": {
       "text": "text"

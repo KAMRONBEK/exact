@@ -866,6 +866,13 @@ impl Parser<'_> {
                         }
                         line.refusal_field(true).map_err(invalid)?;
                     }
+                    if line.key == SourceForm::Live.word() {
+                        return Err(SyntaxError {
+                            id: "syntax-source-line",
+                            message: "Move `live` from the `api` to each source whose answer must stay up to date.".into(),
+                            span: kspan,
+                        });
+                    }
                     shared_lines.push(line);
                 }
             }
@@ -884,7 +891,7 @@ impl Parser<'_> {
                 words.extend(path.map(|p| SourceWord::Quoted(p.to_owned())));
                 return words;
             }
-            vec![SourceWord::api_url(&base_url, path)]
+            vec![SourceWord::Quoted(SourceWord::api_url(&base_url, path))]
         };
         for (ep_name, params, shape, ep_lines, sspan) in endpoints {
             let lowered_name = format!("{api_name}__{ep_name}");

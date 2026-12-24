@@ -13,10 +13,14 @@ use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
 mod defaults;
+#[cfg(exact_functions)]
+mod functions;
 mod runs;
 mod sheets;
 mod timers;
 mod visit_inputs;
+#[cfg(exact_time_zones)]
+mod zones;
 
 /// One face of a declared family, as [`PlanBuilder::font_family`] takes it:
 /// `@font-face`'s descriptors (LLP 1019 D2).
@@ -911,6 +915,17 @@ impl PlanBuilder {
     pub fn refusal(&mut self, source: SourcesId, field: &str) {
         let field = self.str(field);
         self.plan.refusals.push(RefusalsRow { source, field });
+    }
+
+    /// Keep this HTTP source's answers up to date while a resource reads them.
+    pub fn live(&mut self, source: SourcesId) {
+        #[cfg(exact_live_reads)]
+        self.plan.lives.push(crate::generated::LivesRow { source });
+        #[cfg(not(exact_live_reads))]
+        {
+            let _ = source;
+            unreachable!("this product was built without live reads");
+        }
     }
 
     /// A source declared in Contract (LLP 1162.001): the runner answers

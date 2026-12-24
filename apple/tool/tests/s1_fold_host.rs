@@ -1207,9 +1207,9 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
             "final class AppDelegate",
             1,
         );
-    let fold_src = fs::read_to_string(root.join("apple/swift/FoldHost.swift")).unwrap();
+    let fold_src = fs::read_to_string(root.join("apple/fold/FoldHost.swift")).unwrap();
     let vp_src = fs::read_to_string(root.join("apple/swift/Viewport.swift")).unwrap();
-    let search = include_str!("../../swift/HeaderSearch.swift")
+    let search = include_str!("../../search/HeaderSearch.swift")
         .split_once("\n#if SCROLL && VIEWPORT\n")
         .unwrap()
         .1
@@ -1243,7 +1243,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     let chain = concat!(
         include_str!("navigation/BackTransition.swift"),
         include_str!("navigation/NativeChain.swift"),
-        include_str!("../../swift/KeyboardEdges.swift"),
+        include_str!("../../keyboard/KeyboardEdges.swift"),
         include_str!("../../swift/ScrollGeometry.swift"),
     );
     let anim = include_str!("navigation/FoldLayoutAnimation.swift");
@@ -1271,7 +1271,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     let source = exact_apple_tool::build::fold_sdk_source(&sdk).unwrap();
     let hinge = source.ends_with("FoldHinge.swift");
     let sidebar = if hinge {
-        include_str!("../../swift/TabSidebar.swift")
+        include_str!("../../panes/TabSidebar.swift")
     } else {
         ""
     };
@@ -1292,7 +1292,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
                 &owner_path,
                 &root.join("apple/swift/SessionChain.swift"),
                 &root.join("apple/swift/NativeChain.swift"),
-                &root.join("apple/swift/AdjacentBar.swift"),
+                &root.join("apple/panes/AdjacentBar.swift"),
                 &root.join("apple/swift/ViewGeometry.swift"),
                 &root.join("apple/swift/ViewMargins.swift"),
                 &root.join("apple/swift/ControllerMargins.swift"),
@@ -1468,7 +1468,7 @@ fn configured_hatched_buttons_stay_stable_across_fold_and_reversal() {
     let triple = sim_target();
     let tmp = tempfile::tempdir().unwrap();
     let _stubs_o = fold_seeds::prepare_fold_bridge(tmp.path(), &root, &sdk, &triple);
-    let fold_path = root.join("apple/swift/FoldHost.swift");
+    let fold_path = root.join("apple/fold/FoldHost.swift");
     let (probe_bin, seeds) =
         fold_seeds::compile_button_hatch_fold_probe(tmp.path(), &root, &sdk, &triple, &fold_path);
 

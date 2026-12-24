@@ -159,6 +159,39 @@ component App:
 }
 
 #[test]
+fn only_virtualized_lists_limit_their_snapshot_rows() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      list listStyle="none" virtualized=true height=120:
+        for i in range(64) key=i:
+          text `${i}`
+      list listStyle="none" virtualized=false:
+        for i in range(64) key=i:
+          text `${i}`
+      list listStyle="none":
+        for i in range(64) key=i:
+          text `${i}`
+        text "64"
+"#,
+    )
+    .unwrap();
+    let view = project_static_snapshot(&plan, &[]).unwrap();
+    let lists = view.view_node(view.roots()[0]).unwrap().children();
+    let [window, eager, plain] = lists.try_into().unwrap();
+    let collection = view.collection(window).unwrap();
+    assert_eq!((collection.count, collection.rows.len()), (64, 32));
+    for (id, count) in [(window, 32), (eager, 64), (plain, 65)] {
+        let rows = view.view_node(id).unwrap().child_nodes();
+        assert_eq!(rows.len(), count);
+        for (i, row) in rows.enumerate() {
+            assert_eq!(row.props.str(PropId::Text).unwrap(), i.to_string());
+        }
+    }
+}
+
+#[test]
 fn packed_plan_index_keeps_compact_child_layout_and_list_parity() {
     let source = r#"component App:
   state shown = true
@@ -185,7 +218,7 @@ component Row:
     let plan = contract::compile_at_tier(source, contract::ComponentTier::Frames).unwrap();
     let index = Rc::new(PlanIndex::new(Arc::new(plan)));
     assert_eq!(std::mem::size_of_val(&index.root_children[0]), 4);
-    assert_eq!(index.each_by_parent.len(), 1);
+    assert_eq!(index.window_regions.len(), 1);
     let view = project_static_snapshot_indexed(&index, "/", None, &[]).unwrap();
     let unique = |name: &str| {
         let ids = view.find_views_by_test_id(name);

@@ -250,24 +250,24 @@ impl CoreLayoutDriver {
         let mut cur = find(Some(parent));
         while let Some((p, pm)) = cur.filter(|(_, pm)| pm.key != placed_parent) {
             let (next_parent, mut step) = self.placement_past_tables(pm);
+            let mut above = next_parent.and_then(|key| self.key_to_slot.find(&key).copied());
             if pm.parent.is_none() || pm.viewport().is_some() {
                 step = self.dom_offset(p, pm);
+                above = None;
             }
             at.x = at.x - step.x;
             at.y = at.y - step.y;
             if next_parent == placed_parent {
                 break;
             }
-            cur = find(self.table_placing(p).or(pm.parent));
+            cur = find(above.or(pm.parent));
         }
         at
     }
 
     pub(crate) fn scene_slot(&self, key: SceneKey) -> Option<SlotId> {
-        if key.1 != 0 || key.0.is_anonymous_text() {
-            return None;
-        }
-        self.key_to_slot.find(&key.0).copied()
+        let named = key.1 == 0 && !key.0.is_anonymous_text();
+        named.then(|| self.key_to_slot.find(&key.0).copied())?
     }
 
     pub(crate) fn apply_geometry_op(

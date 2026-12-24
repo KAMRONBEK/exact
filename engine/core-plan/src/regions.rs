@@ -347,7 +347,11 @@ pub(super) fn lower<const ROWS: u32>(
     template: Option<RegionTemplate>,
 ) -> Result<Box<dyn Any>, String> {
     let template = template.unwrap_or(shape::<false, ROWS>)(p, styles, columns)?;
-    Ok(Box::new(template.lower_forest(p, body)?))
+    let forest = template.lower_forest(p, body)?;
+    if const { ROWS & crate::TIMERS != 0 } {
+        forest.scope_timed_arms(p);
+    }
+    Ok(Box::new(forest))
 }
 
 impl crate::RegionLinks {

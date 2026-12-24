@@ -19,6 +19,8 @@ internal class Tier2Host {
 
     fun applyTail(buf: ByteBuffer, scene: SceneState, markDirty: (Int) -> Unit) {}
 
+    fun overflows(node: SceneNode, density: Float): Boolean? = null
+
     fun draw(canvas: Canvas, scene: SceneState, node: SceneNode, density: Float, isDarkMode: Boolean): Boolean = false
 
     fun inlineSelection(id: Int): ((Int, Int) -> List<android.graphics.RectF>)? = null

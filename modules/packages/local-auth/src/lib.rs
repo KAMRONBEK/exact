@@ -305,6 +305,7 @@ pub fn schema() -> ModuleSchema {
                 callbacks: vec![],
                 durable: None,
                 grants: vec![],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Inspect available biometric strength and secret protection support.".into(),
@@ -334,6 +335,7 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "local-auth".into(),
                 }],
+                read_only: false,
                 requires_user_activation: true,
                 requires_foreground: true,
                 doc: "Prompt user for local biometric or passcode verification.".into(),

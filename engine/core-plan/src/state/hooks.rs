@@ -191,6 +191,32 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.state.as_ref()?.live_times.as_ref()?.reservation(id)
     }
 
+    /// The next due component task and its mounted owners, including earlier fires.
+    pub fn pending_component_timer(&self) -> Option<(&str, &str, usize)> {
+        let (_, crate::Due::Timer(i)) = self.task_due(false)? else {
+            return None;
+        };
+        let rows = &self.plan.component_def_timers;
+        // A popover can have a separate definition for the same authored task.
+        let task = |index: usize| {
+            let at = rows.partition_point(|r| r.timers.start as usize <= index);
+            let row = rows.get(at.checked_sub(1)?)?;
+            Some((
+                self.plan.component_name(row.def),
+                self.plan.str(self.plan.timers[index].name),
+            ))
+        };
+        let name = task(i)?;
+        let instances = self
+            .state
+            .as_ref()?
+            .instance_timers
+            .keys()
+            .filter(|(id, _)| task(*id) == Some(name))
+            .count();
+        Some((name.0, name.1, instances))
+    }
+
     /// Armed timers and their next firing timestamp in milliseconds.
     pub fn armed_timers(&self) -> Vec<(usize, f64)> {
         let Some(state) = self.state.as_ref() else {
@@ -752,7 +778,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     Ok(())
                 })
             })
-            .map_err(|verdict| format!("replace_design_plan refused: {verdict:?}"))?;
+            .map_err(|verdict| {
+                refused.get().map_or_else(
+                    || format!("replace_design_plan refused: {verdict:?}"),
+                    |id| crate::style_refusal(p, id.0),
+                )
+            })?;
         self.journal.append(&mut journal);
         if let Some((paint, link)) = paint_link {
             link(paint, p, &mut self.core, &order);
@@ -1022,6 +1053,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     for ((i, address), t) in &state.instance_timers {
                         out.extend_from_slice(&(*i as u64).to_le_bytes());
                         blob(out, address.as_bytes());
+                        out.extend_from_slice(&t.order.to_le_bytes());
                         timer(out, &t.slot);
                     }
                 }

@@ -283,6 +283,50 @@ fn heterogeneous_archetypes_and_symmetric_shop_conditional_leaf_variants() {
     );
 }
 
+/// A card holding `rows` equal groups under one column, with a heading leaf.
+fn push_group_card(items: &mut Vec<Item>, sides: &mut Sides, base: u32, rows: u32) -> u32 {
+    let (column, heading) = (base + 1, base + 2);
+    mark_listitem(sides, base);
+    items.push(node_item(base, 1, Kind::Box, 0, &[column]));
+    let groups = (0..rows).map(|i| base + 3 + i * 2);
+    let children: Vec<u32> = core::iter::once(heading).chain(groups.clone()).collect();
+    items.push(node_item(column, 1, Kind::Box, 0, &children));
+    items.push(node_item(heading, 1, Kind::Text, 0, &[]));
+    for group in groups {
+        items.push(node_item(group, 1, Kind::Box, flag::PRESSABLE, &[group + 1]));
+        items.push(node_item(group + 1, 1, Kind::Text, 0, &[]));
+    }
+    base
+}
+
+#[test]
+fn cards_pair_when_only_their_item_counts_differ() {
+    let list = 10;
+    let pairs = |leaving: &[u32], entering: &[u32]| {
+        let scene = |base: u32, counts: &[u32]| {
+            list_scene(list, |items, sides| {
+                let rows = counts.iter().zip(1..);
+                rows.map(|(n, i)| push_group_card(items, sides, base + i * 100, *n)).collect()
+            })
+        };
+        let (held, rev) = make_delta(scene(0, leaving), scene(1000, entering));
+        collect_from_revision(&held, &rev, &[list], None)
+    };
+    if cfg!(exact_host_appkit) {
+        // A recycled row plays no exit animation.
+        assert!(pairs(&[5], &[9]).is_empty() && pairs(&[9], &[5]).is_empty());
+        assert_eq!(pairs(&[3, 6], &[6, 4]), [Replace::new(1100, 200)]);
+        return;
+    }
+    assert_eq!(pairs(&[5], &[9]), [Replace::new(1100, 100)]);
+    assert_eq!(pairs(&[9], &[5]), [Replace::new(1100, 100)]);
+    // An exact shape is preferred, and one card is never used twice.
+    assert_eq!(pairs(&[3, 6], &[6, 4]), [Replace::new(1100, 200), Replace::new(1200, 100)]);
+    assert_eq!(pairs(&[3], &[4, 5]).len(), 1);
+    // A card without a group offers nothing to rebind.
+    assert!(pairs(&[0], &[4]).is_empty());
+}
+
 #[test]
 fn field_rows_spacers_whole_revisions_and_refusals_emit_zero_pairs_with_w1_seeds() {
     // 1. Field exclusion + W1 AllowFields seed.

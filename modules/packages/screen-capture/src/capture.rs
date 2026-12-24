@@ -8,7 +8,7 @@ use windows::{
     core::{factory, w, Error, Result, BOOL},
     Graphics::Capture::{GraphicsCaptureItem, GraphicsCaptureSession},
     Win32::{
-        Foundation::{E_ABORT, E_ACCESSDENIED, E_FAIL, LPARAM, POINT, RECT},
+        Foundation::{E_ABORT, E_ACCESSDENIED, E_FAIL, HWND, LPARAM, POINT, RECT},
         Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR},
         System::WinRT::{
             Graphics::Capture::IGraphicsCaptureItemInterop, RoInitialize, RoUninitialize,
@@ -61,19 +61,20 @@ impl Request {
 }
 
 /// A capture in progress. Keep it in the requesting session. Dropping it ends the request:
-/// no display starts after the drop returns, and no picture comes back.
-pub struct Capture {
+/// no display starts after the drop returns, and `join` gives no picture.
+pub struct Capture<T = Snapshot> {
     request: Request,
-    worker: Option<JoinHandle<Result<Snapshot>>>,
+    worker: Option<JoinHandle<Result<T>>>,
 }
 
-impl Capture {
+impl<T> Capture<T> {
     pub fn is_finished(&self) -> bool {
         self.worker.as_ref().is_none_or(JoinHandle::is_finished)
     }
 
     /// Wait for the worker. Present the overlay only after this succeeds.
-    pub fn join(mut self) -> Result<Snapshot> {
+    /// After `capture_with` it succeeds once `deliver` returned, whatever the result was.
+    pub fn join(mut self) -> Result<T> {
         let worker = self.worker.take().expect("a capture is joined once");
         worker
             .join()
@@ -81,7 +82,7 @@ impl Capture {
     }
 }
 
-impl Drop for Capture {
+impl<T> Drop for Capture<T> {
     fn drop(&mut self) {
         *self.request.ended() = true;
     }
@@ -91,10 +92,11 @@ impl Drop for Capture {
 pub struct Consent(());
 
 impl Consent {
-    pub fn request(grants: &GrantSet) -> Result<Self> {
-        Self::authorize(grants, || unsafe {
+    /// Call on the thread of `owner`, the window that asks. The question stays in front of it.
+    pub fn request(grants: &GrantSet, owner: Option<HWND>) -> Result<Self> {
+        Self::authorize(grants, owner, |owner| unsafe {
             MessageBoxW(
-                None,
+                owner,
                 w!("Allow this app to take one screenshot of every display and read the pointer position on your next capture action?"),
                 w!("Capture all displays"),
                 MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION,
@@ -102,33 +104,62 @@ impl Consent {
         })
     }
 
-    fn authorize(grants: &GrantSet, ask: impl FnOnce() -> MESSAGEBOX_RESULT) -> Result<Self> {
+    fn authorize(
+        grants: &GrantSet,
+        owner: Option<HWND>,
+        ask: impl FnOnce(Option<HWND>) -> MESSAGEBOX_RESULT,
+    ) -> Result<Self> {
         grant(grants)?;
         // A dialog that could not open answers 0.
-        (ask() == IDYES)
+        (ask(owner) == IDYES)
             .then_some(Self(()))
             .ok_or_else(|| Error::new(E_ACCESSDENIED, "Screen capture declined"))
     }
 
     /// Call on the capture action.
     pub fn capture(self, current: &GrantSet) -> Result<Capture> {
-        self.start(current, desktop)
+        self.start(current, desktop, std::convert::identity)
     }
 
-    fn start(
+    /// Deliver the result on the worker thread. Keep the handle until the call retires.
+    /// `deliver` can be running when the handle drops, so let it hold its session weakly.
+    pub fn capture_with(
+        self,
+        current: &GrantSet,
+        deliver: impl FnOnce(Result<Snapshot>) + Send + 'static,
+    ) -> Result<Capture<()>> {
+        self.tell(current, desktop, deliver)
+    }
+
+    fn tell(
         self,
         current: &GrantSet,
         worker: impl FnOnce(&Request) -> Result<Snapshot> + Send + 'static,
-    ) -> Result<Capture> {
+        deliver: impl FnOnce(Result<Snapshot>) + Send + 'static,
+    ) -> Result<Capture<()>> {
+        self.start(current, worker, move |result| {
+            deliver(result);
+            Ok(())
+        })
+    }
+
+    fn start<T: Send + 'static>(
+        self,
+        current: &GrantSet,
+        worker: impl FnOnce(&Request) -> Result<Snapshot> + Send + 'static,
+        deliver: impl FnOnce(Result<Snapshot>) -> Result<T> + Send + 'static,
+    ) -> Result<Capture<T>> {
         grant(current)?;
         let request = Request::default();
         let running = request.clone();
         let worker = thread::Builder::new()
             .spawn(move || {
-                unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
-                let result = running.run(worker);
-                unsafe { RoUninitialize() };
-                result
+                let result = unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.and_then(|()| {
+                    let result = running.run(worker);
+                    unsafe { RoUninitialize() };
+                    result
+                });
+                deliver(result)
             })
             .map_err(|_| Error::new(E_FAIL, "Could not start the screen capture worker"))?;
         Ok(Capture {
@@ -182,15 +213,25 @@ fn monitors() -> Result<Vec<Monitor>> {
         BOOL(1)
     }
     let mut list = Vec::<Monitor>::new();
-    unsafe {
+    let whole = unsafe {
         EnumDisplayMonitors(
             None,
             None,
             Some(visit),
             LPARAM(&mut list as *mut _ as isize),
         )
+    };
+    listed(whole, list)
+}
+
+/// `visit` ends the list at a display that it cannot use, and Windows then has no error to give.
+fn listed(whole: BOOL, list: Vec<Monitor>) -> Result<Vec<Monitor>> {
+    if !whole.as_bool() {
+        return Err(Error::new(
+            E_FAIL,
+            "Windows could not list the displays. Retry capture",
+        ));
     }
-    .ok()?;
     if list.is_empty() {
         return Err(Error::new(E_FAIL, "Connect a display and retry capture"));
     }

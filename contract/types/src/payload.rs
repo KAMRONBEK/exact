@@ -231,6 +231,13 @@ pub fn handler_arity(attr: &str, given: usize) -> Option<std::ops::RangeInclusiv
     Some(given + payload..=given + payload + record)
 }
 
+impl Ty {
+    /// A press that takes the enclosing list's keys.
+    pub fn list_action(params: &[Self]) -> bool {
+        matches!(params, [Self::Record(name)] if name == "ListActionEvent")
+    }
+}
+
 /// Whether an action whose parameters are `params` (its bound arguments
 /// first) can be `attr=`'s with `given` bound ([`handler_arity`]). The
 /// event's optional record is taken by a last parameter of the record's
@@ -238,6 +245,9 @@ pub fn handler_arity(attr: &str, given: usize) -> Option<std::ops::RangeInclusiv
 /// left unbound, an arity mistake, as it was before the event offered a
 /// record (`press` and its `MouseEvent`).
 pub fn handler_accepts(attr: &str, given: usize, params: &[Ty]) -> bool {
+    if Ty::list_action(params) {
+        return matches!(attr, "press" | "delete") && given == 0;
+    }
     let Some(range) = handler_arity(attr, given) else {
         return false;
     };

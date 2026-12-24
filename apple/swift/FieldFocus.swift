@@ -31,6 +31,12 @@ extension SessionView {
       field.tag == Int(id), field.textInputIsEnabled, field.window === window,
       field.canBecomeFirstResponder
     else { return false }
+    // UIKit can omit a wrapper or move a header field outside its authored ancestors.
+    var current: UInt32? = id
+    while let key = current {
+      if snapshot.displayNone(key) { return false }
+      current = UInt32(exactly: snapshot.parent(key))
+    }
     let hierarchy = sequence(first: field as UIView, next: \.superview)
     return hierarchy.allSatisfy { admitsFocus($0) }
       && (field.isFirstResponder || field.becomeFirstResponder())

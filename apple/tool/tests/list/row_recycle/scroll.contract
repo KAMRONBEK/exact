@@ -36,7 +36,7 @@ component App:
                 height=24
                 aria-label=`Save ${(row * 2 + 1) + 1}`
                 testId=`save-${(row * 2 + 1) + 1}`
-            scroll testId=`inner-${(row * 2 + 0) + 1}` aria-label=`Inner ${(row * 2 + 0) + 1}` width="20%" height=32 overflow-x="scroll":
+            scroll testId=`inner-${(row * 2 + 0) + 1}` aria-label=`Inner ${(row * 2 + 0) + 1}` width="20%" height=32 overflow-x="scroll" -exact-scroll-content-inset="0px 12px 0px 0px":
               row height=32 width=4096:
                 text "Inner content" width=4096 height=32
       text `Picked ${picked}` testId="picked" height=32

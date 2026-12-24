@@ -3,6 +3,7 @@ use { map-view, MapCoordinate, MapPolyline, MapPolygon, MapMarker } from "local/
 component App:
   state visible = true
   state selected = "Choose a price"
+  state card = false
   derive west = MapCoordinate(latitude=10, longitude=19.99)
   derive east = MapCoordinate(latitude=10, longitude=20.01)
   derive north = MapCoordinate(latitude=10.01, longitude=20)
@@ -14,17 +15,29 @@ component App:
     visible = !visible
   action select(id: string):
     selected = id
+    card = true
+  action report(reason: string):
+    selected = reason
+  action close:
+    card = false
   view:
     column:
-      map-view styleUrl="/style.json"
-        center=center
-        zoomLevel=13
-        polylines=(visible ? [route] : [])
-        polygons=[area]
-        markers=[price]
-        markerpress=select
-        unavailable=select
-        width=400
-        height=300
+      box position="relative" width=400 height=300:
+        map-view styleUrl="/style.json"
+          center=center
+          zoomLevel=13
+          cameraPaddingBottom=(card ? 88 : 0)
+          polylines=(visible ? [route] : [])
+          polygons=[area]
+          markers=[price]
+          markerpress=select
+          unavailable=report
+          width=400
+          height=300
+        if card:
+          column position="absolute" bottom=0 width="100%" height=88 box-sizing="border-box" background-color="-exact-secondary-grouped-background" padding=12 gap=6:
+            text selected
+            button "Close" press=close
       button "Toggle metro" press=toggle
-      text selected
+      if !card:
+        text selected

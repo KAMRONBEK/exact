@@ -3,6 +3,9 @@ use exact_plan::{bytecode::instructions, Code, Opcode, Plan};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
+#[path = "../../../plan/tests/support/digests.rs"]
+mod digests;
+
 const FEED: &str = r#"
 type Page = {
   items: number[4],
@@ -306,17 +309,10 @@ fn plain_plans_keep_their_wire_image() {
     let hello = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello/app.contract");
     let plan = contract::compile_path(&hello).unwrap();
     assert!(plan.resource_pages.is_empty());
-    let mut bytes = plan.encode();
+    let bytes = plan.encode();
     assert_eq!(bytes.len(), 257);
-    // The two tables can change independently of Hello's plan layout.
-    assert_eq!(bytes[8..16], exact_plan::FORMAT_DIGEST.to_le_bytes());
     assert_eq!(
-        bytes[16..24],
-        exact_kernel_style::SCHEMA_DIGEST.to_le_bytes()
-    );
-    bytes[8..24].fill(0);
-    assert_eq!(
-        format!("{:x}", Sha256::digest(bytes)),
+        format!("{:x}", Sha256::digest(digests::without_digests(bytes))),
         "704a97aefb46bbfb39633930a38a976f02832643a709b145840b8ad4094b6638"
     );
 }

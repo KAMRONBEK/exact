@@ -15,14 +15,16 @@ pub(super) fn template_workspace(
         .map_or_else(|| locked_work(output.to_owned()), Ok)
 }
 
-fn locked_work(root: PathBuf) -> Result<(PathBuf, PathBuf, fs::File), String> {
+pub(super) fn locked_work(root: PathBuf) -> Result<(PathBuf, PathBuf, fs::File), String> {
     let work = super::compiler_work_dir(&root)?;
+    let path = work.join(".mac-build.lock");
+    let failed = |e| format!("lock {}: {e}", path.display());
     let lock = fs::File::options()
         .create(true)
         .append(true)
-        .open(work.join(".mac-build.lock"))
-        .map_err(|e| format!("open build lock in {}: {e}", work.display()))?;
-    lock.lock().map_err(|e| e.to_string())?;
+        .open(&path)
+        .map_err(failed)?;
+    exact_native_cache::hold(&lock, &path).map_err(failed)?;
     Ok((root, work, lock))
 }
 

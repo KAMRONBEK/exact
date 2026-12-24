@@ -6,11 +6,20 @@ fn packages(app: &Path, selected: &[&str], route: &str) -> Packages {
 }
 
 fn provider_plan(app: &Path, selected: &[&str], route: &str) -> Plan {
-    let mut plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    let mut plan = contract::compile(&format!(
+        r#"routes nav:
+  home "/"
+  open "/{route}" ?source: string = ""
+component App:
+  view:
+    text top(nav).name
+"#
+    ))
+    .unwrap();
     let manifest = serde_json::json!({
         "app":{"id":"dev.exact.orders","name":"Orders"},
         "packages":["local/one","local/two"],
-        "protocol_handlers":[{"protocol":"orders","url":format!("/{route}/%s")}]
+        "protocol_handlers":[{"protocol":"orders","url":format!("/{route}?source=%s")}]
     });
     fs::write(app.join("app.json"), manifest.to_string()).unwrap();
     for slug in selected {
@@ -86,7 +95,7 @@ extension ExactSDKHost: ModuleServiceLifetime {}
       }
     }
     let url = appProtocolRoute("orders://42")
-    precondition(url == "/" + CommandLine.arguments[1] + "/orders%3A%2F%2F42")
+    precondition(url == "/" + CommandLine.arguments[1] + "?source=orders%3A%2F%2F42")
     var activeModules = 0
     manager.forEachModule { _ in activeModules += 1 }
     precondition(activeModules == CommandLine.arguments.count - 2)

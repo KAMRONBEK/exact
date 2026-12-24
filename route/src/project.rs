@@ -299,6 +299,8 @@ pub fn compute_column_rects(
 pub struct ActiveSplitLayout {
     /// Active column rectangles in outlet-local coordinates (`1..=3` entries).
     pub columns: Vec<ColumnRect>,
+    /// Space for each leading pane and the detail after reserving sibling widths.
+    pub pane_room: [u32; 2],
     /// Active `empty=` placeholder `(route_one_based, column_ordinal)` when the selected tab's
     /// topmost non-modal visit is an open split route at `column < 2` and no modal is presented.
     pub placeholder: Option<(u32, u8)>,
@@ -339,7 +341,7 @@ pub fn active_split_layout(
     };
     let has_modal = active.iter().any(|p| p.modal_group.is_some());
     let mut max_col = 0u8;
-    let mut col_specs: [Option<u32>; 3] = [None; 3];
+    let mut panes = [None; 3];
     let mut top_split = None;
     for item in active {
         if item.modal_group.is_some() {
@@ -347,16 +349,14 @@ pub fn active_split_layout(
         }
         let col = item.column.min(2);
         max_col = max_col.max(col);
-        let spec_width = item.route.checked_sub(1).and_then(|route_idx| {
+        let spec = item.route.checked_sub(1).and_then(|route_idx| {
             splits
                 .iter()
                 .find(|s| s.route == route_idx as usize && s.is_open(geom))
-                .map(|s| s.width)
+                .copied()
         });
-        if let Some(width) = spec_width {
-            col_specs[col as usize] = Some(width);
-        }
-        top_split = spec_width.map(|_| item);
+        panes[col as usize] = spec;
+        top_split = spec.map(|_| item);
     }
     let mut placeholder = None;
     if let Some(top) = top_split.filter(|item| !has_modal && item.column < 2) {
@@ -367,9 +367,29 @@ pub fn active_split_layout(
         }
     }
     let num_cols = (usize::from(max_col) + 1).min(3);
+    // Give a nested column its minimum before fitting either preference.
+    let mut room = outlet_width;
+    let mut pane_room = [0; 2];
+    let mut col_specs = [None; 3];
+    for i in 0..num_cols - 1 {
+        if let Some(pane) = panes[i] {
+            let reserved = panes[i + 1].filter(|_| i + 2 < num_cols).map_or(0, |p| {
+                if p.max_pane == 0 {
+                    p.width
+                } else {
+                    p.min_pane
+                }
+            });
+            pane_room[i] = room.saturating_sub(reserved);
+            let width = pane.fitted(pane.width, pane_room[i]);
+            col_specs[i] = Some(width);
+            room = room.saturating_sub(width);
+        }
+    }
     let columns = compute_column_rects(outlet_x, outlet_width, &col_specs[..num_cols], geom, rtl);
     ActiveSplitLayout {
         columns,
+        pane_room,
         placeholder,
         active_start: start,
         active_end: end,
@@ -385,9 +405,22 @@ pub struct SplitSpec {
     pub width: u32,
     /// Authored width threshold in logical pixels, or zero for automatic placement.
     pub min_width: u32,
+    /// Minimum chosen width, or zero for a fixed pane.
+    pub min_pane: u32,
+    /// Maximum chosen width, or zero for a fixed pane.
+    pub max_pane: u32,
 }
 
 impl SplitSpec {
+    /// Preserve the detail's reading width where the declared minimum permits it.
+    pub fn fitted(self, proposal: u32, room: u32) -> u32 {
+        if self.max_pane == 0 {
+            return self.width;
+        }
+        let limit = self.max_pane.min(room.saturating_sub(240));
+        proposal.min(limit).max(self.min_pane)
+    }
+
     /// Whether this split opens side-by-side at `geom`.
     pub const fn is_open(self, geom: ViewportGeometry) -> bool {
         geom.dual_screen
@@ -957,11 +990,15 @@ mod tests {
                 route: 0,
                 width: 240,
                 min_width: 600,
+                min_pane: 0,
+                max_pane: 0,
             },
             SplitSpec {
                 route: 1,
                 width: 300,
                 min_width: 960,
+                min_pane: 0,
+                max_pane: 0,
             },
         ];
 

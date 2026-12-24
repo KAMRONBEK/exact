@@ -4,16 +4,31 @@ import Foundation
 
 // Exercises the launch order in `App.swift`.
 let macAccessory = false
+let macosHasHiddenTitle = false
+let macosHasWindowBackground = false
 let macosUsesOrigin = false
 let macosHasMultiWindow = false
 let macOpensStore = false
 let readsWindowContent = false
 let readsScreen = false
 let readsNativeChain = false
+let readsScreenReader = false
 let readsAuxiliary = false
 let macosHasScroll = false
 let macosHasTypography = false
-let macLaunchParts: [ExactLaunchPart.Type] = []
+
+private enum FirstSave: ExactQuitDelay {
+  static func launch() -> () -> Void { {} }
+  static func quitDelay() -> TimeInterval { Double(CommandLine.arguments[2])! }
+}
+
+private enum SecondSave: ExactQuitDelay {
+  static func launch() -> () -> Void { {} }
+  static func quitDelay() -> TimeInterval { Double(CommandLine.arguments[3])! }
+}
+
+let macLaunchParts: [ExactLaunchPart.Type] =
+  CommandLine.arguments.contains("--delays") ? [FirstSave.self, SecondSave.self] : []
 
 struct ExactSafeAreaInsets: Equatable { let top, right, bottom, left: Float }
 struct ExactWindowRect { let x, y, width, height: Float }
@@ -47,7 +62,7 @@ struct ExactSceneMeasureRun {
 }
 struct ExactSceneMeasureParagraph {
   var strut = ExactSceneTextStyle()
-  var whitespace: UInt32 = 0, clamp: UInt32 = 0, box_trim: UInt32 = 0
+  var whitespace: UInt32 = 0, clamp: UInt32 = 0, box_trim: UInt32 = 0, wrap: UInt32 = 0
 }
 struct MacInlineRuns: Hashable {
   static let enabled = false
@@ -134,7 +149,9 @@ func macAppMenuTitle(_ verb: String) -> String { verb }
   paste.keyEquivalentModifierMask = [.command, .option]
 }
 @MainActor func closeMacUpdates(_ app: ExactMacAppDelegate) {}
-@MainActor func reviewMacQuit() -> NSApplication.TerminateReply { .terminateNow }
+@MainActor func reviewMacQuit(_ completion: @escaping @MainActor (Bool) -> Void)
+  -> NSApplication.TerminateReply
+{ .terminateNow }
 @MainActor func clearMacReopen(_ window: ExactWindow) {}
 @MainActor func registerAppWindow(
   _ app: ExactMacAppDelegate, _ win: ExactWindow, sessionId: UInt64 = 1
@@ -151,7 +168,7 @@ func loadBundledPlan(_ data: NSData) -> NSData? { data }
   _ raw: UnsafeMutableRawPointer, _ width: Float, _ height: Float, _ font: Float,
   _ insets: ExactSafeAreaInsets, _ hasContent: Bool, _ content: ExactSafeAreaInsets,
   _ hasScreen: Bool, _ screen: ExactSafeAreaInsets, _ frames: UnsafePointer<ExactWindowFrames>?,
-  _ hasScheme: Bool, _ dark: Bool
+  _ hasScheme: Bool, _ dark: Bool, _ hasReader: Bool, _ reader: Bool
 ) -> Int32 { 1 }
 
 final class ExactWindow: NSWindow {
@@ -203,6 +220,15 @@ final class SessionView: NSView {
 extension ExactMacAppDelegate {
   @MainActor func runLaunchChecks() {
     let args = ProcessInfo.processInfo.arguments
+    if args.contains("--delays") {
+      var parts = MacLaunchParts()
+      precondition(parts.quitDelay == 0)
+      precondition(parts.start())
+      precondition(parts.quitDelay == Double(args[4])!)
+      parts.stop()
+      precondition(parts.quitDelay == 0)
+      exit(0)
+    }
     let waits = args.contains("--waits")
 
     applicationWillFinishLaunching(

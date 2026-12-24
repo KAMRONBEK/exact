@@ -44,31 +44,7 @@ struct ExactSceneMeasureParagraph {
   var strut = ExactSceneMeasureStrut()
   var whitespace: UInt32 = 0
   var clamp: UInt32 = 0
-}
-
-struct ExactScenePaint {
-  var background_light: UInt32 = 0
-  var background_dark: UInt32 = 0
-  var top: Float = 0
-  var right: Float = 0
-  var bottom: Float = 0
-  var left: Float = 0
-  var top_light: UInt32 = 0
-  var right_light: UInt32 = 0
-  var bottom_light: UInt32 = 0
-  var left_light: UInt32 = 0
-  var top_dark: UInt32 = 0
-  var right_dark: UInt32 = 0
-  var bottom_dark: UInt32 = 0
-  var left_dark: UInt32 = 0
-  var top_left_x: Float = 0
-  var top_left_y: Float = 0
-  var top_right_x: Float = 0
-  var top_right_y: Float = 0
-  var bottom_right_x: Float = 0
-  var bottom_right_y: Float = 0
-  var bottom_left_x: Float = 0
-  var bottom_left_y: Float = 0
+  var wrap: UInt32 = 0
 }
 
 struct ExactSceneClipRect {
@@ -224,6 +200,10 @@ private func makeWire(_ text: String, font: CTFont) -> String {
   var advances = [CGSize](repeating: .zero, count: utf16.count)
   CTFontGetAdvancesForGlyphs(font, .horizontal, glyphs, &advances, utf16.count)
   let utf8 = Array(text.utf8)
+  let offsets =
+    text.unicodeScalars.indices.map { text.utf8.distance(from: text.startIndex, to: $0) }
+    + [utf8.count]
+  precondition(offsets.count == glyphs.count + 1)
   var data = Data("EXGL".utf8)
   func put<T>(_ v: T) { withUnsafeBytes(of: v) { data.append(contentsOf: $0) } }
   put(UInt16(2))
@@ -245,8 +225,8 @@ private func makeWire(_ text: String, font: CTFont) -> String {
     put(x)
     put(asc)
     put(adv)
-    put(UInt32(i))
-    put(UInt32(i + 1))
+    put(UInt32(offsets[i]))
+    put(UInt32(offsets[i + 1]))
     x += adv
   }
   return data.base64EncodedString()
@@ -302,7 +282,7 @@ private func renderUncroppedTextRGBA(
     var desc: CGFloat = 0
     var lead: CGFloat = 0
     _ = CTLineGetTypographicBounds(lines[i], &asc, &desc, &lead)
-    let yFromTop = CGFloat(i) * lineHeight + (lineHeight - (asc + desc)) * 0.5 + asc
+    let yFromTop = CGFloat(i) * lineHeight + macLineBaseline(asc, desc, lineHeight)
     ctx.textPosition = CGPoint(x: origins[i].x, y: bounds.height - yFromTop)
     CTLineDraw(lines[i], ctx)
   }
@@ -359,6 +339,32 @@ private func checkAlphabeticEnd() {
       precondition(ink.superlayer == nil && view.layer?.contents != nil)
     }
   }
+}
+
+private final class BorderBox: SceneBoxView {
+  private(set) var updates = 0
+
+  override func updateLayer() {
+    updates += 1
+    super.updateLayer()
+  }
+
+  func displayBorder() {
+    displayIfNeeded()
+    // Complete the previous display before testing the next invalidation.
+    CATransaction.flush()
+  }
+}
+
+private func roundedBorder(_ width: Float, color: UInt32 = .max, radius: Float = 8)
+  -> ExactScenePaint
+{
+  ExactScenePaint(
+    top: width, right: width, bottom: width, left: width,
+    top_light: color, right_light: color, bottom_light: color, left_light: color,
+    top_dark: color, right_dark: color, bottom_dark: color, left_dark: color,
+    top_left_x: radius, top_left_y: radius, top_right_x: radius, top_right_y: radius,
+    bottom_right_x: radius, bottom_right_y: radius, bottom_left_x: radius, bottom_left_y: radius)
 }
 
 @MainActor
@@ -422,10 +428,28 @@ private func checkIdleLayerParity() {
   precondition(origins(NSEdgeInsets(), painted: false) == plain, "text kept stale insets")
 
   let glyph = MacGlyphTextView(frame: NSRect(x: 0, y: 56, width: 520, height: 24))
-  let wire = makeWire("Tier-2 shaped label", font: font)
+  let wire = makeWire("Cafe\u{301} — shaped label", font: font)
   glyph.apply(wire: wire, lightInk: 0x1122_33ff, darkInk: 0xeeff_ddff, hasInk: true, host: host)
   panel.addSubview(glyph)
   precondition(glyph.wantsUpdateLayer, "MacGlyphTextView must use wantsUpdateLayer")
+
+  let first = glyph.accessibilityFrame(for: NSRange(location: 0, length: 1))
+  let last = glyph.accessibilityFrame(for: NSRange(location: 15, length: 5))
+  precondition(first.width > 0 && first.maxX < last.minX && last.width > first.width)
+  precondition(glyph.accessibilityFrame(for: NSRange(location: 20, length: 1)).isEmpty)
+  // The letter and its accent are separate clusters of one character.
+  let letter = NSRange(location: 3, length: 1)
+  let letterRect = glyph.accessibilityFrame(for: letter)
+  precondition(
+    glyph.accessibilityRange(for: NSPoint(x: letterRect.minX + 0.5, y: letterRect.midY)) == letter)
+  let dash = NSRange(location: 6, length: 1)
+  let dashRect = glyph.accessibilityFrame(for: dash)
+  for x in [dashRect.minX + 0.1, dashRect.maxX - 0.1] {
+    precondition(glyph.accessibilityRange(for: NSPoint(x: x, y: dashRect.midY)) == dash)
+  }
+  precondition(
+    glyph.accessibilityRange(for: NSPoint(x: dashRect.midX, y: dashRect.maxY + 1)).location
+      == NSNotFound)
 
   let store = MacVectorStore()
   store.installParityIcon()
@@ -436,16 +460,15 @@ private func checkIdleLayerParity() {
   ) { _, _, _ in nil }
   panel.addSubview(icon)
 
-  let paintlessBox = SceneBoxView(nodeId: 3, frame: NSRect(x: 0, y: 120, width: 120, height: 32))
-  let emptyRounded = ExactScenePaint(
-    top_left_x: 8, top_left_y: 8, top_right_x: 8, top_right_y: 8,
-    bottom_right_x: 8, bottom_right_y: 8, bottom_left_x: 8, bottom_left_y: 8)
-  paintlessBox.paint = emptyRounded
-  panel.addSubview(paintlessBox)
-  paintlessBox.updateLayer()
+  let box = BorderBox(nodeId: 3, frame: NSRect(x: 0, y: 120, width: 120, height: 32))
+  let emptyRounded = roundedBorder(0, color: 0)
+  box.paint = emptyRounded
+  panel.addSubview(box)
+  let backing = box.layer!
+  box.updateLayer()
   precondition(
-    paintlessBox.layer?.sublayers?.isEmpty != false,
-    "paintless rounded box allocated an empty fillLayer")
+    backing.sublayers?.isEmpty != false && backing.borderWidth == 0,
+    "paintless rounded box acquired a fill or border")
 
   // The last glyph can extend past its advance even when no text follows it.
   var slant = CGAffineTransform(a: 1, b: 0, c: 1.3, d: 1, tx: 0, ty: 0)
@@ -473,12 +496,57 @@ private func checkIdleLayerParity() {
   overhang.removeFromSuperview()
   host.font = font
 
+  box.paint = roundedBorder(0.5)
+  for clipped in [true, false] {
+    box.applyClip(clipped ? ExactSceneClipRect(width: 120, height: 32) : nil)
+    box.needsDisplay = true
+    for scale: CGFloat in [2, 1, 2] {
+      window.scale = scale
+      box.viewDidChangeBackingProperties()
+      box.displayBorder()
+      let stroke = clipped ? backing : box.fillLayer
+      precondition(stroke?.borderWidth == 1 / scale, "stale border at \(scale)×, clip \(clipped)")
+    }
+  }
+
+  for paint in [roundedBorder(1), roundedBorder(0.5, color: 0x1122_3300)] {
+    window.scale = 2
+    box.paint = paint
+    box.needsDisplay = true
+    box.displayBorder()
+    let updates = box.updates
+    window.scale = 1
+    box.viewDidChangeBackingProperties()
+    box.displayBorder()
+    precondition(box.updates == updates, "repainted unchanged \(paint.top)pt border")
+  }
+
+  // A full pixel on each side would leave no stroke path in a one-pixel box.
+  let size = box.frame.size
+  window.scale = 2
+  box.paint = roundedBorder(0.5, radius: 0.5)
+  box.needsDisplay = true
+  box.displayBorder()
+  box.setFrameSize(NSSize(width: 1, height: 1))
+  box.layoutSubtreeIfNeeded()
+  box.displayBorder()
+  window.scale = 1
+  box.viewDidChangeBackingProperties()
+  box.displayBorder()
+  precondition(pixels(box, scale: 1, space: srgb)[3] > 0, "lost one-pixel box")
+  box.setFrameSize(size)
+  box.layoutSubtreeIfNeeded()
+  box.displayBorder()
+  precondition(box.fillLayer?.borderWidth == 1, "stale width after growing")
+
+  box.paint = roundedBorder(0.5)
+  box.needsDisplay = true
   for profile: NSColorSpace in [.sRGB, .displayP3] {
     window.colorSpace = profile
     let space = profile.cgColorSpace!
     for scale: CGFloat in [1, 2] {
       window.scale = scale
-      for v: NSView in [label, unicodeLabel, wrappedLabel, glyph, icon] {
+      for v: NSView in [box, label, unicodeLabel, wrappedLabel, glyph, icon] {
         v.viewDidChangeBackingProperties()
       }
       for name: NSAppearance.Name in [.aqua, .darkAqua] {
@@ -488,6 +556,15 @@ private func checkIdleLayerParity() {
         wrappedLabel.updateLayer()
         glyph.updateLayer()
         icon.repaint()
+
+        box.displayBorder()
+        let stroke = pixels(box, scale: scale, space: space)
+        let w = Int(box.bounds.width * scale)
+        let h = Int(box.bounds.height * scale)
+        for (x, y) in [(w / 2, 0), (w / 2, h - 1), (0, h / 2), (w - 1, h / 2)] {
+          precondition(stroke[(y * w + x) * 4 + 3] == 255, "faint edge at (\(x), \(y)), \(scale)×")
+        }
+        precondition(box.fillLayer?.borderWidth == 1 / scale, "wrong rounded border width")
 
         let fullW = Int(ceil(520 * scale))
         let labelImg = label.layer!.contents as! CGImage
@@ -523,6 +600,22 @@ private func checkIdleLayerParity() {
         precondition(layerPixels.contains { $0 != 0 }, "empty MacGlyphTextView render")
         precondition(layerPixels == directPixels, "MacGlyphTextView layer/draw RGBA mismatch")
 
+        var chip = emptyRounded
+        chip.background_light = 0x1818_1b1a
+        chip.background_dark = 0xf5f5_f51a
+        (chip.bottom, chip.bottom_light, chip.bottom_dark) = (2, 0x1122_33ff, 0xeeff_ddff)
+        glyph.apply(
+          wire: wire, lightInk: 0x1122_33ff, darkInk: 0xeeff_ddff, hasInk: true, host: host,
+          paint: chip)
+        glyph.updateLayer()
+        let fill = name == .darkAqua ? chip.background_dark : chip.background_light
+        precondition(macCGColorMatchesRGBA(glyph.layer!.backgroundColor, fill))
+        precondition(glyph.layer!.cornerRadius == 8 && glyph.edgeLayers != nil)
+        precondition((glyph.layer!.contents as! CGImage) === glyphImg)
+        glyph.resetForRecycle(keeping: wire)
+        precondition(
+          glyph.layer!.backgroundColor == nil && glyph.layer!.cornerRadius == 0
+            && glyph.edgeLayers == nil)
         glyph.selectAll(nil)
         glyph.updateLayer()
         precondition((glyph.layer!.contents as! CGImage).width == fullW)
@@ -573,7 +666,8 @@ private func checkIdleLayerParity() {
   precondition(!panel.canBecomeKeyView, "hidden box remained focusable")
   precondition(
     label.accessibilityLabel() == "Inbox #42" && label.accessibilityRole() == .staticText)
-  precondition(glyph.accessibilityLabel() == "Tier-2 shaped label" && !glyph.decodedLines.isEmpty)
+  precondition(
+    glyph.accessibilityLabel() == "Cafe\u{301} — shaped label" && !glyph.decodedLines.isEmpty)
   precondition(!label.acceptsFirstResponder && !glyph.acceptsFirstResponder)
 
   let lateLabel = SceneTextView(frame: NSRect(x: 0, y: 160, width: 300, height: 22))

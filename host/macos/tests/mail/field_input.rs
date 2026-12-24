@@ -6,7 +6,7 @@ pub(super) fn text_comparison() -> &'static str {
 }
 
 #[test]
-fn accessibility_value_reaches_the_field_once_with_or_without_an_editor() {
+fn accessibility_edits_and_composition_reach_the_field_once() {
     let fields = include_str!("../../swift/Field.swift");
     let part = |from: &str, to: &str| &fields[fields.find(from).unwrap()..fields.find(to).unwrap()];
     let plan = contract::compile(include_str!("fields.contract")).unwrap();
@@ -31,6 +31,10 @@ fn accessibility_value_reaches_the_field_once_with_or_without_an_editor() {
         text_comparison(),
         include_str!("../../swift/ActualSize.swift"),
         include_str!("../FieldSelectionStub.swift"),
+        include_str!("../../swift/Composition.swift")
+            .split("extension SessionView")
+            .next()
+            .unwrap(),
         include_str!("FieldInput.swift"),
     ]
     .join("\n");

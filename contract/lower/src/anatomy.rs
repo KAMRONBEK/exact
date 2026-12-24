@@ -73,6 +73,8 @@ fn holds(group: &str, id: StyleId) -> bool {
                 | PaddingRight
                 | PaddingBottom
                 | PaddingLeft
+                | PaddingInlineStart
+                | PaddingInlineEnd
                 | RowGap
                 | ColumnGap
                 | AlignItems

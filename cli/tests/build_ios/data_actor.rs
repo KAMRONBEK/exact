@@ -200,6 +200,35 @@ export function count() { return 1 }"#;
 }
 
 #[test]
+fn ios_check_without_typescript_tools_warns_unless_the_app_needs_an_actor() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    fs::write(dir.join("app.contract"), APP).unwrap();
+    fs::write(dir.join("app.ts"), "export function count() { return 1 }").unwrap();
+    let check = |command, code| {
+        let out = mobile(dir, command, false);
+        assert_eq!(out["exit_code"], code, "{out}");
+        let [finding] = out["findings"].as_array().unwrap().as_slice() else {
+            panic!("{out}");
+        };
+        let message = finding["message"].as_str().unwrap();
+        assert!(message.contains("EXACT_TS_TOOLS_DIR"), "{message}");
+        finding.clone()
+    };
+    for warning in [check("check ios", 0), check("check ios --strict", 1)] {
+        assert_eq!(warning["id"], "check.warning");
+        assert_eq!(warning["actual"], "contract-ts-tools-missing");
+    }
+
+    let manifest = json!({
+        "app":{"id":"com.example.counter","name":"Counter"},
+        "dataActor":{"scope":"session-reset","sources":["count"]}
+    });
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    assert_eq!(check("check ios", 1)["id"], "check.finding");
+}
+
+#[test]
 fn seeded_data_actor_admission() {
     let root = TempDir::new().unwrap();
     let dir = root.path();

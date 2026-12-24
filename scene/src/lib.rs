@@ -158,7 +158,7 @@ scene_headers!(NATIVE_IMAGES_C_HEADER, NATIVE_IMAGES_SWIFT, "-images-native");
 
 #[cfg(feature = "native_headers")]
 pub enum OptionalHeaders {
-    Native(bool, bool, bool, bool, bool, bool),
+    Native(bool, bool, bool, bool, bool, bool, bool),
     Standalone(bool, bool, bool, bool, bool, bool),
 }
 
@@ -175,7 +175,7 @@ impl OptionalHeaders {
 pub fn optional_headers(
     (audio, hatches, admission, vectors, images, tier2): (bool, bool, bool, bool, bool, bool),
 ) -> (&'static str, &'static str) {
-    OptionalHeaders::Native(audio, hatches, admission, vectors, images, tier2).headers()
+    OptionalHeaders::Native(audio, hatches, false, admission, vectors, images, tier2).headers()
 }
 
 #[cfg(feature = "native_headers")]

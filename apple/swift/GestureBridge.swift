@@ -51,6 +51,17 @@ final class GestureSessionHost {
     sessionView = host
     onCommit = host.gestureCommit
     raw = exact_gesture_session_create()
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(motionChanged),
+      name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+    motionChanged()
+  }
+
+  @objc private func motionChanged() {
+    guard let raw else { return }
+    let still = UIAccessibility.isReduceMotionEnabled
+    exact_gesture_set_still(raw, still)
+    if still && displayLink != nil { display(at: CACurrentMediaTime()) }
   }
 
   private static func installed(_ host: SessionView) -> GestureSessionHost? {
@@ -123,7 +134,11 @@ final class GestureSessionHost {
 
   fileprivate func tickDisplayLink(_ link: CADisplayLink) {
     guard raw != nil else { return setDisplayLink(false) }
-    if !sampleBridges(link.timestamp, active: tickReorder(link.timestamp)) { setDisplayLink(false) }
+    display(at: link.timestamp)
+  }
+
+  fileprivate func display(at time: Double) {
+    setDisplayLink(sampleBridges(time, active: tickReorder(time)))
   }
 
   private func sampleBridges(_ time: Double, active: Bool) -> Bool {
@@ -221,6 +236,7 @@ final class GestureSessionHost {
   }
 
   func close() {
+    NotificationCenter.default.removeObserver(self)
     deadlineTimer?.invalidate()
     deadlineTimer = nil
     setDisplayLink(false)
@@ -537,7 +553,11 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       if state == .possible { state = .failed }
     }
     if state != .possible && state != .failed {
-      if sampleAndApply(now: latestTime) { hostSession.setDisplayLink(true) }
+      if phase >= 2 && UIAccessibility.isReduceMotionEnabled {
+        hostSession.display(at: latestTime)
+      } else if sampleAndApply(now: latestTime) {
+        hostSession.setDisplayLink(true)
+      }
       hostSession.drainHaptics()
     }
     hostSession.drainCommits()

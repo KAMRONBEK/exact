@@ -15,6 +15,8 @@ pub struct Fixture {
     pub key: Ed25519KeyPair,
     pub envelope: BinaryEnvelope,
     pub embedded: EmbeddedBundle,
+    /// The last sequence whose content the binary already has.
+    pub targets_floor: u64,
 }
 
 pub struct Signed {
@@ -81,6 +83,7 @@ impl Fixture {
                 schema: schema(),
                 assets: std::sync::Arc::new(BTreeMap::new()),
             },
+            targets_floor: 0,
         }
     }
 
@@ -119,7 +122,7 @@ impl Fixture {
             timestamp_seq_floor: 0,
             timestamp_sha256: None,
             timestamp_floor_keys: None,
-            targets_seq_floor: 0,
+            targets_seq_floor: self.targets_floor,
             targets_sha256: [0; 32],
             time_floor: 0,
         }

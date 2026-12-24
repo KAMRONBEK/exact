@@ -407,6 +407,10 @@ func setNode(
   }
 }
 
+func rowRasterNeedsImageView(_ view: SessionView, _ snapshot: Snapshot, _ id: UInt32) -> Bool {
+  id == 6
+}
+
 func collectRasterHostViews(in root: UIView) -> [RasterRowHostView] {
   var result: [RasterRowHostView] = []
   func walk(_ v: UIView) {
@@ -958,6 +962,18 @@ struct RowRasterHostSimTests {
     (view.views[3], view.views[4]) = originals
     view.views[2] = saved
 
+    // A new image policy can keep the node generation while invalidating the old pixels.
+    let host = RowRasterHost.ensure(on: view)
+    let scene = view.snapshot!
+    let rect = CGRect(x: 0, y: 0, width: 80, height: 80)
+    setNode(5, kind: .box, frame: rect, parent: 2)
+    test_scene_set_node(6, 1, imageKind, 0, 0, 0, 80, 80, 5, 0, nil)
+    let thumb = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { $0.fill(rect) }
+    host.warmDecodedImages[5] = [6: (1, thumb.cgImage!, .fill, 0)]
+    let captured = host.captureRowIfEligible(
+      rowId: 5, rowNode: scene.node(5)!, view: view, snapshot: scene, scale: 1)
+    check(captured == nil, "cache-only row reused a smaller bitmap after a resize")
+
     // 5. Dispose tears down RowRasterHost cleanly.
     view.dispose()
     check(RowRasterHost.attached(to: view) == nil, "SessionView.dispose must detach RowRasterHost")
@@ -987,7 +1003,14 @@ fn build_simulator_binary(dir: &Path) -> Result<PathBuf> {
         fs::read_to_string(root().join("apple/swift/App.swift")).map_err(|e| e.to_string())?;
     fs::write(&app_swift_copy, app_src.replacen("@main\n", "", 1)).map_err(|e| e.to_string())?;
     fs::write(&stub_c, STUB_C).map_err(|e| e.to_string())?;
-    fs::write(&harness_swift, HARNESS_SWIFT).map_err(|e| e.to_string())?;
+    fs::write(
+        &harness_swift,
+        HARNESS_SWIFT.replace(
+            "imageKind",
+            &(exact_scene_images::Kind::Image as u32).to_string(),
+        ),
+    )
+    .map_err(|e| e.to_string())?;
     fs::write(dir.join("hello.plan"), b"stub").map_err(|e| e.to_string())?;
 
     let sdk_out = Command::new("xcrun")

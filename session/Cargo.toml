@@ -7,11 +7,11 @@ license.workspace = true
 publish = false
 
 [dependencies]
+tzdb = { version = "0.7.4", default-features = false }
 base64 = "0.23"
 png = "0.18"
 ureq = { version = "=3.5.2", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
-chrono-tz = "0.10"
 exact-origin-state = { path = "../engine/origin-state" }
 exact-style = { path = "../engine/style" }
 exact-style-api = { path = "../engine/style/api" }

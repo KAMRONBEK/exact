@@ -225,7 +225,11 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
       storage.addAttributes([.foregroundColor: NSColor.clear, .markdownRule: true], range: range)
     }
     storage.endEditing()
-    if copy == nil { area.typingAttributes = base }
+    if copy == nil {
+      var typing = base
+      keepMacTypingStyle(area, &typing)
+      area.typingAttributes = typing
+    }
   }
 
   func handle(_ event: NSEvent) -> Bool {

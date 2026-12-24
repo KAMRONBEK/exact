@@ -8,7 +8,7 @@ internal const val LAYOUT_PANS = false
 internal fun hasLayoutPan(scene: SceneState, nodeId: Int, root: Int, dx: Float, dy: Float) = false
 internal typealias CanvasHitState = Any
 internal typealias CanvasGestureState = CanvasTouchOrigin
-internal typealias CanvasPanState = ShadowHost
+internal typealias CanvasPanState = HitSlopHost
 
 internal fun SceneState.interruptPan() {}
 internal fun SceneState.retireChangedPan(removed: IntArray, renewed: IntArray) {}

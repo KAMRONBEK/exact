@@ -1,11 +1,11 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -809,7 +809,7 @@
-             trust.root_bytes.clone_from(&self.bootstrap.root_bytes);
+@@ -832,7 +832,7 @@
+             trust.targets_sha256 = [0; 32];
          }
          let time_floor = boot.bootstrap_time_floor.max(self.bootstrap.time_floor);
--        if upgrade_root || trust.time_floor < time_floor {
-+        if upgrade_root {
+-        if upgrade_root || upgrade_targets || trust.time_floor < time_floor {
++        if upgrade_root || upgrade_targets {
              trust.time_floor = trust.time_floor.max(time_floor);
              self.write_trust(&trust)?;
          }

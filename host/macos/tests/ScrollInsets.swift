@@ -51,13 +51,8 @@ final class Snapshot {
   /// Each row belongs to the node generation that published it: a new mount has its own planner.
   var placements: [UInt32: (generation: UInt32, row: ExactSceneScrollPlacement)] = [:]
   var refresh: ExactSceneRefresh?
-  func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
-    if table == .refresh { return refresh as? T }
-    if table == .chrome { return ExactSceneChrome(scroll: 8) as? T }
-    guard table == .scrollplacement, let held = placements[id], held.generation == generation
-    else { return nil }
-    return held.row as? T
-  }
+  var groupInert = false
+  var pin = (enabled: true, name: "Pin")
   func node(_ id: UInt32) -> ExactSceneNode? {
     let rect = frames[id] ?? .zero
     if id == 34 { return (SceneFlag.nativeHover, generation, rect, rect.minX, rect.minY) }
@@ -67,7 +62,6 @@ final class Snapshot {
     )
   }
   func place(_ id: UInt32) -> Int? { Int(id) }
-  func inert(_ id: UInt32) -> Bool { false }
 }
 func appListPlacementRow(_ snapshot: Snapshot?, _ id: UInt32) -> ExactSceneScrollPlacement? {
   snapshot?.row(id, .scrollplacement)
@@ -116,6 +110,7 @@ final class SessionView: NSView {
   var rowRecycleAllowed = false
   var scrollReportsStorage: AnyObject?
   var deferredWrites = MacDeferredWrites()
+  var swipePresentation = MacSwipe.Presentation()
   let scrollGeometry = RecordingScrollGeometry()
   var hoveredNode: UInt32?
   var snapshot: Snapshot? = Snapshot()
@@ -1496,5 +1491,5 @@ MainActor.assumeIsolated {
   precondition(heading.frame == retired)
   checkHeaderTransfer()
   checkNestedWheels(in: root)
-  checkRefresh(in: root)
+  checkRowGestures(in: root)
 }

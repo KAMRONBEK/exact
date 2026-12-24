@@ -1,0 +1,16 @@
+use PushSubscription, subscribePush, unsubscribePush, PushEvent, pushEvents from "@exact/notifications"
+
+component App:
+  resource alert = pushEvents() as shape PushEvent
+  mutation registered as shape PushSubscription
+  derive hasToken = match registered { case some(sub) => sub.token != "", case none => false }
+  action enable:
+    send registered = subscribePush()
+  action disable:
+    unsubscribePush()
+  view:
+    column:
+      button "Enable alerts" press=enable
+      button "Stop alerts" press=disable
+      text (failed(registered) ? "Failed" : hasToken ? "Token received" : "Ready")
+      text `${alert.kind} ${alert.title}`

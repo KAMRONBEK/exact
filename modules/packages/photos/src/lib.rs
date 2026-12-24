@@ -281,6 +281,7 @@ pub fn schema() -> ModuleSchema {
                 callbacks: vec![],
                 durable: None,
                 grants: vec![],
+                read_only: false,
                 requires_user_activation: true,
                 requires_foreground: true,
                 doc: "Present permissionless OS photo and video picker.".into(),
@@ -307,6 +308,7 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "photos.library".into(),
                 }],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Query images and videos from the device photo library.".into(),

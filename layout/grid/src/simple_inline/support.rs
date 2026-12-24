@@ -785,10 +785,10 @@ pub(super) fn upper_min_content_inline(
     depth: u8,
 ) -> Option<LayoutUnit> {
     let s = info.style;
+    // A height, or padding and borders that make one, gives a width by the ratio.
     let ratio_neutral = s.aspect_ratio.is_none()
-        || (s.size[1] == LengthValue::Auto
-            && s.min_size[1] == LengthValue::Auto
-            && s.max_size[1] == LengthValue::Auto);
+        || [s.size[1], s.min_size[1], s.max_size[1]] == [LengthValue::Auto; 3]
+            && box_edges(s, None, tree.calc_table()).ok()?[1] == LayoutUnit::ZERO;
     let one_column = matches!(s.display, Display::Grid | Display::GridLanes);
     let solvable = match s.display {
         Display::Block => true,
@@ -897,6 +897,7 @@ pub(super) fn exact_intrinsic_inline(
         || s.writing != Writing::default()
         || s.aspect_ratio.is_some()
         || s.block.is_some()
+        || s.uses_intrinsic_keyword(0)
         || info.has_text
         || info.deps.nan_lengths != 0
         || s.size[0].reads_basis(calc)
@@ -944,11 +945,10 @@ pub(super) fn exact_intrinsic_inline(
         if cs.display == Display::None || !in_flow(cs) {
             continue;
         }
-        if cs.uses_intrinsic_keyword(0)
-            || (is_row
-                && (cs.flex_basis != LengthValue::Auto
-                    || cs.flex_item_keywords != FlexItemKeywords::default()
-                    || cs.flex_grow != 0. && cs.flex_shrink == 0.))
+        if is_row
+            && (cs.flex_basis != LengthValue::Auto
+                || cs.flex_item_keywords != FlexItemKeywords::default()
+                || cs.flex_grow != 0. && cs.flex_shrink == 0.)
             || cs
                 .margin
                 .iter()

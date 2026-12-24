@@ -84,3 +84,104 @@ fn an_item_that_spans_one_row_less_takes_its_height_from_the_next_row() {
         assert_fresh(node(s, items.into()), &[Edit::Style(1, height(10.))]);
     }
 }
+
+/// The baseline of a row is that of the item aligned to its baseline, or else of its first or
+/// last item.
+#[test]
+fn an_item_that_leaves_the_baseline_no_longer_gives_the_grid_its_own() {
+    let plain = style(Display::Block);
+    let styles = [AlignSelf::Baseline, AlignSelf::LastBaseline].map(|align| {
+        let (mut own, mut in_grid) = (plain.clone(), plain.clone());
+        own.align_self = align;
+        in_grid.grid_item.align_self = GridAlignment::Standard(align);
+        [own, in_grid]
+    });
+    for aligned in styles.into_iter().flatten() {
+        let item = |i| match i {
+            5 => text(plain.clone(), 1),
+            _ => node(plain.clone(), vec![]),
+        };
+        let edits = [&aligned, &plain, &aligned, &plain].map(|s| Edit::Style(5, s.clone()));
+        // The place of the text beside the grid shows the baseline.
+        for align in [AlignItems::Baseline, AlignItems::LastBaseline] {
+            let mut row = style(Display::Flex);
+            row.align_items = align;
+            let mut s = grid(Display::Grid, 3);
+            s.size[0] = px(240.);
+            let grid = node(s, (0..6).map(item).collect());
+            let root = node(row, vec![grid, text(plain.clone(), 1)]);
+            assert_fresh(root, &edits);
+        }
+    }
+}
+
+/// Its rows give a box with a ratio a width, and so the columns, once its height is definite.
+#[test]
+fn a_grid_that_stretches_a_ratio_has_no_natural_height() {
+    let mut ratio = style(Display::Block);
+    ratio.aspect_ratio = Some(AspectRatio::new(3., 1.));
+    for (item, natural) in [(style(Display::Block), true), (ratio, false)] {
+        let mut tree = SimpleTree::default();
+        let s = grid(Display::Grid, 2);
+        let grid = tree.insert(None, s.clone());
+        tree.insert(Some(grid), item);
+        let arena = FragmentArena::default();
+        assert_eq!(natural_height_item(&tree, &arena, grid, &s), natural);
+    }
+}
+
+/// The widest text of the first column gets shorter. A box as wide as the longest word of its text
+/// does not hold the column at 120, though that text is 120 wide in one line. The columns are 80
+/// each, as in Chromium.
+#[test]
+fn a_box_as_wide_as_its_longest_word_does_not_hold_its_column() {
+    let mut s = BoxStyle {
+        size: [px(160.), LengthValue::Auto],
+        ..style(Display::Grid)
+    };
+    s.grid.columns = vec![GridTrackSize::Auto; 2];
+    let word = sized(
+        LengthValue::Keyword(SizeKeyword::MinContent),
+        LengthValue::Auto,
+    );
+    let limited = BoxStyle {
+        max_size: [
+            LengthValue::Keyword(SizeKeyword::MinContent),
+            LengthValue::Auto,
+        ],
+        ..style(Display::Block)
+    };
+    for word in [word, limited] {
+        let items = vec![
+            node(word, vec![text(style(Display::Block), 3)]),
+            text(style(Display::Block), 1),
+            text(style(Display::Block), 3),
+            text(style(Display::Block), 1),
+        ];
+        assert_fresh(node(s.clone(), items), &[Edit::Text(4, 1)]);
+    }
+}
+
+/// `align-content` puts space before the first row and between the rows, so an edited row
+/// alone in its row starts where the browsers have it, not at the edge or a gap from the next.
+#[test]
+fn an_edited_row_stays_where_align_content_puts_it() {
+    for align in [
+        AlignContent::End,
+        AlignContent::Center,
+        AlignContent::SpaceBetween,
+        AlignContent::SpaceEvenly,
+    ] {
+        for size in [[px(200.), LengthValue::Auto], [LengthValue::Auto, px(200.)]] {
+            let mut rows = grid(Display::Grid, 1);
+            rows.align_content = align;
+            [rows.size[1], rows.min_size[1]] = size;
+            rows.grid.rows = vec![GridTrackSize::Length(px(20.)); 5];
+            let item = || node(style(Display::Block), vec![text(style(Display::Block), 1)]);
+            let tree = node(rows, (0..5).map(|_| item()).collect());
+            for row in 0..5 {
+                assert_fresh(block(vec![tree.clone()]), &[Edit::Text(3 + 2 * row, 30)]);
+            }
+        }
+    }
+}

@@ -100,6 +100,18 @@ impl Step {
         let leading = steps.iter().take_while(|s| crate::is_launch(s)).count();
         steps.split_at(leading)
     }
+
+    /// The URL, or the start of one, that a fetch or request step matches.
+    pub fn address_mut(&mut self) -> Option<&mut String> {
+        match self {
+            Step::AnswerFetch { prefix, .. }
+            | Step::FailFetch { prefix, .. }
+            | Step::PassFetch { prefix, .. } => Some(prefix),
+            Step::ExpectFetch { assertion, .. } => Some(&mut assertion.prefix),
+            Step::ExpectRequest { url, .. } => Some(url),
+            _ => None,
+        }
+    }
 }
 
 /// The right side of a comparison in viewport points.

@@ -106,18 +106,25 @@ fn case_mappings_are_full_and_bounded_before_they_allocate() {
 
 #[test]
 fn a_calendar_count_completes_when_the_later_day_reaches_the_earlier() {
-    for (from, to, months, expected) in [
-        ("2024-02-29", "2025-02-28", false, Some(0)),
-        ("2024-02-29", "2025-03-01", false, Some(1)),
-        ("2024-01-31", "2024-03-01", true, Some(1)),
-        ("2026-06-14", "1990-06-15", false, Some(-35)),
-        ("0000-01-01", "9999-12-31", true, Some(119_999)),
-        ("2023-02-29", "2024-01-01", false, None),
-        ("2024-1-01", "2024-01-01", true, None),
-        (" 2024-01-01", "2024-01-01", true, None),
-        ("2024-13-01", "2024-01-01", true, None),
+    use CalendarUnit::*;
+    for (from, to, unit, expected) in [
+        ("2026-03-07", "2026-03-09", Days, Some(2)),
+        ("2026-03-09", "2026-03-07", Days, Some(-2)),
+        ("2028-02-28", "2028-03-01", Days, Some(2)),
+        ("2026-03-07", "2026-03-07", Days, Some(0)),
+        ("0000-01-01", "9999-12-31", Days, Some(3_652_424)),
+        ("2026-02-30", "2026-03-09", Days, None),
+        ("2024-02-29", "2025-02-28", Years, Some(0)),
+        ("2024-02-29", "2025-03-01", Years, Some(1)),
+        ("2024-01-31", "2024-03-01", Months, Some(1)),
+        ("2026-06-14", "1990-06-15", Years, Some(-35)),
+        ("0000-01-01", "9999-12-31", Months, Some(119_999)),
+        ("2023-02-29", "2024-01-01", Years, None),
+        ("2024-1-01", "2024-01-01", Months, None),
+        (" 2024-01-01", "2024-01-01", Months, None),
+        ("2024-13-01", "2024-01-01", Months, None),
     ] {
-        assert_eq!(calendar_diff(from, to, months), expected, "{from} {to}");
+        assert_eq!(calendar_diff(from, to, unit), expected, "{from} {to}");
     }
     assert_eq!(iso_date("2024-02-29"), Some((2024, 2, 29)));
     assert_eq!(iso_date("2100-02-29"), None);
@@ -125,6 +132,22 @@ fn a_calendar_count_completes_when_the_later_day_reaches_the_earlier() {
     for input in ["2024-04-31", "20é-06-10", "2024-0/-10", "2024-01-1:"] {
         assert_eq!(iso_date(input), None, "{input}");
     }
+}
+
+#[test]
+fn calendar_days_round_trip_through_the_full_date_range() {
+    use CalendarUnit::*;
+    for year in 0..10000 {
+        let start = format!("{year:04}-03-01");
+        let n = (year * 137 + 365) % 731 - 365;
+        let key = calendar_add(&start, n as f64, Days).unwrap();
+        assert_eq!(calendar_diff(&start, &key, Days), Some(n));
+    }
+    for n in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, f64::MAX, 0.5] {
+        assert_eq!(calendar_add("2028-02-29", n, Years), None);
+    }
+    assert_eq!(calendar_add("0000-01-01", -1.0, Months), None);
+    assert_eq!(calendar_add("9999-12-31", 1.0, Years), None);
 }
 
 #[test]

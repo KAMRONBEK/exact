@@ -592,3 +592,38 @@ component Panel
         "scoped release page must keep `regionCache`"
     );
 }
+
+#[test]
+fn params_lists_a_path_parameter_over_the_whole_stack() {
+    let source = r#"routes nav:
+  home "/":
+    play "/g/:code":
+      clue "/g/:code/c/:clue"
+component App:
+  derive codes = params(nav, "code").join("+")
+  derive clues = params(nav, "clue").join("+")
+  view:
+    main navigationKey=`${top(nav).id}`:
+      text `${codes} ${clues}`
+"#;
+    crate::expr_tests::build(source).unwrap();
+    let compiled = contract::compile(source).unwrap();
+    let plan = Plan::new(&compiled);
+    let read = |derive: usize| {
+        let body = plan.derives[derive].body;
+        crate::expr::lower(&plan, body, &crate::expr::Scope::default()).unwrap()
+    };
+    let entry = |url: &str, values: &str| format!("[1,'',{url:?},'home',{values},'']");
+    let output = crate::tests::bun::run(&format!(
+        "const nav={{stack:[{},{},{}]}};\n\
+         const read=[{},{}].join();\n\
+         if(read!=='abc+abc,9')throw Error(read);",
+        entry("/", "['','']"),
+        entry("/g/abc", "['abc','']"),
+        entry("/g/abc/c/9", "['abc','9']"),
+        read(0),
+        read(1),
+    ));
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{error}");
+}

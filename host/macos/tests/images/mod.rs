@@ -18,7 +18,7 @@ fn check_app_files(program: &str) -> std::process::Output {
 #[test]
 #[ignore = "compiles the AppKit image loader once for each seeded mutation"]
 fn seeded_app_image_files_are_read_afresh_inside_their_roots() {
-    let mut program = exact_apple_tool::build::image_data_swift(false);
+    let mut program = exact_apple_tool::build::image_loader_swift(false, false);
     program.push_str(concat!(
         include_str!("../../../../apple/image-pipeline/ExactAppFiles.swift"),
         include_str!("../../../../apple/image-pipeline/ImagePixels.swift"),

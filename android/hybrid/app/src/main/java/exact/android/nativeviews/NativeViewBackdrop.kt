@@ -848,8 +848,8 @@ private fun collectSubtreeBackdropShapes(
             } else {
                 val cl = if (n.isScrollable) 0f else n.clipX
                 val ct = if (n.isScrollable) 0f else n.clipY
-                val cr = if (n.isScrollable) n.shownWidth else n.clipX + n.clipW
-                val cb = if (n.isScrollable) effH else n.clipY + n.clipH
+                val cr = if (n.isScrollable) n.shownWidth else n.clipX + n.shownClipW
+                val cb = if (n.isScrollable) effH else n.clipY + n.shownClipH
                 ncl = max(ncl, rel.tx + rel.a * cl)
                 nct = max(nct, rel.ty + rel.d * ct)
                 ncr = min(ncr, rel.tx + rel.a * cr)

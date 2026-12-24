@@ -25,6 +25,9 @@ private final class SelectionSearchField: UISearchTextField, SelectionEditor {
   override var isFirstResponder: Bool { active }
 }
 
+extension SearchEvents {
+  func syncSearchControls(_ host: SessionView, _ bar: UISearchBar, _ scene: Snapshot) {}
+}
 private typealias SearchListOrigin = Never
 private func hatchFace(_ host: SessionView, _ id: UInt32, replacing: UIView) {}
 private func revealSearchResults(_ host: SessionView, _ bar: UISearchBar) {}

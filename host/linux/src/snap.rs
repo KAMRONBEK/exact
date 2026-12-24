@@ -12,36 +12,73 @@ impl Stops {
         self.areas.is_empty()
     }
 
+    /// The length of the port inside its `scroll-padding`.
+    fn room(&self, page: f64) -> f64 {
+        (page - self.padding[0] - self.padding[1]).max(0.)
+    }
+
+    /// Where one area rests in the port when the port is nearest to `value`.
+    fn rest(
+        &self,
+        &(start, size, align): &(f64, f64, u8),
+        value: f64,
+        page: f64,
+        upper: f64,
+    ) -> Option<f64> {
+        let start = start - self.padding[0];
+        let excess = size - self.room(page);
+        let at = if excess > 0. {
+            value.clamp(start, start + excess)
+        } else {
+            match align {
+                1 => start,
+                2 => start + excess,
+                3 => start + excess / 2.,
+                _ => return None,
+            }
+        };
+        Some(at.clamp(0., (upper - page).max(0.)))
+    }
+
     // Same range projection and tie break as the native SnapAreas reader.
     pub fn destination(&self, value: f64, page: f64, upper: f64) -> f64 {
-        let [before, after] = self.padding;
         let mut best = value;
         let mut distance = f64::INFINITY;
-        for &(start, size, align) in &self.areas {
-            let start = start - before;
-            let excess = size - (page - before - after).max(0.);
-            let candidate = if excess > 0. {
-                value.clamp(start, start + excess)
-            } else {
-                match align {
-                    1 => start,
-                    2 => start + excess,
-                    3 => start + excess / 2.,
-                    _ => continue,
-                }
-            }
-            .clamp(0., (upper - page).max(0.));
+        for area in &self.areas {
+            let Some(candidate) = self.rest(area, value, page, upper) else {
+                continue;
+            };
             let d = (candidate - value).abs();
             if d < distance || (d == distance && candidate < best) {
                 best = candidate;
                 distance = d;
             }
         }
-        if self.mandatory || distance <= page / 3. {
+        if self.mandatory || distance <= self.room(page) / 3. {
             best
         } else {
             value
         }
+    }
+
+    /// Where a step from `from` to `wanted` rests. A step that would fall back goes on to the
+    /// next stop, or to the first place that no stop holds. There can be neither.
+    #[cfg(feature = "pointing")]
+    pub fn step(&self, from: f32, wanted: f32, page: f64, upper: f64) -> Option<f32> {
+        let forward = wanted > from;
+        let ahead = |at: f64| Some(at as f32).filter(|at| (*at > from) == forward && *at != from);
+        let rest = self.destination(wanted.into(), page, upper);
+        if let Some(rest) = ahead(rest) {
+            return Some(rest);
+        }
+        let way = if forward { 1. } else { -1. };
+        let free = rest + way * ((self.room(page) / 3.).floor() + 1.);
+        let free = self.destination(free.clamp(0., (upper - page).max(0.)), page, upper);
+        let next = |area| self.rest(area, -way * f64::INFINITY, page, upper);
+        let places = self.areas.iter().filter_map(next).chain([free]);
+        places
+            .filter_map(ahead)
+            .min_by(|a, b| (a - from).abs().total_cmp(&(b - from).abs()))
     }
 }
 

@@ -163,10 +163,18 @@ impl InlinePhase for ClampedParagraph {
         scan: &mut ScanText<'_>,
     ) -> InlineStep {
         let paragraph = &mut self.0;
-        if paragraph.emit.is_none() && paragraph.committed == self.1.get() as usize {
+        // A word of a hidden line counts for the least width, up to the widest line shown.
+        let least = frame.intrinsic() && paragraph.min_pass;
+        let last = !least && paragraph.committed == self.1.get() as usize;
+        if last && paragraph.emit.is_none() {
             return paragraph.finish_pass(frame, ctx);
         }
-        paragraph.step(frame, ctx, budget, scan)
+        let step = paragraph.step(frame, ctx, budget, scan);
+        if least {
+            let sizes = &mut frame.intrinsics;
+            sizes.min_content = sizes.min_content.min(sizes.max_content);
+        }
+        step
     }
 }
 
@@ -1048,28 +1056,19 @@ impl Paragraph {
                 } else {
                     self.committed += 1;
                     if f.intrinsic() {
-                        let width = if self.min_pass {
-                            p.minimum_line_width(&line)
-                        } else {
-                            line.max_content_used
-                        };
                         let indent = if self.committed == 1 {
                             p.settings.indent
                         } else {
                             Z
                         };
-                        if !self.min_pass {
-                            let float_width = self.inline_line_float_width(
-                                ctx,
-                                line.source.start,
-                                line.source.end,
-                                !line.forced,
-                            );
-                            self.intrinsic_width =
-                                self.intrinsic_width.max(indent + width + float_width);
+                        let width = if self.min_pass {
+                            p.minimum_line_width(&line)
                         } else {
-                            self.intrinsic_width = self.intrinsic_width.max(indent + width);
-                        }
+                            let [from, to] = [line.source.start, line.source.end];
+                            line.max_content_used
+                                + self.inline_line_float_width(ctx, from, to, !line.forced)
+                        };
+                        self.intrinsic_width = self.intrinsic_width.max(indent + width);
                     } else {
                         #[cfg(debug_assertions)]
                         {
@@ -1175,15 +1174,13 @@ impl Paragraph {
         include_end: bool,
     ) -> U {
         let dir = ctx.tree.style(ctx.node).writing.direction;
-        let mut run = if self.committed <= 1 {
-            core::mem::take(&mut self.leading_float_run)
+        let (mut run, mut peak) = if self.committed <= 1 {
+            (
+                core::mem::take(&mut self.leading_float_run),
+                core::mem::take(&mut self.leading_float_peak),
+            )
         } else {
-            [Z; 2]
-        };
-        let mut peak = if self.committed <= 1 {
-            core::mem::take(&mut self.leading_float_peak)
-        } else {
-            Z
+            ([Z; 2], Z)
         };
         peak = peak.max(run[0] + run[1]);
         let mut next = 0usize;
@@ -1226,12 +1223,8 @@ impl Paragraph {
 
     fn finish_pass(&mut self, f: &mut MeasuredBlockFrame, ctx: &StepContext<'_>) -> InlineStep {
         if f.intrinsic() && !self.min_pass {
-            if self.committed == 0 {
-                // Paragraph produced no lines (e.g. only floats or collapsible space):
-                // flush any leading + inline floats without text.
-                let float_width = self.inline_line_float_width(ctx, 0, usize::MAX, true);
-                self.intrinsic_width = self.intrinsic_width.max(float_width);
-            } else if !self.inline_floats.is_empty() {
+            // Floats after the last line, or all floats of a paragraph without lines.
+            if self.committed == 0 || !self.inline_floats.is_empty() {
                 let float_width = self.inline_line_float_width(ctx, 0, usize::MAX, true);
                 self.intrinsic_width = self.intrinsic_width.max(float_width);
             }

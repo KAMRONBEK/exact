@@ -147,6 +147,10 @@ fn render(config: &MacosAppConfig, has_bundled_fonts: bool, menus: &str) -> Resu
     let window = &config.window;
     flag(&mut xml, "keepRunning", window.keep_running, "    ");
     flag(&mut xml, "compactToolbar", window.compact_toolbar, "    ");
+    flag(&mut xml, "hiddenTitle", window.hidden_title, "    ");
+    if let Some([light, dark]) = window.background {
+        writeln!(xml, "    <key>background</key>\n    <array><integer>{light}</integer><integer>{dark}</integer></array>").unwrap();
+    }
     for (key, value) in window.dimensions() {
         writeln!(xml, "    <key>{key}</key>\n    <real>{value}</real>").unwrap();
     }

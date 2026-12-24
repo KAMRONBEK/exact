@@ -91,7 +91,7 @@ pub struct IndexTables {
     pub(super) root_children: Box<[PackedSite]>,
     pub(super) children_by_parent: ChildLists,
     pub(super) children_by_arm: ChildLists,
-    pub(super) each_by_parent: HashMap<NodesId, RegionsId>,
+    pub(super) window_regions: HashMap<NodesId, RegionsId>,
     pub(super) slots_by_owner: HashMap<ArmsId, Box<[SlotsId]>>,
     /// Immutable root derives (read no slots, resources, mutations, frames, or clock).
     pub(super) is_const_derive: Box<[bool]>,
@@ -144,7 +144,7 @@ impl IndexTables {
         let mut root_items = Vec::new();
         let mut parent_entries = Vec::with_capacity(plan.nodes.len());
         let mut arm_entries = Vec::new();
-        let mut each_by_parent = HashMap::new();
+        let mut window_regions = HashMap::new();
         let mut push = |parent: Option<NodesId>, arm: Option<ArmsId>, order: u32, item| {
             let item = PackedSite::new(item).expect("Format 7 limits table indices to 24 bits");
             if let Some(p) = parent {
@@ -163,9 +163,9 @@ impl IndexTables {
             if plan.is_component_region(rid) {
                 continue;
             }
-            if r.kind == RegionKind::Each {
-                if let Some(p) = r.parent {
-                    each_by_parent.entry(p).or_insert(rid);
+            if let (RegionKind::Each, Some(parent)) = (r.kind, r.parent) {
+                if exact_core_plan::lists::enabled(&plan, parent) {
+                    window_regions.entry(parent).or_insert(rid);
                 }
             }
             push(r.parent, r.arm, r.order, Site::Branch(rid.0));
@@ -223,7 +223,7 @@ impl IndexTables {
             root_children,
             children_by_parent,
             children_by_arm,
-            each_by_parent,
+            window_regions,
             slots_by_owner,
             is_const_derive: is_const_derive.into_boxed_slice(),
             lookups,

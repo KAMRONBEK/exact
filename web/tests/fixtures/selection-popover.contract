@@ -2,6 +2,9 @@ component App:
   state count = 0
   action record:
     count = count + 1
+  action finish(value: string, event: CompositionEvent):
+    if event.data != "":
+      count = count + 1
   action selected(event: InputEvent):
     count = event.selectionEnd
   action toggled(event: ToggleEvent):
@@ -9,7 +12,7 @@ component App:
   view:
     column:
       text count
-      textarea aria-label="Text" select=selected selectionchange=selected
+      textarea aria-label="Text" select=selected selectionchange=selected compositionend=finish
       scroll height=100 scrollend=record:
         view height=300
       column popover="auto" toggle=toggled:

@@ -48,10 +48,15 @@ pub(crate) fn configured(
     Some(([btn_style, size], source.buttons()?.clone()))
 }
 
+/// The other titles the button can show, one to a line. A product whose app names none
+/// stores nothing.
+type Titles = [Option<Rc<str>>; SIZING_TITLES as usize];
+
 pub(crate) struct ButtonLeaf {
     metrics: Rc<ButtonMetrics>,
     configuration: [u32; 2],
     title: String,
+    titles: Titles,
     symbol: [i32; 2],
     pub(crate) first_line: Cell<i32>,
 }
@@ -61,6 +66,7 @@ impl ButtonLeaf {
         configuration: [u32; 2],
         metrics: Rc<ButtonMetrics>,
         title: String,
+        titles: Option<Rc<str>>,
         symbol: Option<(f32, f32)>,
     ) -> Self {
         let (width, height) = symbol.unwrap_or_default();
@@ -68,6 +74,7 @@ impl ButtonLeaf {
             metrics,
             configuration,
             title,
+            titles: core::array::from_fn(|_| titles.clone()),
             symbol: [width, height].map(|v| point_units(v).unwrap_or_default()),
             first_line: Cell::default(),
         }
@@ -77,21 +84,44 @@ impl ButtonLeaf {
         configuration: [u32; 2],
         metrics: Rc<ButtonMetrics>,
         title: String,
+        titles: Option<Rc<str>>,
         symbol: Option<(f32, f32)>,
     ) -> Result<Self, String> {
-        let leaf = Self::new(configuration, metrics, title, symbol);
-        if leaf.receipt(None).is_ok() {
+        let leaf = Self::new(configuration, metrics, title, titles, symbol);
+        if leaf.face(None).is_ok() {
             Ok(leaf)
         } else {
             Err(leaf.title)
         }
     }
 
-    fn receipt(&self, width: Option<i32>) -> Result<Measurement, LeafFailure> {
+    /// The face of the title, grown to the largest one that a listed title needs. The title
+    /// stays centred in it.
+    fn face(&self, width: Option<i32>) -> Result<Measurement, LeafFailure> {
+        let mut face = self.receipt(&self.title, width)?;
+        if !SIZING_TITLES {
+            return Ok(face);
+        }
+        let own = face.height;
+        for title in self
+            .titles
+            .iter()
+            .flatten()
+            .flat_map(|t| reservation::titles(t))
+        {
+            let other = self.receipt(title, width)?;
+            face.width = face.width.max(other.width);
+            face.height = face.height.max(other.height);
+        }
+        face.baseline += (face.height - own) / 2;
+        Ok(face)
+    }
+
+    fn receipt(&self, title: &str, width: Option<i32>) -> Result<Measurement, LeafFailure> {
         self.metrics
             .button_receipt(ButtonRequest {
                 configuration: self.configuration,
-                title: &self.title,
+                title,
                 symbol: self.symbol,
                 width,
             })
@@ -114,10 +144,10 @@ impl MeasureLeaf for ButtonLeaf {
 
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
         let u = LayoutUnit::from_raw;
-        let natural = self.receipt(None)?;
-        let minimum = self.receipt(Some(0))?;
+        let natural = self.face(None)?;
+        let minimum = self.face(Some(0))?;
         let offered = match known[0] {
-            Some(width) if width.raw() < natural.width => self.receipt(Some(width.raw()))?,
+            Some(width) if width.raw() < natural.width => self.face(Some(width.raw()))?,
             _ => natural,
         };
         let height = known[1].unwrap_or(u(offered.height));

@@ -795,7 +795,7 @@ struct ProbeMain {
 "#;
     fs::write(dir.join("Harness.swift"), harness_swift).map_err(|e| e.to_string())?;
 
-    let test_ids_path = root().join("apple/swift/TestIdentifiers.swift");
+    let test_ids_path = root().join("apple/accessibility/TestIdentifiers.swift");
     let test_ids_src = fs::read_to_string(&test_ids_path).map_err(|e| e.to_string())?;
     let seed_raw_anchor = "container.automationElements = children.map {\n        if let view = container as? UIView { return containerAutomationList(view, $0) }\n        return viewlessAutomationList(\n          self as UIView, container, $0, modal: modal, publishes: isPublishedUntaggedContainer)\n      }";
     assert!(
@@ -948,7 +948,7 @@ struct ProbeMain {
         args.push(dir.join("SceneAccessibility.swift").display().to_string());
         args.push(
             root()
-                .join("apple/swift/Accessibility.swift")
+                .join("apple/accessibility/Accessibility.swift")
                 .display()
                 .to_string(),
         );
@@ -1086,7 +1086,7 @@ struct ProbeMain {
                 dir.join("Scene.swift").display().to_string(),
                 dir.join("SceneAccessibility.swift").display().to_string(),
                 root()
-                    .join("apple/swift/Accessibility.swift")
+                    .join("apple/accessibility/Accessibility.swift")
                     .display()
                     .to_string(),
                 test_ids_path.display().to_string(),

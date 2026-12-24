@@ -31,7 +31,13 @@ pub(crate) fn platforms(plan: &Plan) -> bool {
 pub(crate) fn omit_unread_viewport(plan: &mut exact_plan::Plan) {
     use exact_plan::Operand;
     let mut bodies = std::collections::BTreeSet::new();
-    if crate::viewport_pointer::declared(plan) {
+    // Lowered comparisons remain in the bytecode pool after their bindings
+    // become literals. Only a reachable read needs a viewport subscription.
+    if plan
+        .resources
+        .iter()
+        .any(|r| plan.str(r.source) == exact_plan_analysis::viewport::SOURCE)
+    {
         plan.each_code(&mut |body| {
             bodies.insert((body.offset, body.len));
         });

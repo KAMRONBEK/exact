@@ -38,7 +38,10 @@ private struct PendingImageLoad {
 /// Linked only when a plan binds `load` or `error` on an `Image` node.
 @MainActor
 final class ImageLoadHost {
-  private var delivered: [UInt32: ImageLoadIdentity] = [:]
+  private var delivered:
+    [UInt32: (
+      identity: ImageLoadIdentity, event: CacheOnlyField<SceneNativeEvent>
+    )] = [:]
   private var pending: [UInt32: PendingImageLoad] = [:]
   private var flushPosted = false
   private enum Phase { case applying, accepted, refused }
@@ -68,7 +71,7 @@ final class ImageLoadHost {
   ) {
     guard let host = attached(to: view) else { return }
     let identity = ImageLoadIdentity(generation: generation, kind: kind, source: source)
-    if host.delivered[id] != identity { host.delivered[id] = nil }
+    if host.delivered[id]?.identity != identity { host.delivered[id] = nil }
     if host.pending[id]?.identity != identity { host.pending[id] = nil }
   }
 
@@ -90,9 +93,15 @@ final class ImageLoadHost {
     guard !source.isEmpty else { return }
     let host = ensure(on: sessionView)
     let identity = ImageLoadIdentity(generation: generation, kind: kind, source: source)
-    guard host.phase != .refused, host.delivered[id] != identity,
-      host.pending[id]?.identity != identity
-    else { return }
+    guard host.phase != .refused else { return }
+    // A resize can turn a cached thumbnail into a miss, or restore it.
+    if cacheOnlyImage(kind), host.pending[id]?.event != event { host.pending[id] = nil }
+    if let last = host.delivered[id], last.identity == identity,
+      !cacheOnlyImage(kind) || last.event.value == event
+    {
+      return
+    }
+    guard host.pending[id]?.identity != identity else { return }
     host.pending[id] = PendingImageLoad(
       identity: identity, event: event, requiresView: view != nil, view: view)
     host.schedule(sessionView)
@@ -133,12 +142,12 @@ final class ImageLoadHost {
         source: sessionView.currentImageSource(applied, id))
       guard current == entry.identity else { continue }
       // The action can synchronously apply a new source, retiring this identity.
-      delivered[id] = entry.identity
+      delivered[id] = (entry.identity, CacheOnlyField(entry.event))
       if sessionView.postImageResult(applied, id, entry.event) {
         schedule(sessionView)
         return
       }
-      if delivered[id] == entry.identity { delivered.removeValue(forKey: id) }
+      if delivered[id]?.identity == entry.identity { delivered.removeValue(forKey: id) }
     }
   }
 }

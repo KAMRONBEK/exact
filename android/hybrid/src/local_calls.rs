@@ -222,7 +222,8 @@ impl Session {
         bytes
     }
 
-    /// One sample may be outstanding. Refusals leave the expected sequence unchanged.
+    /// Return a verdict to drain only when the sample committed or a due timer ran.
+    /// A refused sample leaves the expected sequence unchanged.
     #[cfg(feature = "app-modules")]
     pub fn publish_local_sample(
         &mut self,
@@ -230,27 +231,23 @@ impl Session {
         sequence: u64,
         bytes: &[u8],
         now_ms: u64,
-    ) -> bool {
+    ) -> Option<Verdict> {
         self.engine.sync_auth_fence();
-        let calls = &mut self.local_calls;
-        let Some(cap) = calls.active.get(&id) else {
-            return false;
-        };
-        let Some(previous) = calls.sequences.get_mut(&id) else {
-            return false;
-        };
-        if previous.checked_add(1) != Some(sequence) {
-            return false;
+        let cap = self.local_calls.active.get(&id)?;
+        let previous = self.local_calls.sequences.get_mut(&id)?;
+        if previous.checked_add(1)? != sequence {
+            return None;
         }
-        let Ok(value) = exact_plan::Value::from_bytes(bytes) else {
-            return false;
-        };
-        if self.engine.publish_module_value(cap, sequence, value) != Verdict::Accepted {
-            return false;
+        let value = exact_plan::Value::from_bytes(bytes).ok()?;
+        let before = self.engine.next_turn_index();
+        let verdict = self.engine.publish_module_value(cap, sequence, value);
+        if verdict == Verdict::Accepted {
+            *previous = sequence;
+        } else if self.engine.next_turn_index() == before {
+            return None;
         }
-        *previous = sequence;
         self.pump_loader(now_ms);
-        true
+        Some(verdict)
     }
 
     /// Consume the ticket before delivering, including cancellation and decoding failures.

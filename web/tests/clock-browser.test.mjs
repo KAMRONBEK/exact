@@ -261,6 +261,7 @@ test('the document samples wall time and viewport on the same session clock', as
     expect(epoch).toBe(start + 2000);
     expect(await value('also')).toBe(epoch);
     expect(await value('offset')).toBe(-300);
+    expect(await page.getByTestId('history').textContent()).toBe('-300 -240');
     expect(await page.getByTestId('locale').textContent()).toBe('fr-CA');
     expect(await page.getByTestId('format').textContent()).toBe(await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().locale));
     expect(await page.getByTestId('zone').textContent()).toBe('America/New_York');
@@ -270,6 +271,7 @@ test('the document samples wall time and viewport on the same session clock', as
     const click = name => page.getByRole('button', {name, exact:true}).dispatchEvent('click');
     await page.clock.fastForward(61000);
     expect(await value('offset')).toBe(-240);
+    expect(await page.getByTestId('history').textContent()).toBe('-300 -240');
     await click('Refresh');
     await click('Sample');
     expect(await value('elapsed')).toBe(61032);

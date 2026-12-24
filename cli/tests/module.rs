@@ -463,7 +463,7 @@ fn installed_starter_points_to_the_packaged_guide() {
 
 #[cfg(unix)]
 #[test]
-fn hostless_walk_reports_unanswered_local_calls_as_incomplete() {
+fn hostless_walk_checks_the_rest_of_an_app_with_local_calls() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     fs::write(
@@ -490,14 +490,23 @@ component App:
         states: Some(30),
         ..Default::default()
     };
-    let verdict = exact_session_verify::served(app, request);
-    assert_eq!(
-        verdict.findings[0].id, "verify.incomplete",
-        "{:?}",
-        verdict.findings
+    let verdict = exact_session_verify::served(app, request, Default::default());
+    let claim = |list: &str, fact: &str| {
+        let claims = verdict.result[list]
+            .as_array()
+            .unwrap_or_else(|| panic!("no receipt: {:?}", verdict.findings));
+        claims.iter().find(|c| c["fact"] == fact).unwrap().clone()
+    };
+    let calls = claim("properties", "native-calls");
+    assert_eq!(calls["verdict"], "unknown", "{calls}");
+    assert!(
+        calls["obligation"].as_str().unwrap().contains("runs read"),
+        "{calls}"
     );
-    assert!(verdict.findings[0].message.contains("`read`"));
-    assert!(verdict.result.is_null());
+    for fact in ["no-runtime-error", "termination", "urls", "controls"] {
+        let checked = claim("claims", fact);
+        assert_eq!(checked["verdict"], "held", "{checked}");
+    }
 }
 
 #[test]
@@ -791,4 +800,38 @@ component App:";
     )
     .unwrap();
     refused("ios");
+}
+
+#[test]
+fn installed_audio_checks_one_take_on_each_playback_host() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.practice","name":"Practice"}}"#,
+    )
+    .unwrap();
+    let out = exact_cli::run(&["module".into(), "install".into(), "audio".into()], app);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    fs::write(app.join("samples.json"), r#"["AAA="]"#).unwrap();
+    fs::write(
+        app.join("app.contract"),
+        include_str!("../../modules/schema/src/local/install/audio/practice.contract"),
+    )
+    .unwrap();
+    for host in ["ios", "android", "web", "macos", "windows", "linux"] {
+        let out = exact_cli::run(&["check".into(), host.into()], app);
+        if matches!(host, "ios" | "android" | "web") {
+            assert_eq!(out.verdict, Verdict::Pass, "{host}: {:?}", out.findings);
+        } else {
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|d| d.message.contains("contract-module-target-unsupported")
+                        && d.message.contains(&format!("modules/audio/{host}/"))),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
 }

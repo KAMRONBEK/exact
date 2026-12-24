@@ -364,10 +364,10 @@ fn unknown_record_fields_name_declared_choices_at_the_original_import() {
 
 fn unknown_type(name: &str, in_scope: &[&str]) -> String {
     let builtins =
-        "AtomEvent AtomFace ClipboardEvent CompositionEvent DOMRect DOMRectReadOnly DragDataItem
+        "AtomEvent AtomFace CharacterRange ClipboardEvent CompositionEvent DOMRect DOMRectReadOnly DragDataItem
         DragEvent Failure FocusEvent FrameCapture FrameDownload FrameNavigation FrameNewWindow
         FrameUserPrompt Geometry HistorySwipeEvent InputEvent IntersectionObserverEntry
-        KeyboardEvent KeyboardGeometryEvent MIDIMessageEvent MarkdownSelection MediaMetadata
+        KeyboardEvent KeyboardGeometryEvent ListActionEvent MIDIMessageEvent MarkdownSelection MediaMetadata
         MediaSessionActionDetails MouseEvent Picked PointerEvent ReorderEvent ScrollDragEvent
         ScrollEvent Selection TextDecorationSpan TextDecorations ToggleEvent WheelEvent";
     let mut names: Vec<_> = builtins.split_whitespace().collect();

@@ -57,13 +57,18 @@ component Result:
 component Clock:
   state ticks = 0
   task refresh mount:
-    every(1000, tick)
+    every(1000, tick, wait=idle)
   action tick:
     ticks = ticks + 1
   view:
     text(ticks.toString())
 "#;
-    let path = app.write("app.contract", source);
+    let supported = source.replace(", wait=idle", "");
+    let path = app.write("app.contract", &supported);
+    assert!(contract::CompileSession::new()
+        .migration_task_warnings(&path, [])
+        .is_empty());
+    app.write("app.contract", source);
     let warnings = contract::CompileSession::new().migration_task_warnings(&path, []);
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(warnings[0].contains("`task refresh`"), "{warnings:?}");
@@ -760,4 +765,44 @@ fn migration_writes_an_inlined_control_character_as_an_escape_contract_reads() {
         contract::migrate_source(source).unwrap(),
         "component App:\n  view:\n    column:\n      text \"a\" font-family=\"a\\u{8}b\"\n"
     );
+}
+
+#[test]
+fn migration_warns_when_a_row_cannot_keep_its_timer() {
+    let app = App::new("migrate-row-frames");
+    let rows = include_str!("../compiled_components/bells.contract");
+    for source in [
+        rows.replace("    text ", "    scroll:\n      text "),
+        rows.replace(
+            "component Bell:",
+            "      list:\n        for id in range(2) key=id:\n          Bell()\ncomponent Bell:",
+        ),
+    ] {
+        assert_eq!(
+            contract::compile(&source).unwrap_err().id,
+            "syntax-child-request-place"
+        );
+        let path = app.write("app.contract", &source);
+        let warnings = contract::CompileSession::new().migration_task_warnings(&path, []);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("`task bell`"));
+    }
+}
+
+#[test]
+fn migration_reports_placement_and_frame_errors_together() {
+    let app = App::new("migrate-two-row-timers");
+    let rows = include_str!("../compiled_components/bells.contract");
+    let source = rows
+        .replace("        Bell()", "        Idle()\n        Bell()")
+        .replace("    text ", "    scroll:\n      text ")
+        + &rows[rows.find("component Bell:").unwrap()..]
+            .replace("Bell", "Idle")
+            .replace("bell mount", "pause mount")
+            .replace("100, ring", "100, ring, wait=idle");
+    let path = app.write("app.contract", &source);
+    let warnings = contract::CompileSession::new().migration_task_warnings(&path, []);
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert!(warnings.iter().any(|w| w.contains("`task pause`")));
+    assert!(warnings.iter().any(|w| w.contains("`task bell`")));
 }

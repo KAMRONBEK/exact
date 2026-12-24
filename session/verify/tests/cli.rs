@@ -37,13 +37,7 @@ fn run(dir: &Path, words: &[&str]) -> Value {
 }
 
 fn run_seeded(dir: &Path, words: &[&str], seed: Option<&str>) -> Value {
-    let (envelope, _) = checked(dir, words, seed);
-    if words[0] == "verify" && !words.contains(&"--handle") {
-        if let Some(handle) = envelope["result"]["handle"]["handle"].as_str() {
-            return run(dir, &["wait", handle, "--within", "60000"]);
-        }
-    }
-    envelope
+    checked(dir, words, seed).0
 }
 
 fn checked(dir: &Path, words: &[&str], seed: Option<&str>) -> (Value, Value) {
@@ -449,7 +443,8 @@ fn seeded_notes_save_reports_the_wire_body_and_replays_the_two_inputs() {
     let copy = Copy::of("../../apps/notes", "save");
     let shallow = run(&copy.0, &["verify", "--depth", "0"]);
     let authored = shallow["result"]["properties"].as_array().unwrap();
-    assert_eq!(authored.len(), 4);
+    assert_eq!(authored.len(), 5);
+    assert_eq!(authored[4]["fact"], "Only a note marked as pinned shows a pin");
     assert!(authored.iter().all(|p| p["verdict"] == "held"), "{shallow}");
 
     let test = copy.0.join("app.test.contract");
@@ -482,7 +477,7 @@ fn seeded_lost_clear_replays_each_edit_and_reports_the_missing_patch() {
     let app = Copy::of("../../apps/notes", "lost-clear");
     let good = run(&app.0, &["verify"]);
     assert_eq!(
-        good["result"]["verdict"], "incomplete (hostless): 10 held, 0 false, 1 unknown",
+        good["result"]["verdict"], "incomplete (hostless): 11 held, 0 false, 1 unknown",
         "{good:#}"
     );
     assert_eq!(good["result"]["execution"], "zero-defects");
@@ -505,7 +500,7 @@ fn seeded_lost_clear_replays_each_edit_and_reports_the_missing_patch() {
     let envelope = run(&app.0, &["verify"]);
     let properties = envelope["result"]["properties"].as_array().unwrap();
     let verdicts: Vec<_> = properties.iter().map(|p| p["verdict"].as_str().unwrap()).collect();
-    assert_eq!(verdicts, ["held", "held", "false", "held"], "{envelope:#}");
+    assert_eq!(verdicts, ["held", "held", "false", "held", "held"], "{envelope:#}");
     assert_eq!(envelope["exit_code"], 1);
     assert_eq!(envelope["findings"][0]["id"], "verify.false");
     let failed = &properties[2];

@@ -122,3 +122,45 @@ fn a_long_page_with_translations_starts_as_it_opens() {
         assert_eq!(publish(&request).contains("function _boot("), waits);
     }
 }
+
+#[test]
+fn the_document_states_the_base_tables_language() {
+    let source = "component App:\n  view:\n    text t(\"hi\")\n";
+    for (manifest, base, html, missing) in [
+        ("", "en", r#"<html lang="en">"#, r#"<html lang="en">"#),
+        (
+            r#""strings":{"base":"ur"},"#,
+            "ur",
+            r#"<html lang="ur" dir="rtl">"#,
+            r#"<html lang="en">"#,
+        ),
+        (
+            r#""lang":"ur-PK","strings":{"base":"ur"},"#,
+            "ur",
+            r#"<html lang="ur-PK" dir="rtl">"#,
+            r#"<html lang="ur-PK">"#,
+        ),
+        (
+            r#""lang":"en-GB","#,
+            "en",
+            r#"<html lang="en-GB">"#,
+            r#"<html lang="en-GB">"#,
+        ),
+    ] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(source);
+        request.development = false;
+        let manifest =
+            format!(r#"{{"name":"Test",{manifest}"app":{{"id":"dev.exact.test","name":"Test"}}}}"#);
+        fs::write(request.app.join("app.json"), manifest).unwrap();
+        fs::create_dir(request.app.join("strings")).unwrap();
+        fs::write(
+            request.app.join(format!("strings/{base}.json")),
+            r#"{"hi":"Hi"}"#,
+        )
+        .unwrap();
+        let page = publish(&request);
+        assert!(page.contains(html), "{html}: {page}");
+        let page = fs::read_to_string(request.out.join("404.html")).unwrap();
+        assert!(page.contains(missing), "{missing}: {page}");
+    }
+}

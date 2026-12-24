@@ -46,19 +46,11 @@ fn run_bun(script: &str) {
     );
 }
 
+#[path = "../sdui/src/node.rs"]
+mod node;
+
 fn run_node_esm(script: &str) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let out = Command::new("node")
-        .args(["--input-type=module", "-e", script])
-        .current_dir(&root)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "node failed:\nstdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    node::run_at(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."), script);
 }
 
 #[test]
@@ -69,9 +61,9 @@ import path from "node:path";
 
 const dir = fs.mkdtempSync("/tmp/exact-p2-sh-");
 try {
-  const src = fs.readFileSync("./web/src/sdui/surface-host.mjs", "utf8")
-    .replace('"exact-sdui/host-core"', JSON.stringify(path.resolve("./web/src/sdui/host-core.mjs")))
-    .replace('"exact-sdui/cell-graph"', JSON.stringify(path.resolve("./web/src/sdui/cell-graph.mjs")))
+  const src = fs.readFileSync("./web/sdui/src/surface-host.mjs", "utf8")
+    .replace('"exact-sdui/host-core"', JSON.stringify(path.resolve("./web/sdui/src/host-core.mjs")))
+    .replace('"exact-sdui/cell-graph"', JSON.stringify(path.resolve("./web/sdui/src/cell-graph.mjs")))
     .replace('"exact-sdui/chart"', JSON.stringify(path.resolve("./web/src/sdui/chart.mjs")));
   const modPath = path.join(dir, "surface-host.mjs");
   fs.writeFileSync(modPath, src);
@@ -183,7 +175,7 @@ try {
 #[test]
 fn p2_sdui_exact_stream_replays_slot_cold_log_to_descendant_island() {
     let script = r#"
-import { startStream } from "./web/src/sdui/exact-stream.mjs";
+import { startStream } from "./web/sdui/src/exact-stream.mjs";
 
 const templates = [];
 const slots = new Map();
@@ -261,8 +253,8 @@ if (mounted[0].log.length !== 2 || mounted[0].log[0][1] !== "hello-early" || mou
 #[test]
 fn p2_sdui_ime_compositionend_large_number_format_and_decode_frame_parity() {
     let script = r#"
-import { decodeFrame, patchWidgetDom, MAGIC_X3RS, MAGIC_X3WD } from "./web/src/sdui/host-core.mjs";
-import { WidgetCellGraph, formatNumber } from "./web/src/sdui/cell-graph.mjs";
+import { decodeFrame, patchWidgetDom, MAGIC_X3RS, MAGIC_X3WD } from "./web/sdui/src/host-core.mjs";
+import { WidgetCellGraph, formatNumber } from "./web/sdui/src/cell-graph.mjs";
 
 // 1. IME compositionend commits composed text so subsequent re-render keeps it.
 function makeEl(tag) {

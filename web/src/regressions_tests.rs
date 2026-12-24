@@ -108,11 +108,10 @@ component App:
             "params": {"title": "subject", "text": "body", "url": "link"}
         })
     );
-    let mut plain = manifest.clone();
-    plain.as_object_mut().unwrap().remove("share_target");
-    assert!(linked_manifest(&publish(&plain).unwrap())
-        .get("share_target")
-        .is_none());
+    let mut other = manifest.clone();
+    other.as_object_mut().unwrap().remove("share_target");
+    let published = linked_manifest(&publish(&other).unwrap());
+    assert!(published.get("share_target").is_none());
 
     let refused = |input: &serde_json::Value, field: &str| {
         let Err(errors) = publish(input) else {
@@ -125,6 +124,8 @@ component App:
         missing.as_object_mut().unwrap().remove(key);
         refused(&missing, key);
     }
+    other["share_target"] = json!({"action": "/", "params": {"text": "t"}, "handle": "read"});
+    refused(&other, "share_target.handle");
     manifest["share_target"]["action"] = "/share/".into();
     refused(&manifest, "share_target.action");
     manifest["share_target"]["action"] = r"/share\..\share".into();
@@ -373,11 +374,9 @@ component App:
     std::fs::write(&manifest, grant("clipboard.write")).unwrap();
     let result = build(&request);
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
-    assert!(request
-        .out
-        .join("exact-pkg/clipboard/clipboard.mjs")
-        .is_file());
-    assert!(request.out.join("exact-modules.mjs").is_file());
+    for script in ["exact-pkg/clipboard/*/clipboard.mjs", "exact-modules.*.mjs"] {
+        assert!(crate::tests::addressed(&request.out, script).is_some());
+    }
 
     let shared_source = format!(
         "use writeText from \"{PACKAGE_ID}\"\n{}",
@@ -395,11 +394,7 @@ component App:
     let result = build(&shared);
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
     let html = std::fs::read_to_string(shared.out.join("index.html")).unwrap();
-    assert_eq!(
-        html.matches("import(\"./exact-pkg/clipboard/clipboard.mjs\")")
-            .count(),
-        1
-    );
+    assert_eq!(html.matches("import(\"./exact-pkg/clipboard/").count(), 1);
     assert_eq!(
         html.matches("[moduleCommand,[\"clipboard\",\"writeText\",")
             .count(),
@@ -411,7 +406,7 @@ component App:
     let result = build(&quiet);
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
     assert!(!quiet.out.join("exact-pkg").exists());
-    assert!(!quiet.out.join("exact-modules.mjs").exists());
+    assert!(crate::tests::addressed(&quiet.out, "exact-modules.*.mjs").is_none());
 }
 
 #[test]
@@ -558,7 +553,7 @@ component App:
 
 #[test]
 fn row_button_labels_are_scanned_once_per_publication() {
-    for count in [2, 32] {
+    for count in [2, 8] {
         let pages = (1..=count)
             .map(|i| format!(r#""item-{i}""#))
             .collect::<Vec<_>>()

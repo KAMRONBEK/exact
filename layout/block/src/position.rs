@@ -16,7 +16,7 @@ impl MeasuredBlockFrame {
             let contains = e.containing_block.is_some()
                 || self.space.layout_root
                 || ctx.tree.parent(ctx.node).is_none()
-                || (style.position != Position::Static && child.position != Position::Fixed);
+                || style.contains_positioned(child.position);
             // Column contents are a cut of the flow: the columns solver,
             // which knows the container's size, positions what they hold.
             if !contains || self.column_content() {

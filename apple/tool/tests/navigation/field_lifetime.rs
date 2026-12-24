@@ -1426,3 +1426,74 @@ pub(super) fn image_field_queue_walk(device: &mut Simulator) -> Result<()> {
     assert!(findings.is_empty(), "{}", findings.join("\n"));
     Ok(())
 }
+
+#[test]
+#[ignore = "presses focus controls against a mounted navigation header and page on UIKit"]
+fn focus_checks_the_editor_and_its_authored_ancestors() -> Result<()> {
+    composition_device("field-focus", field_focus_policy)
+}
+
+pub(super) fn field_focus_policy(device: &mut Simulator) -> Result<()> {
+    let name = "phase-field-focus-policy";
+    let source = fixture(
+        name,
+        r#"routes nav:
+  home "/"
+component App:
+  action hidden:
+    focus("hidden")
+  action disabled:
+    focus("disabled")
+  action search:
+    focus("search")
+  action clear:
+    blur()
+  action edit:
+    focus("edit")
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationScroll="form" navigationBar="auto" position="absolute" inset=0:
+          header:
+            h1 "Search"
+            input id="search" type="search" position="sticky" top=0 placeholder="Search places" pointer-events="none" aria-label="Query"
+          scroll id="form" flex=1 min-height=0 width="100%":
+            button "Hidden" press=hidden height=44
+            button "Disabled" press=disabled height=44
+            button "Find" press=search height=44
+            button "Clear" press=clear height=44
+            button "Edit" press=edit height=44
+            column display="none":
+              input id="hidden" aria-label="Hidden field"
+            fieldset disabled=true:
+              input id="disabled" aria-label="Disabled field"
+            column pointer-events="none":
+              input id="edit" aria-label="Edit field" pointer-events="auto"
+"#,
+    );
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        name,
+        &source,
+    )?;
+    let steps = [
+        "Hidden", "Clear", "Disabled", "Clear", "Find", "Clear", "Edit",
+    ]
+    .map(|button| json!({"press": button}));
+    let record = walk_capturing(device, &product, "/", &steps, "", |_| false)?;
+    let focused: Vec<_> = record["walk"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|state| state["editorFocused"].as_bool().unwrap())
+        .collect();
+    assert_eq!(
+        focused,
+        [false, false, false, false, false, false, false, true]
+    );
+    Ok(())
+}

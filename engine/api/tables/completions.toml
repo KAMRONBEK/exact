@@ -526,6 +526,20 @@ finding = []
 
 [[row]]
 configuration = ["exact_native", "exact_typography+exact_native", "exact_native+exact_canvas_draw", "exact_typography+exact_native+exact_canvas_draw"]
+id = "e-native-traverse"
+family = "E"
+kind = "input"
+protocol = ["exact_engine_api::Event::Traverse"]
+compares = { session = true, generation = true, owner = true }
+in_turn = "queued"
+status = "carried"
+interim = "native stack traversal"
+evidence = "engine/core-engine/src/routing.rs: traverse; engine/core-engine/src/routing_tests/history_tests.rs"
+scope = "Back history compares the displayed session, generation and revision. The source and destination visits must belong to the same selected stack and outlet."
+finding = []
+
+[[row]]
+configuration = ["exact_native", "exact_typography+exact_native", "exact_native+exact_canvas_draw", "exact_typography+exact_native+exact_canvas_draw"]
 id = "e-native-submit"
 family = "E"
 kind = "input"
@@ -574,14 +588,14 @@ configuration = ["exact_native", "exact_typography+exact_native", "exact_native+
 id = "e-native-mounted"
 family = "E"
 kind = "input"
-protocol = ["exact_scene::NativeEvent::Focus", "exact_scene::NativeEvent::Blur", "exact_scene::NativeEvent::Contextmenu", "exact_scene::NativeEvent::ControlInput", "exact_scene::NativeEvent::ControlChange", "exact_scene::NativeEvent::FileCancel", "exact_scene::NativeEvent::MarkedInput", "exact_scene::NativeEvent::CompositionEnd", "exact_scene::NativeEvent::SelectionChange", "exact_scene::NativeEvent::RangeReplacement", "exact_scene::NativeEvent::Load", "exact_scene::NativeEvent::ImageError", "exact_scene::NativeEvent::Message", "exact_scene::NativeEvent::Submit", "exact_scene::NativeEvent::PointerDown", "exact_scene::NativeEvent::PointerMove", "exact_scene::NativeEvent::PointerUp", "exact_scene::NativeEvent::Wheel", "exact_scene::NativeEvent::DragStart", "exact_scene::NativeEvent::DragEnd", "exact_scene::NativeEvent::LocalDrop", "exact_scene::NativeEvent::LocalDropPreviewed", "exact_scene::NativeEvent::LocalEnter", "exact_scene::NativeEvent::LocalOver", "exact_scene::NativeEvent::LocalLeave", "exact_scene::NativeEvent::IntrinsicSize", "exact_scene::NativeEvent::Paste"]
+protocol = ["exact_scene::NativeEvent::Focus", "exact_scene::NativeEvent::Blur", "exact_scene::NativeEvent::Contextmenu", "exact_scene::NativeEvent::ControlInput", "exact_scene::NativeEvent::ControlChange", "exact_scene::NativeEvent::FileCancel", "exact_scene::NativeEvent::MarkedInput", "exact_scene::NativeEvent::CompositionEnd", "exact_scene::NativeEvent::SelectionChange", "exact_scene::NativeEvent::RangeReplacement", "exact_scene::NativeEvent::Load", "exact_scene::NativeEvent::ImageError", "exact_scene::NativeEvent::Message", "exact_scene::NativeEvent::Submit", "exact_scene::NativeEvent::PointerDown", "exact_scene::NativeEvent::PointerMove", "exact_scene::NativeEvent::PointerUp", "exact_scene::NativeEvent::Wheel", "exact_scene::NativeEvent::DragStart", "exact_scene::NativeEvent::DragEnd", "exact_scene::NativeEvent::LocalDrop", "exact_scene::NativeEvent::LocalDropPreviewed", "exact_scene::NativeEvent::LocalEnter", "exact_scene::NativeEvent::LocalOver", "exact_scene::NativeEvent::LocalLeave", "exact_scene::NativeEvent::IntrinsicSize", "exact_scene::NativeEvent::Paste", "exact_scene::NativeEvent::Play", "exact_scene::NativeEvent::Pause", "exact_scene::NativeEvent::Ended", "exact_scene::NativeEvent::MediaError", "exact_scene::NativeEvent::TimeUpdate", "exact_scene::NativeEvent::DurationChange"]
 via = ["exact_engine_api::Event::Native", "exact_engine_api::ShownInputs::post_shown"]
 compares = { session = true, generation = true, owner = true }
 in_turn = "queued"
 status = "carried"
 interim = "native events from mounted views"
-evidence = "engine/core-engine/src/submit.rs: queue_shown, admit_shown_input; engine/core-engine/src/input.rs: navigable; engine/api/tests/completions/native.rs"
-scope = "The captured native queue checks the issuing session and construction, the displayed revision and the mounted owner generation. The raw field receiver also accepts the final blur when a field becomes disabled."
+evidence = "engine/core-engine/src/submit.rs: queue_shown, admit_shown_input; engine/core-engine/src/input.rs: navigable; engine/api/tests/completions/native.rs; engine/core-engine/src/input/media.rs"
+scope = "The captured native queue checks the issuing session and construction, the displayed revision and the mounted owner generation. The raw field receiver also accepts the final blur when a field becomes disabled. The report of an audio player names the source that the player loaded and drops when the element binds another."
 finding = []
 
 [[row]]

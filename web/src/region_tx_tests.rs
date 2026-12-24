@@ -580,6 +580,23 @@ fn two_pages(tab: &str, declarations: &str, state: &str, body: &str) -> String {
     )
 }
 
+#[test]
+fn the_opening_document_guards_gestures_in_later_fieldsets() {
+    let state = "  state x = 0\n  action move(dx: number, dy: number):\n    x = dx\n";
+    let body = r#"        fieldset disabled=true:
+          legend:
+            button "Drag" pan=move -exact-press-haptic="selection"
+"#;
+    let mut source = two_pages("", "", state, body);
+    source.push_str("      button \"Move\" pan=move -exact-press-haptic=\"selection\"\n");
+    let (_dir, out, built) = build_app(&source);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    assert!(built.result["regions"]["templates"]["second"].is_string());
+    let home = std::fs::read_to_string(out.join("index.html")).unwrap();
+    assert!(home.contains(":disabled:not(fieldset)"));
+    assert!(home.contains(":is([disabled],:disabled):not(fieldset)"));
+}
+
 /// The names that a script reads and that neither it nor the browser defines. A read behind
 /// `typeof` is safe.
 fn undefined_names(script: &str) -> Vec<String> {

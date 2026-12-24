@@ -76,11 +76,42 @@ fn playback_values_keep_htmls_defaults_and_the_players_limits() {
         (CurrentTime, number(30.5)),
     ];
     assert_eq!(read(&authored), [0.2, 2., 30.5]);
-    assert_eq!(media(&authored, true), [1., 1., -1.], "an audio's levels");
+    assert_eq!(media(&authored, true), [1., 1., 30.5], "an audio's levels");
     let high = [Volume, PlaybackRate, CurrentTime].map(|id| (id, number(1e300)));
     assert_eq!(read(&high), [1., 4., f32::MAX]);
     let low = [Volume, PlaybackRate, CurrentTime].map(|id| (id, number(-0.5)));
     assert_eq!(read(&low), [0., 0.25, -1.]);
     let unusable = [Volume, PlaybackRate, CurrentTime].map(|id| (id, number(f64::NAN)));
     assert_eq!(read(&unusable), [1., 1., -1.]);
+}
+
+#[test]
+fn switching_background_playback_changes_only_the_policy_bit() {
+    use exact_core::scene_delta::{columns::Kind, Operand};
+    use exact_core_plan::vocab::PropId::AudiovisualBackgroundPlaybackPolicy;
+    let mut core = exact_core::CoreSession::new(1);
+    core.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
+    let node = core.turn(|turn| turn.create_text("")).unwrap();
+    for (word, bit) in [
+        ("automatic", 0),
+        ("continuesIfPossible", 64),
+        ("pauses", 0),
+        ("unknown", 0),
+    ] {
+        core.turn(|turn| {
+            turn.set_column(
+                exact_core_plan::COLUMNS.store,
+                node,
+                AudiovisualBackgroundPlaybackPolicy as u16,
+                Kind::Str,
+                Some(Operand::Text(word)),
+            )
+        })
+        .unwrap();
+        let properties = core.reader().get(node).unwrap().properties;
+        assert_eq!(
+            super::video_flags(properties.carried().as_deref().unwrap(), "clip.mp4"),
+            17 | bit
+        );
+    }
 }

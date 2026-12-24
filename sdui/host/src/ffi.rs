@@ -598,6 +598,40 @@ pub unsafe extern "C" fn exact_sdui_widget_lower_chart(
     out_cap: usize,
     out_len: *mut usize,
 ) -> i32 {
+    let size = (viewport_w, viewport_h);
+    let out = (out_ptr, out_cap, out_len);
+    unsafe { copy_chart(host, arena_id, chart_idx, size, out, false) }
+}
+
+/// Copy the vector and its hit targets from one evaluation of the series.
+/// The little-endian u32 vector length precedes the vector and UTF-8 target rows.
+///
+/// # Safety
+/// The host and output buffers must satisfy the contract of [`exact_sdui_widget_lower_chart`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_sdui_widget_lower_chart_scene(
+    host: *mut ExactSduiHost,
+    arena_id: u32,
+    chart_idx: u32,
+    viewport_w: f32,
+    viewport_h: f32,
+    out_ptr: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    let size = (viewport_w, viewport_h);
+    let out = (out_ptr, out_cap, out_len);
+    unsafe { copy_chart(host, arena_id, chart_idx, size, out, true) }
+}
+
+unsafe fn copy_chart(
+    host: *mut ExactSduiHost,
+    arena_id: u32,
+    chart_idx: u32,
+    (viewport_w, viewport_h): (f32, f32),
+    (out_ptr, out_cap, out_len): (*mut u8, usize, *mut usize),
+    with_targets: bool,
+) -> i32 {
     ffi_guard_i32(|| {
         let (Some(h), Some(out_len_ref)) = (unsafe { host.as_ref() }, unsafe { out_len.as_mut() })
         else {
@@ -613,17 +647,25 @@ pub unsafe extern "C" fn exact_sdui_widget_lower_chart(
         let Some(chart) = charts.get(chart_idx as usize) else {
             return SDUI_ERR_INVALID_ARG;
         };
-        *out_len_ref = chart.wire.len();
-        if chart.wire.len() > out_cap {
+        let length = (chart.wire.len() as u32).to_le_bytes();
+        let parts: [&[u8]; 3] = if with_targets {
+            [&length, &chart.wire, chart.hit_targets_wire.as_bytes()]
+        } else {
+            [&[], &chart.wire, &[]]
+        };
+        *out_len_ref = parts.iter().map(|part| part.len()).sum();
+        if *out_len_ref > out_cap {
             return SDUI_ERR_BUFFER_TOO_SMALL;
         }
-        if !chart.wire.is_empty() {
-            if out_ptr.is_null() {
-                return SDUI_ERR_INVALID_ARG;
-            }
+        if out_ptr.is_null() {
+            return SDUI_ERR_INVALID_ARG;
+        }
+        let mut dst = out_ptr;
+        for part in parts {
             unsafe {
-                std::ptr::copy_nonoverlapping(chart.wire.as_ptr(), out_ptr, chart.wire.len())
-            };
+                std::ptr::copy_nonoverlapping(part.as_ptr(), dst, part.len());
+                dst = dst.add(part.len());
+            }
         }
         SDUI_OK
     })

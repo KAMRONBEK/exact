@@ -7,6 +7,8 @@ use exact_kernel_style::{
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fs, path::Path};
 
+#[path = "support/published.rs"]
+mod published;
 #[path = "dimensions/regressions.rs"]
 mod regressions;
 #[path = "dimensions/writers.rs"]
@@ -854,24 +856,8 @@ fn eof_length(row: StyleId, value: &str, bound: bool) -> String {
     source
 }
 
-fn publication_digests(root: &Path, dir: &Path, files: &mut BTreeMap<String, String>) {
-    use sha2::{Digest, Sha256};
-    for entry in fs::read_dir(dir).unwrap() {
-        let entry = entry.unwrap();
-        let path = entry.path();
-        if entry.file_type().unwrap().is_dir() {
-            publication_digests(root, &path, files);
-        } else {
-            let name = path.strip_prefix(root).unwrap().to_str().unwrap();
-            files.insert(
-                name.replace('\\', "/"),
-                format!("{:x}", Sha256::digest(fs::read(path).unwrap())),
-            );
-        }
-    }
-}
-
 fn plain_length_publications(source: &str) -> BTreeMap<String, String> {
+    use sha2::{Digest, Sha256};
     let mut files_by_mode = BTreeMap::new();
     for (mode, development) in [("release", false), ("development", true)] {
         let dir = tempfile::tempdir().unwrap();
@@ -882,13 +868,14 @@ fn plain_length_publications(source: &str) -> BTreeMap<String, String> {
         let site = dir.path().join("site");
         let result = build(&app, &site, development);
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-        let mut files = BTreeMap::new();
-        publication_digests(&site, &site, &mut files);
-        files_by_mode.extend(
-            files
-                .into_iter()
-                .map(|(name, digest)| (format!("{mode}/{name}"), digest)),
-        );
+        files_by_mode.extend(published::files(&app, &site, &result).into_iter().map(
+            |(name, bytes)| {
+                (
+                    format!("{mode}/{name}"),
+                    format!("{:x}", Sha256::digest(bytes)),
+                )
+            },
+        ));
     }
     files_by_mode
 }

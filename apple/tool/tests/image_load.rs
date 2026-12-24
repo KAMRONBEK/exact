@@ -779,6 +779,38 @@ struct ImageLoadMain {
     check(result.count == 1 && result.first?.3 == .imageerror, "missing asset must deliver an error")
     check(host.sizeReports.count == sizeCount, "failed asset published a size")
 
+    let cached = URL(string: "https://cards.example/\(UUID())")!
+    let sample = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData {
+      $0.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+    }
+    let response = HTTPURLResponse(url: cached, statusCode: 200, httpVersion: nil,
+      headerFields: ["Cache-Control": "max-age=300"])
+    host.imageLoader.diskCache.store(cached, response: response, data: sample)
+    host.views[18] = SceneImageView()
+    snap.nodes[18] = ExactSceneNode(node: 18, generation: 1)
+    for (url, event) in [
+      (cached, SceneNativeEvent.load), (cached, .imageerror),
+      (cached.appendingPathComponent("miss"), .imageerror),
+    ] {
+      if url == cached && event == .imageerror {
+        host.imageLoader.diskCache.remove(cached)
+        check(host.imageLoader.diskCache.lookup(cached) == nil, "disk eviction failed")
+        snap.nodes[18]!.frame.size = CGSize(width: 80, height: 80)
+      }
+      snap.setSource(18, kind: 3, source: url.absoluteString)
+      let before = host.eventLog.count
+      host.imageFace(18)
+      let limit = Date().addingTimeInterval(5)
+      while host.eventLog.count == before && Date() < limit {
+        _ = RunLoop.main.run(mode: .default, before: limit)
+      }
+      check(
+        host.eventLog.count == before + 1 && host.eventLog.last?.0 == 18
+          && host.eventLog.last?.3 == event, "wrong cache-only event after resize or source change")
+      check(((host.views[18] as? SceneImageView)?.image != nil) == (event == .load),
+        "cache-only miss kept a thumbnail")
+    }
+
     // A queued failure cannot follow the slot to a replacement view.
     host.views[16] = SceneImageView()
     snap.nodes[16] = ExactSceneNode(node: 16, generation: 1)
@@ -1007,11 +1039,20 @@ fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused(
 
     let tmp = tempfile::tempdir().unwrap();
     let stubs_path = tmp.path().join("Stubs.swift");
-    let unused = exact_apple_tool::build::image_data_swift(false);
+    let unused = exact_apple_tool::build::image_loader_swift(false, false);
     let raster = include_str!("../../row-raster/RowRasterImages.swift");
+    // Keep the scroll callback reachable when the product only uses ordinary images.
+    let scroll = r#"
+@_cdecl("scrollBundledImage")
+func scrollBundledImage(_ raw: UnsafeRawPointer, _ key: UnsafeRawPointer) {
+  let loader = Unmanaged<ImageLoader>.fromOpaque(raw).takeUnretainedValue()
+  let asset = Unmanaged<NSString>.fromOpaque(key).takeUnretainedValue()
+  loader.updateRemotePriorityForRaster(asset, UUID(), to: .visible)
+}
+"#;
     fs::write(
         &stubs_path,
-        format!("{COMMON_STUBS_SWIFT}\n{unused}\n{raster}"),
+        format!("{COMMON_STUBS_SWIFT}\n{unused}\n{raster}\n{scroll}"),
     )
     .unwrap();
 
@@ -1065,6 +1106,8 @@ fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused(
         String::from_utf8_lossy(&nm_all.stdout)
     );
     for forbidden in [
+        "updateAssetPriority",
+        "loadCachedRemote",
         "ImageLoadHost",
         "notifyImageLoadedHook",
         "notifyImageFailedHook",
@@ -1077,6 +1120,12 @@ fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused(
         );
     }
 
+    let enabled = exact_apple_tool::build::image_loader_swift(false, true);
+    fs::write(
+        &stubs_path,
+        format!("{COMMON_STUBS_SWIFT}\n{enabled}\n{raster}"),
+    )
+    .unwrap();
     let runtime_view = tmp.path().join("ImageView.swift");
     let view = fs::read_to_string(&image_view).unwrap();
     let hooks = include_str!("../../swift/ImageLookahead.swift")
@@ -1127,6 +1176,7 @@ fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused(
                 app_files.to_str().unwrap(),
                 image_pixels.to_str().unwrap(),
                 root.join("apple/swift/Share.swift").to_str().unwrap(),
+                root.join("apple/excerpt/Plain.swift").to_str().unwrap(),
                 root.join("apple/swift/ShareRequest.swift")
                     .to_str()
                     .unwrap(),

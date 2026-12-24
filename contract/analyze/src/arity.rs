@@ -23,12 +23,14 @@ struct Need {
     high: Origin,
     /// The event's optional record, the slot past `min` (`handler_accepts`).
     record: Option<&'static str>,
+    list_action: bool,
 }
 impl Need {
     fn shifted(&self, bound: usize) -> Self {
         Self {
             min: self.min + bound,
             max: self.max + bound,
+            list_action: self.list_action && bound == 0,
             ..self.clone()
         }
     }
@@ -153,6 +155,9 @@ pub(super) fn check(file: &File, types: &Types, expanded: &Component) -> Result<
         let Target::Action { name, params } = &binding.target else {
             unreachable!()
         };
+        if need.list_action && binding.bound == 0 && Ty::list_action(params) {
+            continue;
+        }
         let arity = params.len();
         let remaining = arity.checked_sub(binding.bound);
         // The record's slot takes the record (`handler_accepts`).
@@ -328,7 +333,9 @@ impl Graph<'_> {
                 max: agreed[agreed.len() - 1],
                 ..need
             };
-            if need.min <= old.min && need.max >= old.max {
+            let narrowed = old.list_action && !need.list_action;
+            old.list_action &= need.list_action;
+            if !narrowed && need.min <= old.min && need.max >= old.max {
                 return Ok(());
             }
             if need.min > old.min {
@@ -447,6 +454,7 @@ impl Graph<'_> {
                                 min: *range.start(),
                                 max: *range.end(),
                                 record: contract_types::event_record(event),
+                                list_action: given == 0 && matches!(event, "press" | "delete"),
                                 low: origin.clone(),
                                 high: origin,
                             },

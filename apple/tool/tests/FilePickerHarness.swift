@@ -1,3 +1,12 @@
+let owner = NSObject()
+for list in [
+  ".zip", "application/zip", ".zip,application/x-unknown-thing", ".zip,APPLICATION/X-UNKNOWN-THING",
+] {
+  let types = PickedFiles.types(list, owner: owner)
+  precondition(types == [.zip] && !UTType.pdf.conforms(to: types[0]))
+}
+precondition(PickedFiles.types(".x-unknown-thing") == [.data])
+precondition(PickedFiles.types("audio/*,video/*") == [.audio, .movie])
 precondition(PickedFiles.types(" image/*, .PNG, text/plain ") == [.image, .png, .plainText])
 precondition(PickedFiles.types("") == [.data])
 

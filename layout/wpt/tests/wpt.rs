@@ -3,6 +3,8 @@ mod ahem;
 mod compare;
 mod css;
 mod document;
+#[path = "../../api/tests/support/fast_path.rs"]
+mod fast_path;
 #[cfg(test)]
 mod findings;
 #[path = "../../parity/tests/suite/floor.rs"]

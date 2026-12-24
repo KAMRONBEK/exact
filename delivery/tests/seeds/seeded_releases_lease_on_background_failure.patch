@@ -1,8 +1,8 @@
 --- a/delivery/src/boot.rs
 +++ b/delivery/src/boot.rs
-@@ -449,14 +449,14 @@
+@@ -464,14 +464,14 @@
      }
-
+ 
      pub fn mark_backgrounded(&mut self, id: BootId) -> Result<()> {
 -        self.change_boot(id, |_, attempt| {
 +        let saved = self.change_boot(id, |_, attempt| {
@@ -16,5 +16,5 @@
 -        Ok(())
 +        saved
      }
-
+ 
      /// Persists background state and relinquishes the launch and generation locks.

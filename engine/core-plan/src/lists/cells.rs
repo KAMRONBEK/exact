@@ -10,18 +10,25 @@ use exact_core::style_ir::{StylePropId as P, StyleRule, StyleValue};
 use exact_core_eval::Trap;
 
 // The same bits select the static rules and the fields of each rendered occurrence.
-const DEFAULTS: [(u8, StyleId, P); 4] = [
+const DEFAULTS: &[(u8, StyleId, P)] = &[
     (1, StyleId::FlexShrink, P::SHRINK),
     (2, StyleId::PaddingLeft, P::PAD_LEFT),
     (4, StyleId::PaddingRight, P::PAD_RIGHT),
     (8, StyleId::BoxSizing, P::BOX_SIZING),
+    #[cfg(exact_inline_sides)]
+    (16, StyleId::PaddingInlineStart, P::PAD_INLINE_START),
+    #[cfg(exact_inline_sides)]
+    (32, StyleId::PaddingInlineEnd, P::PAD_INLINE_END),
 ];
-const MASK_PAD_ALL: u8 = 0b1110;
+const PHYSICAL: u8 = 2 | 4;
+const INLINE: u8 = 16 | 32;
+const MASK_PAD_ALL: u8 = PHYSICAL | 8;
+const SECTION: u8 = 64;
 
 fn properties(mask: u8) -> impl Iterator<Item = P> {
     DEFAULTS
-        .into_iter()
-        .filter_map(move |(bit, _, prop)| (mask & bit != 0).then_some(prop))
+        .iter()
+        .filter_map(move |&(bit, _, prop)| (mask & bit != 0).then_some(prop))
 }
 
 pub(crate) fn pads_rows(p: &Plan, parent: NodesId) -> bool {
@@ -44,6 +51,10 @@ fn node_mask(p: &Plan, id: NodesId, mut mask: u8) -> u8 {
     }
     for b in bindings(p, id).filter(|b| b.written && b.kind == BindingKind::Style) {
         if let Some((bit, _, _)) = DEFAULTS.iter().find(|(_, style, _)| *style as u16 == b.id) {
+            // A conditional side still reserves its edge when it evaluates to none.
+            if cfg!(exact_inline_sides) && bit & INLINE != 0 && mask & PHYSICAL != 0 {
+                mask = (mask & !PHYSICAL) | INLINE;
+            }
             mask &= !bit;
         }
     }
@@ -88,12 +99,16 @@ struct Cells {
     links: RegionLinks,
     inset: f64,
     fields: Box<[(u32, u8)]>,
+    sections: Vec<(NodesId, f64)>,
 }
 impl Cells {
     fn get(program: &dyn Any) -> Result<&Self, Trap> {
         program.downcast_ref().ok_or(Trap::Malformed { pc: 0 })
     }
     fn apply(&self, nodes: &mut [Node<Value>]) {
+        if self.fields.is_empty() {
+            return;
+        }
         for node in nodes {
             if let Some(mask) = mask_for(&self.fields, node.declaration) {
                 for prop in properties(mask) {
@@ -116,8 +131,37 @@ pub(crate) fn authored(program: &dyn Any) -> &dyn Any {
         .map_or(program, |c| c.program.as_ref())
 }
 
-/// A region's original entries continue to render the authored bindings. Only
-/// a region with a cell row links this final application of its implied fields.
+// Each section in a window has the same fixed margins. The preceding
+// section already paid its full bottom margin inside its own flex wrapper.
+fn following_top(p: &Plan, id: NodesId, host: &crate::Links) -> Option<f64> {
+    let margin = |key| {
+        let b = style(p, id, key)?;
+        if let Some(points) = fixed(&crate::literal_value(p, &b)?) {
+            return Some(points);
+        }
+        let length = crate::translate::linked_literal(p, &b, *host)?;
+        let units = match length {
+            StyleValue::ControllerMargin(default) => default,
+            _ => length.length(0).ok()??,
+        };
+        Some(f64::from(units) / 64.)
+    };
+    let top = margin(StyleId::MarginTop)?;
+    let bottom = margin(StyleId::MarginBottom)?;
+    (top > 0. && bottom > 0.).then(|| (top - bottom).max(0.))
+}
+
+pub(crate) fn section_top(program: &dyn Any, list: NodesId) -> Option<f64> {
+    Cells::get(program)
+        .ok()?
+        .sections
+        .iter()
+        .find(|(id, _)| *id == list)
+        .map(|(_, top)| *top)
+}
+
+/// Keep platform spacing with the region program. Only cell lists
+/// need a pass over the rendered nodes to supply implied fields.
 pub(crate) fn select(
     p: &Plan,
     host: &crate::Links,
@@ -126,9 +170,19 @@ pub(crate) fn select(
 ) -> (RegionLinks, Program) {
     let inset = host_inset(host);
     let mut lists = Vec::new();
+    let mut sections = Vec::new();
     for (i, node) in p.nodes.iter().enumerate() {
         if node.node_type == NodeType::List as u8 {
-            let mask = parent_flags(p, NodesId(i as u32), host, inset.is_some());
+            let id = NodesId(i as u32);
+            let mut mask = parent_flags(p, id, host, inset.is_some());
+            if enabled(p, id)
+                && matches!(
+                    crate::sites::literal_text(p, &node, PropId::ListStyle),
+                    Some("plain" | "grouped" | "inset-grouped")
+                )
+            {
+                mask |= SECTION;
+            }
             if mask != 0 {
                 lists.push((i as u32, mask));
             }
@@ -140,14 +194,20 @@ pub(crate) fn select(
     let parent = p.layout_parents();
     let mut fields = Vec::new();
     for (i, node) in p.nodes.iter().enumerate().filter(|(_, n)| n.arm.is_some()) {
-        if let Some(mask) = parent(&node).and_then(|id| mask_for(&lists, id.0)) {
-            let mask = node_mask(p, NodesId(i as u32), mask);
+        let Some(list) = parent(&node) else { continue };
+        if let Some(mask) = mask_for(&lists, list.0) {
+            if mask & SECTION != 0 {
+                if let Some(top) = following_top(p, NodesId(i as u32), host) {
+                    sections.push((list, top));
+                }
+            }
+            let mask = node_mask(p, NodesId(i as u32), mask & !SECTION);
             if mask != 0 {
                 fields.push((i as u32, mask));
             }
         }
     }
-    if fields.is_empty() {
+    if fields.is_empty() && sections.is_empty() {
         return (links, program);
     }
     let cells = Box::new(Cells {
@@ -155,6 +215,7 @@ pub(crate) fn select(
         links,
         inset: inset.unwrap_or(0.0),
         fields: fields.into_boxed_slice(),
+        sections,
     });
     links.render = |erased, p, scope, previous, writes, hook| {
         let cells = Cells::get(erased)?;

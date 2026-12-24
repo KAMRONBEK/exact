@@ -226,7 +226,6 @@ fn preferred(columns: &[Column]) -> i64 {
     for column in columns {
         match column.share {
             Some(share) if share > 0 => widest = widest.max(part(column.max, WHOLE, share)),
-            Some(_) if shares < WHOLE => {}
             _ => rest += column.max,
         }
     }

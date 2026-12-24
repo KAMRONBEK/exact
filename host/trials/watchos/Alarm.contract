@@ -1,0 +1,14 @@
+type Time = {
+  epochAtZero: number,
+  utcOffset: number,
+}
+
+component Alarm:
+  state on = 1 persist
+  resource time = exactTime() as shape Time
+  action ring:
+    haptic("success")
+  task alarm when on > 0:
+    after(max(1, ceil(1700000030000 - time.epochAtZero)), ring)
+  view:
+    text "Alarm"

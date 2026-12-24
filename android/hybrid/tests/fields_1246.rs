@@ -563,6 +563,9 @@ component App
         search,
         false,
         true,
+        #[cfg(exact_dynamic_colours)]
+        false,
+        #[cfg(exact_dynamic_colours)]
         None,
     );
     assert_eq!(
@@ -577,6 +580,9 @@ component App
         search,
         false,
         false,
+        #[cfg(exact_dynamic_colours)]
+        false,
+        #[cfg(exact_dynamic_colours)]
         None,
     );
     assert_eq!(
@@ -1017,6 +1023,146 @@ fn caret_colour_follows_the_nearest_scope_and_the_fields_scheme() {
     }
 }
 
+#[cfg(all(
+    exact_native,
+    exact_android_canvas,
+    exact_caret_color,
+    exact_dynamic_colours
+))]
+#[test]
+fn an_invalid_open_colour_leaves_the_android_session_usable() {
+    for row in [
+        "caret-color",
+        "color",
+        "background-color",
+        "border-top-color",
+    ] {
+        let source = format!(
+            r##"type Palette = {{ ink: string }}
+component App:
+  state palette = Palette(ink="invalid-colour")
+  action fix:
+    palette = Palette(ink="#123456")
+  action spoil:
+    palette = Palette(ink="invalid-colour")
+  view:
+    column {row}=palette.ink border-top-width=2:
+      text palette.ink testId="status"
+      input aria-label="Name" testId="name"
+      button "Fix" press=fix testId="fix"
+      button "Spoil" press=spoil testId="spoil"
+"##
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert!(
+            exact_core_link::android_presenter_refusals(&plan)
+                .any(|r| r.key == "host.android.initial-colour"),
+            "{row}"
+        );
+        let mut session = Session::boot(
+            &plan.encode(),
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap_or_else(|err| panic!("{row}: {err}"));
+        let mut scene = Mirror::default();
+        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        let fix = scene.by_test_id("fix").unwrap();
+        assert!(session.press(scene.revision, fix, scene.nodes[&fix].generation, 10));
+        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert_eq!(
+            scene.nodes[&scene.by_test_id("status").unwrap()].text,
+            "#123456",
+            "{row}"
+        );
+        // The development text reader unsets invalid ink. Paint uses the product's refusal path.
+        if row != "color" {
+            let spoil = scene.by_test_id("spoil").unwrap();
+            assert!(
+                !session.press(scene.revision, spoil, scene.nodes[&spoil].generation, 20),
+                "{row}"
+            );
+            assert!(session.take_delta().is_none(), "{row}");
+        }
+        if row == "caret-color" {
+            assert_eq!(
+                scene.nodes[&scene.by_test_id("name").unwrap()].caret_color,
+                Some(0xff123456)
+            );
+        }
+    }
+}
+
+#[cfg(all(
+    exact_native,
+    exact_android_canvas,
+    exact_caret_color,
+    exact_dynamic_colours
+))]
+#[test]
+fn caret_roles_follow_the_device_and_the_nearest_accent() {
+    use exact_android::dynamic_colours::{MaterialRole, DYNAMIC_PALETTE_WORDS, DYNAMIC_ROLE_COUNT};
+    let plan = contract::compile(
+        r##"type Palette = { ink: string }
+component App:
+  state palette = Palette(ink="AccentColor")
+  state tint = false
+  action flip:
+    tint = !tint
+  view:
+    column caret-color=palette.ink:
+      input aria-label="Device" testId="device"
+      column accent-color=(tint ? "#112233" : "auto"):
+        textarea aria-label="Scoped" testId="scoped" color-scheme="dark"
+        input aria-label="Native" testId="native" caret-color="auto"
+      button "Flip" press=flip testId="flip"
+"##,
+    )
+    .unwrap();
+    let links = exact_core_link::emit_android(&plan).unwrap();
+    assert!(links.contains("caret_role("));
+    let mut session = Session::boot(
+        &plan.encode(),
+        1,
+        viewport(),
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    let mut scene = Mirror::default();
+    let mut words = [0; DYNAMIC_PALETTE_WORDS];
+    for (step, color) in [0xff22_3344u32, 0xff55_6677].into_iter().enumerate() {
+        let night = color ^ 0x00ff_ffff;
+        words[MaterialRole::Primary as usize] = color as i32;
+        words[DYNAMIC_ROLE_COUNT + MaterialRole::Primary as usize] = night as i32;
+        assert!(session.set_dynamic_palette(&words).unwrap());
+        let delta = session
+            .take_and_acknowledge_delta()
+            .unwrap_or_else(|| panic!("palette {step}: {}", session.last_error()));
+        scene.apply(&delta);
+        let [device, scoped, native, flip] =
+            ["device", "scoped", "native", "flip"].map(|id| scene.by_test_id(id).unwrap());
+        assert_eq!(scene.nodes[&device].caret_color, Some(color));
+        assert_eq!(scene.nodes[&scoped].caret_color, Some(night));
+        assert_eq!(scene.nodes[&native].caret_color, None);
+        for (time, tint) in [(1, 0xff11_2233), (2, night)] {
+            assert!(session.press(
+                scene.revision,
+                flip,
+                scene.nodes[&flip].generation,
+                time + 2 * step as u64
+            ));
+            let delta = scene.apply(&session.take_and_acknowledge_delta().unwrap());
+            assert!(!delta.whole);
+            assert_eq!(scene.nodes[&scoped].caret_color, Some(tint));
+            assert!(!delta.masks.contains_key(&device));
+            assert!(!delta.masks.contains_key(&native));
+        }
+    }
+}
+
 #[cfg(all(exact_native, exact_scene_admission))]
 #[test]
 fn field_scheme_tracks_its_scope_across_window_and_local_changes() {
@@ -1063,4 +1209,77 @@ fn field_scheme_tracks_its_scope_across_window_and_local_changes() {
         assert_eq!(field.field_hints.unwrap().keyboard, 7);
         assert_eq!(field.caret_color, None);
     }
+}
+
+#[cfg(all(
+    exact_native,
+    exact_android_canvas,
+    exact_caret_color,
+    exact_dynamic_colours
+))]
+#[test]
+fn caret_ink_tracks_the_composited_accent() {
+    let plan = compile_plan(
+        r##"component App:
+  state night = true
+  action flip:
+    night = !night
+  view:
+    column background-color=(night ? "#000" : "#fff") caret-color="AccentColorText":
+      input aria-label="Name" testId="name" appearance="none" accent-color="#0001"
+      button "Flip" press=flip testId="flip"
+"##,
+    );
+    let mut session =
+        Session::boot(&plan, 1, viewport(), Default::default(), FixedMeasure).unwrap();
+    let mut scene = Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let field = scene.by_test_id("name").unwrap();
+    let flip = scene.by_test_id("flip").unwrap();
+    assert_eq!(scene.nodes[&field].caret_color, Some(0xffffffff));
+    assert!(session.press(scene.revision, flip, scene.nodes[&flip].generation, 10));
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(scene.nodes[&field].caret_color, Some(0xff000000));
+}
+
+#[cfg(exact_android_canvas)]
+#[test]
+fn android_product_recovers_invalid_text_ink_only_at_mount() {
+    use exact_core_link::ANDROID_STYLES;
+    use exact_core_plan::{bind_scalar_style, parse_scalar_open_with, Links, StyleUnit};
+    use exact_plan::{ActionsId, Value};
+
+    const PRODUCT: Links = Links {
+        styles: Some(&StyleUnit {
+            parse: parse_scalar_open_with::<true>,
+            bind: Some(bind_scalar_style),
+            ..*ANDROID_STYLES.styles.unwrap()
+        }),
+        ..ANDROID_STYLES
+    };
+    let plan = contract::compile(
+        r#"component App:
+  state ink = "bad-ink"
+  action set(next: string):
+    ink = next
+  view:
+    text "Hello" color=ink
+"#,
+    )
+    .unwrap();
+    let mut session =
+        exact_core_plan::boot_selected(&plan, 1, Default::default(), "/", 0., PRODUCT).unwrap();
+    assert_eq!(session.journal().len(), 1);
+    assert!(session.journal()[0].contains("using inherited ink"));
+    session
+        .action(ActionsId(0), &[Value::str("#123456")])
+        .unwrap();
+    assert!(session
+        .action(ActionsId(0), &[Value::str("bad-ink")])
+        .is_err());
+    assert_eq!(
+        session.reader().node_at(0).unwrap().layout.unwrap().color,
+        0x123456ff
+    );
+    assert_eq!(session.journal().len(), 1);
 }

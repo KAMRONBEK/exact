@@ -1095,6 +1095,10 @@ impl Native {
                 button.upcast()
             }
         };
+        #[cfg(feature = "commands")]
+        if c.meta.semantic_tag.as_deref() == Some("label") {
+            forms::label_click(&widget);
+        }
         if c.meta.has_hover {
             let controller = gtk4::EventControllerMotion::new();
             let enter = motion.clone();

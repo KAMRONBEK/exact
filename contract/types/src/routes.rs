@@ -178,7 +178,10 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                 field.span,
             );
         };
-        let has_required_prop = !comp.props.is_empty();
+        let has_required_prop = comp
+            .props
+            .iter()
+            .any(|p| p.name != contract_syntax::LOCAL_ID_PATH);
         let has_effects = !comp.resources.is_empty() || !comp.mutations.is_empty();
         if has_required_prop || has_effects {
             return err(
@@ -436,7 +439,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
             for field in &row.fields {
                 if matches!(
                     field.name.as_str(),
-                    "width" | "minWidth" | "minPane" | "maxPane" | "empty"
+                    "minWidth" | "minPane" | "maxPane" | "empty"
                 ) {
                     return err(
                         "route-split-field",
@@ -1310,6 +1313,25 @@ pub fn check_reserved_paths(file: &File) -> Result<(), TypeError> {
 }
 
 fn calls<'a>(file: &'a File, function: &str) -> Vec<&'a Expr> {
+    let mut roots = Vec::new();
+    roots.extend(file.fns.iter().map(|f| &f.body));
+    for row in file.routes.iter().flat_map(|r| &r.rows) {
+        roots.extend(row.fields.iter().map(|f| &f.value));
+    }
+    roots
+        .into_iter()
+        .flat_map(Expr::walk)
+        .chain(component_expressions(
+            file.components.iter().chain(&file.members),
+        ))
+        .filter(|e| matches!(e, Expr::Call(name, _, _) if name == function))
+        .collect()
+}
+
+/// Expressions in the given components, including operands of nested calls.
+pub fn component_expressions<'a>(
+    components: impl Iterator<Item = &'a Component>,
+) -> impl Iterator<Item = &'a Expr> {
     use contract_syntax::{Node, Stmt};
     fn statements<'a>(body: &'a [Stmt], roots: &mut Vec<&'a Expr>) {
         for stmt in body {
@@ -1361,11 +1383,7 @@ fn calls<'a>(file: &'a File, function: &str) -> Vec<&'a Expr> {
         }
     }
     let mut roots = Vec::new();
-    roots.extend(file.fns.iter().map(|f| &f.body));
-    for row in file.routes.iter().flat_map(|r| &r.rows) {
-        roots.extend(row.fields.iter().map(|f| &f.value));
-    }
-    for c in file.components.iter().chain(file.members.iter()) {
+    for c in components {
         roots.extend(c.bindings().map(|b| &b.expr));
         for r in &c.resources {
             roots.extend(&r.args);
@@ -1404,11 +1422,7 @@ fn calls<'a>(file: &'a File, function: &str) -> Vec<&'a Expr> {
             roots.extend(node.exprs());
         }
     }
-    roots
-        .into_iter()
-        .flat_map(Expr::walk)
-        .filter(|e| matches!(e, Expr::Call(name, _, _) if name == function))
-        .collect()
+    roots.into_iter().flat_map(Expr::walk)
 }
 
 #[cfg(test)]

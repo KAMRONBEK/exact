@@ -3,14 +3,15 @@ import UIKit
 
 /// A hidden media leaf owns playback for one mounted generation.
 final class SceneAudioView: UIView {
-  private var player: AVPlayer?
-  private var endObserver: NSObjectProtocol?
-  private var source = ""
-  private var paused = true
-  private var looping = false
-  private var ended = false
-  private var foreground = false
-  private var rate: Float = 1
+  let audio = AudioPlayer()
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    if MediaPlayback.background { audio.activate = Self.activate }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
@@ -41,97 +42,26 @@ final class SceneAudioView: UIView {
     resume()
   }
 
-  @objc private func suspend(_ notification: Notification? = nil) {
-    foreground = false
-    player?.pause()
+  @objc func suspend(_ notification: Notification? = nil) {
+    audio.suspend(
+      playingOn: MediaPlayback.background
+        && (notification?.name == UIScene.didEnterBackgroundNotification
+          || notification?.name == UIApplication.didEnterBackgroundNotification)
+    )
   }
 
-  @objc private func resume(_ notification: Notification? = nil) {
-    foreground = true
-    if !paused && !ended { player?.rate = rate }
-  }
+  @objc func resume(_ notification: Notification? = nil) { audio.resume() }
 
-  func configure(
-    source: String, flags: UInt32, volume: Float, rate: Float, bundle: URL = Bundle.main.bundleURL
-  ) {
-    let changed = self.source != source
-    let wasPaused = paused
-    let previousRate = self.rate
-    if changed {
-      stop()
-      self.source = source
-      guard let url = Self.url(source, bundle: bundle) else { return }
-      install(url)
-    }
-    guard let player else { return }
-    paused = flags & 1 != 0
-    looping = flags & 2 != 0
-    self.rate = rate
-    let muted = flags & 4 != 0
-    if player.isMuted != muted { player.isMuted = muted }
-    if player.volume != volume { player.volume = volume }
-    if !paused && ended && wasPaused {
-      ended = false
-      player.seek(to: .zero)
-    }
-    if paused || !foreground {
-      if player.rate != 0 { player.pause() }
-    } else if !ended && (changed || wasPaused || previousRate != rate) {
-      player.rate = rate
-    }
-  }
+  func stop() { audio.stop() }
 
-  private func install(_ url: URL) {
-    let item = AVPlayerItem(url: url)
-    player = AVPlayer(playerItem: item)
-    endObserver = NotificationCenter.default.addObserver(
-      forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main
-    ) { [weak self, weak item] _ in
-      MainActor.assumeIsolated {
-        guard let self, let item, let player = self.player, player.currentItem === item else {
-          return
-        }
-        self.ended = !self.looping
-        if self.looping {
-          player.seek(to: .zero)
-          if self.foreground && !self.paused { player.rate = self.rate }
-        }
-      }
+  private static func activate() {
+    let session = AVAudioSession.sharedInstance()
+    do {
+      try session.setCategory(.playback, options: MediaPlayback.mix ? [.mixWithOthers] : [])
+      try session.setActive(true)
+    } catch {
+      NSLog("Could not configure audio playback: %@", error.localizedDescription)
     }
-  }
-
-  func stop() {
-    if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
-    endObserver = nil
-    player?.pause()
-    player?.replaceCurrentItem(with: nil)
-    player = nil
-    source = ""
-    ended = false
-  }
-
-  deinit {
-    if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
-    player?.pause()
-    player?.replaceCurrentItem(with: nil)
-  }
-
-  private static func url(_ source: String, bundle: URL = Bundle.main.bundleURL) -> URL? {
-    if let url = URL(string: source), let scheme = url.scheme?.lowercased(), scheme != "app" {
-      guard ["https", "http"].contains(scheme), url.host?.isEmpty == false else { return nil }
-      return url
-    }
-    var path = source
-    if path.hasPrefix("app:/") {
-      path.removeFirst(5)
-      let files = ExactAppFiles(home: NSHomeDirectory(), mac: nil)
-      // A missing file must not play a bundled one with the same name.
-      let folder = String(decoding: path.utf8.prefix { $0 != UInt8(ascii: "/") }, as: UTF8.self)
-      if files.root(folder) != nil { return files.url(source) }
-    }
-    while path.hasPrefix("./") { path.removeFirst(2) }
-    guard !path.contains(":") else { return nil }
-    return ExactAppFiles.bundledMedia(path, in: bundle)
   }
 }
 
@@ -149,6 +79,12 @@ extension SessionView {
     let source = stringBytes {
       exact_snapshot_side_text(snapshot.raw, SceneTable.videomedia.rawValue, UInt64(id), $0)
     }
-    view.configure(source: source, flags: media.flags, volume: audio.volume, rate: audio.rate)
+    reportAudio(view, id)
+    view.audio.configure(
+      source: source, flags: media.flags, volume: audio.volume, rate: audio.rate,
+      position: media.position)
   }
+
+  /// AudioReports.swift replaces this in an app that listens to its audio or moves it.
+  @inline(__always) private func reportAudio<T>(_: T, _: UInt32) {}
 }

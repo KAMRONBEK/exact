@@ -29,7 +29,11 @@ pub mod time {
 pub mod clip;
 pub mod control;
 pub mod corner;
-pub mod decorations;
+pub use exact_schema::decorations;
+#[cfg(feature = "decoration-styles")]
+mod decoration_styles;
+#[cfg(feature = "decoration-styles")]
+pub use decoration_styles::StyleTable;
 pub mod error;
 pub mod generated;
 pub mod gradient;

@@ -40,10 +40,10 @@ async function withClock(check) {
       expect(out.exitCode,out.stdout.toString()+out.stderr.toString()).toBe(0);return readFileSync(resolve(at,'site/index.html'),'utf8');};
     server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:()=>new Response(html,{headers:{'content-type':'text/html'}})});
     browser=await cdpBrowser();
-    const run=async(page,steps,id="a")=>{html=page;const {targetId,sessionId}=await browser.page();const call=(m,p)=>browser.cdp.send(m,p,sessionId);
+    const run=async(page,steps,id="a")=>{html=page;const {targetId,sessionId}=await browser.page();const call=(m,p)=>browser.cdp.send(m,p,sessionId,100000);
       const evaluate=async expression=>{const r=await call('Runtime.evaluate',{expression:'if(self.clockError) throw self.clockError; '+expression,returnByValue:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};
       try{await call('Page.enable');await call('Page.addScriptToEvaluateOnNewDocument',{source:injected});await call('Page.navigate',{url:server.url.href});
-        await fixtureReady({evaluate},'component timers',`!!document.querySelector('[data-testid=${id}]')`);
+        await fixtureReady({evaluate},'component timers',`document.readyState==='complete'&&!!document.querySelector('[data-testid=${id}]')`);
         return await evaluate(`globalThis.out=[];${helpers}${steps.join(';')};JSON.stringify(out)`);
       }finally{await browser.cdp.send('Target.closeTarget',{targetId});}};
     await check(build,run);
@@ -57,6 +57,128 @@ for(const [name,[def,steps,expected]] of Object.entries(cases))test(`shared comp
     const traces=[await run(shared,steps),await run(inline,steps)];
     expect(traces[0],name+': shared and inline differ').toBe(traces[1]);
     expect(traces[1],name).toBe(expected);
+}),120000);
+
+test('row deadlines follow their mounts in Chrome',()=>withClock(async(build,run)=>{
+  const source=readFileSync(resolve(root,'contract/cli/tests/compiled_components/row_timers.contract'),'utf8');
+  const html=build('rows',source);
+  for(const [added,edit,first,both] of [[300,'swap','z','za'],[300,'drop','','a'],[0,'swap','za','za']]){
+    const trace=await run(html,[
+      "const log=()=>out.push(document.querySelector('[data-testid=log]').textContent)",
+      `advance(${added})`,'press("add")','advance(500)',`press("${edit}")`,
+      'advance(599)','log()','advance(600)','log()','advance(899)','log()','advance(900)','log()',
+    ],'add');
+    expect(JSON.parse(trace)).toEqual(['',first,first,both]);
+  }
+}),120000);
+
+test('a change task runs in each row that stays in Chrome',()=>withClock(async(build,run)=>{
+  const source=readFileSync(resolve(root,'contract/cli/tests/compiled_components/row_changes.contract'),'utf8');
+  const steps=[
+    "const read=()=>out.push(['log','a','b'].map(id=>document.querySelector(`[data-testid=${id}]`)?.textContent??'gone').join(' '))",
+    'advance(0)','read()','press("swap")','advance(1)','read()','press("pick")','advance(2)','read()',
+    'press("leave")','advance(3)','read()',
+  ];
+  expect(JSON.parse(await run(build('changes',source),steps,'a')))
+    .toEqual(['ab stop -','ab stop -','abab - stop','ababb gone -']);
+}),120000);
+
+test('change tasks run from the root to the inner rows in Chrome',()=>withClock(async(build,run)=>{
+  const source=`component App:
+  state selected = 0
+  state total = 1
+  state ran = ""
+  action pick:
+    selected = selected + 1
+  action clear:
+    total = 0
+  action first:
+    ran = ran + "app "
+  action log(name: string):
+    ran = ran + name + " "
+  task own key=selected:
+    change(first)
+  view:
+    column:
+      button "Pick" press=pick testId="pick"
+      button "Clear" press=clear testId="clear"
+      text ran testId="log"
+      text total testId="total"
+      for id in ["a", "b"] key=id:
+        Outer(id=id, selected=selected, total=total, report=log)
+
+component Outer(id: string, selected: number, total: number, report: action(string)):
+  state runs = 0
+  action sync:
+    runs = runs + 1
+    report(id)
+  task follow key=selected:
+    change(sync)
+  view:
+    column:
+      Inner(id=id + "2", selected=selected / total, report=report)
+      text runs testId=id
+
+component Inner(id: string, selected: number, report: action(string)):
+  state runs = 0
+  action sync:
+    runs = runs + 1
+    report(id)
+  task follow key=selected:
+    change(sync)
+  view:
+    text runs testId=id
+`;
+  // Each reading of the clock is later than the one before, as in a browser.
+  const steps=[
+    'let drift=0;const at=exactClock.now;exactClock.now=()=>at()+(drift+=.001)',
+    "const read=()=>out.push(document.querySelector('[data-testid=log]').textContent.trim())",
+    'advance(1)','read()','press("pick")','advance(2)','read()','press("clear")','advance(3)','read()',
+    "out.push(document.querySelector('[data-testid=total]').textContent)",
+  ];
+  const once='app a a2 b b2';
+  expect(JSON.parse(await run(build('nested',source),steps,'a'))).toEqual([once,`${once} ${once}`,`${once} ${once}`,'1']);
+}),120000);
+
+test('one wake runs all 200 row turns in Chrome',()=>withClock(async(build,run)=>{
+  const source=readFileSync(resolve(root,'contract/cli/tests/compiled_components/bells.contract'),'utf8');
+  const html=build('bells',source);
+  const trace=await run(html,[
+    'wake(100)',
+    'out.push([...document.querySelectorAll("[data-testid=bell]")].filter(b=>b.textContent==="yes").length)',
+  ],'bell');
+  expect(JSON.parse(trace)).toEqual([200]);
+}),120000);
+
+test('offscreen rows keep their timers with their state in Chrome',()=>withClock(async(build,run)=>{
+  const source=readFileSync(resolve(root,'contract/cli/tests/compiled_components/bells.contract'),'utf8');
+  const list=source.replace('column:', 'list virtualized=true height=144 estimated-item-height=48 testId="port":');
+  const rows=[
+    list.replace('testId="bell"', 'height=48 testId="bell"'),
+    list.replace('        Bell()', '        column height=48:\n          Bell()\n          text "label"'),
+  ];
+  for(const [i,row] of rows.entries()){
+    const html=build('window'+i,row);
+    const trace=await run(html,[
+      'const box=document.querySelector("[data-testid=port]")','frame(0)','frame(100)',
+      'box.scrollTop=3000','box.dispatchEvent(new Event("scroll"))','frame(105)',
+      'out.push(box.scrollTop,box.innerText.split("\\n")[0])',
+    ],'port');
+    expect(JSON.parse(trace)).toEqual([3000,'yes']);
+  }
+}),120000);
+
+test('the fire limit names the component task and its mounts in Chrome',()=>withClock(async(build,run)=>{
+  const source=readFileSync(resolve(root,'contract/cli/tests/compiled_components/bells.contract'),'utf8');
+  const html=build('many',source
+    .replace('      for id in range(200) key=id:\n        Bell()', `      for id in range(1) key=id:
+        Bell()
+      view id="tip" popover="manual":
+        for id in range(5000) key=id:
+          Bell()`)
+    .replace('(rang ? "yes" : "no")', '"row"'));
+  const trace=await run(html,['try { wake(100); } catch(e) { out.push(e.message); }'],'bell');
+  expect(JSON.parse(trace)[0]).toMatch(/4096.*Bell\.bell.*5001 mounted instances/);
 }),120000);
 
 test('a keyed card owns its hint deadline in Chrome',()=>withClock(async(build,run)=>{

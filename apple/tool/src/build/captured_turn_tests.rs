@@ -26,12 +26,14 @@ fn viewport_updates_follow_the_publisher_that_queued_the_press() {
             LinkSelection {
                 native: true,
                 navigation: true,
+                back_history: true,
                 companion,
                 ..Default::default()
             },
         );
         for entry in [
             "press",
+            "traverse",
             "update_owner",
             "update_owner_with_keyboard",
             "update_controller",
@@ -204,6 +206,7 @@ fn captured_navigation_products_link_window_and_in_app_abi_only_when_selected() 
     };
     let (plain_h, plain_s) = links(false, false, false);
     assert!(!plain_h.contains("take_window_intent"));
+    assert!(!plain_h.contains("traverse") && !plain_s.contains("traverse"));
     assert!(!plain_h.contains("update_owner"));
     assert!(!plain_s.contains("exact_session_create_in_app"));
 
@@ -331,4 +334,40 @@ fn compile_clock_check_refuses_divergent_flags_and_archives() {
         .unwrap_err()
         .to_string()
         .contains("disagree with the plan clock selection"));
+}
+
+#[test]
+fn only_keyed_or_reloadable_windows_link_back_history() {
+    for (file, keyed) in [
+        ("apps/notes/release/app.contract", false),
+        ("apple/tool/tests/navigation/back_history.contract", true),
+    ] {
+        let compiled =
+            contract::compile_path_ported_for_target(&crate::root().join(file), "ios").unwrap();
+        let plan = match &compiled {
+            contract::PortCompiled::Ordinary(plan, _) => plan,
+            contract::PortCompiled::Collection(app) => app.plan.plan(),
+        };
+        assert!(plan.router.is_some());
+        for reloadable in [false, true] {
+            let mut hooks = super::super::swift_hooks::SwiftHooks::default();
+            hooks.account_view = matches!(compiled, contract::PortCompiled::Collection(_));
+            hooks.configure_window_hosts(plan, true, false, false, false, reloadable);
+            let mut sources = Vec::new();
+            hooks.attach_window_sources(&mut sources);
+            let linked = sources.iter().any(|p| p.ends_with("HistoryPop.swift"));
+            assert_eq!(
+                linked,
+                keyed || reloadable,
+                "{file} reloadable={reloadable}"
+            );
+            let mut swift = String::new();
+            hooks.emit(&mut swift);
+            assert_eq!(swift.contains("struct HistoryPops"), !linked);
+            assert_eq!(
+                swift.contains("exact_account_view_traverse"),
+                hooks.account_view && linked
+            );
+        }
+    }
 }

@@ -1,0 +1,35 @@
+component App:
+  state on = false
+  state time = "12:30"
+  state presses = 0
+  action pressed:
+    presses = presses + 1
+  view:
+    column padding=50:
+      text `Count ${presses}`
+      label:
+        text "Locked"
+        input readonly=true placeholder="Read only"
+      list listStyle="inset-grouped" height=250:
+        section:
+          label:
+            text "Reminders"
+            input type="checkbox" switch bind=on press=pressed
+          label:
+            text "Time"
+            input type="time" bind=time
+          label:
+            text "Frequency"
+            select:
+              option "Daily"
+              option "Weekly"
+          row:
+            text "Another row"
+          row:
+            text "More"
+          row:
+            text "Further"
+          row:
+            text "Again"
+          row:
+            text "Last row"

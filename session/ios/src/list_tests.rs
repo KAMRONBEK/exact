@@ -1,8 +1,9 @@
 //! The list fixture's walk (`apps/apple-list`), the same records sent to the session's engine
 //! and to the iOS host: open; scroll to the end three times, each asking the next page once;
 //! the last page asks nothing; type, then the clock short of the debounce (nothing asked) and
-//! past it (one search). Engine and iOS agree at every step. Seeded, the development host lends
-//! the machine's clock, and the debounce fires on wall time before the clock reaches it.
+//! past it (one search). Engine and iOS agree at every step. Two seeds must be refused: a scroll
+//! posted past the image scene names a revision the engine does not know, and a clock lent by
+//! the machine fires the debounce on wall time before the walk's clock reaches it.
 use super::*;
 use exact_session_host::{Completion as Reply, ScrollMotion, Through};
 use std::time::Duration;
@@ -47,6 +48,38 @@ fn texts(host: &mut dyn Host, id: &str) -> Result<Vec<String>, String> {
     }
 }
 
+/// A copy of the list app with a picture whose symbol colours change on a press. A picture
+/// ignores them, so the engine publishes a revision and the host's image scene does not. From
+/// then on the two count differently, and a scroll must name the image scene's revision.
+fn stage_list(root: &Path) -> PathBuf {
+    let app = resident_tests::stage_app(
+        &exact_apple_tool::root().join("apps/apple-list"),
+        root.join("app"),
+    );
+    let contract = app.join("app.contract");
+    let mut source = fs::read_to_string(&contract).unwrap();
+    for (before, added) in [
+        (
+            "  state edges = 0\n",
+            "  state dyed = false\n  action dye:\n    dyed = true\n",
+        ),
+        (
+            "      button \"Close search\" press=closeSearch testId=\"close-search\"\n",
+            concat!(
+                "      button \"Dye\" press=dye testId=\"dye\"\n",
+                "      image \"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\"",
+                " width=1 height=1",
+                " -exact-symbol-rendering=(dyed ? \"hierarchical\" : \"monochrome\")\n",
+            ),
+        ),
+    ] {
+        assert_eq!(source.matches(before).count(), 1, "{before}");
+        source = source.replace(before, &format!("{before}{added}"));
+    }
+    fs::write(contract, source).unwrap();
+    app
+}
+
 /// Each step's outstanding requests and the list's state line, as the host answers them.
 fn walk(host: &mut dyn Host, app: &Path, platform: bool) -> Result<Vec<String>, String> {
     let page = |n: u32| format!("https://list.example/rows/{n}");
@@ -65,6 +98,9 @@ fn walk(host: &mut dyn Host, app: &Path, platform: bool) -> Result<Vec<String>, 
     }
     step("open", host)?;
     answer(host, app, &page(1), "page-1.json")?;
+    if let Err(refusal) = host.send(Record::Press("dye".into())).result {
+        return Err(format!("dye: {}", refusal.message));
+    }
     for n in 2..=5 {
         let scrolled = host.send(Record::Scroll {
             test_id: "rows".into(),
@@ -143,10 +179,7 @@ fn ios(session: &str, app: &Path, root: &Path, seed: &str) -> Ios {
 fn the_list_walk_agrees_on_the_engine_and_ios_and_a_live_development_clock_is_refused() {
     captured_inputs_require_the_issuing_apple_callback();
     let root = PathBuf::from(format!("/tmp/ex3-list-{}", std::process::id()));
-    let app = resident_tests::stage_app(
-        &exact_apple_tool::root().join("apps/apple-list"),
-        root.join("app"),
-    );
+    let app = stage_list(&root);
     let mut engine =
         exact_session_host_engine::Interim::launch(&app, &root.join("engine")).unwrap();
     let on_engine = walk(&mut engine, &app, false);
@@ -188,7 +221,7 @@ fn captured_inputs_require_the_issuing_apple_callback() {
     let out = root.join("target/captured-inputs");
     fs::create_dir_all(&out).unwrap();
     exact_apple_tool::build::prebuild(true).unwrap();
-    let list = root.join("apps/apple-list/app.contract");
+    let list = root.join("apps/apple-list/captured.contract");
     let image = root.join("apple/tool/tests/scene_admission/image-button.contract");
     let mut unexpected = Vec::new();
     for (variant, development) in [("development", true), ("release", false)] {

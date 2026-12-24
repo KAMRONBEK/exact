@@ -4,6 +4,9 @@ use exact_plan::collection::{
 };
 use std::path::{Path, PathBuf};
 
+#[path = "../../plan/tests/support/digests.rs"]
+mod digests;
+
 const SOURCE: &str = include_str!("fixtures/account/app.contract");
 const MANIFEST: &str = include_str!("fixtures/account/app.json");
 
@@ -152,7 +155,7 @@ fn hello_and_anonymous_notebook_plan_bytes_are_unchanged() {
                     .map(|i| u8::from_str_radix(&line[i..i + 2], 16).unwrap())
             })
             .collect();
-        assert_eq!(bytes, expected, "{name}");
+        assert_eq!(digests::without_digests(bytes.clone()), expected, "{name}");
         assert!(!bytes.windows(12).any(|window| window == b"exactAccount"));
         assert!(!bytes
             .windows(8)

@@ -22,17 +22,23 @@ impl State {
         &mut self,
         plan: &'p Plan,
         mut facts: Option<HostFacts>,
+        #[cfg(exact_localized)] pending: Option<&super::locale::Device>,
     ) -> (Option<(SlotsId, &'p str)>, Option<HostFacts>) {
+        #[cfg(exact_localized)]
         let locale = plan.locale.and_then(|slot| {
-            let requested = facts.as_ref().map_or("", |f| f.locale.as_str());
-            #[cfg(exact_localized)]
-            let requested = if self.locale.as_ref().is_some_and(|d| d.overridden) {
-                self.graph.slots[slot.0 as usize].value.as_str()?
+            let device = pending.or(self.locale.as_deref())?;
+            let table = if device.overridden {
+                plan.resolve_locale(self.graph.slots[slot.0 as usize].value.as_str()?)?
             } else {
-                requested
+                plan.str(device.system)
             };
-            Some((slot, plan.resolve_locale(requested)?))
+            Some((slot, table))
         });
+        #[cfg(not(exact_localized))]
+        let locale: Option<(SlotsId, &str)> = {
+            debug_assert!(plan.locale.is_none());
+            None
+        };
         let previous = self.data.as_mut().filter(|_| DATA).and_then(|data| {
             if let Some((_, table)) = locale {
                 data.host_facts()?;
@@ -134,6 +140,35 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
     pub fn present_height(&mut self, id: SlotId, height: Option<f32>) -> Result<(), CoreVerdict> {
         self.core.turn(|turn| turn.present_height(id, height))
+    }
+
+    /// Commit a drag and both pane allocations together.
+    pub fn set_split_width(&mut self, index: usize, width: u32) -> Result<bool, CoreVerdict> {
+        let Some(state) = self.state.as_mut() else {
+            return Ok(false);
+        };
+        let Some(routes) = state.routes_mut() else {
+            return Ok(false);
+        };
+        let Some(split) = routes.splits().get(index) else {
+            return Ok(false);
+        };
+        let old = split.width;
+        if width == old {
+            return Ok(false);
+        }
+        routes.choose_width(index, width);
+        let snapshot = state.split_saved_styles.clone();
+        let geom = state.split_geometry.unwrap_or_default();
+        if let Err(error) = self
+            .core
+            .turn(|turn| super::splits::apply_column_styles(&self.plan, state, None, turn, geom))
+        {
+            state.split_saved_styles = snapshot;
+            state.routes_mut().unwrap().choose_width(index, old);
+            return Err(error);
+        }
+        Ok(true)
     }
 
     /// Set or clear host-reported container bounds (in points) for a presented modal group
@@ -483,7 +518,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         #[cfg(exact_localized)]
         let device =
             super::locale::Device::sample(&self.plan, Some(&next), state.locale.as_deref());
-        let (locale, previous) = state.stage_host_facts::<DATA>(&self.plan, Some(next));
+        let (locale, previous) = state.stage_host_facts::<DATA>(
+            &self.plan,
+            Some(next),
+            #[cfg(exact_localized)]
+            device.as_deref(),
+        );
         let mut intents = match &state.data {
             Some(data) if previous.is_some() => refresh_rows(data.host_fact_rows()),
             _ => ActionIntents::default(),

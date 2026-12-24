@@ -3,6 +3,8 @@
 mod action_duplicates;
 #[path = "navigation/applier_helpers.rs"]
 mod applier_helpers;
+#[path = "navigation_forms/observer.rs"]
+mod observer;
 #[path = "../../../tools/browser/cargo.rs"]
 mod tools;
 use exact_apple_tool::{
@@ -21,8 +23,93 @@ fn alert_fixture_selects_native_presentation() {
     ] {
         let plan = contract::compile_path(&root().join(source)).unwrap();
         assert!(exact_apple_tool::selection::alerts(&plan), "{source}");
+        assert!(
+            !exact_apple_tool::selection::alert_default(&plan),
+            "{source}"
+        );
     }
 }
+#[test]
+#[ignore = "sends hardware Return to a presented UIKit alert through XCTest"]
+fn return_uses_the_enabled_default_alert_action() -> Result<()> {
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let source = tmp.path().join("app.contract");
+    // The Linux and Windows checks also build the base fixture.
+    let fixture = root().join("apps/apple-alerts");
+    let mut app = fs::read_to_string(fixture.join("app.contract")).map_err(|e| e.to_string())?;
+    app.push_str(r#"      button "Discard" commandfor="discard" command="show-modal" testId="discard"
+      dialog id="discard" role="alertdialog" aria-label="Discard edits?" close=closed:
+        text "Unsaved edits will be lost."
+        button "Delete" press=remove destructive=true commandfor="discard" command="close"
+        button "Weiter bearbeiten" commandfor="discard" command="close" -exact-return-presses="default" disabled=actionDisabled
+      button "Enable action" press=enableAction
+      button "Rename" commandfor="rename" command="show-modal" testId="rename"
+      dialog id="rename" role="alertdialog" aria-label="Rename":
+        input value=draft change=edit aria-label="Name"
+        button "Cancel" commandfor="rename" command="close"
+        button "Save" press=save commandfor="rename" command="close" -exact-return-presses="default" disabled=(draft == "A1")
+      button "Live" commandfor="live" command="show-modal" testId="live"
+      dialog id="live" role="alertdialog" aria-label="Rename while typing":
+        input bind=draft aria-label="Name"
+        button "Cancel" commandfor="live" command="close"
+        button "Save" press=save commandfor="live" command="close" -exact-return-presses="default" disabled=(draft == "A1")
+      button "Submit" commandfor="submit" command="show-modal" testId="submit"
+      dialog id="submit" role="alertdialog" aria-label="Submit a name":
+        input bind=draft submit=save aria-label="Name"
+        button "Cancel" commandfor="submit" command="close"
+        button "Done" press=keep commandfor="submit" command="close" -exact-return-presses="default" disabled=(saved != draft)
+      text saved testId="saved"
+  state draft = "A"
+  state saved = "old"
+  action edit(value: string):
+    draft = value
+  action save:
+    saved = draft
+  action enableAction:
+    actionDisabled = false
+"#);
+    fs::write(&source, app).map_err(|e| e.to_string())?;
+    fs::copy(fixture.join("app.json"), tmp.path().join("app.json")).map_err(|e| e.to_string())?;
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "apple-alerts",
+        &source,
+    )?;
+    let mut device =
+        Simulator::named_for_automation(&format!("alert-keys-{}", std::process::id()))?;
+    device.install(&product)?;
+    for seed in [false, true] {
+        let report = device.documents(&product)?.join("alerts.json");
+        let _ = fs::remove_file(&report);
+        let mut args = vec!["--alerts-suite", "--alert-default"];
+        if seed {
+            args.push("--first-button");
+        }
+        let pid = device.start(&product, &args)?;
+        let row = device.tree(&product, "alerts.json", pid)?;
+        device.stop(pid)?;
+        let failures = row["failures"].as_array().unwrap();
+        assert_eq!(failures.is_empty(), !seed, "{row}");
+        if seed {
+            assert!(
+                failures.iter().any(|v| v == "stage 1 preferred cancel"),
+                "{row}"
+            );
+        }
+    }
+    observer::observe(
+        &device.id,
+        tmp.path(),
+        include_str!("alerts/DefaultAction.swift"),
+        "Return",
+    )?;
+    device.delete()
+}
+
 #[test]
 #[ignore = "presents native alerts and sheets on a dedicated simulator"]
 fn alerts_equal_independent_controllers_and_actions_return_through_the_door() -> Result<()> {
@@ -396,6 +483,7 @@ final class Snapshot {
 
 final class SceneContent: UIView { weak var host: SessionView? }
 extension DialogHost {
+    func installDefault(_ part: ExactSceneDialogPart, _ action: UIAlertAction, on alert: UIAlertController) {}
     func allowsRetiredAlertHandler() -> Bool { false }
     func auditDialogDetached(_ host: SessionView) {}
     func auditDialogInnerCover(_ content: SceneContent) {}

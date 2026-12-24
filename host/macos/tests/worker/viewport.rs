@@ -4,6 +4,7 @@ use super::*;
 fn system_scheme_selects_an_appkit_sample_without_inset_reads() {
     for (field, ty, reads) in [
         ("prefersColorScheme", "string", true),
+        ("screenReader", "string", true),
         ("prefersContrast", "string", false),
         ("width", "number", false),
     ] {
@@ -34,9 +35,13 @@ component App:
             } else {
                 "exact_clock_shown_"
             };
-            let entry = format!("{prefix}resize_with_window_insets_and_scheme");
+            let entry = format!("{prefix}resize_with_window_insets_and_preferences");
             assert_eq!(header.contains(&entry), reads);
             assert_eq!(swift.contains(&entry), reads);
+            if reads {
+                let reader = field == "screenReader";
+                assert!(swift.contains(&format!("private let readsScreenReader = {reader}\n")));
+            }
             assert_eq!(swift.contains("NSApp.observe("), reads);
             assert_eq!(swift.contains("guard app.appearance == nil"), reads);
         }
@@ -62,7 +67,7 @@ component App:
         let (header, swift) = emit_links(&selected);
         let reads = field == "prefersColorScheme";
         let entry = if reads {
-            "exact_session_resize_with_window_insets_and_scheme"
+            "exact_session_resize_with_window_insets_and_preferences"
         } else {
             "exact_session_resize_with_window_insets"
         };
@@ -78,6 +83,7 @@ fn shared_windows_defer_both_open_paths_for_the_first_scheme() {
     let mut config = MacosAppConfig::defaults_for("Windows");
     for (field, ty, reads) in [
         ("prefersColorScheme", "string", true),
+        ("screenReader", "string", true),
         ("prefersContrast", "string", false),
         ("safeAreaTop", "number", true),
         ("safeAreaRight", "number", true),

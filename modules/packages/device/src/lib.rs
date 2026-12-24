@@ -300,6 +300,7 @@ pub fn schema() -> ModuleSchema {
                 callbacks: vec![],
                 durable: None,
                 grants: vec![],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Read static OS, architecture, and CPU count.".into(),
@@ -321,6 +322,7 @@ pub fn schema() -> ModuleSchema {
                 callbacks: vec![],
                 durable: None,
                 grants: vec![],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Read settled network state.".into(),
@@ -330,6 +332,7 @@ pub fn schema() -> ModuleSchema {
         streams: vec![StreamDecl {
             name: "networkChanges".into(),
             slice: "core".into(),
+            args: vec![],
             item: TypeRef::Named {
                 name: "NetworkState".into(),
             },

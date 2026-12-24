@@ -305,7 +305,7 @@ where
         self.queue.push_back(QueuedInput {
             arrival_ms: None,
             event: Event::Clock { by_ms: None },
-            #[cfg(exact_native)]
+            #[cfg(any(exact_native, exact_engine_development))]
             secure: false,
             captured: false,
             wake: Some((arm, now_ms)),
@@ -468,7 +468,7 @@ where
         if self.queue.len() == QUEUE_BOUND {
             return Verdict::QueueFull;
         }
-        #[cfg(exact_native)]
+        #[cfg(any(exact_native, exact_engine_development))]
         let secure = _secure || self.secure(&event);
         let mut arrival_ms = None;
         if arrival.is_none()
@@ -493,7 +493,7 @@ where
         self.queue.push_back(QueuedInput {
             arrival_ms,
             event,
-            #[cfg(exact_native)]
+            #[cfg(any(exact_native, exact_engine_development))]
             secure,
             captured,
             wake: None,

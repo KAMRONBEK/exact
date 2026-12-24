@@ -77,7 +77,20 @@ const REFUSED: &[(&str, &str)] = &[
         "lower-press-not-control",
         "column press=go\n  text \"Open\"",
     ),
-    ("lower-press-not-control", "text \"Open\" press=go"),
+    ("lower-press-not-control", "text \"▸\" press=go"),
+    (
+        "lower-press-not-control",
+        "text \"▸\" aria-hidden=on press=go",
+    ),
+    (
+        "lower-press-not-control",
+        "text \"▸\" role=\"none\" press=go",
+    ),
+    (
+        "lower-press-not-control",
+        "text \"Open\" role=(on ? \"\" : \"none\") press=go",
+    ),
+    ("lower-control-unnamed", "row role=\"row\" press=go"),
     ("lower-press-not-control", "input type=\"hidden\" press=go"),
     ("lower-press-not-control", "svg width=10 height=10 press=go"),
     (
@@ -109,6 +122,13 @@ const ACCEPTED: &[&str] = &[
     "input type=\"file\" aria-label=\"Attachment\"",
     "link href=\"/\"\n  text \"Home\"",
     "column role=\"button\" press=go\n  text \"Open\"",
+    "row role=\"row\"",
+    "row role=\"row\" press=go\n  text \"Open\"",
+    "text \"▸\" aria-hidden=true press=go",
+    r#"text "▸" aria-hidden="true" press=go"#,
+    "text \"Open\" role=q press=go",
+    "box role=(on ? \"option\" : \"treeitem\") press=go\n  text \"Open\"",
+    "text \"Open\" role=(on ? q : (on ? \"\" : \"none\")) press=go",
     "button press=go aria-label=\"Draw\"\n  svg width=10 height=10\n    circle r=3 pointer-events=\"stroke\"",
 ];
 
@@ -132,7 +152,21 @@ fn every_unnamed_control_is_refused_by_its_reason_and_every_name_is_seen() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!((REFUSED.len(), ACCEPTED.len()), (27, 19));
+    assert_eq!((REFUSED.len(), ACCEPTED.len()), (31, 26));
+}
+
+#[test]
+fn press_names_the_non_widget_arm_even_beside_an_unknown_role() {
+    for role in [
+        r#"(on ? "option" : "group")"#,
+        r#"(on ? "group" : q)"#,
+        r#"(match q { case "leaf" => "option", case _ => "group" })"#,
+    ] {
+        let error =
+            contract::compile(&app(&format!("text \"Item\" role={role} press=go"))).unwrap_err();
+        assert_eq!(error.id, "lower-press-not-control");
+        assert!(error.message.contains("group"), "{error}");
+    }
 }
 
 /// The bare form of each refusal is warned of nowhere: the refusal replaced the warning.

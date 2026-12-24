@@ -158,7 +158,8 @@ impl BoxStyle {
     }
 
     pub fn apply(&mut self, property: P, value: V) {
-        if matches!(property, P::TOP | P::RIGHT | P::BOTTOM | P::LEFT) {
+        let property = property.physical(self.style.direction);
+        if property.offset() {
             self.style.insets[usize::from(property.0 - P::TOP.0)] = value;
         }
         self.style.apply_box(property, value);
@@ -404,7 +405,6 @@ pub fn solver_gaps(
     for (node, b) in boxes.iter().enumerate() {
         let parent = layout_parent(node);
         let choices = positions(node);
-        let absolute = choices.map_or(b.position == 2, |mask| mask & 4 != 0);
         if choices.map_or(b.position == 1, |mask| mask & 2 != 0)
             && b.has(BLOCK_OFFSET)
             && parent.is_some_and(|p| boxes[p].has(AUTO_HEIGHT))
@@ -412,7 +412,8 @@ pub fn solver_gaps(
             gap("layout.positioned-percent-block-offset");
         }
         if has_grid {
-            let may_flow = choices.map_or(!absolute, |mask| mask != 4);
+            // Absolute and fixed boxes take no grid track.
+            let may_flow = choices.unwrap_or(1 << b.position) & !(4 | 16) != 0;
             if let Some(p) = parent.filter(|_| may_flow && b.display != Display::None) {
                 in_flow[p] += 1;
             }
@@ -553,6 +554,28 @@ mod tests {
         let mut block = vec![boxed(&[])];
         block.extend((0..=limit).map(|_| boxed(&[])));
         assert!(solver_keys(&block, |node| (node != 0).then_some(0)).is_empty());
+    }
+
+    #[test]
+    fn a_grid_child_that_is_always_out_of_flow_takes_no_track() {
+        use crate::style_ir::Display;
+        let limit = crate::layout_seam::GRID_TRACK_LIMIT;
+        let mut boxes = vec![boxed(&[(P::DISPLAY, V::Display(Display::Grid))])];
+        boxes.extend((0..=limit).map(|_| boxed(&[])));
+        let keys = |choices: u8| {
+            let mut keys = Vec::new();
+            solver_gaps(
+                &boxes,
+                |node| (node != 0).then_some(0),
+                |_| None,
+                |node| (node == 1).then_some(choices),
+                |key| keys.push(key),
+            );
+            keys
+        };
+        let [relative, absolute, fixed] = [2, 4, 16];
+        assert!(keys(absolute | fixed).is_empty());
+        assert_eq!(keys(relative | fixed), ["layout.grid-track-limit"]);
     }
 
     #[test]

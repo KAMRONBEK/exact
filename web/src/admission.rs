@@ -41,21 +41,22 @@ pub fn check_session(entry: &Path, session: &mut contract::CompileSession) -> Ve
         development: false,
         fragment: None,
     };
-    let mut findings =
-        match crate::prepare_checked(&options, &mut Default::default(), Some(&compiled)) {
-            Err(errors) => errors,
-            Ok(prepared) => {
-                return prepared
-                    .warnings
-                    .into_iter()
-                    .filter(|w| {
-                        w.id == crate::app_data::types::SKIPPED.name
-                            || w.id == crate::diagnostic::SHARE_TARGET.name
-                            || w.id == crate::diagnostic::MOTION_IGNORED.name
-                    })
-                    .collect()
-            }
-        };
+    let mut census = crate::census::Census::default();
+    census.check_only = true;
+    let mut findings = match crate::prepare_checked(&options, &mut census, Some(&compiled)) {
+        Err(errors) => errors,
+        Ok(prepared) => {
+            return prepared
+                .warnings
+                .into_iter()
+                .filter(|w| {
+                    w.id == crate::app_data::types::SKIPPED.name
+                        || w.id == crate::diagnostic::SHARE_TARGET.name
+                        || w.id == crate::diagnostic::MOTION_IGNORED.name
+                })
+                .collect()
+        }
+    };
 
     // Published provenance includes the app directory. The check API returns
     // paths within the app, including sources supplied by an editor overlay.
@@ -267,11 +268,27 @@ fn authored_nodes(
     app: &Path,
     census: &mut crate::census::Census,
 ) {
+    use crate::plan::{first_prop, scalar_literal};
     use crate::projection::props;
+    use exact_kernel_style::{NodeType, PropId};
     let mut unnamed = std::collections::BTreeSet::new();
     for (site, node) in plan.view_nodes() {
         if node.node_type == exact_kernel_style::NodeType::Image as u8 {
             census.image_sites.push(site);
+        }
+        if node.node_type == NodeType::List as u8
+            && first_prop(plan, &node, PropId::Virtualized)
+                .and_then(|b| scalar_literal(plan, b.expr))
+                == Some(exact_plan::Value::Bool(true))
+            && crate::css_sheet::fixed_ancestors(plan).contains(&exact_plan::NodesId(site as u32))
+        {
+            let mut diagnostic = refusal(
+                crate::diagnostic::INPUT,
+                "A virtualized row moves with its window. Put the fixed box outside the `list`.",
+                "Move the box beside the virtualized list",
+            );
+            diagnostic.range = provenance::range(map, site, app).ok();
+            census.record_refusal(format!("node:{site}"), diagnostic);
         }
         if props::dialog(plan, &node)
             && !props::dialog_named(plan, site)
@@ -461,9 +478,11 @@ pub(crate) fn admit(
     }
 }
 
-/// A clock tick, login or language change can update a route without navigation.
+/// These features can update a route without navigation.
 pub(crate) fn live(plan: &Plan) -> bool {
     clock::enabled(plan)
+        || crate::live_reads::enabled(plan)
+        || !plan.conditional_mutations().is_empty()
         || auth::declared(plan)
         || crate::texts::enabled(plan)
         || crate::commands::selected(plan).locale
@@ -533,6 +552,9 @@ pub(crate) fn admit_static(
 ) -> Result<(), Box<Diagnostic>> {
     let routed = plan.router.map(|_| plan.unselected());
     for (site, node) in plan.view_nodes() {
+        if plan.facts.route_arms.is_some() && !crate::regions::emitted_node(plan, &node) {
+            continue;
+        }
         if let Some(probe) = &routed {
             crate::bindings::styles::static_route_lengths(probe, &node, census);
         }

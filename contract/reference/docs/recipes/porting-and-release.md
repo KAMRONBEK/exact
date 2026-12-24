@@ -36,8 +36,9 @@ for k in AutomationEnabled AccessibilityEnabled ApplicationAccessibilityEnabled;
 Time the installed bundle directly with `xcrun simctl launch --console-pty <udid> <bundle id>`
 after building with `exact build ios --sdk simulator`.
 
-**Porting music apps.** Keep the [sequencer](sequencer.md), sampler,
-transport, MIDI and timed playback on Exact 2. No beta target runs them.
+**Porting music apps.** Use [scheduled sounds](sequencer.md) for short
+takes. Replace the built-in sampler and transport calls before checking
+the target. MIDI input remains unavailable.
 A `device.midi` grant only clears a warning. Contract cannot import
 `@exact/media-capture` or the live `pcmTap` stream from `@exact/media`.
 

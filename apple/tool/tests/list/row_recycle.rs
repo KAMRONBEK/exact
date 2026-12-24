@@ -877,7 +877,8 @@ fn run_suite(
                     reading["passed"] == false
                         && failures
                             .iter()
-                            .any(|f| f.contains("decelerating") || f.contains("offset")),
+                            .any(|f| f.contains("decelerating") || f.contains("offset"))
+                        && failures.iter().any(|f| f.contains("right inset")),
                     "{flavor} {label} escaped: {reading}"
                 );
             }

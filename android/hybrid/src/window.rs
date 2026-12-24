@@ -130,6 +130,14 @@ impl Session {
         true
     }
 
+    // A reused task can receive its URL while the activity is still stopped.
+    #[cfg(any(test, exact_reduced_motion))]
+    pub(crate) fn open_with_motion(&mut self, url: &str, reduced: bool, now_ms: u64) -> bool {
+        self.set_reduced_motion(reduced, now_ms);
+        (self.engine.viewport_sample().preferences & 1 != 0) == reduced
+            && self.open_url_at(url, now_ms)
+    }
+
     /// Apply one window sample and return the padding used by the native view.
     /// The IME and system bars overlap at the bottom rather than stacking.
     pub(crate) fn resize_window(

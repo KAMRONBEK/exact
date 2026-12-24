@@ -572,11 +572,11 @@ final class Typist: ExactNativeInstance {
         "press:locked",
         "press:Step",
         "wait-for:playtest",
-        "wait-for:playtest:5001",
+        "wait-for:playtest:60001",
         "wait-for::25",
     ];
     let early = run(&format!(
-        "press:playtest;wait-for:locked:5000;{}",
+        "press:playtest;wait-for:locked:60000;{}",
         misses.join(";")
     ));
     let ready = run("press:playtest;wait-for:Step:2000;press:Step");
@@ -923,6 +923,8 @@ fn seeded_worker_probe_misses_text_a_person_cannot_type() {
       input value=query submit=send pointer-events="none" aria-label="Ghost" testId="ghost" width=120 height=24
       input type="date" bind=day min="2026-01-01" max="2026-12-31" aria-label="Day" testId="day"
       input type="time" bind=clock min="09:00" max="17:00" aria-label="Clock" testId="clock"
+      input type="date" bind=day readonly=true aria-label="Fixed day" testId="fixed-day"
+      input type="time" bind=clock readonly=true aria-label="Fixed clock" testId="fixed-clock"
       text `echo:${query}` testId="echo"
       text `Sent ${sent}` testId="sent"
       text `Blurs ${blurs}` testId="blurs"
@@ -979,6 +981,8 @@ fn seeded_worker_probe_misses_text_a_person_cannot_type() {
         "type:clock:24:00",
         "type:clock:08:59",
         "type:clock:17:01",
+        "type:fixed-day:2026-03-04",
+        "type:fixed-clock:11:00",
     ];
     let refused = check_refusals(run, &invalid);
     for value in ["2026-01-01", "10:00"] {

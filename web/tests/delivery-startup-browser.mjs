@@ -38,6 +38,7 @@ const seeds = {
   perEntry: html => once(once(html, 'let timer=setTimeout(open);', 'let timer=activate?setTimeout(open):0;'),
     'cold.then(()=>{', 'new Promise(done=>setTimeout(done)).then(()=>{'),
   http: html => once(html, badStatus, 'if(reply.status<200||reply.status>=600)'),
+  eagerStart: html => once(html, 'else r.exactLaunchScript?.exactLaunch?.onSettled?.(wake);', 'else wake();'),
   retireEarly: html => once(html, 'launchScript.remove();', 'launchScript.remove();launch.retire();'),
   // Both positional adoption and the first cold patch prepare their rows here.
   activationThrow: html => once(html, 'const view=()=>{',
@@ -66,7 +67,8 @@ const seeds = {
   helperChild: html => once(html,
     'const children=parent===r?Array.from(parent.children).filter(n=>n.dataset.k!==undefined):parent.children;',
     'const children=parent.children;'),
-  claimByKey: html => once(html, 'launch?.attach();', ''),
+  claimByInstance: html => once(html, 'currentEntry?.key===launchEntry?.key', 'currentEntry===launchEntry'),
+  claimByAddress: html => once(html, 'currentEntry?.key===launchEntry?.key', 'currentEntry'),
   guardOnPublish: html => once(html, 'record=null;if(adoption)return;if(navigationType',
     'record=null;if(!published)return;if(navigationType'),
   earlyAddress: html => once(html, 'stamp=writeRecord=()=>{};', ''),
@@ -85,8 +87,10 @@ function refuseFirst(html) {
   return once(html, /function turn\(body(?:,retry)?\)\{/,
     '$&const change=body;body=()=>{change();if(startup.refuse)throw Error("first turn refused");};');
 }
-// The early press recorder also starts with a block. Only the loader declares open.
-const activationTag = /<script>(?=\(|\{[^;]*,open=|if\(!document\.currentScript)/;
+// These change the launch script, which stays in the document.
+const launchSeeds = ['missingExit', 'claimByInstance', 'claimByAddress'];
+// The early press recorder also starts with a block. Only the loader declares its door d.
+const activationTag = /<script>(?=\(|\{[^;]*,d=e=>|if\(!document\.currentScript)/;
 function gapPublication(html) {
   // Let the browser parse and operate on the trunk document before its inline script runs.
   expect(html.split(activationTag)).toHaveLength(2);
@@ -110,7 +114,7 @@ function startupSite(dir, path, seed, countAdoption, {trunk, countHold} = {}) {
   if (trunk) html = gapPublication(html);
   else {
     const change = typeof seed === 'function' ? seed : seeds[seed];
-    html = seed === 'missingExit' ? change(html) : scripts.edit(dir, html, change);
+    html = launchSeeds.includes(seed) ? change(html) : scripts.edit(dir, html, change);
     if (countAdoption) html = once(html, 'function activate(){try{',
       'function activate(){startup.adoption=(startup.adoption??0)+1;try{');
     html = observe(html);
@@ -240,12 +244,12 @@ describe('cold shell', () => {
 
   async function platformJourney(engine, mode, {
     variant = 'inputs', path = '/', seed, hold, historyGap, fakeClock, dropKeys, holdReply,
-    gap, cold, holdNavigation, outsideFirst, countScroll, countAdoption, countHold, observeHold,
+    gap, cold, holdNavigation, holdSession, outsideFirst, countScroll, countAdoption, countHold, observeHold,
   }, run) {
     const baseline = gap && process.env.EXACT_STARTUP_BASELINE;
     const serve = startupSite(join(output, variant, mode), path, seed, countAdoption,
       {trunk:baseline === 'trunk' && !cold, countHold});
-    const replies = [];
+    const replies = [], sessions = [];
     let departure, nativeRequest;
     const server = Bun.serve({hostname:'127.0.0.1', port:0, idleTimeout:30, fetch(request) {
       const pathname = new URL(request.url).pathname;
@@ -260,6 +264,9 @@ describe('cold shell', () => {
       }
       if (pathname === '/outside') return new Response('<p>Outside</p>', {headers:{'content-type':'text/html'}});
       const document = serve(pathname);
+      if (holdSession && pathname.startsWith('/regions/')) return new Promise(resolve => {
+        sessions.push(() => resolve(document));
+      });
       if (holdNavigation && pathname === '/other') return new Promise(resolve => {
         nativeRequest = (status = 200) => resolve(status === 200 ? document : new Response(null, {status}));
       });
@@ -276,11 +283,17 @@ describe('cold shell', () => {
       });
       if (cold) await page.addInitScript('globalThis.exactSessionCold=true');
       if (outsideFirst) await page.goto(new URL('/outside', server.url).href);
-      await page.goto(new URL(path, server.url).href);
-      if (!cold) await page.waitForFunction('!!startup.resume');
+      await page.goto(new URL(path, server.url).href, {waitUntil:holdSession ? 'commit' : 'load'});
+      // A release session with an early read starts only with the reply or an event.
+      const waits = mode === 'release' && holdReply;
+      if (!cold && !waits) await page.waitForFunction('!!startup.resume');
       const wait = (name, signal) => fixtureReady(page, name, signal);
       const frames = () => page.evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))');
       const journey = run({page, wait, frames, address:server.url,
+        answer:() => {
+          holdSession = holdReply = false;
+          for (const send of [...sessions, ...replies]) send();
+        },
         nativeRequest:async () => {
           await fixtureReady({evaluate:() => !!nativeRequest}, 'native navigation request', '');
           const answer = nativeRequest;
@@ -304,7 +317,7 @@ describe('cold shell', () => {
     } finally {
       clearTimeout(deadline);
       nativeRequest?.(204);
-      for (const reply of replies) reply();
+      for (const reply of [...sessions, ...replies]) reply();
       try { await using?.close(); } finally { server.stop(true); }
     }
   }
@@ -449,21 +462,40 @@ describe('cold shell', () => {
         checkOrSeed(check, seed, 'adoption delivers the restored value once');
       }), 30000);
 
-    test(`${engine} ${mode} gap matches the launch entry id after replaceState`, () =>
-      probe({variant:'pending', path:'/arrivals/7'}, ['claimByKey'], async ({page, wait, seed}) => {
-        await wait('launch reply', 'startup.replies.length === 1');
-        const identity = await page.evaluate(() => {
-          const {key, id} = navigation.currentEntry;
-          history.replaceState(null, '', location.href);
-          return [navigation.currentEntry.key === key, navigation.currentEntry.id !== id];
-        });
-        expect(identity).toEqual([true, true]);
-        await page.evaluate('startup.resume()');
-        await wait('accepted replacement reply', `!!${read('row-2')}`);
-        const replies = await page.evaluate('[startup.requests,startup.decodes,startup.aborts]');
-        checkOrSeed(() => expect(replies, 'only the new entry claims its reply')
-          .toEqual([[['/arrival/7', true], ['/arrival/7', false]], 1, ['/arrival/7']]), seed, 'only the new entry claims its reply');
-      }), 30000);
+    // A replacement keeps the entry's key and with it the launch request. A new entry sends its own.
+    // Once a release session's script has loaded, the navigate event of either starts the session,
+    // which claims the request before the entry changes.
+    for (const loaded of mode === 'release' ? [false, true] : [true]) {
+      for (const [change, sameEntry, seeded] of [['replaceState', true, 'claimByInstance'], ['pushState', false, 'claimByAddress']]) {
+        const first = mode === 'release' && loaded, keeps = sameEntry || first;
+        test(`${engine} ${mode} gap ${keeps ? 'keeps' : 'retires'} the launch request after ${change}${loaded ? '' : ' before its script loads'}`, () =>
+          probe({variant:'pending', path:'/arrivals/7', holdReply:true, holdSession:!loaded}, [first ? 'eagerStart' : seeded], async ({page, wait, answer, seed}) => {
+            await wait('launch request', 'startup.requests?.length === 1');
+            if (first) {
+              const started = await page.evaluate('!!startup.resume');
+              checkOrSeed(() => expect(started, 'the session waits for an event').toBe(false),
+                seed, 'the session waits for an event');
+              if (seed) return;
+            }
+            const identity = await page.evaluate(change => {
+              const {key, id} = navigation.currentEntry;
+              history[change](null, '', location.href);
+              return [navigation.currentEntry.key === key, navigation.currentEntry.id !== id];
+            }, change);
+            expect(identity).toEqual([sameEntry, true]);
+            if (!loaded) answer();
+            await wait('held session', '!!startup.resume');
+            await page.evaluate('startup.resume()');
+            if (loaded) answer();
+            await wait('accepted reply', `!!${read('row-2')}`);
+            const replies = await page.evaluate('[startup.requests,startup.decodes,startup.aborts]');
+            const early = ['/arrival/7', true];
+            checkOrSeed(() => expect(replies, 'the launch request belongs to its entry').toEqual(
+              keeps ? [[early], 1, []] : [[early, ['/arrival/7', false]], 1, ['/arrival/7']],
+            ), seed, 'the launch request belongs to its entry');
+          }), 30000);
+      }
+    }
 
     test(`${engine} ${mode} gap reports a refused first turn and leaves the page baked`, () =>
       probe({seed:'refuseFirst'}, ['silentFirst'], async ({page, frames, seed}) => {
@@ -833,9 +865,12 @@ describe('cold shell', () => {
       await platformJourney(engine, mode, {variant:'pending', path:'/arrivals/7', hold:true}, async ({page, wait}) => {
         await wait('launch body', 'startup.replies.length === 1');
         expect(await page.evaluate(`[startup.decodes, !!${read('row-0')}]`)).toEqual([0, false]);
-        await page.evaluate('startup.resume()');
-        await wait('held transport', 'startup.scheduled === 2');
-        expect(await page.evaluate(`[startup.decodes, !!${read('row-0')}]`)).toEqual([0, false]);
+        // The release session adopts as it starts, so only its transport is held.
+        if (mode === 'development') {
+          await page.evaluate('startup.resume()');
+          await wait('held transport', 'startup.scheduled === 2');
+          expect(await page.evaluate(`[startup.decodes, !!${read('row-0')}]`)).toEqual([0, false]);
+        }
         await page.evaluate('startup.resume()');
         await wait('accepted reply', `!!${read('row-2')}`);
         expect(await page.evaluate('[startup.decodes,startup.aborts,startup.requests]'))
@@ -846,18 +881,22 @@ describe('cold shell', () => {
 
   for (const mode of modes) {
     test(`${mode} retires an unclaimed launch GET when the waiting document leaves`, async () => {
+      // A press would start the release session, which claims the request. Hold its script and
+      // leave without a press.
+      const holdSession = mode === 'release';
       for (const seed of [undefined, 'missingExit']) {
-        await platformJourney('chromium', mode, {variant:'pending', path:'/arrivals/7', holdReply:true, seed},
-          async ({page, departure}) => {
+        await platformJourney('chromium', mode, {variant:'pending', path:'/arrivals/7', holdReply:true, holdSession, seed},
+          async ({page, wait, departure}) => {
+            await wait('launch request', 'startup.requests?.length === 1');
             await page.evaluate(() => addEventListener('pagehide', event => {
               navigator.sendBeacon('/departure', JSON.stringify([
                 event.persisted, startup.scheduled, startup.aborts, startup.decodes,
               ]));
             }));
-            await page.getByTestId('away').click();
+            await page.evaluate("location.assign('/other')");
             await page.waitForURL('**/other');
             const receipt = await departure();
-            expect(receipt.slice(0, 2)).toEqual([false, 1]);
+            expect(receipt.slice(0, 2)).toEqual([false, holdSession ? 0 : 1]);
             expect(receipt[3]).toBe(0);
             checkOrSeed(() => expect(receipt[2], 'departing launch signal aborts').toEqual(['/arrival/7']),
               seed, 'departing launch signal aborts');
@@ -949,21 +988,26 @@ describe('cold shell', () => {
       });
     }, 25000);
 
-    test(`${mode} retains a launch reply across held adoption`, async () => {
+    test(`${mode} retains a launch reply across held ${mode === 'development' ? 'adoption' : 'transport'}`, async () => {
       for (const seed of [undefined, 'retireEarly']) {
-        await journey(mode, {preAdopt:true, hold:true, path:'/arrivals/7', seed, variant:'pending'},
+        // A press starts the release session, which adopts at once. Only its transport is held.
+        await journey(mode, {preAdopt:mode === 'development', hold:true, path:'/arrivals/7', seed, variant:'pending'},
           async ({page, received, receipt, wait}) => {
-            const launch = await receipt(0);
-            launch.reply();
-            if (!seed) await wait('early body read', 'startup.replies.length === 1');
+            // A request that the seed aborts may never arrive.
+            if (!seed) {
+              (await receipt(0)).reply();
+              await wait('early body read', 'startup.replies.length === 1');
+            }
             expect(await page.evaluate(`[${read('load-state')}.textContent, !!${read('row-0')}]`)).toEqual(['Pending 0', false]);
             const aborts = await page.evaluate('startup.aborts');
             checkOrSeed(() => expect(aborts, 'launch owner holds the reply through adoption').toEqual([]),
               seed, 'launch owner holds the reply through adoption');
             if (seed) return;
-            await page.evaluate('startup.resume()');
-            await wait('held transport task', 'startup.scheduled === 2');
-            expect(await page.evaluate(`!!${read('row-0')}`)).toBe(false);
+            if (mode === 'development') {
+              await page.evaluate('startup.resume()');
+              await wait('held transport task', 'startup.scheduled === 2');
+              expect(await page.evaluate(`!!${read('row-0')}`)).toBe(false);
+            }
             await page.evaluate('startup.resume()');
             await wait('accepted launch reply', `!!${read('row-2')}`);
             expect(await page.evaluate('startup.decodes')).toBe(1);

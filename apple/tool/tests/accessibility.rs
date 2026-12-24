@@ -16,6 +16,8 @@ use std::fs;
 
 #[path = "navigation_forms/observer.rs"]
 mod inline_observer;
+#[path = "accessibility/press_point.rs"]
+mod press_point;
 
 #[test]
 #[ignore = "checks the ink and touch target of a standalone text button on the simulator"]
@@ -55,6 +57,26 @@ fn text_buttons_draw_and_press_with_and_without_inline_links() -> Result<()> {
 }
 
 #[test]
+#[ignore = "toggles button titles in two languages and text sizes on a simulator"]
+fn a_button_keeps_the_width_of_the_longest_title_it_names() -> Result<()> {
+    let out = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let source = root().join("apple/tool/tests/accessibility/sizing-titles.contract");
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let product = build::build_app_core_from(options, "sizing-titles", &source)?;
+    let mut device =
+        Simulator::named_for_automation(&format!("sizing-titles-{}", std::process::id()))?;
+    inline_observer::install(&device.id, &product.bundle)?;
+    let observe = include_str!("accessibility/SizingTitles.swift")
+        .replace("sizing-titles", &product.identifier);
+    inline_observer::observe(&device.id, out.path(), &observe, "SizingTitles")?;
+    device.delete()
+}
+
+#[test]
 #[ignore = "samples UIKit controls in light and dark appearances on a simulator"]
 fn forma_accent_tints_native_controls() -> Result<()> {
     let product = build::build_app_core_from(
@@ -77,25 +99,75 @@ fn forma_accent_tints_native_controls() -> Result<()> {
 }
 
 #[test]
+#[ignore = "taps a grouped setting through its label and its UIKit control"]
+fn setting_labels_activate_native_controls() -> Result<()> {
+    observe_controls(
+        "setting-labels",
+        "apps/navigation-forms/app.contract",
+        false,
+        include_str!("accessibility/SettingLabels.swift"),
+        "Settings",
+    )
+}
+
+#[test]
+#[ignore = "focuses an unstyled field from its title through XCTest"]
+fn a_plain_label_focuses_its_field() -> Result<()> {
+    observe_controls(
+        "plain-label",
+        "apple/tool/tests/accessibility/plain-label.contract",
+        false,
+        include_str!("accessibility/PlainLabel.swift"),
+        "PlainLabel",
+    )
+}
+
+#[test]
+#[ignore = "scrolls from the title of a grouped control through XCTest"]
+fn scrolling_a_label_cancels_its_press() -> Result<()> {
+    observe_controls(
+        "label-scroll",
+        "apple/tool/tests/accessibility/label-scroll.contract",
+        false,
+        include_str!("accessibility/LabelScroll.swift"),
+        "LabelScroll",
+    )
+}
+
+#[test]
 #[ignore = "drags a UIKit radio group and reads its buttons through XCTest"]
 fn radio_segments_follow_their_buttons_across_rotation_and_remount() -> Result<()> {
+    observe_controls(
+        "radio-access",
+        "apple/tool/tests/accessibility/radio.contract",
+        true,
+        include_str!("accessibility/RadioSnapshot.swift"),
+        "Radio",
+    )
+}
+
+fn observe_controls(
+    name: &str,
+    entry: &str,
+    development: bool,
+    observer: &str,
+    prefix: &str,
+) -> Result<()> {
     let product = build::build_app_core_from(
         Options {
             simulator: true,
-            development: true,
+            development,
             reference: false,
         },
-        "radio-access",
-        &root().join("apple/tool/tests/accessibility/radio.contract"),
+        name,
+        &root().join(entry),
     )?;
     let out = tempfile::tempdir().map_err(|error| error.to_string())?;
-    let mut device =
-        Simulator::named_for_automation(&format!("radio-access-{}", std::process::id()))?;
+    let mut device = Simulator::named_for_automation(&format!("{name}-{}", std::process::id()))?;
     let result = (|| -> Result<()> {
         inline_observer::install(&device.id, &product.bundle)?;
-        let observe = include_str!("accessibility/RadioSnapshot.swift")
-            .replace("BUNDLE_ID", &product.identifier);
-        inline_observer::observe(&device.id, out.path(), &observe, "Radio")?;
+        let observe = observer.replace("BUNDLE_ID", &product.identifier);
+        inline_observer::observe(&device.id, out.path(), &observe, prefix)?;
         Ok(())
     })();
     let deleted = device.delete();
@@ -1253,14 +1325,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             dir.join("Scene.swift").display().to_string(),
             dir.join("SceneAccessibility.swift").display().to_string(),
             build::seed_patches::stage_file(
-                &root().join("apple/swift/Accessibility.swift"),
+                &root().join("apple/accessibility/Accessibility.swift"),
                 &dir.join("seeded_swift"),
                 build::seed_patches::SeedSelection::All,
             )?
             .display()
             .to_string(),
             root()
-                .join("apple/swift/TestIdentifiers.swift")
+                .join("apple/accessibility/TestIdentifiers.swift")
                 .display()
                 .to_string(),
             dir.join("ProbeApp.swift").display().to_string(),

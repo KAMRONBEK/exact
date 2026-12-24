@@ -674,8 +674,16 @@ component App:
           row height=28 padding-left=120:
             box display="flex" role="button" testId="box" press=record("B") width=100 height=24 background-color="-exact-fill" align-items="center" justify-content="center":
               text "Box" testId="caption"
+              column width=12 height=12 cursor="pointer" testId="swatch"
             button "Painted" press=record("P") testId="painted" appearance="none" width=100 height=24 disabled=(log == "-LBBP")
             box testId="ground" width=100 height=24 background-color="-exact-fill"
+            box display="flex" role="button" press=record("S") pointer-events="none" aria-label="Frame" width=40 height=24:
+              column width=12 height=12 cursor="pointer" pointer-events="auto" testId="inner"
+            box display="flex" role="button" press=record("R") aria-label="Row" width=120 height=24:
+              input type="checkbox" switch aria-label="Switch" testId="switch" width=100 height=24
+            box display="flex" role="button" press=record("V") aria-label="Preview" width=60 height=24:
+              scroll testId="preview" width=60 height=24:
+                text "Words"
           button "Below" press=record("L") testId="below" margin-top=50
           text(log, testId="log")
 "#,
@@ -687,6 +695,29 @@ component App:
         "Title",
         include_str!("TitleWindow.swift"),
         true,
+    );
+}
+
+#[test]
+#[ignore = "toggles button titles in two languages in an AppKit window"]
+fn a_button_keeps_the_width_of_the_longest_title_it_names() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"SizingTitles","id":"org.example.sizing-titles"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        include_str!("../../../../apple/tool/tests/accessibility/sizing-titles.contract"),
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-sizing-titles"),
+        "SizingTitles",
+        include_str!("SizingTitles.swift"),
+        false,
     );
 }
 

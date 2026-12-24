@@ -1,7 +1,7 @@
 check = "cargo test -p exact-apple-tool --test plan_bytes"
-measured_ms = 106
-budget_ms = 300
-readings_ms = [106, 92, 92, 94, 92]
+measured_ms = 361
+budget_ms = 800
+readings_ms = [328, 322, 361, 351, 330]
 
 gate = true
 

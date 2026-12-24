@@ -9,8 +9,10 @@ import {basename, resolve} from 'node:path';
 import {brotliCompressSync, constants as compression} from 'node:zlib';
 import {cdpBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady, webPublisher} from './support/browser.mjs';
+import {registerScrollCommands} from './support/scroll-commands.mjs';
 import {
-  byTestId, dialogCopySource, duplicateDialog, frameOfDialogs, openDialogs, outsideDialog, registerDialogRegressions,
+  byTestId, dialogCopySource, dialogRelations, duplicateDialog, frameOfDialogs, openDialogs, outsideDialog,
+  registerDialogRegressions,
 } from './support/dialog-regressions.mjs';
 
 const modes = ['release', 'development'];
@@ -358,7 +360,7 @@ function compositionFailures(before, frame) {
 
 for (const mode of modes) {
   registerSelectionRegressions({mode, app, column, editorSource, page, publish, key, activeTestId, read, readLog, press, patch});
-  registerPublishedRows({mode, page});
+  registerPublishedRows({mode, page, press, publish});
 
   test(`${mode} focus commands read the committed DOM in the input task`, async () => {
     const accepted = [];
@@ -887,15 +889,14 @@ test('publication selects only the requested helpers and records their bytes', a
     })));
 });
 
-
 test('publications without focus helpers match the base publisher digests', async () => {
   const digest = html => createHash('sha256').update(html).digest('hex');
   const fixtures = [
     ['apps/hello', helloPublication.hello],
     // This dialog has no mutations. Its release page omits the write queue.
     ['apps/web-fixture/dialog-command', {
-      release: '316b20a34f9e4a227e2aac80b9bebdfbc79d9011c835cdf228ae116917c78a02',
-      development: '4f6f05cd5f6391aef4e22b08297fb5eb15a681197fb2fc4c7b2347ce495e78eb',
+      release: '3bd639c6926bd2ba2f51292e71e90005abed230447c4620ad6d9f43bd4a0f911',
+      development: '2108a7342d295e80e29c8323fef22033b9a34555a8ee99d424885b30ea9abad7',
     }],
   ];
   for (const [fixture, expected] of fixtures) {
@@ -1209,8 +1210,6 @@ for (const mode of modes) {
 }
 
 const workspace = 'panes-workspace';
-const dialogRelations = async p => (await frameOfDialogs(p)).map(([name,id,open,popover,...refs]) =>
-  [name, open, popover, refs.length, refs.every(ref => ref === id)]);
 const activeDialogOpener = `typeof document.querySelector('${byTestId(workspace + '-open')}')?.onclick==='function'`;
 const dialogScene = async p => [
   await dialogRelations(p),
@@ -1285,6 +1284,7 @@ component Other:
 }
 
 registerDialogRegressions({modes, page, publish, publisher, press, pointerAt, replaceOnce});
+registerScrollCommands({modes, page, publisher:() => publisher, temp:() => temp});
 
 for (const mode of modes) {
   test(`${mode} a nested pane opens and closes only its own dialog`, async () => {

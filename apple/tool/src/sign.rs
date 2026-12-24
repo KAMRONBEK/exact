@@ -84,6 +84,21 @@ fn refused(message: impl Into<String>) -> StampError {
     StampError::new("stamp.signing", message)
 }
 
+pub fn simulator(module_link: bool) -> Result<Box<SignBundle>, StampError> {
+    let signer = if cfg!(target_os = "macos") {
+        Signer::codesign()
+    } else {
+        let configured = std::env::var_os(SIGNER_VARIABLE);
+        resolve(configured, std::env::var_os("PATH").as_deref()).map_err(refused)?
+    };
+    Ok(Box::new(move |bundle, _| {
+        if module_link {
+            crate::build::native_views::sign_frameworks(bundle, "-", false).map_err(refused)?;
+        }
+        signer.sign(bundle).map_err(refused)
+    }))
+}
+
 pub fn prepare(
     request: &Request,
     sdk: SdkTarget,
@@ -94,18 +109,7 @@ pub fn prepare(
     driver: impl Fn() -> Command + 'static,
 ) -> Result<Box<SignBundle>, StampError> {
     if sdk == SdkTarget::Simulator {
-        let signer = if cfg!(target_os = "macos") {
-            Signer::codesign()
-        } else {
-            let configured = std::env::var_os(SIGNER_VARIABLE);
-            resolve(configured, std::env::var_os("PATH").as_deref()).map_err(refused)?
-        };
-        return Ok(Box::new(move |bundle, _| {
-            if module_link {
-                crate::build::native_views::sign_frameworks(bundle, "-", false).map_err(refused)?;
-            }
-            signer.sign(bundle).map_err(refused)
-        }));
+        return simulator(module_link);
     }
     let development = move |input| run_driver(driver(), input);
     let snapshot = development(json!({

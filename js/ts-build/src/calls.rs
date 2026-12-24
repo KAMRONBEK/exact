@@ -51,6 +51,21 @@ pub fn compile(
     compile_app(dir, declarations, sources, release, env, None)
 }
 
+/// As [`compile`]. The window has nothing that answers a module call from the interpreter.
+pub fn compile_windows(
+    dir: &Path,
+    declarations: &str,
+    sources: &[String],
+    release: bool,
+    env: &PublicEnv,
+) -> Result<Vec<u8>, String> {
+    let (bytes, calls_modules) = product(dir, declarations, sources, release, env, None)?;
+    if calls_modules {
+        return Err("Windows cannot call a native module from app.ts yet. Call it from an action in app.contract.".into());
+    }
+    Ok(bytes)
+}
+
 pub fn compile_app(
     dir: &Path,
     declarations: &str,
@@ -59,6 +74,18 @@ pub fn compile_app(
     env: &PublicEnv,
     actor: Option<&str>,
 ) -> Result<Vec<u8>, String> {
+    product(dir, declarations, sources, release, env, actor).map(|(bytes, _)| bytes)
+}
+
+/// The bytecode, and whether it can call a native module.
+fn product(
+    dir: &Path,
+    declarations: &str,
+    sources: &[String],
+    release: bool,
+    env: &PublicEnv,
+    actor: Option<&str>,
+) -> Result<(Vec<u8>, bool), String> {
     if let Some(name) = actor {
         if !sources.iter().any(|s| s == name) {
             return Err(format!("dataActor requires app.ts to own `{name}`. Remove the native provider for this source."));

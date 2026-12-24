@@ -9,7 +9,7 @@ use exact_kernel_style::{Display, PositionType, PropId, StyleId};
 use exact_plan::Plan;
 use std::path::{Path, PathBuf};
 
-fn temp_dir(name: &str) -> PathBuf {
+pub(super) fn temp_dir(name: &str) -> PathBuf {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()

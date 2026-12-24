@@ -26,6 +26,7 @@ pub enum Declaration {
     #[cfg(not(exact_core_no_std))]
     Transition(crate::presentation::CssList),
     KeyframeAnims(crate::paint::AnimList),
+    Timeline(crate::paint::Timeline),
     Paint(crate::paint::PaintOp),
     PlaceholderColour([u32; 2]),
     Invalid(String),
@@ -354,6 +355,7 @@ pub fn open_style_supported(p: P) -> bool {
                 | P::OVERFLOW_WRAP
                 | P::HYPHENS
                 | P::TEXT_WRAP_STYLE
+                | P::WRITING_MODE
                 | P::TEXT_BOX_TRIM
                 | P::TEXT_BOX_EDGE
         )
@@ -804,7 +806,7 @@ fn parse_scalar(
                         F::Border(i) => PaintOp::border(i, rgb()?),
                         F::AccentColor if auto => PaintOp::accent_color(ScopeColor::Auto),
                         F::AccentColor => PaintOp::accent_color(ScopeColor::Pair(pair(raw)?)),
-                        F::GlassTint => PaintOp::glass_tint(pair(raw)?),
+                        F::GlassTint => PaintOp::glass_tint(rgb().or_else(|| pair(raw))?),
                         F::Tint if current => PaintOp::tint(Tint::Current),
                         F::Tint => PaintOp::tint(Tint::Pair(pair(raw)?)),
                         F::CaretColor if auto => PaintOp::caret_color(None),
@@ -832,8 +834,7 @@ fn parse_scalar(
             return None;
         }
         let percent = parse_css_number_open(number)?;
-        let signed = property.margin_side().is_some()
-            || matches!(property, P::TOP | P::RIGHT | P::BOTTOM | P::LEFT);
+        let signed = property.margin_side().is_some() || property.offset();
         if percent < 0. && !signed {
             return None;
         }
@@ -932,6 +933,18 @@ impl<F: Fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>> BoundStyle for D
                             .baked_style(None, P::LINE_HEIGHT, self.binding.written, word)
                             .map(Declaration::Set)
                     })
+                })
+                .or_else(|| {
+                    #[cfg(exact_android_canvas)]
+                    if self.binding.is_style(crate::vocab::StyleId::TextColor)
+                        && value.as_str().is_some()
+                        && write.turn.read(write.site).is_none()
+                    {
+                        return Some(Declaration::Invalid(
+                            "invalid color value, using inherited ink".into(),
+                        ));
+                    }
+                    None
                 })
                 .ok_or(CoreFault::MalformedStyle)?
         };
@@ -1194,6 +1207,12 @@ fn node_display<const SELECT: u32>(
 ) -> Option<()> {
     let display = crate::vocab::StyleId::Display as u16;
     for b in node_bindings(p, node) {
+        // The empty detail starts hidden. Opening the split reveals a flex column.
+        if b.is_prop(crate::vocab::PropId::NavigationSplit)
+            && b.direct_text(p) == Some("placeholder")
+        {
+            word("flex");
+        }
         if b.kind != BindingKind::Style || b.id != display {
             continue;
         }

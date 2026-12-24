@@ -1,10 +1,10 @@
 //! Load an app as the packaged program does, without a window.
 #![allow(dead_code)]
 use exact_plan::Plan;
-use exact_windows::{place::Place, Display, Input};
+use exact_windows::{place::Place, tree::Watch, Display, Input};
 use exact_windows_api::{admit, describe, encode, App, Art};
 use exact_windows_app::{check, saved::Folder, Notify, Standard};
-use std::path::Path;
+use std::{path::Path, sync::mpsc, time::Duration};
 
 /// The window that every test opens, in layout pixels.
 pub const SIZE: (u32, u32) = (400, 400);
@@ -20,11 +20,14 @@ pub fn waking(source: &str, wake: impl Fn() + Send + Sync + 'static) -> Display<
     launch(&root, app, contract::compile(source).unwrap(), None, wake)
 }
 
-/// Open a page that asks `place` for the date.
+/// Open a page that asks `place` for the date and the languages.
 pub fn placed(source: &str, place: fn() -> Result<Place, String>) -> Display<Standard> {
+    placed_plan(contract::compile(source).unwrap(), place)
+}
+
+pub fn placed_plan(plan: Plan, place: fn() -> Result<Place, String>) -> Display<Standard> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/apple-images");
     let app = describe(&root, false).unwrap();
-    let plan = contract::compile(source).unwrap();
     begin(&root, app, plan, |page| page.place = Some(place), || {})
 }
 
@@ -126,4 +129,41 @@ pub fn middle(display: &Display<Standard>, name: &str) -> (i32, i32) {
         .unwrap_or_else(|| panic!("{name} is not shown"))
         .rect;
     (r.x + r.w / 2, r.y + r.h / 2)
+}
+
+/// A page whose functions answer from another thread.
+pub struct Page {
+    pub display: Display<Standard>,
+    watch: Watch,
+    woken: mpsc::Receiver<()>,
+}
+
+impl Page {
+    pub fn open(launch: impl FnOnce(Box<dyn Fn() + Send + Sync>) -> Display<Standard>) -> Self {
+        let (send, woken) = mpsc::channel();
+        let mut display = launch(Box::new(move || {
+            let _ = send.send(());
+        }));
+        let watch = display.targets().watch();
+        show(&mut display);
+        Self {
+            display,
+            watch,
+            woken,
+        }
+    }
+
+    /// Wait for a function's answer to reach the page.
+    pub fn says(&mut self, text: &str) {
+        loop {
+            send(&mut self.display, Input::Tick);
+            show(&mut self.display);
+            let tree = self.watch.tree();
+            if tree.items.iter().any(|e| e.name.contains(text)) {
+                return;
+            }
+            let answer = self.woken.recv_timeout(Duration::from_secs(20));
+            answer.unwrap_or_else(|_| panic!("no {text:?} in {:?}", tree.items));
+        }
+    }
 }

@@ -4,9 +4,11 @@ import android.text.TextPaint
 import android.view.Display
 import android.view.Window
 
+import com.sun.management.ThreadMXBean
 import exact.android.images.ImageCacheKey
 import exact.android.images.ImageStore
 import java.io.IOException
+import java.lang.management.ManagementFactory
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
@@ -22,6 +24,28 @@ internal fun requireHybridEquals(expected: Any?, actual: Any?, label: String) {
     if (expected != actual) {
         throw AssertionError("$label: expected <$expected>, got <$actual>")
     }
+}
+
+/** Bytes that [calls] warm calls allocate: the least of three rounds, after one that warms up. */
+internal inline fun warmBytes(calls: Int, call: (Int) -> Unit): Long {
+    val heap = ManagementFactory.getPlatformMXBean(ThreadMXBean::class.java)
+    check(heap.isThreadAllocatedMemoryEnabled)
+    var least = Long.MAX_VALUE
+    repeat(4) { round ->
+        val before = heap.currentThreadAllocatedBytes
+        repeat(calls, call)
+        if (round > 0) least = minOf(least, heap.currentThreadAllocatedBytes - before)
+    }
+    return least
+}
+
+/**
+ * Requires that no call allocates. One object in each call takes at least 16 bytes a call, and the
+ * runtime's own work on this thread now and then adds a few bytes to a round.
+ */
+internal inline fun requireNoAllocation(label: String, call: (Int) -> Unit) {
+    val bytes = warmBytes(1000, call)
+    requireHybridTrue(bytes < 1000) { "$label: 1000 calls allocated $bytes bytes" }
 }
 
 internal fun requireThrows(label: String, block: () -> Unit) {
@@ -98,6 +122,8 @@ object AndroidHybridRegressionTest {
         testSingleLineStyleChanges()
         testDrawPaintDecorations()
         testLabelInsets()
+        testNowrapInk()
+        testTranslucentLayers()
         testPlainLineWidth()
         // A 40px trailing span puts the baseline below the requested 20px line box.
         requireHybridEquals(48f, paragraphHeight(48, 1, 20f, true, true), "retain the larger run's descent")
@@ -129,9 +155,11 @@ object AndroidHybridRegressionTest {
         testKeptSnapshotReplacement()
         testRootSettingsEntry()
         testNativeViewAndVideoGeometryProjectionParity()
+        testClosingPanel()
         testDialogSheetDetentsAndGrabber()
         testGrowingFieldSizing()
         testCaretColour()
+        testHitSlop()
         Wave3AccessibilityTest.runAll()
         println("AndroidHybridRegressionTest passed")
     }
@@ -721,7 +749,7 @@ object AndroidHybridRegressionTest {
         requireHybridEquals(group.bgColor, background(), "a run shows its group's background")
         run.bgColor = blue
         requireHybridEquals(blue, background(), "the nearest background wins")
-        requireHybridEquals(mapOf(4 to 0, 6 to blue, 11 to group.bgColor, 17 to 0), scene.runBackgrounds(paragraph), "runs by UTF-8 end")
+        requireHybridEquals(mapOf(4 to 0, 6 to blue, 11 to group.bgColor), scene.runBackgrounds(paragraph), "runs by UTF-8 end")
         group.bgColor = 0
         run.bgColor = 0
         requireHybridEquals(null, scene.runBackgrounds(paragraph), "an unpainted paragraph builds nothing")

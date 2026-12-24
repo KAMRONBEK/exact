@@ -114,6 +114,9 @@ pub(super) fn expected() -> Vec<(&'static RecordLayout, Vec<Getter>)> {
         .chain(exact_scene::focus_record_layouts::FOCUS_RECORD_LAYOUTS)
         .filter(|r| !cfg!(exact_audio) || r.name != "AudioPlayback")
         .filter(|r| !cfg!(exact_hatches) || r.name != "Hatch")
+        .filter(|r| {
+            !cfg!(exact_field_decorations) || !matches!(r.name, "FieldDecorations" | "FieldSpan")
+        })
         .map(|r| (r.name, r))
         .collect();
     assert!(
@@ -182,6 +185,11 @@ fn check_selection(
             match array {
                 Array::Hatches => continue,
                 _ => shift += u32::from(raw_id > Array::Hatches as u32),
+            }
+            #[cfg(exact_field_decorations)]
+            match array {
+                Array::FieldDecorations => continue,
+                _ => shift += u32::from(raw_id > Array::FieldDecorations as u32),
             }
             let id = raw_id - shift;
             declarations += 1;

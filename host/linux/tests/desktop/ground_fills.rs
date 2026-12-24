@@ -260,6 +260,7 @@ fn seeded_failed_live_presentation_resends_recovered_background() {
                 opening: None,
                 open_web: Box::new(|_| {}),
                 scale: 1,
+                whole: false,
                 drain_on_close: false,
                 system: Default::default(),
                 entry: LaunchUrl::default(),

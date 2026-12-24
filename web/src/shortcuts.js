@@ -24,9 +24,11 @@ function claim(event) {
   if (plain && event.key === 'Escape' && 'popover' in root &&
       [...document.querySelectorAll(':popover-open')].some(panel => panel.popover !== 'manual')) return;
   const field = target.isContentEditable || target.closest('input,textarea,select');
-  const native = target.closest('button,summary,a[href],[role=button]');
+  const native = target.closest('button,summary,a[href],[role=button]')/*press-keys{*/ ??
+    (target.matches('[data-exact-press]') ? target : null)/*}else{*//*}press-keys*/;
   if (plain && native && native !== pointerFocus &&
-      (event.key === 'Enter' || event.key === ' ' && native.localName !== 'a')) return;
+      (event.key === 'Enter' || event.key === ' ' && native.localName !== 'a'/*press-keys{*/ &&
+        native.getAttribute('data-exact-press') !== 'link'/*}else{*//*}press-keys*/)) return;
   const modal = target.closest('dialog:modal') ?? document.activeElement?.closest('dialog:modal');
   /*modal-keys{*/if (event._keyModal && event._keyModal !== modal) return;
   /*}else{*//*}modal-keys*/if (!modal && document.querySelector('dialog:modal')) return;
@@ -35,7 +37,7 @@ function claim(event) {
     event.preventDefault();
     if (!event.repeat || policy.repeat.includes(chord)) button.click();
   }
-  for (const button of (modal ?? root).querySelectorAll('button[aria-keyshortcuts]')) {
+  for (const button of (modal ?? root).querySelectorAll('button[aria-keyshortcuts]/*links{*/,a[href][aria-keyshortcuts]/*}else{*//*}links*/')) {
     const chord = button.getAttribute('aria-keyshortcuts').split(/\s+/).find(chord => matches(chord, event));
     if (!chord || field && !policy.in_editors.includes(chord) || !root.contains(button) ||
         button.matches(':disabled,[aria-disabled=true]') || button.closest('[inert]')) continue;

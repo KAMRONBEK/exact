@@ -10,16 +10,23 @@
 use super::{Dimension, StyleProps};
 use crate::generated::StyleId;
 
+const PADDING: [StyleId; 4] = [
+    StyleId::PaddingTop,
+    StyleId::PaddingRight,
+    StyleId::PaddingBottom,
+    StyleId::PaddingLeft,
+];
+
+/// Physical and logical edges that contribute to the content inset, excluding scroll padding.
+pub fn is_padding(id: StyleId) -> bool {
+    PADDING.contains(&id) || matches!(id, StyleId::PaddingInlineStart | StyleId::PaddingInlineEnd)
+}
+
 /// The shorthands' rows, in top, right, bottom, left order, and
 /// `border-radius`'s corners in top-left, top-right, bottom-right,
 /// bottom-left order, which CSS fills from fewer values the same way.
 pub const FAMILIES: [[StyleId; 4]; 10] = [
-    [
-        StyleId::PaddingTop,
-        StyleId::PaddingRight,
-        StyleId::PaddingBottom,
-        StyleId::PaddingLeft,
-    ],
+    PADDING,
     [
         StyleId::MarginTop,
         StyleId::MarginRight,
@@ -72,48 +79,103 @@ pub const FAMILIES: [[StyleId; 4]; 10] = [
 ];
 
 impl StyleProps {
-    /// The used top, right, bottom and left inset rows in horizontal writing.
-    /// The source row accompanies each value for callers resolving font-relative lengths.
+    /// Authored edges take precedence over the physical defaults of a control.
+    fn edge<'a>(
+        &'a self,
+        physical: (StyleId, &'a Dimension),
+        logical: (StyleId, &'a Dimension),
+    ) -> (StyleId, &'a Dimension) {
+        if self.written.has(logical.0)
+            || (self.mask.has(logical.0) && !self.written.has(physical.0))
+        {
+            logical
+        } else {
+            physical
+        }
+    }
+
+    fn inline_rows<'a>(
+        &'a self,
+        direction: impl FnOnce() -> super::Direction,
+        mut rows: [(StyleId, &'a Dimension); 4],
+        [start, end]: [(StyleId, &'a Dimension); 2],
+    ) -> [(StyleId, &'a Dimension); 4] {
+        let set = self.mask.union(self.written);
+        if set.has(start.0) || set.has(end.0) {
+            let (a, b) = if direction() == super::Direction::Rtl {
+                (1, 3)
+            } else {
+                (3, 1)
+            };
+            rows[a] = self.edge(rows[a], start);
+            rows[b] = self.edge(rows[b], end);
+        }
+        rows
+    }
+
+    /// Used edges in top, right, bottom, left order in horizontal writing.
     pub fn inset_rows(
         &self,
         direction: impl FnOnce() -> super::Direction,
     ) -> [(StyleId, &Dimension); 4] {
         use StyleId::*;
-        let mut rows = [
-            (Top, &self.top),
-            (Right, &self.right),
-            (Bottom, &self.bottom),
-            (Left, &self.left),
-        ];
-        let set = self.mask.union(self.written);
-        if ![
-            InsetBlockStart,
-            InsetBlockEnd,
-            InsetInlineStart,
-            InsetInlineEnd,
-        ]
-        .into_iter()
-        .any(|id| set.has(id))
-        {
-            return rows;
-        }
-        let mut logical = |side: usize, id, value| {
-            if self.written.has(id) || (self.mask.has(id) && !self.written.has(rows[side].0)) {
-                rows[side] = (id, value);
-            }
-        };
-        logical(0, InsetBlockStart, &self.rare.inset_block_start);
-        logical(2, InsetBlockEnd, &self.rare.inset_block_end);
-        if set.has(InsetInlineStart) || set.has(InsetInlineEnd) {
-            let (start, end) = if direction() == super::Direction::Rtl {
-                (1, 3)
-            } else {
-                (3, 1)
-            };
-            logical(start, InsetInlineStart, &self.rare.inset_inline_start);
-            logical(end, InsetInlineEnd, &self.rare.inset_inline_end);
-        }
-        rows
+        self.inline_rows(
+            direction,
+            [
+                self.edge(
+                    (Top, &self.top),
+                    (InsetBlockStart, &self.rare.inset_block_start),
+                ),
+                (Right, &self.right),
+                self.edge(
+                    (Bottom, &self.bottom),
+                    (InsetBlockEnd, &self.rare.inset_block_end),
+                ),
+                (Left, &self.left),
+            ],
+            [
+                (InsetInlineStart, &self.rare.inset_inline_start),
+                (InsetInlineEnd, &self.rare.inset_inline_end),
+            ],
+        )
+    }
+
+    /// Used padding in top, right, bottom, left order.
+    pub fn padding_rows(&self, direction: super::Direction) -> [&Dimension; 4] {
+        use StyleId::*;
+        self.inline_rows(
+            || direction,
+            [
+                (PaddingTop, &self.padding_top),
+                (PaddingRight, &self.padding_right),
+                (PaddingBottom, &self.padding_bottom),
+                (PaddingLeft, &self.padding_left),
+            ],
+            [
+                (PaddingInlineStart, &self.rare.padding_inline_start),
+                (PaddingInlineEnd, &self.rare.padding_inline_end),
+            ],
+        )
+        .map(|(_, d)| d)
+    }
+
+    /// Used margins in top, right, bottom, left order.
+    pub fn margin_rows(&self, direction: super::Direction) -> [&Dimension; 4] {
+        use StyleId::*;
+        self.inline_rows(
+            || direction,
+            [
+                (MarginTop, &self.margin_top),
+                (MarginRight, &self.margin_right),
+                (MarginBottom, &self.margin_bottom),
+                (MarginLeft, &self.margin_left),
+            ],
+            [
+                (MarginInlineStart, &self.rare.margin_inline_start),
+                (MarginInlineEnd, &self.rare.margin_inline_end),
+            ],
+        )
+        .map(|(_, d)| d)
     }
 
     /// How far past each side of its border box, in top, right, bottom,

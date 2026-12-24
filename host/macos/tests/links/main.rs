@@ -36,3 +36,18 @@ fn only_bound_lists_link_selection_and_mouse_modifiers() {
         assert!(swift.contains(&format!("let macMouseValues: Bool = {bound}")));
     }
 }
+
+#[test]
+fn a_context_menu_measures_its_event_only_for_an_action_that_takes_it() {
+    use exact_macos::build::{emit_links, preview_recipe_args};
+    let config = exact_macos::MacosAppConfig::defaults_for("Menu");
+    for (event, read, taken) in [("", "1", false), ("(e: PointerEvent)", "e.offsetX", true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state x = 0\n  action inspect{event}:\n    x = {read}\n  view:\n    column contextmenu=inspect:\n      text x.toString()\n"
+        ))
+        .unwrap();
+        let (selected, _) = preview_recipe_args(&plan, &config, true).unwrap();
+        let (_, swift) = emit_links(&selected);
+        assert!(swift.contains(&format!("let macContextEvents: Bool = {taken}")));
+    }
+}

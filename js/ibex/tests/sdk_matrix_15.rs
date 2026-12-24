@@ -498,6 +498,54 @@ fn pinned_sdk_matrix_on_ibex3() {
     ledger::run_matrix();
 }
 
+/// Run below release admission to distinguish a build refusal from a VM
+/// mismatch. The stateless engine gets no replay host or extra grants.
+#[test]
+#[ignore = "set SDK_RELEASE_BUNDLES to the same directory for release_refusals and this test"]
+fn pinned_stateless_entries() {
+    use exact_js_api::{BytecodeFormat, CompiledModule, JsEngine};
+    use exact_plan::Value;
+    use ibex_compile::{compile_module_with_exports, CompileOptions};
+    use sha2::{Digest, Sha256};
+
+    let dir = std::path::PathBuf::from(std::env::var_os("SDK_RELEASE_BUNDLES").unwrap());
+    let ledger = include_str!("../sdk-matrix/refusals.tsv");
+    let opts = CompileOptions {
+        return_module_namespace: true,
+        ..Default::default()
+    };
+    let mut engine = exact_js_ibex::IbexEngine::new(EngineConfig::default()).unwrap();
+    for case in replay::matrix().release {
+        let name = case.name;
+        if name == "viem" {
+            assert!(ledger.contains("viem\tNode "));
+            continue;
+        }
+        let prefix = format!("# {name} sha256 ");
+        let hash = ledger
+            .lines()
+            .find_map(|l| l.strip_prefix(&prefix))
+            .unwrap();
+        let source = std::fs::read_to_string(dir.join(format!("{hash}.mjs"))).unwrap();
+        assert_eq!(format!("{:x}", Sha256::digest(source.as_bytes())), hash);
+        let module = CompiledModule {
+            name: name.clone(),
+            format: BytecodeFormat::Ibex,
+            bytes: compile_module_with_exports(&source, &opts).unwrap(),
+        };
+        let result = engine.call_stateless(&module, "run", &[Value::str(&case.input)], None);
+        if name == "viem-http" {
+            assert!(result.unwrap_err().to_string().contains("crypto.random"));
+            continue;
+        }
+        let out = result.unwrap();
+        assert_eq!(out.entropy_draws, 0, "{name}");
+        let mut answer = String::new();
+        exact_plan::value::untyped_json(&Value::from_bytes(&out.value_bytes).unwrap(), &mut answer);
+        assert_eq!(answer, case.answer.to_string(), "{name}");
+    }
+}
+
 /// The checked-in ledger holds fourteen passes. `protobuf` alone stops, by design: its
 /// encoder generates code with the `Function` constructor, which the hardened profile refuses.
 #[test]

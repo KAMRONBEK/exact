@@ -55,6 +55,7 @@ pub struct Node {
     pub background: u32,
     pub light_icons: Option<bool>,
     pub shadow: Option<([f32; 4], u32)>,
+    pub hit_slop: Option<[f32; 4]>,
     pub backdrop: f32,
     pub solid: u32,
     pub radii: [f32; 4],
@@ -363,6 +364,11 @@ impl Mirror {
                     let shadow = (std::array::from_fn(|_| r.f32()), r.u32());
                     has_hints = r.u8();
                     shadow
+                });
+                node.hit_slop = (has_hints == 0x20).then(|| {
+                    let edges = std::array::from_fn(|_| r.f32());
+                    has_hints = r.u8();
+                    edges
                 });
                 let has_limit = matches!(has_hints, 9 | 11 | 13 | 14);
                 node.max_length = has_limit.then(|| r.u32());

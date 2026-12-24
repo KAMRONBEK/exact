@@ -448,9 +448,7 @@ impl OutOfFlow {
             cb.padding_box.y = cb.padding_box.y + offset.y;
         } else {
             let style = tree.style(fragment.node);
-            if style.position != crate::Position::Static
-                && tree.style(self.node).position != crate::Position::Fixed
-            {
+            if style.contains_positioned(tree.style(self.node).position) {
                 let border = style.padding_edge_inset();
                 self.containing_block = Some(PositioningContainer {
                     padding_box: LayoutRect {

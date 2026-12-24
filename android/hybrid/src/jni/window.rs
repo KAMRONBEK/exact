@@ -316,7 +316,12 @@ session_jni!(Java_exact_android_Native_open(
     now_ms: JLong,
 ) -> JBoolean, fallback(0) {
     let u = read_jstring(env, url);
-    u8::from(session.open_url_at(&u, now_ms.max(0) as u64))
+    let now = now_ms.max(0) as u64;
+    #[cfg(exact_reduced_motion)]
+    let opened = session.open_with_motion(&u, super::raw::reduced_motion(env), now);
+    #[cfg(not(exact_reduced_motion))]
+    let opened = session.open_url_at(&u, now);
+    u8::from(opened)
 });
 
 session_jni!(Java_exact_android_Native_exportNav(

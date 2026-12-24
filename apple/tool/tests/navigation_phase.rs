@@ -1478,6 +1478,7 @@ fn ignored_painted_navigation_shards_cover_the_harness() {
         "field_turn::field_lifetime::a_change_only_field_keeps_its_return_value_as_the_next_baseline",
         "field_turn::field_lifetime::committing_a_superseded_marked_draft_keeps_the_assignment",
         "field_turn::field_lifetime::controlled_field_answer_identity",
+        "field_turn::field_lifetime::focus_checks_the_editor_and_its_authored_ancestors",
         "field_turn::field_lifetime::marked_field_edits_retire_when_their_posts_drain",
         "field_turn::field_lifetime::postponed_assignment_follows_the_buffered_candidate",
         "field_turn::field_lifetime::return_between_unmark_and_settlement_delivers_once",

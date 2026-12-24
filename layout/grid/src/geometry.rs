@@ -207,10 +207,11 @@ impl BoxGeometry {
                     .map(|size| size.map(|v| (v - edges[axis]).max(LayoutUnit::ZERO)))
             };
             // Even an unclamped intrinsic contribution counts complete
-            // repeats against definite limits (CSS Grid 2 §7.2.3.2). A
-            // percentage of a height is none.
+            // repeats against definite limits (CSS Grid 2 §7.2.3.2), also
+            // those of the other axis through a ratio. A percentage of a
+            // height is none.
             let constrain = !space.ignore_own_size[axis] && !space.ignore_own_bounds[axis];
-            if constrain || style.grid_container.auto_repeat[axis].is_some() {
+            if constrain || style.grid_container.auto_repeat != [None, None] {
                 let counts =
                     |limit: &LengthValue| constrain || axis == 0 || !limit.reads_basis(calc);
                 let min = space
@@ -274,20 +275,23 @@ impl BoxGeometry {
             env: space.env,
             align: [style.justify_content.into(), style.align_content.into()],
         };
-        // The width limits that the height limits give through the ratio.
-        let mut transferred = [LayoutUnit::ZERO, LayoutUnit::MAX];
-        if geometry.ratio.is_some() {
-            for (width, height) in transferred.iter_mut().zip(limits[1]) {
-                if height != LayoutUnit::MAX {
-                    *width = geometry.transfer(0, height).unwrap_or(*width);
-                }
-            }
-            // Chromium does not count the columns of a `max-content` width against them.
-            if style.size[0] == LengthValue::Auto {
-                let [min, max] = &mut geometry.repeat_limits[0];
-                *max = transferred[1].min(*max).max(*min);
-                *min = transferred[0].min(*max).max(*min);
-            }
+        // The width limits that height limits give through the ratio.
+        let transfer = |[min, max]: [LayoutUnit; 2]| {
+            let width = |height| geometry.transfer(0, height);
+            let bounded = max != LayoutUnit::MAX;
+            let max = bounded.then(|| width(max)).flatten();
+            [
+                width(min).unwrap_or(LayoutUnit::ZERO),
+                max.unwrap_or(LayoutUnit::MAX),
+            ]
+        };
+        let transferred = transfer(limits[1]);
+        // Chromium does not count the columns of a `max-content` width against them.
+        if geometry.ratio.is_some() && style.size[0] == LengthValue::Auto {
+            let [least, most] = transfer(repeat_limits[1]);
+            let [min, max] = &mut geometry.repeat_limits[0];
+            *max = most.min(*max).max(*min);
+            *min = least.min(*max).max(*min);
         }
         let inline_kw = !space.ignore_own_size[0] && style.size[0].is_intrinsic_keyword();
         let inline_bound_kw = !space.ignore_own_bounds[0] && style.has_intrinsic_bounds(0);
@@ -519,7 +523,9 @@ impl ItemGeometry {
         measure: bool,
         calc: &CalcTable,
     ) -> Result<Self, UnitDiagnostic> {
-        let block_basis = (!measure).then_some(area[1].1);
+        // A caption is a block outside the rows (CSS Tables 3 §3.3), so its height is automatic.
+        let caption = item.0.part == Some(BoxPart::TableCaption);
+        let block_basis = (!measure && !caption).then_some(area[1].1);
         Self::with_block_basis(parent, item, area, measure, block_basis, calc)
     }
 
@@ -536,6 +542,7 @@ impl ItemGeometry {
         let (style, measured) = item;
         let ratio = AspectRatio::preferred(style.aspect_ratio)?;
         let orthogonal = parent.writing.mode.is_vertical() != style.writing.mode.is_vertical();
+        let caption = style.part == Some(BoxPart::TableCaption);
         let alignments = [0, 1].map(|axis| item_alignment(parent_style, style, axis));
         let mut align = alignments.map(|(align, _)| align);
         // Row lanes stack their items along the inline axis, where one only fills the space
@@ -604,7 +611,7 @@ impl ItemGeometry {
                 space.ignore_own_size[child_axis] = sized;
                 space.ignore_own_bounds[child_axis] = sized;
             } else if stretch
-                && !margin[grid_axis].contains(&None)
+                && (caption && grid_axis == 0 || !margin[grid_axis].contains(&None))
                 && style.size[child_axis] == LengthValue::Auto
             {
                 let edges = box_edges(style, space.padding_basis(), calc)?;
@@ -622,8 +629,8 @@ impl ItemGeometry {
                     }
                 }
                 let definite = child_axis == 0
-                    || style.part != Some(BoxPart::TableCell)
-                    || style.has_cell_height(calc);
+                    || !caption
+                        && (style.part != Some(BoxPart::TableCell) || style.has_cell_height(calc));
                 space.fixed[child_axis] = Some((size.min(max).max(min), Definite(definite)));
             }
             space.available[child_axis] = Available::Definite(available_size);
@@ -1325,16 +1332,20 @@ pub(super) fn block_reads_percentage(style: &BoxStyle, calc: &CalcTable) -> bool
 }
 
 /// Whether a descendant can make the item's width depend on its height, as one with a ratio
-/// or a column that wraps does.
+/// or a column that wraps does. In a block, only a child that asks for that height reads it.
 pub(super) fn holds_row_dependent(ctx: &StepContext<'_>, item: Item) -> bool {
     let reads = |node| ctx.tree.hints(node).intrinsic_depends_on_block != 0;
-    let children = ctx.tree.children(item.node);
+    let style = ctx.tree.style(item.node);
+    let calc = ctx.tree.calc_table();
     reads(item.node)
-        && if ctx.tree.style(item.node).aspect_ratio.is_some() {
-            children.iter().any(|&child| reads(child))
-        } else {
-            !children.is_empty()
-        }
+        && ctx.tree.children(item.node).iter().any(|&child| {
+            let inner = ctx.tree.style(child);
+            (style.aspect_ratio.is_none() || reads(child))
+                && (style.display != Display::Block
+                    || style.block.is_some()
+                    || block_reads_percentage(inner, calc)
+                    || inner.uses_stretch(1))
+        })
 }
 
 /// Whether an item's height, and with it a width its ratio gives, depends on its rows.

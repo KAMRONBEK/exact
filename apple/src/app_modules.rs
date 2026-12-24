@@ -312,12 +312,9 @@ impl Pending<Ticket> {
     pub fn publish(&mut self, engine: &mut CoreEngine, ticket: u64, body: &[u8]) -> Verdict {
         let_or_return!(Some(request) = self.live.get_mut(&ticket) => Verdict::Dropped);
         return_if!(request.complete.is_some() => Verdict::Dropped);
-        let Ok(value) = std::str::from_utf8(body)
-            .map_err(|e| e.to_string())
-            .and_then(|text| exact_js_value::from_json_text(text, &request.shape))
-        else {
-            return Verdict::Dropped;
-        };
+        let_or_return!(Ok(text) = std::str::from_utf8(body) => Verdict::Dropped);
+        let decoded = exact_js_value::from_json_text(text, &request.shape);
+        let_or_return!(Ok(value) = decoded => Verdict::Dropped);
         let_or_return!(Some(sequence) = request.sequence.checked_add(1) => Verdict::Dropped);
         let verdict = engine.publish_module_value(&request.capability, sequence, value);
         if verdict == Verdict::Accepted {
@@ -392,8 +389,6 @@ pub unsafe extern "C" fn exact_app_modules_live(raw: *mut c_void, ticket: u64) -
     })
 }
 
-// Publishing a sample settles on acceptance. Completing a call settles only
-// when the reply advanced the engine, which a nested call need not do.
 unsafe fn update_modules(
     raw: *mut c_void,
     update: impl FnOnce(&mut Pending<Ticket>, &mut CoreEngine) -> bool,
@@ -420,19 +415,25 @@ pub unsafe extern "C" fn exact_app_modules_retire(raw: *mut c_void, ticket: u64)
 
 /// # Safety
 /// The caller exclusively owns this live session. The sample bytes remain
-/// readable until return and the provider does not reenter the engine.
+/// readable until return. The provider supplies a writable flag and does not reenter.
 #[no_mangle]
 pub unsafe extern "C" fn exact_app_modules_publish(
     raw: *mut c_void,
     ticket: u64,
     bytes: *const u8,
     length: usize,
+    needs_take: &mut bool,
 ) -> bool {
-    update_modules(raw, |pending, engine| {
-        !bytes.is_null()
+    let mut accepted = false;
+    *needs_take = update_modules(raw, |pending, engine| {
+        // A sample can commit without a turn. A timer can record a turn and cancel the sample.
+        let before = engine.next_turn_index();
+        accepted = !bytes.is_null()
             && pending.publish(engine, ticket, std::slice::from_raw_parts(bytes, length))
-                == Verdict::Accepted
-    })
+                == Verdict::Accepted;
+        accepted || before != engine.next_turn_index()
+    });
+    accepted
 }
 
 /// # Safety
@@ -447,13 +448,10 @@ pub unsafe extern "C" fn exact_app_modules_reply(
     length: usize,
 ) -> bool {
     update_modules(raw, |pending, engine| {
-        let body = if bytes.is_null() {
-            &[]
-        } else {
-            std::slice::from_raw_parts(bytes, length)
-        };
+        let body = (!bytes.is_null()).then(|| std::slice::from_raw_parts(bytes, length));
+        let reply = provider_reply(success, body.unwrap_or_default());
         let before = engine.next_turn_index();
-        let _ = pending.complete(engine, ticket, provider_reply(success, body));
+        let _ = pending.complete(engine, ticket, reply);
         before != engine.next_turn_index()
     })
 }

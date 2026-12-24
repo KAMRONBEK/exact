@@ -556,7 +556,9 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     }
   }
 
-  func requestMenu(for id: UInt32, at point: NSPoint) -> Bool {
+  var hasMenuRequest: Bool { context != nil }
+
+  func requestMenu(for id: UInt32, at point: NSPoint, _ event: NSEvent?) -> Bool {
     guard let host, let session = host.session, let snapshot = host.snapshot else { return false }
     menuRequest += 1
     let request = menuRequest
@@ -580,13 +582,25 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       }
       at = snapshot.parent(owner)
     }
-    guard let target = context?.owner ?? listener, let node = snapshot.node(target) else {
+    guard let target = appContextHandler(snapshot, context?.owner, listener),
+      let node = snapshot.node(target)
+    else {
       return false
     }
     let shown = ExactSceneTarget(
       revision: snapshot.header.revision, node: target, generation: node.generation)
     let ticket = macCoreOffMain && context != nil ? request : 0
-    guard postAppNativeEventWithRequest(session, shown, 18, ticket, "", snapshot) else {
+    var value = ""
+    if macContextEvents {
+      let location = event?.locationInWindow ?? host.convert(point, to: nil)
+      let client = host.pointerRoot.convert(location, from: nil)
+      let offset = host.views[target]?.convert(location, from: nil) ?? client
+      // As in a browser, a Control-click presses the first button. Neither click has a pressure.
+      let buttons = event?.type == .leftMouseDown ? 1 : 2
+      value =
+        "\(offset.x),\(offset.y),\(client.x),\(client.y),0,\(buttons),\(event.map(macMouseModifiers) ?? 0)"
+    }
+    guard postAppNativeEventWithRequest(session, shown, 18, ticket, value, snapshot) else {
       context = nil
       return false
     }
@@ -677,13 +691,27 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   }
 }
 
+// AppKit chains a popover's window to the one it was shown from, which for a status item
+// belongs to the menu bar. Take the keys that this popover's own chain declined.
+private final class MacPopoverKeys: NSResponder {
+  weak var host: SessionView?
+
+  // A game behind the popover does not have the focus.
+  override func keyDown(with event: NSEvent) {
+    guard let host, !host.retired, host.dispatchMacKeyEvent(event, toWorld: false) else {
+      return super.keyDown(with: event)
+    }
+  }
+}
+
 /// Only the current native popover may report a transient dismissal.
 final class MacPopoverHost: NSObject, NSPopoverDelegate {
   private var active: [UInt32: (popover: NSPopover, onClose: (UInt32) -> Void)] = [:]
 
   typealias Anchor = (view: NSView, rect: NSRect)
   func show(
-    _ id: UInt32, content: NSView, anchor: Anchor, transient: Bool,
+    _ id: UInt32, host: SessionView, content: NSView, anchor: Anchor, edge: NSRectEdge,
+    transient: Bool,
     onClose: @escaping (UInt32) -> Void
   )
     -> Bool
@@ -696,8 +724,14 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
     pop.behavior = transient ? .transient : .applicationDefined
     pop.delegate = self
     pop.contentViewController = vc
-    pop.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: .maxY)
+    pop.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: edge)
     guard pop.isShown else { return false }
+    let keys = MacPopoverKeys()
+    keys.host = host
+    keys.nextResponder = content.window?.nextResponder
+    content.window?.nextResponder = keys
+    // The window does not retain its next responder.
+    vc.representedObject = keys
     active[id] = (pop, onClose)
     return true
   }

@@ -1,5 +1,4 @@
-#[path = "../navigation_forms/observer.rs"]
-mod observer;
+use super::observer;
 
 use exact_apple_tool::{
     build::{self, Options},
@@ -181,6 +180,7 @@ final class SessionView: UIView {
 }
 
 extension DialogHost {
+  func installDefault(_ part: ExactSceneDialogPart, _ action: UIAlertAction, on alert: UIAlertController) {}
   func allowsRetiredAlertHandler() -> Bool { false }
   func auditDialogDetached(_ host: SessionView) {}
   func auditDialogInnerCover(_ content: SceneContent) {}

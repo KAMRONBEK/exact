@@ -86,6 +86,132 @@ fn alternate_title_reserves_width_while_only_the_current_button_is_active() {
 }
 
 #[test]
+fn a_measured_button_keeps_the_size_of_the_largest_title_it_names() {
+    // The second button is too narrow for the long title, which wraps.
+    let plan = contract::compile(
+        r#"component App:
+  state revealed = false
+  action toggle:
+    revealed = !revealed
+  view:
+    column align-items="flex-start":
+      button (revealed ? "Hide" : "Reveal character") press=toggle
+        buttonStyle="bordered" -exact-control-size="regular"
+        -exact-sizing-titles=["Hide", "Reveal character"]
+      button (revealed ? "Hide" : "Reveal character") width=80
+        buttonStyle="bordered" -exact-control-size="regular"
+        -exact-sizing-titles=["Hide", "Reveal character"]
+"#,
+    )
+    .unwrap();
+    let mut inputs = host(VIEWPORT);
+    inputs.column = exact_core_plan::StyleColumn::Ios;
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, inputs).unwrap();
+    engine.set_native_button_sizing(true);
+    let capture = ButtonMetrics::new(1, |r| {
+        assert_eq!(r.configuration, [6, 3]);
+        let width = r.title.chars().count() as f32 * 7. + 23.;
+        match r.width.map(|w| w as f32 / 64.) {
+            Some(offered) if offered < width => [offered, 55., 24.],
+            _ => [width, 35., 24.],
+        }
+    });
+    assert_eq!(engine.set_button_metrics(capture), Verdict::Accepted);
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    let root = scene.item(scene.tables().roots[0]).unwrap();
+    let (node, narrow) = (root.children[0], root.children[1]);
+    for title in ["Reveal character", "Hide", "Reveal character"] {
+        assert_eq!(scene.name(node).unwrap(), title);
+        let button = scene.item(node).unwrap().node;
+        assert_eq!((button.width, button.height), (135., 35.));
+        let button = scene.item(narrow).unwrap().node;
+        assert_eq!((button.width, button.height), (80., 55.));
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        present(&mut engine, &mut scene);
+    }
+}
+
+#[test]
+fn a_button_whose_titles_are_not_all_captured_is_measured_one_way_in_every_state() {
+    // The first button has the long title captured for the face that both share.
+    let sizes = |title: &str, titles: &str, control: &str| {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state label = "Reveal character"
+  state titles = ["Reveal character"]
+  state control = "regular"
+  action rename:
+    label = "Hide"
+  action empty:
+    titles = []
+  view:
+    column align-items="flex-start":
+      button "Reveal character" press=empty
+        buttonStyle="bordered" -exact-control-size="regular"
+      button {title} press=rename
+        buttonStyle="bordered" -exact-control-size={control}
+        -exact-sizing-titles={titles}
+"#
+        ))
+        .unwrap();
+        let mut inputs = host(VIEWPORT);
+        inputs.column = exact_core_plan::StyleColumn::Ios;
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, inputs).unwrap();
+        engine.set_native_button_sizing(true);
+        let capture = ButtonMetrics::new(1, |r| match r.title {
+            "Reveal character" => [135., 35., 24.],
+            _ => [f32::NAN; 3],
+        });
+        assert_eq!(engine.set_button_metrics(capture), Verdict::Accepted);
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        present(&mut engine, &mut scene);
+        let root = scene.item(scene.tables().roots[0]).unwrap();
+        let [captured, button] = [root.children[0], root.children[1]];
+        let size = |scene: &Snapshot, id| {
+            let frame = scene.item(id).unwrap().node;
+            [frame.width, frame.height]
+        };
+        assert_eq!(size(&scene, captured), [135., 35.]);
+        let mut sizes = vec![size(&scene, button)];
+        for node in [button, captured] {
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            if let Some(revision) = engine.take_revision().unwrap() {
+                scene.apply(&revision).unwrap();
+                engine.acknowledge(receipt(revision.header));
+            }
+            sizes.push(size(&scene, button));
+        }
+        sizes
+    };
+    let regular = "\"regular\"";
+    let [shared, ..] = sizes("\"Reveal character\"", "titles", regular)[..] else {
+        unreachable!()
+    };
+    assert_ne!(shared, [135., 35.]);
+    let choice = r#"(label == "Hide" ? "Hide" : "Reveal character")"#;
+    let listed = r#"["Reveal character"]"#;
+    for (title, titles, control, states) in [
+        // A computed list, also when it empties.
+        ("\"Reveal character\"", "titles", regular, 3),
+        (choice, "titles", regular, 2),
+        // A computed caption or size.
+        ("label", listed, regular, 3),
+        (choice, listed, "control", 3),
+    ] {
+        assert_eq!(
+            sizes(title, titles, control)[..states],
+            vec![shared; states],
+            "{title} {titles} {control}"
+        );
+    }
+}
+
+#[test]
 fn style_and_environment_replace_the_face_on_the_first_revision() {
     let plan = contract::compile(r#"component App:
   state phase = 0

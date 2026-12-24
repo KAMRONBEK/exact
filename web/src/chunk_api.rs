@@ -17,7 +17,7 @@ pub use policy::{
     build_document_csp, build_document_csp_v2, build_document_csp_with_connect, digest,
     inline_digest, ChunkCapabilities, CspError, DocumentCspPolicy,
 };
-pub(crate) use policy::{policies, reader_policies, ImportMap};
+pub(crate) use policy::{policies, reader_policies, sdui_policy, ImportMap};
 
 /// The one context argument of a closed chunk.
 pub const CONTEXT: &str = "$c";

@@ -355,6 +355,7 @@ final class SessionView: UIView {
     return true
   }
   func open(_ location: String, launching: Bool = false) {}
+  func flushWindowResize() {}
   func dispose() {}
   func exportWindowRestorationActivity() -> NSUserActivity? { nil }
   func restoreWindowActivity(_ activity: NSUserActivity) -> Bool { false }
@@ -623,6 +624,8 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
                 "5",
                 "-D",
                 "ALERTS",
+                "-D",
+                "CAPTURED_SHOWN",
                 anim_path.to_str().unwrap(),
                 dialogs_path.to_str().unwrap(),
                 harness_path.to_str().unwrap(),
@@ -641,29 +644,6 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
 
     let tmp = tempfile::tempdir().unwrap();
     let bin = compile(tmp.path(), &dialogs_src, "dialogs_fix");
-    // W1 seed 1: hashing disabled bit back into shape must fail on dynamic disabled toggle.
-    let seeded_disabled = dialogs_src.replacen(
-        "let structuralFlags = (s.node($0.node)?.flags ?? 0) & ~SceneFlag.disabled",
-        "let structuralFlags = s.node($0.node)?.flags ?? 0",
-        1,
-    );
-    assert_ne!(
-        seeded_disabled, dialogs_src,
-        "W1 disabled seed anchor must exist in Dialogs.swift"
-    );
-    let seeded_disabled_bin = compile(tmp.path(), &seeded_disabled, "dialogs_seeded_disabled");
-    // Bypass the owner's checks while keeping the dialog's own presentation check.
-    let owner_ready =
-        "owner.viewIfLoaded?.window != nil && !owner.isBeingPresented && !owner.isBeingDismissed
-      && owner.presentedViewController == nil";
-    assert_eq!(dialogs_src.matches(owner_ready).count(), 1, "{owner_ready}");
-    let seeded_retry = dialogs_src.replacen(owner_ready, "true", 1);
-    assert_ne!(
-        seeded_retry, dialogs_src,
-        "W1 retry seed anchor must exist in Dialogs.swift"
-    );
-    let seeded_retry_bin = compile(tmp.path(), &seeded_retry, "dialogs_seeded_retry");
-
     let Some(sim) = acquire_simulator() else {
         eprintln!("no simulator runtime; verified compilation only");
         return;
@@ -675,32 +655,74 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
         res.status.success() && stdout.contains("DIALOGS_DYNAMIC_DISABLED_AND_RETRY_PASSED"),
         "dialogs test failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
-    let res_dis = run_on_sim(&sim, &seeded_disabled_bin);
-    assert!(
-        !res_dis.status.success(),
-        "W1 seeded Dialogs.swift hashing disabled flag MUST fail"
-    );
-    assert!(
-        String::from_utf8_lossy(&res_dis.stderr)
-            .contains("toggling disabled on open alert MUST NOT refuse"),
-        "unexpected disabled seed stderr: {}",
-        String::from_utf8_lossy(&res_dis.stderr)
-    );
-    let res_retry = run_on_sim(&sim, &seeded_retry_bin);
-    assert!(
-        !res_retry.status.success(),
-        "the probe accepted a dialog presented during its owner's transition"
-    );
-    assert!(
-        String::from_utf8_lossy(&res_retry.stderr)
-            .contains("should not present while owner is mid-transition"),
-        "unexpected retry seed stderr: {}",
-        String::from_utf8_lossy(&res_retry.stderr)
-    );
+    let owner_ready =
+        "owner.viewIfLoaded?.window != nil && !owner.isBeingPresented && !owner.isBeingDismissed
+      && owner.presentedViewController == nil";
+    for (name, original, replacement, failure) in [
+        (
+            "disabled",
+            "let structuralFlags = (s.node($0.node)?.flags ?? 0) & ~SceneFlag.disabled",
+            "let structuralFlags = s.node($0.node)?.flags ?? 0",
+            "toggling disabled on open alert MUST NOT refuse",
+        ),
+        (
+            "retry",
+            owner_ready,
+            "true",
+            "should not present while owner is mid-transition",
+        ),
+        (
+            "action",
+            "deliver(action, close)",
+            "deliver(captured, close)",
+            "a retained alert action must use the current presentation",
+        ),
+        (
+            "close",
+            "host.nativeInput(target, .close)",
+            "host.nativeInput(held, .close)",
+            "a deferred close must use the presentation at delivery",
+        ),
+        (
+            "immediate",
+            "let current = dialogTarget(target, in: host)",
+            "let current = Optional(target)",
+            "wrong Close target after revision, retirement false",
+        ),
+        (
+            "retirement",
+            "let target = dialogTarget(captured, in: host)",
+            "let target = Optional(captured)",
+            "wrong Close target after revision, retirement true",
+        ),
+        (
+            "retired",
+            "let action = dialogTarget(captured, in: host)",
+            "let action = self.allowsRetiredAlertHandler() ? captured : dialogTarget(captured, in: host)",
+            "a retired action crossed into another construction",
+        ),
+        (
+            "authority",
+            "guard scene.authority?.same(as: held.authority) == true else { return nil }",
+            "",
+            "a Close crossed into another construction",
+        ),
+    ] {
+        assert_eq!(dialogs_src.matches(original).count(), 1, "{original}");
+        let seeded = dialogs_src.replacen(original, replacement, 1);
+        let result = run_on_sim(&sim, &compile(tmp.path(), &seeded, name));
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && stderr.contains(failure),
+            "{name}: {stderr}"
+        );
+    }
 }
 
 const DISPOSE_HARNESS_SWIFT: &str = r#"
 import UIKit
+
+struct HistoryPops { func removeAll() {} }
 
 enum SceneTable: UInt32 { case dialog = 1, dialogpart = 2, invocation = 3, paint = 4 }
 struct ExactScenePaint {
@@ -714,6 +736,7 @@ struct ExactSceneHeader { var session: UInt64 = 1; var revision: UInt64 = 1; var
 struct ExactSceneEntry { var node: UInt32 = 0; var visit: UInt64 = 0; var outlet: UInt32 = 0 }
 struct ExactSceneMetrics { var width: Float = 0; var height: Float = 0; var baseline: Float = 0 }
 struct ExactSceneTarget { var revision: UInt64 = 1; var node: UInt32 = 1; var generation: UInt32 = 1 }
+struct ExactSceneScrollExtent { var keyboard_dismissal: UInt32 = 0 }
 final class RadioGroups {
   private(set) var disposed = false
   func dispose() { disposed = true }
@@ -799,6 +822,7 @@ extension SessionView: UINavigationControllerDelegate, UITextFieldDelegate {
 }
 func bindLinkDestination(_: SessionView, _: UIView) {}
 extension DialogHost {
+  func installDefault(_ part: ExactSceneDialogPart, _ action: UIAlertAction, on alert: UIAlertController) {}
   func allowsRetiredAlertHandler() -> Bool { false }
   func auditDialogDetached(_ host: SessionView) {}
   func auditDialogInnerCover(_ content: SceneContent) {}
@@ -1299,8 +1323,9 @@ fn outgoing_video_pauses_without_losing_its_frame() {
     let files = include_str!("../../image-pipeline/ExactAppFiles.swift");
     let clip = include_bytes!("../../../host/macos/tests/mail/clip.mp4");
     let probe = include_str!("VideoRetirement.swift").replace("CLIP_BYTES", &format!("{clip:?}"));
+    let policy = exact_apple_tool::admit::Playback::default().swift();
     check_simulator_probe(
-        &format!("{view}}}\n{files}\n{probe}"),
+        &format!("{policy}{view}}}\n{files}\n{probe}"),
         "video retirement passed",
     );
 }
@@ -1314,10 +1339,17 @@ fn check_gesture_probe(source: &str, probe: &str, success: &str) {
 }
 
 fn check_simulator_probe(source: &str, success: &str) {
+    check_simulator_sources(&[source], success);
+}
+
+fn check_simulator_sources(sources: &[&str], success: &str) {
     let tmp = tempfile::tempdir().unwrap();
-    let harness = tmp.path().join("Probe.swift");
     let bin = tmp.path().join("probe");
-    fs::write(&harness, source).unwrap();
+    let files = sources.iter().enumerate().map(|(index, source)| {
+        let file = tmp.path().join(format!("Probe{index}.swift"));
+        fs::write(&file, source).unwrap();
+        file
+    });
     let out = Command::new("xcrun")
         .args([
             "swiftc",
@@ -1327,7 +1359,7 @@ fn check_simulator_probe(source: &str, success: &str) {
             "-target",
             &sim_target(),
         ])
-        .arg(&harness)
+        .args(files)
         .arg("-o")
         .arg(&bin)
         .output()
@@ -1352,3 +1384,13 @@ fn check_simulator_probe(source: &str, success: &str) {
 
 #[path = "audio/playback.rs"]
 mod playback;
+
+#[test]
+fn swipe_actions_follow_the_current_row() {
+    let presenter = concat!(
+        include_str!("../../list-placement/SwipeRow.swift"),
+        include_str!("../../swift/SwipeActions.swift"),
+        include_str!("SwipeReuse.swift"),
+    );
+    check_simulator_probe(presenter, "swipe reuse passed");
+}

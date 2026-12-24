@@ -7,6 +7,8 @@ use std::ops::Range;
 
 const CODE: u32 = 0x126553ff;
 const GROUP: usize = 32;
+/// The longest line that Return parses, and the most text that it parses before the line.
+const PARSED: usize = 4096;
 
 #[derive(Clone, Copy)]
 pub enum Format {
@@ -336,6 +338,26 @@ impl Document {
         self
     }
 
+    /// The first line to parse for the block that holds `row`. A list can span the file, so a
+    /// long block starts at the first line near enough that surely starts something. A table
+    /// row never does, whatever its text looks like.
+    fn opening(&self, index: &Index, row: usize) -> usize {
+        let text = &self.text;
+        let far = text.line_to_byte(row).saturating_sub(PARSED);
+        let block = around(&index.blocks, row).start;
+        let near = |line: &usize| text.line_to_byte(*line) >= far;
+        let mut lines = (block.max(text.byte_to_line(far))..row).filter(near);
+        let marked = |line: &usize| {
+            let source = crate::content(text.line(*line)).to_string();
+            *line == block
+                || !index.in_code_or_table(*line)
+                    && (index.in_code_or_table(*line - 1)
+                        || source.trim_start().starts_with('>')
+                        || md::starts_marked_block(&source))
+        };
+        lines.find(marked).unwrap_or(row)
+    }
+
     /// Split, continue or exit one list item. Other positions use a literal break.
     pub fn list_break(&self) -> Option<(Range<usize>, String)> {
         let index = self.markdown.as_ref()?;
@@ -347,16 +369,19 @@ impl Document {
         if index.in_code_or_table(row) {
             return None;
         }
-        // Limit parsing before copying. A contiguous list can span the file.
         let line = crate::content(self.text.line(row));
-        let start = self.text.char_to_utf16_cu(self.text.line_to_char(row));
-        if line.len_bytes() > 4096 || start + line.len_utf16_cu() < caret {
+        let end = self.text.line_to_char(row) + line.len_chars();
+        if line.len_bytes() > PARSED
+            || self.text.char_to_utf16_cu(end) < caret
+            || !md::starts_list_item(&line.to_string())
+        {
             return None;
         }
-        let source = line.to_string();
-        if !md::starts_list_item(&source) {
-            return None;
-        }
+        // A number other than 1 starts no list within a paragraph.
+        let first = self.text.line_to_char(self.opening(index, row));
+        let start = self.text.char_to_utf16_cu(first);
+        let item = self.text.char_to_utf16_cu(self.text.line_to_char(row));
+        let source = self.text.slice(first..end).to_string();
         let pos = md::Range::caret((caret - start) as u32);
         let edit = md::edit(&source, pos, md::Command::Newline);
         let Formatting {
@@ -365,7 +390,7 @@ impl Document {
             selection,
         } = splice(&self.text, start, edit)?;
         if text.is_empty() {
-            return (at == (start..caret)).then_some((at, text));
+            return (at == (item..caret)).then_some((at, text));
         }
         let inserted = text.encode_utf16().count();
         // The host places the caret at the end of a replacement.

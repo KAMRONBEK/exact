@@ -202,3 +202,301 @@ fn seeded_focus_brings_a_control_into_view_sideways() {
     press(&mut display, "near");
     assert_eq!(offsets(&display).0, 160.);
 }
+
+const LIST: &str = r##"component App:
+  view:
+    list width="100%" height="100%" listStyle="none":
+      for n in range(100) key=n:
+        text `Row ${n}` height=30
+"##;
+
+#[test]
+fn seeded_a_moved_list_leaves_no_old_scroll_bar() {
+    let mut display = open(LIST);
+    for by in [48., 100., -60., 900.] {
+        send(&mut display, Wheel(20, 20, by));
+        let moved = display.host.presented().unwrap().frame.pixels.clone();
+        for dark in [true, false] {
+            display.host.set_dark(dark);
+            send(&mut display, Tick);
+        }
+        let whole = &display.host.presented().unwrap().frame.pixels;
+        assert!(&moved == whole, "a scroll of {by} left old pixels");
+    }
+}
+
+const NESTED: &str = r##"component App:
+  view:
+    scroll width=200 height=200 testId="outer":
+      scroll width=200 height=300 testId="inner":
+        box width=200 height=900 background-color="#ff0000"
+      box width=200 height=500 background-color="#0000ff"
+"##;
+
+#[test]
+fn seeded_the_bar_on_top_takes_the_press() {
+    let mut display = open(NESTED);
+    let offsets = |display: &Display<()>| {
+        let shown = display.host.presented().unwrap();
+        ["outer", "inner"].map(|name| {
+            let node = display.host.find(name).unwrap();
+            shown
+                .scrollers
+                .iter()
+                .find(|s| s.node == node)
+                .unwrap()
+                .offset
+        })
+    };
+    send(&mut display, Down(194, 10));
+    send(&mut display, Move(194, 40));
+    send(&mut display, Up(194, 40));
+    let [outer, inner] = offsets(&display);
+    assert!(outer > 0., "{outer}");
+    assert_eq!(inner, 0.);
+    // The outer track shows nothing here, so the inner thumb takes the press.
+    let mut display = open(NESTED);
+    send(&mut display, Wheel(100, 100, 300.));
+    send(&mut display, Down(194, 90));
+    send(&mut display, Move(194, 100));
+    send(&mut display, Up(194, 100));
+    let [outer, inner] = offsets(&display);
+    assert_eq!(outer, 0.);
+    assert!(inner > 300., "{inner}");
+    // The part of the outer thumb that takes a press reaches past what is drawn of it.
+    let mut display = open(NESTED);
+    send(&mut display, Down(194, 48));
+    send(&mut display, Move(194, 58));
+    send(&mut display, Up(194, 58));
+    let [outer, inner] = offsets(&display);
+    assert_eq!(outer, 0.);
+    assert!(inner > 0., "{inner}");
+}
+
+#[test]
+fn seeded_a_key_starts_at_the_end_of_a_list_that_became_shorter() {
+    let mut display = open(
+        r##"component App:
+  state rows = [1, 2, 3, 4, 5, 6]
+  action cut:
+    rows = [1, 2]
+  view:
+    column align-items="start":
+      button press=cut testId="cut" height=30:
+        text "Cut"
+      scroll width=200 height=100 testId="list" scroll-snap-type="y mandatory":
+        for n in rows key=n:
+          box width=200 height=100 flex-shrink=0 scroll-snap-align="start"
+        box width=200 height=20 flex-shrink=0
+"##,
+    );
+    let offset = |display: &Display<()>| display.host.presented().unwrap().scrollers[0].offset;
+    send(&mut display, Wheel(100, 80, 5000.));
+    assert!(offset(&display) >= 500., "{}", offset(&display));
+    press(&mut display, "cut");
+    display.host.set_focus(None);
+    let end = offset(&display);
+    send(&mut display, Stroke("ArrowDown", Default::default(), false));
+    assert_eq!(offset(&display), end);
+    send(&mut display, Stroke("ArrowUp", Default::default(), false));
+    assert_eq!((end, offset(&display)), (120., 100.));
+}
+
+#[test]
+fn seeded_a_sideways_key_starts_at_the_offset_shown() {
+    let mut display = open(
+        r##"component App:
+  state width = 100
+  action grow:
+    width = 150
+  view:
+    column align-items="start":
+      button press=grow testId="grow":
+        text "Grow"
+      scroll width=width height=40 overflow="scroll":
+        row:
+          box width=200 height=40 flex-shrink=0
+      box height=300 flex-shrink=0
+      scroll width=100 height=40 overflow="scroll":
+        row:
+          box width=300 height=40 flex-shrink=0
+"##,
+    );
+    let across = |display: &Display<()>| {
+        let shown = &display.host.presented().unwrap().scrollers;
+        shown.iter().map(|s| s.across).collect::<Vec<_>>()
+    };
+    let key = |display: &mut Display<()>, name| {
+        send(display, Stroke(name, Default::default(), false));
+    };
+    // The second strip is below the window, so it stays when the first is at its end.
+    for _ in 0..8 {
+        key(&mut display, "ArrowRight");
+    }
+    assert_eq!(across(&display), [100., 0.]);
+    press(&mut display, "grow");
+    display.host.set_focus(None);
+    key(&mut display, "ArrowLeft");
+    assert_eq!(across(&display), [32., 0.]);
+}
+
+const PAGES: &str = r##"component App:
+  view:
+    scroll width=200 height=200 scroll-snap-type="y mandatory":
+      column width=200:
+        box width=200 height=150 flex-shrink=0 scroll-snap-align="start"
+        box width=200 height=150 flex-shrink=0 scroll-snap-align="start"
+        box width=200 height=600 flex-shrink=0 scroll-snap-align="start"
+"##;
+
+#[test]
+fn seeded_a_key_rests_on_a_snap_position() {
+    let mut display = open(PAGES);
+    send(&mut display, Stroke("ArrowDown", Default::default(), false));
+    assert_eq!(offsets(&display).1, 150.);
+    send(&mut display, Stroke("ArrowDown", Default::default(), false));
+    assert_eq!(offsets(&display).1, 300.);
+}
+
+#[test]
+fn seeded_keys_move_a_long_list_whose_next_stop_is_not_mounted() {
+    let mut display = open(
+        r##"component App:
+  view:
+    list width="100%" height="100%" listStyle="none" virtualized=true estimated-item-height=1000 scroll-snap-type="y mandatory":
+      for n in range(1000) key=n:
+        column width=200 height=1000 flex-shrink=0:
+          box width=200 height=10 scroll-snap-align="start"
+"##,
+    );
+    let line = exact_linux::font::LINE as f32;
+    for (name, offset) in [
+        ("ArrowDown", line),
+        ("End", 999_800.),
+        ("PageUp", 999_600. + line),
+        ("Home", 0.),
+    ] {
+        send(&mut display, Stroke(name, Default::default(), false));
+        assert_eq!(offsets(&display).1, offset, "{name}");
+    }
+}
+
+#[test]
+fn seeded_keys_rest_on_the_rows_of_a_list_that_holds_them_all() {
+    let mut display = open(
+        r##"component App:
+  view:
+    list width="100%" height="100%" listStyle="none" scroll-snap-type="y mandatory":
+      for n in range(9) key=n:
+        box width=200 height=100 flex-shrink=0 scroll-snap-align="start"
+"##,
+    );
+    for (name, offset) in [("ArrowDown", 100.), ("End", 700.), ("ArrowUp", 600.)] {
+        send(&mut display, Stroke(name, Default::default(), false));
+        assert_eq!(offsets(&display).1, offset, "{name}");
+    }
+}
+
+#[test]
+fn seeded_a_key_goes_on_from_the_control_that_the_focus_shows() {
+    let mut display = open(
+        r##"component App:
+  state n = 0
+  action more:
+    n = n + 1
+  view:
+    scroll width=200 height=200 scroll-snap-type="y mandatory":
+      column width=200:
+        box width=200 height=200 flex-shrink=0 scroll-snap-align="start"
+        column height=600 flex-shrink=0 scroll-snap-align="start" align-items="start":
+          button press=more height=40 testId="second":
+            text "Second"
+"##,
+    );
+    send(&mut display, Stroke("Tab", Default::default(), false));
+    let shown = offsets(&display).1;
+    assert!(shown > 0. && shown < 100., "{shown}");
+    send(&mut display, Stroke("ArrowDown", Default::default(), false));
+    assert_eq!(offsets(&display).1, 200.);
+}
+
+#[test]
+fn seeded_a_sideways_key_passes_a_strip_on_its_last_stop() {
+    let mut display = open(
+        r##"component App:
+  view:
+    column align-items="start":
+      scroll width=100 height=40 overflow="scroll" scroll-snap-type="x mandatory":
+        row:
+          box width=100 height=40 flex-shrink=0 scroll-snap-align="start"
+          box width=100 height=40 flex-shrink=0 scroll-snap-align="start"
+          box width=20 height=40 flex-shrink=0
+      scroll width=100 height=40 overflow="scroll":
+        row:
+          box width=300 height=40 flex-shrink=0
+"##,
+    );
+    let across = |display: &Display<()>| {
+        let shown = &display.host.presented().unwrap().scrollers;
+        shown.iter().map(|s| s.across).collect::<Vec<_>>()
+    };
+    send(
+        &mut display,
+        Stroke("ArrowRight", Default::default(), false),
+    );
+    assert_eq!(across(&display), [100., 0.]);
+    send(
+        &mut display,
+        Stroke("ArrowRight", Default::default(), false),
+    );
+    let shown = across(&display);
+    assert_eq!(shown[0], 100.);
+    assert!(shown[1] > 0., "{shown:?}");
+}
+
+#[test]
+fn seeded_a_small_step_reaches_the_first_stop_after_it() {
+    let source = r##"component App:
+  view:
+    scroll width=200 height=SIZE scroll-snap-type="y KIND":
+      column width=200:
+        for n in range(ROWS) key=n:
+          box width=200 height=EACH flex-shrink=0 scroll-snap-align="start"
+"##;
+    let after = |[size, kind, rows, each]: [&str; 4], name| {
+        let source = source.replace("SIZE", size).replace("KIND", kind);
+        let mut display = open(&source.replace("ROWS", rows).replace("EACH", each));
+        send(&mut display, Stroke(name, Default::default(), false));
+        offsets(&display).1
+    };
+    // A twentieth of this port is longer than a row.
+    assert_eq!(after(["1000", "mandatory", "100", "40"], "ArrowDown"), 40.);
+    assert_eq!(after(["1000", "mandatory", "100", "40"], "End"), 3000.);
+    // A stop holds a third of the port around it. The page rests freely past that.
+    assert_eq!(after(["180", "proximity", "8", "150"], "ArrowDown"), 61.);
+}
+
+#[test]
+fn seeded_the_wheel_passes_a_scroller_on_its_last_stop() {
+    let mut display = open(
+        r##"component App:
+  view:
+    scroll width=200 height=200:
+      column width=200:
+        scroll width=200 height=100 flex-shrink=0 scroll-snap-type="y mandatory":
+          column width=200:
+            box width=200 height=100 flex-shrink=0 scroll-snap-align="start"
+            box width=200 height=100 flex-shrink=0 scroll-snap-align="start"
+            box width=200 height=20 flex-shrink=0
+        box width=200 height=900 flex-shrink=0
+"##,
+    );
+    let down = |display: &Display<()>| {
+        let shown = &display.host.presented().unwrap().scrollers;
+        shown.iter().map(|s| s.offset).collect::<Vec<_>>()
+    };
+    send(&mut display, Wheel(20, 20, 100.));
+    assert_eq!(down(&display), [0., 100.]);
+    send(&mut display, Wheel(20, 20, 60.));
+    assert_eq!(down(&display), [60., 100.]);
+}

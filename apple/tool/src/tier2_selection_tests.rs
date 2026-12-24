@@ -353,11 +353,28 @@ fn only_a_plan_with_a_switch_links_the_native_switch() {
 }
 
 #[test]
-fn written_break_word_uses_the_same_native_wrap_as_a_standard_row() {
+fn written_wraps_use_the_same_native_wrap_as_a_standard_row() {
     for (body, supported) in [
         (r#"text "Long word" overflow-wrap="break-word""#, true),
         (r#"text "Long word" overflow-wrap="normal""#, false),
-        (r#"text "Long word" overflow-wrap="anywhere""#, false),
+        (r#"text "Long word" overflow-wrap="anywhere""#, true),
+        (
+            "text overflow-wrap=\"anywhere\":\n      text \"Long \"\n      text \"word\" font-weight=700",
+            true,
+        ),
+        // The label measures and wraps the whole paragraph by its owner's value.
+        (
+            "text:\n      text \"word\" overflow-wrap=\"anywhere\"",
+            false,
+        ),
+        (
+            "text overflow-wrap=\"anywhere\":\n      text \"word\" overflow-wrap=\"break-word\"",
+            false,
+        ),
+        (
+            "column overflow-wrap=\"anywhere\":\n      text \"Long word\"",
+            false,
+        ),
         (
             r#"text "Long word" overflow-wrap=(wrap ? "break-word" : "anywhere")"#,
             false,
@@ -374,7 +391,8 @@ fn written_break_word_uses_the_same_native_wrap_as_a_standard_row() {
             "{body}"
         );
         if supported {
-            assert!(!needs_tier2_text(&plan));
+            // A standalone app still selects its own renderer for `anywhere`.
+            assert_eq!(needs_tier2_text(&plan), body.contains("anywhere"), "{body}");
         }
     }
 }
@@ -433,7 +451,7 @@ fn grouped_row_uses_native_paragraph_and_cleared_shape() {
 
     for (style, missing) in [
         ("corner-shape=\"bevel\"", "corner_shape"),
-        ("overflow-wrap=\"anywhere\"", "overflow_wrap"),
+        ("overflow-wrap=\"normal\"", "overflow_wrap"),
     ] {
         let plan = contract::compile(&format!(
             "component App:\n  view:\n    text \"Long word\" {style}\n"
@@ -1171,5 +1189,21 @@ fn transition_choices_preserve_properties_and_delays() {
     let hint = hint.unwrap();
     for limit in ["literal", "properties", "delay", "none"] {
         assert!(hint.contains(limit));
+    }
+}
+
+#[test]
+fn an_origin_check_refuses_the_text_its_build_cannot_link() {
+    for style in ["overflow-wrap=\"anywhere\"", "text-align=\"justify\""] {
+        let source = format!("component App:\n  view:\n    text \"Long word\" {style}\n");
+        let plan = contract::compile(&source).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let check = |origin| crate::admit::check_ios_plan(&plan, dir.path(), origin, false);
+        check(false).unwrap();
+        let refusals = check(true).unwrap_err();
+        assert!(
+            refusals.iter().any(|r| r.nodes == [exact_plan::NodesId(0)]),
+            "{refusals:?}"
+        );
     }
 }

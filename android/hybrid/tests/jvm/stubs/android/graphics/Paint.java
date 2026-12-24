@@ -10,6 +10,12 @@ public class Paint {
         public int leading;
     }
 
+    public static class FontMetrics {
+        public float ascent;
+        public float descent;
+        public float leading;
+    }
+
     public enum Cap { BUTT, ROUND, SQUARE }
 
     public void setStrokeCap(Cap cap) {}
@@ -29,6 +35,16 @@ public class Paint {
     private Shader shader;
 
     public Paint() {}
+
+    /** Every letter is 10 pixels wide. */
+    public float measureText(String text) {
+        return text.length() * 10f;
+    }
+
+    /** The font has no line gap. */
+    public FontMetrics getFontMetrics() {
+        return new FontMetrics();
+    }
 
     public Paint(int flags) {
         antiAlias = (flags & ANTI_ALIAS_FLAG) != 0;

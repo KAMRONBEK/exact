@@ -157,6 +157,29 @@ fn apple_gestures_commit_and_two_way_sync_in_uikit() -> Result<()> {
         products.push(product);
     }
 
+    // Holding the connection in the listen queue keeps Archive pending through both drags.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let archive = scratch.join("archive-rows/app.contract");
+    fs::create_dir_all(archive.parent().unwrap()).map_err(|e| e.to_string())?;
+    let address = listener.local_addr().map_err(|e| e.to_string())?;
+    let source =
+        fs::read_to_string(root().join("engine/core-engine/tests/support/archive.contract"))
+            .map_err(|e| e.to_string())?;
+    fs::write(
+        &archive,
+        source.replace("127.0.0.1:18392", &address.to_string()),
+    )
+    .map_err(|e| e.to_string())?;
+    products.push(build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "archive-rows",
+        &archive,
+    )?);
+
     let started = Instant::now();
     let mut device =
         Simulator::named_for_automation(&format!("apple-gestures-{}", std::process::id()))?;

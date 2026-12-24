@@ -62,8 +62,8 @@ impl Canvas {
             ("transparent", "node.bgColor == 0 && ", ""),
             (
                 "overflow",
-                "if (!inside && (node.isScrollable || node.clipEnabled || node.id !in scene.gestureAncestors)) return false",
-                "if (!inside && !node.isScrollable && (node.clipEnabled || node.id !in scene.gestureAncestors)) return false",
+                "outsideColumn || !inBounds && !allowOverflow &&",
+                "outsideColumn || !inBounds && !allowOverflow && !node.isScrollable &&",
             ),
             ("exposed", "node.isCovered || ", ""),
         ] {

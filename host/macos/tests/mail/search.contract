@@ -1,22 +1,50 @@
+use EmptyState from "exact:content"
+
 routes nav:
   home "/":
     page "/page"
 component App:
   state query = ""
+  state all = false
+  state searches = ""
+  action decks:
+    all = !all
   state rows = range(80)
   state blocked = false
   state extra = false
   state localSearch = false
+  state term = ""
+  state scope = "current"
+  state pending = false
+  state added = false
+  action choose(value: string):
+    scope = value
+    pending = true
+  action finish:
+    pending = false
+  action clear:
+    term = ""
+  action add:
+    added = true
+    scope = "current"
   state inline = false
   state events = ""
+  state completions = ""
+  action compose(value: string, e: CompositionEvent):
+    if e.data != "fuji":
+      query = value
+      completions = completions + value + "|" + e.data
   action changeQuery(value: string):
     query = value
+    searches = searches + (all ? "all" : "one") + value
   action focusSearch:
     events = events + "F"
   action blurSearch:
     events = events + "B"
   action submitSearch:
     events = events + "S"
+  action hold:
+    query = "server"
   action swap:
     localSearch = !localSearch
   action toggle:
@@ -36,15 +64,20 @@ component App:
               column height=10
             header inert=blocked:
               h2 "Mail"
-              input type="search" value=query input=changeQuery focus=focusSearch blur=blurSearch submit=submitSearch placeholder="Find mail" aria-label="Find mail" testId="search" aria-controls="matches" searchResultsPlacement="detail"
+              input id="q" type="search" value=query input=changeQuery compositionend=compose focus=focusSearch blur=blurSearch submit=submitSearch placeholder="Find mail" aria-label="Find mail" testId="search" aria-controls="matches" searchResultsPlacement="detail"
+              button aria-label="All decks" aria-pressed=all aria-controls="q" toolbarPlacement="search" press=decks testId="scope":
+                image "symbol:sf/folder" width=20 height=20
+            text searches testId="searches"
             input value="" input=changeQuery blur=move aria-label="Previous" testId="prior"
             button press=disable testId="block":
               text "Block"
+            button "Hold" press=hold testId="hold"
             button press=move testId="move":
               text "Move"
             link href="/page" testId="open":
               text "Page"
             text events testId="events"
+            text completions testId="completions"
             column id="matches":
               text `Query: ${query}` testId="echo"
             list id="messages" virtualized=true listStyle="none" width=240 height=200 estimated-item-height=40 testId="rows":
@@ -59,10 +92,28 @@ component App:
                   image "symbol:sf/folder" width=20 height=20
               h2 "Page"
               if localSearch:
-                input type="search" value=query input=changeQuery placeholder="Find page" aria-label="Find page" testId="local"
+                input id="page-query" type="search" bind=term placeholder="Find page" aria-label="Find page" testId="local" aria-controls="page-results"
+                select value=scope change=choose aria-controls="page-query" aria-label="Search in" toolbarPlacement="search" testId="collections":
+                  option "Current Collection" value="current"
+                  option "All Collections" value="all"
               if extra:
                 button press=toggle:
                   text "Hide"
+            if localSearch:
+              text scope testId="chosen"
+              button "Finish" press=finish testId="finish"
+            column id="page-results" flex=1 min-height=0:
+              if localSearch:
+                if pending:
+                  text "Searching" testId="pending"
+                elif term != "":
+                  EmptyState(symbol="symbol:search", title=term, message="No results"):
+                    button "Clear" press=clear testId="clear"
+                elif !added:
+                  EmptyState(symbol="symbol:search", title="Empty collection", message="Add an item"):
+                    button "Add" press=add testId="add"
+                else:
+                  text "Item" testId="added"
             button press=toggle testId="neighbor":
               text "Toggle"
             column position="absolute" inset=0 pointer-events="none"

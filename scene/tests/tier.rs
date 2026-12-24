@@ -321,3 +321,19 @@ fn swift_codegen_emits_table_mask_tier_fast_paths_and_switch_control() {
         "SceneRole.control must not allocate an array per lookup"
     );
 }
+
+#[test]
+fn control_labels_require_distinct_native_readers() {
+    let table: serde_json::Value =
+        serde_json::from_str(include_str!("../tables/scene.json")).unwrap();
+    let mut versions = std::collections::BTreeSet::new();
+    for (key, value) in table.as_object().unwrap() {
+        if key == "version" || key.ends_with("_version") {
+            let version = value.as_u64().unwrap();
+            assert!(versions.insert(version), "{key} reuses {version}");
+            if key.starts_with("native_") || key.starts_with("admission_") {
+                assert!(version > 325, "{key} accepts a reader that omits label views");
+            }
+        }
+    }
+}

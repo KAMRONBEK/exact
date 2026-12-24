@@ -390,3 +390,33 @@ fn seeded_collection_files_recheck_the_displayed_filter_before_dispatch() {
     host.frame().unwrap();
     assert!(controls(&host).iter().any(|c| c.title == "Input lock"));
 }
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn label_click_must_begin_and_end_outside_the_control() {
+    let row = Fixed::new();
+    let check = gtk4::CheckButton::new();
+    row.put(&check, 100., 0.);
+    forms::label_click(row.upcast_ref());
+    let click = row
+        .observe_controllers()
+        .iter::<glib::Object>()
+        .flatten()
+        .find_map(|o| o.downcast::<gtk4::GestureClick>().ok())
+        .unwrap();
+    let window = Window::new();
+    window.set_child(Some(&row));
+    window.present();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while row.width() == 0 || !check.is_mapped() {
+        assert!(Instant::now() < deadline);
+        glib::MainContext::default().iteration(false);
+    }
+    let y = f64::from(row.height()) / 2.;
+    for (start, end, active) in [(110., 98., false), (98., 110., false), (98., 98., true)] {
+        click.emit_by_name::<()>("pressed", &[&1i32, &start, &y]);
+        click.emit_by_name::<()>("released", &[&1i32, &end, &y]);
+        assert_eq!(check.is_active(), active, "{start} to {end}");
+    }
+    window.close();
+}

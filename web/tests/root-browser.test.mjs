@@ -3,6 +3,7 @@ import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {cdpBrowser, suiteBrowser} from '../../tools/browser/launch.mjs';
+import {decodePng} from '../../tools/browser/png.mjs';
 import {fixtureReady} from './support/browser.mjs';
 import {countDoors, seedChunk} from './route-loading/literal-browser.mjs';
 
@@ -294,10 +295,13 @@ test('constant Markdown rows match the existing browser reader without a parser 
           return [read(actual),read(ref)];
         })()`);
         if(checkStructure){
-          const capture=async()=>(await call('Page.captureScreenshot',{clip:{x:0,y:0,width:400,height:pair[0][1],scale:1}})).data;
+          const capture=async()=>decodePng(Buffer.from((await call('Page.captureScreenshot',{clip:{x:0,y:0,width:400,height:pair[0][1],scale:1}})).data,'base64'));
           const rendered=await capture();
           await evaluate("document.querySelector('[data-testid=markup]').remove()");
-          expect(rendered===await capture(),'reader pixels match the reference').toBe(true);
+          const reference=await capture();
+          expect([rendered.width,rendered.height]).toEqual([reference.width,reference.height]);
+          // The reference dims a list marker with opacity and the page with an alpha color. The two round one level apart.
+          expect(rendered.data.reduce((most,v,i)=>Math.max(most,Math.abs(v-reference.data[i])),0),'reader pixels match the reference').toBeLessThanOrEqual(1);
         }
         return pair;
       }finally{await browser.cdp.send('Target.closeTarget',{targetId});}
@@ -305,6 +309,9 @@ test('constant Markdown rows match the existing browser reader without a parser 
     expect(data.pieces.length).toBeGreaterThanOrEqual(12);
     for(const mode of ['static','live']){
       const pair=await compare(data[mode],true);expect(pair[0],mode).toEqual(pair[1]);
+      const undimmed=data[mode].replace('currentColor 62%','currentColor 100%');
+      expect(undimmed).not.toBe(data[mode]);
+      await expect(compare(undimmed,true),`${mode} undimmed markers`).rejects.toThrow('reader pixels match the reference');
       for(const [name,mutate]of [
         ['mono',s=>s.replaceAll('font-family:ui-monospace,monospace;','font-family:serif;')],
         ['line break',s=>s.replace(/<br[^>]*>/g,'').replaceAll('tag:"br"','tag:"wbr"')],
@@ -504,7 +511,7 @@ test('routed href fragments retain native anchor scrolling in the same document'
       const click=async id=>{const point=await evaluate(`(()=>{const n=document.querySelector('[data-testid=${id}]');n.scrollIntoView({block:'center'});const b=n.getBoundingClientRect();return{x:b.x+b.width/2,y:b.y+b.height/2}})()`);for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});};
       await click('nav-docs');await fixtureReady({evaluate},'documentation route',"location.pathname==='/docs'&&!!document.querySelector('[data-testid=article-repeat-link]')");expect(await evaluate('fragmentDocument')).toBe('retained');expect(await evaluate("document.querySelector('[data-testid=article-repeat-link]').getAttribute('href')")).toBe('/docs#repeat');await click('article-repeat-link');await fixtureReady({evaluate},'native fragment',"location.hash==='#repeat'");await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');expect(await evaluate('scrollY')).toBeGreaterThan(1000);expect(await evaluate('failures')).toEqual([]);
     }finally{await browser.cdp.send('Target.closeTarget',{targetId});}}
-    await compare();const seed=s=>s.replace("return routeHrefBase(r.slice(0,i))+r.slice(i);","return routeHrefBase(r.slice(0,i));");const counter=dataSources(site);expect(seed(counter)).not.toBe(counter);await expect(compare(seed)).rejects.toThrow();console.info('fragment seed refused: lost fragment');
+    await compare();const seed=s=>s.replaceAll('href:"/docs#repeat"','href:"/docs"');const counter=dataSources(site);expect(seed(counter)).not.toBe(counter);await expect(compare(seed)).rejects.toThrow();console.info('fragment seed refused: lost fragment');
   }finally{await browser?.close();server?.stop(true);rmSync(dir,{recursive:true,force:true});}
 },120000);
 

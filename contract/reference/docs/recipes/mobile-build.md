@@ -70,9 +70,11 @@ nothing to Play.
 
 **Signed updates**
 
-The Android hybrid builder omits `delivery.json`, so the app cannot receive
-signed updates. If the file is present, `exact build android` warns both
-with and without `--plan`. Add `--strict` to stop before packaging.
+Place `delivery.json` beside `app.json` to build an APK that takes signed
+updates of its Contract and TypeScript. This needs a source checkout. An
+installed toolchain leaves the file out, and `exact build android` warns
+both with and without `--plan`. Add `--strict` to stop before packaging.
+See [Sign an Android update](../../../../toolchain/guides/app.md#sign-an-android-update).
 
 On [supported targets](../../../../toolchain/guides/app.md#opt-a-build-into-signed-updates),
 [check and stage the update](../../../../toolchain/guides/app.md#check-one-pair-of-updates)

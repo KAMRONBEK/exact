@@ -5,13 +5,8 @@ import Foundation
 private let macFontWeights: [NSFont.Weight] = [
   .ultraLight, .thin, .light, .regular, .medium, .semibold, .bold, .heavy, .black,
 ]
-private let macTabularNumberAttributes: [NSFontDescriptor.AttributeName: Any] = [
-  .featureSettings: [
-    [
-      NSFontDescriptor.FeatureKey.typeIdentifier: kNumberSpacingType,
-      .selectorIdentifier: kMonospacedNumbersSelector,
-    ]
-  ]
+private let macTabularNumbers: [NSFontDescriptor.FeatureKey: Int] = [
+  .typeIdentifier: kNumberSpacingType, .selectorIdentifier: kMonospacedNumbersSelector,
 ]
 
 func macTextWeight(_ css: UInt32) -> NSFont.Weight {
@@ -23,10 +18,22 @@ func macTextWeight(_ css: UInt32) -> NSFont.Weight {
       + (macFontWeights[hi].rawValue - macFontWeights[lo].rawValue) * (clamped - CGFloat(lo)))
 }
 
+// Named medium and semibold use 510 and 590. Apply the axis once, after choosing the slant.
+func macSystemTextWeight(_ font: CTFont, _ weight: UInt32) -> CTFont {
+  guard weight > 400 && weight < 700 else { return font }
+  let descriptor = CTFontDescriptorCreateWithAttributes(
+    [kCTFontVariationAttribute: [0x7767_6874: weight]] as CFDictionary)
+  return CTFontCreateCopyWithAttributes(font, 0, nil, descriptor)
+}
+
 func resolveMacFont(
   size: CGFloat, weight: UInt32, slant: UInt32, numeric: UInt32, family: UInt32 = 0
 ) -> NSFont {
-  let points = max(1, size)
+  let font = macDesign(max(1, size), weight, slant, family)
+  return macNumericFont(family < 3 ? macSystemTextWeight(font, weight) : font, numeric)
+}
+
+func macDesign(_ points: CGFloat, _ weight: UInt32, _ slant: UInt32, _ family: UInt32) -> NSFont {
   let w = weight == 0 ? NSFont.Weight.regular : macTextWeight(weight)
   var font =
     family == 5 || family == 6
@@ -45,13 +52,13 @@ func resolveMacFont(
   {
     font = italic
   }
-  return macNumericFont(font, numeric)
+  return font
 }
 
 func macNumericFont(_ font: NSFont, _ numeric: UInt32) -> NSFont {
   guard numeric == 1 else { return font }
   return NSFont(
-    descriptor: font.fontDescriptor.addingAttributes(macTabularNumberAttributes),
+    descriptor: font.fontDescriptor.addingAttributes([.featureSettings: [macTabularNumbers]]),
     size: font.pointSize) ?? font
 }
 
@@ -86,7 +93,12 @@ func measureStyledTextMac(
     )
     let lineHeight: CGFloat? = p.strut.line_height_set == 0 ? nil : CGFloat(p.strut.line_height)
     let clamp = macWhitespaceIsNowrap(p.whitespace) ? 1 : Int(p.clamp)
-    let effectiveWidth = macWhitespaceWraps(p.whitespace) ? width : Float.infinity
+    let offer = macWhitespaceWraps(p.whitespace) ? width : Float.infinity
+    var breaks: CFStringTokenizer?
+    func answer(_ lines: ExactSceneMetrics, _ width: Float) {
+      out.pointee = lines
+      if offer == 0 && offer.sign == .minus { out.pointee.width = width }
+    }
     func runFont(_ run: ExactSceneMeasureRun) -> NSFont {
       let s = run.style
       return resolveMacCustomFont(nil, s.family, CGFloat(s.size), s.weight, s.slant, s.numeric)
@@ -108,14 +120,13 @@ func measureStyledTextMac(
         ? [kCTFontAttributeName: font] as CFDictionary
         : [kCTFontAttributeName: font, kCTKernAttributeName: CGFloat(run.style.spacing)]
           as CFDictionary
-      let label = CFAttributedStringCreate(nil, text as CFString, attrs)!
-      out.pointee =
-        measureMacLabel(
-          text, label as NSAttributedString, font: font, spacing: run.style.spacing,
-          width: CGFloat(effectiveWidth), clamp: clamp, lineHeight: lineHeight,
-          alphabetic: MacTextBox.endsAtBaseline(p)
-        ).metrics
-      return
+      let label = CFAttributedStringCreate(nil, text as CFString, attrs)! as NSAttributedString
+      let width = fittingWidth(offer, label, p.wrap, &breaks)
+      let measured = measureMacLabel(
+        text, label, font: font, spacing: run.style.spacing,
+        width: CGFloat(width), clamp: clamp, lineHeight: lineHeight,
+        alphabetic: MacTextBox.endsAtBaseline(p))
+      return answer(measured.metrics, width)
     }
     let composed = NSMutableAttributedString()
     var leadFont = NSFont.systemFont(ofSize: CGFloat(max(1, p.strut.size)))
@@ -128,8 +139,10 @@ func measureStyledTextMac(
       if let paragraphStyle { attrs[.paragraphStyle] = paragraphStyle }
       composed.append(NSAttributedString(string: runText(run), attributes: attrs))
     }
-    out.pointee = measureAttributedMac(
-      composed, font: leadFont, width: effectiveWidth, lineHeight: lineHeight, clamp: clamp)
+    let width = fittingWidth(offer, composed, p.wrap, &breaks)
+    answer(
+      measureAttributedMac(
+        composed, font: leadFont, width: width, lineHeight: lineHeight, clamp: clamp), width)
   }
 }
 
@@ -445,6 +458,13 @@ func macTruncationEnd(_ lines: [CTLine], from first: Int, width: CGFloat, text: 
   return length
 }
 
+// Core Text centers a line on a whole point when a frame gives it a height, and AppKit puts a
+// natural line on one. A line measured outside a frame reports only its fonts' fractions.
+func macLineBaseline(_ ascent: CGFloat, _ descent: CGFloat, _ lineHeight: CGFloat?) -> CGFloat {
+  let (up, down) = (ascent.rounded(), descent.rounded())
+  return up + (lineHeight.map { (($0 - up - down) / 2 - 0.5).rounded(.up) } ?? 0)
+}
+
 // Use the same half-leading for measurement, drawing and link fragments.
 func macLineMetrics(_ line: CTLine, _ lineHeight: CGFloat?)
   -> (width: CGFloat, height: CGFloat, baseline: CGFloat)
@@ -452,7 +472,7 @@ func macLineMetrics(_ line: CTLine, _ lineHeight: CGFloat?)
   var (asc, desc, lead): (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
   let width = CGFloat(CTLineGetTypographicBounds(line, &asc, &desc, &lead))
   let height = lineHeight ?? ceil(asc + desc + lead)
-  return (width, height, asc + (lineHeight.map { ($0 - asc - desc) / 2 } ?? 0))
+  return (width, height, macLineBaseline(asc, desc, lineHeight))
 }
 
 // A single clamped line may use the whole offer for AppKit tightening.
@@ -480,7 +500,7 @@ func measureMacLabel(
       // Check the actual runs for later characters and gaps in a custom face.
       let fitsUnwrapped = width.isInfinite || advance <= width
       if fitsUnwrapped || (title && CFArrayGetCount(CTLineGetGlyphRuns(line)) == 1) {
-        let h = Float(ceil(height))
+        let h = Float(height)
         return (
           ExactSceneMetrics(
             width: Float(min(width, advance)), height: h, baseline: clampBaseline(base, height: h)),
@@ -499,8 +519,9 @@ func measureMacLabel(
 
 private func emptyMacMetrics(_ font: CTFont, _ lineHeight: CGFloat?) -> ExactSceneMetrics {
   let asc = CTFontGetAscent(font)
-  let h = Float(ceil(lineHeight ?? (asc + CTFontGetDescent(font) + CTFontGetLeading(font))))
-  return ExactSceneMetrics(width: 0, height: h, baseline: clampBaseline(asc, height: h))
+  let h = Float(lineHeight ?? ceil(asc + CTFontGetDescent(font) + CTFontGetLeading(font)))
+  let baseline = macLineBaseline(asc, CTFontGetDescent(font), lineHeight)
+  return ExactSceneMetrics(width: 0, height: h, baseline: clampBaseline(baseline, height: h))
 }
 
 private func measureAttributedMac(
@@ -529,7 +550,7 @@ private func measureMacLines(
     (maxLineW, totalH) = (max(maxLineW, metrics.width), totalH + metrics.height)
     if i == 0 { firstBaseline = metrics.baseline }
   }
-  let h = Float(ceil(totalH))
+  let h = Float(totalH)
   return ExactSceneMetrics(
     width: Float(min(maxW, maxLineW)), height: h, baseline: clampBaseline(firstBaseline, height: h))
 }
@@ -596,7 +617,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
 
   // Only a painted label retains a scene paint row. A color or edge
   // change can reuse the glyphs while the label stays a painted box.
-  private final class LabelPaint {
+  final class LabelPaint {
     var row: ExactScenePaint
     init(_ paint: ExactScenePaint) { row = paint }
   }
@@ -735,7 +756,8 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
   func textLines(_ label: MacLabel, _ resolvedAttr: NSAttributedString) -> ([CTLine], [CGPoint]) {
     let leading = label.alignment == .left || label.alignment == .natural
     let rect = label.contentRect(bounds)
-    let center = boxPaint != nil && label.insetSize == .zero
+    // A reader starts at the top of a painted box. Its links do too.
+    let center = boxPaint != nil && label.insetSize == .zero && MacParagraph.reader(self) == nil
     let (frame, pathHeight) = macTextFrame(
       resolvedAttr, width: max(1, rect.width), clamp: label.clamp,
       leadingClip: label.clips && leading)

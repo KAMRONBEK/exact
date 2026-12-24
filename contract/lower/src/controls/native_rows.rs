@@ -32,6 +32,8 @@ pub(super) const NATIVE_ROWS: &[StyleId] = &[
     StyleId::PaddingRight,
     StyleId::PaddingBottom,
     StyleId::PaddingLeft,
+    StyleId::PaddingInlineStart,
+    StyleId::PaddingInlineEnd,
     StyleId::PointerEvents,
     StyleId::Width,
     StyleId::Height,
@@ -43,6 +45,8 @@ pub(super) const NATIVE_ROWS: &[StyleId] = &[
     StyleId::MarginRight,
     StyleId::MarginBottom,
     StyleId::MarginLeft,
+    StyleId::MarginInlineStart,
+    StyleId::MarginInlineEnd,
     StyleId::AlignSelf,
     StyleId::FlexGrow,
     StyleId::FlexShrink,
@@ -123,7 +127,7 @@ pub(super) fn always_empty(e: &Expr) -> bool {
 }
 
 /// Every literal a value can be: itself, or each arm of a choice.
-pub(super) fn literals(e: &Expr) -> Option<Vec<&str>> {
+pub(crate) fn literals(e: &Expr) -> Option<Vec<&str>> {
     match e {
         Expr::Str(s, _) => Some(vec![s.as_str()]),
         Expr::Ternary(_, a, b, _) => {

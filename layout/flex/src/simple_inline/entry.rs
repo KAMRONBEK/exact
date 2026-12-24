@@ -209,6 +209,7 @@ pub(super) fn solve_simple_flex(
         item_basis,
         sole_flex,
         abs_count,
+        reads_height: info.hints.intrinsic_depends_on_block != 0,
     };
     let obs_mark = cold.obs_mark();
     macro_rules! run_buf {

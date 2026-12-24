@@ -15,6 +15,8 @@ use exact_scene::{FieldHints, Gesture, NativeEvent};
 use exact_scene::{Snapshot, Target};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+#[cfg(any(exact_app_scheme, not(exact_core_product)))]
+mod app_scheme;
 #[cfg(all(exact_native, exact_backdrop_blur))]
 mod backdrop_blur;
 mod core_engine;
@@ -49,6 +51,8 @@ mod measure;
 pub mod native_views;
 #[cfg(all(exact_native, exact_android_placement))]
 mod placement;
+#[cfg(all(exact_native, exact_dialogs))]
+mod route_sheets;
 #[cfg(exact_canvas_images)]
 pub mod symbols;
 #[cfg(all(feature = "tier2-text", exact_tier2_text))]
@@ -191,6 +195,8 @@ pub struct Session {
     pub(crate) test_ids: HashMap<u32, String>,
     pub(crate) delta_buf: Vec<u8>,
     dark: bool,
+    #[cfg(any(exact_app_scheme, not(exact_core_product)))]
+    app_scheme: app_scheme::AppScheme,
     pub(crate) pending_theme_refresh: bool,
     pub(crate) flight: FlightState,
     pub(crate) next_flight_seq: u64,
@@ -474,6 +480,8 @@ impl Session {
             test_ids: HashMap::new(),
             delta_buf: Vec::with_capacity(16 * 1024),
             dark,
+            #[cfg(any(exact_app_scheme, not(exact_core_product)))]
+            app_scheme: app_scheme::AppScheme::new(dark),
             pending_theme_refresh: false,
             flight: FlightState::Idle,
             next_flight_seq: 0,
@@ -544,6 +552,11 @@ impl Session {
         &self.error
     }
 
+    #[cfg(any(test, target_os = "android", exact_android_open_url))]
+    pub(crate) fn take_error(&mut self) -> String {
+        std::mem::take(&mut self.error)
+    }
+
     pub fn snapshot(&self) -> &Snapshot {
         &self.snapshot
     }
@@ -552,8 +565,8 @@ impl Session {
         &self.roots
     }
 
-    /// Update the active colour scheme (`true` = dark, `false` = light).
-    /// Returns `true` when the colour scheme changed.
+    /// Update the system's colour scheme (`true` = dark, `false` = light).
+    /// Returns `true` if it changed and the app accepted it.
     pub fn set_dark(&mut self, dark: bool) -> bool {
         self.set_dark_at(dark, 0)
     }
@@ -563,7 +576,11 @@ impl Session {
         if self.seed_ignore_dark {
             return false;
         }
-        if self.dark == dark {
+        #[cfg(any(exact_app_scheme, not(exact_core_product)))]
+        let current = self.app_scheme.system_dark;
+        #[cfg(not(any(exact_app_scheme, not(exact_core_product))))]
+        let current = self.dark;
+        if current == dark {
             return false;
         }
         if VIEWPORT_SCHEME {
@@ -573,11 +590,21 @@ impl Session {
                 return false;
             }
         }
+        #[cfg(any(exact_app_scheme, not(exact_core_product)))]
+        {
+            self.app_scheme.system_dark = dark;
+            self.follow_app_scheme();
+        }
+        #[cfg(not(any(exact_app_scheme, not(exact_core_product))))]
+        self.draw_in(dark);
+        true
+    }
+
+    fn draw_in(&mut self, dark: bool) {
         self.dark = dark;
         if !self.roots.is_empty() {
             self.pending_theme_refresh = true;
         }
-        true
     }
 
     fn update_preferences(&mut self, next: u32, name: &str, now_ms: u64) -> bool {
@@ -702,7 +729,9 @@ impl Session {
             return false;
         }
         #[cfg(all(exact_native, exact_dialogs))]
-        if let Some(handled) = self.try_press_dialog(revision, node, generation, now_ms) {
+        if let Some(handled) =
+            self.try_press_dialog(Target::new(revision, node, generation), "", now_ms)
+        {
             return handled;
         }
         let event = Event::Press { node };
@@ -881,6 +910,17 @@ impl Session {
             let Some(kind) = NativeEvent::of(wire_kind) else {
                 return false;
             };
+            let press =
+                cfg!(exact_press_detail) && kind == NativeEvent::Activate && !value.is_empty();
+            if press {
+                if !self.snapshot.accepts_target(&target) {
+                    return false;
+                }
+                #[cfg(exact_dialogs)]
+                if let Some(handled) = self.try_press_dialog(target, &value, now_ms) {
+                    return handled;
+                }
+            }
             // A source can change in place without renewing the node generation.
             // Other captured inputs may legitimately refer to an older revision.
             #[cfg(not(all(
@@ -965,7 +1005,7 @@ impl Session {
                 }
                 return accepted;
             }
-            self.run_displayed(revision, generation, ev.into(), now_ms, false)
+            self.run_displayed(revision, generation, ev.into(), now_ms, press)
         }
         #[cfg(not(exact_native))]
         {

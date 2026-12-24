@@ -1015,7 +1015,7 @@ for f in "$java_dir"/*.kt; do
     case "$base" in
         LayoutPanStub.kt|ChildOrderStub.kt|ExactSymbolStub.kt|ImageStoreStub.kt|ImageEventsStub.kt|ImageSizesStub.kt|\
         Tier2HostStub.kt|DeadlineWakeStub.kt|ExactVideoHostStub.kt|ExactFontRegistryStub.kt|\
-        ExactDialogHostStub.kt|ExactPredictiveBackStub.kt)
+        ExactDialogHostStub.kt|ExactPredictiveBackStub.kt|LayoutMotionStub.kt)
             continue
             ;;
     esac
@@ -1023,6 +1023,7 @@ for f in "$java_dir"/*.kt; do
 done
 full_sources+=(
     "$java_dir/pan/LayoutPan.kt"
+    "$java_dir/layout/LayoutMotion.kt"
     "$java_dir/clock/DeadlineWake.kt"
     "$java_dir/order/ChildOrder.kt"
     "$java_dir/video/VideoGeometry.kt"

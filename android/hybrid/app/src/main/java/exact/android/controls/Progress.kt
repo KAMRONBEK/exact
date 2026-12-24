@@ -79,9 +79,9 @@ internal fun SceneState.ringVisible(node: SceneNode, width: Float, height: Float
         if (parent == null) return root == 0 && l < width && r > 0f && t < height && b > 0f
         if (parent.isScrollable || parent.clipEnabled) {
             l = maxOf(l, if (parent.clipEnabled) parent.clipX else 0f)
-            r = minOf(r, if (parent.clipEnabled) parent.clipX + parent.clipW else parent.shownWidth)
+            r = minOf(r, if (parent.clipEnabled) parent.clipX + parent.shownClipW else parent.shownWidth)
             t = maxOf(t, if (parent.clipEnabled) parent.clipY else 0f)
-            b = minOf(b, if (parent.clipEnabled) parent.clipY + parent.clipH else parent.shownHeight)
+            b = minOf(b, if (parent.clipEnabled) parent.clipY + parent.shownClipH else parent.shownHeight)
             if (l >= r || t >= b) return false
         }
         child = parent

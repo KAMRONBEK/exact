@@ -830,3 +830,67 @@ fn mouse_maps_the_password_mask_and_empty_hard_lines() {
     host.handle_key(Key::Char('!')).unwrap();
     assert_body(&mut host, "a\n!\nb");
 }
+
+/// A `display: none` run in a paragraph makes no run and no width, as CSS
+/// Display 3 §2.5 says and the browser lays it out: the paragraph is as wide
+/// as its shown runs, whether the hidden one is plain text, `strong`, holds
+/// runs of its own, or is hidden by state after the first layout.
+#[test]
+fn a_hidden_run_takes_no_width_in_its_paragraph() {
+    let src = r#"component App
+  state hide = false
+  action toggle
+    hide = !hide
+  view
+    column width="100%" height="100%" align-items="flex-start"
+      button press=toggle aria-keyshortcuts="t" testId="toggle"
+        text "t"
+      text testId="plain"
+        text "ab"
+        text "cd"
+      text testId="shown"
+        text "ab"
+        text "WWWWWWWWWW"
+        text "cd"
+      text testId="hidden"
+        text "ab"
+        text "WWWWWWWWWW" display="none"
+        text "cd"
+      text testId="strong"
+        text "ab"
+        strong "WWWWWWWWWW" display="none"
+        text "cd"
+      text testId="nested"
+        text "ab"
+        text display="none"
+          text "WWWWW"
+          strong "WWWWW"
+        text "cd"
+      text testId="none"
+        text "WWWWWWWWWW" display="none"
+      text testId="toggled"
+        text "ab"
+        text "WWWWWWWWWW" display=(hide ? "none" : "flex")
+        text "cd"
+"#;
+    let mut host =
+        Host::boot(compile_terminal(src), "/", (), (), Mode::Fullscreen, 40, 12).unwrap();
+    let _ = host.frame();
+    let width = |host: &mut Host, id: &str| {
+        let node = host.find_by_test_id(id).unwrap();
+        host.snapshot().window_frame(node).unwrap().2
+    };
+    let (plain, shown) = (width(&mut host, "plain"), width(&mut host, "shown"));
+    assert!(shown > plain, "{shown} > {plain}");
+    for id in ["hidden", "strong", "nested"] {
+        assert_eq!(width(&mut host, id), plain, "{id}");
+    }
+    assert_eq!(width(&mut host, "none"), 0.0);
+    assert_eq!(width(&mut host, "toggled"), shown);
+    host.handle_key(Key::Char('t')).unwrap();
+    let _ = host.frame();
+    assert_eq!(width(&mut host, "toggled"), plain);
+    host.handle_key(Key::Char('t')).unwrap();
+    let _ = host.frame();
+    assert_eq!(width(&mut host, "toggled"), shown);
+}

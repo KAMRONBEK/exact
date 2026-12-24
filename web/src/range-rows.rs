@@ -29,9 +29,72 @@ fn single_read(plan: &Plan) -> bool {
         && !super::sources::keyed(plan)
 }
 
+// A finite number or boolean acquires its JSON spelling when the ordinal
+// is appended. Strings require quotes and escaping, including at adoption.
+fn plain_key(plan: &Plan, row: &exact_plan::RegionsRow) -> bool {
+    use exact_plan::TypeKind;
+    let direct = crate::plan::direct(plan, row.key);
+    if direct.is_some_and(|op| matches!(op.op, Opcode::Number | Opcode::Bool | Opcode::LoadIndex)) {
+        return true;
+    }
+    let (item, field) = match (direct, crate::plan::pair(plan, row.key)) {
+        (Some(item), _) => (item, None),
+        (_, Some([item, field])) if field.op == Opcode::Field => {
+            (item, Some(field.args[0] as usize))
+        }
+        _ => return false,
+    };
+    if item.op != Opcode::LoadItem || item.args[0] != 0 {
+        return false;
+    }
+    if let Some(op) = crate::plan::direct(plan, row.subject) {
+        let index = op.args[0] as usize;
+        let ty = match op.op {
+            Opcode::LoadSlot => plan.slots[index].ty,
+            Opcode::LoadDerive => plan.derives[index].ty,
+            Opcode::LoadResource => plan.resources[index].ty,
+            _ => return false,
+        };
+        let Some(item) = plan.type_(ty).elem else {
+            return false;
+        };
+        let ty = field.map_or(Some(item), |field| plan.field_type(item, field));
+        // A number inside a list or record can be infinite. JSON spells it as null.
+        return ty.is_some_and(|ty| plan.type_(ty).kind == TypeKind::Bool);
+    }
+    field.is_none() && (crate::list_hint::literal_range_count(plan, row.subject).is_some()
+        || ops(plan, row.subject).is_some_and(|ops| matches!(ops.as_slice(), [values @ .., list, _] if list.op == Opcode::List && values.iter().all(|i| matches!(i.op, Opcode::Number | Opcode::Bool)))))
+}
+
 pub(crate) fn each_runtime(plan: &Plan, source: &str, flat: bool) -> Checked<String> {
+    let scoped = crate::projection::nodes::scoped_ids(plan);
+    let mut rows = plan
+        .regions
+        .iter()
+        .filter(|row| row.kind == RegionKind::Each)
+        .peekable();
+    let primitive = !plan.facts.development
+        && plan.router.is_none()
+        && rows.peek().is_some()
+        && rows.all(|row| plain_key(plan, row));
+    if flat && !scoped {
+        if !plan.facts.development && crate::tx_opt::fast_scopes(plan) {
+            let (counts, out, id) = if primitive {
+                ("c", "a", "key(v,site)")
+            } else {
+                ("counts", "out", "JSON.stringify(key(v,site))")
+            };
+            return Ok(format!("function each(rows,key,emit,site){{const {counts}=new Map(),{out}=[];for(let i=0;i<rows.length;i++){{const v=rows[i],id={id},o={counts}.get(id)||0;{counts}.set(id,o+1);const r=emit(v,id+':'+o,site);for(let j=0;j<r.length;j++){out}.push(r[j]);}}return {out};}}"));
+        }
+        if primitive {
+            return Ok("function each(rows,key,emit,s){const c=new Map();return rows.flatMap(v=>{const id=key(v,s),o=c.get(id)||0;c.set(id,o+1);return emit(v,id+':'+o,s);});}".into());
+        }
+    }
     let mut each = source.to_owned();
     let mut emit = "return emit(v,id+':'+ordinal);";
+    if primitive {
+        each.patch("JSON.stringify(key(v))", "key(v)")?;
+    }
     if flat {
         each.patch("rows,key,emit)", "rows,key,emit,site)")?;
         each.patch("key(v)", "key(v,site)")?;
@@ -44,7 +107,7 @@ pub(crate) fn each_runtime(plan: &Plan, source: &str, flat: bool) -> Checked<Str
         each.patch(emit, prefixed)?;
         emit = prefixed;
     }
-    if crate::projection::nodes::scoped_ids(plan) {
+    if scoped {
         each.before("function each(", "const $ids=[];")?;
         each.patch(
             emit,
@@ -169,7 +232,7 @@ pub(crate) fn viewport_text(plan: &Plan, id: usize) -> bool {
         && plan.regions.len() == 1
         && plan.facts.flat_view.get()
         && !crate::expr::indexed(plan)
-        && plan.children(r.parent, None) == (&[][..], &[id][..])
+        && plan.sole_children(r.parent, None) == Some((&[], &[id]))
         && matches!(eligible(plan, id), Some((_, Rows::Text(_))))
 }
 
@@ -319,7 +382,7 @@ fn sole_text(plan: &Plan, site: NodesId, node: &exact_plan::NodesRow) -> Option<
     let kind = NodeType::from_wire(node.node_type)?;
     (matches!(kind, NodeType::Pressable | NodeType::Control) && !node.bindings.iter().any(text))
         .then_some(())?;
-    let (children, regions) = plan.children(Some(site), node.arm);
+    let (children, regions) = plan.sole_children(Some(site), node.arm)?;
     regions.is_empty().then_some(())?;
     let [child] = children.as_array()?;
     let child = NodesId(*child as u32);
@@ -327,7 +390,7 @@ fn sole_text(plan: &Plan, site: NodesId, node: &exact_plan::NodesRow) -> Option<
     (label.node_type == NodeType::Text as u8
         && label.handlers.len == 0
         && label.bindings.len == 1
-        && matches!(plan.children(Some(child), node.arm), ([], [])))
+        && plan.sole_children(Some(child), node.arm) == Some((&[], &[])))
     .then_some(())?;
     label.bindings.iter().find(|&id| text(id))
 }
@@ -444,7 +507,32 @@ fn eligible(plan: &Plan, id: usize) -> Option<(ArmsId, Rows)> {
     classify(plan, id)
 }
 
+// Choose the row renderer before printing any handlers. Keep the smaller
+// direct patch when a range can already update its own rows.
+pub(crate) fn indexed_lists(plan: &Plan) -> bool {
+    *plan.facts.indexed_lists.get_or_init(|| {
+        !plan.facts.tx_split
+            && plan.facts.cold_region.is_none()
+            && !plan.facts.development
+            && !plan.facts.split_navigation
+            && plan.regions.iter().enumerate().any(|(id, r)| {
+                r.kind == RegionKind::Each
+                    && r.arm.is_none()
+                    && crate::regions::included(plan, r.parent, r.arm)
+                    && matches!(classify_rows(plan, id, true), Some((_, Rows::Compared(_))))
+                    && classify_rows(plan, id, false).is_none()
+            })
+            && !crate::expr::indexed(plan)
+            && !crate::regions::eligible(plan)
+    })
+}
+
 fn classify(plan: &Plan, id: usize) -> Option<(ArmsId, Rows)> {
+    let retained = crate::viewport_list::ranges(plan) && !super::sources::subscription_only(plan);
+    classify_rows(plan, id, retained)
+}
+
+fn classify_rows(plan: &Plan, id: usize, retained: bool) -> Option<(ArmsId, Rows)> {
     let r = &plan.regions[id];
     let parent = r.parent?;
     let (arm, index, node) = crate::list_window::single_row(plan, r)?;
@@ -476,8 +564,7 @@ fn classify(plan: &Plan, id: usize) -> Option<(ArmsId, Rows)> {
         }
     }
     (item.op == Opcode::LoadItem && item.args[0] == 0).then_some(())?;
-    let platform = super::sources::platforms(plan) && !super::sources::subscription_only(plan);
-    if platform {
+    if retained {
         crate::routes::joined(plan).then_some(())?;
         if r.arm.is_none() {
             return Some((arm, compared(plan, arm)?));
@@ -485,7 +572,7 @@ fn classify(plan: &Plan, id: usize) -> Option<(ArmsId, Rows)> {
     }
     let text = node.node_type == NodeType::Text as u8 && node.handlers.len == 0;
     let [count, call, end] = subject.as_slice() else {
-        (text && !platform).then_some(())?;
+        (text && !retained).then_some(())?;
         filtered_strings(plan, &subject)?;
         for binding in crate::plan::bindings(plan, &node) {
             (!crate::mode::pin(&binding)).then_some(())?;
@@ -498,8 +585,8 @@ fn classify(plan: &Plan, id: usize) -> Option<(ArmsId, Rows)> {
     };
     (call.op == Opcode::Call && call.args[0] == Stdlib::Range as u64 && end.op == Opcode::Return)
         .then_some(())?;
-    if platform {
-        // Nested platform rows already required a numeric first instruction.
+    if retained {
+        // Nested rows already required a numeric first instruction.
         return Some((arm, display(plan, arm)?));
     }
     let inputs = simple_inputs(plan, arm)?;

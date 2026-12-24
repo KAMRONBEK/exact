@@ -1396,10 +1396,13 @@ fn seeded_shortcut_only_edit_updates_a_stationary_button() {
 
 #[test]
 fn seeded_submission_selects_a_separate_presenter() {
-    for name in ["navigation-forms", "studio"] {
+    for (name, runner) in [
+        ("navigation-forms", "exact-linux-sends-commands"),
+        ("studio", "exact-linux-sends"),
+    ] {
         let (root, plan) = app(name);
         let info = describe(&root, &plan, false).unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert_eq!(info.provider(&plan).runner(), "exact-linux-sends");
+        assert_eq!(info.provider(&plan).runner(), runner, "{name}");
         let (copy, restored) = decode(&encode(&info, &plan).unwrap()).unwrap();
         assert_eq!(copy.provider(&restored), info.provider(&plan));
     }

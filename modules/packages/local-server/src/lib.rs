@@ -189,6 +189,7 @@ pub fn schema() -> ModuleSchema {
                 callbacks: vec![],
                 durable: None,
                 grants: vec![],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Bind a loopback TCP listener.".into(),
@@ -217,6 +218,7 @@ pub fn schema() -> ModuleSchema {
                 callbacks: vec![],
                 durable: None,
                 grants: vec![],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Bind a `0600` Unix domain socket.".into(),
@@ -244,6 +246,7 @@ pub fn schema() -> ModuleSchema {
                 callbacks: vec![],
                 durable: None,
                 grants: vec![],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Close an active listener and release its socket.".into(),
@@ -253,6 +256,7 @@ pub fn schema() -> ModuleSchema {
         streams: vec![StreamDecl {
             name: "requests".into(),
             slice: "loopback".into(),
+            args: vec![],
             item: TypeRef::String {
                 max_bytes: Some(65_536),
             },

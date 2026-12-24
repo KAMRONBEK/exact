@@ -71,6 +71,10 @@ pub struct App {
     /// Their bytecode, once the build has compiled them.
     #[serde(skip)]
     pub module: Vec<u8>,
+    /// The native modules that this app's own program links (LLP 1271.008).
+    #[cfg(feature = "modules")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub providers: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -153,6 +157,8 @@ pub fn describe(root: &Path, dev: bool) -> Result<App, String> {
         dev,
         script: root.join("app.ts").is_file(),
         module: Vec::new(),
+        #[cfg(feature = "modules")]
+        providers: None,
     })
 }
 
@@ -179,7 +185,12 @@ fn device(stem: &str) -> bool {
 
 /// Whether the app needs a folder. Its processes then share one at a time.
 pub fn keeps(app: &App, plan: &Plan) -> bool {
-    app.local.is_some() || plan.root_settings_required() || writes(plan)
+    // A native module can write files of its own there.
+    #[cfg(feature = "modules")]
+    let modules = app.providers.is_some();
+    #[cfg(not(feature = "modules"))]
+    let modules = false;
+    app.local.is_some() || modules || plan.root_settings_required() || writes(plan)
 }
 
 /// Whether the plan sends anything that a server could act on.

@@ -336,7 +336,8 @@ fn field_echo_walks(device: &mut Simulator) -> Result<()> {
     field_echo_work_follows_delivered_edits(device)?;
     field_lifetime::field_echo_keeps_program_writes_and_lifetime(device)?;
     field_lifetime::field_answer_identity(device)?;
-    field_lifetime::field_refocus_keeps_a_newer_edit(device)
+    field_lifetime::field_refocus_keeps_a_newer_edit(device)?;
+    field_lifetime::field_focus_policy(device)
 }
 
 #[test]

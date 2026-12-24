@@ -373,6 +373,20 @@ impl Engine {
             .push(now_s, value);
     }
 
+    pub(super) fn finish_returns(&mut self) {
+        self.running.retain(|key| {
+            let slot = self.slots.get_mut(key).expect("running slot");
+            if !matches!(slot.owner(), Some(Owner::Returning(_))) {
+                return true;
+            }
+            *slot = super::Slot::settled(slot.target);
+            self.pending.remove(key);
+            self.slots.compact(key);
+            self.dirty.insert(*key);
+            false
+        });
+    }
+
     /// Release to the newest authored target using the newest transition.
     /// Cancel uses zero velocity. Without a matching transition this snaps.
     /// A zero-distance spring still inherits nonzero release velocity.

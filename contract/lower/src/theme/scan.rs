@@ -328,6 +328,35 @@ fn literal_binder<'a>(
     }
 }
 
+// The field carries every declaration in its scope. A name computed at run time
+// can select any of them, but an unbound decoration keeps no theme tokens.
+fn declarations<'a>(
+    file: &'a File,
+    root: &Component,
+) -> impl Iterator<Item = &'a contract_syntax::StyleDecl> {
+    let mut names = HashSet::new();
+    let mut all = false;
+    if !file.decorations.is_empty() {
+        for node in Node::walk(&root.view) {
+            let Node::Element { attrs, .. } = node else {
+                continue;
+            };
+            for attr in attrs.iter().filter(|a| a.name == "decorations") {
+                if let Some(scope) = file.decoration_scopes.get(&attr.span.source_id) {
+                    names.extend(scope.iter().map(|(_, target)| target));
+                } else {
+                    all = file.decoration_scopes.is_empty();
+                }
+            }
+        }
+    }
+    file.styles.iter().chain(
+        file.decorations
+            .iter()
+            .filter(move |d| all || names.contains(&d.name)),
+    )
+}
+
 impl Read {
     /// Ordinary builds can bind borrowed literals as they visit them.
     pub(crate) fn bind_lite<'a>(file: &'a File, root: &'a Component, design: &Design) -> Said {
@@ -352,7 +381,7 @@ impl Read {
                 visit_strings(&a.value, &mut record);
             }
         };
-        for s in &file.styles {
+        for s in declarations(file, root) {
             visit_attrs(&s.attrs);
         }
         for node in Node::walk(&root.view) {
@@ -445,7 +474,7 @@ impl Read {
                     .for_each(|e| strings(e, false, &mut literals));
             }
         };
-        for s in &file.styles {
+        for s in declarations(file, root) {
             attrs(&s.attrs);
         }
         // Each node, with whether an `svg` encloses it and its parent's tag,
@@ -897,7 +926,7 @@ impl Read {
         rows.retain(|r| r.element == 0 || !unjudged.contains(&r.attr.span));
         // A style row is the build's unless judged at every element that
         // applies it.
-        for r in file.styles.iter().flat_map(|s| &s.attrs) {
+        for r in declarations(file, root).flat_map(|s| &s.attrs) {
             if !style_judged.contains(&r.span)
                 || style_left.contains(&r.span)
                 || unjudged.contains(&r.span)

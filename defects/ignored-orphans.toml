@@ -311,7 +311,6 @@ rust = [
     "web/tests/routes/history.rs#publish_history_fixture",
     "web/tests/routes/history_commits.rs#publish_history_commit_matrix",
     "web/tests/routes/links.rs#links_browser_acceptance",
-    "web/tests/routes/links.rs#routes_capture_release_artifacts",
     "web/tests/routes/model/publish.rs#route_model_delivery_orders",
     "web/tests/routes/model/publish.rs#route_model_publish_orders",
     "web/tests/routes/tab_stops.rs#tab_stop_publications",

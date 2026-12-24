@@ -1465,6 +1465,8 @@ component App:
 mod header_links_tests;
 #[cfg(exact_native)]
 mod heading_tests;
+#[cfg(exact_native)]
+mod history_tests;
 mod inert_tests;
 mod link_press_tests;
 mod local_drag_tests;

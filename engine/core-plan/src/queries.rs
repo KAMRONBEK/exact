@@ -17,6 +17,19 @@ pub fn uses_range_frame(plan: &Plan) -> bool {
     })
 }
 
+/// Whether a handler reads the HTML of a paste. The compiler leaves the field out otherwise.
+pub fn paste_html_required(plan: &Plan) -> bool {
+    plan.types.iter().any(|t| {
+        plan.str(t.name) == "ClipboardEvent"
+            && (t.fields.iter()).any(|f| plan.str(plan.field(f).name) == "html")
+    })
+}
+
+/// Whether an action writes `html=` for `share`, the only call with a fifth argument.
+pub fn share_html_required(plan: &Plan) -> bool {
+    any_command(plan, |name, n| name == "share" && n == 5)
+}
+
 pub fn open_url_required(plan: &Plan) -> bool {
     any_command(plan, |name, n| name == "openURL" && n == 1)
 }
@@ -186,6 +199,7 @@ pub fn never_wakes(plan: &Plan) -> bool {
             .all(|name| fetched(name) || activity(name))
     });
     plan.timers.is_empty()
+        && !plan.has_live_sources()
         && plan.mutation_failures.is_empty()
         && plan
             .mutations

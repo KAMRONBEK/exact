@@ -229,7 +229,7 @@ fn refresh_is_append_only_preserving_base_table_ids_across_all_catalogues() {
                 Some("admission") => admission,
                 Some("vectors") => vectors,
                 Some("tier2_text") => tier2_text,
-                Some("audio" | "hatches") => false,
+                Some("audio" | "hatches" | "field_decorations") => false,
                 Some(feature) => panic!("unknown table feature {feature}"),
             };
             let name = row["name"].as_str().unwrap();
@@ -340,6 +340,8 @@ fn seeded_inline_speech_replaces_a_subtree_once_and_skips_hidden_runs() {
     t.sides.roles.insert(3, (Authored::new(3, Role::Text as u32, state::HIDDEN, 0), String::new()));
     t.sides.labels.insert(5, (Label::new(5), "tree".into()));
     t.items.last_mut().unwrap().node.flags |= flag::AUTHOREDINERT;
+    assert_eq!(result_name(&t), ("Park tree!".into(), "Park tree!?".into()));
+    t.sides.roles.get_mut(&3).unwrap().0.state = state::DISPLAYNONE;
     assert_eq!(result_name(&t), ("Park tree!".into(), "Park tree!?".into()));
     t.sides.roles.clear();
     t.sides.labels.clear();

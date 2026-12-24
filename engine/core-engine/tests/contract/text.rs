@@ -159,6 +159,9 @@ fn a_missing_hidden_text_reader_is_refused_before_open() {
     assert!(error.contains("regions.arm-bindings"), "{error}");
 }
 
+#[path = "field_decorations.rs"]
+mod field_decorations;
+
 const SHORT_SCROLL: &str = "scroll height=32";
 
 #[test]
@@ -1268,5 +1271,119 @@ component Wrap:
                 .unwrap();
             assert!(refusal.contains("regions.container"), "{refusal}");
         }
+    }
+}
+
+fn writing_mode_engine(plan: &Plan) -> exact_core_engine::CoreEngine {
+    use exact_engine_api::{Metrics, StyledPlatform};
+    use exact_scene::text::{AxisOffer, Measurement};
+    struct Em;
+    impl StyledPlatform for Em {
+        fn measure(&self, r: &Measurement<'_>) -> Metrics {
+            let size = r.runs[0].style.font_size;
+            let n = r
+                .runs
+                .iter()
+                .map(|run| run.text.chars().count())
+                .sum::<usize>();
+            let advance = if r.paragraph.writing_mode == exact_schema::WritingMode::VerticalRl {
+                size
+            } else {
+                size / 2.
+            };
+            let fit = match r.width {
+                AxisOffer::MinContent => 1,
+                AxisOffer::MaxContent => n.max(1),
+                AxisOffer::Definite(length) => ((length / advance).floor() as usize).max(1),
+            };
+            Metrics::new(
+                n.min(fit) as f32 * advance,
+                24. * n.div_ceil(fit).max(1) as f32,
+                16.,
+            )
+        }
+    }
+    let mut input = host(VIEWPORT);
+    input.platform = Box::new(Em);
+    use exact_core_plan::native_tables::NativeTables;
+    let mut links = exact_core_link::dynamic(input.column);
+    assert!(links
+        .admit(plan)
+        .unwrap()
+        .missing
+        .contains_key("style.writing_mode"));
+    links.native = Some(
+        &const {
+            let mut reader = NativeTables::DYNAMIC;
+            reader.vertical_text = true;
+            reader
+        },
+    );
+    let mut engine = exact_core_engine::CoreEngine::selected(plan, 1, input, links).unwrap();
+    engine.open("/").unwrap();
+    engine
+}
+
+#[test]
+fn writing_mode_matches_chromium_at_one_em_per_character() {
+    let cases: Vec<(String, String, usize, [f32; 3])> =
+        serde_json::from_str(include_str!("../fixtures/writing-mode.json")).unwrap();
+    for (parent, attrs, count, expected) in cases {
+        let sample = "X".repeat(count);
+        let plan = contract::compile(&format!(r#"component App:
+  view:
+    column:
+      {parent} width=300:
+        text "{sample}" writing-mode="vertical-rl" font-size=20 line-height="24px" {attrs} testId="sample"
+"#)).unwrap();
+        let mut engine = writing_mode_engine(&plan);
+        let mut scene = Snapshot::default();
+        super::present(&mut engine, &mut scene);
+        let id = super::find(&mut engine, "sample").unwrap();
+        let node = scene.item(id).unwrap().node;
+        assert_eq!(
+            [node.width, node.height, node.y],
+            expected,
+            "{parent} {attrs}"
+        );
+    }
+}
+
+#[test]
+fn writing_mode_and_font_changes_match_a_fresh_measurement() {
+    use exact_engine_api::Event;
+    let compile = |step| {
+        contract::compile(&format!(r#"component App:
+  state step = {step}
+  action advance:
+    step = step + 1
+  view:
+    column width=300:
+      text testId="sample" align-self="flex-start" height=130 writing-mode=(step == 0 ? "horizontal-tb" : "vertical-rl") font-size=(step < 2 ? 20 : 30):
+        text "XXXXXXXXXX"
+        strong "XXXXXXXXXX"
+      button "Advance" testId="next" press=advance
+"#)).unwrap()
+    };
+    let frame = |engine: &mut exact_core_engine::CoreEngine, scene: &mut Snapshot| {
+        super::present(engine, scene);
+        let id = super::find(engine, "sample").unwrap();
+        let node = scene.item(id).unwrap().node;
+        (node.width, node.height)
+    };
+    let mut engine = writing_mode_engine(&compile(0));
+    let mut scene = Snapshot::default();
+    for (step, width) in [200., 96., 120.].into_iter().enumerate() {
+        if step > 0 {
+            let node = super::find(&mut engine, "next").unwrap();
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+        }
+        let fresh = frame(
+            &mut writing_mode_engine(&compile(step)),
+            &mut Snapshot::default(),
+        );
+        assert_eq!(fresh, (width, 130.));
+        assert_eq!(frame(&mut engine, &mut scene), fresh);
     }
 }

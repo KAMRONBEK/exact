@@ -160,6 +160,7 @@ fn sample_media_schema() -> ModuleSchema {
                 }],
                 durable: Some(RecoveryKind::Idempotent),
                 grants: vec![],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Start an audio take.".into(),
@@ -187,6 +188,7 @@ fn sample_media_schema() -> ModuleSchema {
                 callbacks: vec![],
                 durable: None,
                 grants: vec![],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Adjust input gain inside or outside prepare callback.".into(),
@@ -208,6 +210,7 @@ fn sample_media_schema() -> ModuleSchema {
                 callbacks: vec![],
                 durable: None,
                 grants: vec![],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: true,
                 doc: "Capture a still photo.".into(),
@@ -222,6 +225,7 @@ fn sample_media_schema() -> ModuleSchema {
         streams: vec![StreamDecl {
             name: "audioLevel".into(),
             slice: "audio".into(),
+            args: vec![],
             item: TypeRef::Float {
                 min: Some(0.0),
                 max: Some(1.0),

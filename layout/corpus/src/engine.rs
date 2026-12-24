@@ -298,22 +298,30 @@ fn lay_out(
     }
     let metrics = seeds.metrics.unwrap_or(face_metrics);
     let panicking = seeds.panicking_solver;
-    let mut registry = SolverRegistry::new(exact_layout_block::block_factory);
-    exact_layout_flex::register_flex(&mut registry);
-    if keys
+    let balanced = keys
         .iter()
-        .any(|&node| tree.style(node).flex_wrap.is_balanced())
-    {
-        registry.flex = exact_layout_flex::balanced_flex_factory;
-    }
-    exact_layout_grid::register_grid(&mut registry);
+        .any(|&node| tree.style(node).flex_wrap.is_balanced());
     let columns = keys
         .iter()
         .any(|&node| tree.style(node).establishes_columns());
-    if columns {
-        exact_layout_columns::register_columns(&mut registry);
-    }
-    registry.register_measured_leaves();
+    let solvers = || {
+        let mut registry = SolverRegistry::new(exact_layout_block::block_factory);
+        exact_layout_flex::register_flex(&mut registry);
+        if balanced {
+            registry.flex = exact_layout_flex::balanced_flex_factory;
+        }
+        exact_layout_grid::register_grid(&mut registry);
+        if columns {
+            exact_layout_columns::register_columns(&mut registry);
+        }
+        registry.register_measured_leaves();
+        registry
+    };
+    #[cfg(test)]
+    let mut tree = crate::fast_path::check(tree, &[root_question(root)], solvers, || {
+        Some(Box::new(Ahem { metrics }))
+    });
+    let registry = solvers();
     let (flex, grid) = (registry.flex, registry.grid);
     let measurements = measurements.cloned();
     let balance = balances(document).then_some(exact_text::lines::BalancePolicy {
@@ -750,11 +758,16 @@ fn panic_text(reason: Box<dyn std::any::Any + Send>) -> String {
         .replace(['\r', '\n', '\t'], " ")
 }
 
-fn solve(job: &mut LayoutJob, root: NodeKey, slices: usize) -> Result<Solved, String> {
+fn root_question(root: NodeKey) -> (NodeKey, ConstraintSpace, Solver) {
     let available =
         VIEWPORT.map(|px| Available::Definite(LayoutUnit::from_raw(i32::from(px) * 64)));
     let space = ConstraintSpace::root(available, EnvRevision(1));
-    match catch_unwind(AssertUnwindSafe(|| job.start(root, space, Solver::Block))) {
+    (root, space, Solver::Block)
+}
+
+fn solve(job: &mut LayoutJob, root: NodeKey, slices: usize) -> Result<Solved, String> {
+    let (root, space, solver) = root_question(root);
+    match catch_unwind(AssertUnwindSafe(|| job.start(root, space, solver))) {
         Err(reason) => return Ok(Solved::Trapped(panic_text(reason))),
         Ok(Err(reason)) => return Ok(Solved::Refused(reason)),
         Ok(Ok(_)) => (),

@@ -1,0 +1,27 @@
+type Window = { width: number }
+routes nav:
+  home "/" split Home width=200 minWidth=350 render=build:
+    shelf "/shelf" split Shelf width=200 minWidth=700 render=build:
+      book "/book" Book render=build
+  notfound Missing
+component App:
+  resource windowSize = exactViewport() as shape Window
+  view:
+    column:
+      text `${splitCollapsed(nav, "home")} ${splitCollapsed(nav, "shelf")} ${windowSize.width}` testId="layout"
+      main position="relative" height=400:
+        outlet
+component Home:
+  view:
+    text "Home"
+component Shelf:
+  view:
+    text "Shelf"
+component Book:
+  view:
+    text "Book"
+component Missing:
+  props:
+    url: string
+  view:
+    text url

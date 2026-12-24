@@ -229,11 +229,21 @@ pub(crate) fn fold_function(plan: &Plan, f: Stdlib, args: &[Value]) -> Option<Va
         return None;
     }
     exact_core_eval::calls::handler(f)?;
+    fold_values(plan, args, |asm| {
+        asm.call(f);
+    })
+}
+
+pub(crate) fn fold_values(
+    plan: &Plan,
+    args: &[Value],
+    emit: impl FnOnce(&mut exact_plan::asm::Asm),
+) -> Option<Value> {
     let mut asm = exact_plan::asm::Asm::new();
-    for i in 0..f.arity() {
+    for i in 0..args.len() {
         asm.load_param(i as u16);
     }
-    asm.call(f);
+    emit(&mut asm);
     let bytes = asm.finish();
     let steps = exact_core_eval::lower(&bytes).ok()?;
     let mut scope = crate::bindings::ConstantScope {
@@ -347,7 +357,8 @@ pub(super) fn inline_derive(
 }
 
 pub(super) fn ordered_instruction(plan: &Plan, instruction: &Instruction) -> bool {
-    matches!(instruction.op, Opcode::Div | Opcode::Rem) || can_refuse(plan, instruction)
+    matches!(instruction.op, Opcode::CallFn | Opcode::Div | Opcode::Rem)
+        || can_refuse(plan, instruction)
 }
 
 pub(crate) fn can_refuse(plan: &Plan, instruction: &Instruction) -> bool {
@@ -361,14 +372,6 @@ pub(crate) fn can_refuse(plan: &Plan, instruction: &Instruction) -> bool {
     }
 }
 
-pub(super) fn has_current(plan: &Plan, id: exact_plan::ResourcesId) -> bool {
-    let row = plan.resource(id);
-    crate::resource::sources::platform(plan, row)
-        || plan.facts.app_module.has_owned_sources()
-            && row.each.is_empty()
-            && crate::app_data::esm::resource(plan, row)
-}
-
 pub(crate) fn page_read(plan: &Plan, op: Opcode, id: u32) -> Option<String> {
     if op == Opcode::CurrentResource
         && crate::resource::sources::platform(plan, plan.resource(exact_plan::ResourcesId(id)))
@@ -378,6 +381,9 @@ pub(crate) fn page_read(plan: &Plan, op: Opcode, id: u32) -> Option<String> {
         ));
     }
     let field = match op {
+        Opcode::CurrentResource if plan.pagination(exact_plan::ResourcesId(id)).is_none() => {
+            return Some(format!("$current({id})"));
+        }
         Opcode::CurrentResource => "current",
         Opcode::HasMoreResource => "hasMore",
         Opcode::CappedResource => "capped",
@@ -577,7 +583,18 @@ pub(super) fn call(
         }
         Disposition::Elsewhere(_) if f == Stdlib::QuerySelectorAll => {
             Helper::SelectIds.require(plan);
-            Ok(entry(print("$selectIds(r,{0})", &args), false))
+            let mut ids = print("$selectIds(r,{0})", &args);
+            if let Some(authored) = crate::projection::props::idref::field::authored(plan) {
+                ids = format!("{ids}.map(id=>id{authored})");
+            }
+            Ok(entry(ids, false))
+        }
+        Disposition::Elsewhere(_) if f == Stdlib::Params => {
+            let names = crate::routes::codec::CodecSpec::from_plan(plan).param_names();
+            let index = text(1).and_then(|name| names.iter().position(|n| n == name));
+            let index = index.ok_or("params() needs the literal name of a path parameter")?;
+            let list = format!("{}.stack.flatMap(e=>e[4][{index}]||[])", args[0].js);
+            Ok(entry(list, false))
         }
         Disposition::Elsewhere(_) if plan.router.is_some() && f != Stdlib::PerformanceNow => {
             if f == Stdlib::EncodeRouteSegment && (args[0].number_text || args[0].bool_text) {

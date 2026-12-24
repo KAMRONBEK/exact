@@ -11,13 +11,16 @@ use exact_engine_api::{Answered, CapabilityInfo, Event, Question, Reply, Ticket,
 use exact_op::{Outcome, Request};
 use exact_session_host::{Answered as Hosted, Record, StyleChange, Through};
 use serde_json::{json, Value};
-use std::io::BufRead;
+use std::io::{BufRead, Write};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Instant;
 
 #[path = "lookup.rs"]
 mod lookup;
 pub use lookup::{lookup, provenance};
+mod frames;
 mod selection;
 mod unsaved;
 mod web_test;
@@ -64,6 +67,19 @@ fn app(request: &Request) -> Result<PathBuf, Diagnostic> {
     let message = "no app.contract in the current directory";
     let missing = || explained(ids::SESSION_NO_APP, message).expected("an app directory");
     found.then(|| request.cwd.clone()).ok_or_else(missing)
+}
+
+/// The request as made from the app folder its target names.
+pub fn in_folder(request: &Request) -> Result<Request, Diagnostic> {
+    let mut request = request.clone();
+    if let Some(folder) = request.target.take() {
+        request.cwd.push(&folder);
+        app(&request).map_err(|mut missing| {
+            missing.message = format!("no app.contract in `{folder}`");
+            missing
+        })?;
+    }
+    Ok(request)
 }
 
 /// Runs an authored Contract test in its own hostless session.
@@ -139,7 +155,7 @@ fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Ho
         Ok(text) => text,
         Err(why) => return refused(why),
     };
-    let tests = match contract::tests(&text) {
+    let tests = match contract::app_tests(&text, &test_driver::entry(&app)) {
         Ok(tests) if tests.is_empty() => return refused("declare at least one test".into()),
         Ok(tests) => tests,
         Err(why) => return refused(why.to_string()),
@@ -306,7 +322,7 @@ fn not_running() -> Diagnostic {
     )
 }
 
-fn internal(message: &str) -> Diagnostic {
+pub(super) fn internal(message: &str) -> Diagnostic {
     let argv = ["exact", "version", "--json"];
     let fix = Fix::command("Report this defect", Applicability::None, argv);
     let message = format!("the session failed: {message}");
@@ -401,11 +417,20 @@ fn other(answered: Hosted) -> Diagnostic {
 /// The requests outstanding on the request's host, or the engine.
 fn listed(r: &Request, client: &Client) -> Result<Vec<Work<CapabilityInfo>>, Diagnostic> {
     r.host
-        .map_or_else(|| outstanding(client), |h| host_requests(client, h))
+        .map_or_else(|| outstanding(client), |h| host_requests(client, h, false))
 }
 
-fn host_requests(client: &Client, host: &str) -> Result<Vec<Work<CapabilityInfo>>, Diagnostic> {
-    match on(client, host, Record::Requests)? {
+fn host_requests(
+    client: &Client,
+    host: &str,
+    live: bool,
+) -> Result<Vec<Work<CapabilityInfo>>, Diagnostic> {
+    let read = if live {
+        Record::LiveRequests
+    } else {
+        Record::Requests
+    };
+    match on(client, host, read)? {
         Hosted::Requests(work) => Ok(work),
         answered => Err(other(answered)),
     }
@@ -413,7 +438,10 @@ fn host_requests(client: &Client, host: &str) -> Result<Vec<Work<CapabilityInfo>
 
 /// An open, input or reply on a host, and what the host released and cancelled since.
 fn step(client: &Client, host: &str, record: Record) -> Done {
-    let before: Vec<u64> = (host_requests(client, host)?.iter())
+    // An ordinary requests read can launch a replayable host before a drag is refused.
+    let live = record.needs_live_host();
+    let before: Vec<u64> = host_requests(client, host, live)?
+        .iter()
         .map(|w| w.capability.ticket)
         .collect();
     let mut position = None;
@@ -458,7 +486,7 @@ fn step(client: &Client, host: &str, record: Record) -> Done {
         }
         _ => None,
     };
-    let after = host_requests(client, host)?;
+    let after = host_requests(client, host, live)?;
     let new = |w: &&Work<CapabilityInfo>| !before.contains(&w.capability.ticket);
     let released: Vec<Value> = after.iter().filter(new).map(released).collect();
     let (Hosted::Cancelled(cancelled), Hosted::Url(url)) = (
@@ -645,6 +673,8 @@ fn start(app: &Path, deferred: Option<&str>) -> Result<Client, Diagnostic> {
     let mut command = Command::new(&exe);
     command.arg("--session").args([app, &dir]);
     command.args(deferred);
+    // Ctrl-C in the foreground client must leave the session and its handles alive.
+    command.process_group(0).stdin(Stdio::null());
     command.stderr(Stdio::null());
     let child = command.stdout(Stdio::piped()).spawn();
     let mut child = child.map_err(|e| internal(&format!("{}: {e}", exe.display())))?;
@@ -686,6 +716,29 @@ pub fn type_text(request: &Request) -> Outcome {
 /// Scroll only a container; the answer states its clamped position.
 pub fn scroll(request: &Request) -> Outcome {
     use exact_engine_api::ScrollMotion;
+    if let Some(duration_ms) = request.integer("drag-ms") {
+        let by = request.string("by").and_then(|n| n.parse::<f64>().ok());
+        let (Some("ios"), None, Some(by)) = (
+            request.host,
+            request.string("to"),
+            by.filter(|n| n.is_finite() && *n != 0.),
+        ) else {
+            return conflicting(
+                "Use `scroll ios <test-id> --by <nonzero distance> --drag-ms <ms>`.",
+            );
+        };
+        return run(request, |r, client| {
+            step(
+                client,
+                "ios",
+                Record::Drag {
+                    test_id: target(r).into(),
+                    by,
+                    duration_ms: duration_ms as u32,
+                },
+            )
+        });
+    }
     let motion = match (request.string("to"), request.string("by")) {
         (Some("start"), None) => ScrollMotion::Start,
         (Some("end"), None) => ScrollMotion::End,
@@ -1222,6 +1275,12 @@ fn session_name(r: &Request) -> String {
 /// The record of the last turn, the turn a checkpoint ends at, or every turn after it, as
 /// lines (LLP 1172.025 A3). It reads; it moves no checkpoint.
 pub fn turns_recorded(request: &Request) -> Outcome {
+    if request.host.is_some()
+        || request.string("frames").is_some()
+        || request.string("scroll").is_some()
+    {
+        return frames::record(request);
+    }
     run(request, |r, client| {
         let range = match (r.target.clone(), r.flag("since")) {
             (None, false) => Range::Last,
@@ -1279,12 +1338,10 @@ pub fn leases(_: &Request) -> Outcome {
     }
 }
 
-/// How long `verify` waits for its receipt before it answers with the walk's handle.
-const VERIFY_WAIT_MS: u64 = 5_000;
+/// Report progress while waiting for the verdict (LLP 1172.010 E5).
+const WALK_PROGRESS_MS: u64 = 5_000;
 
-/// The receipt for the app in the current directory, which its session walks with no host
-/// (LLP 1172.025 A8), attaching or starting it; a walk that outlasts a short wait, or one
-/// asked with `--handle`, answers with its handle, and `exact wait` takes the receipt.
+/// Only `--handle` can succeed before the walk has a verdict (LLP 1172.025 A8).
 pub fn verify(request: &Request) -> Outcome {
     let connected = app(request).and_then(|app| start(&app, Some("verify")));
     acted(request, connected, |client| {
@@ -1293,18 +1350,26 @@ pub fn verify(request: &Request) -> Outcome {
             states: request.integer("states").map(|n| n as u64),
             merge: request.string("merge").map(String::from),
             offline_images: offline_images(),
+            settings: contract::environment_settings(&request.cwd),
         });
         let info = ask(client, op, pick!(Answer::Handle, h => h))?;
         if request.flag("handle") {
             return Ok(handle_outcome(info, client.checkpoint()));
         }
-        match wait_handle(client, info.handle.clone(), VERIFY_WAIT_MS) {
-            Err(d) if d.id == ids::SESSION_WAIT_MISSED.name => {
-                let handles = ask(client, Op::Handles, pick!(Answer::Handles, h => h))?;
-                let now = handles.into_iter().find(|h| h.handle == info.handle);
-                Ok(handle_outcome(now.unwrap_or(info), client.checkpoint()))
+        let started = Instant::now();
+        loop {
+            match wait_handle(client, info.handle.clone(), WALK_PROGRESS_MS) {
+                Err(d) if d.id == ids::SESSION_WAIT_MISSED.name => {
+                    let seconds = started.elapsed().as_secs();
+                    // A closed stderr must not cost the caller its receipt.
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "exact verify: {} still running ({seconds} s)",
+                        info.handle
+                    );
+                }
+                done => return done,
             }
-            done => done,
         }
     })
 }
@@ -1384,7 +1449,9 @@ pub(crate) fn open_host(
         } else {
             return Err(internal("no requests"));
         };
-        exact_session_host::stage::write(dir, "first scene").map_err(|e| internal(&e))?;
+        if !first_live {
+            exact_session_host::stage::write(dir, "first scene").map_err(|e| internal(&e))?;
+        }
         let open = if live { Record::OpenLive } else { Record::Open };
         match on(open(url))? {
             Hosted::Opened(Ok(_)) => {}
@@ -1407,6 +1474,10 @@ pub(crate) fn open_host(
         };
         Ok((url, released, cancelled))
     })();
+    if first_live && result.is_err() && hosts.live(host) {
+        // A later open must not inherit the live clock of an open that failed.
+        hosts.end_host(host);
+    }
     let checkpoint = hosts.checkpoint(host);
     let done = match result {
         Ok((url, released, cancelled)) => settled_at(checkpoint, url, released, cancelled),

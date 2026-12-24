@@ -28,6 +28,9 @@ final class AVAudioRecorder: AVFoundation.AVAudioRecorder, @unchecked Sendable {
 
   override func record(forDuration duration: TimeInterval) -> Bool {
     limit = duration
+    if UserDefaults.standard.bool(forKey: "rejectStart") { return false }
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(cutoff), name: .init("ReachLimit"), object: nil)
     guard let file,
       let samples = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 48_000),
       let channel = samples.floatChannelData?[0]
@@ -39,6 +42,11 @@ final class AVAudioRecorder: AVFoundation.AVAudioRecorder, @unchecked Sendable {
     guard (try? file.write(from: samples)) != nil else { return false }
     NotificationCenter.default.post(name: .init("VoiceInputWritten"), object: self)
     return true
+  }
+
+  @objc private func cutoff() {
+    precondition(limit == 600)
+    delegate?.audioRecorderDidFinishRecording?(self, successfully: true)
   }
 
   override func stop() {

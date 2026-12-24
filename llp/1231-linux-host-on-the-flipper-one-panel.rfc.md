@@ -4,7 +4,7 @@
 **Status:** Draft, 2026-12-08
 **Systems:** the Linux host (`host/linux`, crate `exact-linux`), the panel monitor and the Notes desktop trial
 **Scope:** The Linux alpha waiver in `rules/DEFERRED.md` covers staged desktop work and focused checks. No beta lane depends on it.
-**Governs:** `host/linux/`, `apps/panel-monitor/`, `loop/tables/units/linux-host.toml`, `loop/tables/units/panel-monitor.toml`
+**Governs:** `host/linux/`, `apps/panel-monitor/`, `loop/tables/units/linux-host.toml`, `loop/tables/units/linux-desktop.toml`, `loop/tables/units/linux-desktop-common-apps.toml`, `loop/tables/units/linux-host-full.toml`, `loop/tables/units/linux-signed-live.toml`, `loop/tables/units/linux-runners.toml`, `loop/tables/units/linux-runners-libraries.toml`, `loop/tables/units/panel-monitor.toml`
 **Related:** LLP 1172.023 (the painted host; step 9, the desktop window); LLP 1211 (the terminal host, whose engine doors this host uses); LLP 1115.001.003 (D3, D4: a device with no pointer); LLP 1015 (exact2's Linux host, whose key map and input cases this host takes); LLP 1177.010 (W1 to W10); LLP 1207 (D8, scope); P1, P9, P11, P12, P13, P18
 
 ## Properties
@@ -149,8 +149,9 @@ These are the system interface's own rules, from its guide to writing an app (`d
     When passive text runs share one layout box, paint the paragraph once.
     Carry ranges in displayed bytes after resolving white space across
     nested runs. A collapsed space keeps the first run that supplied it.
-    Take what layout measured with: the font of the first run, even if its
-    text collapses, and the wrapping and direction of the paragraph
+    Leave out a `display: none` run, as layout does. Take what layout
+    measured with: the font of the first run left, even if its text
+    collapses, and the wrapping and direction of the paragraph
     (`seeded_joined_runs_break_and_scale_like_one_label`).
     Resolve each run's ink and background independently under its inherited
     opacity. Compare the bitmap and replayed commands pixel for pixel

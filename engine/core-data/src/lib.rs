@@ -8,6 +8,8 @@ pub(crate) use alloc::collections::BTreeMap as FastMap;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
 use exact_core::door::CapabilityRecord;
+#[cfg(exact_live_reads)]
+use exact_core::CoreVerdict;
 use exact_core::{CoreFault, Turn};
 use exact_core_eval::{QuestionSite, ResourcePart, Scope, Step, Trap};
 use exact_plan::{FetchesRow, Items, Plan, TypeKind, TypesId, Value};
@@ -79,6 +81,8 @@ impl Retired {
 }
 
 mod book;
+#[cfg(exact_live_reads)]
+pub mod feeds;
 pub mod host_facts;
 pub mod kept;
 mod members;
@@ -317,7 +321,7 @@ pub struct Issued {
     pub call: Call,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Default, PartialEq, Eq)]
 enum SampleKind {
     #[default]
     None,
@@ -326,6 +330,7 @@ enum SampleKind {
     HostFact,
     Poll(usize),
     Account,
+    Stream(core::cell::Cell<u64>),
 }
 
 struct Resource {
@@ -383,6 +388,13 @@ impl Asked {
 }
 
 impl Resource {
+    fn stream<const CALLS: bool>(&self) -> Option<&core::cell::Cell<u64>> {
+        match &self.sample {
+            SampleKind::Stream(sequence) if CALLS => Some(sequence),
+            _ => None,
+        }
+    }
+
     fn family(&self) -> Option<&members::Family> {
         self.family.as_deref()?.downcast_ref()
     }
@@ -711,6 +723,8 @@ struct Data<
     terminal_surface: Option<Box<Samples<terminal_surface::Sample, terminal_surface::Project>>>,
     host_facts: Option<Box<Samples<host_facts::HostFacts, host_facts::Project>>>,
     polls: Option<Box<polls::Samples>>,
+    #[cfg(exact_live_reads)]
+    feeds: feeds::Feeds,
     local_slots: usize,
     failure_readers: Vec<usize>,
     mutation_by_slot: FastMap<exact_plan::SlotsId, usize>,
@@ -789,6 +803,8 @@ struct Prepared<const F: usize> {
     sends: Vec<(Capability, Target, Work)>,
     mutations: BTreeMap<usize, mutations::Mutation<F>>,
     refresh_writers: BTreeMap<usize, usize>,
+    #[cfg(exact_live_reads)]
+    write_ended: bool,
 }
 
 impl<const F: usize> Prepared<F> {
@@ -975,12 +991,27 @@ impl<
         self.next = prepared.next;
         self.member_rows = prepared.member_rows;
         self.sent = prepared.sent;
+        #[cfg(exact_live_reads)]
+        if prepared.write_ended || !prepared.sends.is_empty() {
+            let rows = &self.resources;
+            self.feeds.wrote(
+                prepared.sends.is_empty(),
+                |i| rows[i].held.active.is_some(),
+                now,
+            );
+        }
         for q in prepared.changes {
+            #[cfg(exact_live_reads)]
+            self.feeds.settled(q.index, &q.question, now);
             if let Question::Reuse { args } = q.question {
                 self.resources[q.index].held.asked = Some(args);
                 continue;
             }
             let row = &mut self.resources[q.index];
+            if let Some(sequence) = row.stream::<CALLS>() {
+                sequence.set(0);
+                row.held.answered = None;
+            }
             row.held.active = q.cap;
             row.held.in_flight_http = q.http;
             row.held.closed = matches!(&q.question, Question::Close | Question::Unmount(_));
@@ -1105,12 +1136,16 @@ fn lower<
         .rev()
         .map(|(i, s)| (s.name.0, i))
         .collect();
-    let poll_by_source: FastMap<u32, usize> = plan
+    // A local stream can have an argument named "poll".
+    let stream = |m: &exact_plan::ModulesRow| CALLS && plan.str(m.package).starts_with("local/");
+    let live_by_source: FastMap<u32, usize> = plan
         .modules
         .iter()
         .enumerate()
         .rev()
-        .filter(|(_, m)| m.live && !m.send && plan.str(m.substitute).contains("\"poll\""))
+        .filter(|(_, m)| {
+            m.live && !m.send && (stream(m) || plan.str(m.substitute).contains("\"poll\""))
+        })
         .map(|(i, m)| (plan.sources[m.source.0 as usize].name.0, i))
         .collect();
     let mut page_views = (PAGINATED && !plan.resource_pages.is_empty())
@@ -1144,14 +1179,15 @@ fn lower<
         let sampled_surface = source == "exactSurface" && terminal_surface.is_some();
         let sampled_host =
             !sampled_surface && host_facts.is_some() && host_facts::is_host_resource(source);
-        let sampled_poll = (!sampled_viewport && !sampled_surface && !sampled_host)
-            .then(|| poll_by_source.get(&row.source.0).map(|&i| &plan.modules[i]))
+        let live = (!sampled_viewport && !sampled_surface && !sampled_host)
+            .then(|| live_by_source.get(&row.source.0).map(|&i| &plan.modules[i]))
             .flatten();
+        let streamed = live.is_some_and(stream);
         let sampled = matches!(source, "exactGeometry" | "exactNativeChain")
             || sampled_viewport
             || sampled_surface
             || sampled_host
-            || sampled_poll.is_some();
+            || live.is_some() && !streamed;
         if sampled && pages.is_some() {
             return Err(format!("declare {name} over a request source"));
         }
@@ -1180,7 +1216,14 @@ fn lower<
             }
             Samples::register(&mut host_samples, index, facts, project);
             SampleKind::HostFact
-        } else if let Some(module) = sampled_poll {
+        } else if streamed {
+            if each.is_some() || pages.is_some() {
+                return Err(format!(
+                    "declare {name} over a stream without `pages` or `for`"
+                ));
+            }
+            SampleKind::Stream(Default::default())
+        } else if let Some(module) = live {
             if each.is_some() {
                 return Err(format!("declare a scalar polled resource for {name}"));
             }
@@ -1280,6 +1323,15 @@ fn lower<
         });
     }
     let sends = if SENDS { &plan.mutations[..] } else { &[] };
+    #[cfg(exact_live_reads)]
+    let mut feeds = feeds::Feeds::default();
+    #[cfg(exact_live_reads)]
+    for (index, row) in plan.resources.iter().enumerate() {
+        let source = source_by_name[&row.source.0] as u32;
+        if plan.is_live(exact_plan::SourcesId(source)) && row.each.len == 0 {
+            feeds.register(index);
+        }
+    }
     Ok(Box::new(Data::<
         SENDS,
         CALLS,
@@ -1294,6 +1346,8 @@ fn lower<
         terminal_surface: term_samples,
         host_facts: host_samples,
         polls: poll_samples,
+        #[cfg(exact_live_reads)]
+        feeds,
         resources,
         local_slots: plan.slots.len(),
         failure_readers,

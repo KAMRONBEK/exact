@@ -9,7 +9,6 @@ import android.text.style.MetricAffectingSpan
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.TreeMap
-import kotlin.math.ceil
 
 internal const val INLINE_PARAGRAPHS = true
 
@@ -34,11 +33,11 @@ internal class PlanTextMeasurer(density: Float, fonts: ExactFontRegistry?, shape
             return
         }
         val paint = paintFor(fontSize, fontWeight, fontFamily, italic, tabularNums, spacingDp)
-        val width = if (maxWidth.isFinite()) ceil(maxWidth * density).toInt() else Int.MAX_VALUE
         val styled = styledText(text, runs)
+        val width = offerPx(maxWidth, styled, paint)
         val linePaint = if (FONT_LINES && lineHeight == 0f) linePaint(styled, paint) else null
         val pitch = linePaint?.normalLine(density) ?: lineHeight
-        measureLines(styled, paint, width, pitch, maxLines, out, linePaint ?: paint)
+        measureLines(styled, paint, width, pitch, maxLines, out, linePaint ?: paint, isMinContent(maxWidth))
     }
 
     // Runs that agree on a normal line share it.
@@ -92,16 +91,16 @@ internal class InlineStyle(val style: LabelPaint, private val background: Int = 
  * Each leaf comes with the nearest background inside the paragraph, whose own box paints the rest.
  */
 internal fun SceneState.textRuns(
-    node: SceneNode, accessible: Boolean, covered: Boolean = false, background: Int = 0, visit: (SceneNode, Int) -> Unit,
+    node: SceneNode, accessible: Boolean, background: Int = 0, visit: (SceneNode, Int) -> Unit,
 ) {
-    if (node.kind != KIND_TEXT || (node.isCovered && !covered) || (accessible && (node.isAxHidden || node.inert))) return
+    if (node.kind != KIND_TEXT || node.isCovered || (accessible && (node.isAxHidden || node.inert))) return
     if (node.children.isEmpty()) {
         if (node.text.isNotEmpty()) visit(node, background)
         return
     }
     for (id in if (PAINT_ORDER) node.readingChildren else node.children) {
         val run = nodes[id] ?: continue
-        textRuns(run, accessible, covered, if (run.bgColor ushr 24 != 0) run.bgColor else background, visit)
+        textRuns(run, accessible, if (run.bgColor ushr 24 != 0) run.bgColor else background, visit)
     }
 }
 
@@ -121,13 +120,13 @@ private fun SceneState.paintsRuns(node: SceneNode): Boolean {
 
 /**
  * Each run's background under the UTF-8 offset where the run ends in the glyphs' source, or null
- * when none is painted. That source also holds the covered runs.
+ * when none is painted.
  */
 internal fun SceneState.runBackgrounds(paragraph: SceneNode): TreeMap<Int, Int>? {
     if (!paintsRuns(paragraph)) return null
     val ends = TreeMap<Int, Int>()
     var end = 0
-    textRuns(paragraph, accessible = false, covered = true) { run, background ->
+    textRuns(paragraph, accessible = false) { run, background ->
         end += run.text.encodeToByteArray().size
         ends[end] = background
     }

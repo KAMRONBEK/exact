@@ -4,6 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
+import {countDoors} from './route-loading/literal-browser.mjs';
 import {webPublisher} from './support/browser.mjs';
 
 function exercise(fixture, run) {
@@ -54,7 +55,23 @@ async function exerciseSource(source, builds, run, manifest = edits) {
 }
 
 test('a button moves a keyed stack without a navigate handler and Back restores input', async () => {
-  const source = `routes nav:
+  const pages = [`        column navigationKey=visit.id.toString() testId=visit.name:
+          if visit.name == "home":
+            button press=add:
+              text \`Count \${count}\`
+            button "Open" press=open
+          else:
+            text "About"
+`, `        if visit.name == "home":
+          column navigationKey=visit.id.toString() testId="home":
+            button press=add:
+              text \`Count \${count}\`
+            button "Open" press=open
+        else:
+          column navigationKey=visit.id.toString():
+            text "About"
+`];
+  for (const panes of pages) await exerciseSource(`routes nav:
   home "/" render=build
   about "/about" render=build
   notfound render=build
@@ -67,15 +84,7 @@ component App:
   view:
     main navigationKey=top(nav).id.toString():
       for visit in stack(nav) key=visit.id:
-        column navigationKey=visit.id.toString() testId=visit.name:
-          if visit.name == "home":
-            button press=add:
-              text \`Count \${count}\`
-            button "Open" press=open
-          else:
-            text "About"
-`;
-  await exerciseSource(source, [[], ['--dev']], async (page, {click, show}) => {
+${panes}`, [[], ['--dev']], async (page, {click, show}) => {
     await page.goto('https://app.test/');
     await click('Count 0');
     await click('Open');
@@ -88,6 +97,31 @@ component App:
     await page.waitForURL('https://app.test/');
     await click('Count 1');
     await show('Count 2');
+  });
+}, 20000);
+
+test('the selected tab receives clicks and restores focus inside its page', async () => {
+  await exercise('tab-outlet', async (page, {click, show}) => {
+    await page.goto('https://app.test/');
+    await page.getByRole('link', {name:'More'}).click();
+    const about = page.getByRole('heading', {name:'About'}).and(page.locator(':focus'));
+    await about.waitFor();
+    // With no saved control, traversal falls back to the page heading.
+    await page.evaluate(() => document.activeElement.blur());
+    await page.goBack();
+    await page.getByRole('link', {name:'More'}).and(page.locator(':focus')).waitFor();
+    await page.goForward();
+    await about.waitFor();
+    await click('Ask');
+    await click('Close');
+    await page.getByRole('dialog').waitFor({state:'hidden'});
+    await page.getByRole('tab', {name:'Search'}).click();
+    await show('Find');
+    expect(await page.getByText('About', {exact:true}).isVisible()).toBe(false);
+    await page.goBack();
+    await show('About');
+    await page.goForward();
+    await show('Find');
   });
 }, 20000);
 
@@ -579,19 +613,23 @@ test('a detached root cannot run a queued failure handler', async () => {
   });
 }, 30000);
 
+async function signIn(page, show) {
+  let login = 0;
+  await page.route('https://app.test/auth/session', route => route.fulfill({
+    json:{state:'signed-in', subject:'reader' + ++login, error:''},
+    headers:{'Cache-Control':'no-store', 'Exact-Login':'a'.repeat(22) + login},
+  }));
+  await page.goto('https://app.test/');
+  await show('reader1');
+}
+
 test('a new login discards queued failures from the previous login', async () => {
   const manifest = JSON.parse(readFileSync(new URL('./auth-cookie/app.json', import.meta.url)));
   const source = 'type Account = { state: string, subject: string, error: string }\n' +
     invalidSave().replace('  state handled', '  resource account = exactAccount() as shape Account\n  state handled') +
     '      text account.subject\n';
   await exerciseSource(source, [['--dev']], async (page, {show}) => {
-    let login = 0;
-    await page.route('https://app.test/auth/session', route => route.fulfill({
-      json:{state:'signed-in', subject:'reader' + ++login, error:''},
-      headers:{'Cache-Control':'no-store', 'Exact-Login':'a'.repeat(22) + login},
-    }));
-    await page.goto('https://app.test/');
-    await show('reader1');
+    await signIn(page, show);
     expect(await page.evaluate(() => {
       document.querySelector('button').click();
       const queued = document.querySelector('[data-testid=status]').textContent;
@@ -764,6 +802,83 @@ component App:
   });
 }, 30000);
 
+test('a split route uses its own list arguments after request navigation', async () => {
+  const source = `routes nav:
+  home "/" render=request
+  other "/other" render=request
+  notfound render=build
+component App:
+  state n = 0
+  action add:
+    n = n + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      button "Add" press=add
+      if top(nav).name == "home":
+        link "Other" href="/other"
+        Badge(paths=["First path", "First end"], count=n)
+        Badge(paths=["First path", "First end"], count=n)
+      else:
+        link "Home" href="/"
+        Badge(paths=["Second path", "Second end"], count=n)
+        Badge(paths=["Second path", "Second end"], count=n)
+
+component Badge(paths: string[], count: number):
+  view:
+    text \`\${first(paths) ?? ""} \${count}\`
+`;
+  await exerciseSource(source, [[]], async (page, {click}) => {
+    await page.addInitScript(countDoors);
+    await page.goto('https://app.test/');
+    await page.waitForFunction(() => self.doors > 0);
+    const follow = async (link, back) => {
+      await page.getByRole('link', {name:link}).click();
+      await page.getByRole('link', {name:back}).waitFor();
+    };
+    await follow('Other', 'Home');
+    await click('Add');
+    expect(await page.getByText('Second path 1', {exact:true}).count()).toBe(2);
+    await follow('Home', 'Other');
+    expect(await page.getByText('First path 1', {exact:true}).count()).toBe(2);
+  });
+}, 30000);
+
+test('a split route reads the fields kept for each folded derive', async () => {
+  const source = `type Pair = { a: string, b: string }
+type Book = { pair: Pair, content: string }
+routes nav:
+  home "/" render=build
+  other "/other" render=build
+  notfound render=build
+component App:
+  state n = 0
+  derive book = Book(pair=Pair(a="First", b="Second"), content="${'x'.repeat(1250)}")
+  derive d0 = book.pair
+  derive d1 = d0
+  action add:
+    n = n + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      button \`\${d0.a} \${n}\` press=add
+      if top(nav).name == "home":
+        link d0.a href=path("other")
+      elif top(nav).name == "other":
+        text \`\${d1.b} \${n}\` testId="other"
+`;
+  await exerciseSource(source, [[]], async (page, {click, show}) => {
+    await page.goto('https://app.test/');
+    await page.getByRole('link', {name: 'First'}).click();
+    await page.getByTestId('other').waitFor();
+    await click('First 0');
+    await show('First 1');
+    expect(await page.getByTestId('other').innerText()).toBe('Second 1');
+  });
+}, 30000);
+
 test('a split route refuses non-finite arithmetic in a failure handler', async () => {
   // The second handler marks the end of the first attempt and makes the retry finite.
   const source = `routes nav:
@@ -850,3 +965,402 @@ component Amount(value: number, edit: action(number)):
     await show('Amount 3');
   });
 }, 20000);
+
+test('only the sending editor observes a save after closing and reopening', () =>
+  exercise('conditional-editor', async (page, {click, edit}) => {
+    await page.addInitScript(() => {
+      window.saves = [];
+      window.fetch = (url, {signal, body}) => new Promise(resolve => {
+        saves.push({signal, title:JSON.parse(body).title, answer(status, ok) {
+          resolve(Response.json({ok}, {status}));
+        }});
+      });
+    });
+    const title = edit('Title');
+    const status = page.getByTestId('status');
+    const save = async text => {
+      await title.fill(text);
+      await click('Save');
+      expect(await status.textContent()).toBe('true|false|empty');
+    };
+    const reopen = async () => {
+      await click('Edit');
+      expect(await title.count()).toBe(0);
+      await click('Edit');
+      expect(await title.inputValue()).toBe('');
+      expect(await status.textContent()).toBe('false|false|empty');
+    };
+    for (const success of [true, false]) {
+      await page.goto('https://app.test/');
+      await save('A');
+      await reopen();
+      await save('B');
+      expect(await page.evaluate(() => saves.map(s => [s.title, s.signal.aborted])))
+        .toEqual([['A', false], ['B', false]]);
+      await page.evaluate(success => saves[0].answer(success ? 200 : 500, true), success);
+      expect(await title.inputValue()).toBe('B');
+      expect(await status.textContent()).toBe('true|false|empty');
+      await page.evaluate(success => saves[1].answer(success ? 500 : 200, true), success);
+      if (success) {
+        expect(await title.inputValue()).toBe('retry');
+        expect(await status.textContent()).toBe('false|true|empty');
+        await reopen();
+      } else {
+        expect(await title.count()).toBe(0);
+        await click('Edit');
+      }
+      await save('C');
+      await page.evaluate(() => saves[2].answer(200, false));
+      expect(await status.textContent()).toBe('false|false|false');
+      await reopen();
+      await save('D');
+      await click('Clear');
+      expect(await page.evaluate(() => saves[3].signal.aborted)).toBe(true);
+      expect(await status.textContent()).toBe('false|false|empty');
+    }
+  }), 30000);
+
+const editor = readFileSync(new URL('./routes/conditional-editor.contract', import.meta.url), 'utf8');
+
+test('a conditional editor preserves the last root writer’s refresh on cancellation', async () => {
+  const source = `source read() -> string:
+  url "https://save.example/list"
+source write(title: string) -> string:
+  url "https://save.example/{title}"
+  method "POST"
+component App:
+  resource latest = read() as shape string
+  mutation first as shape string refreshes latest
+  mutation last as shape string refreshes latest
+  state open = true
+  action sendBoth:
+    send first = write("first")
+    send last = write("last")
+  action cancel:
+    last = none
+  view:
+    column:
+      button "Send" press=sendBoth
+      button "Cancel" press=cancel
+      text latest
+      if open:
+        Editor()
+component Editor:
+  mutation saved as shape string
+  action save:
+    send saved = write("editor")
+  view:
+    button "Save" press=save
+`;
+  await exerciseSource(source, [['--dev']], async page => {
+    await page.route('https://save.example/**', () => {});
+    await page.goto('https://app.test/');
+    expect(await page.evaluate(() => {
+      const {exact} = document.body;
+      const [send, cancel] = document.querySelectorAll('button');
+      exact.deliver(exact.capabilities[0], {status:200, body:'"initial"'});
+      send.click();
+      exact.deliver(exact.capabilities[1], {status:500, body:''});
+      const before = exact.work.length;
+      cancel.click();
+      return [before, exact.cancelled, exact.work.map(w => new URL(w.url).pathname)];
+    })).toEqual([3, [3], ['/list', '/first', '/last', '/list']]);
+  });
+}, 30000);
+
+test('an editor reads its list again after it cancels its save', async () => {
+  const source = `source read() -> string:
+  url "https://save.example/list"
+source write(title: string) -> string:
+  url "https://save.example/{title}"
+  method "POST"
+component App:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" press=toggle
+      if open:
+        Editor()
+component Editor:
+  resource latest = read() as shape string
+  mutation saved as shape string refreshes latest
+  action save:
+    send saved = write("editor")
+  action clear:
+    saved = none
+  view:
+    column:
+      button "Save" press=save
+      button "Clear" press=clear
+      text latest
+`;
+  await exerciseSource(source, [['--dev']], async page => {
+    await page.route('https://save.example/**', () => {});
+    await page.goto('https://app.test/');
+    expect(await page.evaluate(() => {
+      const {exact} = document.body;
+      const press = i => document.querySelectorAll('button')[i].click();
+      const cancel = () => {
+        press(1);
+        press(2);
+      };
+      cancel();
+      press(0);
+      press(0);
+      cancel();
+      return exact.work.map(w => new URL(w.url).pathname);
+    })).toEqual(['/list', '/editor', '/list', '/list', '/editor', '/list']);
+  });
+}, 30000);
+
+test('parallel replies from the previous editor leave pending and failed saves alone', async () => {
+  const source = editor.replace('Reply then done', 'Reply parallel').replace('disabled=pending(saved) ', '');
+  await exerciseSource(source, [['--dev']], async page => {
+    await page.route('https://example.invalid/**', () => {});
+    await page.goto('https://app.test/');
+    expect(await page.evaluate(() => {
+      const {exact} = document.body;
+      const [edit, save] = document.querySelectorAll('button');
+      save.click();
+      save.click();
+      edit.click();
+      edit.click();
+      document.querySelectorAll('button')[1].click();
+      const reply = (index, status) => {
+        exact.deliver(exact.capabilities[index], {status, body:'{"ok":true}'});
+        return [document.querySelector('[data-testid=status]').textContent, document.querySelector('input').value];
+      };
+      return [reply(0, 500), reply(2, 500), reply(1, 200)];
+    })).toEqual([['true|false|empty', ''], ['false|true|empty', 'retry'], ['false|true|empty', 'retry']]);
+  });
+}, 30000);
+
+test('a detached queued header failure lets the next editor send without running the old handler', async () => {
+  const source = editor.replace('Reply then done', 'Reply queue then done')
+    .replace('    body json', '    header "X-Title" "{title}"\n    body json')
+    .replace('    send saved = store.save(title)', `    send saved = store.save(title)
+    if title == "A":
+      send saved = store.save("bad\\nheader")`);
+  await exerciseSource(source, [['--dev']], async (page, {click, edit}) => {
+    await page.route('https://example.invalid/**', () => {});
+    await page.goto('https://app.test/');
+    await edit('Title').fill('A');
+    await click('Save');
+    await click('Edit');
+    await click('Edit');
+    await edit('Title').fill('B');
+    await click('Save');
+    expect(await page.evaluate(() => {
+      const {exact} = document.body;
+      const before = exact.work.length;
+      exact.deliver(exact.capabilities[0], {status:200, body:'{"ok":true}'});
+      const titles = exact.work.map(w => new Headers(w.headers).get('X-Title'));
+      return [before, titles, document.querySelector('[data-testid=status]').textContent];
+    })).toEqual([1, ['A', 'B'], 'true|false|empty']);
+    expect(await edit('Title').inputValue()).toBe('B');
+  });
+}, 30000);
+
+for (const [build, flags] of [['release', []], ['development', ['--dev']]]) {
+  for (const initiallyOpen of [true, false]) {
+    const state = initiallyOpen ? 'already detached' : 'still pending';
+    test(`login resets an editor whose save is ${state} in ${build}`, async () => {
+      const manifest = JSON.parse(readFileSync(new URL('./auth-cookie/app.json', import.meta.url)));
+      const source = 'type Account = { state: string, subject: string, error: string }\n' +
+        editor.replace('  state editing = true', `  resource account = exactAccount() as shape Account\n  state editing = ${initiallyOpen}`)
+          .replace('      if editing:', '      text account.subject\n      if editing:');
+      await exerciseSource(source, [flags], async (page, {click, show}) => {
+        await page.route('https://example.invalid/**', () => {});
+        await signIn(page, show);
+        if (!initiallyOpen) await click('Edit');
+        await click('Save');
+        const status = page.getByTestId('status');
+        expect(await status.textContent()).toBe('true|false|empty');
+        if (initiallyOpen) {
+          await click('Edit');
+          await click('Edit');
+          expect(await status.textContent()).toBe('false|false|empty');
+        }
+        await page.evaluate(() => {
+          dispatchEvent(new PageTransitionEvent('pagehide', {persisted:true}));
+          dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}));
+        });
+        await show('reader2');
+        expect(await status.count()).toBe(initiallyOpen ? 1 : 0);
+        if (!initiallyOpen) await click('Edit');
+        expect(await status.textContent()).toBe('false|false|empty');
+      }, manifest);
+    }, 30000);
+  }
+
+  for (const owner of ['root', 'conditional']) {
+    for (const {problem, header, handler} of [
+      {problem:'an invalid header', header:true},
+      {problem:'an invalid header with a handler', header:true, handler:true},
+      {problem:'a refused width'},
+    ]) {
+      test(`${owner} queue sends B after ${problem} in ${build}`, async () => {
+        const requests = [];
+        const first = Promise.withResolvers();
+        const second = Promise.withResolvers();
+        const server = Bun.serve({hostname:'127.0.0.1', port:0, async fetch(request) {
+          const title = request.headers.get('X-Title') ?? (await request.json()).title;
+          requests.push(title);
+          if (title === 'A') {
+            await first.promise;
+            return Response.json(header ? 24 : -1);
+          }
+          await second.promise;
+          return Response.json(42);
+        }});
+        const child = `  state editing = true
+  action toggle:
+    editing = !editing
+  view:
+    column:
+      button "Edit" press=toggle
+      if editing:
+        Editor()
+component Editor:
+`;
+        const source = `api store:
+  url "${server.url.origin}"
+  source save(title: string) -> number:
+    post "/notes"
+    body json${header ? '\n    header "X-Title" "{title}"' : ''}
+component App:
+${owner === 'conditional' ? child : ''}  state handled = 0
+  mutation saved as shape number queue${handler ? '\n    on failed(e):\n      handled = handled + 1' : ''}
+  action first:
+    send saved = store.save("A")${header ? '\n    send saved = store.save("bad\\nheader")' : ''}
+  action second:
+    send saved = store.save("B")
+  view:
+    column:
+      button "Save A" press=first
+      button "Save B" press=second
+      text handled.toString() testId="handled"
+      text \`\${pending(saved)}|\${failed(saved)}|\${match saved { case some(v) => v, case none => 0 }}\` width=(match saved { case some(v) => v, case none => 20 })
+`;
+        try {
+          await exerciseSource(source, [flags], async (page, {serve, click, show}) => {
+            await page.route(server.url.origin + '/**', route =>
+              route.request().method() === 'POST' ? route.continue() : serve(route));
+            await page.goto(server.url.href);
+            await click('Save A');
+            if (header && owner === 'conditional') {
+              await click('Edit');
+              await click('Edit');
+            }
+            await click('Save B');
+            await show('true|false|0');
+            const sendingB = page.waitForRequest(request => request.method() === 'POST' &&
+              (request.headers()['x-title'] ?? request.postDataJSON().title) === 'B');
+            first.resolve();
+            await sendingB;
+            const previous = header && owner === 'root' ? 24 : 0;
+            await show(`true|false|${previous}`);
+            expect(await page.getByTestId('handled').textContent()).toBe(handler && owner === 'root' ? '1' : '0');
+            second.resolve();
+            await show('false|false|42');
+            expect(requests).toEqual(['A', 'B']);
+            if (header) {
+              await click('Save A');
+              await show('false|true|24');
+              expect(requests).toEqual(['A', 'B', 'A']);
+            }
+          });
+        } finally {
+          first.resolve();
+          second.resolve();
+          server.stop(true);
+        }
+      }, 30000);
+    }
+  }
+}
+
+test('retiring an editor drops deferred handlers and keeps outstanding saves bounded', async () => {
+  await exerciseSource(editor, [['--dev']], async page => {
+    await page.route('https://example.invalid/**', () => {});
+    await page.goto('https://app.test/');
+    expect(await page.evaluate(() => {
+      const {exact} = document.body;
+      exact.deferLanding = true;
+      const press = name => [...document.querySelectorAll('button')].find(b => b.textContent === name).click();
+      const reopen = () => { press('Edit'); press('Edit'); };
+      const reply = (i, status) => exact.deliver(exact.capabilities[i], {status, body:'{"ok":true}'});
+      for (const [i, status] of [200, 500].entries()) {
+        press('Save');
+        reply(i, status);
+        reopen();
+        exact.land();
+      }
+      const title = document.querySelector('input').value;
+      for (let i = 0; i < 64; i++) {
+        press('Save');
+        reopen();
+      }
+      press('Save');
+      const limit = exact.verdict;
+      const first = reply(2, 200);
+      press('Save');
+      const accepted = exact.verdict;
+      press('Clear');
+      return [title, limit, first, accepted, exact.work.length, exact.cancelled, reply(2, 200)];
+    })).toEqual(['', 'CommitRefused', 'Accepted', 'Accepted', 67, [67], 'Consumed']);
+  });
+}, 30000);
+
+test('a queued save keeps its position and refreshes the reopened editor', async () => {
+  const source = `source read() -> string:
+  url "https://save.example/list"
+source write(title: string) -> string:
+  url "https://save.example/{title}"
+  method "POST"
+component App:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" press=toggle
+      if open:
+        Editor()
+component Editor:
+  resource latest = read() as shape string
+  mutation saved as shape string queue refreshes latest
+  action save:
+    send saved = write("first")
+    send saved = write("second")
+  view:
+    column:
+      button "Save" press=save
+      text \`\${latest}|\${pending(saved)}|\${match saved { case some(v) => v, case none => "" }}\` testId="status"
+`;
+  await exerciseSource(source, [['--dev']], async page => {
+    await page.route('https://save.example/**', () => {});
+    await page.goto('https://app.test/');
+    expect(await page.evaluate(() => {
+      const {exact} = document.body;
+      const [toggle, save] = document.querySelectorAll('button');
+      const status = () => document.querySelector('[data-testid=status]').textContent;
+      const reply = (i, value) => exact.deliver(exact.capabilities[i], {status:200, body:JSON.stringify(value)});
+      save.click();
+      toggle.click();
+      toggle.click();
+      const clean = status();
+      document.querySelectorAll('button')[1].click();
+      reply(1, 'old');
+      reply(3, 'refreshed');
+      const first = status();
+      reply(4, 'old');
+      const second = status();
+      reply(6, 'current');
+      return [clean, first, second, status(), exact.work.map(w => new URL(w.url).pathname)];
+    })).toEqual(['|false|', 'refreshed|true|', 'refreshed|true|', 'refreshed|true|current',
+      ['/list', '/first', '/list', '/list', '/second', '/list', '/first', '/list', '/second']]);
+  });
+}, 30000);

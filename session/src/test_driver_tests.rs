@@ -31,8 +31,12 @@ mod controls_tests;
 mod defer_send_tests;
 #[path = "test_driver_tests/expect_no_failures_tests.rs"]
 mod expect_no_failures_tests;
+#[path = "test_driver_tests/live_read_tests.rs"]
+mod live_read_tests;
 #[path = "test_driver_tests/menu_tests.rs"]
 mod menu_tests;
+#[path = "test_driver_tests/off_screen_tests.rs"]
+mod off_screen_tests;
 #[path = "test_driver_tests/source_error_code_tests.rs"]
 mod source_error_code_tests;
 #[path = "test_driver_tests/state_literal_tests.rs"]
@@ -54,6 +58,8 @@ mod authored_scroll_tests;
 mod refusal_tests;
 #[path = "test_driver_tests/select_text_tests.rs"]
 mod select_text_tests;
+#[path = "test_driver_tests/setting_address_tests.rs"]
+mod setting_address_tests;
 #[path = "test_driver_tests/toggle_tap_tests.rs"]
 mod toggle_tap_tests;
 
@@ -820,7 +826,7 @@ fn hostless_test_runs_type_and_request_assertions_on_notes() {
         "apps/notes tests must pass under exact test: {:?}",
         outcome.findings
     );
-    assert_eq!(outcome.text, "4 tests, 0 failed");
+    assert_eq!(outcome.text, "5 tests, 0 failed");
 }
 
 #[test]

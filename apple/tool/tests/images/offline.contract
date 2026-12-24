@@ -1,0 +1,15 @@
+component App:
+  state review = true
+  state status = ""
+  action loaded:
+    status = "Cover ready"
+  action missing(reason: string):
+    status = reason
+  action library:
+    review = false
+  view:
+    column:
+      image "https://cards.example/cover.png" loading=(review ? "only-if-cached" : "eager") width=80 height=80 alt="Deck cover" testId="card" background-color="-exact-fill"
+        load=loaded error=missing
+      text status
+      button "Open library" press=library testId="open"

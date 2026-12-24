@@ -18,3 +18,12 @@ flex-intrinsic-keywords	Row Width MinContent 83 XXX X shrink 0 Start	2 width 211
 flex-intrinsic-keywords	Row Width MinContent 83 XXX X shrink 0 Stretch	2 width 2112 3392
 flex-intrinsic-keywords	Row Width MinContent 83 XXX X shrink 4 Start	2 width 2112 3392
 flex-intrinsic-keywords	Row Width MinContent 83 XXX X shrink 4 Stretch	2 width 2112 3392
+flex-intrinsic-keywords	nested Width MaxContent 1 definite false grow 0	0 height 640 1920
+flex-intrinsic-keywords	nested Width MaxContent 1 definite false grow 4	0 height 640 1920
+flex-intrinsic-keywords	nested Width MaxContent 1 definite true grow 4	0 height 640 1920
+flex-intrinsic-keywords	nested Width MaxContent 49 definite false grow 0	0 height 640 1920
+flex-intrinsic-keywords	nested Width MaxContent 49 definite false grow 4	0 height 640 1920
+flex-intrinsic-keywords	nested Width MaxContent 49 definite true grow 4	0 height 640 1920
+flex-intrinsic-keywords	nested Width MinContent 153 definite false grow 0	0 height 1920 640
+flex-intrinsic-keywords	nested Width MinContent 153 definite false grow 4	0 height 1920 640
+flex-intrinsic-keywords	nested Width MinContent 153 definite true grow 4	0 height 1920 640

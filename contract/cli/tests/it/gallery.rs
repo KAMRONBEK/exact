@@ -32,9 +32,10 @@ component Card:
   slot
   parts:
     surface: paint
+  derive fieldID = localId("field")
   view:
     column part="surface" class=(tone == "quiet" ? Quiet : Plain) opacity=(compact ? 0.5 : 1) press=press role="button":
-      text label
+      input value=label aria-label=label id=fieldID
       children
 
 component Needs:

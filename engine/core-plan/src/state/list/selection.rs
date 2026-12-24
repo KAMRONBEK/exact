@@ -79,6 +79,22 @@ impl Binding {
     }
 }
 
+/// Map an old position through the retained runs of a pending membership edit.
+/// With no runs, gaps between fresh rows retain their previous positions.
+fn retained_position(i: usize, edit: &exact_core_regions::template::Occurrences) -> Option<usize> {
+    if let Some(runs) = &edit.runs {
+        return runs
+            .iter()
+            .find_map(|&(old, new, len)| (old..old + len).contains(&i).then(|| new + (i - old)));
+    }
+    (i < edit.len
+        && edit
+            .keyed
+            .binary_search_by_key(&i, |(pos, _)| *pos)
+            .is_err())
+    .then_some(i)
+}
+
 fn keys(value: &Value) -> Option<&[Value]> {
     match value {
         Value::Option(Some(inner)) => keys(inner),
@@ -330,7 +346,7 @@ impl data::Staging<'_> {
                     )
                 })
             })?;
-            let retained = |id: &str| index.as_ref()?.retained_position(id, &found);
+            let retained = |id: &str| retained_position(index.as_ref()?.position(id)?, &found);
             let origin = read(anchor).as_str().unwrap_or_default();
             let mut anchored = origin.is_empty() || retained(origin).is_some();
             let mut wanted: BTreeMap<_, _> = values

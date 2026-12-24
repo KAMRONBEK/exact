@@ -293,10 +293,10 @@ private fun parseStrictDouble(text: String): Double? {
  * Parse and validate a space-separated `navigationDetent` list using the exact ascending-order
  * rules from `kernel/schema/src/detents.rs`. An empty list resolves to `[SheetDetent.FitContent]`.
  */
-internal fun parseSheetDetents(raw: String): List<SheetDetent> {
+internal fun parseSheetDetents(raw: String, ordered: Boolean = true): List<SheetDetent> {
     val words = raw.split(' ').filter { it.isNotEmpty() }
     if (words.isEmpty()) return listOf(SheetDetent.FitContent)
-    if (words.contains("fit-content") &&
+    if (ordered && words.contains("fit-content") &&
         !(words.size == 1 && words[0] == "fit-content") &&
         !(words.size == 2 && words[0] == "fit-content" && words[1] == "large")
     ) {
@@ -308,7 +308,7 @@ internal fun parseSheetDetents(raw: String): List<SheetDetent> {
     var sawLarge = false
 
     fun recordOrdered(share: Boolean, height: Double, word: String) {
-        if (lastKindShare != null && (lastKindShare != share || height <= lastHeight)) {
+        if (ordered && lastKindShare != null && (lastKindShare != share || height <= lastHeight)) {
             throw IllegalArgumentException("invalid navigationDetent order: $word")
         }
         lastKindShare = share
@@ -316,7 +316,7 @@ internal fun parseSheetDetents(raw: String): List<SheetDetent> {
     }
 
     for (word in words) {
-        if (sawLarge) {
+        if (ordered && sawLarge) {
             throw IllegalArgumentException("invalid navigationDetent order: $word")
         }
         when (word) {
@@ -412,6 +412,30 @@ internal fun clampDragHeightPx(
     }
 }
 
+internal fun resolveSheetAvailSize(activity: Activity, backdrop: FrameLayout?, insetsApplied: Boolean): Pair<Int, Int> {
+    val dm = activity.resources.displayMetrics
+    val host = readHostSheetBoundsAndInsets(activity, backdrop, insetsApplied)
+    val availW = resolveSheetAvailableWidthPx(
+        backdropWidthPx = backdrop?.width ?: 0,
+        backdropPaddingLeftPx = backdrop?.paddingLeft ?: 0,
+        backdropPaddingRightPx = backdrop?.paddingRight ?: 0,
+        hostWidthPx = host[0],
+        hostInsetLeftPx = host[2],
+        hostInsetRightPx = host[4],
+        displayWidthPx = dm.widthPixels,
+    )
+    val availH = resolveSheetAvailableHeightPx(
+        backdropHeightPx = backdrop?.height ?: 0,
+        backdropPaddingTopPx = backdrop?.paddingTop ?: 0,
+        backdropPaddingBottomPx = backdrop?.paddingBottom ?: 0,
+        hostHeightPx = host[1],
+        hostInsetTopPx = host[3],
+        hostInsetBottomPx = host[5],
+        displayHeightPx = dm.heightPixels,
+    )
+    return availW to availH
+}
+
 /**
  * Pure per-sheet detent and grabber state machine (`P9`, `P12`).
  * Preserves the user's selected detent across unrelated scene revisions and updates cleanly
@@ -421,12 +445,14 @@ internal class SheetDetentState {
     private var appliedRaw: String? = null
     private var reportedWidth = 0
     private var reportedHeight = 0
+    private var routed = false
     var detents: List<SheetDetent> = listOf(SheetDetent.FitContent)
         private set
     var implicitDefault: Boolean = true
         private set
     var selectedIndex: Int = 0
         private set
+    val selected: SheetDetent get() = detents[selectedIndex]
     var grabberMode: Int = GRABBER_AUTO
         private set
     var canDismiss: Boolean = false
@@ -437,7 +463,7 @@ internal class SheetDetentState {
             (grabberMode == GRABBER_AUTO && (detents.size > 1 || implicitDefault && canDismiss))
 
     val canDrag: Boolean
-        get() = detents.size > 1 || grabberVisible && canDismiss
+        get() = detents.size > 1 || (routed || grabberVisible) && canDismiss
 
     // The dialog resolves its width and any fitted height against the available space.
     // Feeding a percentage back as its own basis would shrink it on each layout.
@@ -449,14 +475,26 @@ internal class SheetDetentState {
         report(widthPx, height)
     }
 
-    fun sync(detentsRaw: String, grabber: Int, canDismiss: Boolean = true): Boolean {
+    /**
+     * A route can list its stops in any order and mix heights with percentages, so only the window orders them.
+     * It opens at the first one listed.
+     */
+    fun arrange(contentHeightDp: Float, availHeightPx: Int, density: Float) {
+        if (!routed) return
+        val shown = selected
+        detents = detents.sortedBy { resolveDetentHeightPx(it, contentHeightDp, availHeightPx, density) }
+        selectedIndex = detents.indexOf(shown)
+    }
+
+    fun sync(detentsRaw: String, grabber: Int, canDismiss: Boolean = true, routed: Boolean = false): Boolean {
+        this.routed = routed
         val mode = grabber.coerceIn(GRABBER_AUTO, GRABBER_HIDDEN)
         var changed = mode != grabberMode || this.canDismiss != canDismiss
         grabberMode = mode
         this.canDismiss = canDismiss
         if (appliedRaw != detentsRaw) {
             val prevSelected = detents.getOrNull(selectedIndex)
-            val parsed = parseSheetDetents(detentsRaw)
+            val parsed = parseSheetDetents(detentsRaw, ordered = !routed)
             implicitDefault = detentsRaw.isBlank()
             detents = parsed
             val preservedIdx = if (appliedRaw != null && prevSelected != null) {

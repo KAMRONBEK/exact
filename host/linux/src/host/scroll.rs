@@ -164,6 +164,15 @@ where
                 continue;
             }
             if let Some((next, most)) = self.scroll_step(id, &by) {
+                // A list that holds only the rows near its port may not know the next stop.
+                #[cfg(feature = "pointing")]
+                if self.snaps(id, crate::bars::Axis::Down) && !self.engine.holds_window(id) {
+                    let by = by(self.port(id).unwrap().0.height);
+                    let Some(rest) = self.destination(id, crate::bars::Axis::Down, by) else {
+                        continue;
+                    };
+                    return self.place(id, crate::bars::Axis::Down, rest);
+                }
                 return self.user_scroll(id, next, most);
             }
         }

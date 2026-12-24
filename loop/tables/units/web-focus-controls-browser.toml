@@ -25,6 +25,7 @@ paths = [
     "web/tests/support/browser.mjs",
     "web/tests/support/dialog-regressions.mjs",
     "web/tests/support/published-rows.mjs",
+    "web/tests/support/scroll-commands.mjs",
     "web/tests/support/selection-regressions.mjs",
     "tools/browser",
     "package.json",

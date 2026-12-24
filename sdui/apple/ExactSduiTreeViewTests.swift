@@ -3,6 +3,7 @@
 //
 // Compiled and launched on iOS Simulator by `native_bridge_contract.rs` using real binary
 // `X3WD`, `X3RS`, `PRJ1`, and `SDV1` fixtures emitted by Rust.
+import Accessibility
 import ExactVectors
 import Foundation
 import UIKit
@@ -34,6 +35,41 @@ private func collectSubviews(_ root: UIView) -> [UIView] {
   return out
 }
 
+private final class VerticalPan: UIPanGestureRecognizer {
+  override func translation(in view: UIView?) -> CGPoint {
+    CGPoint(x: 2, y: -24)
+  }
+}
+
+private final class MiddlePan: UIPanGestureRecognizer {
+  override func translation(in view: UIView?) -> CGPoint {
+    CGPoint(x: 24, y: -2)
+  }
+
+  override func location(in view: UIView?) -> CGPoint {
+    CGPoint(x: view!.bounds.midX, y: view!.bounds.midY)
+  }
+}
+
+private func scrubMiddle(of vector: VectorView, with pan: UIPanGestureRecognizer) {
+  // UIKit ignores setTranslation without a live touch. Supply motion on the installed
+  // recognizer so the view must distinguish its own pan from other gestures.
+  let original: AnyClass = type(of: pan)
+  expect(
+    [VerticalPan.self, MiddlePan.self].allSatisfy {
+      class_getInstanceSize($0) == class_getInstanceSize(original)
+    }, "pan doubles must have the same storage as the recognizer")
+  object_setClass(pan, VerticalPan.self)
+  defer { object_setClass(pan, original) }
+  expect(!vector.gestureRecognizerShouldBegin(pan), "leave vertical drags to the scroll view")
+  object_setClass(pan, MiddlePan.self)
+  expect(vector.gestureRecognizerShouldBegin(pan), "accept a horizontal scrub")
+  expect(
+    UIApplication.shared.sendAction(
+      NSSelectorFromString("handleScrub:"), to: vector, from: pan, for: nil),
+    "deliver the pan at the middle day")
+}
+
 private func runExactSduiUiTests() {
   let digest: UInt64 = 0x1222_BEEF_CAFE
   let bridge = ExactSduiSessionBridge(
@@ -41,6 +77,75 @@ private func runExactSduiUiTests() {
   expect(bridge.registerComponent("IslandA") == ExactSduiSessionBridge.ok, "register IslandA")
   expect(bridge.registerComponent("IslandB") == ExactSduiSessionBridge.ok, "register IslandB")
   expect(bridge.registerAction("act_ok") == ExactSduiSessionBridge.ok, "register act_ok")
+
+  expect(
+    bridge.mountSandboxedWidget(
+      arenaId: 40, messageId: 400, widgetHash: 0x4400, frame: loadFixture("reading.x3wd"),
+      fallback: "fb"
+    ) == ExactSduiSessionBridge.ok, "mount reading chart")
+  for size in [CGSize(width: 200, height: 200), CGSize(width: 340, height: 160)] {
+    guard
+      let chart = try? bridge.lowerChartVectorWithTargets(arenaId: 40, chartIndex: 0, size: size)
+    else {
+      expect(false, "lower reading chart at \(size)")
+      return
+    }
+    let vector = VectorView(record: chart.record)
+    vector.frame.size = size
+    vector.configureChartOverlay(
+      gradientTop: nil, gradientBottom: nil, targets: chart.targets, title: nil)
+    expect(chart.targets.map { $0.y } == [size.height - 8, 8], "projected heights at \(size)")
+    guard let desc = vector.accessibilityChartDescriptor,
+      let x = desc.xAxis as? AXNumericDataAxisDescriptor, let y = desc.yAxis,
+      let points = desc.series.first?.dataPoints
+    else {
+      expect(false, "missing numeric chart at \(size)")
+      return
+    }
+    expect(x.range == 1...2 && y.range == 10...20, "axis ranges at \(size)")
+    expect(points.map { $0.xValue.__number } == [1, 2], "days at \(size)")
+    expect(points.map { $0.yValue?.__number } == [10, 20], "minutes at \(size)")
+  }
+  expect(bridge.setWidgetNumberCell(arenaId: 40, cellIndex: 0, value: 3) == 0, "add day three")
+  let tree = ExactSduiTreeView(profile: .sandboxed, bridge: bridge, arenaId: 40)
+  tree.frame = CGRect(x: 0, y: 0, width: 360, height: 224)
+  var installed: UIPanGestureRecognizer?
+  for count in [20, 25] {
+    expect(
+      bridge.setWidgetNumberCell(arenaId: 40, cellIndex: 1, value: Double(count)) == 0,
+      "update day two")
+    expect(tree.refreshFromBridge(), "render reading chart")
+    tree.layoutIfNeeded()
+    let views = collectSubviews(tree)
+    guard let vector = views.compactMap({ $0 as? VectorView }).first else {
+      expect(false, "mounted chart vector")
+      return
+    }
+    let pans = vector.gestureRecognizers?.compactMap { $0 as? UIPanGestureRecognizer } ?? []
+    expect(pans.count == 1 && pans[0].isEnabled, "one active pan per chart")
+    if let installed { expect(pans[0] === installed, "reuse the chart pan") }
+    installed = pans[0]
+    let points = vector.accessibilityChartDescriptor?.series.first?.dataPoints
+    expect(points?.map { $0.xValue.__number } == [3, 2, 1], "days in series order")
+    expect(points?.map { $0.yValue?.__number } == [10, Double(count), 30], "accessible counts")
+    let labels = views.compactMap { $0 as? UILabel }
+    expect(!labels.contains { $0.text == "2: 20" }, "clear a stale callout")
+    scrubMiddle(of: vector, with: pans[0])
+    expect(labels.contains { $0.text == "2: \(count)" }, "day two should show \(count)")
+    let full = bridge.copyArenaProjectedSceneBin(arenaId: 40, sinceRevision: 0)!
+    expect(tree.render(projectedSceneBin: full), "refresh the same chart")
+    expect(
+      collectSubviews(tree).contains { ($0 as? UILabel)?.text == "2: \(count)" },
+      "keep the callout on a full refresh")
+    let reticle = vector.layer.sublayers?.compactMap { $0 as? CAShapeLayer }.first
+    expect(reticle?.isHidden == false, "keep the scrub line on a full refresh")
+  }
+  expect(bridge.setWidgetNumberCell(arenaId: 40, cellIndex: 0, value: 0) == 0, "empty series")
+  expect(tree.refreshFromBridge(), "render empty series")
+  let empty = collectSubviews(tree)
+  expect(!empty.contains { $0 is VectorView }, "remove stale chart and scrub targets")
+  expect(empty.contains { ($0 as? UILabel)?.text == "Chart unavailable" }, "empty chart label")
+  expect(bridge.unmountArena(arenaId: 40) == 0, "unmount chart")
 
   // 1. 10x identical X3WD remounts never trip false quarantine (-6) + live slider/KPI update.
   let widgetA = loadFixture("widget_text.x3wd")

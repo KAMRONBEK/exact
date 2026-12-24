@@ -46,6 +46,9 @@ use core::cell::Ref;
 
 /// Maximum depth of one flat layout chain, matching the format's site depth.
 pub const MAX_LAYOUT_DEPTH: u16 = 256;
+/// Whether a native button's text reservation, the titles named by `-exact-sizing-titles`,
+/// takes part in its size.
+pub const SIZING_TITLES: bool = cfg!(any(not(exact_core_product), exact_sizing_titles));
 /// The grid solver's limit on the tracks of one axis (LLP 1186): a bare grid takes a
 /// row for each in-flow child.
 pub const GRID_TRACK_LIMIT: usize = 4096;

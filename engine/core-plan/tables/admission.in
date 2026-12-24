@@ -34,6 +34,8 @@ admission! {
         // Screen requests stay refused unless the target links their respective consumers.
         Wakelock,
         Orientationlock,
+        // Only the selected UIKit player has a background policy reader.
+        AudiovisualBackgroundPlaybackPolicy,
         Decorations,
         AtomFaces,
         KeepMounted,
@@ -56,6 +58,14 @@ admission! {
     }
     scene_nodes {
         Head => Metadata,
+    }
+    inline_sides {
+        PaddingInlineStart => PAD_INLINE_START,
+        PaddingInlineEnd => PAD_INLINE_END,
+        MarginInlineStart => MARGIN_INLINE_START,
+        MarginInlineEnd => MARGIN_INLINE_END,
+        InsetInlineStart => INSET_INLINE_START,
+        InsetInlineEnd => INSET_INLINE_END,
     }
     constructs {
         ("style-binding.implied", Metadata),
@@ -253,10 +263,10 @@ admission! {
         ("style.text_box_trim", Style(P::TEXT_BOX_TRIM)),
         ("style.text_box_edge", Style(P::TEXT_BOX_EDGE)),
         ("style.text_wrap_style", Style(P::TEXT_WRAP_STYLE)),
+        ("style.writing_mode", Style(P::WRITING_MODE)),
         ("style.text_transform", Style(P::TEXT_TRANSFORM)),
         ("style.cursor", Metadata),
         ("style.corner_shape", Metadata),
-        ("style.position_area", Metadata),
         ("style.touch_action", Metadata),
         ("style.hit_slop_top", Metadata),
         ("style.hit_slop_right", Metadata),
@@ -313,6 +323,7 @@ admission! {
         ("table.route_windows", Metadata),
         ("table.route_inspectors", Metadata),
         ("table.route_sheet_sizes", Metadata),
+        ("table.route_form_widths", Metadata),
         ("table.route_sheet_options", Metadata),
         ("table.visit_inputs", Metadata),
         ("command.openWindow", Metadata),
@@ -494,6 +505,9 @@ admission! {
     field_events {
     }
 }
+
+// Web documents draw fixed boxes. A style snapshot can measure them without a presenter.
+const WEB_POSITION: &str = "fixed";
 
 // Only a signed UIKit product or a live GTK presenter has an updater.
 const DELIVERY_CHECK: &str = "deliveryCheck";

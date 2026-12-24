@@ -390,7 +390,7 @@ fn appkit_click_count_reaches_the_displayed_collection_button() {
         open(raw, true);
         let revision = Box::from_raw(exact_origin_view_take(raw).cast::<Revision>());
         let pick = target(raw, &revision, "pick");
-        let click = b"0,0,0,2";
+        let click = b"0,0,0,2,0,0";
         assert!(exact_origin_view_native(
             raw,
             &pick,

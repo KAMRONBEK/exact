@@ -19,6 +19,7 @@ import {afterAll, beforeAll, test} from 'bun:test';
 import {createHash} from 'node:crypto';
 import {mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {join, relative, resolve} from 'node:path';
+import {listedRouteTests} from './listed-route.mjs';
 import {policyOf, refusesToListen, withPublicationHost} from './publication-host.mjs';
 import {suiteBrowser} from '../../../tools/browser/launch.mjs';
 
@@ -131,6 +132,8 @@ ${Array.from({length: 330}, (_, i) => '        text "Valuation workspace entry n
         if e.name == "item":`), {reserved_literals: true});
 }, 300000);
 afterAll(() => { if (work) rmSync(work, {force: true, recursive: true}); });
+
+listedRouteTests(engines, () => work, (name, app) => publish(name, relative(root, app)));
 
 const json = body => ({json: body, headers: {'access-control-allow-origin': '*'}});
 
@@ -290,7 +293,7 @@ async function clickCounts(browser, seed) {
     await button.press('Space');
     assert.equal(await changes.textContent(), '', 'the checkbox changes are still pending');
     release();
-    await page.waitForFunction(() => document.querySelector('[data-testid=clicks]').textContent.length === 3);
+    await page.waitForFunction(() => document.querySelector('[data-testid=changes]').textContent.length === 3);
     assert.deepEqual([await changes.textContent(), await box.isChecked()], ['101', true]);
     await button.click();
     await button.press('Space');

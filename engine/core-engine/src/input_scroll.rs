@@ -49,6 +49,15 @@ where
         moved
     }
 
+    /// Whether a list holds only the rows near its port.
+    pub fn holds_window(&self, node: u32) -> bool {
+        if const { SELECT & WINDOWS == 0 } {
+            return false;
+        }
+        let mounted = self.mounted_node(node);
+        mounted.is_some_and(|(session, id)| session.window_position(id).is_some())
+    }
+
     /// Safe scroll-offset interval over which active drag/deceleration frames
     /// need not wake the engine.
     pub fn scroll_quiet_interval(&self, node: u32) -> Option<(f64, f64)> {
@@ -628,10 +637,17 @@ where
     ) -> Result<Option<ScrollPosition>, Verdict> {
         let first_write = writes.len();
         let mut initial = None;
+        let sample = if const { SELECT & exact_core_plan::TIMERS != 0 }
+            && !self.plan.component_def_timers.is_empty()
+        {
+            self.sample_turn_clock()
+        } else {
+            None
+        };
         for _ in 0..10_000 {
             let session = self.session.as_mut().unwrap();
             let frame = session
-                .measure_window(id, offset, target)
+                .measure_window_at(id, offset, target, sample)
                 .map_err(|error| {
                     use exact_core::{CoreFault, CoreVerdict, RefusalCause};
                     use exact_core_plan::ActionError;

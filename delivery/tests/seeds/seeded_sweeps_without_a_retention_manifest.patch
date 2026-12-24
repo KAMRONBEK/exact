@@ -1,6 +1,6 @@
 --- a/delivery/src/collection.rs
 +++ b/delivery/src/collection.rs
-@@ -30,10 +30,8 @@
+@@ -30,11 +30,9 @@
              .map(hex)
              .collect();
          for (&digest, &length) in &checkpoint.roots {
@@ -14,3 +14,4 @@
 +            };
              retain_manifest(&mut keep, &directory, digest, Some(length))?;
          }
+ 

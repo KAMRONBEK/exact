@@ -155,7 +155,7 @@ export function registerTileReorder(build, visit, cli) {
         await mouse('mouseMoved',0,0);
         await mouse('mouseReleased',0,0);
         expect(await tile('drops').textContent()).toEndWith('b/d,b/c,');
-      }, path => ['/motion.wasm','/exact-motion.mjs'].includes(path) ? new Response(Bun.file(join(out,path))) : undefined);
+      }, path => /^\/(motion|exact-motion)\.[0-9a-f]{12}\.(wasm|mjs)$/.test(path) ? new Response(Bun.file(join(out,path))) : undefined);
     });
   }
 }

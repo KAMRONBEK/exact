@@ -63,7 +63,29 @@ On macOS, `plain` and `borderless` hide the bezel. AppKit also draws the four gl
 
 On Android, `filled` and `bordered-prominent` use the accent with a contrasting label. `tinted` and `bordered-tinted` use a lighter wash of the accent, `gray` uses a secondary fill and `bordered` draws an outline. The glass styles use a translucent fill. The other styles show just the caption. To use a parent’s font on a native button, write `appearance="auto" font-family="inherit"` on the button.
 
+A button whose title changes can keep one width: see [Keep a button as wide as its longest title](styles.md#keep-a-button-as-wide-as-its-longest-title).
+
 The web accepts `buttonStyle` and ignores it, and Linux refuses it. A `buttonStyle` with a `background-color` is refused on every host (`lower-button-style`).
+
+## Text fields
+
+An `input` or `textarea` uses the host's default appearance until you give it a background, a border or a corner radius. The web, macOS, Android, Linux and Windows draw a box or a fill. iOS draws nothing around the text, like a new [`UITextField`](https://developer.apple.com/documentation/uikit/uitextfield/borderstyle-swift.property), so an empty field needs a `placeholder` or something that shows where it is.
+
+```contract
+component App:
+  state name = ""
+  state code = ""
+  action typeName(v: string):
+    name = v
+  action typeCode(v: string):
+    code = v
+  view:
+    column gap=12 padding=16:
+      input value=name input=typeName placeholder="Name" aria-label="Name"
+      input value=code input=typeCode aria-label="Code" border="1px solid -exact-separator" border-radius=8 padding=12
+```
+
+`exact check ios` warns [`lower-field-invisible`](../../@main/diag/REFERENCE.md#lower-field-invisible) about a field that starts empty with neither. A field in a grouped list, a card or a bar gets no warning.
 
 ## Edit a record field
 
@@ -162,6 +184,35 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 
 Exact supplies no arrow keys for other group roles, such as `listbox` and `toolbar`. `exact check` warns `lower-role-keys` unless the group or its members have a `keydown` action.
 
+## Press a widget on the web
+
+Give a `row`, `column`, `box` or `text` the role it plays in its group. For example, a listbox can move focus with the arrows and select the focused fruit with Enter or Space.
+
+```contract
+component App:
+  state active = "apple"
+  state selected = "apple"
+  action pick(fruit: string):
+    selected = fruit
+  action move(key: string, event: KeyboardEvent):
+    if key == "ArrowDown" || key == "ArrowUp":
+      preventDefault()
+      let next = active == "apple" ? "banana" : "apple"
+      active = next
+      focus(next)
+  view:
+    column role="listbox" aria-label="Fruits" keydown=move:
+      row id="apple" role="option" tabindex=(active == "apple" ? 0 : -1) aria-selected=(selected == "apple") press=pick("apple"):
+        text "Apple"
+      text "Banana" id="banana" role="option" tabindex=(active == "banana" ? 0 : -1) aria-selected=(selected == "banana") press=pick("banana")
+```
+
+Exact leaves [focus within the group](accessibility.md#focus) to you for `option`, `treeitem`, `gridcell`, `row`, `menuitem`, `menuitemcheckbox`, `menuitemradio`, `tab` and `radio` on these elements. A role can also vary by item, as in `role=(branch ? "treeitem" : "option")`.
+
+In a list of fallback roles such as `role="custom link"`, the first recognized role determines the Tab stop and activation keys.
+
+Enter clicks the focused widget after your `keydown` actions. Space does too unless its role is `link`. Call `preventDefault()` if your action already handles the key. The click has `detail` 0. Holding the key, composing text, or holding Control, Alt or Meta adds no click.
+
 ## Sliders and progress
 
 `input type="range"` follows HTML's rules. `min` is 0 and `max` is 100 by default, and a `max` below `min` becomes `min`. `step` is 1 by default, and `step="any"` removes it. A value is held between `min` and `max` and moved to the nearest step from `min`. A range with no `value` shows the midpoint.
@@ -188,7 +239,10 @@ This app passes `exact check` on the web, iOS, macOS and Linux. Android refuses 
 
 1. A non-empty `aria-labelledby`.
 2. A non-empty `aria-label`.
-3. For a button, a link, an option or a role named from its content: the text inside it, or an image inside it with an `alt`.
+3. For an `input`, `textarea` or `select`, the nonempty `text` title in a `label` that wraps the title and that one control.
+4. For a button, link, option or role named from its content, the text inside it or an image with nonempty `alt`.
+
+On Android, use a wrapping `label` for text fields only. For a checkbox, switch or `select`, put `aria-label` directly on the control.
 
 A `placeholder` is not a name, and neither is a symbol's own name, so a button that holds only `image "symbol:add"` needs an `aria-label`. A control with `aria-hidden` needs none. [`lower-control-unnamed`](../../@main/diag/REFERENCE.md#lower-control-unnamed) reports a control that nothing names, and [`lower-control-image-unnamed`](../../@main/diag/REFERENCE.md#lower-control-image-unnamed) a control that shows only an image.
 

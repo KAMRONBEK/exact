@@ -77,10 +77,13 @@ extension SessionView {
 
   func scheduleImagePriorityRebalance() {
     guard !imageLoader.priorityRebalancePending else { return }
-    var hasDeferred: Bool {
-      views.values.contains { ($0 as? SceneImageView)?.hasDeferredLazyLoad == true }
+    var waiting: Bool {
+      views.values.contains {
+        guard let view = $0 as? SceneImageView else { return false }
+        return view.hasDeferredLazyLoad || view.hasActiveImageInterest
+      }
     }
-    guard !imageLoader.flights.isEmpty || hasDeferred else { return }
+    guard !imageLoader.flights.isEmpty || waiting else { return }
     imageLoader.priorityRebalancePending = true
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
@@ -176,7 +179,8 @@ extension SessionView {
     #if !CANVAS
       let revision = snapshot.header.revision
     #endif
-    let frame = row?.kind == 0 ? snapshot.pixelRect(n.frame, in: snapshot.parent(id)) : n.frame
+    let remote = row?.kind == 0 || cacheOnlyImage(row?.kind ?? 0)
+    let frame = remote ? snapshot.pixelRect(n.frame, in: snapshot.parent(id)) : n.frame
     let initialSize =
       (view.superview == nil || view.recycledImage || (n.frame.width > 0 && n.frame.height > 0))
       ? frame.size : nil

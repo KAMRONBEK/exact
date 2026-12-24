@@ -68,9 +68,8 @@ pub(super) fn image(plan: &Plan, node: &NodesRow) -> bool {
 }
 
 fn arm_has_owned(plan: &Plan, root: exact_plan::ArmsId) -> bool {
-    plan.slots
-        .iter()
-        .any(|slot| plan.arm_path(slot.owner).any(|(id, _)| id == root))
+    let inside = |arm| plan.arm_path(arm).any(|(id, _)| id == root);
+    plan.slots.iter().any(|slot| inside(slot.owner)) || plan.timed_arms().contains(&root)
 }
 
 pub(crate) fn lazy_parent(
@@ -88,7 +87,7 @@ pub(crate) fn lazy_parent(
 pub(super) fn parts(
     development: bool,
     selection: Selection,
-    staged: bool,
+    keep_baked: bool,
     mixed_items: bool,
     mixed_recycle: bool,
     retained: bool,
@@ -137,8 +136,8 @@ pub(super) fn parts(
         crate::control_emission::parts(
             include_str!("list-window-patch.js"),
             &[
-                // The first frame has yet to locate focus and selection in the new order.
-                ("keep-baked", pick(staged, "!state.rows||")),
+                // Until the first frame, the adopted rows can be anywhere in the list.
+                ("keep-baked", pick(keep_baked, "!state.rows||")),
                 ("patch-resolve", lazy("row=windowResolve(slot,row);")),
             ],
         )?
@@ -358,7 +357,7 @@ component App:
             (false, false),
             false,
             selection,
-            None,
+            Default::default(),
             false,
             false,
             (false, false, false),
@@ -499,6 +498,32 @@ component Row:
             assert!(w.recycle, "control-free rows must admit slot recycling");
             assert!(w.item_only_key, "item.id key must be item-only");
         }
+
+        let separate_timer = r#"component App:
+  view:
+    column:
+      Clock() key=1
+      list virtualized=true height=144 estimated-item-height=48 listStyle="none":
+        for i in range(200) key=i:
+          column:
+            text i.toString()
+            Label()
+            Label()
+component Label:
+  view:
+    text "item"
+component Clock:
+  state n = 0
+  task refresh mount:
+    every(1000, tick)
+  action tick:
+    n = n + 1
+  view:
+    text n.toString()
+"#;
+        let other = window(separate_timer);
+        assert!(other.lazy);
+        assert!(other.recycle);
 
         let html = crate::expr_tests::build(routed).unwrap();
         for helper in ["windowEach(", "windowTakePool("] {

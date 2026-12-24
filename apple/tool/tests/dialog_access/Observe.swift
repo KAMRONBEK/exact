@@ -61,6 +61,48 @@ final class Observe: XCTestCase {
     }
   }
 
+  func testPaintedDialog() {
+    let app = app("release")
+    app.launch()
+    let opener = app.buttons["Open card"]
+    opener.tap()
+    let count = app.staticTexts["Requests 0"]
+    XCTAssertTrue(count.waitForExistence(timeout: 5))
+    count.tap()
+    XCTAssertTrue(count.exists)
+    count.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+      .withOffset(CGVector(dx: -30, dy: 0)).tap()
+    XCTAssertTrue(app.staticTexts["Requests 1"].waitForExistence(timeout: 5))
+    app.buttons["Close card"].tap()
+    XCTAssertTrue(opener.waitForExistence(timeout: 5))
+  }
+
+  func testAdaptivePopover() {
+    let app = app("release")
+    app.launchArguments = ["--dialog-access-witness", "compact"]
+    app.launch()
+    XCTAssertEqual(app.windows.firstMatch.frame.width, 320)
+    app.buttons["Open panel"].tap()
+    let panel = app.staticTexts["Panel content"]
+    XCTAssertTrue(panel.waitForExistence(timeout: 5))
+    XCTAssertGreaterThan(panel.frame.minY, app.frame.height / 3)
+    let backdrop = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.2))
+    backdrop.tap()
+    XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["Closed 1"].waitForExistence(timeout: 5))
+
+    app.buttons["Guarded"].tap()
+    XCTAssertTrue(app.staticTexts["Guard 0"].waitForExistence(timeout: 5))
+    backdrop.tap()
+    let guarded = app.staticTexts["Guard 1"]
+    XCTAssertTrue(guarded.waitForExistence(timeout: 5))
+    let start = guarded.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    start.press(
+      forDuration: 0.1,
+      thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.93)))
+    XCTAssertTrue(app.staticTexts["Guard 2"].waitForExistence(timeout: 5))
+  }
+
   func testDevelopmentDialog() { walk(app("development")) }
   func testReleaseDialog() { walk(app("release")) }
   func sheet(_ flavor: String, seed: String? = nil) {

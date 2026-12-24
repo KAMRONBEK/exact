@@ -49,7 +49,7 @@ pub mod live;
 pub mod local;
 mod navigation;
 pub mod paint;
-#[cfg(all(target_os = "linux", any(test, feature = "providers")))]
+#[cfg(any(test, feature = "services"))]
 pub mod providers;
 #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
 pub mod reads;

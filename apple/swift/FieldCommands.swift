@@ -8,6 +8,7 @@ extension SessionView {
   @inline(__always) private func openURLCommand<T>(_ batch: T) {}
   @inline(__always) private func selectRange<T>(_: T) {}
   @inline(__always) private func revealElement<T>(_ batch: T) {}
+  @inline(__always) private func seekAudio<T>(_ batch: T) {}
 
   @discardableResult
   func applyFieldCommands(_ owner: UnsafeMutableRawPointer, _ ack: ExactSceneAcknowledgement?)
@@ -52,8 +53,9 @@ extension SessionView {
       case 16...47, 56, Float.leastNormalMagnitude.bitPattern...: revealElement(batch)
       case 65: explicit = replaceTextCommand(batch) || explicit
       case 73: selectRange(batch.suffix(7))
-      case 48...52, 54, 55, 57, 58, 61...64, 67...72: continue
+      case 48...52, 54, 55, 57, 58, 61...64, 67...72, 80, 81: continue
       case 59: openURLCommand(batch)
+      case 82: seekAudio(batch)
       default: sharing.apply(self, kind, argument)
       }
       start = index + 1

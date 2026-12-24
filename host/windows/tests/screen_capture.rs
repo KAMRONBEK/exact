@@ -11,7 +11,7 @@ fn seeded_a_host_without_the_grant_is_refused_before_a_dialog_opens() {
     let (answered, answer) = channel();
     // A consent dialog would hold this thread until somebody closed it.
     thread::spawn(move || {
-        let consent = Consent::request(&GrantSet::none());
+        let consent = Consent::request(&GrantSet::none(), None);
         answered
             .send(consent.err().map(|e| (e.code(), e.message())))
             .unwrap();

@@ -1,22 +1,28 @@
 use oxc_allocator::Allocator;
 use oxc_ast::{
     ast::{
-        AssignmentOperator, AssignmentTarget, BinaryOperator, BindingPattern, Expression,
-        ForStatementInit, Statement, UnaryOperator, VariableDeclarationKind,
+        AssignmentOperator, AssignmentTarget, BinaryOperator, BindingPattern,
+        ComputedMemberExpression, Expression, ForStatementInit, LogicalOperator, Statement,
+        UnaryOperator, VariableDeclarationKind,
     },
     AstKind,
 };
 use oxc_parser::{Parser, ParserReturn};
-use oxc_semantic::{NodeId, ReferenceId, Semantic, SemanticBuilder, SymbolFlags, SymbolId};
+use oxc_semantic::{NodeId, Semantic, SemanticBuilder, SymbolFlags, SymbolId};
 use oxc_span::{GetSpan, SourceType, Span};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
 pub(crate) struct Locals {
     pub uses_intl: bool,
     pub native_intl: Option<super::Finding>,
+    pub view_comparisons: HashSet<usize>,
+    pub crypto_probes: HashSet<usize>,
+    pub crypto_calls: HashSet<usize>,
+    pub methods: HashSet<usize>,
+    pub failed_inputs: HashMap<usize, usize>,
     pub names: HashSet<(usize, usize)>,
-    // Closing brackets of proven numeric members and of arrays, which have no key.
+    // Closing brackets of proven members and of arrays, which have no key.
     pub safe_brackets: HashSet<usize>,
     // Erasing a type can make a receiver look like a declaration or block.
     pub unproved_members: HashSet<usize>,
@@ -53,10 +59,10 @@ pub(crate) enum Scope {
     Segment,
 }
 
-/// Conservative byte-level prefilter for `intl_usage`: every identifier or property
-/// inspected by `intl_usage` contains one of these ASCII substrings unless escaped with `\`.
+/// Escapes and concatenations can split any of the literal names.
 pub(crate) fn might_use_intl(src: &str) -> bool {
     src.contains("Intl")
+        || src.contains('[') && (src.contains('+') || src.contains("${"))
         || src.contains("Locale")
         || src.contains("locale")
         || src.contains("format")
@@ -118,9 +124,6 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
         return Locals::default();
     }
     let mut locals = Locals::default();
-    if matches!(scope, Scope::Module) && might_use_intl(src) {
-        intl_usage(src, &built.semantic, &mut locals);
-    }
     let typescript = parsed.program.source_type.is_typescript();
     let nodes = built.semantic.nodes();
     if typescript {
@@ -162,7 +165,7 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
         locals.types.sort_unstable_by_key(|(span, _)| span.start);
     }
     let scoping = built.semantic.scoping();
-    let mut numbers: Option<HashSet<ReferenceId>> = None;
+    let mut facts = None;
     let checked_name = |name: &str| name == "crypto" || super::is_foreign_global(name);
     let bound = |symbol: Option<SymbolId>, node: NodeId| {
         symbol.is_some_and(|symbol| {
@@ -172,13 +175,29 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
     };
     for node in nodes.iter() {
         let span = match node.kind() {
-            AstKind::ComputedMemberExpression(member) => {
-                let nums = if typescript && in_merged(&built.semantic, node.id()) {
-                    None
-                } else {
-                    Some(&*numbers.get_or_insert_with(|| numeric_references(&built.semantic)))
-                };
-                if numeric(&member.expression, nums, 0) {
+            AstKind::StaticMemberExpression(m) if matches!(scope, Scope::Module) => {
+                if m.property.name == "constructor" && view_comparison(&built.semantic, m).is_some()
+                {
+                    locals
+                        .view_comparisons
+                        .insert(m.property.span.start as usize);
+                }
+                if m.property.name == "crypto" && m.object.is_specific_id("globalThis") {
+                    crypto_probe(&built.semantic, node.id(), &mut locals);
+                }
+                continue;
+            }
+            // The complete bundle owns key proofs. Callers and writes
+            // can be in a different origin from the member.
+            AstKind::ComputedMemberExpression(member) if matches!(scope, Scope::Module) => {
+                let known =
+                    facts.get_or_insert_with(|| key_references(&built.semantic, typescript));
+                if matches!(
+                    classify(&member.expression, known, 0),
+                    Some(Fact::Index | Fact::Name(_))
+                ) && !(typescript && in_merged(&built.semantic, node.id()))
+                    || !typescript && record_lookup(&built.semantic, member, &mut locals).is_some()
+                {
                     locals.safe_brackets.insert(member.span.end as usize);
                 } else if typescript {
                     locals.unproved_members.insert(member.span.end as usize);
@@ -192,6 +211,17 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
             }
             // An enum member is emitted as a string key.
             AstKind::TSEnumMember(member) => member.id.span(),
+            // Only the static name is inert. A computed key, parameter
+            // initializer or method body can still read a host global.
+            AstKind::IdentifierName(id) if checked_name(&id.name) || id.name == "with" => {
+                match nodes.parent_kind(node.id()) {
+                    AstKind::MethodDefinition(_) => {}
+                    AstKind::ObjectProperty(p) if p.method || p.kind.is_accessor() => {}
+                    _ => continue,
+                }
+                locals.methods.insert(id.span.start as usize);
+                id.span
+            }
             AstKind::ExportSpecifier(spec) if spec.exported.name() == "crypto" => {
                 spec.exported.span()
             }
@@ -213,6 +243,14 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
         locals
             .names
             .insert((span.start as usize, span.end as usize));
+    }
+    if matches!(scope, Scope::Module) && might_use_intl(src) {
+        intl_usage(
+            src,
+            &built.semantic,
+            facts.as_deref().unwrap_or_default(),
+            &mut locals,
+        );
     }
     locals
 }
@@ -247,17 +285,70 @@ fn in_merged(semantic: &Semantic<'_>, node: NodeId) -> bool {
     })
 }
 
+const FORMATTERS: [&str; 3] = ["toLocaleString", "toLocaleDateString", "toLocaleTimeString"];
+
+// Keep the strongest requirement (the minimum) when names meet. A single
+// formatter index is enough to name a refused call at the member site.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum IntlUse {
+    Formatter(u8),
+    Manifest,
+    Global,
+    None,
+}
+
+fn intl_property(name: &str) -> IntlUse {
+    match name {
+        "Intl" => IntlUse::Global,
+        "localeCompare" | "toLocaleLowerCase" | "toLocaleUpperCase" | "formatToParts"
+        | "formatRangeToParts" => IntlUse::Manifest,
+        _ => match FORMATTERS.iter().position(|&s| s == name) {
+            Some(i) => IntlUse::Formatter(i as u8),
+            None => IntlUse::None,
+        },
+    }
+}
+
+fn joined_name(src: &str, expression: &Expression<'_>) -> Option<IntlUse> {
+    let expr = expression.get_inner_expression();
+    if !matches!(
+        expr,
+        Expression::BinaryExpression(_) | Expression::TemplateLiteral(_)
+    ) {
+        return None;
+    }
+    let tokens = super::tokenize(expr.span().source_text(src)).ok()?;
+    let mut end = 0;
+    let super::ConstStrEval::Value(key) = super::eval_const_string_expr(&tokens, &mut end, 0)
+    else {
+        return None;
+    };
+    (end == tokens.len()).then(|| intl_property(&key))
+}
+
+fn directly_called(semantic: &Semantic<'_>, mut id: NodeId) -> bool {
+    let nodes = semantic.nodes();
+    loop {
+        match nodes.parent_kind(id) {
+            AstKind::ParenthesizedExpression(_)
+            | AstKind::ChainExpression(_)
+            | AstKind::TSAsExpression(_)
+            | AstKind::TSSatisfiesExpression(_)
+            | AstKind::TSInstantiationExpression(_)
+            | AstKind::TSNonNullExpression(_)
+            | AstKind::TSTypeAssertion(_) => id = nodes.parent_id(id),
+            AstKind::CallExpression(call) => return call.callee.node_id() == id,
+            _ => return false,
+        }
+    }
+}
+
 /// The manifest records possible uses. Only a runtime dependency on the
 /// missing provider prevents the native app carrier from running a bundle.
-fn intl_usage(src: &str, semantic: &Semantic<'_>, locals: &mut Locals) {
+fn intl_usage(src: &str, semantic: &Semantic<'_>, known: &[Option<Fact>], locals: &mut Locals) {
     let nodes = semantic.nodes();
     let scopes = semantic.scoping();
     for node in nodes.iter() {
-        let parent = || {
-            nodes
-                .ancestor_kinds(node.id())
-                .find(|kind| !matches!(kind, AstKind::ParenthesizedExpression(_)))
-        };
         let symbol = match node.kind() {
             AstKind::IdentifierReference(id) if id.name == "Intl" => {
                 let Some(reference) = id.reference_id.get() else {
@@ -272,7 +363,9 @@ fn intl_usage(src: &str, semantic: &Semantic<'_>, locals: &mut Locals) {
                     continue;
                 }
                 locals.uses_intl = true;
-                let parent = parent();
+                let parent = nodes
+                    .ancestor_kinds(node.id())
+                    .find(|kind| !matches!(kind, AstKind::ParenthesizedExpression(_)));
                 if matches!(parent, Some(AstKind::UnaryExpression(op)) if op.operator == UnaryOperator::Typeof)
                 {
                     continue;
@@ -287,31 +380,31 @@ fn intl_usage(src: &str, semantic: &Semantic<'_>, locals: &mut Locals) {
                 let Some(member) = kind.as_member_expression_kind() else {
                     continue;
                 };
-                let Some(name) = member.static_property_name().and_then(|name| name.as_str())
-                else {
-                    continue;
-                };
-                match name {
-                    "toLocaleString" | "toLocaleDateString" | "toLocaleTimeString" => {
+                let usage =
+                    if let Some(name) = member.static_property_name().and_then(|n| n.as_str()) {
+                        intl_property(name)
+                    } else if let AstKind::ComputedMemberExpression(m) = kind {
+                        match classify(&m.expression, known, 0) {
+                            Some(Fact::Name(usage)) => usage,
+                            _ => joined_name(src, &m.expression).unwrap_or(IntlUse::None),
+                        }
+                    } else {
+                        continue;
+                    };
+                match usage {
+                    IntlUse::Formatter(i) => {
                         locals.uses_intl = true;
-                        let Some(AstKind::CallExpression(call)) = parent() else {
-                            continue;
-                        };
-                        if call.callee.get_inner_expression().span() != node.span() {
+                        if !directly_called(semantic, node.id()) {
                             continue;
                         }
-                        name.to_owned()
+                        FORMATTERS[i as usize].to_owned()
                     }
-                    "Intl" if member.object().is_specific_id("globalThis") => {
+                    IntlUse::Global if !member.object().is_specific_id("globalThis") => continue,
+                    IntlUse::Global | IntlUse::Manifest => {
                         locals.uses_intl = true;
                         continue;
                     }
-                    "localeCompare" | "toLocaleLowerCase" | "toLocaleUpperCase"
-                    | "formatToParts" | "formatRangeToParts" => {
-                        locals.uses_intl = true;
-                        continue;
-                    }
-                    _ => continue,
+                    IntlUse::None => continue,
                 }
             }
         };
@@ -335,51 +428,432 @@ fn intl_usage(src: &str, semantic: &Semantic<'_>, locals: &mut Locals) {
     }
 }
 
-// LLP 1192.000 D1. Check initializers and stores with an empty set so a
-// binding can never supply the proof of its own numeric type.
-fn numeric(expr: &Expression<'_>, numbers: Option<&HashSet<ReferenceId>>, depth: usize) -> bool {
-    if depth > 16 {
-        return false;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fact {
+    // Numbers, BigInts and the undefined result of an out-of-range code
+    // point read. None can concatenate with another index under binary +.
+    Index,
+    Name(IntlUse),
+    // Any primitive string is a valid receiver, but only a finite set
+    // of unrestricted literals can establish a property name.
+    Text,
+}
+
+impl Fact {
+    fn join(self, other: Self) -> Option<Self> {
+        use Fact::{Index, Name, Text};
+        match (self, other) {
+            (Index, Index) => Some(Index),
+            (Index, _) | (_, Index) => None,
+            (Name(a), Name(b)) => Some(Name(a.min(b))),
+            _ => Some(Text),
+        }
     }
-    let known =
-        |id: Option<ReferenceId>| numbers.is_some_and(|set| id.is_some_and(|r| set.contains(&r)));
-    let operand = |expr| numeric(expr, numbers, depth + 1);
+}
+
+fn string_fact(literal: Option<&str>) -> Fact {
+    match literal {
+        Some(name) if !super::restricted_property(name) => Fact::Name(intl_property(name)),
+        _ => Fact::Text,
+    }
+}
+
+fn classify(expr: &Expression<'_>, known: &[Option<Fact>], depth: usize) -> Option<Fact> {
+    use Fact::{Index, Name, Text};
+    if depth > 16 {
+        return None;
+    }
+    let operand = |expr| classify(expr, known, depth + 1);
     // A type assertion returns its operand unchanged and proves nothing itself.
     match expr.get_inner_expression() {
-        Expression::NumericLiteral(_) => true,
-        Expression::Identifier(id) => known(id.reference_id.get()),
-        Expression::UpdateExpression(_) => true,
+        Expression::Identifier(id) => known[id.reference_id.get()?.index()],
+        Expression::StringLiteral(s) => Some(string_fact(s.value.as_str())),
+        Expression::TemplateLiteral(t) => {
+            Some(string_fact(t.single_quasi().and_then(|s| s.as_str())))
+        }
+        Expression::NumericLiteral(_)
+        | Expression::BigIntLiteral(_)
+        | Expression::UpdateExpression(_) => Some(Index),
         Expression::UnaryExpression(unary) => matches!(
             unary.operator,
             UnaryOperator::UnaryPlus | UnaryOperator::UnaryNegation | UnaryOperator::BitwiseNot
-        ),
+        )
+        .then_some(Index),
         Expression::BinaryExpression(binary) => match binary.operator {
-            // Only binary `+` can concatenate strings.
-            BinaryOperator::Addition => operand(&binary.left) && operand(&binary.right),
-            operator => operator.is_arithmetic() || operator.is_bitwise(),
+            BinaryOperator::Addition => (operand(&binary.left) == Some(Index)
+                && operand(&binary.right) == Some(Index))
+            .then_some(Index),
+            operator => (operator.is_arithmetic() || operator.is_bitwise()).then_some(Index),
         },
         Expression::ConditionalExpression(cond) => {
-            operand(&cond.consequent) && operand(&cond.alternate)
+            operand(&cond.consequent)?.join(operand(&cond.alternate)?)
         }
-        _ => false,
+        Expression::CallExpression(call) => {
+            // The native realm freezes string intrinsics. An arbitrary
+            // object's method of the same name can return any property.
+            let Expression::StaticMemberExpression(method) = &call.callee else {
+                return None;
+            };
+            (matches!(method.property.name.as_str(), "codePointAt" | "charCodeAt")
+                && matches!(operand(&method.object), Some(Name(_) | Text)))
+            .then_some(Index)
+        }
+        _ => None,
     }
 }
 
-fn independent_number(expr: &Expression<'_>) -> bool {
-    numeric(expr, None, 0)
-}
-
-fn preserves_number(parent: AstKind<'_>) -> bool {
+fn after_write(parent: AstKind<'_>, fact: Fact, known: &[Option<Fact>]) -> Option<Fact> {
     use AssignmentOperator::{Addition, Assign, Subtraction};
     match parent {
-        AstKind::UpdateExpression(_) => true,
-        AstKind::AssignmentExpression(a) => {
-            matches!(a.left, AssignmentTarget::AssignmentTargetIdentifier(_))
-                && matches!(a.operator, Assign | Addition | Subtraction)
-                && independent_number(&a.right)
+        AstKind::UpdateExpression(_) if fact == Fact::Index => Some(fact),
+        AstKind::AssignmentExpression(a)
+            if matches!(a.left, AssignmentTarget::AssignmentTargetIdentifier(_))
+                && (a.operator == Assign
+                    || fact == Fact::Index && matches!(a.operator, Addition | Subtraction)) =>
+        {
+            fact.join(classify(&a.right, known, 0)?)
         }
-        _ => false,
+        _ => None,
     }
+}
+
+// Only the boolean escapes. Keep both property reads and the short circuit
+// intact because even a real view can override its constructor.
+fn view_comparison(
+    sem: &Semantic<'_>,
+    ctor: &oxc_ast::ast::StaticMemberExpression<'_>,
+) -> Option<()> {
+    let nodes = sem.nodes();
+    let mut parents = nodes.ancestor_kinds(ctor.node_id.get());
+    let AstKind::StaticMemberExpression(name) = parents.next()? else {
+        return None;
+    };
+    let AstKind::BinaryExpression(eq) = parents.next()? else {
+        return None;
+    };
+    let AstKind::LogicalExpression(and) = parents.next()? else {
+        return None;
+    };
+    let Expression::CallExpression(test) = &and.left else {
+        return None;
+    };
+    let Expression::StaticMemberExpression(method) = &test.callee else {
+        return None;
+    };
+    let [arg] = test.arguments.as_slice() else {
+        return None;
+    };
+    (name.property.name == "name"
+        && eq.operator == BinaryOperator::StrictEquality
+        && matches!(eq.right, Expression::StringLiteral(_))
+        && and.operator == LogicalOperator::And
+        && test
+            .callee
+            .is_specific_member_access("ArrayBuffer", "isView")
+        && sem.is_unresolved_reference(method.object.node_id())
+        && binding(sem, arg.as_expression()?)? == binding(sem, &ctor.object)?)
+    .then_some(())
+}
+
+pub(super) fn crypto_method(name: &str) -> bool {
+    matches!(name, "getRandomValues" | "randomUUID" | "randomBytes")
+}
+
+// A package can cache the result of a presence test. Send calls through
+// the same grant and trap checks as a free crypto reference at that site.
+fn crypto_probe(sem: &Semantic<'_>, id: NodeId, locals: &mut Locals) -> Option<()> {
+    let nodes = sem.nodes();
+    let scopes = sem.scoping();
+    let AstKind::ConditionalExpression(cond) = nodes.parent_kind(id) else {
+        return None;
+    };
+    let Expression::LogicalExpression(test) = &cond.test else {
+        return None;
+    };
+    let Expression::BinaryExpression(has) = &test.right else {
+        return None;
+    };
+    let decl = nodes.parent_id(nodes.parent_id(id));
+    let AstKind::VariableDeclarator(var) = nodes.kind(decl) else {
+        return None;
+    };
+    if cond.consequent.node_id() != id
+        || !cond.alternate.is_void_0()
+        || test.operator != LogicalOperator::And
+        || has.operator != BinaryOperator::In
+        || !has.left.is_specific_string_literal("crypto")
+        || !has.right.is_specific_id("globalThis")
+        || !sem.is_unresolved_reference(has.right.node_id())
+        || !matches!(
+            nodes.parent_kind(nodes.parent_id(decl)),
+            AstKind::Program(_)
+        )
+    {
+        return None;
+    }
+    let symbol = var.id.get_binding_identifier()?.symbol_id.get()?;
+    if !scopes.symbol_redeclarations(symbol).is_empty() {
+        return None;
+    }
+    let mut calls = Vec::new();
+    for r in scopes.get_resolved_references(symbol) {
+        let id = r.node_id();
+        match nodes.parent_kind(id) {
+            AstKind::LogicalExpression(e)
+                if e.operator == LogicalOperator::And && e.left.node_id() == id => {}
+            AstKind::StaticMemberExpression(m) if crypto_method(&m.property.name) => {
+                match nodes.parent_kind(m.node_id.get()) {
+                    AstKind::UnaryExpression(u) if u.operator == UnaryOperator::Typeof => {}
+                    AstKind::CallExpression(c) if c.callee.node_id() == m.node_id.get() => {
+                        calls.push(m.span.start as usize)
+                    }
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        }
+    }
+    locals.crypto_calls.extend(calls);
+    locals
+        .crypto_probes
+        .insert(cond.consequent.span().start as usize);
+    Some(())
+}
+
+fn binding(sem: &Semantic<'_>, expr: &Expression<'_>) -> Option<SymbolId> {
+    let Expression::Identifier(id) = expr else {
+        return None;
+    };
+    sem.scoping()
+        .get_reference(id.reference_id.get()?)
+        .symbol_id()
+}
+
+// A fresh literal has no aliases. The frozen Object prototype contributes
+// no enumerable keys. Reject a prototype setter even with a static name.
+fn closed_record(arg: &Expression<'_>) -> bool {
+    let Expression::ObjectExpression(obj) = arg else {
+        return false;
+    };
+    !obj.properties.is_empty()
+        && obj.properties.iter().all(|prop| {
+            let Some(p) = prop.as_property() else {
+                return false;
+            };
+            let Some(name) = p.key.static_name() else {
+                return false;
+            };
+            !p.computed
+                && !p.kind.is_accessor()
+                && p.value.is_function()
+                && name.as_str().is_some_and(|s| {
+                    s != "__proto__"
+                        && !super::restricted_property(s)
+                        && intl_property(s) == IntlUse::None
+                })
+        })
+}
+
+// The record only occurs as the loop source and the receiver of this
+// read. A second write to the iteration variable would break the proof.
+fn enumerated_key(
+    sem: &Semantic<'_>,
+    member: &ComputedMemberExpression<'_>,
+    input: SymbolId,
+) -> Option<()> {
+    let scopes = sem.scoping();
+    let nodes = sem.nodes();
+    let key = binding(sem, &member.expression)?;
+    let decl = scopes.symbol_declaration(key);
+    let AstKind::ForInStatement(stmt) = nodes.parent_kind(nodes.parent_id(decl)) else {
+        return None;
+    };
+    if binding(sem, &stmt.right)? != input
+        || !stmt.body.span().contains_inclusive(member.span)
+        || !scopes.symbol_redeclarations(key).is_empty()
+        || scopes.get_resolved_references(key).any(|r| r.is_write())
+        || scopes.get_resolved_reference_ids(input).len() != 2
+    {
+        return None;
+    }
+    let AstKind::VariableDeclarator(d) = nodes.kind(decl) else {
+        return None;
+    };
+    matches!(d.id, BindingPattern::BindingIdentifier(_)).then_some(())
+}
+
+// For a deferred initializer the record survives in a closure. Only the
+// truth test, the own-name lookup and clearing it to zero may also use it.
+fn first_own_key(
+    sem: &Semantic<'_>,
+    member: &ComputedMemberExpression<'_>,
+    input: SymbolId,
+) -> Option<()> {
+    let nodes = sem.nodes();
+    let scopes = sem.scoping();
+    let Expression::ComputedMemberExpression(key) = &member.expression else {
+        return None;
+    };
+    let Expression::CallExpression(call) = &key.object else {
+        return None;
+    };
+    let [arg] = call.arguments.as_slice() else {
+        return None;
+    };
+    let arg = arg.as_expression()?;
+    if !key.expression.is_number_0() || binding(sem, arg)? != input {
+        return None;
+    }
+    let get = binding(sem, &call.callee)?;
+    let id = scopes.symbol_declaration(get);
+    let AstKind::VariableDeclarator(alias) = nodes.kind(id) else {
+        return None;
+    };
+    let Expression::StaticMemberExpression(method) = alias.init.as_ref()? else {
+        return None;
+    };
+    if !matches!(alias.id, BindingPattern::BindingIdentifier(_))
+        || !matches!(nodes.parent_kind(nodes.parent_id(id)), AstKind::Program(_))
+        || !scopes.symbol_redeclarations(get).is_empty()
+        || scopes.symbol_is_mutated(get)
+        || method.property.name != "getOwnPropertyNames"
+        || !method.object.is_specific_id("Object")
+        || !sem.is_unresolved_reference(method.object.node_id())
+        || scopes
+            .root_unresolved_references()
+            .get("Object")?
+            .iter()
+            .any(|&r| scopes.get_reference(r).is_write())
+    {
+        return None;
+    }
+    for r in scopes.get_resolved_references(input) {
+        let id = r.node_id();
+        if id == arg.node_id() || id == member.object.node_id() {
+            continue;
+        }
+        match nodes.parent_kind(id) {
+            AstKind::LogicalExpression(e)
+                if e.operator == LogicalOperator::And && e.left.node_id() == id => {}
+            AstKind::AssignmentExpression(e)
+                if r.is_write()
+                    && e.operator == AssignmentOperator::Assign
+                    && e.right.is_number_0() => {}
+            _ => return None,
+        }
+    }
+    Some(())
+}
+
+fn record_lookup(
+    sem: &Semantic<'_>,
+    member: &ComputedMemberExpression<'_>,
+    locals: &mut Locals,
+) -> Option<()> {
+    let scopes = sem.scoping();
+    let nodes = sem.nodes();
+    let input = binding(sem, &member.object)?;
+    let param = scopes.symbol_declaration(input);
+    let AstKind::FormalParameter(p) = nodes.kind(param) else {
+        return None;
+    };
+    let arrow = nodes.parent_id(nodes.parent_id(param));
+    let AstKind::ArrowFunctionExpression(f) = nodes.kind(arrow) else {
+        return None;
+    };
+    let decl = nodes.parent_id(arrow);
+    let AstKind::VariableDeclarator(d) = nodes.kind(decl) else {
+        return None;
+    };
+    if p.initializer.is_some()
+        || !matches!(p.pattern, BindingPattern::BindingIdentifier(_))
+        || !scopes.symbol_redeclarations(input).is_empty()
+        || !matches!(
+            nodes.parent_kind(nodes.parent_id(decl)),
+            AstKind::Program(_)
+        )
+    {
+        return None;
+    }
+    let helper = d.id.get_binding_identifier()?.symbol_id.get()?;
+    if scopes.symbol_is_unused(helper) || !scopes.symbol_redeclarations(helper).is_empty() {
+        return None;
+    }
+    // A method call would expose the record as `this`.
+    match nodes.parent_kind(member.node_id.get()) {
+        AstKind::ObjectProperty(_) => enumerated_key(sem, member, input)?,
+        AstKind::SequenceExpression(_) => first_own_key(sem, member, input)?,
+        _ => return None,
+    }
+    let pos = f
+        .params
+        .items
+        .iter()
+        .position(|p| p.node_id.get() == param)?;
+    for r in scopes.get_resolved_references(helper) {
+        let AstKind::CallExpression(call) = nodes.parent_kind(r.node_id()) else {
+            return None;
+        };
+        if call.callee.node_id() != r.node_id() {
+            return None;
+        }
+        if call.arguments.iter().take(pos).any(|a| a.is_spread())
+            || !call
+                .arguments
+                .get(pos)
+                .and_then(|a| a.as_expression())
+                .is_some_and(closed_record)
+        {
+            locals
+                .failed_inputs
+                .insert(member.span.end as usize, call.span.start as usize);
+            return None;
+        }
+    }
+    Some(())
+}
+
+// A private unary function has a closed set of inputs only when every
+// reference calls it directly. Passing the function on loses the proof.
+fn parameter_fact(semantic: &Semantic<'_>, decl: NodeId, known: &[Option<Fact>]) -> Option<Fact> {
+    let nodes = semantic.nodes();
+    let scopes = semantic.scoping();
+    let params = nodes.parent_id(decl);
+    let id = nodes.parent_id(params);
+    let AstKind::Function(function) = nodes.kind(id) else {
+        return None;
+    };
+    if !function.is_function_declaration()
+        || function.params.items.len() != 1
+        || !matches!(
+            nodes.parent_kind(id),
+            AstKind::Program(_) | AstKind::FunctionBody(_)
+        )
+    {
+        return None;
+    }
+    let symbol = function.id.as_ref()?.symbol_id.get()?;
+    if !scopes.symbol_redeclarations(symbol).is_empty() {
+        return None;
+    }
+    let mut result: Option<Fact> = None;
+    for r in scopes
+        .get_resolved_references(symbol)
+        .filter(|r| r.is_value())
+    {
+        let AstKind::CallExpression(call) = nodes.parent_kind(r.node_id()) else {
+            return None;
+        };
+        if call.callee.span() != nodes.get_node(r.node_id()).span() {
+            return None;
+        }
+        let value = classify(call.arguments.first()?.as_expression()?, known, 0)?;
+        result = Some(match result {
+            Some(previous) => previous.join(value)?,
+            None => value,
+        });
+    }
+    result
 }
 
 // A direct statement in a function body initializes the binding for later
@@ -405,60 +879,93 @@ fn initialized_until(semantic: &Semantic<'_>, declaration: NodeId) -> Option<u32
     }
 }
 
-fn numeric_references(semantic: &Semantic<'_>) -> HashSet<ReferenceId> {
+fn binding_fact(
+    semantic: &Semantic<'_>,
+    symbol: SymbolId,
+    known: &[Option<Fact>],
+) -> Option<(Fact, Option<std::ops::Range<u32>>)> {
+    use VariableDeclarationKind::{Const, Let, Var};
     let nodes = semantic.nodes();
     let scopes = semantic.scoping();
-    let mut numbers = HashSet::new();
-    for symbol in scopes.symbol_ids() {
-        let decl_id = scopes.symbol_declaration(symbol);
-        let AstKind::VariableDeclarator(decl) = nodes.kind(decl_id) else {
-            continue;
-        };
-        let parent = nodes.parent_id(decl_id);
-        let AstKind::VariableDeclaration(vars) = nodes.kind(parent) else {
-            continue;
-        };
-        let scope = scopes.symbol_scope_id(symbol);
-        if !matches!(decl.id, BindingPattern::BindingIdentifier(_))
-            || !scopes.symbol_redeclarations(symbol).is_empty()
-            || scopes.symbol_flags(symbol).is_ambient()
-            || !decl.init.as_ref().is_some_and(independent_number)
-            // Other segments can write a mutable module binding.
-            || (scope == scopes.root_scope_id() && vars.kind != VariableDeclarationKind::Const)
+    let id = scopes.symbol_declaration(symbol);
+    match nodes.kind(id) {
+        AstKind::FormalParameter(p)
+            if p.initializer.is_none()
+                && matches!(p.pattern, BindingPattern::BindingIdentifier(_)) =>
         {
-            continue;
+            Some((parameter_fact(semantic, id, known)?, None))
         }
-        if scopes
-            .get_resolved_references(symbol)
-            .any(|r| r.is_write() && !preserves_number(nodes.parent_kind(r.node_id())))
-        {
-            continue;
+        AstKind::VariableDeclarator(d) if matches!(d.id, BindingPattern::BindingIdentifier(_)) => {
+            let parent = nodes.parent_id(id);
+            let AstKind::VariableDeclaration(vars) = nodes.kind(parent) else {
+                return None;
+            };
+            let hoisted = match vars.kind {
+                Const => None,
+                _ if scopes.symbol_scope_id(symbol) == scopes.root_scope_id() => return None,
+                Let => None,
+                Var => Some(d.span.end..initialized_until(semantic, parent)?),
+                _ => return None,
+            };
+            Some((classify(d.init.as_ref()?, known, 0)?, hoisted))
         }
+        _ => None,
+    }
+}
 
-        let refs = scopes.get_resolved_reference_ids(symbol);
-        if matches!(
-            vars.kind,
-            VariableDeclarationKind::Let | VariableDeclarationKind::Const
-        ) {
-            numbers.extend(refs);
-        } else if vars.kind.is_var() {
-            let Some(end) = initialized_until(semantic, parent) else {
+// Each round uses only facts from earlier rounds. Four rounds cover a
+// string argument, a code point local and a lookup through a helper.
+fn key_references(semantic: &Semantic<'_>, typescript: bool) -> Vec<Option<Fact>> {
+    let nodes = semantic.nodes();
+    let scopes = semantic.scoping();
+    let mut known = vec![None; scopes.references_len()];
+    for _ in 0..4 {
+        let mut next = known.clone();
+        for symbol in scopes.symbol_ids() {
+            let refs = scopes.get_resolved_reference_ids(symbol);
+            if refs.is_empty()
+                || known[refs[0].index()].is_some()
+                || !scopes.symbol_redeclarations(symbol).is_empty()
+                || scopes.symbol_flags(symbol).is_ambient()
+            {
+                continue;
+            }
+            let scope = scopes.symbol_scope_id(symbol);
+            let Some((fact, hoisted)) = binding_fact(semantic, symbol, &known) else {
                 continue;
             };
-            // A captured function can run before the hoisted initializer.
+            let Some(fact) = scopes
+                .get_resolved_references(symbol)
+                .filter(|r| r.is_write())
+                .try_fold(fact, |f, r| {
+                    after_write(nodes.parent_kind(r.node_id()), f, &known)
+                })
+            else {
+                continue;
+            };
             for &id in refs {
                 let r = scopes.get_reference(id);
-                let pos = nodes.get_node(r.node_id()).span().start;
-                let function = scopes
-                    .scope_ancestors(r.scope_id())
-                    .find(|&s| scopes.scope_flags(s).is_function());
-                if (decl.span.end..end).contains(&pos) && function == Some(scope) {
-                    numbers.insert(id);
+                // A captured function can run before the hoisted initializer.
+                if let Some(range) = &hoisted {
+                    let pos = nodes.get_node(r.node_id()).span().start;
+                    let function = scopes
+                        .scope_ancestors(r.scope_id())
+                        .find(|&s| scopes.scope_flags(s).is_function());
+                    if !range.contains(&pos) || function != Some(scope) {
+                        continue;
+                    }
+                }
+                if !typescript || !in_merged(semantic, r.node_id()) {
+                    next[id.index()] = Some(fact);
                 }
             }
         }
+        if known == next {
+            break;
+        }
+        known = next;
     }
-    numbers
+    known
 }
 
 /// Check the complete emitted module, including code reached through imports.

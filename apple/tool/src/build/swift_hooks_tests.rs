@@ -330,7 +330,8 @@ fn fold_source_matches_the_selected_sdk() {
         ("28", "FoldHinge.swift"),
     ] {
         std::fs::write(&path, format!(r#"{{"Version":"{version}"}}"#)).unwrap();
-        assert!(select().unwrap().ends_with(file), "{version}");
+        let source = select().unwrap();
+        assert!(source.is_file() && source.ends_with(file), "{version}");
     }
     for bad in ["{", "{}", r#"{"Version":"27.x"}"#] {
         std::fs::write(&path, bad).unwrap();

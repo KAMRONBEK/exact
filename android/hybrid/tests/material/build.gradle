@@ -7,9 +7,10 @@ layout.buildDirectory = new File(repo, 'target/android/material-controls')
 def host = tasks.register('hostSources', Sync) {
     from("$repo/android/hybrid/app/src/main/java") {
         include '**/*.kt'
-        exclude '**/*Stub.kt'
+        // tests/updates.rs compiles the host with updates.
+        exclude '**/*Stub.kt', '**/delivery/**'
     }
-    from("$repo/android/hybrid/app/src/main/java") { include '**/ExactProtocolStub.kt' }
+    from("$repo/android/hybrid/app/src/main/java") { include '**/ExactProtocolStub.kt', '**/DeliveryStub.kt' }
     from("$repo/android/hybrid/app/src/material/controls") { into 'controls' }
     from("$repo/android/hybrid/tests/jvm/url/Grants.kt")
     from("$repo/modules/packages/clipboard/android/ClipboardText.kt")

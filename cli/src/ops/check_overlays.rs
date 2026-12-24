@@ -1,4 +1,4 @@
-//! Trusted editor input for an explicit web check.
+//! Trusted editor input for Contract checks.
 
 use contract::CompileSession;
 use serde::Deserialize;
@@ -17,6 +17,10 @@ struct Buffer {
     source: String,
 }
 
+pub(in crate::ops) fn contract_path(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "contract")
+}
+
 pub(super) fn read(cwd: &Path, reader: impl std::io::Read) -> Result<CompileSession, String> {
     let json = super::read_bounded_stdin(reader, super::MAX_CHECK_STDIN_BYTES)
         .map_err(|error| format!("Cannot read Contract buffers: {error}"))?;
@@ -24,7 +28,7 @@ pub(super) fn read(cwd: &Path, reader: impl std::io::Read) -> Result<CompileSess
         .map_err(|error| format!("Invalid Contract buffer set: {error}"))?;
     let mut session = CompileSession::new();
     for buffer in set.buffers {
-        if buffer.path.extension().is_none_or(|ext| ext != "contract") {
+        if !contract_path(&buffer.path) {
             return Err("Each buffer needs a .contract file path.".into());
         }
         let path = cwd.join(buffer.path);

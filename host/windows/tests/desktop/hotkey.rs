@@ -23,6 +23,7 @@ const BARE: usize = 0;
 const MODIFIED: usize = 1;
 const NO_GRANT: usize = 2;
 const CUSTOM_TITLE: usize = 3;
+const DECLINED: usize = 4;
 
 struct App<const CASE: usize>;
 
@@ -33,9 +34,16 @@ impl<const CASE: usize> Calls for App<CASE> {
 }
 
 impl<const CASE: usize> Sources for App<CASE> {
+    fn shortcut_registered(&mut self) -> Result<(), String> {
+        if CASE == DECLINED {
+            return Err("Consent declined".into());
+        }
+        Ok(())
+    }
+
     const NAMES: &'static [&'static str] = &[];
     const COMMAND_BUTTONS: bool = true;
-    const MANIFEST: Option<&'static str> = if matches!(CASE, BARE | MODIFIED) {
+    const MANIFEST: Option<&'static str> = if matches!(CASE, BARE | MODIFIED | DECLINED) {
         Some(r#"{"grants":["device.global-shortcuts"]}"#)
     } else {
         None
@@ -44,14 +52,14 @@ impl<const CASE: usize> Sources for App<CASE> {
     const TITLE_BAR: bool = CASE == CUSTOM_TITLE;
     const GLOBAL_SHORTCUT: Option<&'static str> = match CASE {
         CUSTOM_TITLE => None,
-        MODIFIED => Some("Control+Shift+PrintScreen"),
+        MODIFIED | DECLINED => Some("Control+Shift+PrintScreen"),
         _ => Some("PrintScreen"),
     };
 }
 
 fn run<const CASE: usize>() -> Result<(), String> {
     // Each registration must pick its own name. The other one would add 100.
-    let (key, other) = if CASE == MODIFIED {
+    let (key, other) = if matches!(CASE, MODIFIED | DECLINED) {
         ("Control+Shift+PrintScreen", "PrintScreen")
     } else {
         ("PrintScreen", "Control+Shift+PrintScreen")
@@ -267,9 +275,14 @@ fn seeded_global_print_screen_belongs_to_one_background_window() {
     drop(abandoned);
     background::<MODIFIED>();
     unsafe {
-        let _held = Reservation::take(2, MODIFIERS, VK_SNAPSHOT).unwrap();
-        let conflict = refusal::<MODIFIED>();
+        let held = Reservation::take(2, MODIFIERS, VK_SNAPSHOT).unwrap();
+        // The refusal would win here if the app were asked before the registration.
+        let conflict = refusal::<DECLINED>();
         assert!(conflict.contains("Control+Shift+PrintScreen"), "{conflict}");
+        drop(held);
+        assert_eq!(refusal::<DECLINED>(), "Consent declined");
+        let freed = Reservation::take(2, MODIFIERS, VK_SNAPSHOT);
+        assert!(freed.is_some(), "declining must free the shortcut");
     }
 }
 

@@ -74,12 +74,12 @@ impl Palette {
         }
         self.accent = match scope.accent {
             ScopeColor::Inherit => self.accent,
-            ScopeColor::Auto => self.system_accent.map(|color| [color; 2]),
+            ScopeColor::Auto | ScopeColor::Role(_) => self.system_accent.map(|color| [color; 2]),
             ScopeColor::Pair(pair) => Some(pair),
         };
         self.caret = match scope.caret {
             ScopeColor::Inherit => self.caret,
-            ScopeColor::Auto => None,
+            ScopeColor::Auto | ScopeColor::Role(_) => None,
             ScopeColor::Pair(pair) => Some(pair),
         };
         self

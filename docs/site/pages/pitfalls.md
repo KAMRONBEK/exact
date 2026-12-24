@@ -367,26 +367,9 @@ If no Swift file is in `modules/apple/`, or if `updateHatch` skips `name`, the a
 
 ## Websites
 
-### An `if` in an action passes on iOS and fails on the web
-
-On a site with routes, a simple page gets a small script that can't write state inside an `if`. `exact check web` reports `web.static-required` with `write inside a conditional arm`. Move the choice into the value.
-
-```contract
-component App:
-  state count = 0
-  action add:
-    count = count < 3 ? count + 1 : count
-  view:
-    column:
-      button "Add" press=add
-      text `${count}`
-```
-
-The same `if` passes in an app without routes, and on a page that shows or hides something with an `if` on state that changes, because that page ships a fuller script. An unrelated edit to the view can make the error appear or go away.
-
 ### Buttons made by a loop are refused
 
-`web.repeated-active-site` means that a simple page has a `for` with a button or a changing text in each row, and that its script can't tell the rows apart. In an app without routes, pass the row to the action, and the page ships the script that supports them.
+`web.repeated-active-site` means the page’s script can’t distinguish the buttons or changing text in a `for` loop. Pass the row to the action so each button selects its own value.
 
 ```contract
 component App:
@@ -400,7 +383,7 @@ component App:
       text size
 ```
 
-If the action needs nothing from the row, or the app has routes, write each button out. For rows that come from data, change the list from an action or show part of the view with an `if` on state that changes. Move a text that is the same in each row out of the loop.
+If the action needs nothing from the row, write each button out. For rows that come from data, change the list from an action or show part of the view with an `if` on state that changes. Move a text that is the same in each row out of the loop.
 
 ### A route has no page
 

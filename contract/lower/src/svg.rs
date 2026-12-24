@@ -469,8 +469,11 @@ impl Lowerer<'_> {
                             continue;
                         }
                     };
-                    let hint = crate::style_names::renamed_token(&value, rows)
-                        .map(|(old, new)| format!("`{old}` is spelled `{new}` (LLP 1081)"))
+                    let hint = crate::keyframes::separator(&value)
+                        .or_else(|| {
+                            crate::style_names::renamed_token(&value, rows)
+                                .map(|(old, new)| format!("`{old}` is spelled `{new}` (LLP 1081)"))
+                        })
                         .or_else(|| {
                             colour
                                 .then(|| crate::edits::role_hint(&value, true))
@@ -1343,7 +1346,7 @@ fn coerce(tag: &str, in_svg: bool, attrs: &[Attr]) -> Option<Vec<Attr>> {
         svg && matches!(
             a.name.as_str(),
             "x" | "y" | "rx" | "ry" | "cx" | "cy" | "r" | "width" | "height"
-        ) && matches!(&a.value, Expr::Str(t, _) if exact_num::parse_f64(t.trim()).is_ok_and(f64::is_finite))
+        ) && matches!(&a.value, Expr::Str(t, _) if exact_num::css_f64(t.trim()).is_some())
     };
     if !attrs
         .iter()
@@ -1360,7 +1363,7 @@ fn coerce(tag: &str, in_svg: bool, attrs: &[Attr]) -> Option<Vec<Attr>> {
                         unreachable!("unitless is a string")
                     };
                     return Attr {
-                        value: Expr::Number(exact_num::parse_f64(t.trim()).unwrap_or(0.0), *span),
+                        value: Expr::Number(exact_num::css_f64(t.trim()).unwrap_or(0.0), *span),
                         ..a.clone()
                     };
                 }

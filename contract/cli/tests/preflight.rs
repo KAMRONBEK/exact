@@ -188,6 +188,11 @@ fn seeded_target_refusal_reports_each_unsupported_package() {
     let app = App::new();
     let actual = app.run(&["preflight", ".", "--json", "--target", "linux"], 1);
     assert_eq!(actual.len(), 3, "{actual:?}");
+    let media = actual[1]["remedy"].as_str().unwrap();
+    assert!(
+        media.contains("startAudioRecording") && !media.contains("VideoRecording"),
+        "{media}"
+    );
     for (index, error) in actual.iter().enumerate() {
         assert_eq!(error["code"], "contract-module-target-unsupported");
         assert_eq!(error["pointer"], format!("/packages/{index}"));

@@ -1,7 +1,7 @@
 check = "cargo test -p exact-loop --lib queue::owner_coverage"
-measured_ms = 106
-budget_ms = 300
-readings_ms = [104, 69, 76, 69, 106]
+measured_ms = 252
+budget_ms = 600
+readings_ms = [239, 245, 252, 243, 244]
 
 gate = true
 

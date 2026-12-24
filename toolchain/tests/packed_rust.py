@@ -95,7 +95,7 @@ def check_web_parts(root, origin, cache, record, env, publish):
         site = root / f"{app.name}-{mode}"
         result = publish(app, site, env)
         assert result.returncode == 0 and (site / "index.html").is_file(), result
-        assert not installed.exists() and not (site / "motion.wasm").exists()
+        assert not installed.exists() and not list(site.glob("motion.*.wasm"))
         assert "part=web-motion " not in result.stderr, result
         assert "web.ts-check-skipped" not in result.stdout, result
         files = {path.relative_to(site).as_posix(): path.read_bytes()
@@ -137,7 +137,7 @@ def check_web_parts(root, origin, cache, record, env, publish):
         result = publish(app, site, env)
         assert result.returncode != 0 and reason in result.stdout + result.stderr, result
         assert not installed.exists() and not (cache / archive.name).exists()
-        assert not (site / "motion.wasm").exists()
+        assert not list(site.glob("motion.*.wasm"))
 
     refused("toolchain.archive-unavailable")
     damaged = bytearray(original)
@@ -152,7 +152,7 @@ def check_web_parts(root, origin, cache, record, env, publish):
         site = root / phase
         result = publish(app, site, env)
         assert result.returncode == 0 and f"part=web-motion fetched_bytes={size} " in result.stderr, result
-        assert (site / "motion.wasm").read_bytes() == (installed / "motion.wasm").read_bytes()
+        assert next(site.glob("motion.*.wasm")).read_bytes() == (installed / "motion.wasm").read_bytes()
 
 
 def check_pack(origin, anchor=None):

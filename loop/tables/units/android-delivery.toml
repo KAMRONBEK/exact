@@ -1,0 +1,8 @@
+check = "cargo test -p exact-android-delivery"
+gate = false
+
+package = "exact-android-delivery"
+
+paths = ["android/delivery", "delivery/src", "delivery/tests/common"]
+
+reason = "Runs the native update client of the Android hybrid host over a real store: which release a launch runs, what a bad signature or file leaves selected, and when a release is dropped."

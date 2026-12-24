@@ -17,6 +17,11 @@ extension Snapshot {
       return base
     }
   #endif
+  /// The node is `display: none`: it and its subtree draw nothing.
+  func displayNone(_ id: UInt32) -> Bool {
+    let authored: ExactSceneAuthored? = row(id, .authored)
+    return (authored?.state ?? 0) & ExactSceneAuthored.displayNone != 0
+  }
   func updateGrid(_ revision: Revision, _ scale: CGFloat, _ geometry: inout [UInt32]) {
     var count = 0
     let changed = geometry.withUnsafeBufferPointer {

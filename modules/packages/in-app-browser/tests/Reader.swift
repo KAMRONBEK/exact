@@ -14,12 +14,14 @@ private func exercise(_ host: ExactSDKHost, _ presenter: ExactPresenter?) async 
   }
   let invalid = [
     "file:///private", "javascript:alert(1)", "https://", "ftp://example.org",
-    "https://example.org:99999", "http://:80/", "http://@",
+    "https://example.org:-1", "https://example.org:abc/", "https://[::gg]/",
+    "https://example.org:999999999999999999999999/", "https://example.org:99999", "http://:80/",
+    "http://@",
   ]
   let urls =
     invalid + [
-      "HTTP://example.org/", "https://example.org/", "https://example.org/article",
-      "https://example.org/again",
+      "HTTP://example.org/", "https://user@example.org:0", "https://[::1]/",
+      "https://例え.test/again",
     ]
   for (index, url) in urls.enumerated() {
     let id = UInt64(index + 1)

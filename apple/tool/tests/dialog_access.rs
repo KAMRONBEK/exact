@@ -191,10 +191,11 @@ fn observe_dialogs(sheet_only: bool) -> Result<()> {
         ("sheet-access", "sheet.contract"),
         ("nested-sheet-access", "nested.contract"),
     ] {
-        if sheet_only && name != "sheet-access" {
-            continue;
-        }
         for development in [true, false] {
+            let outside_taps = name == "dialog-access" && !development;
+            if sheet_only && name != "sheet-access" && !outside_taps {
+                continue;
+            }
             products.push((
                 name,
                 development,
@@ -280,6 +281,8 @@ fn observe_products(
     device.install(wrong_editor)?;
     let destination = format!("id={}", device.id);
     let visits = [
+        "testPaintedDialog",
+        "testAdaptivePopover",
         "testDevelopmentSheet",
         "testReleaseSheet",
         "testReleaseListSheet",
@@ -356,6 +359,7 @@ fn observe_products(
             })
         };
         let (trace, wanted) = match name {
+            "dialog-access" if sheet_only => continue,
             "dialog-access" => ("unrelated", vec![("unrelated", "Visible sibling")]),
             "sheet-access" => ("sheet", vec![]),
             "list-access" => {

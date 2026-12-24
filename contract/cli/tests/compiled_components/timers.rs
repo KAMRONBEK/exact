@@ -357,10 +357,8 @@ fn a_keyed_task_needs_one_supported_frame() {
         "      Card(",
         "      for row in [1, 2] key=row:\n        Card(",
     );
-    assert_eq!(
-        contract::compile(&rows).unwrap_err().id,
-        "syntax-child-request-place"
-    );
+    let live = boot(contract::compile(&rows).unwrap()).unwrap();
+    assert_eq!(live.timer_due_ms(), Some(3000.));
     let unsupported = KEYED_CARD.replace("3000, reveal", "3000, reveal, wait=idle");
     assert_eq!(
         contract::compile(&unsupported).unwrap_err().id,
@@ -455,4 +453,234 @@ fn keyed_tasks_cannot_read_the_clock_at_commit() {
             "{gate}"
         );
     }
+}
+
+const ROWS: &str = include_str!("row_timers.contract");
+
+#[test]
+fn row_deadlines_follow_mounts_through_reorder_and_removal() {
+    for (added, edit, first, both) in [
+        (300., "swap", "z", "za"),
+        (300., "drop", "", "a"),
+        (0., "swap", "za", "za"),
+    ] {
+        let plan = contract::compile(ROWS).unwrap();
+        let mut r = boot(plan.redecode().unwrap()).unwrap();
+        let press = |r: &mut Runner<StubData>, id| {
+            let button = find_by_test_id(r, id).unwrap();
+            r.dispatch(button, Event::Press).unwrap();
+        };
+        r.advance(added).unwrap();
+        press(&mut r, "add");
+        r.advance(500.).unwrap();
+        press(&mut r, edit);
+        let log = |r: &Runner<StubData>| texts(r, ["log"])[0].clone().unwrap();
+        r.advance(599.).unwrap();
+        assert_eq!(log(&r), "");
+        r.advance(600.).unwrap();
+        assert_eq!(log(&r), first);
+        if added != 0. {
+            assert_eq!(r.timer_due_ms(), Some(900.));
+            assert_eq!(texts(&r, ["a"])[0].as_deref(), Some("-"));
+        }
+        r.advance(900.).unwrap();
+        assert_eq!(log(&r), both);
+        assert_eq!(texts(&r, ["a"])[0].as_deref(), Some("a"));
+        assert_eq!(r.timer_due_ms(), None);
+    }
+}
+
+const CHANGES: &str = include_str!("row_changes.contract");
+
+/// A `change` task runs once when its row mounts and once for each new key, in mount order.
+/// Moving a row does not run it, and a row that leaves in the same commit never does.
+#[test]
+fn a_change_task_runs_in_each_row_that_stays() {
+    let mut r = boot(contract::compile(CHANGES).unwrap()).unwrap();
+    let mut now = 0.;
+    r.advance(now).unwrap();
+    assert_eq!(
+        texts(&r, ["log", "a", "b"]),
+        ["ab", "stop", "-"].map(|s| Some(s.into()))
+    );
+    for (edit, log, b) in [
+        ("swap", "ab", "-"),
+        ("pick", "abab", "stop"),
+        ("leave", "ababb", "-"),
+    ] {
+        let button = find_by_test_id(&r, edit).unwrap();
+        r.dispatch(button, Event::Press).unwrap();
+        now += 1.;
+        r.advance(now).unwrap();
+        assert_eq!(
+            texts(&r, ["log", "b"]),
+            [Some(log.into()), Some(b.into())],
+            "{edit}"
+        );
+        assert_eq!(r.timer_due_ms(), None);
+    }
+}
+
+/// Calls outside a row keep the order of the page, whichever component they use. A keyed call
+/// in a fill that no receiver places does not count.
+#[test]
+fn change_tasks_outside_rows_run_in_the_order_of_the_calls() {
+    let calls = r#"      Item(id="a", selected=selected, report=log)
+      Last(selected=selected, report=log)
+      Item(id="b", selected=selected, report=log)
+      Empty():
+        Item(id="c", selected=selected, report=log) key=selected
+"#;
+    let source = CHANGES.replace(
+        "      for name in names key=name:\n        Item(id=name, selected=selected, report=log)\n",
+        calls,
+    ) + r#"
+component Empty:
+  slot
+  view:
+    text "empty"
+component Last(selected: string, report: action(string)):
+  action sync:
+    report("z")
+  task follow key=selected:
+    change(sync)
+  view:
+    text "z"
+"#;
+    let plan = contract::compile(&source).unwrap();
+    assert!(plan.component_def_timers.is_empty());
+    let mut r = boot(plan).unwrap();
+    r.advance(0.).unwrap();
+    assert_eq!(texts(&r, ["log"])[0].as_deref(), Some("azb"));
+}
+
+/// The key of the call and the key of the task change apart: one mounts the child again, the
+/// other runs its task.
+#[test]
+fn a_keyed_call_runs_its_change_task_for_each_mount_and_each_key() {
+    let source = CHANGES.replace(
+        "      for name in names key=name:\n        Item(id=name, selected=selected, report=log)\n",
+        "      Item(id=names.join(\"\"), selected=selected, report=log) key=names.join(\"\")\n",
+    );
+    let mut r = boot(contract::compile(&source).unwrap()).unwrap();
+    for (now, edit, log) in [
+        (0., None, "ab"),
+        (1., Some("pick"), "abab"),
+        (2., Some("swap"), "ababba"),
+        (3., Some("swap"), "ababba"),
+    ] {
+        if let Some(edit) = edit {
+            let button = find_by_test_id(&r, edit).unwrap();
+            r.dispatch(button, Event::Press).unwrap();
+        }
+        r.advance(now).unwrap();
+        assert_eq!(texts(&r, ["log"])[0].as_deref(), Some(log), "{now}");
+    }
+}
+
+/// A row's task that changes its own key would never settle. The compiler refuses it, as it
+/// does for a child outside a row.
+#[test]
+fn a_change_task_in_a_row_cannot_change_its_own_key() {
+    for (from, to) in [
+        (
+            "ran = ran + name",
+            r#"selected = selected == name ? "-" : name"#,
+        ),
+        ("follow key=selected", "follow key=tabStop"),
+    ] {
+        let error = contract::compile(&CHANGES.replace(from, to)).unwrap_err();
+        assert_eq!(error.id, "analyze-change-cycle", "{to}");
+    }
+}
+
+#[test]
+fn simultaneous_row_turns_present_once() {
+    use exact_engine_api::{Deadlines, Engine, Verdict};
+    let src = include_str!("bells.contract");
+    let mut r = boot(contract::compile(src).unwrap()).unwrap();
+    let engine = &mut r.engine;
+    let before = engine.next_turn_index();
+    let arm = engine.armed_deadline().unwrap();
+    engine.post_deadline(arm, 100.);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(engine.next_turn_index() - before, 200);
+    let mut presentations = 0;
+    while let Some(rev) = engine.take_revision().unwrap() {
+        let h = rev.header;
+        engine.acknowledge(exact_engine_api::Acknowledgement::new(
+            h.session,
+            h.revision,
+            h.generation,
+        ));
+        presentations += 1;
+    }
+    assert_eq!(presentations, 1);
+}
+
+#[test]
+fn row_timers_follow_the_order_of_calls_and_loops() {
+    let source = ROWS.replace(
+        "        Avatar(name=name, report=log)",
+        "        Avatar(name=name, report=log)\n      Avatar(name=\"end\", report=log)",
+    );
+    let mut r = boot(contract::compile(&source).unwrap()).unwrap();
+    r.advance(600.).unwrap();
+    assert_eq!(texts(&r, ["log"])[0].as_deref(), Some("zend"));
+}
+
+#[test]
+fn a_manual_route_stack_is_not_a_data_row() {
+    for list in ["stack(nav)", "stack(nav).slice(0, 1)"] {
+        let source = format!(
+            "routes nav:\n  home \"/\"\n  detail \"/detail\"\n{}",
+            include_str!("bells.contract")
+        )
+        .replace("id in range(200) key=id", &format!("e in {list} key=e.id"))
+        .replace(
+            "        Bell()",
+            "        column navigationKey=`${e.id}`:\n          Bell()",
+        );
+        assert_eq!(
+            contract::compile(&source).unwrap_err().id,
+            "syntax-child-request-place"
+        );
+    }
+}
+
+#[test]
+fn a_virtualized_tab_panel_is_not_a_data_row() {
+    let source = include_str!("bells.contract")
+        .replace(
+            "    column:",
+            r#"    column navigationKey="none" navigationBack="back":
+      list role="tabpanel" id="panel" virtualized=true height=144 estimated-item-height=48:"#,
+        )
+        .replace("      for id", "        for id")
+        .replace("        Bell()", "          Bell()");
+    assert_eq!(
+        contract::compile(&source).unwrap_err().id,
+        "syntax-child-request-place"
+    );
+}
+
+#[test]
+fn a_timed_row_does_not_change_other_lists() {
+    let source = include_str!("bells.contract").replace(
+        "        Bell()",
+        r#"        Bell()
+      list virtualized=true height=144 estimated-item-height=48:
+        for i in range(20) key=i:
+          column:
+            Label()
+            Label()
+component Label:
+  view:
+    text "item""#,
+    );
+    let plan = contract::compile(&source).unwrap();
+    assert!(plan
+        .component_defs
+        .iter()
+        .all(|d| plan.str(d.name) != "Label"));
 }

@@ -1,4 +1,4 @@
-use super::{command_refusal, emit, emit_drain, uses_share, CapturedInputs, Commands};
+use super::{command_refusal, emit, emit_drain, select, uses_share, CapturedInputs, Commands};
 use exact_core_plan::AdmissionHost;
 use exact_plan::Plan;
 use std::path::PathBuf;
@@ -237,6 +237,28 @@ fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
     )
     .unwrap();
     assert!(uses_share(&plan));
+    let commands = select(&plan, false, false, false).unwrap();
+    assert!(commands.share && !commands.share_html);
+    let rich = contract::compile(
+        "component App:\n  action send:\n    share(text=\"Hello\", html=\"<b>Hello</b>\")\n  view:\n    button \"Send\" press=send\n",
+    )
+    .unwrap();
+    let commands = select(&rich, false, false, false).unwrap();
+    assert!(commands.share_html);
+    let mut sources = Vec::new();
+    let mut text = [String::new(), String::new()];
+    let [header, registry] = &mut text;
+    emit(None, commands, &mut sources, header, registry);
+    assert_sources(
+        &sources,
+        &[
+            "FieldCommands.swift",
+            "ShareRequest.swift",
+            "Share.swift",
+            "Excerpt.swift",
+            "Sheet.swift",
+        ],
+    );
     let inputs = CapturedInputs::for_plan(&plan, true, false, false, false).unwrap();
     assert!(inputs.shown);
     for (field_drain, companion) in [(true, true), (false, true), (true, false), (false, false)] {
@@ -271,6 +293,7 @@ fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
                 "FieldCommands.swift",
                 "ShareRequest.swift",
                 "Share.swift",
+                "Plain.swift",
                 "Reveal.swift",
                 "OpenURL.swift",
             ],

@@ -17,6 +17,8 @@ strip = false
 opt-level = 3
 [profile.release.package.exact-core-plan]
 opt-level = 3
+[profile.release.package.exact-list-index]
+opt-level = 3
 [profile.release.package.exact-core-eval]
 opt-level = 3
 [profile.release.package.exact-core-regions]

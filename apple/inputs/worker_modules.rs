@@ -133,15 +133,8 @@ worker_ffi! {
     /// # Safety
     /// Main owns this live worker session.
     unsafe fn exact_worker_app_modules_live(&session, id: u64) -> bool {
-        session
-            .meta
-            .0
-            .lock()
-            .unwrap()
-            .appkit
-            .modules
-            .live
-            .contains_key(&id)
+        let meta = session.meta.0.lock().unwrap();
+        meta.appkit.modules.live.contains_key(&id)
     }
 }
 
@@ -174,18 +167,23 @@ impl WorkerSession {
 
 worker_ffi! {
     /// # Safety
-    /// Main owns this live session. The JSON value remains readable until return.
+    /// Main supplies a live session, a readable JSON value and a writable flag.
     unsafe fn exact_worker_app_modules_publish(
         &mut session,
         id: u64,
         bytes: *const u8,
         length: usize,
+        needs_take: &mut bool,
     ) -> bool {
-        !bytes.is_null()
+        // Admission only queues the sample. The worker wakes main when it publishes.
+        let was_clear = session.error.is_empty();
+        let queued = !bytes.is_null()
             && session.answer_module(
                 Answer::Sample(id),
                 Ok(slice::from_raw_parts(bytes, length)),
-            )
+            );
+        *needs_take = was_clear && !session.error.is_empty();
+        queued
     }
 
     /// # Safety

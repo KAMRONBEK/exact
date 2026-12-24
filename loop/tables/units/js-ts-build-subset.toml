@@ -7,6 +7,6 @@ gate = true
 
 package = "exact-js-ts-build"
 
-paths = ["apps/web-fixture/data", "js/ibex/sdk-matrix/refusals.tsv"]
+paths = ["apps/web-fixture/data", "js/ibex/sdk-matrix/matrix.toml", "js/ibex/sdk-matrix/refusals.tsv"]
 
 reason = "Every library, seeded and dependency graph test blocks. Where the native tools are installed, so do three end-to-end builds: a release build through the library and the driver, a type error, and the data actor refusal. js-ts-build runs the whole corpus hourly."

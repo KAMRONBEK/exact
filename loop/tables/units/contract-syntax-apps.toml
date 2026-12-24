@@ -1,0 +1,12 @@
+check = "cargo test --locked -p contract-syntax --test llp1248_slate -- llp1248_slate_converts_all_apps llp1248_hello_thin_slice"
+measured_ms = 1121
+budget_ms = 2300
+readings_ms = [1104, 1121, 1084, 968, 899]
+
+gate = true
+
+package = "contract-syntax"
+
+paths = ["apps", "contract/corpus/origin-collection-order.contract.in"]
+
+reason = "Every app converts to Slate with the same tree, and its Slate converts to itself. An app change needs only this part of the syntax suite."

@@ -943,3 +943,85 @@ test('fixed card inset preserves separators and adds to default label padding', 
     expect(await lines(page, row)).toEqual([expectedLine(readings[0], 16), null]);
   }
 });
+
+test('windowed sections keep the card edges, gap and row roles across a list role change', async () => {
+  const read = `(()=>{
+    const list=document.querySelector('${list}');
+    const [a,b]=list.querySelectorAll('section');
+    const card=a.firstElementChild;
+    return [
+      list.role,card.role,card.firstElementChild.role,
+      list.querySelectorAll('[data-k="window-rail"]>[role=listitem], [aria-posinset], [aria-setsize]').length,
+      b.getBoundingClientRect().top-a.getBoundingClientRect().bottom,
+      getComputedStyle(card.firstElementChild).backgroundImage.startsWith('linear-gradient('),
+      getComputedStyle(card.lastElementChild).backgroundImage,
+      !CSS.supports('corner-shape:superellipse(2)') || getComputedStyle(card).cornerShape==='superellipse(1.6)'
+    ];
+  })()`;
+  for (const development of modes) {
+    const name = `window-${development}`;
+    for (const tab of [cold, page]) {
+      await navigate(tab, name, tab === cold);
+      const expected = ['group', 'list', 'listitem', 0, 24, true, 'none', true];
+      if (tab === page) await tab.send("Page.bringToFront");
+      if (tab === page) await fixtureReady(tab, name, "document.querySelector('[data-k=window-rail]>div').style.position==='absolute'");
+      expect(await tab.evaluate(read)).toEqual(expected);
+      if (tab === cold) continue;
+      for (const listed of [false, true]) {
+        await tab.evaluate("document.querySelector('button').click()");
+        const role = listed ? 'list' : 'group';
+        await fixtureReady(tab, name, `document.querySelector('section>div').role==='${role}'`);
+        expect(await tab.evaluate(read)).toEqual(['group', role, listed ? 'listitem' : 'none', ...expected.slice(3)]);
+      }
+    }
+  }
+}, 30000);
+
+test('a measured section carries only its own height across a change of first key', async () => {
+  for (const development of modes) {
+    const name = `window-${development}`;
+    await navigate(page, name);
+    await page.send('Page.bringToFront');
+    const port = `document.querySelector('${list}')`;
+    const rail = "document.querySelector('[data-k=window-rail]')";
+    await fixtureReady(page, name, `parseFloat(${rail}.style.height)<3200`);
+    // Measure both keys, then move them while neither has an observer.
+    for (const y of [2050, 1010]) {
+      const height = await page.evaluate(`${rail}.style.height`);
+      await page.evaluate(`${port}.scrollTop=${y}`);
+      await fixtureReady(page, name, `${rail}.style.height!==${literal(height)}`);
+    }
+    const position = `document.querySelector('[data-section-pos="7"]').style.top`;
+    const before = await page.evaluate(position);
+    await page.evaluate(`document.querySelector('[data-testid="swap"]').click()`);
+    await fixtureReady(page, name, "document.querySelector('section>div').role==='group'");
+    expect(await page.evaluate(position)).toBe(before);
+  }
+});
+
+test('a routed window updates the card role when the view emits ordinary rows', async () => {
+  await routed('window-route', async (_, name) => {
+    const role = "document.querySelector('section>div')?.role";
+    await fixtureReady(page, name, `${role}==='list'`);
+    await page.evaluate("document.querySelector('button').click()");
+    await fixtureReady(page, name, `${role}==='group'`);
+    expect(await page.evaluate("document.querySelector('[data-exact-grouped-row]').role")).toBe('none');
+  });
+});
+
+test('a window resolves the theme and fixed calculations before collapsing section margins', async () => {
+  for (const development of modes) {
+    for (const tab of [cold, page]) {
+      const name = `window-margin-${development}`;
+      await navigate(tab, name, tab === cold);
+      if (tab === page) {
+        await tab.send('Page.bringToFront');
+        await fixtureReady(tab, name, "document.querySelector('[data-section-pos=\"2\"]').style.top==='178px'");
+      }
+      expect(await tab.evaluate(`(()=>{
+        const [a,b]=document.querySelectorAll('section');
+        return b.getBoundingClientRect().top-a.getBoundingClientRect().bottom;
+      })()`)).toBe(40);
+    }
+  }
+});

@@ -683,5 +683,8 @@ pub(crate) fn install_prelude_globals(
     exact_plan::link_ibex_url! {
         crate::web_events::url::install(scope.vm()).map_err(|_| VmError::OutOfMemory)?;
     }
+    exact_plan::link_ibex_normalize! {
+        ibex_vm::web_apis::normalize::install(scope.vm()).map_err(|_| VmError::OutOfMemory)?;
+    }
     Ok(slots)
 }

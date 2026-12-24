@@ -329,7 +329,7 @@ pub(crate) fn cold_child_intrinsic(
     }
     let q = QuestionKind::Intrinsic(input);
     let child = ctx.cold_child(node);
-    let answer = cold.unrecorded(|cold| cold.try_answer(solver, &q, &child, None, budget))?;
+    let answer = cold.unrecorded(|cold| cold.try_answer(solver, &q, &child, None, 0, budget))?;
     let Ok(FrameAnswer::Intrinsic(sz)) = answer else {
         return None;
     };

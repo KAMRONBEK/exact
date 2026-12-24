@@ -57,8 +57,7 @@ impl GridFrame {
         // nobody above it can, but a static one keeps the child's static
         // position and its own padding box.
         let establishes = inherited.is_some_and(|entry| entry.containing_block.is_some())
-            || (ctx.tree.style(ctx.node).position != Position::Static
-                && style.position != Position::Fixed);
+            || ctx.tree.style(ctx.node).contains_positioned(style.position);
         let contains = establishes || root || ctx.tree.parent(ctx.node).is_none();
         if !contains {
             if let Some(entry) = inherited {
@@ -67,10 +66,7 @@ impl GridFrame {
             }
         }
         let mut edges = [[None; 2]; 2];
-        if establishes
-            && style.position == Position::Absolute
-            && inherited.is_none_or(|entry| entry.containing_block.is_none())
-        {
+        if establishes && inherited.is_none_or(|entry| entry.containing_block.is_none()) {
             edges = core::array::from_fn(|axis| {
                 if self.stack_axis() == Some(axis) {
                     return [None; 2];

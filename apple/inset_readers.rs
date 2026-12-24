@@ -1,5 +1,6 @@
 //! One selection for a fixed plan at build time and a reusable host at load time.
 use exact_core_plan::{node_bindings, BindingKey};
+use exact_kernel_style::style::sides::is_padding;
 use exact_plan::bytecode::instructions_of;
 use exact_schema::{PropId, StyleId};
 
@@ -23,7 +24,6 @@ pub(crate) fn grouped_section_top(value: &str) -> bool {
 }
 
 pub fn inset_readers(plan: &exact_plan::Plan) -> InsetReaders {
-    use StyleId::{PaddingBottom, PaddingLeft, PaddingRight, PaddingTop};
     let geometry = exact_core_plan::geometry_insets(plan);
     let mut result = InsetReaders {
         reserved: geometry.reserved,
@@ -61,10 +61,7 @@ pub fn inset_readers(plan: &exact_plan::Plan) -> InsetReaders {
             || result.routed && (grouped_section_top(text) || text == "-exact-grouped-card-inset");
         if local || reads_window_safe_area(text) {
             result.padding = true;
-            if matches!(
-                StyleId::from_bit(id.into()),
-                Some(PaddingTop | PaddingBottom | PaddingLeft | PaddingRight)
-            ) {
+            if StyleId::from_bit(id.into()).is_some_and(is_padding) {
                 result.scroll_credit = true;
                 result.dynamic_padding |=
                     exact_core_plan::native_tables::literal_string(plan, code).is_none();

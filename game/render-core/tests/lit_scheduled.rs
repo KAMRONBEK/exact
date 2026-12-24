@@ -40,7 +40,7 @@ impl Producer for ShadowedProducer {
         r.look::<Sprite>();
         r.shader(SHADER);
         r.depth_passes(&["shadow"], SHADOW_SIZE);
-        r.passes(&["shadow", "linear", "linear2", "view"]);
+        r.passes(&["shadow", "unfitted", "linear", "linear2", "view"]);
         let geometry = r.geometry(&FLAT, quad(0.5), None);
         let shadow = r.pipeline(Pipeline::new(Role::DepthOnly, "shadow_v", &FLAT));
         let linear = r.pipeline(
@@ -70,8 +70,19 @@ impl Producer for ShadowedProducer {
 
     fn draw(&self, _: Role, pass: &mut Pass<'_>) {
         let (shadow, linear, linear_unshadowed, view, geometry) = self.held.unwrap();
+        if pass.name() != "shadow" {
+            assert_eq!(pass.depth_matrix(), None);
+        }
         let pipeline = match pass.name() {
-            "shadow" => shadow,
+            "shadow" | "unfitted" => {
+                if let Some(matrix) = pass.depth_matrix() {
+                    if matrix == &JITTERED_MATRIX {
+                        return;
+                    }
+                    assert_eq!(matrix, &SHADOW_MATRIX);
+                }
+                shadow
+            }
             "linear" | "linear2" => {
                 if pass.reads("shadow") {
                     linear
@@ -364,4 +375,30 @@ fn view_matrix_matches_view_pass_globals_across_phases() {
         .is_err(),
         "view_matrix accepted unsynced sim"
     );
+}
+
+#[test]
+fn reported_and_submitted_ranges_use_each_depth_camera() {
+    let (sim, view, mut renderer) = setup(None);
+    let depth = ScheduledPass::depth_only()
+        .named("shadow")
+        .target(PassTarget::Depth("shadow", SHADOW_SIZE));
+    let passes = [
+        depth.camera(SHADOW_MATRIX).tile([0, 0, 16, 16]),
+        depth.camera(JITTERED_MATRIX).tile([16, 0, 16, 16]),
+        depth.named("unfitted"),
+        depth.named("unfitted").screen(),
+    ];
+    let report = renderer.report_scheduled(&sim, &view, 1.0, &passes);
+    let frame = renderer.frame_scheduled(&sim, &view, 1.0, target(0, 1), &passes);
+    let mut draws = Vec::new();
+    for command in frame.commands {
+        match command {
+            Command::BeginRenderPass(_) => draws.push(0),
+            Command::Draw(..) => *draws.last_mut().unwrap() += 1,
+            _ => {}
+        }
+    }
+    assert_eq!(draws, [1, 0, 1, 1]);
+    assert_eq!(report.totals.draws, 3);
 }

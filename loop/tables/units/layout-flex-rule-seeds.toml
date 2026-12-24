@@ -7,5 +7,5 @@ requires = ["python3 -c 'import tomllib'"]
 gate = false
 daily = true
 package = "exact-layout-corpus"
-paths = ["layout/api", "layout/flex", "layout/grid", "layout/corpus", "layout/parity/tests/suite/effects.rs"]
+paths = ["layout/api", "layout/flex", "layout/grid", "layout/corpus", "layout/parity/replaced-clamp-contexts.tsv", "layout/parity/tests/suite/effects.rs"]
 reason = "A rule removal must change the recorded edge of each named, previously matching control."

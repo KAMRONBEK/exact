@@ -1,3 +1,7 @@
+extension NSWindow {
+  var reservesWindowButtons: Bool { false }
+}
+
 // The session boundary records samples from a real AppKit window.
 struct ExactSafeAreaInsets: Equatable {
   let top, right, bottom, left: Float

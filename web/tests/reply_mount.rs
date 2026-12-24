@@ -126,7 +126,7 @@ fn publish(root: &Path, name: &str, source: &str, entry: Option<&str>, modes: &[
 }
 
 #[test]
-fn conditional_saves_need_a_session_mutation_on_static_web() {
+fn only_conditional_saves_need_an_observer() {
     let root = tempfile::tempdir().unwrap();
     let app = SEND.replace(
         "component App:",
@@ -138,16 +138,20 @@ fn conditional_saves_need_a_session_mutation_on_static_web() {
         Editor()
 component Editor:"#,
     );
-    let result = differential::publish(root.path(), "conditional", &app, [], &["release"]);
-    let refusal = result[0]
-        .as_deref()
-        .expect("a save could outlive its editor");
-    assert!(
-        refusal.contains("mutation `saved`") && refusal.contains("session root"),
-        "{refusal}"
+    let modes = &["release", "development"];
+    publish(root.path(), "conditional", &app, None, modes);
+    let editor = include_str!("routes/conditional-editor.contract");
+    publish(root.path(), "editor", editor, None, modes);
+    let routed = format!(
+        "routes nav:\n  home \"/\" render=build\n  profile \"/profile\" render=build\n{editor}"
+    )
+    .replace(
+        "      if editing:",
+        "      if top(nav).name == \"profile\":\n        text \"Profile\"\n      elif editing:",
     );
+    publish(root.path(), "routed", &routed, None, modes);
     let mounted = app.replace("if editing:\n        ", "");
-    publish(root.path(), "mounted", &mounted, None, &["release"]);
+    publish(root.path(), "mounted", &mounted, None, modes);
     let explicit = SEND
         .replace(
             "  action save:",
@@ -157,5 +161,16 @@ component Editor:"#,
             "button press=save",
             "button disabled=(observing && pending(saved)) press=save",
         );
-    publish(root.path(), "explicit", &explicit, None, &["release"]);
+    publish(root.path(), "explicit", &explicit, None, modes);
+    for name in ["conditional", "editor", "mounted", "explicit"] {
+        for mode in modes {
+            let path = root.path().join("sites").join(name).join(mode);
+            let html = std::fs::read_to_string(path.join("index.html")).unwrap();
+            assert_eq!(
+                html.contains("detachMutation"),
+                matches!(name, "conditional" | "editor"),
+                "{name}/{mode}"
+            );
+        }
+    }
 }

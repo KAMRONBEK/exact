@@ -16,6 +16,13 @@ pub(super) fn project(engine: &CoreEngine) -> ColumnRectC {
 
 worker_ffi! {
     /// # Safety
+    /// The caller owns the live AppKit worker session.
+    #[cfg(exact_mac_split_resize)]
+    unsafe fn exact_worker_set_split_width(&mut session, route: u32, width: u32) -> i32 {
+        session.post_window("split width", (-1, -2), |worker| worker.set_split_width(route, width))
+    }
+
+    /// # Safety
     /// The main thread owns the live session.
     unsafe fn exact_worker_inspector_column(&session) -> ColumnRectC {
         session.frame_value(|frame| frame.column)

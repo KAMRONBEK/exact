@@ -1,0 +1,13 @@
+{
+  "app": {
+    "id": "com.example.reader",
+    "name": "Reader"
+  },
+  "share_target": {
+    "action": "/inbox",
+    "params": {
+      "url": "url",
+      "title": "title"
+    }
+  }
+}

@@ -97,6 +97,7 @@ fn part(node: &Node, styles: &[StyleDecl]) -> Part {
         return Part::Pressable;
     }
     if tag == "link"
+        || (tag == "select" && literal(attrs, "toolbarPlacement") == Some("search"))
         || role == Some("link")
         || literal(attrs, "href").is_some_and(|s| !s.is_empty())
         || (role == Some("status") && tag != "header")

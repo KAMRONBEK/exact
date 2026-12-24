@@ -5,24 +5,12 @@
 //! authoritative `ComputedStyle` (including paint-only `color` and `text-decoration`)
 //! and forwards them to `LayoutDriver::set_text_runs`.
 use super::*;
+#[cfg(exact_host_appkit)]
 use alloc::string::String;
 
 #[inline]
 fn is_text_slot(kind: LayoutKind) -> bool {
     matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
-}
-
-fn run_size_points(style: &ComputedStyle) -> f32 {
-    let raw = if style.text.precise_size != 0 {
-        f32::from_bits(style.text.precise_size)
-    } else {
-        style.font_size as f32 / 64.0
-    };
-    if raw.is_finite() && raw > 0.0 {
-        raw
-    } else {
-        16.0
-    }
 }
 
 pub fn run_decorations(style: &ComputedStyle) -> u8 {
@@ -104,7 +92,8 @@ impl LayoutSeam {
                 break;
             };
             let next = row.next;
-            if is_text_slot(row.kind) {
+            // A `display: none` run makes no run and no width (CSS Display 3 §2.5).
+            if is_text_slot(row.kind) && row.style.get().display != crate::style_ir::Display::None {
                 if row.first.is_some() && !row.formatted_time {
                     self.collect_descendant_runs(child, para_color, out)?;
                 } else if row.kind == LayoutKind::Text {
@@ -124,30 +113,22 @@ impl LayoutSeam {
                         cur = next;
                         continue;
                     }
-                    let size = run_size_points(&style);
-                    let weight = match (style.text.weight, style.text.start.weight) {
-                        (0, 0) => 400,
-                        (0, start) => start,
-                        (own, _) => own,
-                    };
-                    let mut text = String::new();
-                    row.text.with_str(|s| {
-                        let tr = style.text_transform();
-                        if tr != 0 {
-                            text.push_str(&crate::style_ir::apply_text_transform(s, tr));
-                        } else {
-                            text.push_str(s);
-                        }
+                    let font = font_size(row.kind, &style);
+                    let transform = style.text_transform();
+                    let text = row.text.with_str(|text| {
+                        crate::style_ir::apply_text_transform(text, transform).into_owned()
                     });
+                    let typography = style.typography();
                     out.try_reserve(1)?;
                     out.push(OwnedTextRun {
-                        whitespace: style.typography().whitespace,
+                        whitespace: typography.whitespace,
+                        overflow_wrap: typography.overflow_wrap,
                         text,
-                        size,
-                        weight,
-                        face: style.text.face,
-                        leading: style.text.start.line_height(size),
-                        letter_spacing: f32::from_bits(style.typography().spacing),
+                        size: font.points(),
+                        weight: font.weight,
+                        face: font.face,
+                        leading: font.leading(),
+                        letter_spacing: f32::from_bits(typography.spacing),
                         color_rgba,
                         decorations: run_decorations(&style),
                     });

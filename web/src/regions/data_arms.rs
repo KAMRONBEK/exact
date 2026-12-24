@@ -66,12 +66,133 @@ fn direct<'p>(plan: &'p Plan, id: usize) -> Option<&'p str> {
         return None;
     }
     let arm = row.arm?;
-    let each = crate::expr::Scope::at_arm(plan, arm).frame_region(*depth)?;
+    stack_entry(plan, arm, *depth).then_some(name)
+}
+
+/// Whether the row `depth` frames out from `arm` is a visit on the router's stack.
+fn stack_entry(plan: &Plan, arm: exact_plan::ArmsId, depth: u64) -> bool {
+    let Some(each) = crate::expr::Scope::at_arm(plan, arm).frame_region(depth) else {
+        return false;
+    };
     let row = plan.region(each);
-    (row.kind == RegionKind::Each
-        && (router(row.subject, Stdlib::Stack)
-            || crate::route_scroll::entry_tabs(plan, each).is_some()))
-    .then_some(name)
+    let stack = Stdlib::Stack as u64;
+    row.kind == RegionKind::Each
+        && (crate::route_scroll::router_projection(plan, row.subject, O::Call, stack)
+            || crate::route_scroll::entry_tabs(plan, each).is_some())
+}
+
+/// Whether what a region shows can depend on which route is open. Every read of the router and
+/// of a visit counts, also through a derive or what the callers of a component pass, except those
+/// that cannot tell routes apart: the plain loops over the stack and the tabs, the length of the
+/// stack, and a visit's number, fragment and search parameters. A form that this does not know
+/// therefore counts. A state counts by its first value. What a resource replies is data, whatever
+/// its request reads.
+pub(crate) fn reads_route(plan: &Plan, id: usize) -> bool {
+    subject_reads_route(plan, id, false)
+}
+
+fn subject_reads_route(plan: &Plan, id: usize, argument: bool) -> bool {
+    let row = &plan.regions[id];
+    let each = exact_plan::RegionsId(id as u32);
+    let plain = crate::route_scroll::router_tabs(plan, each)
+        || crate::route_scroll::entry_tabs(plan, each).is_some();
+    !plain
+        && route_read(
+            plan,
+            (row.arm, row.subject),
+            [None; 3],
+            argument,
+            &mut BTreeSet::new(),
+        )
+}
+
+type Scoped = (Option<exact_plan::ArmsId>, exact_plan::Code);
+type Step = Option<(O, u64)>;
+
+/// `after` holds the instructions that take the code's result. `argument` says that a call passes
+/// the code to a component, whose view can stand outside the loops around the call.
+fn route_read(
+    plan: &Plan,
+    at: Scoped,
+    after: [Step; 3],
+    argument: bool,
+    seen: &mut BTreeSet<String>,
+) -> bool {
+    // A derive can be read in more than one way.
+    if !seen.insert(format!("{at:?}{after:?}{argument}")) {
+        return false;
+    }
+    let ops: Vec<_> = exact_plan::bytecode::instructions(plan.code(at.1))
+        .map(Result::unwrap)
+        .collect();
+    let router = plan.router.map(|id| u64::from(id.0));
+    let is = |step: Step, f: Stdlib| step == Some((O::Call, f as u64));
+    let anonymous = |visit: [Step; 2]| {
+        matches!(visit[0], Some((O::Field, 0 | 5)))
+            || is(visit[0], Stdlib::Fragment)
+            || matches!(visit[0], Some((O::Str, _))) && is(visit[1], Stdlib::SearchParam)
+    };
+    ops.iter().enumerate().any(|(i, op)| {
+        let rest = ops[i + 1..].iter().take_while(|op| op.op != O::Return);
+        let mut rest = rest.map(|op| Some((op.op, op.args[0]))).chain(after);
+        let next: [Step; 3] = std::array::from_fn(|_| rest.next().flatten());
+        match op.op {
+            O::LoadSlot if Some(op.args[0]) == router => {
+                !(is(next[0], Stdlib::Top) && anonymous([next[1], next[2]])
+                    || is(next[0], Stdlib::Depth)
+                    || is(next[0], Stdlib::Stack) && is(next[1], Stdlib::Length))
+            }
+            // A state starts from the page that opened, so its first value can name the route.
+            O::LoadSlot => {
+                let slot = &plan.slots[op.args[0] as usize];
+                route_read(plan, (slot.owner, slot.init), next, argument, seen)
+            }
+            O::LoadItem | O::LoadBound => {
+                let scope = at.0.map(|arm| crate::expr::Scope::at_arm(plan, arm));
+                let from = scope.and_then(|scope| scope.frame_region(op.args[0]));
+                from.is_some_and(|from| {
+                    crate::route_scroll::router_tabs(plan, from)
+                        || match crate::route_scroll::entry_tabs(plan, from) {
+                            Some(_) => !anonymous([next[0], next[1]]),
+                            None => argument && binds_routes(plan, from),
+                        }
+                })
+            }
+            O::LoadDerive => {
+                let derive = &plan.derives[op.args[0] as usize];
+                let mut codes = passed(plan, op.args[0] as u32);
+                let argument = argument || !codes.is_empty();
+                if codes.is_empty() {
+                    codes.push((derive.owner, derive.body));
+                }
+                let mut codes = codes.into_iter();
+                codes.any(|at| route_read(plan, at, next, argument, seen))
+            }
+            _ => false,
+        }
+    })
+}
+
+/// Whether a loop or a match binds what the router holds, as over `stack(nav).map(e => e.name)`.
+/// A resource's reply is data, also where the route chooses among its rows.
+fn binds_routes(plan: &Plan, from: exact_plan::RegionsId) -> bool {
+    let subject = vec![plan.region(from).subject];
+    subject_reads_route(plan, from.0 as usize, true)
+        && !plan.any_instruction(subject, |op| op.op == O::LoadResource)
+}
+
+/// What each call of a component passes for the parameter `derive`, and the arm it stands in.
+fn passed(plan: &Plan, derive: u32) -> Vec<Scoped> {
+    let Some((def, index)) = plan.component_prop(derive) else {
+        return Vec::new();
+    };
+    let calls = plan.component_uses.iter().filter(|site| site.def == def);
+    calls
+        .filter_map(|site| {
+            let arg = site.args.iter().nth(index as usize)?;
+            Some((plan.caller_arm(site), plan.arg(arg).expr))
+        })
+        .collect()
 }
 
 #[derive(Default)]
@@ -84,6 +205,15 @@ pub(crate) struct RouteTargets {
 impl RouteTargets {
     pub(crate) fn contains(&self, id: usize) -> bool {
         self.direct.contains_key(&id) || self.possible.contains_key(&id)
+    }
+
+    /// Whether any conditional tests a route's name, so that a route can have a view of its own.
+    pub(crate) fn any(plan: &Plan) -> bool {
+        plan.regions.iter().enumerate().any(|(id, row)| {
+            row.kind == RegionKind::When
+                && (direct(plan, id).is_some()
+                    || super::route_name_guard(plan, row.subject, true).is_some())
+        })
     }
 
     /// Only a false result independent of changing inputs rules out a route.
@@ -122,6 +252,15 @@ impl RouteTargets {
                 routes.remove(&name);
             }
         }
+    }
+
+    /// The arm of each conditional that a route's name rules in, once every route is observed.
+    pub(crate) fn excluded<'a>(&'a self, name: &'a str) -> impl Iterator<Item = (u32, usize)> + 'a {
+        let direct = self.direct.iter();
+        let direct = direct.map(move |(&id, route)| (id as u32, usize::from(route != name)));
+        let possible = self.possible.iter();
+        let possible = possible.filter(move |(_, routes)| !routes.contains(name));
+        direct.chain(possible.map(|(&id, _)| (id as u32, 1)))
     }
 
     pub(super) fn target(&self, id: usize, total: usize) -> Option<String> {
@@ -262,6 +401,8 @@ pub(super) fn split(
             .sum();
         let minimum = if route.starts_with(GROUP) {
             32 * 1024
+        } else if plan.facts.route_options.separate.iter().any(|r| r == route) {
+            0
         } else {
             ARM_BYTES
         };

@@ -39,7 +39,7 @@ fn readout_applier_lifecycle_and_refuses_seeds() -> Result<()> {
         r.join("apple/swift/ApplierApply.swift"),
         r.join("apple/swift/Chrome.swift"),
         r.join("apple/swift/ChromeReadout.swift"),
-        r.join("apple/swift/Accessibility.swift"),
+        r.join("apple/accessibility/Accessibility.swift"),
         r.join("apple/swift/ChromeBadge.swift"),
         r.join("apple/swift/NoTestIdentifiers.swift"),
         r.join("apple/tool/tests/navigation/ReadoutApplierProbe.swift"),

@@ -281,6 +281,9 @@ pub struct OperationDecl {
     pub name: String,
     pub slice: String,
     pub affinity: ExecutionAffinity,
+    /// A resource may repeat this one-shot operation when its arguments change.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
     /// Owner threads may never synchronously call a `Main`-affinity operation (LLP 1172.008 E2).
     #[serde(default)]
     pub sync_from_owner: bool,
@@ -332,6 +335,8 @@ pub struct PublishedValueDecl {
 pub struct StreamDecl {
     pub name: String,
     pub slice: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<FieldDecl>,
     pub item: TypeRef,
     pub contract: StreamContract,
     #[serde(default)]
@@ -451,6 +456,8 @@ pub enum BundleContribution {
         launch_mode: Option<String>,
         theme: Option<String>,
     },
+    AndroidSupportsRtl,
+    AndroidComponent(android::Component),
     AndroidForegroundService {
         service_type: String,
     },
@@ -889,6 +896,20 @@ impl ModuleSchema {
                     fix: "reference a declared slice in [[slices]]".into(),
                 });
             }
+            if op.read_only
+                && (self.kind != ModuleKind::AppLocal
+                    || op.result == TypeRef::Unit
+                    || op.requires_user_activation
+                    || op.requires_foreground
+                    || op.durable.is_some())
+            {
+                errors.push(SchemaError {
+                    code: "module.schema.read",
+                    path: format!("operations.{}", op.name),
+                    message: "a read must be a repeatable local call with a non-unit result".into(),
+                    fix: "return a value or declare an async or present operation".into(),
+                });
+            }
             if op.affinity == ExecutionAffinity::Main && op.sync_from_owner {
                 errors.push(SchemaError {
                     code: "module.schema.sync-main-call",
@@ -1078,6 +1099,13 @@ impl ModuleSchema {
                 }
                 _ => {}
             }
+            names::fields(
+                &st.args,
+                Position::Argument,
+                type_names,
+                |field| format!("streams.{}.args.{field}", st.name),
+                errors,
+            );
             validate_type_ref(
                 &st.item,
                 type_names,

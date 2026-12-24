@@ -1,0 +1,33 @@
+routes nav:
+  home "/":
+    deck "/deck/:id"
+    card "/card"
+component App:
+  action openDeck:
+    nav = push(nav, "/deck/42")
+  action other:
+    nav = push(nav, "/deck/73")
+  action openCard:
+    nav = push(nav, "/card")
+  view:
+    main width="100%" height="100%" position="relative" navigationBack="back":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationBar="auto" position="absolute" inset=0:
+          if e.name == "home":
+            header:
+              h2 "Library"
+            scroll flex=1 min-height=0:
+              column height=2000:
+                column height=632
+                text `Library visit ${e.id} depth ${stack(nav).length}`
+                button "Open deck" press=openDeck min-height=72
+                button "Other deck" press=other min-height=72
+          elif e.name == "deck":
+            header:
+              h2 "Deck"
+            text `${e.url} depth ${stack(nav).length}`
+            button "Open card" press=openCard min-height=72
+          elif e.name == "card":
+            header:
+              h2 "Card"
+            text `Card depth ${stack(nav).length}`

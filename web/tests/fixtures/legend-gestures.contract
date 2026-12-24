@@ -1,0 +1,38 @@
+component App:
+  state sheetPx = 100
+  state events = ""
+  state widthPx = 0
+  action snap(h: number, v: number):
+    sheetPx = h
+    events = events + "height "
+  action move(dx: number, dy: number):
+    events = events + "pan "
+  action swipe:
+    events = events + "swipe "
+  action measure(w: number, h: number, pw: number, ph: number):
+    widthPx = pw
+  action release(x: number, y: number, s: number, vx: number, vy: number, vs: number):
+    events = events + "photo "
+  action drop(item: string, before: string?):
+    events = events + item
+  view:
+    fieldset disabled=true:
+      legend:
+        button "Press" -exact-press-haptic="selection"
+        column id="sheet" width=200 height=sheetPx box-sizing="border-box":
+          column heightDragFor="sheet" heightrelease=snap testId="height" height=40 width=160
+        column pan=move testId="pan" height=40 width=160
+        column gesture="swipe(right)" swiperight=swipe testId="swipe" height=40 width=200
+        column overflow="hidden" width=200 height=60:
+          column id="picture" width=200 height=60:
+            column transformDragFor="picture" transformgeometry=measure transformrelease=release testId="photo" height=60 width=widthPx
+        list id="items" width=200 display="flex" flex-direction="row" flex-wrap="wrap" reorderdrop=drop:
+          for item in ["a", "b"] key=item:
+            column width=100 height=60:
+              button "Move" reorderFor="items" touch-action="none" aria-label=item
+      button "Locked" pan=move testId="locked" height=40 width=160 -exact-press-haptic="impact-light"
+      list id="body" width=200 display="flex" flex-direction="row" flex-wrap="wrap" reorderdrop=drop:
+        for item in ["c", "d"] key=item:
+          column width=100 height=60:
+            button "Move" reorderFor="body" touch-action="none" testId=item aria-label=item
+      text events testId="result"

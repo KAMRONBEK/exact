@@ -1,5 +1,5 @@
 //! Build-time input sets bound the walk before it enters a retained subtree.
-use crate::control_emission::{choose, pick};
+use crate::control_emission::{choose, pick, select_template};
 use crate::events::Template;
 use crate::{expr::Scope, plan::Plan};
 use exact_plan::{ArmsId, BindingsId, Code, NodesId, Opcode};
@@ -41,23 +41,30 @@ pub(crate) fn direct_prop(
     }
 }
 
-pub(crate) fn needs_turns(plan: &Plan) -> bool {
-    use crate::{active, projection::props};
-    use exact_kernel_style::{NodeType, PropId};
-    use exact_plan::BindingKind;
-
-    // Each document chooses the writer of its own head (head::action_script).
-    let mut nodes = plan
-        .view_nodes()
-        .filter(|(_, n)| n.node_type != NodeType::Head as u8);
-    nodes.any(|(_, node)| {
-        crate::plan::bindings(plan, &node).any(|b| {
-            b.kind == BindingKind::Prop
-                && PropId::from_wire(b.id).is_some_and(|id| !direct_prop(plan, &node, id))
-                && !props::fixed_markup(plan, &node, &b)
-                && active::depends(plan, b.expr)
-                && crate::regions::emitted_node(plan, &node)
+/// Properties a turn can change, except in a head: each document chooses the
+/// writer of its own (head::action_script).
+pub(crate) fn changing_props<'a>(
+    plan: &'a Plan<'_>,
+) -> impl Iterator<Item = (exact_plan::NodesRow, exact_plan::BindingsRow)> + 'a {
+    use exact_kernel_style::NodeType;
+    plan.view_nodes()
+        .filter(|(_, node)| node.node_type != NodeType::Head as u8)
+        .flat_map(move |(_, node)| {
+            crate::plan::bindings(plan, &node)
+                .filter(move |b| {
+                    b.kind == exact_plan::BindingKind::Prop
+                        && crate::active::depends(plan, b.expr)
+                        && !crate::projection::props::fixed_markup(plan, &node, b)
+                        && crate::regions::emitted_node(plan, &node)
+                })
+                .map(move |b| (node, b))
         })
+}
+
+/// Whether a changing property has no direct writer, whatever its expression.
+pub(crate) fn lacks_direct_writer(plan: &Plan) -> bool {
+    changing_props(plan).any(|(node, b)| {
+        exact_kernel_style::PropId::from_wire(b.id).is_some_and(|id| !direct_prop(plan, &node, id))
     })
 }
 
@@ -480,7 +487,7 @@ fn version_inputs(
                     let index = crate::resource::slots(plan)
                         .binary_search(&id)
                         .map_err(|_| "binding dependency slot")?;
-                    if plan.slots[id as usize].owner.is_some() {
+                    if plan.instance_value(id) {
                         format!("bindingVersions[{index}]")
                     } else {
                         format!("s{index}")
@@ -520,6 +527,19 @@ fn visit_inputs(
 ) -> Result<VersionInputs, String> {
     if plan.resources.is_empty() {
         return version_inputs(plan, all, scope, Version::Full, false);
+    }
+    // A text leaf with a single platform binding can compare its fields on the row itself.
+    if let [code] = all.as_slice() {
+        if plan.facts.release_single_session
+            && plan.node(node).node_type == exact_kernel_style::NodeType::Text as u8
+            && crate::resource::sources::subscription_only(plan)
+            && crate::derive::effects(plan, *code).resource
+        {
+            return Ok(VersionInputs {
+                values: crate::derive::inputs(plan, *code, scope)?,
+                router: None,
+            });
+        }
     }
     let Some((visit, depth)) = members::visit(plan, &plan.node(node), scope) else {
         return version_inputs(plan, all, scope, Version::Full, false);
@@ -819,7 +839,7 @@ pub(crate) fn hidden(
     if plan.router.is_some() && navigation {
         deps.push("nav".into());
     }
-    let shown = if split {
+    let mut shown = if split {
         "shown".to_owned()
     } else {
         let inert = inert
@@ -831,6 +851,13 @@ pub(crate) fn hidden(
         visit: members::visit(plan, &node, scope),
         ..Default::default()
     };
+    // A detail can be on top while its primary pane still reads live bindings.
+    if let Some((_, depth)) = membership.visit.filter(|_| !split && plan.reads_split()) {
+        let item = scope
+            .item(depth, scope.uses_route_frames(plan))
+            .ok_or("Split visit is outside its stack")?;
+        shown.push_str(&format!("||routeSplitVisible({item})"));
+    }
     let collect = |membership: &mut members::Membership| {
         members::tree(plan, Some(NodesId(id as u32)), node.arm, scope, membership)
             .map(|(rows, _)| format!("[{}]", rows.join(",")))
@@ -1056,6 +1083,7 @@ pub(crate) fn cache_runtime(
     shared: bool,
     scopes: bool,
 ) -> Result<String, String> {
+    plan.facts.binding_only.set(false);
     // A deferred view can supply the caller. Leaf updates also wire the region store.
     if !plan.facts.covered_regions.get()
         && !shared
@@ -1068,7 +1096,20 @@ pub(crate) fn cache_runtime(
                 .ok_or("Expected cache rollback after region")?;
             runtime.replace_range(start..start + length, "");
         }
-        if !scopes {
+        // Retirement and rollback must agree on which caches exist.
+        if scopes
+            && plan.router.is_none()
+            && !plan.component_uses.is_empty()
+            && !plan.facts.cache_journal.get()
+            && plan.facts.derive_functions.borrow().is_empty()
+        {
+            plan.facts.binding_only.set(true);
+            runtime.patch(
+                "if(typeof deriveCache!=='undefined')deriveCache.clear();",
+                "",
+            )?;
+        }
+        if !scopes || plan.facts.binding_only.get() {
             runtime = runtime
                 .replace(",regionCache=new Map()", "")
                 .replace("regionCache.clear();", "");
@@ -1263,6 +1304,17 @@ pub(crate) fn hooks(source: &str, rows: &[(&str, &str)]) -> Result<String, Strin
 const MEMBER_EQUAL: &str = "inputs.length===old.memberInputs.length&&inputs.every((v,i)=>cacheEqual(v,old.memberInputs[i]))";
 const MEMBER_EQUAL_FLAT: &str = "shapeSameInputs(inputs,old.memberInputs)";
 
+fn membership_template(source: &str, locals: bool) -> Result<String, String> {
+    for marker in ["/*locals{*/", "/*}else{*/", "/*}locals*/"] {
+        if source.matches(marker).count() != 3 {
+            return Err(format!(
+                "Restore the three membership alternatives for {marker}"
+            ));
+        }
+    }
+    Ok(select_template(source, "locals", locals))
+}
+
 fn membership_reader(source: &str, flat: bool, narrow: bool) -> Result<String, String> {
     let (version, equal) = match (flat, narrow) {
         (true, true) => (
@@ -1298,25 +1350,21 @@ fn membership_reader(source: &str, flat: bool, narrow: bool) -> Result<String, S
 const ENTRY_SCOPES: &[(&str, &str)] = &[
     ("scopeRefs=new Map(),", ""),
     ("locals=new Map(),", ""),
-    ("diff(a?.locals,b?.locals,locals);", ""),
-    ("for(const [k,n]of locals){const c=(scopeRefs.get(k)||0)+n;if(c)scopeRefs.set(k,c);else{scopeRefs.delete(k);routeLocals.delete(k);}}", ""),
+    ("diff(a?.locals,b?.locals,locals);\n", ""),
+    ("for(const [k,n]of locals){const c=(scopeRefs.get(k)||0)+n;if(c)scopeRefs.set(k,c);else{scopeRefs.delete(k);routeLocals.delete(k);}}\n", ""),
 ];
-const LOCAL_MEMBERS: &str = "if(a.locals)for(const k of a.locals)if(locals.has(k)||within(owner(k),paths))changed=true;else(b.locals??=new Set()).add(k);";
 
 pub(crate) fn scope_runtime(
     plan: &Plan,
     runtime: &str,
     slots: Option<usize>,
 ) -> Result<String, String> {
-    let covered = plan.router.is_some();
+    let locals = slots.is_some();
     let mut membership = String::new();
-    if covered {
+    if plan.router.is_some() {
         let narrow = plan.facts.member_version.get();
-        membership = membership_reader(
-            include_str!("binding-members.js"),
-            plan.facts.flat_view.get(),
-            narrow,
-        )?;
+        let source = membership_template(include_str!("binding-members.js"), locals)?;
+        membership = membership_reader(&source, plan.facts.flat_view.get(), narrow)?;
         if narrow {
             membership.push_str(concat!(
                 "function cacheMembership(entry,inputs){const previous=entry.memberInputs;if(previous.length===inputs.length&&inputs.every((v,i)=>v===previous[i]))return;",
@@ -1327,14 +1375,11 @@ pub(crate) fn scope_runtime(
             membership = viewport_members(&membership)?;
         }
     }
-    let mut scopes = scope_header(plan, slots.is_some())?;
+    let mut scopes = scope_header(plan, locals)?;
     let state = if let Some(slots) = slots {
         let runtime = hooks(runtime, SCOPE_INSTANCE_HOOKS)?;
         format!("let bindingVersions=Array({slots}).fill(0);{runtime}")
     } else {
-        if covered {
-            membership.patch(LOCAL_MEMBERS, "")?;
-        }
         scopes.patch_all(ENTRY_SCOPES)?;
         "let routeSeen=scopeNew(),acceptedScope=null;".into()
     };
@@ -1344,6 +1389,12 @@ pub(crate) fn scope_runtime(
 
 fn scope_header(plan: &Plan, locals: bool) -> Result<String, String> {
     let mut retire = include_str!("scope-retire.js").to_owned();
+    if plan.facts.binding_only.get() {
+        retire.patch(
+            "(k[0]==='b'?bindingCache:k[0]==='r'?regionCache:deriveCache)",
+            "bindingCache",
+        )?;
+    }
     if locals && !plan.facts.development && crate::tx_opt::fast_scopes(plan) {
         retire.after(
             "function scopeRetire(old,next){",

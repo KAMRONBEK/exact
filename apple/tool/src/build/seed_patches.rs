@@ -92,6 +92,14 @@ pub fn stage_file(source: &Path, out_dir: &Path, selection: SeedSelection<'_>) -
     stage_file_with(&reg, source, out_dir, selection)
 }
 
+/// The folder directly in this toolchain's `apple/` that holds a host source. An app's own module
+/// can have a file of the same name. Patch files are named relative to `apple/swift`.
+fn host_folder(source: &Path) -> Option<&str> {
+    let folder = source.parent()?;
+    let host = folder.parent()? == crate::root().join("apple");
+    host.then(|| folder.file_name()?.to_str())?
+}
+
 fn stage_file_with(
     reg: &SeedRegistry,
     source: &Path,
@@ -100,13 +108,9 @@ fn stage_file_with(
 ) -> Result<PathBuf> {
     let_or_return!(Some(file_name) = source.file_name().and_then(|n| n.to_str()) =>
         Ok(source.to_path_buf()));
-    let key = if source
-        .parent()
-        .is_some_and(|dir| dir.ends_with("apple/tabs"))
-    {
-        format!("../tabs/{file_name}")
-    } else {
-        file_name.to_owned()
+    let key = match host_folder(source) {
+        Some(folder) if folder != "swift" => format!("../{folder}/{file_name}"),
+        _ => file_name.to_owned(),
     };
     return_if!(!reg.patches.iter().any(|p| p.file == key) => Ok(source.to_path_buf()));
     let clean = fs::read_to_string(source)?;
@@ -125,10 +129,7 @@ pub fn stage_sources(
 ) -> Result<()> {
     let reg = registry();
     for path in sources.iter_mut() {
-        if path
-            .parent()
-            .is_some_and(|dir| dir.ends_with("apple/swift") || dir.ends_with("apple/tabs"))
-        {
+        if host_folder(path).is_some() {
             *path = stage_file_with(&reg, path, out_dir, selection)?;
         }
     }

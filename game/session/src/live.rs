@@ -200,6 +200,14 @@ impl<V: ViewStorage> Session<V> {
         })
     }
 
+    /// Start recording render pass names, or read the last frame's names by pass id.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn take_pass_names(&mut self) -> Vec<std::borrow::Cow<'static, str>> {
+        self.renderer
+            .as_mut()
+            .map_or_else(Vec::new, Renderer::take_pass_names)
+    }
+
     /// The frame that draws view `id` at `phase` between the last two ticks, after
     /// what was made or retired since the last frame (its first `made` commands),
     /// for one submission; a refusal changes nothing.

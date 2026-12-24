@@ -104,13 +104,10 @@ where
         let back_id = reader
             .get(outlet_slot)?
             .properties
-            .owned(StringProperty::NavigationBack)
-            .ok()??;
-        if back_id.is_empty() {
+            .string(StringProperty::NavigationBack)?;
+        if back_id == "" {
             return None;
         }
-        let disabled = exact_core_plan::vocab::PropId::Disabled as u16;
-        let inert = exact_core_plan::vocab::PropId::Inert as u16;
         let entry_is_modal = self.view.is_active_modal_slot(&reader, entry_slot);
         let entry_inert = !entry_is_modal
             && reader
@@ -134,50 +131,16 @@ where
         if outlet_slot != entry_slot && !self.view.slot_inert(&reader, outlet_slot) {
             roots.push(outlet_slot);
         }
-        for root in roots {
-            let mut stack = vec![root];
-            while let Some(slot) = stack.pop() {
-                let Some(row) = reader.get(slot) else {
-                    continue;
-                };
-                if slot != root
-                    && row
-                        .properties
-                        .string(StringProperty::NavigationKey)
-                        .is_some()
-                {
-                    continue;
-                }
-                if row.properties.flag(inert) == Some(true) {
-                    continue;
-                }
-                if row
-                    .properties
-                    .string(StringProperty::Id)
-                    .is_some_and(|id| id == back_id.as_str())
-                {
-                    let guard = session
-                        .handler(slot, exact_plan::EventKind::Press)
-                        .map(|_| BackGuard::Press(slot));
-                    #[cfg(all(exact_native, exact_invokers))]
-                    let guard = guard.or_else(|| self.back_invocation(slot, _dispatch));
-                    if let Some(guard) = guard {
-                        return Some(if row.properties.flag(disabled) == Some(true) {
-                            BackGuard::Disabled
-                        } else {
-                            guard
-                        });
-                    }
-                }
-                let order = reader.child_order(slot);
-                for i in (0..order.len()).rev() {
-                    if let Some(child) = order.get(i) {
-                        stack.push(child);
-                    }
-                }
-            }
-        }
-        None
+        roots.into_iter().find_map(|root| {
+            crate::state::back_control(&reader, root, &back_id, |slot, disabled| {
+                let guard = session
+                    .handler(slot, exact_plan::EventKind::Press)
+                    .map(|_| BackGuard::Press(slot));
+                #[cfg(all(exact_native, exact_invokers))]
+                let guard = guard.or_else(|| self.back_invocation(slot, _dispatch));
+                guard.map(|guard| if disabled { BackGuard::Disabled } else { guard })
+            })
+        })
     }
 }
 

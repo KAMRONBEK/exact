@@ -57,16 +57,7 @@ private fun SceneState.inlineFragments(node: SceneNode, view: ExactCanvasView?, 
     val layout = node.cachedLayout
     if (layout == null && glyphs == null) return
     val edges = node.fieldHints
-    var offset = 0
-    textRuns(node, accessible = false) { run, _ ->
-        val start = offset
-        offset += if (glyphs == null) run.text.length else run.text.encodeToByteArray().size
-        var action = run
-        while (!action.isPressable) {
-            if (action.parentId == node.id) return@textRuns
-            action = nodes[action.parentId] ?: return@textRuns
-        }
-        if (action.inert || action.opacity <= 0f) return@textRuns
+    inlineRanges(node, glyphs != null) { action, start, offset ->
         if (glyphs != null) {
             for (rect in glyphs(start, offset)) visit(action, rect)
         } else if (layout != null) {
@@ -75,6 +66,24 @@ private fun SceneState.inlineFragments(node: SceneNode, view: ExactCanvasView?, 
                 visit(action, rect)
             }
         }
+    }
+}
+
+internal fun SceneState.inlineRanges(
+    node: SceneNode, utf8: Boolean, visit: (SceneNode, Int, Int) -> Unit,
+) {
+    var offset = 0
+    textRuns(node, accessible = false) { run, _ ->
+        val start = offset
+        offset += if (!utf8) run.text.length else run.text.encodeToByteArray().size
+        if (utf8 && run.inert) return@textRuns
+        var action = run
+        while (!action.isPressable) {
+            if (action.parentId == node.id) return@textRuns
+            action = nodes[action.parentId] ?: return@textRuns
+        }
+        if (action.inert || action.opacity <= 0f) return@textRuns
+        visit(action, start, offset)
     }
 }
 
@@ -92,7 +101,7 @@ internal fun CanvasHitResult.pressInline(
     scene: SceneState, node: SceneNode, sx: Float, sy: Float, x: Float, y: Float,
 ): Boolean {
     if (node.kind != KIND_TEXT || node.children.isEmpty() || node.inert || node.isPointerNone || node.isDisabled) return false
-    if (node.clipEnabled && (x !in node.clipX..node.clipX + node.clipW || y !in node.clipY..node.clipY + node.clipH)) return false
+    if (node.clipEnabled && (x !in node.clipX..node.clipX + node.shownClipW || y !in node.clipY..node.clipY + node.shownClipH)) return false
     val (action, rect) = scene.inlineHit(node, x, y, accessible = false) ?: return false
     press(action, sx + rect.left, sy + rect.top, x - rect.left, y - rect.top, rect.height())
     pressableW = rect.width()
@@ -112,7 +121,7 @@ internal fun CanvasAccessibility.collectInline(
     val bounds = linkedMapOf<Int, Rect>()
     scene.inlineFragments(node, view) { action, rect ->
         if (scene.isEffectivelyAxHidden(action.id)) return@inlineFragments
-        if (node.clipEnabled && !rect.intersect(node.clipX, node.clipY, node.clipX + node.clipW, node.clipY + node.clipH)) {
+        if (node.clipEnabled && !rect.intersect(node.clipX, node.clipY, node.clipX + node.shownClipW, node.clipY + node.shownClipH)) {
             return@inlineFragments
         }
         if (ROUNDED_CLIPS) matrix.mapInlineFragment(rect, density) else matrix.mapRect(rect)

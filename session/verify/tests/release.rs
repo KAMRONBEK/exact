@@ -5,7 +5,7 @@
 //! A standalone run may name it with `EXACT_SESSION_BINARY`.
 #[path = "../../../tools/browser/cargo.rs"]
 mod tools;
-use exact_session::api::{Answer, Op, VerifyRequest};
+use exact_session::api::{Answer, Code, Op, VerifyRequest};
 use exact_session::client::Client;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -53,8 +53,8 @@ fn hourly_a_release_session_names_a_panic_in_its_walk_and_answers_on() {
     let claim = claims.iter().find(|c| c["fact"] == "no-runtime-error").expect("the claim");
     assert_eq!(claim["verdict"], "false", "{}", verdict.text);
     let inputs = &claim["counterexample"]["inputs"];
-    assert_eq!(inputs, &serde_json::json!(["open /items/1", "press node 26"]), "{}", verdict.text);
-    let first = "the engine panicked on 5 input sequences, first on `open /items/1; press node 26`: router URL is refused";
+    assert_eq!(inputs, &serde_json::json!(["open /items/1", "press node 28"]), "{}", verdict.text);
+    let first = "the engine panicked on 5 input sequences, first on `open /items/1; press node 28`: router URL is refused";
     assert!(verdict.text.contains(first), "{}", verdict.text);
     let answered = client.call(Op::Url);
     assert!(matches!(answered, Ok(Answer::Url(_))), "the session did not answer on: {answered:?}");
@@ -62,6 +62,48 @@ fn hourly_a_release_session_names_a_panic_in_its_walk_and_answers_on() {
     session.wait().unwrap();
     std::fs::remove_file(renamed).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An app whose walk takes a release build about half a minute.
+const LONG: &str = "
+component App:
+  state count = 3
+  derive work = range(110).map(i => range(110).map(j => (i * j + count) % 7).filter(n => n > 3).length)
+  action add(n: number):
+    count = (count + n) % 1000
+  view:
+    main:
+      text `${sum(work)}`
+      for n in range(40) key=n:
+        button `Add ${n}` press=add(n + 1)
+";
+
+#[test]
+#[ignore = "hourly: builds the release exact executable"]
+fn hourly_a_release_session_closes_during_its_walk() {
+    let app = std::env::temp_dir().join(format!("exact-release-close-{}", std::process::id()));
+    let dir = app.join("session");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(app.join("app.contract"), LONG).unwrap();
+    let mut session = Command::new(release_session())
+        .arg("--session")
+        .args([app.as_os_str(), dir.as_os_str()])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut ready = String::new();
+    BufReader::new(session.stdout.take().unwrap()).read_line(&mut ready).unwrap();
+    assert_eq!(ready.trim(), "ready");
+    let client = Client::connect(&dir).unwrap();
+    let walk = client.call(Op::StartVerify(VerifyRequest::default()));
+    let Ok(Answer::Handle(handle)) = walk else { panic!("no handle: {walk:?}") };
+    let early = client.call(Op::WaitHandle { handle: handle.handle, within_ms: 1_000 });
+    assert!(matches!(&early, Err(r) if r.code == Code::Missed), "the walk is short: {early:?}");
+    let closing = std::time::Instant::now();
+    exact_session::close(&dir).unwrap();
+    session.wait().unwrap();
+    assert!(closing.elapsed().as_secs() < 10, "the close waited for the walk");
+    std::fs::remove_dir_all(&app).unwrap();
 }
 
 #[test]

@@ -19,8 +19,10 @@ mod carrier;
 #[cfg(test)]
 mod control_session_tests;
 mod design;
+mod drag;
 mod edit;
 mod pool;
+mod releases;
 mod replay;
 #[cfg(test)]
 use exact_apple_tool::simulator::Simulator;
@@ -31,6 +33,9 @@ pub struct Ios {
     active: Option<Publication>,
     open_reused: Option<bool>,
     live: bool,
+    /// An ordinary open has set this process's clock, even when no route matched.
+    held_clock: bool,
+    releases: Option<releases::Releases>,
     reinstalled: bool,
     retiring: Option<(String, i32)>,
     journal: Vec<replay::Entry>,
@@ -229,7 +234,7 @@ impl Ios {
             fs::File::open("/dev/urandom").and_then(|mut file| file.read_exact(&mut draft_key)),
         )?;
         let draft_key = draft_key.iter().map(|byte| format!("{byte:02x}")).collect();
-        let product = checked(Resident::launch_with(session, &out, app, |name| {
+        let product = checked(Resident::launch_with(session, &out, app, false, |name| {
             exact_session_host::stage::advance(root, name).map_err(Into::into)
         }))?;
         compiler_inputs.check(&out.join("source"))?;
@@ -263,6 +268,8 @@ impl Ios {
             active: None,
             open_reused: None,
             live: false,
+            held_clock: false,
+            releases: None,
             reinstalled: false,
             retiring: None,
             journal: vec![],
@@ -321,6 +328,7 @@ impl Ios {
     }
     fn start_with(&mut self, seed: &str) -> Result<(), String> {
         self.seed = seed.into();
+        self.held_clock = false;
         #[cfg(test)]
         self.count_edit_work("starts", 1);
         let product = self.active.as_ref().unwrap_or(&self.product);
@@ -520,6 +528,7 @@ impl Ios {
                 .ok_or("device closed")?
                 .stop(self.pid)?;
         }
+        self.releases = None;
         if let Some(carrier) = self.carrier.as_mut() {
             carrier.retire();
         }
@@ -560,6 +569,7 @@ impl Ios {
     }
     fn close(&mut self) -> Result<Answered, String> {
         self.stream = None;
+        self.releases = None;
         if let Some(carrier) = self.carrier.as_mut() {
             carrier.retire();
         }
@@ -588,18 +598,19 @@ impl Ios {
     }
 
     fn why_build(&self) -> Result<Answered, Box<Diagnostic>> {
-        let refusal = |message: &str| {
-            Box::new(
-                Diagnostic::new(ids::SESSION_WHY_UNANSWERED, message).fix(Fix::command(
-                    "Read how to reopen the host",
-                    Applicability::None,
-                    ["exact", "help", "reopen"],
-                )),
-            )
-        };
         if self.stream.is_none() {
-            return Err(refusal(
-                "The iOS publication is unavailable; reopen the host",
+            let (how, verb) = if self.live {
+                ("close the host, then open it again", "close")
+            } else {
+                ("reopen the host", "reopen")
+            };
+            let message = format!("The iOS publication is unavailable; {how}");
+            return Err(Box::new(
+                Diagnostic::new(ids::SESSION_WHY_UNANSWERED, message).fix(Fix::command(
+                    format!("Read how to {verb} the host"),
+                    Applicability::None,
+                    ["exact", "help", verb],
+                )),
             ));
         }
         let mut record = self.publication().build().clone();
@@ -652,6 +663,11 @@ impl Host for Ios {
                         "Close the live iOS host and reopen without --live.",
                     ))
                 }
+                _ if record.needs_live_host() && !self.live => Err(Box::new(Diagnostic::new(
+                    ids::SESSION_REFUSED,
+                    "Use `exact open ios / --live` before recording or dragging.",
+                ))),
+                Record::FinishDrag => Err(refused("Only the iOS driver can finish a drag.")),
                 Record::Build => self.why_build(),
                 Record::Relaunch => self.relaunch().map_err(refused),
                 Record::ReplayDrafts => {

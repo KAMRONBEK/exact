@@ -35,6 +35,7 @@ const INPUTS: &[(&str, &[&str])] = &[
             "Submit",
             "Text",
             "Touch",
+            "Traverse",
         ],
     ),
     (

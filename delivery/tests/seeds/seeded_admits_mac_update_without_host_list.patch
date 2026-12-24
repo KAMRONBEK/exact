@@ -1,10 +1,11 @@
 --- a/delivery/src/lib.rs
 +++ b/delivery/src/lib.rs
-@@ -474,7 +474,6 @@
-         .linked_capabilities
+@@ -499,7 +499,7 @@
          .difference(&envelope.linked_capabilities)
-         .find(|cap| mac.is_none() || !cap.starts_with(MAC_PLAN))
--        .or(mac.filter(|host| !manifest.linked_capabilities.contains(*host)))
+         .map(String::as_str)
+         .find(|cap| !host.is_some_and(|host| cap.starts_with(host.plan)))
+-        .or(unlisted.map(|host| host.name))
++        .or(unlisted.map(|host| host.name).filter(|_| false))
      {
          return Err(Error::Envelope(format!("capability {cap}")));
      }

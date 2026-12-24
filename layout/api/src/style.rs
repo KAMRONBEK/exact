@@ -489,6 +489,8 @@ pub struct BoxStyle {
     pub box_sizing: BoxSizing,
     pub leaf_sizing: crate::LeafSizing,
     pub position: Position,
+    /// Transforms, filters and presented surfaces contain even fixed descendants.
+    pub contains_fixed: bool,
     /// An absolutely positioned box whose display before blockification
     /// (CSS Display 3 §2.7) was inline-level: its hypothetical static box is
     /// inline content, placed in a line (CSS 2.2 §10.3.7). False for every
@@ -525,8 +527,6 @@ pub struct BoxStyle {
     pub block: Option<Box<BlockStyle>>,
     pub order: i32,
     pub aspect_ratio: Option<AspectRatio>,
-    /// The authored ratio with `auto` relates content-box dimensions.
-    pub aspect_ratio_content_box: bool,
     pub grid: GridStyle,
     pub grid_container: GridContainerStyle,
     pub grid_item: GridItemStyle,
@@ -549,6 +549,7 @@ impl Default for BoxStyle {
             box_sizing: BoxSizing::default(),
             leaf_sizing: Default::default(),
             position: Position::default(),
+            contains_fixed: false,
             hypothetical_inline: false,
             part: None,
             size: [LengthValue::Auto; 2],
@@ -578,7 +579,6 @@ impl Default for BoxStyle {
             block: None,
             order: 0,
             aspect_ratio: None,
-            aspect_ratio_content_box: false,
             grid: GridStyle::default(),
             grid_container: GridContainerStyle::default(),
             grid_item: GridItemStyle::default(),
@@ -632,6 +632,16 @@ impl Default for ColumnStyle {
 }
 
 impl BoxStyle {
+    /// Map a vertical text leaf's physical sizes and overflow to inline, block order.
+    /// Margins, borders and padding stay on their physical sides.
+    pub fn set_vertical_text(&mut self) {
+        self.writing.mode = WritingMode::VerticalRl;
+        self.size.swap(0, 1);
+        self.min_size.swap(0, 1);
+        self.max_size.swap(0, 1);
+        self.overflow.swap(0, 1);
+    }
+
     fn block_style_mut(&mut self) -> &mut BlockStyle {
         self.block.get_or_insert_with(Default::default)
     }
@@ -674,7 +684,7 @@ impl BoxStyle {
             && !self.min_size[1].reads_basis(calc)
     }
     pub fn ratio_box_sizing(&self) -> BoxSizing {
-        if self.aspect_ratio_content_box {
+        if self.aspect_ratio.is_some_and(|ratio| ratio.content_box) {
             BoxSizing::ContentBox
         } else {
             self.box_sizing

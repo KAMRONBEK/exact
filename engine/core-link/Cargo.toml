@@ -12,7 +12,7 @@ desktop = ["exact-core-plan/scroll-spacing", "exact-core-plan/text-export", "exa
 exact-core-fetch = { path = "../core-fetch" }
 exact-core-layout = { path = "../core-layout" }
 exact-core = { path = "../core" }
-exact-kernel-style = { path = "../../kernel/style" }
+exact-kernel-style = { path = "../../kernel/style", features = ["decoration-styles"] }
 exact-motion = { path = "../../motion" }
 exact-num = { path = "../../num" }
 exact-core-plan = { path = "../core-plan" }
@@ -29,4 +29,4 @@ contract = { path = "../../contract/cli" }
 exact-layout = { path = "../../layout/api" }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_native)', 'cfg(exact_no_scene_colours)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_dynamic)', 'cfg(exact_core_product)', 'cfg(exact_mac_table)', 'cfg(exact_native)', 'cfg(exact_no_scene_colours)', 'cfg(exact_popover_side)'] }

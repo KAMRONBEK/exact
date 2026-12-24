@@ -1,3 +1,5 @@
+#[path = "relay_tests.rs"]
+mod relay;
 use super::compiler_work_dir;
 use std::{fs, os::unix::fs::symlink};
 
@@ -134,7 +136,8 @@ fn video_controls_require_a_dedicated_development_host() {
 }
 
 #[test]
-fn seeded_workspace_row_readers_match_the_release_archive() {
+fn seeded_workspace_and_popover_readers_match_the_release_archive() {
+    let panel = include_str!("../tests/menus/sides.contract");
     let words = include_str!("../tests/words/app.contract");
     let config =
         super::MacosAppConfig::parse_json(include_str!("../tests/words/app.json"), "Words")
@@ -153,6 +156,7 @@ fn seeded_workspace_row_readers_match_the_release_archive() {
         (&words.replace(reading, ""), &config, true, false),
         (&no_action, &config, false, true),
         (words, &config, true, true),
+        (panel, &hello, false, false),
     ] {
         let plan = contract::compile(source).unwrap();
         let (selected, args) = super::preview_recipe_args(&plan, settings, true).unwrap();
@@ -171,14 +175,14 @@ fn seeded_workspace_row_readers_match_the_release_archive() {
             assert!(links.contains(&format!("macTableActivation = {activation}")));
             assert!(links.contains(&format!("macTableTypeSelect = {type_select}")));
         }
-        assert_eq!(
-            args.iter().any(|arg| arg.contains("exact_mac_type_select")),
-            type_select
-        );
-        assert_eq!(
-            read("Bridge.h").contains("#define EXACT_MAC_TYPE_SELECT"),
-            type_select
-        );
+        for (flag, enabled) in [
+            ("exact_mac_type_select", type_select),
+            ("exact_popover_side", source == panel),
+        ] {
+            assert_eq!(args.iter().any(|arg| arg.contains(flag)), enabled, "{flag}");
+            let define = format!("#define {}", flag.to_ascii_uppercase());
+            assert_eq!(read("Bridge.h").contains(&define), enabled, "{flag}");
+        }
         let scene = read("Scene.h");
         if let Some((before, guarded)) = scene.split_once("#ifdef EXACT_MAC_TYPE_SELECT") {
             assert!(!before.contains("type_select_offset"));
@@ -477,21 +481,28 @@ fn bundle_plan_keeps_source_and_delivery_digests_distinct() {
 #[test]
 fn delivery_records_the_host_features_a_plan_selects() {
     let mut config = super::MacosAppConfig::defaults_for("linked");
-    // Menu titles come from the installed bundle, whatever plan it runs.
+    // Menu titles and window appearance belong to the installed bundle.
     config.lang = "ja".to_owned();
+    config.window.hidden_title = true;
+    config.window.background = Some([0xf8fafc, 0x0f172a]);
     let features = |source: &str, config: &super::MacosAppConfig| {
         let plan = contract::compile(source).unwrap();
         let selected = crate::select::select_for_plan(&plan, config, true);
         crate::links::updates::host_features(&selected, &plan)
     };
     let has = |list: &[String], name: &str| list.iter().any(|n| n == name);
-    let text = features("component App:\n  view:\n    text \"Hello\"\n", &config);
-    let tooltip = features(
-        "component App:\n  view:\n    text \"Hello\" title=\"Greeting\"\n",
-        &config,
-    );
+    let view = |body: &str| features(&format!("component App:\n  view:\n    {body}\n"), &config);
+    let text = view(r#"text "Hello""#);
+    let tooltip = view(r#"text "Hello" title="Greeting""#);
     assert!(has(&tooltip, "tooltips") && !has(&text, "tooltips"));
-    assert!(!has(&text, "menu_titles"));
+    for setting in ["menu_titles", "hidden_title", "window_background"] {
+        assert!(!has(&text, setting), "{setting}");
+    }
+    let controls = view(
+        "column:\n      button \"Go\"\n      input type=\"password\" appearance=\"none\" outline=\"none\" aria-label=\"Password\"",
+    );
+    assert!(has(&controls, "field") && !has(&controls, "first_click"));
+    assert!(!has(&controls, "password_field") && !has(&controls, "bare_field"));
     for build in ["core.development", "core.debug_info", "styled_measure"] {
         assert!(!has(&text, build) && !has(&tooltip, build), "{build}");
     }
@@ -873,12 +884,18 @@ fn a_provider_free_app_can_share_compilers_without_a_reusable_host() {
 fn route_heights_select_the_first_detent_and_a_dedicated_host() {
     let source = include_str!("../tests/mail/route-heights.contract");
     let plain = source
+        .replace(" width=640", "")
         .replace(" detents=\"fit-content large\"", "")
         .replace(" detents=\"50%,large\"", "");
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let config = super::MacosAppConfig::defaults_for("Sheet");
-    for (text, sized) in [(source, true), (plain.as_str(), false)] {
+    let width_only = plain.replace("modal sizing", "modal width=640 sizing");
+    for (text, sized, width) in [
+        (source, true, true),
+        (&plain, false, false),
+        (&width_only, false, true),
+    ] {
         fs::write(dir.join("app.contract"), text).unwrap();
         let app = super::compile_presented_app(dir, None, false).unwrap();
         for release in [true, false] {
@@ -890,14 +907,23 @@ fn route_heights_select_the_first_detent_and_a_dedicated_host() {
                 sized
             );
             assert_eq!(swift.contains("enum MacSheetHeight"), sized);
+            assert_eq!(
+                swift.contains(include_str!("../swift/FormWidth.swift")),
+                width
+            );
+            assert_eq!(swift.contains("case 2: return 640.0"), width);
             if sized {
                 assert!(swift.contains("case 2: return MacSheetHeight(\"fit-content\","));
-                assert!(swift.contains("case 3: return MacSheetHeight(\"50%\","));
+                assert!(!swift.contains("case 3: return MacSheetHeight("));
+                assert!(swift.contains("case 4: return MacSheetHeight(\"50%\","));
             }
         }
         let (_, report) = super::compatibility::requirements(&app, &config, dir, false);
         let missing = report["missing"].as_array().unwrap();
-        assert_eq!(missing.iter().any(|key| key == "route_heights"), sized);
+        assert_eq!(
+            missing.iter().any(|key| key == "route_heights"),
+            sized || width
+        );
     }
 }
 
@@ -1328,150 +1354,4 @@ fn interestfor_alone_selects_the_tooltip_timer_and_scene_field() {
             assert_eq!(swift.contains(token), expected, "{attribute}: {token}");
         }
     }
-}
-
-#[test]
-fn seeded_mac_mcp_relay_requires_a_store_and_an_explicit_boolean() {
-    use serde_json::json;
-    for id in [".", ".."] {
-        let manifest = json!({"app":{"id":id},"host":{"macos":{"store":true,"mcpRelay":true}}});
-        let error = super::MacosAppConfig::parse_json(&manifest.to_string(), "Notes").unwrap_err();
-        assert!(
-            error.contains("app.id") && error.contains("mcpRelay"),
-            "{error}"
-        );
-    }
-    for macos in [
-        json!({"mcpRelay":true}),
-        json!({"store":true,"mcpRelay":"yes"}),
-    ] {
-        let manifest = json!({"host":{"macos":macos}});
-        let error = super::MacosAppConfig::parse_json(&manifest.to_string(), "Notes").unwrap_err();
-        assert!(error.contains("host.macos.mcpRelay"), "{error}");
-    }
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore = "compiles and signs the MCP relay, then runs it against a socket"]
-fn seeded_mcp_relay_waits_for_access_and_drains_the_last_reply() {
-    use std::io::{Read, Write};
-    use std::os::fd::OwnedFd;
-    use std::os::unix::fs::DirBuilderExt;
-    use std::os::unix::net::{UnixListener, UnixStream};
-    use std::process::{Command, Stdio};
-    use std::time::{Duration, Instant};
-
-    // Leave room for Application Support in sockaddr_un.
-    let root = tempfile::tempdir_in("/tmp").unwrap();
-    let home = root.path();
-    let contents = home.join("Notes.app/Contents");
-    fs::create_dir_all(&contents).unwrap();
-    let stage = |config: &super::MacosAppConfig| {
-        super::stage_mcp_relay(config, &["swiftc".into()], &contents, home, false).unwrap()
-    };
-    assert!(stage(&super::MacosAppConfig::defaults_for("Notes")).is_none());
-    assert!(!contents.join("Helpers").exists());
-    let config = super::MacosAppConfig::parse_json(
-        r#"{"app":{"id":"test.mcp"},"host":{"macos":{"store":true,"mcpRelay":true}}}"#,
-        "Notes",
-    )
-    .unwrap();
-    fs::write(
-        contents.join("Info.plist"),
-        crate::plist::render_info_plist(&config).unwrap(),
-    )
-    .unwrap();
-    let helper = stage(&config).unwrap();
-    let executable = contents.join("MacOS/Notes");
-    fs::create_dir(contents.join("MacOS")).unwrap();
-    fs::copy("/usr/bin/true", executable).unwrap();
-    let bundle = home.join("Notes.app");
-    crate::package::sign_app(&bundle, &config.bundle_id, None, Some("-"), None).unwrap();
-    let signature = Command::new("/usr/bin/codesign")
-        .arg("-dvv")
-        .arg(&helper)
-        .output()
-        .unwrap();
-    let detail = String::from_utf8_lossy(&signature.stderr);
-    assert!(
-        signature.status.success() && detail.contains("runtime"),
-        "{detail}"
-    );
-    let link = home.join("notes-mcp");
-    symlink(&helper, &link).unwrap();
-    let mut command = Command::new(link);
-    command.env("CFFIXED_USER_HOME", home).env("PATH", "");
-    let missing = command.output().unwrap();
-    assert!(!missing.status.success() && missing.stdout.is_empty());
-    assert!(
-        String::from_utf8_lossy(&missing.stderr).contains("Open the app"),
-        "{missing:?}"
-    );
-    let dir = home.join("Library/Application Support/test.mcp/mcp");
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)
-        .unwrap();
-    let listener = UnixListener::bind(dir.join("stdio")).unwrap();
-    listener.set_nonblocking(true).unwrap();
-    for (grant, read_error) in [(false, false), (true, false), (true, true)] {
-        let request = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n";
-        let (input, mut client) = UnixStream::pair().unwrap();
-        client.write_all(request).unwrap();
-        if read_error {
-            // The second stdin read will return EAGAIN while the app owes a reply.
-            input.set_nonblocking(true).unwrap();
-        } else {
-            client.shutdown(std::net::Shutdown::Write).unwrap();
-        }
-        let mut relay = command
-            .stdin(OwnedFd::from(input))
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let mut peer = loop {
-            match listener.accept() {
-                Ok((peer, _)) => break peer,
-                Err(e)
-                    if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline =>
-                {
-                    assert!(relay.try_wait().unwrap().is_none());
-                    std::thread::sleep(Duration::from_millis(50));
-                }
-                Err(e) => panic!("accept relay: {e}"),
-            }
-        };
-        peer.set_nonblocking(false).unwrap();
-        peer.set_read_timeout(Some(Duration::from_secs(10)))
-            .unwrap();
-        let reply = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n";
-        if grant {
-            peer.write_all(b"\n").unwrap();
-            let mut received = Vec::new();
-            peer.read_to_end(&mut received).unwrap();
-            assert_eq!(received, request);
-            peer.write_all(reply).unwrap();
-        }
-        drop(peer);
-        let output = relay.wait_with_output().unwrap();
-        assert_eq!(output.status.success(), grant, "{output:?}");
-        assert_eq!(output.stdout, if grant { reply.as_slice() } else { &[] });
-    }
-}
-
-#[test]
-fn seeded_mcp_relay_is_independent_of_the_dev_host_template() {
-    let source = tempfile::tempdir().unwrap();
-    let key = || super::dev_host_cache_key("14.0", source.path()).unwrap();
-    let plain = key();
-    fs::write(
-        source.path().join("McpRelay.swift"),
-        "// separate executable",
-    )
-    .unwrap();
-    assert_eq!(key(), plain);
 }

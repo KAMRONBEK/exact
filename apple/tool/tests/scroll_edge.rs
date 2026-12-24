@@ -319,8 +319,13 @@ bool exact_session_run(void *s) { (void)s; return true; }
 bool exact_session_acknowledge(void *s, const ExactSceneAcknowledgement *ack) { (void)s; (void)ack; return true; }
 bool exact_session_refuse(void *s, const ExactSceneAcknowledgement *ack) { (void)s; (void)ack; return true; }
 void exact_session_keep_turns(void *s) { (void)s; }
-bool exact_session_scrolled(void *s, uint64_t id, uint32_t g, const ExactSceneTarget *t, double o, double maximum, bool completed) { (void)s; (void)id; (void)g; (void)t; (void)o; (void)maximum; (void)completed; return true; }
-bool exact_session_scroll_quiet(void *s, uint32_t n, double *o, double *v) { (void)s; (void)n; (void)o; (void)v; return false; }
+static bool g_quiet;
+static double g_reported;
+static uint32_t g_reports;
+void test_scene_quiet(bool quiet) { g_quiet = quiet; g_reported = -1000; g_reports = 0; }
+uint32_t test_scene_reports(void) { return g_reports; }
+bool exact_session_scrolled(void *s, uint64_t id, uint32_t g, const ExactSceneTarget *t, double o, double maximum, bool completed) { (void)s; (void)id; (void)g; (void)t; (void)maximum; (void)completed; g_reported = o; ++g_reports; return true; }
+bool exact_session_scroll_quiet(void *s, uint32_t n, double *o, double *v) { (void)s; (void)n; *o = g_reported - 100; *v = g_reported + 100; return g_quiet; }
 void exact_session_scroll_interactive(void *s, bool a) { (void)s; (void)a; }
 void exact_session_take_renewed(void *s, void *ctx, void (*cb)(void *, uint32_t)) { (void)s; (void)ctx; (void)cb; }
 bool exact_session_live_clock(void *s, ExactNow n) { (void)s; (void)n; return true; }
@@ -431,6 +436,10 @@ func test_scene_remove_node(_ id: UInt32)
 func test_scene_set_scroll_edge(_ id: UInt32, _ effect: UInt32)
 @_silgen_name("test_scene_edges")
 func test_scene_edges(_ id: UInt32, _ soft: UInt32, _ hard: UInt32, _ hidden: UInt32)
+@_silgen_name("test_scene_quiet")
+func test_scene_quiet(_ quiet: Bool)
+@_silgen_name("test_scene_reports")
+func test_scene_reports() -> UInt32
 @_silgen_name("test_scene_clear_scroll_edge")
 func test_scene_clear_scroll_edge(_ id: UInt32)
 @_silgen_name("test_scene_commit_revision")
@@ -695,6 +704,16 @@ struct ScrollEdgeProbe {
       session.applyFieldCommands(session.session!, nil)
       require(scrollA.contentOffset.y == 500 + CGFloat(offset) - 14, "signed offset in the row")
     }
+
+    // A report can move the quiet interval while the scene stays the same.
+    session.flushReports()
+    test_scene_quiet(true)
+    for _ in 0..<6 {
+      scrollA.contentOffset.y -= 10
+      session.flushReports()
+    }
+    require(test_scene_reports() == 1, "\(test_scene_reports()) reports for one interval")
+    test_scene_quiet(false)
 
     // 8. SessionView.dispose() -> closeScrollEdgeHost resets active views and detaches host (P12)
     test_scene_set_scroll_edge(10, 1)

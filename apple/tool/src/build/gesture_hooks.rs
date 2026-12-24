@@ -12,6 +12,7 @@ typedef bool (*ExactReorderListQuery)(void *, uint32_t, double *);\n\
 typedef void (*ExactReorderHandleEmit)(void *, uint32_t, bool);\n\
 typedef void (*ExactReorderVisit)(const void *, void *, ExactReorderRowEmit);\n\
 void *exact_gesture_session_create(void);\n\
+void exact_gesture_set_still(void *, bool);\n\
 void exact_gesture_session_free(void *);\n\
 uint32_t exact_gesture_register_dsl(void *, uint64_t, const uint8_t *, size_t);\n\
 uint32_t exact_gesture_scroll_arbitration(void *, uint32_t, uint32_t);\n\
@@ -42,7 +43,7 @@ impl super::SwiftHooks {
         own: &Selected,
         resident: Option<&Recipe>,
     ) {
-        let template = own.is_stamp_device() || resident.is_some_and(|recipe| recipe.stampable);
+        let template = own.is_stamp_device() || resident.is_some_and(|recipe| recipe.live);
         self.gestures = template || super::needs_gesture_bridge(plan);
         self.gesture_commits = template || plan_uses_gesture_commits(plan);
         self.tap_positions = template || plan.uses_tap_positions();

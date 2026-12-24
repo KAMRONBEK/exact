@@ -18,13 +18,19 @@ public struct ChartScrubTarget: Equatable {
   public let seriesIdx: UInt32
   public let pointIdx: UInt32
   public let label: String
+  /// Original axis values. A drawing-only target cannot describe a data point.
+  public let dataPoint: CGPoint?
 
-  public init(x: CGFloat, y: CGFloat, seriesIdx: UInt32, pointIdx: UInt32, label: String) {
+  public init(
+    x: CGFloat, y: CGFloat, seriesIdx: UInt32, pointIdx: UInt32, label: String,
+    dataPoint: CGPoint? = nil
+  ) {
     self.x = x
     self.y = y
     self.seriesIdx = seriesIdx
     self.pointIdx = pointIdx
     self.label = label
+    self.dataPoint = dataPoint
   }
 
   public static func nearest(_ targets: [ChartScrubTarget], atX x: CGFloat) -> ChartScrubTarget? {
@@ -54,6 +60,7 @@ public final class VectorView: UIView {
   private var gradientLayer: CAGradientLayer?
   private var scrubReticle: CAShapeLayer?
   private var scrubRecognizer: UIPanGestureRecognizer?
+  private var chartSeries: [ChartScrubTarget] = []
   private var scrubTargets: [ChartScrubTarget] = []
   private var chartTitle: String?
   public var onScrub: ((ChartScrubTarget?) -> Void)?
@@ -319,7 +326,7 @@ public final class VectorView: UIView {
     CATransaction.commit()
   }
 
-  /// Configure optional vertical gradient overlay and main-thread 120 Hz chart scrubber.
+  /// Supply points in series order. Only pointer lookup uses the projected x order.
   /// Scrubbing reads `targets` in O(log P) on the UI thread with zero engine wakes (LLP 1172.012 E5).
   public func configureChartOverlay(
     gradientTop: UIColor?,
@@ -328,6 +335,7 @@ public final class VectorView: UIView {
     title: String?
   ) {
     chartTitle = title
+    chartSeries = targets
     scrubTargets = targets.sorted { $0.x < $1.x || ($0.x == $1.x && $0.pointIdx < $1.pointIdx) }
     gradientLayer?.removeFromSuperlayer()
     gradientLayer = nil
@@ -346,26 +354,35 @@ public final class VectorView: UIView {
       layer.insertSublayer(grad, below: root)
       gradientLayer = grad
     }
-    scrubReticle?.removeFromSuperlayer()
-    scrubReticle = nil
-    if !scrubTargets.isEmpty {
+    if scrubTargets.isEmpty {
+      if let pan = scrubRecognizer {
+        removeGestureRecognizer(pan)
+        scrubRecognizer = nil
+        isUserInteractionEnabled = false
+        scrubReticle?.removeFromSuperlayer()
+        scrubReticle = nil
+      }
+      return
+    }
+    if scrubRecognizer == nil {
       isUserInteractionEnabled = true
+      let pan = UIPanGestureRecognizer(target: self, action: #selector(handleScrub(_:)))
+      addGestureRecognizer(pan)
+      scrubRecognizer = pan
       let reticle = CAShapeLayer()
-      reticle.strokeColor = tintColor.cgColor
-      reticle.lineWidth = 1
-      reticle.isHidden = true
       layer.addSublayer(reticle)
       scrubReticle = reticle
-      if scrubRecognizer == nil {
-        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleScrub(_:)))
-        addGestureRecognizer(pan)
-        scrubRecognizer = pan
-      }
-    } else if let pan = scrubRecognizer {
-      removeGestureRecognizer(pan)
-      scrubRecognizer = nil
-      isUserInteractionEnabled = false
     }
+    scrubReticle?.strokeColor = tintColor.cgColor
+    scrubReticle?.isHidden = true
+  }
+
+  public override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+    guard let pan = scrubRecognizer, gesture === pan else {
+      return super.gestureRecognizerShouldBegin(gesture)
+    }
+    let drag = pan.translation(in: self)
+    return abs(drag.x) >= abs(drag.y)
   }
 
   @objc private func handleScrub(_ gesture: UIPanGestureRecognizer) {
@@ -397,22 +414,26 @@ public final class VectorView: UIView {
   extension VectorView: AXChart {
     public var accessibilityChartDescriptor: AXChartDescriptor? {
       get {
-        guard !scrubTargets.isEmpty else { return nil }
-        let xs = scrubTargets.map { Double($0.x) }
-        let ys = scrubTargets.map { Double($0.y) }
-        let xAxis = AXNumericDataAxisDescriptor(
-          title: "X",
-          range: (xs.min() ?? 0)...(xs.max() ?? 1),
-          gridlinePositions: []
-        ) { "\(Int($0.rounded()))" }
-        let yAxis = AXNumericDataAxisDescriptor(
-          title: "Y",
-          range: (ys.min() ?? 0)...(ys.max() ?? 1),
-          gridlinePositions: []
-        ) { String(format: "%.2f", $0) }
-        let points = scrubTargets.map {
-          AXDataPoint(x: Double($0.x), y: Double($0.y), label: $0.label)
+        guard let first = chartSeries.first?.dataPoint else { return nil }
+        var minX = first.x
+        var maxX = first.x
+        var minY = first.y
+        var maxY = first.y
+        var points: [AXDataPoint] = []
+        for target in chartSeries {
+          guard let p = target.dataPoint, p.x.isFinite, p.y.isFinite else { return nil }
+          minX = min(minX, p.x)
+          maxX = max(maxX, p.x)
+          minY = min(minY, p.y)
+          maxY = max(maxY, p.y)
+          points.append(AXDataPoint(x: p.x, y: p.y, label: target.label))
         }
+        let xAxis = AXNumericDataAxisDescriptor(
+          title: "X", range: minX...maxX, gridlinePositions: []
+        ) { $0.formatted() }
+        let yAxis = AXNumericDataAxisDescriptor(
+          title: "Y", range: minY...maxY, gridlinePositions: []
+        ) { $0.formatted() }
         let series = AXDataSeriesDescriptor(
           name: chartTitle ?? "Series", isContinuous: true, dataPoints: points)
         return AXChartDescriptor(

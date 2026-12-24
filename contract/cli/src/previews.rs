@@ -138,14 +138,21 @@ pub fn verify_previews_path_json(
     let base_types = base_checked.as_ref().map(|c| &c.types);
     let mut results = Vec::new();
     let mut all_ok = true;
+    // Each preview sizes the components that it draws.
+    let mut written = file.clone();
+    if let Some(app) = written.names.vnext_mut().unsized_app.take() {
+        written.components = app.components;
+        written.names.vnext_mut().previews = app.previews;
+    }
 
-    for p in file.previews() {
+    for p in written.previews() {
         if let Some(f) = filter {
             if !p.name.contains(f) {
                 continue;
             }
         }
-        let item = verify_one_preview(&file, base_types, strings.clone(), &srcs, &app_root, p);
+        let base = (&file, &written);
+        let item = verify_one_preview(base, base_types, strings.clone(), &srcs, &app_root, p);
         if item["status"].as_str() != Some("ok") {
             all_ok = false;
         }
@@ -288,7 +295,7 @@ fn preview_diag(id: &str, message: &str, span: Span) -> serde_json::Value {
 }
 
 fn verify_one_preview(
-    base_file: &File,
+    base: (&File, &File),
     base_types: Option<&Types>,
     strings: Option<Arc<Strings>>,
     srcs: &crate::sources::Sources,
@@ -311,7 +318,7 @@ fn verify_one_preview(
         });
     }
 
-    let synth = build_preview_file(base_file, base_types, p);
+    let synth = build_preview_file(base, base_types, p);
     let plan = match compile_preview_plan(&synth, srcs, strings) {
         Ok(plan) => plan,
         Err(errs) => {
@@ -429,9 +436,14 @@ fn verify_one_preview(
 
 /// Synthesize a throwaway root component (`__PreviewRoot`) wrapping `p.body` and `p.provides`,
 /// supplying noop action stubs for any omitted `action(...)` props/injects and neutralizing
-/// route-only `chrome` refusals.
-fn build_preview_file(base_file: &File, base_types: Option<&Types>, p: &PreviewDecl) -> File {
-    let mut synth = base_file.clone();
+/// route-only `chrome` refusals. `base_file` answers for the types, and `written` has the
+/// components with their calls' styles.
+fn build_preview_file(
+    (base_file, written): (&File, &File),
+    base_types: Option<&Types>,
+    p: &PreviewDecl,
+) -> File {
+    let mut synth = written.clone();
     let mut stub_actions: Vec<Action> = Vec::new();
     let mut provides = p.provides.clone();
     let mut body = p.body.clone();
@@ -678,7 +690,7 @@ fn compile_preview_plan(
     let mut normalized = synth.clone();
     contract_syntax::normalize_merged(&mut normalized)
         .map_err(|e| vec![srcs.resolve(CompileError::from(e))])?;
-    contract_syntax::inline::or_shared(&normalized, |file| {
+    crate::lowered::or_keyed(&normalized, |file| {
         let checked =
             contract_types::check_all(file, false, style, strings.clone()).map_err(|errs| {
                 errs.into_iter()

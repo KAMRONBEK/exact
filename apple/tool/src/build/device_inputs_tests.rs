@@ -1080,10 +1080,12 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
             false,
             crate::selection::OriginArchive {
                 collection: crate::selection::OriginCollection::Flat,
+                localized: false,
                 paged_code: false,
                 field_defaults: false,
+                live_reads: false,
             },
-            false,
+            &Default::default(),
         ),
     )
     .unwrap();

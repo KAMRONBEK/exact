@@ -503,9 +503,10 @@ fn calcs(n: usize) -> World {
     world
 }
 
-/// One paragraph of `n` open brackets.
+/// One paragraph of a letter and `n - 1` open brackets. The letter is not ASCII: the
+/// itemizer reads ASCII text without a stack of brackets.
 pub fn open_brackets(n: usize) -> World {
-    paragraph("(".repeat(n), None)
+    paragraph(format!("\u{5d0}{}", "(".repeat(n - 1)), None)
 }
 
 /// One paragraph whose one line holds `n` glyphless intervals: a letter, and `n`

@@ -3,7 +3,7 @@
 use super::{CoreEngine, DataPath, Event, EventKind, Kind, StringProperty, Verdict, Write};
 use exact_core::scene_delta::{columns::Value, Properties, ReaderProjection, Text, TextNode};
 use exact_core::SlotId;
-use exact_core_plan::native_tables::{is_alertdialog_role, is_popover_hide_action};
+use exact_core_plan::native_tables::is_popover_hide_action;
 use exact_core_plan::vocab::PropId;
 
 fn auto_menu(props: &Properties) -> bool {
@@ -25,7 +25,7 @@ struct Surface<'a> {
     reader: &'a ReaderProjection,
     modal: Option<&'a str>,
     visit: Option<SlotId>,
-    dialog: Option<SlotId>,
+    dialog: Option<(SlotId, bool)>,
     menu: Option<(SlotId, u32)>,
 }
 
@@ -44,20 +44,9 @@ impl<'a> Surface<'a> {
             if props.string(StringProperty::NavigationKey).is_some() {
                 surface.visit.get_or_insert(row.id);
             }
-            if props
-                .string(StringProperty::SemanticTag)
-                .is_some_and(|tag| tag == "dialog")
-                || modal.is_some_and(|top| {
-                    props
-                        .string(StringProperty::RoleTokens)
-                        .is_some_and(|role| role.with_str(is_alertdialog_role))
-                        && props
-                            .string(StringProperty::Id)
-                            .is_some_and(|name| name == top)
-                })
-            {
-                surface.dialog.get_or_insert(row.id);
-            }
+            surface.dialog = surface
+                .dialog
+                .or_else(|| crate::screen::dialog(&row, modal));
             if auto_menu(props) {
                 surface.menu.get_or_insert((row.id, row.mount_generation));
             }
@@ -72,15 +61,8 @@ impl<'a> Surface<'a> {
     }
 
     fn active(&self) -> bool {
-        match (self.dialog, self.modal) {
-            (None, None) => true,
-            (Some(dialog), Some(top)) => self
-                .reader
-                .get(dialog)
-                .and_then(|row| row.properties.string(StringProperty::Id))
-                .is_some_and(|name| name == top),
-            _ => false,
-        }
+        self.dialog
+            .map_or(self.modal.is_none(), |(_, active)| active)
     }
 
     // An authored test holds the menu closed until a tap it tracks opens it.
@@ -136,14 +118,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
+    fn top_modal(&self) -> Option<&str> {
+        self.session
+            .as_ref()?
+            .open_modals()?
+            .last()
+            .map(String::as_str)
+    }
+
     fn surface<'a>(&'a self, reader: &'a ReaderProjection, id: SlotId) -> Surface<'a> {
-        let modal = self
-            .session
-            .as_ref()
-            .and_then(|session| session.open_modals())
-            .and_then(|stack| stack.last())
-            .map(String::as_str);
-        Surface::at(reader, id, modal)
+        Surface::at(reader, id, self.top_modal())
     }
 
     /// Names and focus both require a displayed node on the open dialog or page.
@@ -175,6 +159,60 @@ where
             return None;
         }
         self.visible_mount(id)
+    }
+
+    pub(crate) fn authored_back(&mut self, writes: &mut Vec<Write>) -> Option<Verdict> {
+        if !self.authored_test() {
+            return None;
+        }
+        let reader = self.session.as_ref()?.reader();
+        while let Some(name) = self.top_modal().map(str::to_owned) {
+            let dialog = self
+                .mounted_slots(&reader)
+                .filter_map(|slot| reader.get(slot))
+                .find(|row| {
+                    row.properties
+                        .string(StringProperty::Id)
+                        .is_some_and(|id| id == name.as_str())
+                        && self.dialog_target(&row.properties, true)
+                        && !self.view.slot_inert(&reader, row.id)
+                        && self.visible_mount(row.id).is_some()
+                });
+            let Some(dialog) = dialog else {
+                // An action can remove the open dialog without issuing close.
+                self.close_terminal_modal_silently(&name);
+                continue;
+            };
+            if dialog.properties.carried().is_some_and(|set| {
+                nonempty(set.get(PropId::Closedby as u16)).is_some_and(|v| *v == "none")
+            }) {
+                return Some(Verdict::Accepted);
+            }
+            return self.authored_dialog(&dialog, &dialog, name, None, writes);
+        }
+        None
+    }
+
+    fn authored_dialog(
+        &mut self,
+        invoker: &TextNode,
+        dialog: &TextNode,
+        name: String,
+        command: Option<String>,
+        writes: &mut Vec<Write>,
+    ) -> Option<Verdict> {
+        let input = exact_engine_api::DialogInput {
+            command,
+            name,
+            dialog: dialog.number,
+            generation: self.slot_generation(dialog.id)?,
+            top: self.top_modal().map(str::to_owned),
+        };
+        // Earlier showModal and close calls have already updated the live stack.
+        self.take_terminal_dialog_change();
+        Some(self.dispatch_dialog(invoker.id, &input, writes, |engine| {
+            engine.covers(invoker.id, invoker.number)
+        }))
     }
 
     pub(crate) fn authored_activation(
@@ -249,24 +287,19 @@ where
             }
             let dialog = from
                 .dialog
-                .and_then(|slot| reader.get(slot))
+                .and_then(|(slot, _)| reader.get(slot))
                 .filter(|row| row.properties.string(StringProperty::Id).as_ref() == Some(name))
                 .or_else(|| {
                     from.named(name)
                         .find(|row| !self.covers(row.id, row.number))
                 })?;
-            let input = exact_engine_api::DialogInput {
-                command: Some(command.try_string().ok()?),
-                name: name.try_string().ok()?,
-                dialog: dialog.number,
-                generation: dialog.mount_generation,
-                top: from.modal.map(str::to_owned),
-            };
-            // Earlier showModal and close calls have already updated the live stack.
-            self.take_terminal_dialog_change();
-            return Some(self.dispatch_dialog(id, &input, writes, |engine| {
-                engine.covers(id, button.number)
-            }));
+            return self.authored_dialog(
+                &button,
+                &dialog,
+                name.try_string().ok()?,
+                Some(command.try_string().ok()?),
+                writes,
+            );
         }
         let name = nonempty(set.get(PropId::Popovertarget as u16))?;
         let root = from.target(name)?;

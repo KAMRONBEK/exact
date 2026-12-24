@@ -44,13 +44,35 @@ extension ExactWindow {
   static let openingRect = NSRect(
     x: 0, y: 0, width: options["width"] as? Double ?? 900,
     height: options["height"] as? Double ?? 640)
+  private static let openingBackground: NSColor = {
+    guard let pair = options["background"] as? [Int], pair.count == 2 else {
+      return .windowBackgroundColor
+    }
+    return NSColor(name: nil) { appearance in
+      let rgb = pair[appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? 1 : 0]
+      return NSColor(
+        srgbRed: CGFloat(rgb >> 16 & 255) / 255, green: CGFloat(rgb >> 8 & 255) / 255,
+        blue: CGFloat(rgb & 255) / 255, alpha: 1)
+    }
+  }()
   private static let minimumContentSize = NSSize(
     width: options["minWidth"] as? Double ?? 320, height: options["minHeight"] as? Double ?? 240)
 
   convenience init(title: String, contentRect: NSRect, style: StyleMask, named: Bool) {
     self.init(contentRect: contentRect, styleMask: style, backing: .buffered, defer: true)
     self.title = title
-    backgroundColor = .windowBackgroundColor
+    backgroundColor = macosHasWindowBackground ? Self.openingBackground : .windowBackgroundColor
+    if macosHasHiddenTitle, named, Self.options["hiddenTitle"] as? Bool == true {
+      titleVisibility = .hidden
+      titlebarAppearsTransparent = true
+      titlebarSeparatorStyle = .none
+      toolbarStyle = Self.options["compactToolbar"] as? Bool == true ? .unifiedCompact : .unified
+      let opening = NSToolbar(identifier: "exact.opening")
+      opening.displayMode = .iconOnly
+      toolbar = opening
+      // Attaching a toolbar can add the old title bar's height to the content.
+      setContentSize(contentRect.size)
+    }
     if named { contentMinSize = Self.minimumContentSize }
     if let macLaunchAppearance { appearance = macLaunchAppearance }
     // Automatic restoration can stall scrolling on the window server.
@@ -61,6 +83,10 @@ extension ExactWindow {
 }
 
 extension NSWindow {
+  var reservesWindowButtons: Bool {
+    macosHasHiddenTitle && self is ExactWindow && titleVisibility == .hidden
+  }
+
   /// Puts the top edge back after the title bar changed around the same content, unless that makes
   /// a window that fitted the screen leave it.
   func keepTop(of before: NSRect) {
@@ -87,6 +113,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   var mainMenuControllerStorage: AnyObject?
 
   @MainActor static func main() {
+    MacLaunchParts.registerDefaults()
     let app = NSApplication.shared
     let delegate = ExactMacAppDelegate()
     app.delegate = delegate
@@ -187,10 +214,24 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    let review = reviewMacQuit()
-    guard review == .terminateNow else { return review }
+    let review = reviewMacQuit { approved in
+      if !approved || self.finishQuit() == .terminateNow {
+        sender.reply(toApplicationShouldTerminate: approved)
+      }
+    }
+    return review == .terminateNow ? finishQuit() : review
+  }
+
+  @MainActor private func finishQuit() -> NSApplication.TerminateReply {
     for sheet in window?.sheets ?? [] { window?.endSheet(sheet) }
-    return .terminateNow
+    let delay = launchParts.quitDelay
+    guard delay > 0 else { return .terminateNow }
+    // A quit from the main queue can hold that queue while AppKit runs its modal loop.
+    let timer = Timer(timeInterval: delay, repeats: false) { _ in
+      MainActor.assumeIsolated { NSApp.reply(toApplicationShouldTerminate: true) }
+    }
+    for mode in [RunLoop.Mode.common, .modalPanel] { RunLoop.main.add(timer, forMode: mode) }
+    return .terminateLater
   }
 
   func applicationWillTerminate(_ notification: Notification) {

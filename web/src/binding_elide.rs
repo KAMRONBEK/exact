@@ -60,7 +60,12 @@ pub(crate) fn elide_value_binding(
         return Ok(false);
     }
     if let Some(enclosing) = scope.enclosing_kept.as_deref() {
-        let norm = crate::bindings::inputs(plan, vec![code], scope)?;
+        // A row can compare the entire viewport while this binding reads only its width.
+        let norm = if crate::resource::sources::platforms(plan) {
+            crate::derive::inputs(plan, code, scope)?
+        } else {
+            crate::bindings::inputs(plan, vec![code], scope)?
+        };
         let key = crate::shapes::inputs(plan, scope, norm);
         if key == enclosing {
             return Ok(true);
@@ -78,6 +83,7 @@ pub(crate) fn is_proven_o1_scalar_leaf(plan: &Plan, code: Code) -> bool {
 fn scalar_leaf(plan: &Plan, code: Code) -> Option<()> {
     let ops = crate::plan::decode(plan, code).ok()?;
     (1..=MAX_LEAF_OPS).contains(&ops.len()).then_some(())?;
+    let mut remaining = MAX_LEAF_OPS - ops.len();
 
     // Abstract stack tracks whether each value is statically proven to be a primitive scalar
     // (number, bool, string, none, unit). `Eq`/`Ne` require at least one proven scalar operand
@@ -157,6 +163,15 @@ fn scalar_leaf(plan: &Plan, code: Code) -> Option<()> {
                         | Stdlib::FormatDecimal => function.arity(),
                         _ => return None,
                     }
+                } else if op == Opcode::CallFn {
+                    // Validation restricts the body to numeric operations on arguments.
+                    // Count its work at every call, even when several calls share it.
+                    let row = plan.functions.get(id)?;
+                    for step in exact_plan::bytecode::instructions_of(plan.code_at(row.body)) {
+                        step.ok()?;
+                        remaining = remaining.checked_sub(1)?;
+                    }
+                    usize::from(row.arity)
                 } else {
                     crate::expr::primitive_arity(op)?
                 };
@@ -173,7 +188,8 @@ fn scalar_leaf(plan: &Plan, code: Code) -> Option<()> {
 }
 
 /// A list of scalar text has no per-item state to retire. The containing
-/// row owns its one cached expansion. Other lists still need scoped keys.
+/// row owns its one cached expansion. Platform observations also need to
+/// skip unchanged subtrees outside the list.
 pub(crate) fn passive_lists(plan: &Plan) -> bool {
     use exact_core_regions::template::delivered;
     use exact_kernel_style::NodeType;
@@ -188,6 +204,7 @@ pub(crate) fn passive_lists(plan: &Plan) -> bool {
     *plan.facts.passive_lists.get_or_init(|| {
         if !plan.component_uses.is_empty()
             || !plan.resource_pages.is_empty()
+            || crate::resource::sources::platforms(plan)
             || plan.slots.iter().any(|s| s.owner.is_some())
             || crate::bindings::graph_controls(plan)
             || crate::mode::retained(plan)

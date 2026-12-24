@@ -988,7 +988,12 @@ fn refine_element_handlers(
                     "reorderdrop" => vec![Ty::String, Ty::Option(Box::new(Ty::String))],
                     _ => vec![],
                 };
-                if let Some(record) = crate::event_record(event) {
+                if matches!(event, "press" | "delete")
+                    && args.is_empty()
+                    && Ty::list_action(&ct.actions[ai])
+                {
+                    payload.push(ct.actions[ai][0].clone());
+                } else if let Some(record) = crate::event_record(event) {
                     let n = args.len() + payload.len() + 1;
                     let fits = ct.actions[ai].len() == n
                         && match &ct.actions[ai][n - 1] {
@@ -1357,7 +1362,7 @@ pub(crate) fn initializer_scope(
             && !crate::records::is_record_call(name, shapes)
             && !shapes.fns.contains_key(name)
             && c.actions.iter().any(|a| a.name == name)
-            && !shapes.default_calls.contains(&span)
+            && !shapes.unbound_calls.contains(&span)
             && scope.lookup(name).is_none()
     };
     let (name, span) = first_free(&c.states[i].expr, &calls, &mut |name| {

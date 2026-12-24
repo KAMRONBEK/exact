@@ -1,0 +1,21 @@
+[package]
+name = "exact-android-delivery"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Opt-in signed updates for the Android hybrid host, packaged as libexact_delivery.so (LLP 1030.006)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+exact-delivery = { path = "../../delivery" }
+exact-trust = { path = "../../trust" }
+jni = "0.22.4"
+serde_json = "1"
+
+[dev-dependencies]
+ring = "0.17"
+rustix = { version = "1", features = ["fs"] }
+tempfile = "3"

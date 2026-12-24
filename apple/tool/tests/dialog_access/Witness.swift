@@ -46,6 +46,9 @@ func auditDialogTree(_ phase: String, _ view: UIView) {
 }
 
 func presentUnrelatedAccessory(_ presenter: UIViewController, _ session: SessionView) {
+  if argument("--dialog-access-witness") == "compact" {
+    presenter.view.window?.frame.size.width = 320
+  }
   guard argument("--dialog-access-witness")?.hasPrefix("unrelated") == true else { return }
   let accessory = UIViewController()
   let content = UIView()

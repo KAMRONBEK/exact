@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { modules } from '../src/modules.js';
 import { engine } from '../src/motion-runtime.js';
+import { implementation as pageBrowser } from '../../modules/packages/in-app-browser/web/in-app-browser.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 const hoverJs = readFileSync(resolve(root, 'web/src/hover.js'), 'utf8');
@@ -226,24 +227,38 @@ test('modules.js serializes concurrent calls in order and retries transient load
   host.destroy();
 });
 
-test('a loaded browser provider runs inside the press', async () => {
-  let pressed = false;
-  const browser = { async openBrowser() { return pressed; } };
-  const name = 'in-app-browser';
-  const host = modules({}, { [name]: async () => browser });
-  await host.call(name, 'openBrowser', [{}]);
-  pressed = true;
-  const result = host.call(name, 'openBrowser', [{}]);
-  pressed = false;
-  expect(await result).toBe(true);
-  host.destroy();
+function readerPage() {
+  const tab = {
+    location: { replace(url) { tab.url = url; } },
+    close() { tab.closed = true; },
+  };
+  const defaultView = {
+    document: {},
+    navigator: {},
+    open: () => tab,
+    setInterval(callback) { tab.poll = callback; },
+    clearInterval() {},
+  };
+  const reader = pageBrowser({ root: { ownerDocument: { defaultView } } });
+  const open = () => reader.openBrowser({ url: 'https://example.org/' });
+  return { reader, open, tab };
+}
+
+test('the inline reader opens the tab inside the first press', async () => {
+  const { reader, open, tab } = readerPage();
+  const pending = open();
+  expect(tab.url).toBe('https://example.org/');
+  tab.close();
+  tab.poll();
+  expect(await pending).toEqual({ dismissed: true });
+  reader.destroy();
 });
 
-test('destroy cancels browser calls during and after provider loading', async () => {
-  const host = modules({}, { 'in-app-browser': async () => ({}) }, {}, {}, {});
-  const open = () => host.call('in-app-browser', 'openBrowser', [{ url: 'https://example.org/' }]);
+test('destroying the page reader cancels pending and later calls', async () => {
+  const { reader, open, tab } = readerPage();
   const pending = open();
-  host.destroy();
+  reader.destroy();
+  expect(tab.closed).toBe(true);
   await expect(pending).rejects.toThrow('Cancelled');
   await expect(open()).rejects.toThrow('Cancelled');
 });

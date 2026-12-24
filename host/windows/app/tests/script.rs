@@ -1,10 +1,9 @@
 //! Functions from app.ts (LLP 1271.004 D5).
 #![cfg(feature = "script")]
 mod support;
-use exact_windows::{tree::Watch, Display, Input};
 use exact_windows_api::{admit, describe, encode, App, Art, Runner};
-use exact_windows_app::{check, Standard};
-use std::{path::Path, sync::mpsc, time::Duration};
+use exact_windows_app::check;
+use std::path::Path;
 use support::*;
 
 const PAGE: &str = r#"component App:
@@ -38,47 +37,15 @@ fn app(module: Vec<u8>) -> App {
     }
 }
 
-struct Page {
-    display: Display<Standard>,
-    watch: Watch,
-    woken: mpsc::Receiver<()>,
-}
-
-impl Page {
-    fn open(source: &str) -> Self {
-        let (send, woken) = mpsc::channel();
-        let plan = contract::compile(PAGE).unwrap();
-        let root = Path::new(".");
-        let mut display = launch(root, app(module(source)), plan, None, move || {
-            let _ = send.send(());
-        });
-        let watch = display.targets().watch();
-        show(&mut display);
-        Self {
-            display,
-            watch,
-            woken,
-        }
-    }
-
-    /// Wait for the function's answer to reach the page.
-    fn says(&mut self, text: &str) {
-        loop {
-            send(&mut self.display, Input::Tick);
-            show(&mut self.display);
-            let tree = self.watch.tree();
-            if tree.items.iter().any(|e| e.name.contains(text)) {
-                return;
-            }
-            let answer = self.woken.recv_timeout(Duration::from_secs(20));
-            answer.unwrap_or_else(|_| panic!("no {text:?} in {:?}", tree.items));
-        }
-    }
+fn open(source: &str) -> Page {
+    let plan = contract::compile(PAGE).unwrap();
+    let root = Path::new(".");
+    Page::open(|wake| launch(root, app(module(source)), plan, None, wake))
 }
 
 #[test]
 fn seeded_a_page_shows_what_its_function_returns() {
-    let mut page = Page::open("export function price(n) { return n * 10 }");
+    let mut page = open("export function price(n) { return n * 10 }");
     page.says("Total 20");
     click(&mut page.display, "more");
     page.says("Total 30");
@@ -87,7 +54,7 @@ fn seeded_a_page_shows_what_its_function_returns() {
 #[test]
 fn seeded_a_failing_function_is_a_failure_the_page_can_show() {
     let source = "export function price(n) { if (n < 3) throw new Error('too few'); return n }";
-    let mut page = Page::open(source);
+    let mut page = open(source);
     page.says("Failed");
     click(&mut page.display, "more");
     page.says("Total 3");
@@ -96,7 +63,7 @@ fn seeded_a_failing_function_is_a_failure_the_page_can_show() {
 #[test]
 fn seeded_a_function_that_never_returns_is_stopped() {
     let source = "export function price(n) { while (n < 3) {} return n }";
-    let mut page = Page::open(source);
+    let mut page = open(source);
     page.says("Failed");
     click(&mut page.display, "more");
     page.says("Total 3");

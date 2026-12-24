@@ -61,11 +61,20 @@ Omit credentials, query strings and fragments from the URL.
   fragment. The generated page stages updates and displays the embedded build.
 - Linux reads `delivery.json` only when `host.linux.updates` is set in
   `app.json`. See [Linux signed updates](../../docs/site/pages/platforms/linux.md#signed-updates).
-- The Android hybrid builder (`exact build android` and
-  `toolchain/mobile_worker.py`) does not bundle `delivery.json` yet.
-  If the file is present, `exact build android` warns that the app cannot
-  receive signed updates. The warning also appears with `--plan`. Add
-  `--strict` to stop before packaging.
+- On Android, build from a source checkout. The builder adds the host
+  features it linked to the bundled file's `linked_capabilities`, under
+  `host.android.v1` (see [Sign an Android update](#sign-an-android-update)).
+  Do not declare these names yourself. An app has one
+  `delivery.json`: the builder leaves out a file for another target and
+  warns, so put the file for `android-arm64` in place before an Android
+  build. It refuses the file for an app with
+  a world, `openURL` or requests that start at launch. An installed
+  toolchain has no update library: `exact build android` leaves the file
+  out and warns, also with `--plan`. Add `--strict` to stop before
+  packaging. A bundle for Google Play takes updates like an APK. Google's
+  rules on what an app may download still apply. The APK grows by about
+  6 MB (3 MB compressed), because it holds the update library and an
+  engine for any plan instead of only its own.
 
 ### Create a trust root
 
@@ -77,7 +86,7 @@ those of the app. Include any installed `grants` and `linked_capabilities`.
 {
   "domain": "com.example.notes",
   "channel": "stable",
-  "origin": "https://updates.example.com/notes",
+  "origin": "https://updates.example.com/notes/update.json",
   "target": "ios-arm64",
   "runtime_abi": 1,
   "plan_format": 7,
@@ -157,6 +166,56 @@ after two failed launches. The check compares feature names, not values
 that the build writes into the app, such as route sheet heights. A Mac
 app built before the build recorded its features refuses every update
 that lists them; give it a new executable.
+
+### Sign an Android update
+
+An APK runs only the host features its build linked. Build the candidate
+from source with the same `delivery.json`, and take the manifest's parts
+from its APK, which is a ZIP archive:
+
+- Copy `target`, `runtime_abi`, `plan_format`, `grants` and
+  `linked_capabilities` from `assets/delivery.json` unchanged. The last one
+  names the features the candidate's plan selected, its bundled images,
+  fonts and videos with their digests, and the digests of the files in
+  the next step.
+- Copy `assets/delivery-assets.json` as the manifest's `assets`. It names
+  `app.plan`, and `app.ibc` and `vectors.bin` if the app has them. Publish
+  all of them: the installed app takes none of these files from its APK
+  once an update runs.
+- Set `schema` to the versions of the app's saved data that the update
+  reads and writes. For the `schema_version` 1 in `delivery.json` it is
+  `{"min_read": 1, "max_read": 1, "writes": 1}`.
+
+Add `evolution.json` to the assets if you [check the update against the last
+one](#check-one-pair-of-updates). Use the SHA-256 of the manifest's bytes as
+`approved_sha256`, and pass the installed APK's `assets/delivery.json` to
+`exact sign`. Publish the resulting `update.json` at the `origin` URL and
+each blob at `blobs/<sha256>` in the directory that contains it.
+
+The signer and the installed app refuse a manifest without the list, and
+one that names something the installed APK lacks, for example `capability
+host.android.v1.video`. The app keeps its current release. Ship a new APK
+instead, or remove the feature from the update. If the name starts with
+`host.android.v1.schema`, the compiler changed: build the update with the
+Exact version of the APK. An app that has TypeScript in its APK also needs a
+new APK to remove the last of it.
+
+The app checks the origin once in each launch, after its first frame, and
+runs an update from the next launch. It returns to the last release that
+ran for 30 seconds, or to the one in the APK, at once if it cannot open
+the update, and after two launches in a row that crash before their first
+frame or within 30 seconds after it. Android 11 and later tell the app how
+it ended, so memory pressure, a swipe from recents and a reinstall do not
+count. On Android 10, a launch that ends before its first frame counts
+whatever ended it.
+
+A new APK starts with the release inside it and drops the updates that the
+device took for the APK before. It then takes the published update like a
+new install, unless the device had dropped it. A dropped update needs a
+higher sequence to run again, also after a new APK. Before you build an
+APK that is newer than the published update, set `targets_seq_floor` in
+`delivery.json` to that update's sequence. The APK then refuses it and
+every earlier one, and waits for a higher sequence.
 
 ## Check one pair of updates
 
@@ -247,7 +306,7 @@ Full `plan_decoding` stays `pending`.
 
 ## Show the release in the app
 
-On iOS and macOS, a build that bundles `delivery.json` checks for
+On iOS, macOS and Android, a build that bundles `delivery.json` checks for
 updates after the first frame and applies a staged release on the next
 launch without an app command.
 

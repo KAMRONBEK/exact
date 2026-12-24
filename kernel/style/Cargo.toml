@@ -11,7 +11,11 @@ build = "build.rs"
 name = "exact_kernel_style"
 crate-type = ["rlib"]
 
+[features]
+decoration-styles = ["dep:serde_json"]
+
 [dependencies]
+serde_json = { version = "1", optional = true }
 cssparser = { version = "0.37.0", default-features = false }
 exact-color = { path = "../../color" }
 exact-motion = { path = "../../motion" }

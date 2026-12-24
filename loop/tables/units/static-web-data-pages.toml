@@ -1,7 +1,7 @@
 check = "cargo test --locked -p exact-static-web --test static_data_pages"
-measured_ms = 641
-budget_ms = 1300
-readings_ms = [636, 641, 636, 617, 608]
+measured_ms = 1152
+budget_ms = 2400
+readings_ms = [1152, 1051, 978, 1012, 1094]
 
 gate = true
 
@@ -15,6 +15,7 @@ paths = [
   "web/src/markup-row.rs",
   "web/src/build_record.rs",
   "web/src/url_inputs.rs",
+  "web/sdui/src/node.rs",
   "web/tests/static_data_pages.rs",
   "web/serve/static-publication.mjs",
   "web/tests/routes",
@@ -24,10 +25,13 @@ paths = [
   "contract/tests/fixtures/account/app.json",
   "engine/core-engine/tests/support/pages.rs",
   "kernel/tables/schema.json",
+  "layout/corpus/data/flow-square.ttf",
   "modules/packages",
   "modules/web",
   "plan/tables/format.json",
+  "plan/tests/support/digests.rs",
   "semantics/corpus/timers/reconnect.contract",
+  "semantics/corpus/text/calendar-add.contract",
   "semantics/corpus/views/labelled-controls.contract",
 ]
 

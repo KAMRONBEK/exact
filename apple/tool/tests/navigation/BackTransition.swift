@@ -23,6 +23,10 @@ final class BackTransition: NSObject, UIViewControllerTransitionCoordinator {
     self.to = to
     initiallyInteractive = interactive
   }
+  func complete() {
+    completions.forEach { $0(self) }
+    completions.removeAll()
+  }
   func viewController(forKey key: UITransitionContextViewControllerKey) -> UIViewController? {
     key == .from ? from : to
   }

@@ -610,6 +610,7 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: GRANT_ADMIN.into(),
                 }],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "List persistent partitions owned by calling appId on disk.".into(),
@@ -642,6 +643,7 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: GRANT_ADMIN.into(),
                 }],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Delete a persistent partition owned by calling appId.".into(),

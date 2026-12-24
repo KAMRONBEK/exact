@@ -1,0 +1,31 @@
+use read, hold, unit, Reading from "local/meter"
+
+component App:
+  mutation reading as shape Reading then show
+  mutation held as shape bool
+  state shown = "Nothing read"
+  state count = 1
+  resource label = unit(count=count) as shape string else empty()
+  action start:
+    send reading = read(label="Process")
+  action wait:
+    send held = hold()
+  action skip:
+    send held = hold()
+    held = none
+  action more:
+    count = count + 1
+  action show:
+    match reading:
+      some(value):
+        shown = `${value.label} ${value.process}`
+      none:
+        shown = "Nothing read"
+  view:
+    column gap=8 align-items="start":
+      button "Read" press=start testId="read"
+      button "Hold" press=wait testId="hold"
+      button "Skip" press=skip testId="skip"
+      button "More" press=more testId="more"
+      text label testId="label"
+      text (failed(reading) ? "Failed" : shown) testId="shown"

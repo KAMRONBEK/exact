@@ -34,7 +34,12 @@ fn translation_links_only_the_selected_calls_and_gates_preparation() {
                     builder.plan(),
                     id,
                     toolchain,
-                    (|| unreachable!(), || unreachable!(), || unreachable!()),
+                    (
+                        || unreachable!(),
+                        || unreachable!(),
+                        || unreachable!(),
+                        || unreachable!(),
+                    ),
                 )
             };
             let request = format!("schema:{slice}:{digest}");

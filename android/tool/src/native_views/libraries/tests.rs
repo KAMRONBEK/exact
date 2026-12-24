@@ -513,3 +513,183 @@ with zipfile.ZipFile("store.aar", "w") as z:
         .unwrap()
         .contains("example.ProxyV2"));
 }
+
+fn selected(app: &str, inputs: &[(&str, &str)]) -> Result<Libraries, String> {
+    let mut libs = Libraries::default();
+    for (package, elements) in std::iter::once(("", app)).chain(inputs.iter().copied()) {
+        let xml = format!(
+            r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+            xmlns:tools="http://schemas.android.com/tools" package="{package}">
+            <application>{elements}</application></manifest>"#
+        );
+        let archive = (!package.is_empty()).then(|| package.to_owned());
+        let source = archive.as_deref().unwrap_or(super::APP).to_owned();
+        manifest(
+            (source, xml.into(), archive),
+            29,
+            &mut Requests::new(),
+            &mut libs.refusals,
+            &mut libs.approvals,
+        );
+    }
+    libs.check("example.app")?;
+    Ok(libs)
+}
+
+fn approved(app: &str, inputs: &[(&str, &str)]) -> Result<String, String> {
+    let libs = selected(app, inputs)?;
+    exact_module_schema::android::assemble_android_manifest(
+        &crate::hybrid_verify::hybrid_manifest(29),
+        &libs.approvals.selected,
+    )
+}
+
+#[test]
+fn seeded_protected_components_match_the_whole_declaration() {
+    let xml = r#"
+        <provider android:name="sdk.Sync" android:authorities="${applicationId}.sync"
+            android:enabled="false" android:exported="true" android:grantUriPermissions="false">
+            <intent-filter><action android:name="sdk.SYNC"/></intent-filter>
+            <meta-data android:name="sdk.mode" android:value="local"/>
+        </provider>
+        <activity-alias android:name="sdk.Entry" android:targetActivity="sdk.Rationale"
+            android:exported="true" android:permission="android.permission.START_VIEW_PERMISSION_USAGE">
+            <intent-filter><action android:name="android.intent.action.VIEW_PERMISSION_USAGE"/>
+            <category android:name="android.intent.category.HEALTH_PERMISSIONS"/></intent-filter>
+        </activity-alias>
+        <activity android:name="sdk.Rationale" android:exported="true">
+            <intent-filter><action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE"/></intent-filter>
+        </activity>
+        <receiver android:name="sdk.Install" android:permission="android.permission.DUMP"
+            android:directBootAware="false" android:enabled="true" android:exported="true">
+            <intent-filter><action android:name="sdk.INSTALL"/></intent-filter>
+        </receiver>"#;
+    let merged = approved(xml, &[("sdk.library", xml)]).unwrap();
+    assert!(merged.find("sdk.Rationale").unwrap() < merged.find("sdk.Entry").unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let routes = [("shop".into(), "/open?url=%s".into())].into();
+    let linked = crate::native_views::protocol::stage(dir.path(), merged, &routes, true).unwrap();
+    assert!(linked.contains("ExactDocumentActivity") && linked.contains("sdk.Entry"));
+    for (value, changed) in [
+        (".sync", ".other"),
+        (r#"exported="true""#, r#"exported="false""#),
+        ("local", "remote"),
+        ("sdk.INSTALL", "sdk.RUN"),
+        ("DUMP", "INTERNET"),
+        ("sdk.Rationale", "sdk.Other"),
+        ("sdk.SYNC", "sdk.EXTRA"),
+    ] {
+        assert!(
+            approved(xml, &[("sdk.library", &xml.replace(value, changed))]).is_err(),
+            "{value}"
+        );
+    }
+    for unsafe_xml in [
+        xml.replace(r#"android:permission="android.permission.DUMP""#, ""),
+        xml.replace("sdk.SYNC", "android.intent.action.MAIN"),
+        xml.replace(r#"enabled="false""#, r#"enabled="true""#),
+        xml.replace("sdk.Entry", "sdk.Rationale"),
+        xml.replace("sdk.Entry", "exact.android.ExactDocumentActivity"),
+        format!(
+            r#"{xml}<provider android:name="sdk.Duplicate" android:authorities="${{applicationId}}.sync" android:exported="false"/>"#
+        ),
+        xml.replace(
+            r#"targetActivity="sdk.Rationale"#,
+            r#"targetActivity="sdk.Absent"#,
+        ),
+    ] {
+        assert!(approved(&unsafe_xml, &[("sdk.library", &unsafe_xml)]).is_err());
+    }
+}
+
+#[test]
+fn seeded_startup_removal_respects_other_initializers() {
+    let base = r#"<provider android:name="androidx.startup.InitializationProvider"
+        android:authorities="${applicationId}.androidx-startup" android:exported="false" tools:node="merge"/>"#;
+    let profile = base.replace("/>", r#"><meta-data android:name="profile.Install" android:value="androidx.startup"/></provider>"#);
+    let other = profile.replace("profile.Install", "other.Start");
+    let remove = r#"<provider android:name="androidx.startup.InitializationProvider"
+        tools:node="remove" tools:selector="androidx.profileinstaller"/>"#;
+    let both = format!(
+        "{remove}{}",
+        remove.replace("androidx.profileinstaller", "androidx.startup")
+    );
+    let inputs = [
+        ("androidx.startup", base),
+        ("androidx.profileinstaller", &profile),
+        ("other", &other),
+    ];
+    assert!(!approved(&both, &inputs[..2]).unwrap().contains("<provider"));
+    assert!(approved(&both, &inputs).is_err());
+    assert!(approved(&format!("{both}{other}"), &inputs).is_err());
+    let empty = [("androidx.startup", base), ("other", base)];
+    let runtime = remove.replace("androidx.profileinstaller", "androidx.startup");
+    assert!(approved(&format!("{runtime}{base}"), &empty).is_err());
+    let merged = approved(&format!("{remove}{other}"), &inputs).unwrap();
+    assert_eq!(merged.matches("<provider").count(), 1);
+    assert!(merged.contains("other.Start") && !merged.contains("profile.Install"));
+    assert!(approved(&other, &inputs).is_err());
+    let all = profile.replace(
+        "</provider>",
+        r#"<meta-data android:name="other.Start" android:value="androidx.startup"/></provider>"#,
+    );
+    let merged = approved(&all, &inputs).unwrap();
+    assert_eq!(merged.matches("<provider").count(), 1);
+    assert!(merged.contains("profile.Install") && merged.contains("other.Start"));
+    assert!(!approved(&all, &inputs[..2])
+        .unwrap()
+        .contains("other.Start"));
+}
+
+#[test]
+fn seeded_selected_components_require_classes_only_for_real_entry_points() {
+    let xml = r#"<provider android:name="androidx.startup.InitializationProvider"
+        android:authorities="${applicationId}.startup" android:exported="false">
+        <meta-data android:name="sdk.Init" android:value="androidx.startup"/>
+        <meta-data android:name="sdk.mode" android:value="local"/>
+    </provider>"#;
+    let libs = selected(xml, &[("sdk", xml)]).unwrap();
+    let mut errors = Vec::new();
+    libs.runtime.validate(
+        std::path::Path::new("."),
+        &libs.approvals.selected,
+        &mut errors,
+    );
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    for (kind, name) in [
+        ("provider", super::approvals::STARTUP),
+        ("initializer", "sdk.Init"),
+    ] {
+        assert!(errors
+            .iter()
+            .any(|e| e.contains(&format!("Missing Android {kind} {name}"))));
+    }
+}
+
+#[test]
+fn seeded_component_approval_matches_callback_addresses_themes_and_schemes() {
+    let xml = r#"<activity android:name="sdk.Callback" android:exported="true" android:theme="@style/Auth">
+        <intent-filter><action android:name="android.intent.action.VIEW"/>
+        <data android:scheme="https" android:host="callback"/></intent-filter>
+    </activity>"#;
+    let check = |input: &str| approved(input, &[("sdk", input)]);
+    for (field, value) in [
+        ("callback", "${applicationId}"),
+        ("@style/Auth", "@android:style/Theme.Translucent.NoTitleBar"),
+        ("https", "my-app"),
+        ("https", "auth+login"),
+        ("https", "x"),
+    ] {
+        let changed = xml.replace(field, value);
+        assert!(check(&changed).unwrap().contains(value));
+        assert!(approved(xml, &[("sdk", &changed)]).is_err());
+    }
+    for invalid in ["my_app", "1auth", "+pay", ""] {
+        assert!(check(&xml.replace("https", invalid)).is_err());
+    }
+    let provider = r#"<provider android:name="sdk.Sync" android:authorities="${applicationId}" android:exported="false"/>"#;
+    check(provider).unwrap();
+    for invalid in ["${applicationId}.", "${unknown}", "*"] {
+        assert!(check(&provider.replace("${applicationId}", invalid)).is_err());
+    }
+}

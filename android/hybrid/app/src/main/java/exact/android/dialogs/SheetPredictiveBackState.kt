@@ -209,10 +209,10 @@ internal fun decodeDialogTail(
     }
     check(buf.remaining() >= 4) { "truncated EXDG dialog tail header" }
     val count = buf.int
-    check(count >= 0 && count <= buf.remaining() / 13) { "invalid EXDG dialog count $count" }
+    check(count >= 0 && count <= buf.remaining() / 17) { "invalid EXDG dialog count $count" }
     val rows = ArrayList<ExactDialogHost.DialogSpec>(count.coerceAtMost(256))
     for (i in 0 until count) {
-        check(buf.remaining() >= 13) { "truncated EXDG dialog row header" }
+        check(buf.remaining() >= 17) { "truncated EXDG dialog row header" }
         val node = buf.int
         val generation = buf.int
         val kind = buf.get().toInt() and 0xFF
@@ -221,10 +221,11 @@ internal fun decodeDialogTail(
         val presentation = buf.get().toInt()
         val grabber = buf.get().toInt() and 0xFF
         check(grabber <= GRABBER_HIDDEN) { "invalid EXDG dialog grabber $grabber" }
+        val root = if (ROUTE_SHEETS) buf.int else 0
         val title = readDialogUtf8(buf)
         val detents = readDialogUtf8(buf)
         if (detents.isNotEmpty()) {
-            parseSheetDetents(detents)
+            parseSheetDetents(detents, ordered = root == 0)
         }
         val message = readDialogUtf8(buf)
         check(buf.remaining() >= 4) { "truncated EXDG action count" }
@@ -256,6 +257,7 @@ internal fun decodeDialogTail(
                 closedby = closedby,
                 presentation = presentation,
                 grabber = grabber,
+                root = root,
                 title = title,
                 detents = detents,
                 message = message,
@@ -314,6 +316,16 @@ private fun easeSheetProgress(rawProgress: Float): Float {
     return 1f - inv * inv * inv
 }
 
+internal data class SheetFrame(
+    val scaleX: Float,
+    val scaleY: Float,
+    val txPx: Float,
+    val tyPx: Float,
+    val pivotXPx: Float,
+    val pivotYPx: Float,
+    val dimAmount: Float,
+)
+
 internal fun computeSheetPredictiveBackFrame(
     rawProgress: Float,
     swipeEdge: Int,
@@ -323,14 +335,14 @@ internal fun computeSheetPredictiveBackFrame(
     centered: Boolean,
     popover: Boolean = false,
     navigationInsetPx: Int = 0,
-): ExactDialogHost.Companion.SheetFrame {
+): SheetFrame {
     val eased = easeSheetProgress(rawProgress)
     val w = cardWidthPx.coerceAtLeast(1f)
     val h = (cardHeightPx - navigationInsetPx).coerceAtLeast(1f)
     val dim = ExactDialogHost.DEFAULT_SHEET_DIM * (1f - 0.35f * eased)
     return if (centered) {
         val edgeSign = if (swipeEdge == 1) -1f else 1f
-        ExactDialogHost.Companion.SheetFrame(
+        SheetFrame(
             scaleX = 1f - 0.08f * eased,
             scaleY = 1f - 0.08f * eased,
             txPx = edgeSign * min(12f * density, w * 0.04f) * eased,
@@ -340,7 +352,7 @@ internal fun computeSheetPredictiveBackFrame(
             dimAmount = if (popover) 0f else dim,
         )
     } else {
-        ExactDialogHost.Companion.SheetFrame(
+        SheetFrame(
             scaleX = 1f - 0.04f * eased,
             scaleY = 1f - 0.08f * eased,
             txPx = 0f,
@@ -350,6 +362,30 @@ internal fun computeSheetPredictiveBackFrame(
             dimAmount = dim,
         )
     }
+}
+
+internal fun alertUsesList(spec: ExactDialogHost.DialogSpec): Boolean =
+    spec.actions.size > 3 || (spec.actions.size == 3 && spec.actions.none { it.style == 1 })
+
+internal fun sameAlertShape(a: ExactDialogHost.DialogSpec, b: ExactDialogHost.DialogSpec): Boolean {
+    if (a.kind != b.kind || a.closedby != b.closedby) return false
+    if (a.title.isNotEmpty() != b.title.isNotEmpty()) return false
+    if (a.message.isNotEmpty() != b.message.isNotEmpty()) return false
+    val aList = alertUsesList(a)
+    val bList = alertUsesList(b)
+    if (aList != bList) return false
+    if (aList) return true
+    if (a.actions.size != b.actions.size) return false
+    for (i in a.actions.indices) {
+        val x = a.actions[i]
+        val y = b.actions[i]
+        if (x.node != y.node || x.generation != y.generation || x.style != y.style ||
+            x.title != y.title || x.testId != y.testId
+        ) {
+            return false
+        }
+    }
+    return true
 }
 
 internal class AlertActionAdapter(

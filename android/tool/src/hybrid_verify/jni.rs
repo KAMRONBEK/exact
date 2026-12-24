@@ -46,6 +46,7 @@ pub(super) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &
     let wall_clock = exact_origin_state::time::reads_wall_clock(plan)
         || exact_core_plan::host_facts::reads_bundle_version(plan);
     let page = exact_core_plan::host_facts::reads_window_visibility(plan);
+    let scheme = exact_core_link::plan_uses_set_scheme(plan);
     let motion = exact_core_link::plan_uses_reduced_motion(plan);
     // These bridges use the JNI short name. No identifier needs escaping.
     let classes: &[(&str, bool, &[&str])] = &[
@@ -66,6 +67,8 @@ pub(super) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &
         ("power.WakeNative", wakelock_required(plan), &["takeDelta"]),
         ("PageNative", page, &["set"]),
         ("ExactPageStubKt", false, &[]),
+        ("SchemeNative", scheme, &["take"]),
+        ("AppSchemeStubKt", false, &[]),
         ("MotionNative", motion, &["set"]),
         ("MotionPreferenceStubKt", false, &[]),
         ("WallClockNative", wall_clock, &["create", "refresh"]),

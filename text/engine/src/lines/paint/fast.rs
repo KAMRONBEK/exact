@@ -14,7 +14,7 @@ struct SimpleLtrHeader {
 }
 
 impl PreparedCore {
-    /// Plain text shares one style, but a fallback face can extend the strut.
+    /// A fallback face can extend the strut under normal line height.
     pub(in crate::lines) fn plain_metrics(
         &self,
         runs: impl Iterator<Item = usize>,
@@ -22,7 +22,7 @@ impl PreparedCore {
         let style = &self.styles[0];
         let mut line = extents(self.strut, style);
         for run in runs {
-            let extent = extents(self.run_metrics(run), style);
+            let extent = extents(self.run_metrics(run, 0), style);
             line.above = line.above.max(extent.above);
             line.below = line.below.max(extent.below);
         }
@@ -296,7 +296,7 @@ impl PaintJob {
         ) else {
             return;
         };
-        let ext = extents(p.run_metrics(self.run), &p.styles[0]);
+        let ext = extents(p.run_metrics(self.run, 0), &p.styles[0]);
         self.ascent = self.ascent.max(ext.above);
         self.descent = self.descent.max(ext.below);
         self.ends = None;

@@ -15,6 +15,7 @@ from xml.parsers import expat
 
 APP = "application-identifier"
 TEAM = "com.apple.developer.team-identifier"
+HEALTH = "com.apple.developer.healthkit"
 PREFIX = "$(AppIdentifierPrefix)"
 LIMIT = 2 * 1024 * 1024
 
@@ -119,7 +120,7 @@ def grants(profile, required, device, now):
                     "Enable Sign in with Apple for the App ID. Regenerate the development "
                     f'provisioning profile with {key} = ["Default"] and build again. '
                     "Use --unsigned if this build does not need to sign in.")
-        elif key == "get-task-allow":
+        elif key in (HEALTH, "get-task-allow"):
             require(value is True, field)
         elif key in ("keychain-access-groups", "com.apple.developer.associated-domains"):
             require(strings(value), field)
@@ -185,7 +186,7 @@ def prepare(out, unsigned, profile, identity, required, device):
     entitlements = grants(profile, required, device, now)
     leaf = select(profile, identity, entitlements[TEAM], now)
     return dict(profile=base64.b64encode(raw).decode(), leaf=base64.b64encode(leaf).decode(),
-                entitlements=entitlements)
+                entitlements=entitlements, health_allowed=profile["Entitlements"].get(HEALTH) is True)
 
 
 def sign(bundle, frameworks, snapshot):
@@ -194,6 +195,10 @@ def sign(bundle, frameworks, snapshot):
     leaf = base64.b64decode(snapshot["leaf"])
     selector = hashlib.sha1(leaf).hexdigest().upper()
     expected = snapshot["entitlements"]
+    # The linker checks every provider's purposes before a missing HealthKit capability can refuse signing.
+    if HEALTH in expected:
+        require(snapshot["health_allowed"], HEALTH,
+                "Enable HealthKit for the App ID and regenerate the development profile.")
     embedded = app / "embedded.mobileprovision"
     with embedded.open("xb") as f:
         f.write(profile)

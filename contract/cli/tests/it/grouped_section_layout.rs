@@ -3,6 +3,9 @@
 //! own layout other than the space above and below it and whether it shows,
 //! written on it or given by its class.
 
+#[path = "../../../../plan/tests/support/digests.rs"]
+mod digests;
+
 /// `body` under a 402-point column, with `style` before the component.
 fn app(style: &str, body: &str) -> String {
     let body = body
@@ -71,20 +74,14 @@ fn automatic_card_inset_keeps_the_encoded_sheet() {
           text "Per person"
 "#;
     let explicit = source.replace("list listStyle", r#"list cardInset="automatic" listStyle"#);
-    let mut plan = contract::compile(source).unwrap();
+    let plan = contract::compile(source).unwrap();
     assert_eq!(
         contract::compile(&explicit).unwrap().encode(),
         plan.encode()
     );
-    // A change to any platform's schema, or to the core plan format, updates its digest in every plan.
-    plan.kernel_schema_digest = 0;
-    let mut encoded = plan.encode();
-    let format = &mut encoded[8..16];
-    assert_eq!(format, exact_plan::FORMAT_DIGEST.to_le_bytes());
-    format.fill(0);
     // The list owns the closing gap after its last footer (LLP 1245.000 S3).
     assert_eq!(
-        contract::plan_digest(&encoded),
+        contract::plan_digest(&digests::without_digests(plan.encode())),
         "d271341c141b653acc0c2d09be8495d95bd82041bac902ca1f98ea16bec93cb4"
     );
 }
@@ -103,6 +100,69 @@ fn card_inset_requires_a_nonnegative_literal_on_a_grouped_list() {
         let error = contract::compile(&app("", attrs)).unwrap_err();
         assert_eq!(error.id, "lower-grouped-list", "{attrs}: {error}");
         assert!(error.message.contains("cardInset"), "{attrs}: {error}");
+    }
+}
+
+#[test]
+fn a_setting_names_one_control() {
+    let label = |body: &str| {
+        app(
+            "",
+            &format!("list listStyle=\"grouped\"\n  section\n    label\n      {body}"),
+        )
+    };
+    let input = r#"input type="checkbox" bind=on"#;
+    let titled = format!("text \"Reminders\"\n      {input}");
+    contract::compile(&label(&format!(
+        "image \"symbol:star\" alt=\"\"\n      {titled}"
+    )))
+    .unwrap();
+    contract::compile(&label(&format!(
+        "text \"Reminders\"\n      row\n        {input}"
+    )))
+    .unwrap();
+    for other in [
+        "label\n        text \"Nested\"",
+        "select\n        option \"Daily\"",
+        "link href=\"/details\"\n        text \"Details\"",
+        "row\n        button \"Edit\"",
+    ] {
+        let err = contract::compile(&label(&format!("{titled}\n      {other}"))).unwrap_err();
+        assert!(err.message.contains("separate"), "{other}: {err}");
+    }
+    for body in [
+        "text \"Name\"",
+        input,
+        "text \" \"\n      select\n        option \"Daily\"",
+    ] {
+        let err = contract::compile(&label(body)).unwrap_err();
+        assert!(err.message.contains("label"), "{err}");
+    }
+}
+
+#[test]
+fn only_standard_destinations_gain_a_disclosure() {
+    for (row, count) in [
+        ("text \"Details\"", 1),
+        ("image \"symbol:star\" alt=\"\"\n      text \"Details\"", 2),
+        (
+            "text \"Details\"\n      image \"symbol:forward-chevron\" alt=\"\"",
+            1,
+        ),
+        ("text \"Details\"\n      text \"More\"", 0),
+    ] {
+        let source = app(
+            "",
+            &format!(
+                "list listStyle=\"grouped\"\n  section\n    link href=\"/details\"\n      {row}"
+            ),
+        );
+        let plan = contract::compile(&source).unwrap();
+        let images = plan
+            .nodes
+            .iter()
+            .filter(|node| node.node_type == exact_kernel_style::NodeType::Image as u8);
+        assert_eq!(images.count(), count, "{row}");
     }
 }
 

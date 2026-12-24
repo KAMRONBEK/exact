@@ -12,7 +12,7 @@ let sharePrefix = "/share?text="
 @MainActor final class Window { let windowScene: UIScene? = UIScene() }
 @MainActor final class ScreenController: NSObject { var soleSession: SessionView? }
 @MainActor final class SessionView {
-  let window: Window? = Window()
+  var window: Window? = Window()
   var session: Int? = 1
   var failure: NSObject?
   var opened: [String] = []
@@ -27,8 +27,32 @@ let sharePrefix = "/share?text="
   }
 }
 
+@MainActor final class Controller {
+  var viewIfLoaded: SessionView? = SessionView()
+}
+
 @main struct ShareTest {
   @MainActor static func main() async throws {
+    let controller = Controller()
+    defer { withExtendedLifetime(controller) {} }
+    let dismissed = ShareDeadline(controller)
+    controller.viewIfLoaded?.window = nil
+    dismissed.finish((true, "late")) { _, _ in fatalError("reply after dismissal") }
+    controller.viewIfLoaded?.window = Window()
+    dismissed.finish(nil) { _, _ in fatalError("draft after dismissal") }
+    let abandoned = ShareDeadline(Controller())
+    abandoned.finish(nil) { _, _ in fatalError("retained a closed sheet") }
+    for offset in [-1, 0, 1] {
+      let deadline = ShareDeadline(controller)
+      let now = deadline.end + .milliseconds(offset)
+      precondition(deadline.budget(at: now) == nil)
+      precondition(deadline.budget(at: deadline.end - .seconds(1)) == 900)
+      var results: [String?] = []
+      func record(_: Controller, _ reply: ShareDeadline.Reply?) { results.append(reply?.line) }
+      deadline.finish((true, "ok"), at: now, record)
+      deadline.finish(nil, record)
+      precondition(results == [offset < 0 ? "ok" : nil])
+    }
     let inbox = try ShareInbox.shared(shareGroup)
     func refuses(_ text: String, _ code: CocoaError.Code) throws {
       do {

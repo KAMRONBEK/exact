@@ -61,7 +61,8 @@ impl Driver {
     ))
 ))]
 fn unsplit_hello_keeps_its_storage() {
-    let d = Driver::launch(include_str!("../../../apps/hello/app.contract"), "/", 667);
+    let hello = "component Hello:\n  view:\n    text \"Hello world\"\n";
+    let d = Driver::launch(hello, "/", 667);
     assert!(std::mem::size_of_val(d.host.companion()) <= 104);
     assert!(std::mem::size_of_val(&d.host) <= 7064);
 }

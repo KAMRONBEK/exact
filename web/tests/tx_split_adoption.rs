@@ -585,26 +585,24 @@ component App:
 
     // 4. One page has the keyed list that needs leaf updates. The other shows the same string
     // without one: in alike columns beside a component, below a list whose role changes, and in a
-    // text that both pages show.
+    // text that both pages show. `paired` has the list and the columns on one page.
     let list = concat!(
         "        for w in [\"x\", \"y\"] key=w:\n",
         "          text word testId=\"listed\"\n",
     );
+    let columns = concat!(
+        "        row:\n",
+        "          column:\n",
+        "            Badge(label=word)\n",
+        "            button word press=next testId=\"next\"\n",
+        "          column:\n",
+        "            Badge(label=word)\n",
+        "            button word press=next testId=\"next\"\n",
+    );
+    let paired = format!("{list}{columns}");
     let pages = [
-        (
-            "columns",
-            list,
-            concat!(
-                "        row:\n",
-                "          column:\n",
-                "            Badge(label=word)\n",
-                "            button word press=next testId=\"next\"\n",
-                "          column:\n",
-                "            Badge(label=word)\n",
-                "            button word press=next testId=\"next\"\n",
-            ),
-            "",
-        ),
+        ("columns", list, columns, ""),
+        ("paired", "", paired.as_str(), ""),
         (
             "grouped",
             list,

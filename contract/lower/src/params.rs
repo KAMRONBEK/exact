@@ -983,16 +983,8 @@ mod tests {
 
     #[test]
     fn two_files_whose_names_hash_alike_are_refused_naming_both() {
-        // Two paths with one hash, found by the birthday bound.
-        let mut seen = std::collections::HashMap::new();
-        let (a, b) = (0..1_000_000u32)
-            .find_map(|i| {
-                let file = format!("f{i}.contract");
-                seen.insert(file_hash(&file), file.clone())
-                    .filter(|other| *other != file)
-                    .map(|other| (other, file))
-            })
-            .expect("a collision");
+        let (a, b) = ("f6059.contract", "f264602.contract");
+        assert_eq!(file_hash(a), file_hash(b));
         let token = |file: &str| ParamToken {
             token: token_name(&format!("{file}#C"), "x"),
             full: full_name(&format!("{file}#C"), "x"),
@@ -1008,16 +1000,16 @@ mod tests {
             package: None,
             root: None,
         };
-        let e = collisions(&[token(&a), token(&b)]);
+        let e = collisions(&[token(a), token(b)]);
         assert_eq!(e.len(), 1);
         assert_eq!(e[0].id, "forma-param-collision");
         assert!(
-            e[0].message.contains(&a) && e[0].message.contains(&b),
+            e[0].message.contains(a) && e[0].message.contains(b),
             "{}",
             e[0].message
         );
         assert!(
-            collisions(&[token(&a), token(&a)]).is_empty(),
+            collisions(&[token(a), token(a)]).is_empty(),
             "one file twice is one identity"
         );
     }

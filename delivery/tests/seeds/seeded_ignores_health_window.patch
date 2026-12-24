@@ -1,6 +1,6 @@
 --- a/delivery/src/boot.rs
 +++ b/delivery/src/boot.rs
-@@ -577,9 +577,7 @@
+@@ -592,9 +592,7 @@
              BootStage::PreFirstPixel { armed: true, .. } if live || now_ms.is_none() => {}
              BootStage::PostFirstPixel { first_pixel_ms, .. } => {
                  let now_ms = now_ms.ok_or(Error::BootStage)?;

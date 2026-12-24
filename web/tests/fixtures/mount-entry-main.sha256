@@ -12,10 +12,10 @@
 # The auth page can swap the rows around a focused control when its session changes, so it leaves that control in place.
 # The root release page emits fixed GET URLs and evaluates independent gates once per update.
 # Development pages print why a turn was refused.
-# The development provenance is read without `inputs_sha256`, which covers the encoded plan.
+# The `inputs_sha256` of the development provenance is read as the hash of the plan without the two digests in its header.
 d2bd3f6bc2c71618bdb79b19edc247b9c6a886bb0c241c507b0ef39fd62d7071  root-false
-275f25ee2fd577e2ebf078a59f792aeac6e47e79ef48a7a6f32393cff8e17320  root-true
+b7789bf74b676984c748090a784e1a5cafd9a1e5327477dd6703240ab08a44d8  root-true
 4e787c48f9113eec8669176c20db13047b6ba53e5934880e00ade2ddbc38d139  keyed-false
-669b31f81fbcfada530131b58bed6f16545b49d285aab6c2a9d1d8528ad5678b  keyed-true
+77025aacc9cc6103bccba9b6eac940323182cc8b26aae0060f03135f43bb170a  keyed-true
 adc93e5b9bf626388b64f444cfe7be08159618ffe3bb35e06df3dd1e3137d92e  auth-false
-e0d02111d59d1a7da9f91124a62b0d69fc9496290b60f8dec3e3c41f0f0e4e5a  auth-true
+8d5339aa2aa02d460281d35dc95c3f317d99510220ff32c1527b6ac459b975ab  auth-true

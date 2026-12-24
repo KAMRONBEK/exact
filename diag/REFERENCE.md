@@ -54,7 +54,7 @@ Its record:
   error[cli.unknown-verb] usage: The verb is not in the operation table
     `verison` is not a verb
     at        command:1:7 (bytes 6..13)
-    expected  one of: help, version, ops, explain, fix, cache, governs, open, press, type, back, show, select, deselect, requests, answer, wait, provenance, lookup, inspect, set-token, set-style, undo, reopen, style, close, record, why, scroll, clock, studio declare, studio select, studio deselect, studio input, studio edit, studio tick, studio show, checkpoint, leases, handles, test, verify, update, dev, fmt, check, setup, release, build, keys, sign, push, symbolicate, migrate, feedback, module
+    expected  one of: help, version, ops, explain, fix, cache, governs, open, press, type, back, show, select, deselect, requests, answer, wait, provenance, lookup, inspect, set-token, set-style, undo, reopen, style, close, record, why, scroll, clock, studio declare, studio select, studio deselect, studio input, studio edit, studio tick, studio show, checkpoint, leases, handles, test, verify, update, dev, fmt, lsp, check, setup, release, build, keys, sign, push, symbolicate, migrate, feedback, module
     actual    `verison`
     lost      Nothing ran.
     fix       Did you mean `version`?: exact version [possibly wrong: read it first]
@@ -540,13 +540,17 @@ A control has no accessible name. finding, error; emitted by lower.
 A control (a button, link, text field, checkbox or switch, radio button,
 slider, date or time picker, file picker, picker and its rows, or any element
 with a written widget role) has a name, or the program does not compile.
-Its name is a non-empty `aria-labelledby` or `aria-label`,
-or, for a button, a link, an option and a role named from its content, a text
-inside it that is not the empty string or an image inside it with `alt`. A
-`placeholder` is no name. A name bound to state is accepted; whether it is
-empty at run time is `exact verify`'s to read. A control hidden by
-`aria-hidden` needs none. The name says what the control does or sets, so
-no edit is machine-applicable.
+Exact looks for a nonempty `aria-labelledby` first, then `aria-label`.
+To name an `input`, `textarea` or `select` by its visible title, wrap the
+nonempty `text` title and that one control in a `label`. A button, link,
+option or role named from its content can use the text inside it or an
+image with nonempty `alt`.
+
+In the example below, change `column` to `label` to name the field "Email".
+A `placeholder` cannot name a control. If a name depends on state,
+`exact verify` checks it at run time. A control hidden by `aria-hidden`
+needs no name. The name says what the control does or sets, so no edit
+is machine-applicable.
 
 Failing input:
   --- app.contract
@@ -560,11 +564,8 @@ Failing input:
 Its record:
   error[lower-control-unnamed] finding: A control has no accessible name
     this text field has no name: nothing labels it, so VoiceOver reads just "text field" and a person on a screen reader cannot tell what it sets. Give it `aria-label="…"` saying what it sets (`aria-label="Email"`), or `aria-labelledby` with the `id` of the `text` that labels it
-    at        app.contract:6:7 (bytes 76..81)
-    expected  A non-empty name: text inside a button, link or option, or `aria-label` or `aria-labelledby` on any control.
-    actual    The control has no text, `aria-label` or `aria-labelledby`.
-    lost      No plan is emitted.
-    fix       Name it by what it does: aria-label="…" on the control, or text inside a button.: exact explain lower-control-unnamed [a step to complete]
+    at        app.contract:6:7 (bytes 79..84)
+    fix       Explain `lower-control-unnamed`: exact explain lower-control-unnamed [a step to complete]
     doc       diag/REFERENCE.md#lower-control-unnamed
 
 It has no machine-applicable fix: its fixes are steps to complete.
@@ -612,14 +613,16 @@ It has no machine-applicable fix: its fixes are steps to complete.
 `press` on an element that is no control. finding, error; emitted by lower.
 
 ```text
-`press` belongs to a control: a `button`, a `link`, a form control, or an
-element with a written widget role (`role="button"`, `"tab"`, `"menuitem"`,
-…). On a box or a text it makes something a person can press that a screen
-reader does not announce as pressable. Make it a `button`
-holding the same content, or write `role="button"` on it; either is then a
-control, and named as one.
-SVG elements and hidden inputs cannot take that widget role: move their
-`press` to a named `button` around the content.
+Use a named `button`, `link` or form control. On another element, give it a
+widget role that describes its action, such as `role="button"`, `"option"`,
+`"treeitem"` or `"row"`. Each literal arm of a computed role must name a
+widget or clear the role with `""` or `"none"`, and at least one arm must
+be able to name a widget.
+A mark with a literal `aria-hidden=true` can take `press` as a shortcut
+for an action available to keyboard and screen reader users.
+Move a press on an SVG shape or hidden input to a named button around it.
+On the web, Enter presses the focused widget. Space also presses it
+unless its role is `link`. Give a composite group one Tab stop.
 
 Failing input:
   --- app.contract
@@ -641,6 +644,41 @@ Its record:
     lost      No plan is emitted.
     fix       Make it a button holding the same content.: exact explain lower-press-not-control [a step to complete]
     doc       diag/REFERENCE.md#lower-press-not-control
+
+It has no machine-applicable fix: its fixes are steps to complete.
+```
+
+<a id="lower-field-invisible"></a>
+### `lower-field-invisible`
+
+A text field shows nothing on iOS. finding, warning; emitted by lower.
+
+```text
+UIKit draws no border, background or label for a plain text field, so one that
+starts empty with no `placeholder` leaves a blank space on the screen. The
+other hosts draw a box for it. A check for iOS warns when the field has no
+background, border or shadow of its own and nothing around it shows one. A
+grouped list, a card or a bar counts. A page background does not. Add a
+`placeholder` or draw the field's box.
+
+Failing input:
+  --- app.contract
+  component App:
+    state name = ""
+    action typeName(value: string):
+      name = value
+    view:
+      column gap=12 padding=16:
+        text "Sign in" role="heading" aria-level=1
+        input value=name input=typeName aria-label="Name"
+  $ exact check ios --strict app.contract
+
+Its record:
+  warning[lower-field-invisible] finding: A text field shows nothing on iOS
+    on iOS, nothing shows where the `input` "Name" is until it has focus or text: UIKit draws no border, background or label for a plain text field. Add `placeholder="Name"`, or draw its box with a background, border or shadow
+    at        app.contract:8:7 (bytes 177..182)
+    fix       Explain `lower-field-invisible`: exact explain lower-field-invisible [a step to complete]
+    doc       diag/REFERENCE.md#lower-field-invisible
 
 It has no machine-applicable fix: its fixes are steps to complete.
 ```

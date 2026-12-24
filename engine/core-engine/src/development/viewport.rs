@@ -235,8 +235,18 @@ where
         }
         let button = if phase == TouchPhase::Move { -1. } else { 0. };
         let buttons = if phase == TouchPhase::Up { 0. } else { 1. };
-        let record =
-            crate::input::pointer_record("touch", local, client, button, buttons, buttons / 2., 0);
+        let character = self.plan.names_character();
+        let character = character.then_some(Value::Option(None));
+        let record = crate::input::pointer_record(
+            "touch",
+            local,
+            client,
+            button,
+            buttons,
+            buttons / 2.,
+            0,
+            character,
+        );
         self.deliver_action_args(id, kind, &[record], writes)
     }
 

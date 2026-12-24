@@ -1,0 +1,10 @@
+check = "cargo test -p exact-android --test updates -- --ignored --nocapture"
+unavailable_exit = 77
+
+gate = false
+
+package = "exact-android"
+
+paths = ["android/hybrid/app/src/main/java", "android/hybrid/tests/jvm/tools.rs", "android/hybrid/tests/updates", "android/hybrid/tests/updates.rs", "android/shell/java", "modules/packages/clipboard/android/ClipboardText.kt"]
+
+reason = "Compiles the Kotlin host with signed updates, which no other host check does. An update never runs with a file of the APK, and each cause of a process's end counts as LLP 1030.006 says."

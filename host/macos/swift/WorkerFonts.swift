@@ -10,7 +10,7 @@ private struct MacDesign {
 
   init(_ family: UInt32, _ slant: UInt32, _ weights: [UInt32]) {
     func face(_ weight: UInt32) -> CTFont {
-      resolveMacFont(size: 13, weight: weight, slant: slant, numeric: 0, family: family)
+      macDesign(13, weight, slant, family)
     }
     if !weights.isEmpty {
       stops = weights.map { ($0, face($0)) }
@@ -64,7 +64,8 @@ private final class MacListFonts {
   func resolve(_ family: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32) -> CTFont? {
     func system(_ id: UInt32) -> CTFont {
       let index = id < 3 ? 0 : id == 7 ? 3 : id >= 5 ? 2 : 1
-      return designs[index][slant == 0 ? 0 : 1].face(weight, size)
+      let face = designs[index][slant == 0 ? 0 : 1].face(weight, size)
+      return id < 3 ? macSystemTextWeight(face, weight) : face
     }
     guard family < 3 || designs.count > 1 else { return nil }
     if family < 8 { return system(family) }
@@ -91,7 +92,6 @@ func resolveWorkerCustomFontHook(
   _ worker: WorkerCoreTextMeasurer, _ family: UInt32, _ size: CGFloat,
   _ weight: UInt32, _ slant: UInt32
 ) -> CTFont? {
-  // CoreText interpolates intermediate system weights. AppKit selects a named face.
   guard family >= 3 || weight % 100 != 0 else { return nil }
   let fonts = objc_getAssociatedObject(worker, macListFontsKey) as? MacListFonts
   return fonts?.resolve(family, size, weight, slant)

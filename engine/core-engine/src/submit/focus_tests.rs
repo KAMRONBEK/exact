@@ -108,7 +108,7 @@ fn field_focus_bubbles_from_the_shown_target_in_order() {
       column focusin=note("I") focusout=note("O") testId="group"
         column focusin=visit("in") focusout=visit("out")
           input id="a" testId="first" aria-label="First"
-          input id="b" testId="second" aria-label="Second" focus=note("F") blur=note("B")
+          input id="b" testId="second" aria-label="Second" focus=visit("F") blur=visit("B")
           row id="row" testId="row" tabindex=0
             text "Row"
           if show
@@ -150,8 +150,8 @@ fn field_focus_bubbles_from_the_shown_target_in_order() {
     for (name, kind, listeners, suffix) in [
         ("first", Focus, mask, "ina-I"),
         ("first", Blur, mask, "outa-O"),
-        ("second", Focus, mask, "Finb-I"),
-        ("second", Blur, mask, "Boutb-O"),
+        ("second", Focus, mask, "Fb-inb-I"),
+        ("second", Blur, mask, "Bb-outb-O"),
         #[cfg(exact_mac_focus)]
         ("row", Focus, mask, "inrow-I"),
         #[cfg(exact_mac_focus)]
@@ -207,5 +207,215 @@ fn field_focus_bubbles_from_the_shown_target_in_order() {
         );
         #[cfg(exact_native)]
         assert_eq!(shown.flags & mask, listeners);
+    }
+}
+
+#[test]
+fn fieldset_composes_with_validation_at_each_component_use() {
+    let source = r#"component Edit:
+  state saving = false
+  state draft = ""
+  state count = 0
+  action edit(v: string):
+    draft = v
+  action toggle:
+    saving = !saving
+  action note:
+    count = count + 1
+  view:
+    column:
+      fieldset disabled=saving:
+        legend:
+          button "Toggle saving" press=toggle testId="toggle"
+        Fields(label="Title", value=draft, edit=edit, note=note)
+        legend:
+          button "Second" press=note testId="second"
+        fieldset disabled=true:
+          legend:
+            button "Nested" press=note testId="nested"
+          button "Locked" press=note testId="locked"
+        link "Help" href="https://example.com/" testId="help"
+      fieldset disabled=(!saving):
+        Fields(label="Other", value=draft, edit=edit, note=note)
+      text count.toString()
+component Fields:
+  props:
+    label: string
+    value: string
+    edit: action(string)
+    note: action()
+  view:
+    column:
+      input value=value input=edit focus=note submit=note aria-label=label testId=label
+      button "Save" disabled=(value == "") press=note testId=`save-${label}`
+"#;
+    let plan = contract::compile_at_tier(source, contract::ComponentTier::Frames).unwrap();
+    assert_eq!(plan.component_defs.len(), 1);
+    assert_eq!(plan.component_uses.len(), 2);
+    for plan in [plan, contract::compile_inline(source).unwrap()] {
+        let mut host = Host::new(&plan);
+        #[cfg(exact_native)]
+        host.engine.install_field_submit();
+        host.engine.open("/").unwrap();
+        host.apply(&Op::Present);
+        let title = host.node("Title");
+        let save = host.node("save-Title");
+        let toggle = host.node("toggle");
+        let send = |host: &mut Host, event, verdict| {
+            assert_eq!(host.engine.post(event), Verdict::Queued);
+            assert_eq!(host.engine.run(), verdict);
+            if verdict == Verdict::Accepted {
+                host.apply(&Op::Present);
+            }
+        };
+        let check = |host: &mut Host, saving: bool, empty: bool| {
+            for (id, disabled) in [
+                ("Title", saving),
+                ("save-Title", saving || empty),
+                ("Other", !saving),
+                ("save-Other", !saving || empty),
+                ("second", saving),
+                ("nested", saving),
+                ("locked", true),
+                ("help", false),
+                ("toggle", false),
+            ] {
+                let node = host.node(id);
+                let flags = host.scene.item(node).unwrap().node.flags;
+                assert_eq!(flags & flag::DISABLED != 0, disabled, "{id}");
+                assert!(!host.scene.inert(node));
+            }
+            for (id, name) in [(title, "Title"), (save, "Save")] {
+                assert!(host.scene.reading_order().contains(&id));
+                assert_eq!(host.scene.name(id).as_deref(), Some(name));
+            }
+            let revision = host.scene.header.revision;
+            let generation = host.scene.item(title).unwrap().node.generation;
+            let target = Target::new(revision, title, generation);
+            #[cfg(exact_native)]
+            let events = [
+                Event::Native {
+                    target,
+                    kind: Focus,
+                    request: 0,
+                    value: String::new(),
+                },
+                Event::Submit { target },
+            ];
+            #[cfg(not(exact_native))]
+            let events =
+                [Focus, exact_engine_api::FieldAction::Submit].map(|action| Event::Field {
+                    node: title,
+                    action,
+                });
+            assert_eq!(host.scene.accepts_target(&target), !saving);
+            for event in events {
+                let identity = host.engine.shown_identity();
+                assert_eq!(
+                    host.engine
+                        .post_shown(identity, revision, generation, event),
+                    Verdict::Queued
+                );
+                assert_eq!(
+                    host.engine.run(),
+                    if saving {
+                        Verdict::Dropped
+                    } else {
+                        Verdict::Accepted
+                    }
+                );
+            }
+        };
+        let edit = |s: &str| Event::Text {
+            node: title,
+            text: s.into(),
+        };
+        let switch = Event::Press { node: toggle };
+        check(&mut host, false, true);
+        send(&mut host, edit("Draft"), Verdict::Accepted);
+        send(&mut host, switch.clone(), Verdict::Accepted);
+        check(&mut host, true, false);
+        send(&mut host, edit(""), Verdict::Dropped);
+        send(&mut host, Event::Press { node: save }, Verdict::Dropped);
+        send(&mut host, switch.clone(), Verdict::Accepted);
+        check(&mut host, false, false);
+        send(&mut host, Event::Press { node: save }, Verdict::Accepted);
+        send(&mut host, edit(""), Verdict::Accepted);
+        send(&mut host, switch.clone(), Verdict::Accepted);
+        send(&mut host, switch, Verdict::Accepted);
+        check(&mut host, false, true);
+        send(&mut host, Event::Press { node: save }, Verdict::Dropped);
+    }
+}
+
+#[test]
+fn column_cannot_disable_a_group_of_controls() {
+    let source =
+        "component Edit:\n  view:\n    column disabled=true:\n      input aria-label=\"Title\"\n";
+    let error = contract::compile(source).unwrap_err();
+    assert!(error.message.contains("fieldset"), "{error:?}");
+}
+
+#[test]
+fn a_conditional_first_legend_needs_an_unambiguous_native_exception() {
+    let source = r#"component Edit:
+  state visible = true
+  view:
+    fieldset disabled=true:
+      if visible:
+        legend:
+          text "Optional"
+      legend:
+        input aria-label="Title"
+"#;
+    let error = contract::compile(source).unwrap_err();
+    assert!(error.message.contains("inside `legend`"), "{error:?}");
+}
+
+#[test]
+fn grouped_calls_only_pass_the_condition_to_affected_controls() {
+    let source = r#"component App:
+  view:
+    fieldset disabled=true:
+      legend:
+        Action(label="One")
+        Action(label="Two")
+      Label(label="Name")
+      Label(label="Title")
+component Action:
+  props:
+    label: string
+  view:
+    button label
+component Label:
+  props:
+    label: string
+  view:
+    text label
+"#;
+    let plan = contract::compile_at_tier(source, contract::ComponentTier::Frames).unwrap();
+    assert_eq!(plan.component_defs.len(), 2);
+    assert_eq!(
+        plan.component_defs
+            .iter()
+            .map(|d| d.props.len)
+            .collect::<Vec<_>>(),
+        [1, 1]
+    );
+}
+
+#[test]
+fn legend_diagnostic_names_the_wrapper() {
+    for (wrapper, name) in [
+        ("with style(color=\"#123456\"):", "with style"),
+        ("let label = true", "let"),
+    ] {
+        let indent = if name == "let" { "" } else { "  " };
+        let source = format!("component App:\n  view:\n    fieldset disabled=true:\n      {wrapper}\n{indent}      legend:\n{indent}        text \"Title\"\n");
+        let error = contract::compile(&source).unwrap_err();
+        assert!(
+            error.message.contains("legend") && error.message.contains(name),
+            "{error:?}"
+        );
     }
 }

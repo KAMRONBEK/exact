@@ -48,6 +48,8 @@ pub(crate) fn sources(app: &Path, names: &[String]) -> Result<Vec<PathBuf>, Stri
 pub(crate) fn emit(names: &[String], swift: &mut String) {
     const STUB: &str = r#"
 struct MacLaunchParts {
+  @inline(__always) static func registerDefaults() {}
+  @inline(__always) var quitDelay: TimeInterval { 0 }
   @inline(__always) func start() -> Bool { true }
   @inline(__always) func stop() {}
 }

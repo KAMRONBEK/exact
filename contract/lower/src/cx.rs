@@ -31,8 +31,12 @@ pub enum StopMode {
 /// Optional controls passed into a lowering run (`LLP 1243.003` D1).
 #[derive(Clone, Default)]
 pub struct LowerOptions {
+    /// The command key for native shortcuts. Web documents resolve it on the reader's device.
+    pub shortcut_modifier: Option<&'static str>,
     /// True only for an explicit Android publication or check.
     pub android_target: bool,
+    /// True only for an explicit iOS publication or check.
+    pub ios_target: bool,
     /// Admit web-only handlers during a web build or language check.
     pub web_target: bool,
     /// Recheck named paths after expansion for opted-in web tables.
@@ -134,9 +138,11 @@ impl LowerReads {
 /// Per-compilation design/theme/icon/view state threaded explicitly through lowering and checks.
 #[derive(Default)]
 pub(crate) struct LowerCx {
+    pub shortcut_modifier: Option<&'static str>,
     pub android_target: bool,
+    pub ios_target: bool,
     pub web_target: bool,
-    pub scene_names: bool,
+    pub native_scene: bool,
     pub reserve_literals: bool,
     pub style_cache: std::cell::RefCell<StyleValidationCache>,
     /// Resolved icons for this design, and the targets the app ships.
@@ -201,7 +207,9 @@ impl LowerCx {
     /// Build a fresh compilation context from `options`.
     pub(crate) fn from_options(options: LowerOptions) -> Self {
         Self {
+            shortcut_modifier: options.shortcut_modifier,
             android_target: options.android_target,
+            ios_target: options.ios_target,
             web_target: options.web_target,
             reserve_literals: options.reserve_literals,
             icon_paths: options.observe_icon_paths.then(Vec::new),

@@ -314,6 +314,9 @@ impl HostConfig {
 /// Recorded turn history, forgetting watermark, and refusal diagnostics.
 #[derive(Default)]
 pub(super) struct TurnLog {
+    /// A design edit replaces scene sites but leaves the recorded state in place.
+    #[cfg(any(exact_native, exact_engine_development))]
+    pub(super) passwords: Option<Box<input::fields::Passwords>>,
     /// The turns kept, oldest first; `forgotten` turns before them are dropped.
     pub(super) turns: Vec<Turn>,
     pub(super) forgotten: u64,
@@ -321,8 +324,6 @@ pub(super) struct TurnLog {
     pub(super) refused: Vec<(u64, refusal::Reason)>,
     /// The solver's refusal of the last resize, if one refused it.
     pub(super) resize_refused: Option<LayoutRefusalKey>,
-    #[cfg(exact_native)]
-    pub(super) passwords: input::fields::Texts,
 }
 
 impl TurnLog {
@@ -703,4 +704,35 @@ where
         store.dirty = false;
         Some(store.image.encode())
     }
+}
+
+/// Publication and Back dispatch search one visit or the shared controls of its outlet.
+/// A nested key starts a separate scope, even if it names the same control.
+pub(super) fn back_control<T>(
+    reader: &ReaderProjection,
+    root: SlotId,
+    name: &exact_core::scene_delta::Text,
+    resolve: impl Fn(SlotId, bool) -> Option<T>,
+) -> Option<T> {
+    let mut stack = alloc::vec![root];
+    while let Some(slot) = stack.pop() {
+        let Some(row) = reader.get(slot) else {
+            continue;
+        };
+        let props = &row.properties;
+        if (slot != root && props.string(StringProperty::NavigationKey).is_some())
+            || props.flag(PropId::Inert as u16) == Some(true)
+        {
+            continue;
+        }
+        if props.string(StringProperty::Id).as_ref() == Some(name) {
+            if let Some(control) = resolve(slot, props.flag(PropId::Disabled as u16) == Some(true))
+            {
+                return Some(control);
+            }
+        }
+        let order = reader.child_order(slot);
+        stack.extend((0..order.len()).rev().filter_map(|i| order.get(i)));
+    }
+    None
 }

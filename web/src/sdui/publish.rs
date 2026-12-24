@@ -8,7 +8,7 @@
 //!   `async` `sdui/exact-stream.mjs` (`<= 512 B Br`), lazy opt-in SDUI ES modules with SHA-256 SRI,
 //!   and `sdui-csp.json` carrying strict hash-only HTTP `Content-Security-Policy` headers.
 
-use crate::chunk_api::{build_document_csp_v2, DocumentCspPolicy};
+use crate::chunk_api::{sdui_policy, DocumentCspPolicy};
 use crate::sanitize::tag_end;
 use crate::sdui::stream::{sha256_b64, EXACT_STREAM_MJS};
 use crate::sdui::webview::WEBVIEW_BRIDGE_MJS;
@@ -242,6 +242,7 @@ pub(crate) fn attach(
     files.insert("sdui/exact-stream.mjs".into(), stream.into_bytes());
 
     let mut policies = serde_json::Map::new();
+    let push_worker = files.contains_key(crate::modules::PUSH_WORKER);
     for doc_file in document_files {
         let Some(raw) = files.get_mut(doc_file) else {
             continue;
@@ -266,13 +267,14 @@ pub(crate) fn attach(
         }
         let script_refs: Vec<&str> = script_hashes.iter().map(String::as_str).collect();
         let style_refs: Vec<&str> = style_hashes.iter().map(String::as_str).collect();
-        let csp = build_document_csp_v2(&DocumentCspPolicy {
+        let policy = DocumentCspPolicy {
             inline_script_digests: &script_refs,
             inline_style_digests: &style_refs,
             allow_self_scripts: true,
             ..Default::default()
-        })
-        .map_err(|e| format!("SDUI CSP policy error on {doc_file}: {e:?}"))?;
+        };
+        let csp = sdui_policy(&policy, push_worker)
+            .map_err(|e| format!("SDUI CSP policy error on {doc_file}: {e:?}"))?;
         policies.insert(doc_file.clone(), serde_json::Value::String(csp));
         *raw = updated.into_bytes();
     }

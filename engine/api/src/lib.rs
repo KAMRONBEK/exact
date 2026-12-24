@@ -241,6 +241,14 @@ pub enum Event {
     },
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     Touch(Touch),
+    /// A platform Back selection on the stack shown at this revision.
+    #[cfg(all(not(exact_core_no_std), any(exact_native, target_os = "ios")))]
+    Traverse {
+        shown: Acknowledgement,
+        outlet: Node,
+        source: u64,
+        destination: u64,
+    },
 }
 
 /// A single pointer edge addressed to the mount where the test started the drag.
@@ -1085,6 +1093,8 @@ pub struct WindowInsets {
     pub frames: Option<WindowFrames>,
     /// Geometry-only reports retain the last system scheme.
     pub system_dark: Option<bool>,
+    /// Whether a screen reader runs. `None` retains the last report.
+    pub screen_reader: Option<bool>,
 }
 
 /// A native host reports all four insets with the viewport before opening the

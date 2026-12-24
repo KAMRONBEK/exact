@@ -20,6 +20,8 @@ fn dialog_rows_follow_published_positions() {
                 closes: 0,
                 detents: String::new(),
                 grabber: 0,
+                #[cfg(exact_popover_side)]
+                side: 0,
                 popover: false,
             },
         );
@@ -65,6 +67,88 @@ fn presented(source: &str) -> Host {
     let taken = host.apply(&Op::Present);
     assert!(taken.starts_with("taken"), "{opened}, {taken}");
     host
+}
+
+#[test]
+fn a_suppression_edit_preserves_the_alert_and_its_actions() {
+    use exact_engine_api::{Engine, Event, Verdict};
+    use exact_scene::{NativeEvent, Target};
+    for reversed in [false, true] {
+        let mut host = presented(
+            r#"component App:
+  state suppress = false
+  state saved = false
+  action archive:
+    saved = suppress
+  view:
+    column:
+      text (saved ? "Always" : "Ask") testId="result"
+      dialog id="alert" role="alertdialog" aria-label="Archive?" testId="alert":
+        input type="checkbox" bind=suppress aria-label="Do not ask again" testId="box"
+        button "Archive" command="close" commandfor="alert" press=archive testId="archive"
+        button "Cancel" command="close" commandfor="alert"
+"#,
+        );
+        let alert = host.node("alert");
+        let checkbox = host.node("box");
+        let generation = host.scene.item(checkbox).unwrap().node.generation;
+        assert_eq!(host.scene.parent(checkbox), Some(alert));
+        assert_eq!(
+            host.scene.name(checkbox).as_deref(),
+            Some("Do not ask again")
+        );
+        let parts = host.scene.rows::<exact_scene::DialogPart>();
+        assert_eq!(parts.values().filter(|(p, _)| p.part == 4).count(), 2);
+        host.engine
+            .view
+            .last
+            .as_mut()
+            .unwrap()
+            .dialogs
+            .refuse_rebuild = true;
+        let target = Target::new(host.scene.header.revision, checkbox, generation);
+        let press = Event::Press {
+            node: host.node("archive"),
+        };
+        let edit = |kind| Event::Native {
+            target,
+            kind,
+            value: "true".into(),
+            request: 0,
+        };
+        let mut events = [
+            edit(NativeEvent::ControlInput),
+            edit(NativeEvent::ControlChange),
+            press,
+        ];
+        if reversed {
+            events.rotate_right(1);
+        }
+        for event in events {
+            assert_eq!(host.engine.post(event), Verdict::Queued);
+            assert_eq!(host.engine.run(), Verdict::Accepted);
+        }
+        assert!(host.apply(&Op::Present).starts_with("taken"));
+        assert_eq!(
+            host.scene.item(checkbox).unwrap().node.generation,
+            generation
+        );
+        assert_eq!(
+            host.scene
+                .row::<exact_scene::FormControl>(checkbox)
+                .unwrap()
+                .0
+                .flags,
+            1
+        );
+        #[cfg(debug_assertions)]
+        crate::work_tests::in_place_equals_rebuild(&mut host.engine);
+        let result = host.node("result");
+        assert_eq!(
+            host.scene.row::<exact_scene::Text>(result).unwrap().1,
+            if reversed { "Ask" } else { "Always" }
+        );
+    }
 }
 
 #[test]
@@ -153,6 +237,75 @@ fn popover_commands_publish_the_same_invocations_as_target_actions() {
             exact_scene::native_command(&format!("{action}-popover")).unwrap()
         );
     }
+}
+
+#[cfg(exact_press_detail)]
+#[test]
+fn counted_activations_leave_declarative_invocations_to_the_host() {
+    use exact_engine_api::{Engine, Event, Verdict};
+    use exact_scene::{NativeEvent, Target};
+
+    let mut host = presented(
+        r#"routes nav:
+  home "/"
+  next "/next"
+component App:
+  state count = 0
+  action record(e: MouseEvent):
+    count = count + e.detail
+  view:
+    column:
+      button "Target" popovertarget="p" testId="target"
+      button "Show" command="show-popover" commandfor="p" testId="show"
+      button "Hide" command="hide-popover" commandfor="p" testId="hide"
+      button "Toggle" command="toggle-popover" commandfor="p" testId="toggle"
+      button "Open" command="show-modal" commandfor="m" testId="open"
+      button "Close" command="close" commandfor="m" testId="close"
+      button "Record" popovertarget="p" press=record testId="record"
+      column id="p" popover="auto":
+        text "Panel"
+      dialog id="m":
+        text "Sheet"
+      text `count=${count}` testId="result"
+      link "Next" href="/next" testId="next"
+"#,
+    );
+    let activate = |host: &mut Host, name: &str, value: &str| {
+        let node = host.node(name);
+        let generation = host.scene.item(node).unwrap().node.generation;
+        let event = Event::Native {
+            target: Target::new(host.scene.header.revision, node, generation),
+            kind: NativeEvent::Activate,
+            request: 0,
+            value: value.into(),
+        };
+        assert_eq!(host.engine.post(event), Verdict::Queued);
+        assert_eq!(host.engine.run(), Verdict::Accepted, "{name} {value}");
+    };
+    for name in [
+        "target", "show", "hide", "toggle", "open", "close", "record",
+    ] {
+        let node = host.node(name);
+        assert!(host.scene.row::<Invocation>(node).is_some(), "{name}");
+        let session = host.engine.session.as_mut().unwrap();
+        if name == "close" {
+            session.open_modal("m");
+        }
+        let before = session.open_modals().unwrap().to_vec();
+        for value in ["", "0,0,0,2"] {
+            activate(&mut host, name, value);
+            let session = host.engine.session.as_ref().unwrap();
+            assert_eq!(session.open_modals().unwrap(), before, "{name} {value}");
+        }
+    }
+    host.apply(&Op::Present);
+    let result = host.node("result");
+    assert_eq!(
+        host.scene.row::<exact_scene::Text>(result).unwrap().1,
+        "count=2"
+    );
+    activate(&mut host, "next", "0,0,0,1");
+    assert_eq!(host.engine.url(), "/next");
 }
 
 #[test]
@@ -304,6 +457,27 @@ fn outside_buttons_resolve_repeated_ids_in_tree_order() {
 }
 
 #[test]
+fn the_default_action_keeps_its_alert_style() {
+    let mut host = presented(
+        r#"component App:
+  state deleted = false
+  action remove:
+    deleted = true
+  view:
+    dialog id="discard" role="alertdialog":
+      text "Discard edits?"
+      button "Delete" press=remove destructive=true commandfor="discard" command="close" testId="delete"
+      button "Keep Editing" commandfor="discard" command="close" testId="keep" -exact-return-presses="default"
+"#,
+    );
+    for (name, expected) in [("delete", (2, 0)), ("keep", (1, 1))] {
+        let node = host.node(name);
+        let part = host.scene.row::<exact_scene::DialogPart>(node).unwrap().0;
+        assert_eq!((part.style, part.preferred), expected);
+    }
+}
+
+#[test]
 fn close_on_a_popover_is_not_a_cancel_button() {
     let mut host = presented(
         r#"component App:
@@ -334,12 +508,15 @@ fn an_alert_popover_accepts_a_modal_command() {
       button "Open" commandfor="m" command="show-modal" testId="open"
       column id="m" role="alertdialog" popover="auto" aria-label="Notice" testId="alert":
         text "Update complete"
-        button "OK" popovertarget="m" popovertargetaction="hide"
+        button "OK" popovertarget="m" popovertargetaction="hide" testId="ok" -exact-return-presses="default"
 "#,
     );
     let open = host.node("open");
     let alert = host.node("alert");
     assert_eq!(host.scene.row::<Invocation>(open).unwrap().0.target, alert);
+    let ok = host.node("ok");
+    let part = host.scene.row::<exact_scene::DialogPart>(ok).unwrap().0;
+    assert_eq!((part.style, part.preferred), (1, 1));
 }
 
 #[test]
@@ -484,6 +661,98 @@ component App:
     assert_eq!(commands[0].target, host.node("discard"));
     assert_eq!(commands[0].action, DialogAction::ShowModal);
     assert!(host.engine.take_revision().unwrap().is_none());
+}
+
+#[test]
+fn a_shared_cancel_guards_the_keyed_editor_sheet() {
+    use exact_engine_api::{DialogAction, DialogCommands, Engine};
+    let source = r#"routes nav:
+  home "/":
+    editor "/editor" modal
+component App:
+  action open:
+    nav = push(nav, "/editor")
+  view:
+    main navigationBack="CONTROL" navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          if e.name == "home":
+            button "Edit" press=open testId="open" id="other"
+          else:
+            input aria-label="Draft"
+      button "Cancel" id="shared" commandfor="discard" command="show-modal"
+      dialog id="discard" testId="prompt":
+        text "Discard?"
+"#;
+    let open_sheet = |control: &str| {
+        let mut host = presented(&source.replace("CONTROL", control));
+        assert_eq!(host.apply(&Op::Press("open")), "(Queued, Accepted)");
+        host.apply(&Op::Present);
+        let sheet = *host
+            .scene
+            .entries()
+            .into_iter()
+            .map(|(entry, _)| entry)
+            .find(|entry| entry.modal_group != 0)
+            .unwrap();
+        assert_ne!(sheet.node, sheet.outlet);
+        (host, sheet)
+    };
+    // A matching control in the covered home visit cannot guard the editor.
+    assert!(!open_sheet("other").1.back_guarded());
+    let (mut host, sheet) = open_sheet("shared");
+    // UIKit posts Back for a guarded swipe and dismisses the group otherwise.
+    if sheet.back_guarded() {
+        assert_eq!(host.apply(&Op::Back), "(Queued, Accepted)");
+    } else {
+        host.engine.dismiss_modal(sheet.visit);
+    }
+    assert_eq!(host.engine.url(), "/editor");
+    assert!(host.apply(&Op::Take).starts_with("taken"));
+    let commands = host.engine.acknowledge_dialogs(host.last.unwrap()).unwrap();
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].target, host.node("prompt"));
+    assert_eq!(commands[0].action, DialogAction::ShowModal);
+}
+
+#[test]
+fn an_inert_ancestor_disables_the_shared_sheet_guard() {
+    let mut host = presented(
+        r#"routes nav:
+  home "/":
+    editor "/editor" modal
+component App:
+  state locked = false
+  action open:
+    nav = push(nav, "/editor")
+  action toggle:
+    locked = !locked
+  view:
+    column inert=locked:
+      main navigationBack="cancel":
+        for e in stack(nav) key=e.id:
+          column navigationKey=`${e.id}`:
+            if e.name == "home":
+              button "Edit" press=open testId="open"
+            else:
+              button "Toggle" press=toggle testId="toggle"
+        button "Cancel" id="cancel" commandfor="discard" command="show-modal"
+        dialog id="discard":
+          text "Discard?"
+"#,
+    );
+    for (step, guarded) in [("open", true), ("toggle", false), ("toggle", true)] {
+        assert_eq!(host.apply(&Op::Press(step)), "(Queued, Accepted)");
+        host.apply(&Op::Present);
+        let (sheet, _) = host
+            .scene
+            .entries()
+            .into_iter()
+            .find(|(entry, _)| entry.modal_group != 0)
+            .unwrap();
+        assert_eq!(host.engine.find_active_back_guard().is_some(), guarded);
+        assert_eq!(sheet.back_guarded(), guarded);
+    }
 }
 
 const CANCEL: &str = r#"routes nav:

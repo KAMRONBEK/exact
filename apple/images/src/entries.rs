@@ -97,6 +97,21 @@ macro_rules! companion {
             }
 
             /// # Safety
+            /// The owning thread holds a live, exclusive image session.
+            #[cfg(any(exact_native, target_os = "ios"))]
+            #[export_name = concat!($prefix, "traverse")]
+            pub unsafe extern "C" fn exact_images_traverse(
+                raw: *mut c_void, mut shown: Acknowledgement, outlet: u32, source: u64, destination: u64,
+            ) -> bool {
+                let s = &mut *raw.cast::<SelectedSession>();
+                let Some(revision) = s.images.inner_revision(shown.revision) else {
+                    return true;
+                };
+                shown.revision = revision;
+                s.post_pending(Event::Traverse { shown, outlet, source, destination }, Pending::Engine)
+            }
+
+            /// # Safety
             /// Keep a live image session from this constructor family exclusive to the owning thread
             /// for the whole run, including any platform callbacks.
             #[export_name = concat!($prefix, "run")]

@@ -1,0 +1,19 @@
+use getCurrentPosition, geolocationPermission, GeolocationResult, GeolocationPermission from "@exact/location"
+component App:
+  mutation place as shape GeolocationResult
+  mutation permission as shape GeolocationPermission
+  derive found = match place { case some(p) => p.status, case none => "waiting" }
+  derive latitude = match place { case some(p) => (match p.coords { case some(c) => c.latitude, case none => 0 }), case none => 0 }
+  derive allowed = match permission { case some(p) => p.state, case none => "unread" }
+  action locate:
+    send place = getCurrentPosition()
+  action read:
+    send permission = geolocationPermission()
+  view:
+    column:
+      button "Find me" press=locate testId="locate"
+      button "Permission" press=read testId="read"
+      text found testId="status"
+      if found == "located":
+        text `${latitude}` testId="latitude"
+      text allowed testId="permission"

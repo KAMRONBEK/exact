@@ -34,6 +34,8 @@ mod document;
 mod engine;
 #[path = "suite/extent_edge.rs"]
 mod extent_edge;
+#[path = "../../api/tests/support/fast_path.rs"]
+mod fast_path;
 #[path = "suite/fixture_geometry.rs"]
 mod fixture_geometry;
 #[path = "suite/floor.rs"]

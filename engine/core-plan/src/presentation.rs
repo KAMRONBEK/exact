@@ -188,7 +188,7 @@ fn rotation_on_node_with<const SELECT: u32>(
     }) && axes.next().is_none()
 }
 
-fn slop_edge(id: StyleId) -> Option<usize> {
+pub fn slop_edge(id: StyleId) -> Option<usize> {
     match id {
         StyleId::HitSlopTop => Some(0),
         StyleId::HitSlopRight => Some(1),
@@ -545,11 +545,12 @@ pub(crate) fn android_motion_refusal(
     plan: &Plan,
     b: &BindingsRow,
     painted_leaf: bool,
+    box_moves: impl FnOnce() -> bool,
 ) -> Option<&'static str> {
     let style = b.style_id()?;
     match style {
         StyleId::LayoutTransition => layout_policy(plan, b)
-            .is_none_or(|p| !painted_leaf && p.transitions & 16 != 0)
+            .is_none_or(|p| p.transitions & 16 != 0 && !box_moves())
             .then_some("value.style.layout_transition"),
         // The paint unit checks the choices on a leaf. Other nodes need a fixed identity.
         StyleId::Rotate | StyleId::RotateAxis if !painted_leaf => {
@@ -663,15 +664,36 @@ pub fn grouped_row(b: &BindingsRow) -> bool {
     !b.written && b.is_prop(PropId::GroupedRowSeparator)
 }
 
-// Only delete= generates a trailing action. An authored swipe can use the same id.
-fn generated_delete(b: &BindingsRow) -> bool {
-    !b.written && b.is_prop(PropId::SwipeTrailing)
+pub fn swipe_group(plan: &Plan, b: &BindingsRow) -> Option<u32> {
+    if b.written || !(b.is_prop(PropId::SwipeLeading) || b.is_prop(PropId::SwipeTrailing)) {
+        return None;
+    }
+    // Lowering orders the buttons around the content. A generated Delete
+    // has a single id without a policy and keeps its own release rule.
+    let (policy, ids) = b.direct_text(plan)?.split_once(' ')?;
+    let full = policy == "full";
+    let edge = if b.is_prop(PropId::SwipeLeading) {
+        ((ids.split_whitespace().count() as u32) << 11) | (u32::from(full) << 9)
+    } else {
+        u32::from(full) << 10
+    };
+    Some(256 | edge)
+}
+
+pub fn has_swipe_groups(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| swipe_group(plan, &b).is_some())
+}
+
+fn generated_delete(plan: &Plan, b: &BindingsRow) -> bool {
+    !b.written && b.is_prop(PropId::SwipeTrailing) && swipe_group(plan, b).is_none()
 }
 
 pub fn has_grouped_delete(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {
         let bindings = || node_bindings(plan, &node);
-        bindings().any(|b| generated_delete(&b)) && bindings().any(|b| grouped_row(&b))
+        bindings().any(|b| generated_delete(plan, &b)) && bindings().any(|b| grouped_row(&b))
     })
 }
 
@@ -697,7 +719,7 @@ fn grouped_edges(plan: &Plan, node: &NodesRow, uikit: bool) -> u32 {
     use exact_schema::StyleId::*;
     let mut edges = 1;
     for b in node_bindings(plan, node) {
-        if uikit && generated_delete(&b) {
+        if uikit && generated_delete(plan, &b) {
             edges |= 16;
         } else if b.written {
             edges |= match b.style_id() {
@@ -729,7 +751,9 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
             row.grouped_edges = 8;
         }
         for b in node_bindings(plan, &node) {
-            if grouped_row(&b) {
+            if let Some(edges) = swipe_group(plan, &b) {
+                row.grouped_edges |= edges;
+            } else if grouped_row(&b) {
                 row.grouped_edges |= grouped_edges(plan, &node, uikit);
             } else if host == AdmissionHost::UIKit
                 && !b.written
@@ -848,9 +872,9 @@ fn gesture_owner<const PRESENCE: bool>(plan: &Plan, node: &NodesRow) -> Option<D
 const GESTURE: &str = "exact-gesture";
 const MARKDOWN_LINKS: &str = "markdown-links";
 
-pub fn uses_paragraph_links(plan: &Plan) -> bool {
+pub fn uses_paragraph_links(plan: &Plan, host: AdmissionHost) -> bool {
     plan.nodes.iter().enumerate().any(|(i, node)| {
-        crate::selectable_text::<{ u32::MAX }>(plan, NodesId(i as u32))
+        crate::selectable_text::<{ u32::MAX }>(plan, NodesId(i as u32), host)
             && node_bindings(plan, &node).any(|b| {
                 b.is_prop(PropId::Markup)
                     && crate::native_tables::literal_string(plan, b.expr) != Some("none")
@@ -1001,6 +1025,8 @@ fn dataset_expression<const PRESENCE: bool>(
             Op::Call => Stdlib::from_wire(id as u8)?.arity(),
             Op::List => id,
             Op::Record => plan.type_(TypesId(id as u32)).fields.len as usize,
+            #[cfg(exact_functions)]
+            Op::CallFn => usize::from(plan.functions.get(id)?.arity),
             op => exact_core_eval::fixed_inputs(op)?,
         };
         let start = stack.len().checked_sub(pop)?;

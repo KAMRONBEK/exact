@@ -264,27 +264,6 @@ fn routed_state_bytes() {
 }
 
 #[test]
-#[ignore = "Explicit release-byte capture for all baseline apps"]
-fn routes_capture_release_artifacts() {
-    let baseline = recorded::json("events-baseline");
-    let dir = tempfile::tempdir().unwrap();
-    let mut hashes = json!({});
-    let mut sizes = json!({});
-    for app in baseline.as_object().unwrap().keys() {
-        let site = dir.path().join(app.replace('/', "-"));
-        let result = super::publish(app, &site, false);
-        hashes[app] = json!(result
-            .artifacts
-            .iter()
-            .map(|a| (&a.path[site.to_str().unwrap().len() + 1..], &a.revision))
-            .collect::<std::collections::BTreeMap<_, _>>());
-        sizes[app] = result.result["files"].clone();
-    }
-    super::save("route-release-artifact-hashes", &hashes);
-    super::save("route-release-artifact-sizes", &sizes);
-}
-
-#[test]
 fn boolean_gate_uses_a_transaction() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app");

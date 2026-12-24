@@ -157,6 +157,55 @@ for(n of [8,64]){{bindingCache.clear();regionCache.clear();covered=false;s0=0;vi
         );
     }
 }
+
+#[test]
+fn a_media_rule_can_drop_the_viewport_and_keep_the_row_index() {
+    let source = include_str!("../tests/workloads/pressure.contract");
+    let raw = source.replace("i == current", "i < current");
+    for (app, indexed) in [(source, true), (raw.as_str(), false)] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(app);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(html.contains("@media (width >= 840px)"));
+        assert!(!html.contains("platformSample"));
+        assert_eq!(html.contains("function viewportEach("), indexed);
+    }
+}
+
+#[test]
+fn split_navigation_omits_the_row_index_only_when_active() {
+    let source = include_str!("../tests/routes/declared-split.contract")
+        .replace(
+            r#"tab home "/" "#,
+            r#"tab home "/" split width=280 minWidth=600 "#,
+        )
+        .replace(" navigationSplit=280", "")
+        .replace(
+            "  state label",
+            "  state picked = 0\n  action pick(i: number):\n    picked = i\n  state label",
+        )
+        .replace(
+            "      for visit in stack",
+            r#"      column:
+        for i in [1,2] key=i:
+          row:
+            text (i == picked ? "Selected" : "Available")
+            button `Pick ${i}` press=pick(i)
+      for visit in stack"#,
+        );
+    let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+    request.development = false;
+    for fragment in [false, true] {
+        request.fragment = fragment.then(|| "mount".into());
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(html.contains("Pick 1"));
+        assert_eq!(html.contains("function viewportList("), fragment);
+        assert_eq!(html.contains("function viewportEach("), fragment);
+    }
+}
+
 #[test]
 fn viewport_rollback_leaves_list_captions_intact() {
     let caption =
@@ -245,6 +294,121 @@ fn live_text_predicates_publish_with_the_runners_labels() {
 const BUILD_ROUTES: &str =
     "routes nav:\n  home \"/\" render=build\n  about \"/about\" render=build\n";
 
+fn counter(routes: &str, attribute: &str, sibling: &str, fragment: bool) -> String {
+    let source = format!(
+        r#"{routes}component App:
+  state count = 3
+  state total = 10
+  action dec:
+    count = count - 1
+  view:
+    column:
+      button "Minus" press=dec {attribute}
+      text count.toString()
+      {sibling}
+"#
+    );
+    let (_dir, mut request) = crate::regressions_tests::fixture(&source);
+    request.development = false;
+    request.fragment = fragment.then(|| "host".into());
+    let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{source}\n{e:?}"));
+    let path = if routes.is_empty() {
+        "index.html"
+    } else {
+        "about/index.html"
+    };
+    String::from_utf8(site.files[path].clone()).unwrap()
+}
+
+fn press_counter(html: &str, check: &str) {
+    assert!(!html.contains("function turn("));
+    let js = crate::component_factories::component_dom::extract_scripts(html);
+    let output = crate::tests::bun::run(&format!(
+        r#"import assert from 'node:assert/strict';
+const nodes = new Map(), root = {{querySelector: key => nodes.get(key)}};
+const script = {{parentElement:root, parentNode:root, replaceWith(){{}}}};
+const document = {{currentScript:script, head:{{querySelector(){{}}}}, title:'Host'}};
+new HTMLRewriter().on('[data-x]', {{element(e) {{
+  const attrs = new Map(e.attributes);
+  nodes.set('[data-x="' + attrs.get('data-x') + '"]', {{
+    firstChild:{{}},
+    getAttribute: key => attrs.get(key),
+    setAttribute: (key, value) => attrs.set(key, String(value))
+  }});
+}}}}).transform({html});
+{js}
+const [button, label, progress] = nodes.values();
+for (const count of [2,1]) {{
+  button.onclick({{stopPropagation(){{}}}});
+  assert.equal(label.firstChild.data, String(count));
+  {check}
+}}"#,
+        html = crate::resource::quote(html),
+    ));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn counter_title_uses_turns_when_the_scalar_emitter_cannot_format_it() {
+    use crate::component_factories::component_dom;
+    let title = "title=count.toFixed(2)";
+    let plain = counter("", title, "", false);
+    press_counter(
+        &plain,
+        "assert.equal(button.getAttribute('title'), count.toFixed(2))",
+    );
+    let routed = counter(BUILD_ROUTES, title, "", false);
+    assert!(routed.contains("function turn("));
+    component_dom::run(
+        &component_dom::extract_scripts(&routed),
+        r#"
+for (const title of ['2.00', '1.00']) {
+  buttons(root)[0].onclick(ev());
+  if (buttons(root)[0].getAttribute('title') !== title) throw Error(title);
+}"#,
+    );
+}
+
+#[test]
+fn counter_progress_keeps_a_fixed_maximum_in_the_markup() {
+    let html = counter("", "", "progress value=count max=total", false);
+    assert_eq!(html, counter("", "", "progress value=count max=10", false));
+    press_counter(
+        &html,
+        r#"
+  assert.equal(progress.getAttribute('value'), String(count));
+  assert.equal(progress.getAttribute('max'), '10');"#,
+    );
+}
+
+#[test]
+fn counter_skips_a_binding_in_an_unreachable_arm() {
+    let html = counter(
+        "",
+        "",
+        "if false:\n        input aria-label=\"Note\" disabled=(count > 2)",
+        false,
+    );
+    assert!(!html.contains("<input") && !html.contains("toggleAttribute"));
+    press_counter(&html, "");
+}
+
+#[test]
+fn counter_updates_its_own_title_and_leaves_a_host_title_alone() {
+    let head = "head title=count.toString()";
+    let html = counter("", "", head, true);
+    assert_eq!(html, counter("", "", "", true));
+    press_counter(&html, "assert.equal(document.title, 'Host')");
+    press_counter(
+        &counter("", "", head, false),
+        "assert.equal(document.title, String(count))",
+    );
+}
+
 #[test]
 fn a_scalar_press_can_update_each_control_property_on_its_own() {
     for (attribute, sibling) in [
@@ -259,25 +423,10 @@ fn a_scalar_press_can_update_each_control_property_on_its_own() {
         ("", r#"input aria-label="Note" disabled=(count == 0)"#),
         ("", "progress value=count max=10"),
     ] {
-        for (prefix, path) in [("", "index.html"), (BUILD_ROUTES, "about/index.html")] {
-            let source = format!(
-                r#"{prefix}component App:
-  state count = 0
-  action dec:
-    count = count - 1
-  view:
-    column:
-      button "Minus" press=dec {attribute}
-      text count.toString()
-      {sibling}
-"#
-            );
-            let (_dir, mut request) = crate::regressions_tests::fixture(&source);
-            request.development = false;
-            let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{source}\n{e:?}"));
-            let html = std::str::from_utf8(&site.files[path]).unwrap();
-            assert!(html.contains("<script"), "{source}");
-            assert!(!html.contains("function turn("), "{source}");
+        for routes in ["", BUILD_ROUTES] {
+            let html = counter(routes, attribute, sibling, false);
+            assert!(html.contains("<script"), "{attribute} {sibling}");
+            assert!(!html.contains("function turn("), "{attribute} {sibling}");
         }
     }
 }

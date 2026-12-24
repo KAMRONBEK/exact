@@ -428,11 +428,19 @@ pub(super) fn share<'a>(
         } else {
             format!("const {SHARED}={binding};")
         };
+        // One line break stays after a statement that stays, none after one that moves.
         let cuts: Vec<_> = activation
             .statements
             .iter()
-            .filter(|s| moves(s))
-            .map(|s| s.start..s.end)
+            .map(|s| {
+                let rest = &activation.source[s.end..];
+                let after = s.end + rest.len() - rest.trim_start_matches('\n').len();
+                if moves(s) {
+                    s.start..after
+                } else {
+                    after.min(s.end + 1)..after
+                }
+            })
             .collect();
         let body = splice(
             &activation.source,
@@ -441,8 +449,8 @@ pub(super) fn share<'a>(
             &cuts,
         );
         let module = format!("export default function(r,{LIBRARY}){{{head}{body}}}");
-        let kept = activation.statements.len() + usize::from(!head.is_empty()) - cuts.len();
-        if read(&module)?.statements.len() != kept {
+        let kept = activation.statements.iter().filter(|s| !moves(s)).count();
+        if read(&module)?.statements.len() != kept + usize::from(!head.is_empty()) {
             return Err(format!(
                 "The {route} module's statements merge without the library"
             ));

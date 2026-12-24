@@ -706,6 +706,99 @@ component App:
 
 #[cfg(feature = "app-modules")]
 #[test]
+fn a_sample_starts_its_wait_on_arrival_and_shows_the_timer_that_closes_its_stream() {
+    use exact_apple_session::app_modules::exact_app_modules_publish;
+    use exact_engine_api::{Acknowledgement, Deadlines, Engine, Verdict};
+    use exact_plan::{builder::PlanBuilder, SourcesId};
+    use std::{cell::Cell, rc::Rc};
+
+    let source = r#"
+component App:
+  state open = true
+  state status = "weighing"
+  resource now = weight() when open as shape number else empty()
+  task hold when now >= 1:
+    after(2000, held)
+  task limit mount:
+    after(4500, close)
+  action held:
+    status = "held"
+  action close:
+    open = false
+    status = "closed"
+  view:
+    text status testId="status"
+"#;
+    let mut plan = PlanBuilder::from_plan(contract::compile(source).unwrap());
+    plan.module(
+        SourcesId(0),
+        ("scale", "local/scale"),
+        "weight",
+        false,
+        true,
+        "",
+        "",
+        "",
+    );
+    let plan = plan.finish().unwrap().encode();
+    let mut session = worker_session(&plan);
+    let clock = Rc::new(Cell::new(0.));
+    let read = clock.clone();
+    let engine = &mut session.engine().unwrap().engine;
+    assert_eq!(
+        engine.live_clock(Box::new(move || read.get())),
+        Verdict::Accepted
+    );
+    let mut scene = exact_scene::Snapshot::default();
+    let revision = session.take().unwrap();
+    scene.apply(&revision).unwrap();
+    assert!(session.acknowledge_revision(Acknowledgement {
+        session: revision.header.session,
+        revision: revision.header.revision,
+        generation: revision.header.generation,
+    }));
+    let [(ticket, target)] = native::take(&mut session).try_into().unwrap();
+    assert_eq!(target, b"local/scale.weight");
+    let publish = |session: &mut _, at, body: &str| {
+        clock.set(at);
+        let mut take = false;
+        let accepted = unsafe {
+            exact_app_modules_publish(
+                native::raw(session),
+                ticket,
+                body.as_ptr(),
+                body.len(),
+                &mut take,
+            )
+        };
+        (accepted, take)
+    };
+    assert_eq!(publish(&mut session, 1000., "1"), (true, true));
+    let deadline = |session: &mut exact_apple_session::Session| {
+        let engine = &session.engine().unwrap().engine;
+        engine.deadline().map(|due| due.at_ms)
+    };
+    assert_eq!(deadline(&mut session), Some(3000.));
+    let turns = session.engine().unwrap().next_turn_index();
+    assert_eq!(publish(&mut session, 1500., "\"heavy\""), (false, false));
+    assert_eq!(publish(&mut session, 1500., ""), (false, false));
+    assert_eq!(session.engine().unwrap().next_turn_index(), turns);
+    assert_eq!(publish(&mut session, 2000., "0"), (true, true));
+    // The closing timer runs first. The sample is refused and the timer is still shown.
+    assert_eq!(publish(&mut session, 4600., "1"), (false, true));
+    let engine = session.engine().unwrap();
+    assert_eq!(engine.next_turn_index(), turns + 1);
+    // Settling leaves only the newest record.
+    assert_eq!(engine.turns(0).len(), 1);
+    scene.apply(&session.take().unwrap()).unwrap();
+    let texts = &scene.tables().sides.texts;
+    assert!(texts.values().any(|(_, s)| s == "closed"), "{texts:?}");
+    assert_eq!(deadline(&mut session), None);
+    assert_eq!(publish(&mut session, 4700., "1"), (false, false));
+}
+
+#[cfg(feature = "app-modules")]
+#[test]
 fn nested_imports_finish_while_the_scene_and_ordinary_replies_wait() {
     use exact_apple_session::{
         app_modules::{exact_app_modules_live, exact_app_modules_reply},

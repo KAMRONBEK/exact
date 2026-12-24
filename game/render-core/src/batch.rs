@@ -2,7 +2,7 @@
 use crate::poses::Scope;
 use crate::producer::{GeometryId, PipelineId, Registered};
 use crate::records::Store;
-use crate::ScheduledPass;
+use crate::{PassCamera, Pipeline, Role, ScheduledPass};
 use std::ops::Range;
 
 /// One draw of a pass: a range of a geometry, drawn once for each record of a
@@ -135,6 +135,27 @@ impl Pass<'_> {
         self.pass.target
     }
 
+    /// The explicit world-to-clip matrix of this depth-only pass, column by
+    /// column with reversed depth (1 nearest, 0 farthest). This includes the
+    /// current cascade or tile from [`crate::Fitted::camera`] or [`crate::Fitted::push_tile`].
+    ///
+    /// Returns `None` for colour passes and for depth passes using the view or
+    /// screen camera. Keep all caster ranges then. An off-camera caster can
+    /// shadow a visible surface.
+    ///
+    /// In [`crate::Producer::draw`], read this matrix per pass, even for tiles
+    /// sharing one target. Transform the world bounds of each [`Batch::range`]
+    /// to clip space. Skip a range only if all corners lie beyond the same
+    /// plane of `-w ≤ x,y ≤ w`, `0 ≤ z ≤ w`, allowing for rounding. Keep ranges
+    /// that straddle an edge. [`crate::Renderer::report_scheduled`] uses the
+    /// matrices in the supplied schedule.
+    pub fn depth_matrix(&self) -> Option<&[f32; 16]> {
+        match (self.pass.role, &self.pass.camera) {
+            (Role::DepthOnly, PassCamera::Matrix(matrix)) => Some(matrix),
+            _ => None,
+        }
+    }
+
     /// This full-screen pass's effect ordinal, when it is a post pass.
     pub fn post(&self) -> Option<u32> {
         self.pass.effect_ordinal()
@@ -211,6 +232,25 @@ impl Pass<'_> {
         }
     }
 
+    pub(crate) fn check_role(&self, role: Role) {
+        if role != self.pass.role {
+            crate::refusal::batch_role(
+                self.registered.name,
+                self.name(),
+                crate::refusal::role_name(role),
+                crate::refusal::role_name(self.pass.role),
+            );
+        }
+    }
+
+    pub(crate) fn check_reads(&self, pipeline: &Pipeline) {
+        for (_, texture, _) in &pipeline.samples {
+            if self.validate_reads && !self.reads(texture) {
+                crate::refusal::batch_sample(self.registered.name, self.name(), texture);
+            }
+        }
+    }
+
     pub(crate) fn ordinary(&mut self, mut batch: Batch) {
         let (name, pass) = (self.registered.name, self.pass.name);
         if !self.unchecked && batch.geometry.2 != self.registered.renderer {
@@ -232,14 +272,7 @@ impl Pass<'_> {
             batch.pipeline = PipelineId(pipeline);
         }
         let pipeline = &self.registered.pipelines[batch.pipeline.0 as usize];
-        if pipeline.role != self.pass.role {
-            crate::refusal::batch_role(
-                name,
-                pass,
-                crate::refusal::role_name(pipeline.role),
-                crate::refusal::role_name(self.pass.role),
-            );
-        }
+        self.check_role(pipeline.role);
         if pipeline.layout != geometry.layout {
             crate::refusal::batch_layout(
                 name,
@@ -250,7 +283,6 @@ impl Pass<'_> {
         }
         let elements = geometry.elements;
         let (first, count) = batch.range.unwrap_or((0, elements));
-        let indexed = geometry.indices.is_some();
         let end = first.checked_add(count);
         let inside = end.is_some_and(|end| end <= elements);
         let (lowest, highest) = match inside && count > 0 {
@@ -262,11 +294,7 @@ impl Pass<'_> {
         if !(inside && lowest as i64 + base >= 0 && (highest as i64 + base) < vertices) {
             crate::refusal::batch_range(name, pass, count, first, base, elements, vertices);
         }
-        for (_, texture, _) in &pipeline.samples {
-            if self.validate_reads && !self.pass.reads.contains(texture) {
-                crate::refusal::batch_sample(name, pass, texture);
-            }
-        }
+        self.check_reads(pipeline);
         let raw_spans = self.store.spans(self.scope, &batch.keys);
         let (spans, clips) = match self.store.clip_hooks {
             Some(hooks) => (hooks.split)(self.store, raw_spans),
@@ -277,7 +305,7 @@ impl Pass<'_> {
             collected.push(CheckedBatch {
                 pipeline: batch.pipeline.0,
                 geometry: batch.geometry.0,
-                indexed,
+                indexed: geometry.indices.is_some(),
                 range: (first, count, batch.base_vertex),
                 spans,
                 clips,

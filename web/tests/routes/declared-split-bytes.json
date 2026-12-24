@@ -8,10 +8,10 @@
     "development": {
       "delta": {
         "document": {
-          "bytes": 5094
+          "bytes": 4997
         },
         "script": {
-          "bytes": 4152
+          "bytes": 4055
         },
         "style": {
           "bytes": 897
@@ -22,16 +22,16 @@
     "release": {
       "delta": {
         "document": {
-          "bytes": 4643,
-          "brotli": 1137
+          "bytes": 4742,
+          "brotli": 1202
         },
         "script": {
-          "bytes": 3701,
-          "brotli": 895
+          "bytes": 3800,
+          "brotli": 988
         },
         "style": {
-          "bytes": 719,
-          "brotli": 221
+          "bytes": 897,
+          "brotli": 224
         }
       },
       "reason": "The split places the list beside the detail and clips it below the breakpoint. Both pane writers share input transition cancellation. Browsers without CSS interactivity hide focus targets until the list opens. Each part is compressed independently."

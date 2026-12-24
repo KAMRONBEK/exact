@@ -27,7 +27,7 @@ fn android_accepts_both_reveals_and_still_locates_an_unsupported_file_input() {
 }
 
 #[test]
-fn android_motion_requires_a_leaf_after_mounting() {
+fn android_rotation_requires_a_leaf_after_mounting() {
     let source = br#"component App:
   state shown = true
   view:
@@ -56,17 +56,14 @@ component Editor:
     input aria-label="Component field"
 "#;
     let (out, _) = run("exact check android", &[("app.contract", source)]);
-    for key in [
-        "value.style.rotate",
-        "value.style.rotate_axis",
-        "value.style.layout_transition",
-    ] {
+    for key in ["value.style.rotate", "value.style.rotate_axis"] {
         assert_eq!(
             finding_sites(&out, key),
             [6, 9, 12, 22].map(|line| ("app.contract", line)),
             "{key}"
         );
     }
+    assert!(finding(&out, "value.style.layout_transition").is_none());
 }
 
 #[test]

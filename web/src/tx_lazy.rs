@@ -31,6 +31,7 @@ const SHARED_EXTERNAL_MIN_DOCS: usize = 4;
 pub(crate) struct Boot {
     pub cold: bool,
     pub early_actions: bool,
+    pub widget_press: bool,
     // Bytes after the split marker, then after its loader once the shim is installed.
     pub split: Option<usize>,
     pub launch: bool,
@@ -242,7 +243,14 @@ pub(crate) fn maybe_wrap_documents(
                     .boot
                     .nav_span()
                     .map(|span| cand.boot.initializer(&raw_body[span]));
-                let wrapped = apply_external_wrap(html, &cand, boot_path, sri, init.as_deref());
+                let wrapped = apply_external_wrap(
+                    html,
+                    &cand,
+                    boot_path,
+                    sri,
+                    init.as_deref(),
+                    plan.uses_mouse_offsets(),
+                );
                 pending.insert(cand.file, wrapped.into_bytes());
                 pending
                     .entry(boot_path.clone())
@@ -338,6 +346,7 @@ fn analyze_document(
         return None;
     }
     let mut hasher = Sha256::new();
+    hasher.update([u8::from(boot.widget_press)]);
     if let Some(span) = boot.nav_span() {
         hasher.update(raw_body.as_bytes().get(..span.start)?);
         hasher.update(b"\0EXACT_NAV_INIT\0");
@@ -418,6 +427,7 @@ for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wa
             &settle_hook,
             &first_link,
             external,
+            boot.widget_press,
             plan,
         );
         let ext_src = format!("(()=>{{{ext_body}}})();");
@@ -439,9 +449,16 @@ for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wa
         &resume,
         &first_link,
         external,
+        boot.widget_press,
         plan,
     );
     Some(BuiltWrap::Inline(door_body))
+}
+
+fn buttons(widgets: bool) -> String {
+    let buttons =
+        r#"button,[role="button"],[role="tab"],[role="checkbox"],[role="switch"],[role="radio"]"#;
+    format!("{buttons}{}", pick(widgets, ",[data-exact-press]"))
 }
 
 fn apply_external_wrap(
@@ -450,11 +467,12 @@ fn apply_external_wrap(
     boot_path: &str,
     sri: &str,
     nav_init: Option<&str>,
+    offsets: bool,
 ) -> String {
     let capture_door = "const s=document.currentScript,r=s.parentElement;s.remove();\
 const q=r._eq=[],dirty=r._ed=new Map(),ac=r._eac=new AbortController(),sig={capture:1,signal:ac.signal};\
-r.addEventListener('click',e=>{const t=e.target?.closest?.('button,[role=\"button\"],[role=\"tab\"],[role=\"checkbox\"],[role=\"switch\"],[role=\"radio\"]');\
-if(!t||t.disabled||t.closest('a'))return;e.preventDefault();e.stopPropagation();q.push([0,t,e]);},sig);\
+r.addEventListener('click',e=>{const t=e.target?.closest?.('/*buttons*/');\
+if(!t||t.disabled||t.closest('a'))return;e.preventDefault();e.stopPropagation();/*point*/q.push([0,t,e]);},sig);\
 r.addEventListener('submit',e=>{if(!e.target)return;e.preventDefault();e.stopPropagation();q.push([1,e.target,e]);},sig);\
 const mk=e=>{const t=e.target;if(t?.matches?.('input,textarea,select')){/*note*/}};\
 r.addEventListener('input',mk,sig);r.addEventListener('change',mk,sig);";
@@ -469,7 +487,12 @@ r.addEventListener('input',mk,sig);r.addEventListener('change',mk,sig);";
     } else {
         out.push_str(head);
     }
-    out.push_str(&capture_door.replace("/*note*/", crate::tx_wake::NOTE_EDIT));
+    out.push_str(
+        &capture_door
+            .replace("/*buttons*/", &buttons(cand.boot.widget_press))
+            .replace("/*note*/", crate::tx_wake::NOTE_EDIT)
+            .replace("/*point*/", &crate::active::events::hold_point(offsets)),
+    );
     if let Some(init) = nav_init {
         let init = if cand.boot.wrapped_shape {
             &init["routeShape(".len()..init.len() - 1]
@@ -531,10 +554,12 @@ fn build_lazy_door_body(
     settle_hook: &str,
     first_link: &str,
     held_clicks: bool,
+    widgets: bool,
     plan: &Plan,
 ) -> String {
     use crate::tx_wake::{HELD_EDITS, NOTE_EDIT};
     let replay = crate::tx_wake::replay(plan, held_clicks);
+    let buttons = buttons(widgets);
     let external = crate::routes::external_guard(plan, "a");
     let warm = crate::routes::external_guard(plan, "e.target?.closest?.('a')");
     // Window capture can install the document listener before this same key reaches it.
@@ -548,6 +573,7 @@ fn build_lazy_door_body(
     // Let the click finish after synchronous startup. A nested click() on the same button
     // would do nothing. Preserve the checkbox value the browser already toggled before capture.
     let controls = crate::projection::nodes::controlled(plan);
+    let point = crate::active::events::hold_point(plan.uses_mouse_offsets());
     let toggle = pick(controls, "if(t.localName==='input')return mk(e);");
     // While starting a session, distinguish live text from a completed edit.
     let text = plan.view_nodes().any(|(_, n)| managed_text(plan, &n));
@@ -558,7 +584,7 @@ fn build_lazy_door_body(
         "}}let api,aw=0;const dirty=new Map(),q=[],ac=new AbortController(),nv=globalThis.navigation,sig={{capture:1,signal:ac.signal}},\
 on=(t,e,f)=>t.addEventListener(e,f,sig),\
 stop=e=>{{e.preventDefault();e.stopPropagation();}},\
-inp='input,textarea,select',btn='button,[role=\"button\"],[role=\"tab\"],[role=\"checkbox\"],[role=\"switch\"],[role=\"radio\"]',\
+inp='input,textarea,select',btn='{buttons}',\
 ev=(n,t)=>n.dispatchEvent(new Event(t,{{bubbles:1,cancelable:1}}));\
 function wake(){{if(aw)return api;aw=1;ac.abort();\
 {HELD_EDITS}\
@@ -570,7 +596,7 @@ on(r,'focusin',e=>{{if(e.target?.matches?.(inp))wake();}});\
 on({key_target},'keydown',e=>{{{warm}if({key_test})wake();}});\
 const mk=e=>{{const t=e.target;if(t?.matches?.(inp)){{{NOTE_EDIT}{begin}wake();{end}}}}};\
 on(r,'input',mk);on(r,'change',mk);\
-on(r,'click',e=>{{const t=e.target?.closest?.(btn);if(!t||t.disabled||t.closest('a'))return;{toggle}wake();\
+on(r,'click',e=>{{const t=e.target?.closest?.(btn);if(!t||t.disabled||t.closest('a'))return;{toggle}{point}wake();\
 if(!r.contains(t)||t.disabled||t.closest('[inert]'))stop(e);}});\
 on(r,'submit',e=>{{if(!e.target)return;stop(e);q.push([1,e.target]);wake();}});\
 sig.capture=0;if(nv){{\

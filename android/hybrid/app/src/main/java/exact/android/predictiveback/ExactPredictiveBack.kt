@@ -334,8 +334,8 @@ internal object ExactPredictiveBack {
         var steps = 0
         while (cur != 0 && steps < MAX_SCENE_DEPTH) {
             val n = scene.nodes[cur] ?: break
-            absX += n.x + (scene.columnOf(cur)?.colX ?: 0f)
-            absY += n.y
+            absX += n.shownX + (scene.columnOf(cur)?.colX ?: 0f)
+            absY += n.shownY
             val pid = n.parentId
             if (pid != 0) {
                 val parent = scene.nodes[pid]
@@ -383,18 +383,18 @@ internal object ExactPredictiveBack {
                 val packed = absOriginPx(scene, cur, density)
                 val ax = unpackOriginX(packed)
                 val ay = unpackOriginY(packed)
-                if ((isDirectParent && anc.width > 0f && anc.height > 0f) || anc.isScrollable) {
+                if ((isDirectParent && anc.shownWidth > 0f && anc.shownHeight > 0f) || anc.isScrollable) {
                     cl = max(cl, ax)
                     ct = max(ct, ay)
-                    cr = min(cr, ax + anc.width * density)
-                    cb = min(cb, ay + anc.height * density)
+                    cr = min(cr, ax + anc.shownWidth * density)
+                    cb = min(cb, ay + anc.shownHeight * density)
                     hasClip = true
                 }
                 if (anc.clipEnabled) {
                     cl = max(cl, ax + anc.clipX * density)
                     ct = max(ct, ay + anc.clipY * density)
-                    cr = min(cr, ax + (anc.clipX + anc.clipW) * density)
-                    cb = min(cb, ay + (anc.clipY + anc.clipH) * density)
+                    cr = min(cr, ax + (anc.clipX + anc.shownClipW) * density)
+                    cb = min(cb, ay + (anc.clipY + anc.shownClipH) * density)
                     hasClip = true
                 }
             }
@@ -515,47 +515,47 @@ internal object ExactPredictiveBack {
                     // Outgoing card's own box moves with the transform; split-column bounds stay stationary.
                     visL = max(visL, ax)
                     visT = max(visT, ay)
-                    visR = min(visR, ax + anc.width * density)
-                    visB = min(visB, ay + anc.height * density)
+                    visR = min(visR, ax + anc.shownWidth * density)
+                    visB = min(visB, ay + anc.shownHeight * density)
                     if (colEntry != null && colEntry.colW > 0f) {
                         hasOuterClip = true
                         outerL = max(outerL, ax)
                         outerT = max(outerT, ay)
                         outerR = min(outerR, ax + colEntry.colW * density)
-                        outerB = min(outerB, ay + anc.height * density)
+                        outerB = min(outerB, ay + anc.shownHeight * density)
                     }
                     if (anc.clipEnabled) {
                         visL = max(visL, ax + anc.clipX * density)
                         visT = max(visT, ay + anc.clipY * density)
-                        visR = min(visR, ax + (anc.clipX + anc.clipW) * density)
-                        visB = min(visB, ay + (anc.clipY + anc.clipH) * density)
+                        visR = min(visR, ax + (anc.clipX + anc.shownClipW) * density)
+                        visB = min(visB, ay + (anc.clipY + anc.shownClipH) * density)
                     }
                 } else if (!isAboveOut) {
                     if (anc.isScrollable) {
                         visL = max(visL, ax)
                         visT = max(visT, ay)
-                        visR = min(visR, ax + anc.width * density)
-                        visB = min(visB, ay + anc.height * density)
+                        visR = min(visR, ax + anc.shownWidth * density)
+                        visB = min(visB, ay + anc.shownHeight * density)
                     }
                     if (anc.clipEnabled) {
                         visL = max(visL, ax + anc.clipX * density)
                         visT = max(visT, ay + anc.clipY * density)
-                        visR = min(visR, ax + (anc.clipX + anc.clipW) * density)
-                        visB = min(visB, ay + (anc.clipY + anc.clipH) * density)
+                        visR = min(visR, ax + (anc.clipX + anc.shownClipW) * density)
+                        visB = min(visB, ay + (anc.clipY + anc.shownClipH) * density)
                     }
                 } else {
                     hasOuterClip = true
                     if (anc.isScrollable) {
                         outerL = max(outerL, ax)
                         outerT = max(outerT, ay)
-                        outerR = min(outerR, ax + anc.width * density)
-                        outerB = min(outerB, ay + anc.height * density)
+                        outerR = min(outerR, ax + anc.shownWidth * density)
+                        outerB = min(outerB, ay + anc.shownHeight * density)
                     }
                     if (anc.clipEnabled) {
                         outerL = max(outerL, ax + anc.clipX * density)
                         outerT = max(outerT, ay + anc.clipY * density)
-                        outerR = min(outerR, ax + (anc.clipX + anc.clipW) * density)
-                        outerB = min(outerB, ay + (anc.clipY + anc.clipH) * density)
+                        outerR = min(outerR, ax + (anc.clipX + anc.shownClipW) * density)
+                        outerB = min(outerB, ay + (anc.clipY + anc.shownClipH) * density)
                     }
                 }
             }

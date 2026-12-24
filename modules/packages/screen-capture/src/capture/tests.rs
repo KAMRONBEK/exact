@@ -8,18 +8,64 @@ fn seeded_missing_grant_never_prompts_and_only_yes_authorizes() {
         r#"{{"version":1,"app":[{{"cap":"native.module","module":"screen-capture","ops":["{op}"]}}],"packages":{{}}}}"#
     )).unwrap().app
     };
-    assert!(Consent::authorize(&grants("record"), || panic!("unexpected prompt")).is_err());
+    let window = Some(HWND(8 as *mut _));
+    let unasked = Consent::authorize(&grants("record"), window, |_| panic!("unexpected prompt"));
+    assert!(unasked.is_err());
     let allowed = grants("captureScreens");
     for answer in [IDNO, MESSAGEBOX_RESULT(0)] {
-        let declined = Consent::authorize(&allowed, || answer);
+        let declined = Consent::authorize(&allowed, window, |_| answer);
         assert_eq!(declined.err().unwrap().code(), E_ACCESSDENIED);
     }
-    let consent = Consent::authorize(&allowed, || IDYES).unwrap();
-    let revoked = consent.start(&grants("record"), |_| panic!("unexpected capture"));
+    let yes = |owner| {
+        assert_eq!(owner, window);
+        IDYES
+    };
+    let consent = Consent::authorize(&allowed, window, yes).unwrap();
+    let revoked = consent.start(
+        &grants("record"),
+        |_| panic!("unexpected capture"),
+        std::convert::identity,
+    );
     assert_eq!(revoked.err().unwrap().code(), E_ACCESSDENIED);
-    let consent = Consent::authorize(&allowed, || IDYES).unwrap();
-    let capture = consent.start(&allowed, |_| Ok(empty())).unwrap();
+    let consent = Consent::authorize(&allowed, window, yes).unwrap();
+    let capture = consent
+        .start(&allowed, |_| Ok(empty()), std::convert::identity)
+        .unwrap();
     assert!(capture.join().is_ok());
+
+    let consent = Consent::authorize(&allowed, window, yes).unwrap();
+    let capture = consent
+        .start(
+            &allowed,
+            |_| Ok(empty()),
+            |result| result.map(|s| s.pointer),
+        )
+        .unwrap();
+    assert_eq!(capture.join().unwrap(), empty().pointer);
+}
+
+#[test]
+fn seeded_delivery_may_end_its_own_capture_and_hears_a_failure() {
+    use std::{sync::mpsc::channel, time::Duration};
+    let policy = r#"{"version":1,"app":[{"cap":"native.module","module":"screen-capture","ops":["captureScreens"]}],"packages":{}}"#;
+    let grants = AppGrantPolicy::parse_json(policy).unwrap().app;
+    for fails in [false, true] {
+        let (hand, handle) = channel::<Capture<()>>();
+        let (send, delivered) = channel();
+        let consent = Consent::authorize(&grants, None, |_| IDYES).unwrap();
+        let worker = move |_: &Request| match fails {
+            true => Err(Error::new(E_FAIL, "Display disconnected")),
+            false => Ok(empty()),
+        };
+        let deliver = move |result: Result<Snapshot>| {
+            // This waits forever if the worker still holds the lock that teardown takes.
+            drop(handle.recv().unwrap());
+            send.send(result.is_err()).unwrap();
+        };
+        hand.send(consent.tell(&grants, worker, deliver).unwrap())
+            .unwrap();
+        assert_eq!(delivered.recv_timeout(Duration::from_secs(10)), Ok(fails));
+    }
 }
 
 // Consent covers one capture, so a capture uses it up.
@@ -46,7 +92,7 @@ fn empty() -> Snapshot {
 fn seeded_teardown_waits_for_a_start_under_way_and_allows_no_other() {
     use std::sync::mpsc::channel;
     let request = Request::default();
-    let session = Capture {
+    let session: Capture = Capture {
         request: request.clone(),
         worker: None,
     };
@@ -85,7 +131,7 @@ fn seeded_teardown_waits_for_a_start_under_way_and_allows_no_other() {
 #[test]
 fn seeded_a_session_that_ends_during_a_capture_gets_no_picture() {
     let request = Request::default();
-    let session = Capture {
+    let session: Capture = Capture {
         request: request.clone(),
         worker: None,
     };
@@ -167,6 +213,26 @@ fn seeded_mixed_dpi_starts_every_display_before_readback() {
         }
     )
     .is_err());
+}
+
+#[test]
+fn seeded_a_list_that_windows_did_not_finish_is_an_error() {
+    let one = || {
+        vec![Monitor {
+            handle: HMONITOR::default(),
+            bounds: Rect {
+                left: 0,
+                top: 0,
+                right: 4,
+                bottom: 2,
+            },
+            dpi: 96,
+        }]
+    };
+    assert_eq!(listed(BOOL(1), one()).unwrap().len(), 1);
+    for (whole, list) in [(BOOL(0), one()), (BOOL(1), Vec::new())] {
+        assert_eq!(listed(whole, list).err().unwrap().code(), E_FAIL);
+    }
 }
 
 #[test]

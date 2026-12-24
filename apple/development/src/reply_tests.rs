@@ -46,8 +46,13 @@ struct Resident {
 
 impl Resident {
     fn start(&mut self, session: &mut Session, record: Record) {
+        let action = if reads(&record) {
+            json!({"reads": true})
+        } else {
+            json!({})
+        };
         let record = serde_json::to_vec(&record).unwrap();
-        assert_eq!(self.begin(session, &record), json!({}));
+        assert_eq!(self.begin(session, &record), action);
     }
 
     fn begin(&mut self, session: &mut Session, record: &[u8]) -> Value {
@@ -305,6 +310,60 @@ fn mounted_position_lookup_uses_the_installed_publication() {
         "{refused}"
     );
     assert_eq!(turns(&mut mounted), before);
+}
+
+#[test]
+fn a_live_read_precedes_the_cached_response_it_delivers() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cached.contract");
+    let compiled = Compiled::new(&fixture).unwrap();
+    let engine = exact_apple_images::captured::both::E::compiled(&compiled, SESSION).unwrap();
+    let mut session = Session::prepared::<true>(engine).unwrap();
+    let mut resident = Resident::default();
+    resident.begin(&mut session, br#"{"open_live":"/"}"#);
+    let opened = resident.end(&mut session);
+    assert!(matches!(opened, Ok(Answered::Opened(Ok(_)))));
+    // Cache a response for each of two URLs, and end on the first one again.
+    for text in ["first", "second"] {
+        let Answered::Requests(live) = resident.request(&mut session, Record::LiveRequests) else {
+            panic!("a timed drag must see the released requests")
+        };
+        let requests = resident.requests(&mut session);
+        let [capability] = requests.as_slice() else {
+            panic!("one request for {text}: {requests:?}");
+        };
+        assert_eq!(live.len(), 1);
+        assert_eq!(live[0].capability, *capability);
+        let reply = Record::Reply {
+            capability: capability.clone(),
+            reply: Reply::Response {
+                status: 200,
+                headers: vec![("Cache-Control".into(), "max-age=60".into())],
+                body: serde_json::to_vec(&json!({"text": text})).unwrap(),
+            },
+        };
+        assert!(matches!(
+            resident.request(&mut session, reply),
+            Answered::Replied(Verdict::Accepted)
+        ));
+        let other = Listener::node(&mut session, "other".into()).unwrap();
+        let engine = session.engine().unwrap();
+        let press = Event::Press {
+            node: other.unwrap(),
+        };
+        assert_eq!(engine.post(press), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+    }
+    let locations = session.engine().unwrap().engine.development_locations();
+    let mut nodes = locations.unwrap().0.node_locations();
+    // The fixture shows "Waiting" on line 18 while its resource is pending.
+    let site = nodes.find(|(_, at)| at.position[0] == 18).unwrap().0;
+    drop(nodes);
+    let mut waiting = || match resident.request(&mut session, Record::Mounted(vec![site])) {
+        Answered::Mounted(nodes) => nodes.len(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!([waiting(), waiting()], [1, 0]);
+    shown(&mut session, "first");
 }
 
 fn delivery(capability: &CapabilityInfo, text: &str) -> Record {

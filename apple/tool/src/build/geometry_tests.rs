@@ -903,7 +903,7 @@ component App:
         let result =
             contract::check_plan_target(&plan, host, None, std::path::Path::new("app.contract"));
         match *host {
-            "ios" | "macos" | "linux" | "windows" => result.unwrap(),
+            "ios" | "macos" | "linux" | "windows" | "web" => result.unwrap(),
             _ => assert_eq!(result.unwrap_err()[0].message, Plan::SPLIT_REMEDY),
         }
     }
@@ -916,4 +916,34 @@ component App:
     let mut invalid = plan;
     invalid.route_splits.clear();
     assert!(!load(&invalid, selected));
+}
+
+#[test]
+fn inline_padding_selects_editor_and_label_insets() {
+    for (body, field) in [
+        (r#"input aria-label="Code" padding-inline=8"#, true),
+        (r#"textarea aria-label="Note" padding-inline-start=8"#, true),
+        (r#"text "Label" padding-inline-end=8"#, false),
+    ] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {body}\n")).unwrap();
+        assert_eq!(selection::field_insets(&plan), field, "{body}");
+        assert!(selection::shared_native_hints(&plan), "{body}");
+    }
+}
+
+#[test]
+fn inline_padding_selects_scroll_credit_and_tracks_local_changes() {
+    for (row, dynamic) in [
+        (r#"padding-inline="env(safe-area-inset-left)""#, false),
+        (
+            r#"padding-inline-end=(paid ? "var(--exact-layout-margins-inset-right)" : "0px")"#,
+            true,
+        ),
+    ] {
+        let source = format!("component App:\n  state paid = false\n  view:\n    scroll height=120 {row}:\n      text \"Content\"\n");
+        let plan = contract::compile(&source).unwrap();
+        let readers = owner_policy(&plan).insets;
+        assert!(readers.scroll_credit, "{row}");
+        assert_eq!(readers.dynamic_padding, dynamic, "{row}");
+    }
 }

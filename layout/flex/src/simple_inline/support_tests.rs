@@ -47,7 +47,7 @@ fn a_keyword_basis_stretch_size_or_intrinsic_limit_requires_general_sizing() {
         );
         let arena = FragmentArena::default();
         let generation = tree.natural_gen().unwrap();
-        let result = can_simple_flex_subtree(&tree, &arena, root, 32, allowed);
+        let result = can_simple_flex_subtree(&tree, &arena, root, 32, allowed, None);
         assert_eq!(
             matches!(result, SubtreeCheck::Yes(_)),
             simple,
@@ -124,6 +124,75 @@ fn simple_flex_limits_match_the_general_solver_with_an_indefinite_height() {
             assert_eq!(simple.size, fresh.size);
             assert_eq!(simple.min, fresh.min);
             assert_eq!(simple.max, fresh.max);
+        }
+    }
+}
+
+/// An unchanged box is taken as its earlier layout shows it, and a changed one is looked into,
+/// though it has an earlier layout too. The mark this leaves says nothing of the boxes further
+/// down, so only a check with an earlier layout ends at it.
+#[test]
+fn a_check_goes_into_the_changed_boxes_below() {
+    let flex = BoxStyle {
+        display: Display::Flex,
+        flex_direction: FlexDirection::Column,
+        ..Default::default()
+    };
+    for (unfit, marked) in [(false, false), (true, false), (true, true)] {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(None, flex.clone());
+        let list = tree.insert(Some(root), flex.clone());
+        let [(beside, _), (outer, inner)] = [0; 2].map(|_| {
+            let outer = tree.insert(Some(list), flex.clone());
+            let inner = tree.insert(Some(outer), flex.clone());
+            tree.insert(Some(inner), flex.clone());
+            (outer, inner)
+        });
+        let mut registry = SolverRegistry::new(exact_layout_block::block_factory);
+        crate::register_flex(&mut registry);
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+        job.begin_txn();
+        let slices = LayoutCheckpoints::default();
+        let roots = [(root, ConstraintSpace::default(), Solver::Flex)];
+        let mut task = job.txn_revalidate_roots(&roots, &slices);
+        slices
+            .run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+            .unwrap();
+        drop(task);
+        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+
+        job.begin_txn();
+        let placed = job.accepted_fragment(root).unwrap();
+        let (prev, _) = job.arena().prev_child_at(placed, 0, list).unwrap();
+        let padding = [LengthValue::Px(1.); 4];
+        job.txn_set_style(
+            outer,
+            BoxStyle {
+                padding,
+                ..flex.clone()
+            },
+        );
+        job.txn_set_style(
+            inner,
+            BoxStyle {
+                padding,
+                aspect_ratio: unfit.then(|| AspectRatio::new(1., 1.)),
+                ..flex.clone()
+            },
+        );
+        let (tree, arena) = (job.tree(), job.arena());
+        let gen = tree.natural_gen().unwrap();
+        if marked {
+            arena.set_natural_flag(list, gen, SIMPLE_CHILDREN_SLOT, true);
+        }
+        let check = |prev| can_simple_flex_subtree(tree, arena, list, 32, ALLOW_BLOCK, prev);
+        let looked = || [beside, outer].map(|node| arena.natural_flag(node, gen, SIMPLE_FLEX_SLOT));
+        let passes = !unfit || marked;
+        assert_eq!(check(Some(prev)) != SubtreeCheck::No, passes);
+        assert_eq!(looked(), [None, (!marked).then_some(!unfit)]);
+        assert_eq!(check(None) != SubtreeCheck::No, !unfit);
+        if !unfit {
+            assert_eq!(looked(), [Some(true); 2]);
         }
     }
 }

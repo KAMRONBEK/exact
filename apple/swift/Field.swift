@@ -104,6 +104,7 @@ enum FieldCompletionBoundary {
 extension SessionView {
   @discardableResult @inline(__always)
   func fieldCompletion<T>(_ field: T, _ boundary: FieldCompletionBoundary) -> Bool { false }
+  @inline(__always) func handlePromptReturn<T>(_ field: T) -> Bool { false }
   func cancelFieldCompletion<T>(_ id: T) -> Bool { false }
   func fieldCompletionInputsDrained<T>(_ remaining: T) {}
   func fieldCompletionInputSettled<T>(_ id: T) {}
@@ -123,6 +124,7 @@ extension SessionView {
   @inline(__always) func clearTextInputChange<T>(_ id: T) {}
   @inline(__always) func textInputChangeDraftPending<T>(_ id: T) -> Bool { false }
   @inline(__always) func forgetMarkedRange<T>(_ input: T) {}
+  @inline(__always) func retireDecorations<T>(_ input: T) {}
   @inline(__always) func observeMarkedRange<T>(_ input: T, beforeWrite: String? = nil) {}
   @inline(__always) func sendMarkedInput<T>(_ id: T, _ text: String, _ capture: FieldCapture)
     -> Bool
@@ -277,6 +279,7 @@ extension SessionView: UITextFieldDelegate {
   }
   func retireField(_ id: UInt32, _ input: TextInputView) {
     forgetMarkedRange(input)
+    retireDecorations(input)
     if let field = input as? UITextField { clearUnpostedFieldCapture(field) }
     (fieldValues[id], dirtyFields[id], composingFields[id]) = (nil, nil, nil)
     fieldCompletion(input, .cancel)

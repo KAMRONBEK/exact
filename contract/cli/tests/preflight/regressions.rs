@@ -1466,9 +1466,12 @@ fn saved_web_plans_refuse_list_selection() {
     let source = r#"component App:
   state selected: string[] = []
   view:
-    list virtualized=true bind=selected height=120:
-      for id in ["a", "b"] key=id:
-        button id height=40
+    column:
+      image "https://cards.example/a" loading="only-if-cached" alt="One"
+      image "https://cards.example/b" loading="only-if-cached" alt="Two"
+      list virtualized=true bind=selected height=120:
+        for id in ["a", "b"] key=id:
+          button id height=40
 "#;
     app.write("app.contract", source);
     app.manifest(&json!({"app":{"id":"example.selection","name":"Selection"}}));
@@ -1478,6 +1481,15 @@ fn saved_web_plans_refuse_list_selection() {
     let plan = exact_plan::Plan::decode(&bytes).unwrap();
     let web = contract::admit_saved_web_plan(&plan, &bytes, &path, &app.0, None, &[]).err();
     let errors = web.expect("admitted a saved plan with list selection");
+    assert_eq!(
+        errors
+            .iter()
+            .filter(|e| e.message.contains("only-if-cached")
+                && e.file.as_deref() == Some(path.as_path()))
+            .count(),
+        2,
+        "{errors:?}"
+    );
     assert!(
         errors.iter().any(|e| e.message.contains("Remove `bind`")),
         "{errors:?}"

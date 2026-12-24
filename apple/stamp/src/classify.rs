@@ -5,8 +5,8 @@ use crate::fs_confined::sorted_entries;
 use crate::host_manifest::{sha256_hex, HostPackManifest, HostPartPin, HostTemplate};
 use crate::manifest_impact::{self, ManifestImpact};
 use crate::plist::{
-    derive_plan_grants, options_from_manifest, render_privacy_manifest, strings, BundleOverrides,
-    Entitlements, PlistOptions, APPLE_SIGN_IN,
+    derive_plan_grants, options_from_manifest, render_privacy_manifest, requires_healthkit,
+    strings, BundleOverrides, Entitlements, PlistOptions, APPLE_SIGN_IN,
 };
 use crate::{Flavor, SdkTarget, StampError};
 use contract::PortCompiled;
@@ -19,8 +19,8 @@ use exact_module_schema::closure::{
 use exact_module_schema::{local, GrantSpec};
 use exact_plan::{BindingKind, BindingsRow, NodesId, NodesRow, Plan};
 use exact_schema::StyleId;
-pub use exact_toolchain_api::Target;
-use exact_toolchain_api::{plan_ios_build_mode, HostBuildMode, HostEnvironment};
+use exact_toolchain_api::{plan_ios_build_mode, HostBuildMode};
+pub use exact_toolchain_api::{HostEnvironment, Target};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -165,6 +165,25 @@ pub fn classify_with_manifest(
     Ok((compiled.classification, compiled.manifest))
 }
 
+/// A second session owner could replace the call's play-and-record category.
+pub fn check_call_audio(plan: &Plan) -> Result<(), String> {
+    let recorder = plan.modules.iter().any(|op| {
+        local::provider_interface(plan.str(op.package)) == local::media::PACKAGE_ID
+            && matches!(
+                plan.str(op.declared),
+                local::media::START | local::media::STOP
+            )
+    });
+    let owner = if recorder {
+        local::media::PACKAGE_ID
+    } else if exact_core_link::plan_uses_video(plan) {
+        "UIKit video"
+    } else {
+        return Ok(());
+    };
+    Err(format!("{owner} also configures AVAudioSession. Remove it or the provider that requires device.calls."))
+}
+
 pub(crate) fn classify_and_compile(
     req: &ClassifyRequest<'_>,
 ) -> Result<ClassifiedCompiled, StampError> {
@@ -181,6 +200,21 @@ pub(crate) fn classify_and_compile(
         .admit_data_actor(false, true)
         .map_err(|why| StampError::new("stamp.manifest-invalid", why))?;
     let mut reasons = Vec::new();
+    if crate::icons::has_alternates(&manifest.json) {
+        crate::icons::catalog(req.app_dir, &manifest.json, false)
+            .map_err(|why| StampError::new("stamp.manifest-invalid", why))?;
+        if req.development_host.is_some()
+            && (req.host_target != Target::MacArm64 || !req.host_env.has_xcode)
+        {
+            push(
+                &mut reasons,
+                "icon_compiler_required",
+                "Build alternate_icons on macOS with Xcode or remove alternate_icons.",
+                Some("app.json"),
+                Some("/alternate_icons".into()),
+            );
+        }
+    }
     let compiled = contract::CompileSession::new()
         .compile_path_ported_for_target(&contract_path, "ios")
         .map_err(|errors| {
@@ -207,6 +241,11 @@ pub(crate) fn classify_and_compile(
             (c.plan.plan().clone(), c.map, true, account)
         }
     };
+    let invalid = |why| StampError::new("stamp.manifest-invalid", why);
+    if local::ios_calls_requested(&manifest.json).map_err(invalid)? {
+        local::check_ios_calls(req.app_dir, &plan).map_err(invalid)?;
+        check_call_audio(&plan).map_err(invalid)?;
+    }
     if let Err(errors) = contract::check_plan_target(&plan, "ios", Some(&map), &contract_path) {
         for err in errors {
             contract_reason(&mut reasons, "target_unsupported", err.to_string());
@@ -300,16 +339,25 @@ pub(crate) fn classify_and_compile(
         local || exact_core_link::plan_uses_native_views(&plan),
         account,
     );
-    if local && strings(&manifest.json["grants"]).any(|g| g == APPLE_SIGN_IN) {
-        let grant = GrantSpec::Capability {
-            name: APPLE_SIGN_IN.into(),
-        };
+    let approved: BTreeSet<_> = strings(&manifest.json["grants"])
+        .filter(|g| *g == APPLE_SIGN_IN || requires_healthkit(g))
+        .collect();
+    if local && !approved.is_empty() {
         for id in packages.values().filter(|id| local::slug(id).is_ok()) {
             let schema = local::interface(req.app_dir, id)
                 .map_err(|e| StampError::new("stamp.compile-failed", e))?;
-            if schema.slices.iter().any(|s| s.grants.contains(&grant)) {
-                entitlements.enable_apple_sign_in();
-                break;
+            for grant in schema.slices.iter().flat_map(|s| &s.grants) {
+                let GrantSpec::Capability { name } = grant else {
+                    continue;
+                };
+                if !approved.contains(name.as_str()) {
+                    continue;
+                }
+                if name == APPLE_SIGN_IN {
+                    entitlements.enable_apple_sign_in();
+                } else {
+                    entitlements.healthkit = true;
+                }
             }
         }
     }
@@ -326,10 +374,8 @@ pub(crate) fn classify_and_compile(
         );
     }
     let custom_scheme = development
-        && manifest.json.get("protocol_handlers").is_some()
-        && !local::protocol_routes(req.app_dir)
-            .map_err(|e| StampError::new("stamp.manifest-invalid", e))?
-            .is_empty();
+        && check_protocols(req.app_dir, &manifest, &plan)
+            .map_err(|e| StampError::new("stamp.manifest-invalid", e))?;
     let needs_link = local || writer == Ok(true) || domains || custom_scheme;
     if let Some(host) = template {
         let full = map.unpruned().map_or(&plan, |(full, _)| full);
@@ -392,6 +438,35 @@ pub(crate) fn classify_and_compile(
         plan_bytes,
         map,
     })
+}
+
+/// Return whether any navigation schemes need registration after reserving authentication callbacks.
+pub fn check_protocols(
+    app: &Path,
+    manifest: &contract::Manifest,
+    plan: &Plan,
+) -> Result<bool, String> {
+    if manifest.json.get("protocol_handlers").is_none() {
+        return Ok(false);
+    }
+    let mut routes = local::protocol_routes(app)?;
+    if !routes.is_empty() && strings(&manifest.json["grants"]).any(|g| g == "auth.redirect") {
+        let grant = GrantSpec::Capability {
+            name: "auth.redirect".into(),
+        };
+        for id in local::provider_ids(plan).filter(|id| local::app_owned(id)) {
+            let schema = local::interface(app, id)?;
+            if schema.slices.iter().any(|s| s.grants.contains(&grant)) {
+                let access =
+                    local::apple_access(app, id, exact_module_schema::Target::Ios, &[grant])
+                        .map_err(|e| e.message)?;
+                routes.retain(|scheme, _| !access.schemes.contains(scheme));
+                break;
+            }
+        }
+    }
+    contract::native::check_protocol_routes(plan, &routes)?;
+    Ok(!routes.is_empty())
 }
 
 /// Listing a local package only makes it available. Ignore the modules directory
@@ -486,7 +561,7 @@ fn classify_manifest(
                         }
                     }
                 }
-                "typescript" | "env" if !template.has_ibex_runtime() => {
+                "typescript" if !template.has_ibex_runtime() => {
                     push(
                         reasons,
                         "ibex_runtime_unlinked",
@@ -665,7 +740,7 @@ fn module_link(
             Some("/grants" | "/protocol_handlers") => true,
             Some("/apple" | "/packages") => local,
             Some("/host/ios/backgroundModes") => {
-                local::ios_background_audio(manifest, packages.values().copied()) == Ok(true)
+                local::ios_background_audio(manifest, packages.values().copied(), false) == Ok(true)
             }
             _ => false,
         },
@@ -700,11 +775,26 @@ pub fn unlinked_split_reader(plan: &Plan) -> Option<(&'static str, &'static str)
     ))
 }
 
-pub fn unlinked_audio(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    exact_core_plan::native_tables::uses_audio(plan).then_some((
-        "node.Audio",
-        "Omit audio or build a standalone UIKit app for foreground playback.",
+pub fn unlinked_intersect(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    plan.handlers.iter().any(|h| h.event == exact_plan::EventKind::Intersect).then_some((
+        "handlers.event.intersect",
+        "Build a standalone UIKit app for `intersect`. For paging alone use `reachend=` on a virtualized list.",
     ))
+}
+
+pub fn unlinked_video_policy(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    plan.bindings
+        .iter()
+        .any(|b| b.is_prop(exact_schema::PropId::AudiovisualBackgroundPlaybackPolicy))
+        .then_some((
+            "prop.audiovisualBackgroundPlaybackPolicy",
+            "Remove audiovisualBackgroundPlaybackPolicy or build a standalone iOS app.",
+        ))
+}
+
+pub fn unlinked_audio(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::native_tables::uses_audio(plan)
+        .then_some(("node.Audio", "Omit audio or build a standalone UIKit app."))
 }
 
 /// A shared host has no session wake reader (LLP 1172.008.001 D2).
@@ -712,6 +802,13 @@ pub fn unlinked_wakelock(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_plan::wakelock_required(plan).then_some((
         "prop.wakelock",
         "Omit `wakelock` or build a standalone UIKit app with a wake reader.",
+    ))
+}
+
+pub fn unlinked_field_decorations(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::field_decorations(plan).then_some((
+        "prop.decorations",
+        "Omit `decorations` or build a standalone UIKit app with field decorations linked.",
     ))
 }
 
@@ -793,9 +890,12 @@ fn classify_plan(
     }
     for (kind, check) in [
         ("delivery_check_unlinked", unlinked_delivery(plan)),
+        ("intersect_unlinked", unlinked_intersect(plan)),
         ("audio_unlinked", unlinked_audio(plan)),
+        ("video_policy_unlinked", unlinked_video_policy(plan)),
         ("list_placement_unlinked", unlinked_list_placement(plan)),
         ("split_reader_unlinked", unlinked_split_reader(plan)),
+        ("decorations_unlinked", unlinked_field_decorations(plan)),
         ("orientationlock_unlinked", unlinked_orientationlock(plan)),
         ("wakelock_unlinked", unlinked_wakelock(plan)),
     ] {
@@ -1171,7 +1271,7 @@ pub fn uikit_node_style<'p, 'plan>(
                 && presentation::carries(plan, binding)
         };
         let carried = carried
-            // UIKit chooses the side for menus and panels anchored to their invoker.
+            // Only an anchored panel can prefer a side. UIKit places menus itself.
             || (id == StyleId::PositionArea as u32 && anchored(site))
             || presented
             || presentation::scale_origin(plan, &node, binding)
@@ -1180,13 +1280,13 @@ pub fn uikit_node_style<'p, 'plan>(
             || (id == StyleId::TextBoxTrim as u32
                 && !glyph_conflict
                 && node.node_type == exact_schema::NodeType::Text as u8
-                && !exact_core_plan::selectable_text::<{ u32::MAX }>(plan, site)
+                && !exact_core_plan::selectable_text::<{ u32::MAX }>(plan, site, AdmissionHost::UIKit)
                 && leaf(site)
                 && owns_paragraph(mounts, &node, StyleId::TextBoxTrim))
             || opt_out(binding) == Some(true)
             || exact_core_plan::selectable_group(plan, site, binding)
             || (exact_core_plan::selection_binding(plan, binding)
-                && exact_core_plan::selectable_text::<{ u32::MAX }>(plan, site))
+                && exact_core_plan::selectable_text::<{ u32::MAX }>(plan, site, AdmissionHost::UIKit))
             || (exact_core_plan::visibility::declaration(binding)
                 && opt_outs.mounts.hidden_content(site, leaf))
             || (heading_only && has_heading(plan, &node));
@@ -1226,7 +1326,21 @@ fn row_default(mounts: &Mounts, node: &NodesRow, b: &BindingsRow, glyph_conflict
             && exact_core_plan::theme_fixed_literal(plan, value).is_none()
     };
     match (StyleId::from_bit(u32::from(b.id)), b.written) {
-        (Some(StyleId::OverflowWrap), written) => value == "break-word" && (!written || label()),
+        (Some(StyleId::OverflowWrap), written) => match value {
+            // A run cannot restore the minimum width of a paragraph that breaks anywhere.
+            "break-word" => {
+                let anywhere = |b: BindingsRow| {
+                    b.is_style(StyleId::OverflowWrap) && b.direct_text(plan) == Some("anywhere")
+                };
+                let above = mounts.ancestors(node);
+                let within = |&id| node_styles(plan, &plan.node(id)).any(anywhere);
+                !written || (label() && !above.iter().any(within))
+            }
+            // A label splits an overlong token by character, and its measurement
+            // offers one character as the minimum width of the whole paragraph.
+            "anywhere" => label() && owns_paragraph(mounts, node, StyleId::OverflowWrap),
+            _ => false,
+        },
         (Some(StyleId::Hyphens), written) if !glyph_conflict => match value {
             "auto" => !written || (label() && owns_paragraph(mounts, node, StyleId::Hyphens)),
             "none" => written && label(),

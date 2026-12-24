@@ -146,6 +146,7 @@ public final class ExactSDKHost {
   public func close() {
     closed = true
     for ticket in Array(requests.keys) { retire(ticket) }
+    closePickedFiles(self)
     anchor = nil
   }
 
@@ -270,3 +271,6 @@ extension ExactModuleContext {
     }
   }
 }
+
+// The file provider supplies the concrete overload only for apps with a temporary file grant.
+private func closePickedFiles(_: some AnyObject) {}

@@ -445,13 +445,9 @@ fn text_width_stops_at_positioned_subtrees() {
     ]);
     let src = "component App\n  view\n    box width=48\n      box position=\"absolute\" width=\"20rem\"\n        text \"Mon\" width=48\n";
     assert_eq!(warned(src), [("lower-text-px-width".into(), 5)]);
-    let (result, warnings) = contract::compile_warned(
-        "component App\n  view\n    box width=48\n      text \"Mon\" position=\"fixed\"\n",
-    );
-    assert_eq!(result.unwrap_err().id, "lower-attr-value");
-    assert!(!warnings.iter().any(|w| w.id == "lower-text-px-width"));
 
     cases(&[
+        ("box width=48\n  text \"Mon\" position=\"fixed\"", false),
         (
             "box width=48\n  text \"Mon\" position=(on ? \"absolute\" : \"relative\")",
             false,

@@ -110,20 +110,48 @@ impl Receiver {
 }
 
 #[cfg(exact_native)]
+fn selectable<const SELECT: u32>(
+    sites: &publication::Sites<SELECT>,
+    site: exact_core_plan::Site,
+) -> u32 {
+    let id = NodesId(site.declaration);
+    if !sites.selectable_paragraphs
+        || site.node_type != NodeType::Text as u8
+        || site.declaration == exact_core_plan::lists::VIEW
+        || !exact_core_plan::selectable_text::<SELECT>(
+            &sites.plan,
+            id,
+            exact_core_plan::AdmissionHost::CURRENT,
+        )
+    {
+        return 0;
+    }
+    let vetoes = cfg!(exact_host_appkit)
+        && exact_core_plan::PARAGRAPH_MENUS
+        && exact_core_plan::paragraph_menu_veto(&sites.plan, &sites.plan.node(id))
+            .expect("conditional context menu veto refused at admission");
+    1 + vetoes as u32
+}
+
+#[cfg(exact_native)]
 pub(super) fn text_record<const SELECT: u32>(
     sites: &publication::Sites<SELECT>,
     site: exact_core_plan::Site,
     mut text: Text,
 ) -> Text {
-    if sites.selectable_paragraphs
-        && site.node_type == NodeType::Text as u8
-        && site.declaration != exact_core_plan::lists::VIEW
-    {
-        text.selectable =
-            exact_core_plan::selectable_text::<SELECT>(&sites.plan, NodesId(site.declaration))
-                as u32;
-    }
+    text.selectable = selectable(sites, site);
     text
+}
+
+/// Whether AppKit reads the runs of this paragraph as one selectable text. Its record then tells
+/// the host so, although the paragraph has no text of its own.
+#[cfg(all(exact_native, exact_host_appkit))]
+pub(super) fn selects_runs<const SELECT: u32>(
+    sites: &publication::Sites<SELECT>,
+    site: exact_core_plan::Site,
+) -> bool {
+    selectable(sites, site) != 0
+        && exact_core_plan::reads_runs(&sites.plan, NodesId(site.declaration))
 }
 
 #[cfg(exact_native)]
@@ -447,37 +475,37 @@ where
     ) -> Result<impl Iterator<Item = FocusListener>, Verdict> {
         let (direct, bubble) = focus_events(entering);
         let session = self.session.as_ref().expect("mounted focus target");
+        let listener = |slot, kind| {
+            let handler = session.handler_row(slot, kind)?;
+            let wants = handler.args.len < self.plan.action(handler.action).params.len;
+            Some((slot, kind, wants))
+        };
+        let first = listener(id, direct);
         let mut route = Vec::new();
         // Capture the original path and id before a direct handler can edit the tree.
         if self.view.sites.focus_bubbles {
             session.reader().ancestor(id, |slot| {
-                if let Some(handler) = session.handler_row(slot, bubble) {
-                    route.push((
-                        slot,
-                        handler.args.len < self.plan.action(handler.action).params.len,
-                    ));
-                }
+                route.extend(listener(slot, bubble));
                 false
             });
         }
         let mut record = None;
-        if route.iter().any(|(_, wants)| *wants) {
-            let Some(row) = session.reader().get(id) else {
-                return Err(Verdict::Dropped);
-            };
-            let Ok(name) = row.properties.owned(StringProperty::Id) else {
-                return Err(Verdict::AppRefused);
-            };
+        if first.iter().chain(&route).any(|(_, _, wants)| *wants) {
+            let row = session.reader().get(id).ok_or(Verdict::Dropped)?;
+            let name = row
+                .properties
+                .owned(StringProperty::Id)
+                .map_err(|_| Verdict::AppRefused)?;
             let target = Value::str(name.as_deref().unwrap_or(""));
-            record = Some(Value::record(vec![target, Value::Option(None)]));
+            record = Some(Value::record(vec![target, Value::NONE, Value::Bool(false)]));
         }
-        let first = session.handler(id, direct).map(|_| (id, direct, None));
         Ok(first
             .into_iter()
-            .chain(route.into_iter().map(move |(slot, wants)| {
+            .chain(route)
+            .map(move |(slot, kind, wants)| {
                 let payload = if wants { record.clone() } else { None };
-                (slot, bubble, payload)
-            })))
+                (slot, kind, payload)
+            }))
     }
 
     // A single shown event keeps password masking and worker completion tied to
@@ -842,13 +870,19 @@ where
             } => (revision == target.revision && generation == target.generation)
                 .then_some(*input)
                 .ok_or(Verdict::Dropped),
+            // An account origin posts its counted activation with the displayed target.
             #[cfg(exact_native)]
             Event::Native {
                 target,
                 ref mut kind,
+                ref value,
                 request: _request,
                 ..
-            } if captured => {
+            } if captured
+                || cfg!(exact_press_detail)
+                    && *kind == NativeEvent::Activate
+                    && !value.is_empty() =>
+            {
                 if !self.native_receiver(*kind) {
                     return Err(Verdict::AppRefused);
                 }

@@ -733,6 +733,8 @@ final class RowRasterHost {
       var resolvedImage: (cgImage: CGImage, mode: RowRasterImageContentMode, radius: CGFloat)?
       var pendingAsset: RowRasterPendingAsset?
       if !isBox && !isText && !isButton {
+        // A policy change can invalidate both held pixels and natural sizes at the same generation.
+        guard !rowRasterNeedsImageView(view, snapshot, id) else { return nil }
         if let cached = rowRasterCachedAsset(view, snapshot, id, n.generation, rect, scale) {
           resolvedImage = (cached.0, cached.1, cached.2)
           if let natural = cached.3, reportedNaturalSizes[id] != n.generation {
@@ -1156,6 +1158,9 @@ private func rowRasterHeadingTableMask<T>(_: T.Type) -> UInt64 { 0 }
 
 @inline(__always)
 private func rowRasterHeadingSpec<T>(_: T, _: UInt32) -> (size: Float, weight: UInt32)? { nil }
+
+@inline(__always)
+private func rowRasterNeedsImageView<T: UIView>(_: T, _: Snapshot, _: UInt32) -> Bool { false }
 
 @inline(__always)
 private func rowRasterCachedAsset<T: UIView>(

@@ -161,9 +161,13 @@ struct State {
     last_write_pcs: core::cell::RefCell<Vec<(SlotsId, u64)>>,
 }
 /// The route link installs the table and its destructor together.
-type MountedRoutes = Box<dyn core::borrow::Borrow<exact_core_eval::routes::Routes>>;
+type MountedRoutes = Box<dyn core::borrow::BorrowMut<exact_core_eval::routes::Routes>>;
 
 impl State {
+    fn routes_mut(&mut self) -> Option<&mut exact_core_eval::routes::Routes> {
+        Some(self.routes.as_mut()?.0.as_mut().borrow_mut())
+    }
+
     fn routing(&self) -> Option<(&exact_core_eval::routes::Routes, crate::RouteLinks)> {
         let (routes, link) = self.routes.as_ref()?;
         Some((routes.as_ref().borrow(), *link))
@@ -221,6 +225,7 @@ pub struct Session<const DATA: bool = true, const SELECT: u32 = { u32::MAX }> {
 pub type ActionError = exact_core::vm::action::ActionFault<ActionsId, EventError, Trap>;
 
 mod actions;
+pub use actions::mouse_record;
 use actions::resolve_action_prop;
 #[cfg(exact_host_appkit)]
 pub use actions::HistoryStep;
@@ -232,6 +237,8 @@ mod guards;
 pub mod hooks;
 pub(crate) mod visits;
 pub use guards::{RouteOps, TabGuardVerdict};
+#[cfg(exact_live_reads)]
+mod feeds;
 pub(crate) mod rows;
 pub(crate) mod scheduled;
 mod settlement;
@@ -1056,6 +1063,14 @@ fn instance_lives<'a, const SELECT: u32>(
         }
         other => (other, None),
     };
+    staged_lives::<SELECT>(region, outer, windows)
+}
+
+fn staged_lives<'a, const SELECT: u32>(
+    region: &'a MountedRegion,
+    outer: Option<&'a RegionChange>,
+    windows: Option<&'a list::forest::Changes>,
+) -> Vec<&'a Instances<Value>> {
     let mut live = vec![match outer {
         Some(RegionChange::Whole { live, .. }) => live,
         Some(RegionChange::Rows(patch)) => (region.rows.as_ref())
@@ -1069,25 +1084,6 @@ fn instance_lives<'a, const SELECT: u32>(
         }
     }
     live
-}
-
-/// Arm each mounted framed instance's timers at boot, as [`timers::init`] arms the root's.
-fn boot_instance_timers<const DATA: bool, const SELECT: u32>(
-    plan: &Plan,
-    state: &mut State,
-    questions: &BTreeMap<usize, exact_core_data::Question>,
-) -> Result<(), ActionError> {
-    if const { SELECT & crate::TIMERS == 0 } || plan.component_def_timers.is_empty() {
-        return Ok(());
-    }
-    let lives = instance_lives::<SELECT>(state, None);
-    let changes = BTreeMap::new();
-    let none = LocalWrites::new();
-    let now = state.now_ms;
-    let armed =
-        timers::reconcile::<DATA>(plan, state, &lives, &changes, &none, Some(questions), now)?;
-    state.instance_timers = armed;
-    Ok(())
 }
 
 struct Image<'a, const DATA: bool, const SELECT: u32 = 0> {
@@ -1483,16 +1479,3 @@ mod sibling_tests;
 mod settings_tests;
 #[cfg(test)]
 mod update_wait_tests;
-
-/// Contract MouseEvent fields in declaration order. A non-pointer press uses zeroes.
-pub fn mouse_record(flags: u8, x: f64, y: f64, detail: f64) -> Value {
-    Value::record(vec![
-        Value::Bool(flags & 1 != 0),
-        Value::Bool(flags & 2 != 0),
-        Value::Bool(flags & 4 != 0),
-        Value::Bool(flags & 8 != 0),
-        Value::Number(x),
-        Value::Number(y),
-        Value::Number(detail),
-    ])
-}

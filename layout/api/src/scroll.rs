@@ -320,6 +320,19 @@ impl ScrollContent {
         self
     }
 
+    /// [`Self::finish`], and what a box of `size` shows outside itself.
+    pub fn finish_box(
+        self,
+        style: &BoxStyle,
+        size: LayoutSize,
+        reverse: [bool; 2],
+    ) -> (Option<alloc::boxed::Box<ScrollGeometry>>, LayoutRect) {
+        let scroll = self.finish(style, size, reverse);
+        let content = || self.border_overflow(size);
+        let overflow = (scroll.as_deref()).map_or_else(content, |s| s.border_overflow(size));
+        (scroll, overflow)
+    }
+
     pub fn finish(
         self,
         style: &BoxStyle,

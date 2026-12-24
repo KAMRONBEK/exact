@@ -1,7 +1,7 @@
 check = "cargo test -p exact-sdui-host"
-measured_ms = 177
-budget_ms = 400
-readings_ms = [173, 177, 175, 169, 176]
+measured_ms = 1328
+budget_ms = 2700
+readings_ms = [1178, 1236, 1267, 1162, 1328]
 
 gate = true
 

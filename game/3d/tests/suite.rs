@@ -46,6 +46,8 @@ mod arch;
 mod arch_heightfield;
 #[path = "cascades.rs"]
 mod cascades;
+#[path = "caster_ranges.rs"]
+mod caster_ranges;
 #[path = "cinematic_hooks.rs"]
 mod cinematic_hooks;
 #[path = "cluster_bounds.rs"]
@@ -148,6 +150,9 @@ mod sockets;
 mod stand_ins;
 #[path = "steady.rs"]
 mod steady;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "surface.rs"]
+mod surface;
 #[path = "wave0_effects_and_particles.rs"]
 mod wave0_effects_and_particles;
 #[path = "windings.rs"]

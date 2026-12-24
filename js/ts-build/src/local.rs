@@ -10,6 +10,8 @@ use std::path::Path;
 mod bytes;
 
 const BRIDGE: &str = "node_modules/local/_bridge.ts";
+/// The bundle exports it only if a call to a module is left in the code.
+pub(super) const PUMP: &str = "__exactLocalPump";
 pub(super) const REEXPORT: &str = "\nexport { __exactLocalPump } from 'local/_bridge';\n";
 
 pub(super) fn binding(path: &str) -> bool {
@@ -49,7 +51,7 @@ pub(super) fn stage(app: &Path, stage: &Path, id: &str, runtime: bool) -> Result
     }
     if runtime {
         let mut codec = bytes::Conversions::new(&schema);
-        for op in &schema.operations {
+        for op in schema.operations.iter().filter(|op| !op.read_only) {
             let args = if op.args.is_empty() {
                 String::new()
             } else {

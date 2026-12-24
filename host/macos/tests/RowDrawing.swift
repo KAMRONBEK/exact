@@ -39,7 +39,7 @@ extension MacVectorStore {
   }
 }
 
-private func pixels(_ view: NSView, scale: CGFloat) -> Data {
+private func pixels(_ view: NSView, scale: CGFloat, smooth: Bool = true) -> Data {
   let w = Int(view.bounds.width * scale)
   let h = Int(view.bounds.height * scale)
   let ctx = CGContext(
@@ -49,6 +49,8 @@ private func pixels(_ view: NSView, scale: CGFloat) -> Data {
   ctx.translateBy(x: 0, y: CGFloat(h))
   ctx.scaleBy(x: scale, y: -scale)
   if let glyph = view as? MacGlyphTextView {
+    ctx.setAllowsFontSmoothing(true)
+    ctx.setShouldSmoothFonts(smooth)
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
     view.effectiveAppearance.performAsCurrentDrawingAppearance { glyph.draw(view.bounds) }
@@ -138,6 +140,9 @@ private func checkDrawing() {
       precondition(pixels(live, scale: scale) != clear, "transparent paint stays clear")
       apply(glyph)
       let text = pixels(glyph, scale: scale)
+      precondition(
+        text == pixels(glyph, scale: scale, smooth: false),
+        "extra font smoothing changed the weight of shaped text")
       glyph.displayIfNeeded()
       glyph.resetForRecycle(keeping: wire)
       apply(glyph)
@@ -201,7 +206,57 @@ extension SceneTextView {
   }
 }
 
+// Layout places the neighbours of a line by its baseline, so the glyphs have to stand on it.
+@MainActor private func checkLineBaselines() {
+  for scale: CGFloat in [1, 2] {
+    let window = DrawingWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 320, height: 80), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    window.scale = scale
+    let host = SessionView(frame: NSRect(x: 0, y: 0, width: 320, height: 80))
+    window.contentView = host
+    for size: CGFloat in [11, 12, 13, 14, 15, 16, 17, 20] {
+      let font = resolveMacFont(size: size, weight: 400, slant: 0, numeric: 0)
+      let line = CTLineCreateWithAttributedString(
+        NSAttributedString(string: "HHH", attributes: [.font: font]))
+      for lineHeight in [nil, size + 5, size + 8, size * 1.45] {
+        let metrics = macLineMetrics(line, lineHeight)
+        let text = SceneTextView(
+          frame: NSRect(x: 0, y: 0, width: 100, height: ceil(metrics.height)))
+        host.addSubview(text)
+        text.configure(
+          text: "HHH", font: font, lightInk: 0x0000_00FF, darkInk: 0x0000_00FF, hasInk: true,
+          alignment: .left, decoration: 0, spacing: 0, lineHeight: lineHeight, clamp: 0,
+          ellipsis: false, whitespace: 0, paint: nil)
+        text.updateLayer()
+        let image = text.layer!.contents as! CGImage
+        let bytes = image.dataProvider!.data! as Data
+        let foot = (0..<image.height).last { row in
+          (0..<image.width).contains { bytes[row * image.bytesPerRow + $0 * 4 + 3] > 32 }
+        }!
+        precondition(
+          CGFloat(foot + 1) == metrics.baseline * scale,
+          "\(size) pt in \(lineHeight ?? 0) at \(scale)x stands on \(foot + 1), not on "
+            + "\(metrics.baseline * scale)")
+        text.removeFromSuperview()
+      }
+    }
+  }
+}
+
 @MainActor private func checkTextRasters() {
+  // Native controls must use the same CSS weight as shaped labels.
+  for weight: UInt32 in [400, 425, 500, 501, 502, 525, 550, 600, 650, 700] {
+    let native = resolveMacFont(size: 12, weight: weight, slant: 0, numeric: 0)
+    let axis = CTFontDescriptorCreateWithAttributes(
+      [kCTFontVariationAttribute: [0x7767_6874: weight]] as CFDictionary)
+    let expected = CTFontCreateCopyWithAttributes(NSFont.systemFont(ofSize: 12), 12, nil, axis)
+    func advance(_ font: CTFont) -> Double {
+      let label = NSAttributedString(string: "Scroll to end", attributes: [.font: font])
+      return CTLineGetTypographicBounds(CTLineCreateWithAttributedString(label), nil, nil, nil)
+    }
+    precondition(abs(advance(native) - advance(expected)) < 0.01, "wrong system weight")
+  }
   var badgePaint = ExactScenePaint()
   badgePaint.background_light = 0xE0F2_FEFF
   badgePaint.background_dark = 0x0C4A_6EFF

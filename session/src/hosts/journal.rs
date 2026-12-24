@@ -225,13 +225,27 @@ impl super::Running {
             return Err(Refused::new(Code::NoHost, "Use `exact open ios / --live`."));
         }
         let first = !self.held.contains_key(name);
+        if first && !matches!(record, Record::OpenLive(_)) {
+            return Err(Refused::new(
+                Code::Busy,
+                "Run `exact open ios / --live` first.",
+            ));
+        }
         if !first && !self.live(name) {
             return Err(Refused::new(
                 Code::Busy,
                 format!("The clock of {name} is held. First close {name}, then open with --live."),
             ));
         }
+        let dir = self.dir.join(name);
         let held = self.get(name)?;
+        if first {
+            // The launch above wrote its own stages.
+            if let Err(message) = exact_session_host::stage::advance(&dir, "first scene") {
+                self.end_host(name);
+                return Err(Refused::new(Code::Busy, message));
+            }
+        }
         let record = match record {
             Record::Clock { .. } => {
                 held.require_replay("clock", Code::Busy)?;

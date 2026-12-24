@@ -44,6 +44,8 @@ pub(crate) mod models;
 mod producer_config;
 #[path = "producer_impl.rs"]
 mod producer_impl;
+#[path = "surface.rs"]
+pub(crate) mod surface;
 
 #[cfg(not(exact_baked_shaders))]
 const WGSL: &str = crate::text::shader!("lit.wgsl");
@@ -167,6 +169,7 @@ pub struct Solids<M: models::Mode = ()> {
         &'static crate::cloud_shadow::Hooks,
     )>,
     ibl: Option<(crate::ibl::Ibl, &'static crate::ibl::Hooks)>,
+    surface: Option<Box<dyn surface::Hook>>,
     draw_sky: bool,
     models: Option<(models::Attached<M>, &'static models::Hooks<M>)>,
     shapes: Vec<(Shape, Held)>,
@@ -212,6 +215,7 @@ impl Solids {
             effects: None,
             cloud_shadow: None,
             ibl: None,
+            surface: None,
             draw_sky: true,
             models: None,
             shapes: Vec::new(),
@@ -371,6 +375,9 @@ impl $($generic)* Solids<$mode> {
         }
         if let Some(bounce) = &self.bounce {
             bounce.text(&mut text);
+        }
+        if let Some(surface) = &self.surface {
+            surface.text(&mut text);
         }
         #[cfg(all(exact_3d_seed_host, target_arch = "wasm32"))]
         {

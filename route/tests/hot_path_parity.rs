@@ -264,6 +264,8 @@ fn project_stacks_small_and_large_route_tables_preserve_last_duplicate_and_split
         route: 0,
         width: 280,
         min_width: 720,
+        min_pane: 0,
+        max_pane: 0,
     }];
     let wide = ViewportGeometry::from_width_class(WidthClass::Regular);
     let narrow = ViewportGeometry::from_width_class(WidthClass::Compact);

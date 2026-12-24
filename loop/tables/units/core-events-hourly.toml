@@ -1,5 +1,5 @@
 check = "cargo test -p exact-core-plan --test events"
 gate = false
 package = "exact-core-plan"
-paths = ["engine/core-eval", "engine/core-plan", "engine/core-regions"]
+paths = ["engine/core-eval", "engine/core-plan", "engine/list-index", "engine/core-regions"]
 reason = "Deliver input and press events through compiled plans and check their committed snapshots, refusal payloads and scene revisions."

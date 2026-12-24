@@ -465,6 +465,17 @@ fn cancel_at(
     records
 }
 
+/// The polls that a first layout of the first root takes.
+pub fn first_polls(world: World) -> usize {
+    let (registry, seen) = registry(world.fallback);
+    let mut job = LayoutReleases::default().into_job(1, 1, world.tree, registry);
+    let at = (world.roots[0], world.solver, &*seen);
+    match layout(&mut job, at, 390, &mut Trace::unread(), usize::MAX) {
+        Ended::Done(polls) => polls,
+        _ => panic!("the layout is accepted"),
+    }
+}
+
 /// A job that lays out the first root for `polls` polls, is cancelled there, gives
 /// back what the layout held a release a call, and is dropped, its owner polled empty.
 /// The most blocks of `size` bytes that one of those releases freed.

@@ -363,7 +363,7 @@ fn extract_nodes_readonly(
     extract_nodes(&mut cloned, span, templates)
 }
 
-fn is_hidden_from_a11y(attrs: &[Attr]) -> bool {
+pub(super) fn is_hidden_from_a11y(attrs: &[Attr]) -> bool {
     attrs.iter().any(|a| {
         (a.name == "aria-hidden"
             && (matches!(&a.value, Expr::Str(s, _) if s == "true")
@@ -372,7 +372,7 @@ fn is_hidden_from_a11y(attrs: &[Attr]) -> bool {
     })
 }
 
-fn mark_aria_hidden(attrs: &mut Vec<Attr>, span: Span) {
+pub(super) fn mark_aria_hidden(attrs: &mut Vec<Attr>, span: Span) {
     if !attrs.iter().any(|a| a.name == "aria-hidden") {
         attrs.push(Attr {
             name: "aria-hidden".into(),

@@ -51,6 +51,7 @@ fn only_sharing_requires_a_unique_command_target() {
             text: "item".into(),
             url: None,
             pictures: vec![id.into()],
+            html: "<b>item</b>".into(),
         })))
     };
     host.engine.window.pending_host_commands.extend([
@@ -64,7 +65,9 @@ fn only_sharing_requires_a_unique_command_target() {
     assert_eq!(commands[0], HostCommand::Focus(first));
     assert_eq!(commands[1], Reveal(first, position));
     assert_eq!(commands[2], HostCommand::Share(None));
-    assert!(matches!(&commands[3], HostCommand::Share(Some(item)) if item.pictures == [anchor]));
+    assert!(
+        matches!(&commands[3], HostCommand::Share(Some(item)) if item.pictures == [anchor] && item.html == "<b>item</b>")
+    );
 }
 
 #[test]
@@ -260,4 +263,175 @@ component App:
             assert_eq!(result.len(), 2);
         }
     }
+}
+
+#[test]
+fn local_id_focuses_back_from_the_second_entry() {
+    use crate::failure_tests::{Host, Op};
+    let source = r#"component App:
+  view:
+    column:
+      Entry(title="Front")
+      Entry(title="Back")
+
+component Entry(title: string):
+  derive fieldID = localId("field")
+  action edit:
+    focus(fieldID)
+  view:
+    column:
+      input id=fieldID aria-label=title testId=title
+      button "Edit" press=edit testId=`edit${title}`
+"#;
+    for (id, target) in [("\"field\"", "Front"), ("localId(\"field\")", "Back")] {
+        let plan = contract::compile(&source.replace("localId(\"field\")", id)).unwrap();
+        let mut host = Host::new(&plan);
+        host.apply(&Op::Open("/"));
+        host.apply(&Op::Present);
+        let field = host.node(target);
+        host.apply(&Op::Press("editBack"));
+        assert_eq!(
+            host.engine.take_host_commands(),
+            [HostCommand::Focus(field)]
+        );
+    }
+}
+
+#[test]
+fn local_id_follows_the_mounted_row_and_expires_on_removal() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  state rows = ["a", "b"]
+  action swap:
+    rows = ["b", "a"]
+  action remove:
+    rows = ["a"]
+  view:
+    column:
+      button "Swap" press=swap testId="swap"
+      for row in rows key=row:
+        Entry(tag=row, remove=remove)
+
+component Entry(tag: string, remove: action()):
+  derive fieldID = localId("field")
+  action edit:
+    focus(fieldID)
+  action discard:
+    remove()
+    focus(fieldID)
+  view:
+    column:
+      input id=fieldID aria-label="Same" testId=tag
+      button "Edit" press=edit testId=`edit${tag}`
+      button "Discard" press=discard testId=`discard${tag}`
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.apply(&Op::Open("/"));
+    host.apply(&Op::Present);
+    let b = host.node("b");
+    for button in ["swap", "discardb"] {
+        host.apply(&Op::Press("editb"));
+        assert_eq!(host.engine.take_host_commands(), [HostCommand::Focus(b)]);
+        host.apply(&Op::Press(button));
+        host.apply(&Op::Present);
+        assert!(host.engine.take_host_commands().is_empty());
+    }
+    host.apply(&Op::Press("edita"));
+    assert_eq!(
+        host.engine.take_host_commands(),
+        [HostCommand::Focus(host.node("a"))]
+    );
+}
+
+#[test]
+fn local_id_follows_each_slot_yield() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      Pair(tag="front"):
+        Entry()
+      Pair(tag="back"):
+        Entry()
+
+component Pair(tag: string):
+  slot
+  view:
+    column testId=tag:
+      for row in ["a", "b"] key=row:
+        for row in [1] key=row:
+          children
+          children
+
+component Entry:
+  derive fieldID = localId("field")
+  action edit:
+    focus(fieldID)
+  view:
+    column:
+      input id=fieldID aria-label="Same"
+      button "Edit" press=edit
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.apply(&Op::Open("/"));
+    host.apply(&Op::Present);
+    for name in ["front", "back"] {
+        let pair = host.node(name);
+        let entries = host.scene.item(pair).unwrap().children.clone();
+        assert_eq!(entries.len(), 4);
+        for entry in entries {
+            let controls = &host.scene.item(entry).unwrap().children;
+            let (field, edit) = (controls[0], controls[1]);
+            host.apply(&Op::PressNode(edit));
+            assert_eq!(
+                host.engine.take_host_commands(),
+                [HostCommand::Focus(field)]
+            );
+        }
+    }
+}
+
+#[test]
+fn local_id_distinguishes_equal_keys() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  state rows = ["a", "a"]
+  action remove:
+    rows = ["a"]
+  view:
+    column:
+      for row, i in rows key=row:
+        Entry(tag=`${i}`, remove=remove)
+component Entry(tag: string, remove: action()):
+  derive fieldID = localId("field")
+  action edit:
+    focus(fieldID)
+  action discard:
+    remove()
+    focus(fieldID)
+  view:
+    column:
+      input id=fieldID aria-label="Same" testId=tag
+      button "Edit" press=edit testId=`edit${tag}`
+      button "Discard" press=discard testId=`discard${tag}`
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.apply(&Op::Open("/"));
+    host.apply(&Op::Present);
+    let second = host.node("1");
+    host.apply(&Op::Press("edit1"));
+    let focus = host.engine.take_host_commands();
+    host.apply(&Op::Press("discard1"));
+    host.apply(&Op::Present);
+    let stale = host.engine.take_host_commands();
+    assert_eq!((focus, stale), (vec![HostCommand::Focus(second)], vec![]));
 }

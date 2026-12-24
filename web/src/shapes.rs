@@ -35,9 +35,54 @@ pub(crate) struct ViewFunctions {
     interned: HashMap<(String, String), String>,
     action_uses: Option<HashMap<exact_plan::Code, usize>>,
     retained: bool,
+    literals: bool,
 }
 
 impl ViewFunctions {
+    // Quoted JS strings escape NUL, so only a marked argument can delimit a literal.
+    pub fn literal(&mut self, value: &str) -> String {
+        self.literals = true;
+        format!("\0{value}\0")
+    }
+
+    /// Count calls after interning the functions in this view.
+    pub fn share_literals(&mut self, view: &mut String) {
+        if !std::mem::take(&mut self.literals) {
+            return;
+        }
+        let mut counts = BTreeMap::new();
+        for body in self.bodies.iter().chain([&*view]) {
+            for value in body.split('\0').skip(1).step_by(2) {
+                *counts.entry(value).or_insert(0usize) += 1;
+            }
+        }
+        let mut names = HashMap::new();
+        let mut declarations = Vec::new();
+        for (value, count) in counts {
+            let name = format!("j{}", self.bodies.len() + declarations.len());
+            if (count - 1) * value.len() > (count + 1) * name.len() + "const =;".len() {
+                declarations.push(format!("const {name}={value};"));
+                names.insert(value.to_owned(), name);
+            }
+        }
+        for body in self.bodies.iter_mut().chain([view]) {
+            if body.contains('\0') {
+                *body = body
+                    .split('\0')
+                    .enumerate()
+                    .map(|(i, part)| {
+                        if i % 2 == 0 {
+                            part
+                        } else {
+                            names.get(part).map_or(part, String::as_str)
+                        }
+                    })
+                    .collect();
+            }
+        }
+        self.bodies.extend(declarations);
+    }
+
     pub fn constant(&mut self, value: &str, template: Option<&mut String>) -> String {
         let prefix = template.as_ref().map_or("j", |_| "routeMemberTable");
         let name = format!("{prefix}{}", self.bodies.len());
@@ -111,8 +156,12 @@ impl ViewFunctions {
         let mut used: Vec<_> = env.iter().filter(|n| body.contains(*n)).cloned().collect();
         if !used.is_empty() && scope.uses_route_frames(plan) {
             let names: Vec<_> = used.iter().map(String::as_str).collect();
-            used = crate::chunk_api::missing_session_helpers(&format!("()=>{{{body}}}"), &names)
-                .unwrap_or(used);
+            // Parse plain JavaScript. Keep the marks in the body we intern for literal sharing.
+            let mut js = format!("()=>{{{body}}}");
+            if self.literals {
+                js.retain(|c| c != '\0');
+            }
+            used = crate::chunk_api::missing_session_helpers(&js, &names).unwrap_or(used);
         }
         let locals = env
             .iter()
@@ -162,7 +211,7 @@ impl ViewFunctions {
 }
 
 pub(crate) fn environment(plan: &Plan, scope: &crate::expr::Scope) -> Vec<String> {
-    if let Some((_, _, len, _)) = scope.component_def {
+    if let Some((def, _, len, _)) = scope.component_def {
         let mut env = Vec::new();
         if len > 0 {
             env.push("$p".into());
@@ -172,6 +221,9 @@ pub(crate) fn environment(plan: &Plan, scope: &crate::expr::Scope) -> Vec<String
         }
         if scope.component_def_has_slot {
             env.push("$s".into());
+        }
+        for role in crate::control::submit::parameters(plan, def) {
+            env.push(role.parameter().into());
         }
         env.extend(scope.values(plan));
         return env;
@@ -222,14 +274,14 @@ fn column(plan: &Plan, proof: &Plan, census: &Census, id: usize) -> Option<Colum
         serde_json::from_str::<Value>(&crate::expr::expr(proof, code).ok()?).ok()
     };
     let root = plan.node(NodesId(id as u32));
-    let children = |id: usize| plan.children(Some(NodesId(id as u32)), root.arm);
+    let children = |id: usize| plan.sole_children(Some(NodesId(id as u32)), root.arm);
     let only_child = |site| match children(site) {
-        (&[child], []) => Some(child),
+        Some((&[child], [])) => Some(child),
         _ => None,
     };
     let button = only_child(id)?;
     let text = only_child(button)?;
-    matches!(children(text), ([], [])).then_some(())?;
+    matches!(children(text), Some(([], []))).then_some(())?;
     let nodes = [id, button, text];
     let mut properties = Vec::new();
     let mut test_id = Value::Null;

@@ -1,8 +1,8 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -772,7 +772,7 @@
+@@ -783,7 +783,7 @@
      }
-
+ 
      fn read_trust(&self, boot: &BootRecord) -> Result<TrustState> {
 -        let trust = self.stored_trust()?.ok_or(Error::MissingTrust)?;
 +        let Some(trust) = self.stored_trust()? else { return Ok(self.bootstrap.clone()) };

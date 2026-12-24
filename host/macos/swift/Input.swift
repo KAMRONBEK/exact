@@ -25,7 +25,7 @@ extension SessionView {
     let first = forward ? firstContentStop : lastContentStop
     let last = forward ? lastContentStop : firstContentStop
     let wrap = view === self || view === routeSheets.front?.contentView || view === last
-    if wrap || (view is SceneControlView && view.nextKeyView != nil) {
+    if wrap || ((view is SceneControlView || isMacRouteDivider(view)) && view.nextKeyView != nil) {
       let neighbor = forward ? view.nextKeyView : view.previousKeyView
       guard let target = wrap ? first : neighbor, target.window === owner, target.canBecomeKeyView
       else { return false }
@@ -72,6 +72,7 @@ extension SessionView {
       ranked.sort { $0.rank < $1.rank }
       focusables.insert(contentsOf: ranked.map(\.view), at: 0)
     }
+    routeDividers.appendStops(to: &focusables, in: owner)
     firstContentStop = focusables.first
     lastContentStop = focusables.last
     let root = owner === window ? self : owner.contentView
@@ -108,7 +109,7 @@ extension SessionView {
     if let motion { pointerInput.moved(self, motion, hit) }
     interest.update(self, hit, keyboard: false)
     updateHover(hit)
-    if let cursor = pointerInput.cursor(hit) {
+    if let cursor = pointerInput.cursor(hit) ?? macRouteDividerCursor(hit) {
       currentCursor = cursor
     } else if hit == nil {
       // Leave the cursor of a toolbar or another window alone.
@@ -166,7 +167,7 @@ extension SessionView {
     while let hit = view {
       if let id = (hit as? SceneBoxView)?.nodeId ?? macFieldNodeId(hit) ?? macFormControlNodeId(hit)
       {
-        if triggerContextMenu(for: id, at: convert(point, from: nil)) { return }
+        if triggerContextMenu(for: id, at: convert(point, from: nil), event) { return }
         break
       }
       view = hit.superview
@@ -175,8 +176,10 @@ extension SessionView {
   }
 
   @discardableResult
-  func triggerContextMenu(for nodeId: UInt32, at localPoint: NSPoint) -> Bool {
-    requestAppContextMenu(self, nodeId, localPoint)
+  func triggerContextMenu(
+    for nodeId: UInt32, at localPoint: NSPoint, _ event: NSEvent? = nil
+  ) -> Bool {
+    requestAppContextMenu(self, nodeId, localPoint, event)
   }
 
   override func keyDown(with event: NSEvent) {
@@ -211,7 +214,7 @@ extension SessionView {
   }
 
   @discardableResult
-  func dispatchMacKeyEvent(_ event: NSEvent) -> Bool {
+  func dispatchMacKeyEvent(_ event: NSEvent, toWorld: Bool = true) -> Bool {
     editorIdle.activity()
     // AppKit can forward a key the native editor did not consume.
     if editorData.delivered === event { return true }
@@ -234,7 +237,7 @@ extension SessionView {
         return true
       }
     }
-    return forwardMacWorldKey(self, event: event, down: true)
+    return toWorld && forwardMacWorldKey(self, event: event, down: true)
   }
 
   // Hidden commands have no layout. AppKit sizes native toolbar items separately.
@@ -267,7 +270,7 @@ extension SessionView {
     guard let node = pressTarget() else { return queuedGeneration != nil }
     if let queuedGeneration, queuedGeneration != node.generation { return true }
     // The edit can remove or disable the command before the press is posted.
-    let ready = prepareAppFieldPress(self) {
+    let ready = prepareAppFieldPress(self, action: id) {
       self.session == session && self.snapshot === snapshot
         && pressTarget()?.generation == node.generation
     }
@@ -276,7 +279,11 @@ extension SessionView {
     var mouseValue = ""
     if macMouseValues, let mouse {
       let p = pointerRoot.convert(mouse.locationInWindow, from: nil)
-      mouseValue = "\(p.x),\(p.y),\(macMouseModifiers(mouse)),\(mouse.clickCount)"
+      guard let view = views[id] else { return false }
+      let (owner, box) = (view as? SceneLinkTextView)?.inlineBox ?? (view, view.bounds)
+      let local = owner.convert(mouse.locationInWindow, from: nil)
+      mouseValue =
+        "\(p.x),\(p.y),\(macMouseModifiers(mouse)),\(mouse.clickCount),\(local.x - box.minX),\(local.y - box.minY)"
     }
     if macosHasDialogs && handleAppDialogPress(self, id, snapshot, mouseValue) { return true }
     if macosHasHrefs && followAppHref(self, id, snapshot) { return true }
@@ -304,7 +311,7 @@ func macMouseModifiers(_ event: NSEvent) -> Int {
     | (f.contains(.option) ? 4 : 0) | (f.contains(.command) ? 8 : 0)
 }
 
-// Keep the four keyboard fields in the same order as apple/swift/FieldKeys.swift.
+// Keep the four keyboard fields in the same order as apple/keyboard/FieldKeys.swift.
 func macKeyboardPayload(_ event: NSEvent, composing: Bool) -> String {
   let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
   let (specialName, code) = macKeyCodeToW3C(event.keyCode)
@@ -363,7 +370,8 @@ extension NSWindow {
     else { return false }
     let atRoot = firstResponder === self || firstResponder === root
     guard let origin = atRoot ? root : firstResponder as? NSView,
-      atRoot || origin is SceneControlView || macTabFocusNode(origin) != nil
+      atRoot || origin is SceneControlView || isMacRouteDivider(origin)
+        || macTabFocusNode(origin) != nil
     else { return false }
     if atRoot && host.dispatchMacKeyEvent(event) { return true }
     if event.modifierFlags.contains(.shift) {

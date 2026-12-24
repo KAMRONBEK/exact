@@ -16,6 +16,7 @@ component Chapters:
     scrollIntoView("feed", 3, offset=5)
   action publish:
     share(text="Body", title="Title")
+    share(html="<b>Body</b>", text="Body", title="Title")
   action popOut:
     openWindow("/")
   action refreshTab:

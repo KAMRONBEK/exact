@@ -4,7 +4,7 @@
 //! untouched) so apps that use none of these forms pay zero allocation overhead
 //! while multi-file `use` merges carry declarations across files automatically.
 
-use crate::ast::{Attr, Binding, Expr, Node, Param, Stmt, TypeExpr};
+use crate::ast::{Attr, Binding, Component, Expr, Node, Param, Stmt, TypeExpr};
 use crate::Span;
 use std::collections::BTreeMap;
 
@@ -28,6 +28,10 @@ pub enum FieldLiteral {
     Number(f64, String),
     /// Unescaped string contents.
     String(String),
+    /// Empty option (`none`).
+    None,
+    /// Empty list (`[]`).
+    EmptyList,
 }
 
 impl FieldDefault {
@@ -37,6 +41,8 @@ impl FieldDefault {
             FieldLiteral::Bool(value) => Expr::Bool(*value, self.span),
             FieldLiteral::Number(value, _) => Expr::Number(*value, self.span),
             FieldLiteral::String(value) => Expr::Str(value.clone(), self.span),
+            FieldLiteral::None => return Expr::None(self.span),
+            FieldLiteral::EmptyList => Expr::List(Vec::new(), self.span),
         };
         if self.optional {
             Expr::Some(Box::new(scalar), self.span)
@@ -194,6 +200,15 @@ pub struct StmtMatchArm {
     pub span: Span,
 }
 
+/// What a preview compiles from when the file has components that calls size.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unsized {
+    /// The components as written.
+    pub components: Vec<Component>,
+    /// The previews as written.
+    pub previews: Vec<PreviewDecl>,
+}
+
 /// A component's `bind value = edit`, resolved against its declared props.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BindingPair {
@@ -212,8 +227,12 @@ pub struct VNextSyntax {
     pub(crate) element_media: bool,
     /// Root resource selected after merging styles and expanding fragments.
     pub media_viewport: Option<String>,
-    /// Default prop expressions keyed by `(component_name, prop_name)`.
+    /// Props and injects share a namespace and a file-scoped default per name.
     pub prop_defaults: BTreeMap<(String, String), Expr>,
+    /// Where a component declares `style: sizing?`, by the component's name.
+    pub sized: BTreeMap<String, Span>,
+    /// The components and previews before their calls' sizes became numbers.
+    pub unsized_app: Option<Box<Unsized>>,
     /// Default shape field literals keyed by `(shape_name, field_name)`.
     pub field_defaults: FieldDefaults,
     /// Shorthand string-vocabulary enums (`enum Sort = *"featured" | "price-asc"`).
@@ -253,6 +272,9 @@ pub struct VNextSyntax {
     pub external_paths: ExternalPaths,
     /// Retain every call to a component compiled once, set by `inline::or_shared`.
     pub share_all_calls: bool,
+    /// Keep the frame of a component that a call gives a key, also where its body loses a style
+    /// of the caller. Set for a page that is refused otherwise.
+    pub keep_keyed_calls: bool,
 }
 
 /// A slot a component declares by name (`@footer: view` or `slot footer`).
@@ -582,6 +604,14 @@ pub enum AppCapability {
     Named(String, Span),
 }
 
+impl Param {
+    /// Whether the author wrote the prop. A prop that the compiler adds, for a `localId` or
+    /// for `style: sizing?`, starts with `@`, which no name in a file does.
+    pub fn is_authored(&self) -> bool {
+        !self.name.starts_with('@')
+    }
+}
+
 impl crate::NameSpans {
     /// Read-only access to Contract vNext metadata, when present.
     pub fn vnext(&self) -> Option<&VNextSyntax> {
@@ -654,7 +684,28 @@ impl crate::File {
         self.vnext().map_or(&[], |v| &v.holes)
     }
 
-    /// Default expression for a component prop, when declared.
+    /// The names of `component`'s props as its author declares them.
+    pub fn prop_names<'a>(
+        &'a self,
+        component: &'a crate::Component,
+    ) -> impl Iterator<Item = &'a str> + Clone {
+        let sized = self
+            .vnext()
+            .is_some_and(|v| v.sized.contains_key(&component.name));
+        let authored = component.props.iter().filter(|p| p.is_authored());
+        authored
+            .map(|p| p.name.as_str())
+            .chain(sized.then_some("style"))
+    }
+
+    /// Whether `b` is the stub a verified preview provides for an omitted action.
+    pub fn is_preview_fallback(&self, b: &crate::Binding) -> bool {
+        self.vnext()
+            .and_then(|v| self.components[0].provides.get(v.preview_fallbacks.clone()))
+            .is_some_and(|stubs| stubs.contains(b))
+    }
+
+    /// Default expression for a prop or inject, when declared.
     pub fn prop_default(&self, component: &str, prop: &str) -> Option<&Expr> {
         self.vnext()?
             .prop_defaults

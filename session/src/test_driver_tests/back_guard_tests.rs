@@ -114,34 +114,95 @@ fn hostless_back_dispatches_active_navigation_back_guard_with_display_none() {
 
 component App:
   state saved = false
+  state events = ""
+  state shown = true
   action edit:
     nav = push(nav, "/entry")
   action close:
     saved = true
     nav = back(nav)
+  action ask:
+    showModal("confirm")
+  action open:
+    showModal("hidden")
+    showModal("muted")
+    showModal("temporary")
+  action remove:
+    shown = false
+  action cancel:
+    if events == "":
+      preventDefault()
+    events = events + "cancel "
+  action record(event: string):
+    events = events + event
   view:
     main navigationKey=`${top(nav).id}` navigationBack="back":
       if top(nav).name == "home":
         button "Edit" press=edit testId="edit"
       else:
         button "Back" id="back" press=close display="none"
-        text "Editing"
+        button "Open" press=open
+        dialog id="hidden" aria-label="Hidden" display="none" close=record("hidden"):
+          text "Hidden"
+        column inert=true:
+          dialog id="muted" aria-label="Muted" close=record("muted"):
+            text "Muted"
+        if shown:
+          dialog id="temporary" aria-label="Temporary" close=record("temporary"):
+            button "Remove" press=remove
+        button "Pick" command="show-modal" commandfor="picker"
+        button "Lock" command="show-modal" commandfor="locked"
+        dialog id="locked" aria-label="Locked" closedby="none" cancel=record("locked") close=record("unlocked "):
+          button "Unlock" command="close" commandfor="locked"
+        dialog id="picker" aria-label="Pick" close=record("picker"):
+          button "Ask" press=ask
+        dialog id="confirm" aria-label="Confirm" cancel=cancel close=record("confirm "):
+          text "Save changes?"
 "#,
     )
     .unwrap();
     std::fs::write(
         dir.0.join("app.test.contract"),
-        r#"test "Back dispatches the active page guard":
+        r#"test "Back reaches the page guard only after both dialogs close":
   tap "edit"
+  tap "Pick"
+  tap "Ask"
+  back
+  expect state events == "cancel "
+  back
+  expect state events == "cancel cancel confirm "
+  back
+  expect state events == "cancel cancel confirm picker"
+  expect state saved == false
   back
   expect state saved == true
   expect tree has "edit"
+
+test "Back keeps the page under a dialog it cannot close":
+  tap "edit"
+  tap "Lock"
+  back
+  expect state events == ""
+  expect state saved == false
+  tap "Unlock"
+  back
+  expect state events == "unlocked "
+  expect state saved == true
+
+test "Back skips stale dialogs and reaches the page guard":
+  tap "edit"
+  tap "Open"
+  tap "Remove"
+  back
+  expect state events == ""
+  expect state saved == true
+  tap "edit"
 "#,
     )
     .unwrap();
     let outcome = exact_test(&dir.0, "app.test.contract");
     assert!(outcome.findings.is_empty(), "{:?}", outcome.findings);
-    assert_eq!(outcome.text, "1 tests, 0 failed");
+    assert_eq!(outcome.text, "3 tests, 0 failed");
 }
 
 #[test]

@@ -127,13 +127,21 @@ fn packaged(
     std::fs::copy(program, &copy).unwrap();
     let bytes = encode(&app, &plan, &art).unwrap();
     std::fs::write(folder.path().join("app.exact"), bytes).unwrap();
-    let data = std::env::var_os("LOCALAPPDATA").unwrap();
-    let kept = Path::new(&data).join("Exact").join("apps").join(&app.id);
+    operated(&copy, &app.id, check)
+}
 
+/// Run `check` against `program` on a desktop of its own, and forget what the app keeps.
+fn operated(
+    program: &Path,
+    id: &str,
+    check: unsafe fn(&HSTRING, &Path) -> Result<()>,
+) -> Result<()> {
+    let data = std::env::var_os("LOCALAPPDATA").unwrap();
+    let kept = Path::new(&data).join("Exact").join("apps").join(id);
     let desktop = isolated::enter()?;
     let result = unsafe {
         CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
-        let result = check(desktop.as_ref(), &copy);
+        let result = check(desktop.as_ref(), program);
         CoUninitialize();
         result
     };
@@ -385,4 +393,88 @@ fn seeded_a_burst_of_typing_arrives_whole_and_f4_opens_a_select() -> Result<()> 
         window.close()
     }
     packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
+}
+
+/// A provider sees whether the app is in front. No window of a separate desktop ever is.
+#[cfg(feature = "modules")]
+#[test]
+#[ignore = "requires a signed-in Windows session with a window in front"]
+fn seeded_only_the_process_in_front_is_in_the_foreground() {
+    let mut front = 0;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut front)) };
+    assert_ne!(front, 0);
+    assert!(exact_windows_app::modules::foreground(front));
+    assert!(!exact_windows_app::modules::foreground(std::process::id()));
+}
+
+/// `exact build windows` compiles the app's own `windows/lib.rs` into its program. The page
+/// shows what the provider read from Windows, and closes while a call is running.
+#[cfg(feature = "modules")]
+#[test]
+#[ignore = "compiles a program with the exact.exe beside this test's programs"]
+fn seeded_the_built_program_answers_from_the_apps_own_provider() -> Result<()> {
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let window = Window::open(desktop, program)?;
+        window.shows("Nothing read");
+        let press = |name| -> Result<()> {
+            let button: IUIAutomationInvokePattern = window.pattern(name, UIA_InvokePatternId);
+            button.Invoke()
+        };
+        press("Hold")?;
+        window.close()?;
+
+        let window = Window::open(desktop, program)?;
+        let read: IUIAutomationInvokePattern = window.pattern("Read", UIA_InvokePatternId);
+        read.Invoke()?;
+        window.shows(&format!("Process {}", GetProcessId(*window.process.0)));
+        window.close()
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    copy(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/meter"),
+        root,
+    );
+    // The test deletes what the app keeps, so it needs an id that no other app has.
+    let id = format!("test.exact.meter{}", std::process::id());
+    let manifest = std::fs::read_to_string(root.join("app.json")).unwrap();
+    let manifest = manifest.replace("test.exact.meter", &id);
+    std::fs::write(root.join("app.json"), manifest).unwrap();
+    let cli = Path::new(env!("CARGO_BIN_EXE_exact-windows-plain")).with_file_name("exact.exe");
+    let build = || {
+        let built = std::process::Command::new(&cli)
+            .args(["build", "windows"])
+            .current_dir(root)
+            .output()
+            .unwrap_or_else(|e| panic!("{}: {e}", cli.display()));
+        let said = String::from_utf8_lossy(&built.stdout) + String::from_utf8_lossy(&built.stderr);
+        (built.status.success(), said.into_owned())
+    };
+    let (built, said) = build();
+    assert!(built, "{said}");
+    let program = root.join("target/exact-windows/build/Meter/Meter.exe");
+    operated(&program, &id, check)?;
+
+    // A provider can read no other file into its program.
+    let provider = root.join("modules/meter/windows/lib.rs");
+    let source = std::fs::read_to_string(&provider).unwrap();
+    let other = root.join("app.json");
+    let reads = format!("{source}\npub const OTHER: &str = include_str!({other:?});\n");
+    std::fs::write(&provider, reads).unwrap();
+    let (built, said) = build();
+    assert!(!built && said.contains("self-contained"), "{said}");
+    Ok(())
+}
+
+#[cfg(feature = "modules")]
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().flatten() {
+        let (from, to) = (entry.path(), to.join(entry.file_name()));
+        if from.is_dir() {
+            copy(&from, &to);
+        } else {
+            std::fs::copy(from, to).unwrap();
+        }
+    }
 }

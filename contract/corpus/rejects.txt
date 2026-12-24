@@ -1509,6 +1509,15 @@ component A
     button press=go
       text "a"
 ---
+== type-share-argument
+# HTML has no version for a receiver of plain text.
+component A
+  action go
+    share(html="<b>a</b>")
+  view
+    button press=go
+      text "a"
+---
 == lower-share-picture
 # A picture of an element no view carries.
 component A
@@ -2754,3 +2763,18 @@ style Waiting:
 component A:
   view:
     text "a" class=Waiting
+---
+== syntax-local-id
+component Entry:
+  derive fieldID = localId("field")
+  action edit:
+    focus(fieldID)
+  view:
+    column:
+      input aria-label="Title"
+      button "Edit" press=edit
+---
+== lower-picker-accept
+component App:
+  view:
+    input type="file" accept=".zip, zip file" aria-label="Import dictionary"

@@ -16,6 +16,10 @@ type Ported = fn(&Path) -> Result<PortCompiled, Vec<CompileError>>;
 /// The fewest apps under `apps/` the ordinary entry compiles; the census is refused under it.
 const FLOOR: usize = 60;
 
+/// The app of the seeds: one difference shows that the census refuses, and this app omits an
+/// inherited style row.
+const SEEDED: &str = "apps/forma-starter";
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -135,16 +139,14 @@ fn a_ported_entry_whose_plan_differs_is_refused() {
         }
         collection => Ok(collection),
     };
-    let refused = census(&root().join("apps"), FLOOR, seeded).unwrap_err();
-    let differ = (refused.iter())
-        .filter(|r| r.ends_with("the plan bytes differ"))
-        .count();
-    assert!(differ >= FLOOR, "{refused:#?}");
+    let refused = census(&root().join(SEEDED), 1, seeded).unwrap_err();
     // The seed compiles no app as the ordinary entry does, so the floor refuses it too.
-    assert!(refused[differ..]
-        .iter()
-        .all(|r| r.contains("apps compiled, under")));
-    println!("{differ} apps refused, and the census under its floor");
+    assert_eq!(refused.len(), 2, "{refused:#?}");
+    assert!(
+        refused[0].ends_with("the plan bytes differ"),
+        "{refused:#?}"
+    );
+    assert_eq!(refused[1], "0 of 1 apps compiled, under 1");
 }
 
 /// The ported entry given sites that keep no omitted style rows keeps the plan bytes and
@@ -153,11 +155,13 @@ fn a_ported_entry_whose_plan_differs_is_refused() {
 fn a_ported_entry_that_keeps_no_omissions_is_refused() {
     let seeded: Ported =
         |path| PortCompiled::captured(path, CaptureSites::Mapped).map_err(|error| vec![error]);
-    let refused = census(&root().join("apps"), FLOOR, seeded).unwrap_err();
-    assert!(!refused.is_empty());
-    let omitted = |r: &String| r.ends_with("the omission records differ");
-    assert!(refused.iter().all(omitted), "{refused:#?}");
-    println!("seed refused: {refused:#?}");
+    let refused = census(&root().join(SEEDED), 1, seeded).unwrap_err();
+    assert_eq!(refused.len(), 2, "{refused:#?}");
+    assert!(
+        refused[0].ends_with("the omission records differ"),
+        "{refused:#?}"
+    );
+    assert_eq!(refused[1], "0 of 1 apps compiled, under 1");
 }
 
 /// Copy the directory `from` to `to`, files and directories.

@@ -316,6 +316,34 @@ fn seeded_native_blockers_and_raw_plist_entitlements_refused() {
 }
 
 #[test]
+fn settings_need_the_typescript_runtime_only_beside_app_ts() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({
+            "name": "Hello",
+            "app": { "id": "com.exact.hello", "name": "Hello" },
+            "env": ["HELLO_API"]
+        }),
+    );
+    fs::write(app.path().join(".env"), "HELLO_API=https://api.example\n").unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        "type Row = {\n  id: string,\n}\n\napi hello:\n  url \"{env:HELLO_API}\"\n  source list() -> Row[]:\n    get \"/rows\"\n\ncomponent Hello:\n  resource rows = hello.list() as shape Row[]\n  view:\n    text `${rows.length} rows`\n",
+    )
+    .unwrap();
+    let host = HostPackManifest::default_for(SdkTarget::Device);
+    let kinds = || -> Vec<String> {
+        let result = classify_template(app.path(), SdkTarget::Device, &host);
+        assert_eq!(result.stampable, result.native_reasons.is_empty());
+        result.native_reasons.into_iter().map(|r| r.kind).collect()
+    };
+    assert_eq!(kinds(), [""; 0]);
+    fs::write(app.path().join("app.ts"), "export {}\n").unwrap();
+    assert!(kinds().contains(&"ibex_runtime_unlinked".into()));
+}
+
+#[test]
 fn page_status_in_a_dataset_keeps_gesture_keys_distinct_from_values() {
     for (attribute, expected) in [
         (r#"data-title="exact-gesture""#, false),
@@ -1398,4 +1426,38 @@ fn seeded_unused_local_packages_leave_the_template_unchanged() {
     listed["link"] = serde_json::json!(["local/barcode"]);
     write_hello_app(app.path(), listed);
     assert!(!inspect().stampable);
+}
+
+#[test]
+fn seeded_shared_hosts_require_a_standalone_link_for_intersect() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"app":{"id":"com.example.rows","name":"Rows"}}),
+    );
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let manifest = HostPackManifest::default_for(sdk);
+        for (binding, observed) in [("", false), ("intersect=seen", true)] {
+            let source = format!(
+                r#"component App:
+  state visible = false
+  action seen(e: IntersectionObserverEntry):
+    visible = e.isIntersecting
+  view:
+    column height=40 {binding}:
+      text "Row"
+"#
+            );
+            fs::write(app.path().join("app.contract"), source).unwrap();
+            let result = classify_template(app.path(), sdk, &manifest);
+            assert_eq!(result.stampable, !observed, "{:?}", result.native_reasons);
+            assert_eq!(
+                result
+                    .native_reasons
+                    .iter()
+                    .any(|r| r.kind == "intersect_unlinked"),
+                observed
+            );
+        }
+    }
 }

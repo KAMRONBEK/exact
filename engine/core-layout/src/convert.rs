@@ -174,6 +174,11 @@ impl CoreLayoutDriver {
             ));
         }
         let mut ov = style.overflow;
+        // A page hides the lines after a `line-clamp`, so the text can shrink below its longest
+        // word (CSS Overflow 4 §5.1).
+        if style.typography().clamp > 0 && ov == [0, 0] {
+            ov = [1, 1];
+        }
         if kind == LayoutKind::Scroll && !style.written(StylePropId::OVERFLOW_Y) {
             ov[1] = 3;
         }
@@ -193,9 +198,9 @@ impl CoreLayoutDriver {
         };
         let (ar_auto, ar_pair) = style.aspect_ratio();
         let mut aspect_ratio = ar_pair.and_then(|[w, h]| {
-            exact_core::style_ir::valid_aspect_ratio([w, h]).then(|| AspectRatio::new(w, h))
+            exact_core::style_ir::valid_aspect_ratio([w, h])
+                .then(|| AspectRatio::new(w, h).with_auto(ar_auto))
         });
-        let aspect_ratio_content_box = ar_auto && aspect_ratio.is_some();
         let leaf_sizing = match kind {
             LayoutKind::Text | LayoutKind::AbsentText | LayoutKind::ProgressBar => {
                 LeafSizing::BlockText
@@ -237,6 +242,7 @@ impl CoreLayoutDriver {
         let mut out = BoxStyle {
             display,
             position,
+            contains_fixed: contains_fixed(kind, style),
             inset: self.auto_lengths(style.insets, true)?,
             size,
             min_size: self.auto_lengths(style.limits[0], false)?,
@@ -282,9 +288,13 @@ impl CoreLayoutDriver {
             writing,
             leaf_sizing,
             aspect_ratio,
-            aspect_ratio_content_box,
             ..Default::default()
         };
+        if matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
+            && style.extension(StylePropId::WRITING_MODE) == Some(StyleValue::Keyword(1))
+        {
+            out.set_vertical_text();
+        }
         if style.margin != [StyleValue::Length(0); 4] {
             out.margin = [
                 self.grouped_length(style.margin[0], |m| m[2])?,
@@ -351,8 +361,7 @@ impl CoreLayoutDriver {
                 out.box_sizing = BoxSizing::ContentBox;
             }
             if ar_auto || out.aspect_ratio.is_none() {
-                out.aspect_ratio = Some(AspectRatio::new(2., 1.));
-                out.aspect_ratio_content_box = true;
+                out.aspect_ratio = Some(AspectRatio::new(2., 1.).with_auto(true));
             }
             if let ([Px(width), Auto], Auto, max @ (Px(_) | Auto)) =
                 (out.size, out.min_size[0], out.max_size[0])
@@ -417,11 +426,16 @@ const OVERFLOW: [Overflow; 5] = [
     Overflow::Clip,
 ];
 
-pub(crate) const POSITION: [Position; 4] = [
+pub(crate) fn contains_fixed(kind: LayoutKind, style: &ComputedStyle) -> bool {
+    kind.is_top_layer() || style.extension(StylePropId::FIXED_CONTAINER).is_some()
+}
+
+pub(crate) const POSITION: [Position; 5] = [
     Position::Static,
     Position::Relative,
     Position::Absolute,
     Position::Sticky,
+    Position::Fixed,
 ];
 
 const FLEX_WRAP: [FlexWrap; 3] = [FlexWrap::Nowrap, FlexWrap::Wrap, FlexWrap::WrapReverse];

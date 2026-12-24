@@ -74,10 +74,52 @@ extension ExactMacAppDelegate {
       fatalError(
         "opening a saved draft: \(String(describing: host.views[find("message")!]?.frame))")
     }
+    guard let richID = find("rich"),
+      let richScroll = host.views[richID] as? SceneTextAreaScroll,
+      let storage = richScroll.textArea.textStorage, richScroll.textArea.formatting != nil
+    else { fatalError("missing Markdown draft") }
+    let rich = richScroll.textArea
+    until("strong emphasis") {
+      let face = storage.attribute(.font, at: 2, effectiveRange: nil) as? NSFont
+      return face?.fontDescriptor.symbolicTraits.contains(.bold) == true
+    }
+    let style = storage.attribute(.paragraphStyle, at: 2, effectiveRange: nil) as? NSParagraphStyle
+    precondition(style?.minimumLineHeight == 22.75 && style?.maximumLineHeight == 0)
+    precondition(rich.typingAttributes[.paragraphStyle] as? NSParagraphStyle == style)
+    precondition(host.snapshot?.node(richID)?.height == 68.25)
+    guard let decimalID = find("decimal"),
+      let decimal = host.views[decimalID] as? SceneTextAreaScroll,
+      let scene = host.snapshot?.node(decimalID)
+    else { fatalError("missing plain draft") }
+    guard scene.height == 65.09375, decimal.textArea.frame.height == decimal.contentSize.height
+    else {
+      fatalError(
+        "Plain draft scene \(scene.height), document \(decimal.textArea.frame.height) in \(decimal.contentSize.height)"
+      )
+    }
+    checkZoomedDraft(in: window)
+    let fullSize = richScroll.frame.size
+    precondition(rich.frame.height == richScroll.contentSize.height)
+    richScroll.setFrameSize(NSSize(width: fullSize.width, height: 44))
+    window.layoutIfNeeded()
+    precondition(rich.frame.height > richScroll.contentSize.height)
+    richScroll.setFrameSize(fullSize)
+    window.layoutIfNeeded()
+    guard rich.frame.height == richScroll.contentSize.height else {
+      fatalError("restored draft height \(rich.frame.height) in \(richScroll.contentSize.height)")
+    }
+    precondition(window.makeFirstResponder(rich))
+    let end = NSRange(location: storage.length, length: 0)
+    rich.insertText("!", replacementRange: end)
+    until("typing after emphasis") { host.snapshot?.text(richID) == "**One**\nTwo\nThree!" }
+    precondition(
+      storage.attribute(.paragraphStyle, at: end.location, effectiveRange: nil) as? NSParagraphStyle
+        == style)
     check(50)
     guard let prompt = area.subviews.compactMap({ $0 as? NSTextField }).first,
-      !prompt.isHidden, prompt.frame.origin == area.textContainerOrigin,
-      prompt.frame.width == 220, prompt.frame.height == 40
+      !prompt.isHidden,
+      prompt.alignmentRect(forFrame: prompt.frame)
+        == NSRect(origin: area.textContainerOrigin, size: NSSize(width: 220, height: 40))
     else { fatalError("placeholder rectangle") }
     replace("One")
     check(30)
@@ -96,8 +138,8 @@ extension ExactMacAppDelegate {
     check(50)
     replace("One\nTwo\nThree\nFour")
     check(90)
-    guard let storage = area.textStorage,
-      let line = storage.attribute(.paragraphStyle, at: 0, effectiveRange: nil)
+    guard let plain = area.textStorage,
+      let line = plain.attribute(.paragraphStyle, at: 0, effectiveRange: nil)
         as? NSParagraphStyle,
       line.minimumLineHeight == 20, line.maximumLineHeight == 20
     else { fatalError("line height") }
@@ -105,9 +147,20 @@ extension ExactMacAppDelegate {
     press("height")
     until("fourth line after shrinking") { scroll.frame.height == 50 && caretVisible() }
     check(50)
+    message.textArea.scroll(NSPoint(x: 0, y: message.textArea.bounds.height))
+    rich.scroll(NSPoint(x: 0, y: rich.bounds.height))
+    guard message.frame.height == 31, message.documentVisibleRect.maxY >= 32,
+      host.snapshot?.node(richID)?.height == 68, richScroll.documentVisibleRect.maxY >= 68.25
+    else {
+      fatalError(
+        "Capped editors show \(message.documentVisibleRect) and \(richScroll.documentVisibleRect)")
+    }
     press("height")
     until("restore height") { scroll.frame.height == 90 && caretVisible() }
     check(90)
+    precondition(
+      rich.frame.height == richScroll.contentSize.height && richScroll.documentVisibleRect.minY == 0
+    )
     // A command commits composition. Resize the native view directly
     // to exercise a geometry change while the input method is active.
     area.setMarkedText(
@@ -181,6 +234,17 @@ extension ExactMacAppDelegate {
     until("clear") { area.string.isEmpty }
     check(50)
 
+    precondition(window.makeFirstResponder(rich))
+    rich.insertText("# Heading", replacementRange: NSRange(location: 0, length: storage.length))
+    until("heading") {
+      let face = storage.attribute(.font, at: 2, effectiveRange: nil) as? NSFont
+      return host.snapshot?.text(richID) == "# Heading" && (face?.pointSize ?? 0) > 15
+    }
+    guard let layout = rich.textLayoutManager else { fatalError("missing TextKit layout") }
+    layout.ensureLayout(for: layout.documentRange)
+    let heading = layout.textLayoutFragment(for: layout.documentRange.location)
+    precondition((heading?.layoutFragmentFrame.height ?? 0) > 22.75)
+
     let probe = PasteArea(nodeId: id, frame: NSRect(x: 0, y: 0, width: 200, height: 80))
     host.addSubview(probe)
     defer { probe.removeFromSuperview() }
@@ -213,6 +277,40 @@ extension ExactMacAppDelegate {
     probe.keyDown(with: shortcut)
     precondition(probe.pastes == 2 && probe.string == "a plain 🌊")
   }
+}
+
+@MainActor private func checkZoomedDraft(in window: NSWindow) {
+  let page = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
+  window.contentView!.addSubview(page)
+  defer { page.removeFromSuperview() }
+  let scale = 0.5 / window.backingScaleFactor
+  page.scaleUnitSquare(to: NSSize(width: scale, height: scale))
+  let frame = NSRect(x: 0, y: 101, width: 240, height: 67.5)
+  let snapped = PixelGrid(scale: 0.5).snapRect(frame, origin: frame.origin)
+  let scroll = SceneTextAreaScroll(frame: snapped)
+  page.addSubview(scroll)
+  scroll.borderType = .noBorder
+  let editor = MacAreaView(nodeId: 0, frame: .zero)
+  scroll.documentView = editor
+  editor.growingHeight = frame.height
+  editor.applyContentBox(NSEdgeInsets(), in: scroll)
+  editor.applyPlainStyle(.systemFont(ofSize: 14), .labelColor)
+  editor.applyControlledValue("One\nTwo\nThree")
+  var style = ExactSceneTextStyle()
+  style.line_height_set = 1
+  style.line_height = 22.5
+  editor.applyGrowingEditor(style)
+  window.layoutIfNeeded()
+  guard let layout = editor.textLayoutManager else { fatalError("missing draft layout") }
+  layout.ensureLayout(for: layout.documentRange)
+  precondition(layout.usageBoundsForTextContainer.height == frame.height)
+  precondition(scroll.contentSize.height == 66 && editor.frame.height == 66)
+  // During reflow the usage bounds can be empty even though the last line still overflows.
+  editor.growingHeight = frame.height - 1.0 / 64
+  layout.invalidateLayout(for: layout.documentRange)
+  editor.setFrameSize(editor.frame.size)
+  editor.scroll(NSPoint(x: 0, y: editor.bounds.height))
+  precondition(scroll.documentVisibleRect.maxY >= frame.height)
 }
 
 @MainActor private func checkFixedEditor(_ scroll: SceneTextAreaScroll, in window: NSWindow) {

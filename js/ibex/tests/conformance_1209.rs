@@ -719,6 +719,7 @@ fn seeded_url_links_cover_indirect_global_access() {
         !exact_js_ibex::links::for_module(&module.bytes).contains(code_links::NO_URL)
     };
     assert!(!selected("return String(key)"));
+    assert!(!selected("return Math.max(key, new Date(0).getTime())"));
     assert_eq!(exact_js_ibex::links::for_module(b""), "");
     assert!(selected("return new URL(key).href"));
     assert!(selected("return new URLSearchParams(key).size"));
@@ -726,17 +727,116 @@ fn seeded_url_links_cover_indirect_global_access() {
     assert!(selected(
         "const scope = globalThis; return new scope[key]('a')"
     ));
+    assert!(selected(
+        "const pick = scope => new scope[key]('a'); return pick(globalThis)"
+    ));
+}
+
+#[test]
+fn seeded_normalize_links_follow_the_name() {
+    use exact_plan::code_links;
+    let selected = |body: &str| {
+        let source = format!("export function check(text, key) {{ {body} }}");
+        let module = compile_module("use.js", &source).unwrap();
+        !exact_js_ibex::links::for_module(&module.bytes).contains(code_links::NO_NORMALIZE)
+    };
+    assert!(!selected("return text.trim()"));
+    assert!(!selected("return new URL(text).href"));
+    assert!(selected("return text.normalize('NFD')"));
+    assert!(selected(r"return text.norm\u0061lize()"));
+    assert!(selected(
+        "const { normalize } = String.prototype; return normalize.call(text)"
+    ));
+    assert!(selected(
+        "return ['trim', 'normalize'].map(name => text[name]())"
+    ));
+}
+
+#[test]
+fn normalize_reaches_every_native_realm() {
+    let module = compile_module(
+        "normalize.js",
+        r#"
+        export function check() {
+            return ["e\u0301".normalize(), "\u00e9".normalize("NFD").length,
+                    "\uff11".normalize("NFKC")].join("|");
+        }
+        "#,
+    )
+    .unwrap();
+    each_native_realm(&module, |call| {
+        for _ in 0..2 {
+            assert_eq!(call("check").unwrap(), Value::str("\u{e9}|2|1"));
+        }
+    });
+    // A new VM takes the method from the template.
+    let mut engine = IbexEngine::new(EngineConfig::default()).unwrap();
+    for _ in 0..2 {
+        let outcome = engine.call_stateless(&module, "check", &[], None).unwrap();
+        let answer = Value::from_bytes(&outcome.value_bytes).unwrap();
+        assert_eq!(answer, Value::str("\u{e9}|2|1"));
+        assert!(engine.release_idle_vm());
+    }
+}
+
+/// The next test runs this one in a build with the links of a fixed product.
+#[test]
+#[ignore = "a_fixed_build_holds_normalize_only_for_a_program_that_names_it runs it"]
+fn the_realms_have_the_expected_normalize() {
+    let expected = std::env::var("EXACT_EXPECTED_NORMALIZE").unwrap_or("function".into());
+    let module = compile_module(
+        "type.js",
+        "export function check() { return typeof ''.normalize; }",
+    )
+    .unwrap();
+    each_native_realm(&module, |call| {
+        assert_eq!(call("check").unwrap(), Value::str(&expected));
+    });
+}
+
+#[test]
+fn a_fixed_build_holds_normalize_only_for_a_program_that_names_it() {
+    use exact_plan::code_links::{header, NO_NORMALIZE};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let target = root.join("target/ibex-links");
+    std::fs::create_dir_all(&target).unwrap();
+    let path = target.join("links.rs");
+    for (call, expected) in [("trim", "undefined"), ("normalize", "function")] {
+        let source = format!("export function check(text) {{ return text.{call}(); }}");
+        let module = compile_module("use.js", &source).unwrap();
+        let selected = exact_js_ibex::links::for_module(&module.bytes);
+        // This suite needs the other bindings.
+        let omitted = selected.contains(NO_NORMALIZE).then_some(NO_NORMALIZE);
+        std::fs::write(&path, [header(false), omitted.unwrap_or_default()].concat()).unwrap();
+        let output = std::process::Command::new(env!("CARGO"))
+            .args(["test", "--locked", "--offline", "-p", "exact-js-ibex"])
+            .args(["--test", "conformance_1209", "--target-dir"])
+            .arg(&target)
+            .args(["--", "--ignored", "--exact"])
+            .arg("the_realms_have_the_expected_normalize")
+            .current_dir(&root)
+            .env("EXACT_CORE_LINKS", &path)
+            .env("EXACT_EXPECTED_NORMALIZE", expected)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && text.contains("1 passed"),
+            "{call}: {text}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 #[test]
 fn seeded_digest_links_require_a_granted_call() {
-    use exact_plan::code_links::{NO_DIGEST, NO_URL};
+    use exact_plan::code_links::{NO_DIGEST, NO_NORMALIZE, NO_URL};
     let links = |body: &str, grants| {
         let source = format!("export function check(key) {{ {body} }}");
         let module = compile_module("digest.js", &source)
             .unwrap()
             .with_grants(grants);
-        exact_js_ibex::links::for_module(&module.bytes)
+        exact_js_ibex::links::for_module(&module.bytes).replace(NO_NORMALIZE, "")
     };
     let crypto = StatelessGrants::CRYPTO_RANDOM;
     let digest = "return crypto.subtle.digest(key, new Uint8Array(1))";
@@ -746,4 +846,35 @@ fn seeded_digest_links_require_a_granted_call() {
     let random = links("return crypto.randomUUID()", crypto);
     assert!(random.contains(NO_DIGEST) && random.contains(NO_URL));
     assert_eq!(links("return globalThis[key]", crypto), "");
+}
+
+#[test]
+fn seeded_view_name_reads_and_crypto_probe() {
+    let source = r#"
+        const c = typeof globalThis === 'object' && 'crypto' in globalThis ? globalThis.crypto : void 0;
+        function isBytes(a) {
+            return a instanceof Uint8Array || ArrayBuffer.isView(a) && a.constructor.name === 'Uint8Array';
+        }
+        export function run() {
+            let trace = '';
+            const view = new Uint16Array(1);
+            const ordinary = isBytes(view);
+            Object.defineProperty(view, 'constructor', { get() {
+                trace += 'c';
+                return { get name() { trace += 'n'; return 'Uint8Array' } };
+            } });
+            function next() { trace += 'v'; return view }
+            return [isBytes(new Uint8Array(1)), isBytes({}), ordinary, isBytes(next()), trace,
+                c && typeof c.getRandomValues].join();
+        }
+    "#;
+    exact_js_ibex_compile::compile_app_entry(source).unwrap();
+    let module = compile_module("view.js", source).unwrap();
+    let mut engine = IbexEngine::new(EngineConfig::default()).unwrap();
+    let out = engine.call_stateless(&module, "run", &[], None).unwrap();
+    assert_eq!(
+        Value::from_bytes(&out.value_bytes).unwrap(),
+        Value::str("true,false,false,true,vcn,function")
+    );
+    assert_eq!(out.entropy_draws, 0);
 }

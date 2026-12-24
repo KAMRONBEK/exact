@@ -1,0 +1,10 @@
+type Reading = {
+  process: number,
+  label: string,
+}
+module:
+  requires clipboard.write
+  requires device.meter
+  async read(label: string) -> Reading
+  async hold() -> bool
+  read unit(count: number) -> string

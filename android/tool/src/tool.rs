@@ -112,6 +112,7 @@ pub fn uses_single_line_inputs(plan: &exact_plan::Plan) -> bool {
 }
 
 pub use build::build;
+pub use delivery::stage_delivery;
 pub use game::{
     build_game, build_game_with_key, game_signer, verify_bundles, verify_game_apk, GameSizes,
 };

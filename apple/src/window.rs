@@ -442,6 +442,8 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::RevealInsets(node, values) => fixed(48, node, &values.map(|v| v as u32)),
         HostCommand::ScrollBy(node, deltas) => fixed(54, node, &deltas),
         HostCommand::SetPageZoom(bits) => fixed(74, bits as u32, &[(bits >> 32) as u32]),
+        #[cfg(any(not(exact_core_product), exact_audio_reports))]
+        HostCommand::SeekAudio(node, bits) => fixed(80, node, &[bits as u32, (bits >> 32) as u32]),
         // Start, one word per scalar, then the word that opens it.
         HostCommand::OpenUrl(url) => {
             parts.reserve(url.chars().count() + 1);
@@ -687,6 +689,8 @@ macro_rules! window_entries {
 
         $crate::controller_entry!($prefix, $session, $export);
         $crate::window_entries!(@reports $prefix, $session, $export;
+            exact_session_set_split_width(route: u32, width: u32)
+                => "set_split_width", -1, None => set_split_width(route, width);
             exact_session_set_modal_bounds(modal_group: u32, width: f32, height: f32)
                 => "set_modal_bounds", 0, None => set_modal_container_bounds(modal_group, width, height);
             exact_session_set_search_selection(visit: u64, field: $crate::ContentOwnerId, active: bool)

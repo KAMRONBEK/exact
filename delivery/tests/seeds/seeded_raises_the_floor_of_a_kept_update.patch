@@ -1,0 +1,11 @@
+--- a/delivery/src/store.rs
++++ b/delivery/src/store.rs
+@@ -824,7 +824,7 @@
+         let host = crate::feature_host(&self.envelope);
+         let floor = self.bootstrap.targets_seq_floor;
+         let upgrade_targets = floor > 0
+-            && host.is_some_and(|host| host.starts_embedded)
++            && host.is_none_or(|_| true)
+             && trust.targets_seq_floor <= floor
+             && (trust.targets_seq_floor, trust.targets_sha256) != (floor, [0; 32]);
+         if upgrade_targets {

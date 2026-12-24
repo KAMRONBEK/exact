@@ -11,6 +11,8 @@ gradle -p android/hybrid/tests/material \
     --project-cache-dir "$PWD/target/android/gradle" testDebugUnitTest
 ```
 
+`MinContentTest` measures text here too, because it needs Android's own line breaker.
+
 `build.sh` always uses the stub. A host that selects the controls also needs
 these inputs:
 

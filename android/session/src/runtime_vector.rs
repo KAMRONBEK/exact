@@ -73,7 +73,7 @@ impl HwuiVectorScene {
         let mut hit_targets: Vec<HwuiHitTarget> = targets_wire
             .lines()
             .filter_map(|line| {
-                let mut p = line.splitn(5, '|');
+                let mut p = line.split('|');
                 let x = p.next()?.parse::<f32>().ok()?;
                 let y = p.next()?.parse::<f32>().ok()?;
                 let series_idx = p.next()?.parse().ok()?;

@@ -25,6 +25,9 @@ fn seeded_module_link_publishes_signing_inputs_with_the_binary_and_ipa() {
     fs::write(
         app.path().join("app.contract"),
         r#"use read from "local/barcode"
+routes nav:
+  home "/"
+  open "/open" ?source: string = ""
 component App:
   mutation answer as shape string
   action start:
@@ -84,6 +87,7 @@ component App:
                     }
                     Ok(())
                 }),
+                icons: None,
                 prepare_signer: None,
                 archive: Some(&|bundle, dest| {
                     assert_eq!(
@@ -148,6 +152,43 @@ component App:
     .unwrap();
     let plain = run().unwrap();
     assert!(!plain.classification.entitlements.contains("applesignin"));
+    let key = "com.apple.developer.healthkit";
+    manifest["grants"] = serde_json::json!([
+        "device.health-read",
+        "device.health-write",
+        "device.photos-add"
+    ]);
+    manifest["apple"] = serde_json::json!({"permissions":{
+        "NSHealthShareUsageDescription":"Read workouts.",
+        "NSHealthUpdateUsageDescription":"Save workouts.",
+        "NSPhotoLibraryAddUsageDescription":"Save a photo."
+    }});
+    fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    for (required, health) in [
+        ("device.health-read", true),
+        ("device.health-write", true),
+        ("device.health-read\n  requires device.health-write", true),
+        ("device.photos-add", false),
+    ] {
+        fs::write(
+            module.join("module.contract"),
+            format!("module:\n  requires {required}\n  async read() -> string\n"),
+        )
+        .unwrap();
+        let result = run().unwrap();
+        let xml = fs::read_to_string(result.entitlements_path).unwrap();
+        let product: serde_json::Value =
+            serde_json::from_slice(&fs::read(result.product_path).unwrap()).unwrap();
+        assert_eq!(
+            xml.contains(&format!("<key>{key}</key><true/>")),
+            health,
+            "{required}"
+        );
+        assert_eq!(
+            product["signing_inputs"]["entitlements"].get(key),
+            health.then_some(&serde_json::Value::Bool(true))
+        );
+    }
     fs::create_dir(app.path().join("worlds")).unwrap();
     assert!(run().is_err());
     assert_eq!(fs::read(&path).unwrap(), b"receipt");
@@ -193,7 +234,18 @@ fn development_plan(
     sdk: SdkTarget,
     manifest: serde_json::Value,
 ) -> exact_apple_stamp::classify::PlanClassification {
-    write_hello_app(app, manifest);
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"routes nav:
+  home "/"
+  open "/open" ?source: string = ""
+component App:
+  view:
+    text top(nav).name
+"#,
+    )
+    .unwrap();
     classify(&ClassifyRequest {
         app_dir: app,
         sdk,
@@ -224,7 +276,7 @@ fn seeded_protocol_handler_selects_a_link_without_a_provider_or_clipboard() {
                     "app": {"id": "org.example.diary", "name": "Diary"},
                     "protocol_handlers": [{
                         "protocol": scheme,
-                        "url": "/open?source=%s",
+                        "url": if link { "/open?source=%s" } else { "/unstaged?url=%s" },
                         "distribution_only": distribution_only
                     }]
                 }),
@@ -636,4 +688,45 @@ fn restamping_publishes_bundle_and_receipts_after_signing_succeeds() {
     let receipt: serde_json::Value =
         serde_json::from_slice(&fs::read(signed.product_path).unwrap()).unwrap();
     assert_eq!(receipt["signed"], true);
+}
+
+#[test]
+fn alternate_icons_need_xcode_and_a_catalog_compiler() {
+    with_template(SdkTarget::Device, |template, _| {
+        let app = TempDir::new().unwrap();
+        let mut image = resvg::tiny_skia::Pixmap::new(1024, 1024).unwrap();
+        image.fill(resvg::tiny_skia::Color::WHITE);
+        image.save_png(app.path().join("icon.png")).unwrap();
+        write_hello_app(
+            app.path(),
+            serde_json::json!({
+                "app":{"id":"org.example.icons","name":"Food"},
+                "icons":[{"src":"icon.png"}],
+                "alternate_icons":[{"name":"Alt","icons":[{"src":"icon.png"}]}]
+            }),
+        );
+        for (host_target, has_xcode) in [
+            (Target::LinuxX64, true),
+            (Target::MacArm64, true),
+            (Target::MacArm64, false),
+        ] {
+            let req = StampRequest {
+                app_dir: app.path(),
+                host_target,
+                host_env: HostEnvironment {
+                    has_xcode,
+                    ..Default::default()
+                },
+                ..*template
+            };
+            let err = stamp(&req, |_| {}).unwrap_err();
+            assert_eq!(err.code, "stamp.not-stampable");
+            assert!(err.message.contains("alternate_icons") && err.message.contains("Xcode"));
+            assert_eq!(
+                err.message.contains("icon_compiler_required"),
+                host_target != Target::MacArm64 || !has_xcode,
+                "{err}"
+            );
+        }
+    });
 }

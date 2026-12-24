@@ -166,6 +166,7 @@ final class SessionView: UIView {
   var views: [UInt32: UIView] = [:]
   var layers: [UInt32: CALayer] = [:]
   func controlFace(_ id: UInt32) { buttonFace(id) }
+  func fittedCorners(_ id: UInt32) -> [CGFloat]? { nil }
   func platformFont(_ id: UInt32) -> UIFont { .preferredFont(forTextStyle: .body) }
   func clip(_ id: UInt32, _ view: UIView) {}
   func paintChildren(_ id: UInt32, in snapshot: Snapshot) -> [UInt32] { snapshot.children(id) }

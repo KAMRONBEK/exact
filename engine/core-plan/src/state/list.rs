@@ -30,6 +30,7 @@ pub use placement::{PIXEL as PLACEMENT_PIXEL, PLACES};
 mod render;
 #[cfg(any(not(exact_core_product), exact_list_selection))]
 mod selection;
+mod tall;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Child {
@@ -52,6 +53,7 @@ struct RowFacts {
 pub(crate) struct List {
     site: Rc<SoleSite>,
     options: Options,
+    following_top: Option<f64>,
     #[cfg(not(exact_core_product))]
     keep_initial_page: bool,
     items: Rc<Vec<Keyed>>,
@@ -114,6 +116,8 @@ pub(crate) struct List {
     nearby_images: core::cell::OnceCell<bool>,
     /// A clipped buffer or a jump may keep adjacent mounted rows.
     retain_rows: bool,
+    /// A tall row kept past its window until a row enters.
+    passed: Option<usize>,
     #[cfg(test)]
     whole_invalidations: u64,
 }
@@ -481,11 +485,12 @@ impl List {
         live: &mut Instances<Value>,
         limit: usize,
     ) -> Result<(Vec<Node<Value>>, Self), Trap> {
+        let parent = p.regions[site.region as usize]
+            .parent
+            .ok_or(Trap::Malformed { pc: 0 })?;
         let options = Options::read(
             p,
-            p.regions[site.region as usize]
-                .parent
-                .ok_or(Trap::Malformed { pc: 0 })?,
+            parent,
             crate::AdmissionHost::CURRENT,
             crate::lists::Follow::Mount(program.bodies),
         )
@@ -493,6 +498,7 @@ impl List {
         let index = SizeIndex::new(options.estimate).map_err(corrupt)?;
         let placement = placement::Placement::new(&options);
         let mut list = List {
+            following_top: crate::lists::cells::section_top(program.program, parent),
             site,
             options,
             #[cfg(not(exact_core_product))]
@@ -534,6 +540,7 @@ impl List {
             lead_mult: [1.0, 1.0],
             nearby_images: Default::default(),
             retain_rows: false,
+            passed: None,
             #[cfg(test)]
             whole_invalidations: 0,
         };
@@ -642,6 +649,7 @@ impl List {
         if subject_changed || body_changed {
             next.quiet_origin = None;
             next.retain_rows = false;
+            next.passed = None;
         }
         let index_turn = (subject_changed || body_changed).then(|| IndexTurn::arm(self));
         let work = if subject_changed {
@@ -877,6 +885,9 @@ impl List {
                     || front && (program.positions || !self.measured_reads.rows.is_empty())
                 {
                     self.invalidate(&mut index).map_err(corrupt)?;
+                } else if count > 0 && self.changed_opening(old_start, new_start) {
+                    self.invalidate_row(&mut index, &self.row(new_start).identity)
+                        .map_err(corrupt)?;
                 }
                 if let (Some(anchor), Some((port, ..))) = (anchor, self.port) {
                     let resolve = |i: usize| (count > 0).then(|| new_start + (i - old_start));
@@ -959,7 +970,9 @@ impl List {
         } else if !summary.survived_measured.is_empty() {
             for (old_idx, new_idx) in summary.survived_measured {
                 let old = self.row(old_idx);
-                if !exact_core_eval::equivalent(&old.item, &items[new_idx].item) {
+                if self.changed_opening(old_idx, new_idx)
+                    || !exact_core_eval::equivalent(&old.item, &items[new_idx].item)
+                {
                     self.invalidate_row(&mut index, &old.identity)
                         .map_err(corrupt)?;
                     if prefix_same {
@@ -1034,6 +1047,9 @@ impl List {
             None => (vec![initial.clone()], initial),
             Some((port, ..)) => {
                 let mut window = self.row_window(&index, port).map_err(corrupt)?;
+                if let Some(row) = self.passed.filter(|_| tall::ROWS) {
+                    index.cover(&mut window, row..row + 1);
+                }
                 if let Some(at) = self.deferred_offset() {
                     let band = index.host_band(at, port).map_err(corrupt)?;
                     host = index.cover(&mut window, band);
@@ -1188,6 +1204,7 @@ impl List {
                         (self.compare_unchanged && !self.fresh.is_empty()).then(|| self.row(b))
                     });
                     a != b && program.positions
+                        || self.changed_opening(a, b)
                         || incoming.is_some_and(|row| {
                             #[cfg(debug_assertions)]
                             {
@@ -1437,6 +1454,22 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             return None;
         }
         self.state.as_ref()?.region.as_ref()?.windows()
+    }
+
+    /// A live scroll mounts rows at the input sample even when it has no listener.
+    #[inline]
+    pub fn measure_window_at(
+        &mut self,
+        id: SlotId,
+        offset: f64,
+        target: crate::lists::WindowTarget,
+        now: Option<f64>,
+    ) -> Result<WindowFeedback, ActionError> {
+        if now.is_none() {
+            return self.measure_window(id, offset, target);
+        }
+        let missing = ActionError::Event(EventError::UnknownTarget(id));
+        self.sampled(now, missing, |s| s.measure_window(id, offset, target))
     }
 
     pub fn shown_target(

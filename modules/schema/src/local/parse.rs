@@ -205,7 +205,7 @@ fn member(schema: &mut ModuleSchema, line: &str) -> Result<Option<String>, Strin
         .split_once(' ')
         .ok_or("expected a module member with a name")?;
     let name = match kind {
-        "async" | "present" => {
+        "async" | "present" | "read" => {
             let (name, args, end) = signature(text)?;
             let ret = end
                 .strip_prefix("->")
@@ -223,6 +223,7 @@ fn member(schema: &mut ModuleSchema, line: &str) -> Result<Option<String>, Strin
                     ExecutionAffinity::Pool
                 },
                 requires_foreground: main,
+                read_only: kind == "read",
                 requires_user_activation: main,
                 contention: ContentionPolicy::Busy,
                 sync_from_owner: false,
@@ -241,16 +242,30 @@ fn member(schema: &mut ModuleSchema, line: &str) -> Result<Option<String>, Strin
             let (decl, mode) = text
                 .rsplit_once(' ')
                 .ok_or("stream needs a delivery policy")?;
-            let f = single(decl)?;
+            let (field, args) = if decl.contains('(') {
+                let (name, args, end) = signature(decl)?;
+                let ty = end
+                    .strip_prefix(':')
+                    .ok_or("expected : and a stream item type")?;
+                if args.is_empty() {
+                    return Err(format!(
+                        "omit () for a parameterless stream: stream {name}:{ty} {mode}"
+                    ));
+                }
+                (single(&format!("{name}:{ty}"))?, args)
+            } else {
+                (single(decl)?, Vec::new())
+            };
             schema.streams.push(StreamDecl {
-                name: f.name.clone(),
+                name: field.name.clone(),
                 slice: "core".into(),
-                item: f.ty,
+                args,
+                item: field.ty,
                 contract: stream_mode(mode)?,
                 grants: vec![],
                 doc: String::new(),
             });
-            return Ok(Some(f.name));
+            return Ok(Some(field.name));
         }
         "value" => {
             let f = single(text)?;
@@ -279,6 +294,9 @@ fn member(schema: &mut ModuleSchema, line: &str) -> Result<Option<String>, Strin
             tag
         }
         "requires" => {
+            if text == apple::PUSH {
+                return Err(apple::NO_PUSH.into());
+            }
             if text.is_empty() || !text.split('.').all(|s| is_slug(s) || is_ident(s)) {
                 return Err("expected a capability name".into());
             }

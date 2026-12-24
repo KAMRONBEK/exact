@@ -2,6 +2,8 @@
   "magic_ascii": "EXKA",
   "magic_bytes": [69, 88, 75, 65],
   "version": 1,
+  "timeline_version": 2,
+  "max_linear_stops": 64,
   "max_anims": 8,
   "max_stops": 32,
   "max_direction": 3,
@@ -33,7 +35,18 @@
     "ease_in",
     "ease_out",
     "ease_in_out",
-    "cubic_bezier"
+    "cubic_bezier",
+    "piecewise_linear"
+  ],
+  "timeline": [
+    ["source", "u32"],
+    ["consumer", "u32"],
+    ["horizontal", "u8"],
+    ["percent_mask", "u8"],
+    ["start", "f32"],
+    ["end", "f32"],
+    ["scope_count", "u16"],
+    ["scope", "u32[scope_count]"]
   ],
   "header": {
     "bytes": 7,

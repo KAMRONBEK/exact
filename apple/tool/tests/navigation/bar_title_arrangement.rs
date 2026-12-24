@@ -11,7 +11,7 @@ pub(crate) fn verify(
     compile_swift: impl Fn(&[&Path], &[&str], &Path),
     run_on_sim: impl Fn(&Path) -> std::process::Output,
 ) {
-    let arr_host = fs::read_to_string(repo_root.join("apple/swift/ArrangementHost.swift")).unwrap();
+    let arr_host = fs::read_to_string(repo_root.join("apple/panes/ArrangementHost.swift")).unwrap();
     assert_eq!(
         arr_host
             .matches("syncArrangementTitle(host, owner,")

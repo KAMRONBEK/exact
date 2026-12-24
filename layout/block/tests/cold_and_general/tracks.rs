@@ -457,3 +457,69 @@ fn an_image_over_rows_with_a_fixed_maximum_leaves_their_heights() {
         ],
     );
 }
+
+/// Repeated columns are counted against the width that a height limit gives through the ratio,
+/// also where a flex column fits the grid's own width. The numbers are Chromium's and Firefox's.
+#[test]
+fn a_height_limit_counts_repeated_columns_through_a_ratio() {
+    let auto = LengthValue::Auto;
+    for (min, max, width) in [
+        (auto, px(50.), 80.),
+        (px(50.), auto, 120.),
+        (px(30.), px(50.), 80.),
+    ] {
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        column.align_items = AlignItems::FlexStart;
+        let mut grid = style(Display::Grid);
+        grid.aspect_ratio = Some(AspectRatio::new(2., 1.));
+        grid.min_size[1] = min;
+        grid.max_size[1] = max;
+        grid.grid_container.auto_repeat[0] = Some(GridAutoRepeat {
+            at: 0,
+            tracks: vec![GridTrackSize::Length(px(40.))],
+            fit: false,
+        });
+        assert_boxes(
+            node(column, vec![node(grid, vec![])]),
+            &[[0., 0., 320., width / 2.], [0., 0., width, width / 2.]],
+        );
+    }
+}
+
+/// An image that a flex row stretches takes its width from the row's height, which a percentage
+/// changes once the grid's rows are sized. The numbers are Chromium's and Firefox's.
+#[test]
+fn a_column_holds_an_image_at_the_height_its_row_has_in_the_end() {
+    let percent = LengthValue::Percent;
+    for (grid_height, [height, min, max], used) in [
+        (
+            LengthValue::Auto,
+            [px(200.), LengthValue::Auto, percent(0.25)],
+            [320., 50.],
+        ),
+        (
+            px(200.),
+            [px(10.), percent(0.875), LengthValue::Auto],
+            [350., 175.],
+        ),
+    ] {
+        let mut grid = style(Display::Grid);
+        grid.size[1] = grid_height;
+        let mut row = style(Display::Flex);
+        row.size[1] = height;
+        row.min_size[1] = min;
+        row.max_size[1] = max;
+        let mut picture = image(style(Display::Block));
+        // Only the image's own size has the ratio, as in an app.
+        picture.0.aspect_ratio = None;
+        assert_boxes(
+            node(grid, vec![node(row, vec![picture])]),
+            &[
+                [0., 0., 320., 200.],
+                [0., 0., used[0], used[1]],
+                [0., 0., used[1] * 2., used[1]],
+            ],
+        );
+    }
+}

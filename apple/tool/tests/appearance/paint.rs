@@ -298,6 +298,7 @@ fn shaped_search_match_loses_its_highlight_when_only_the_background_changes() ->
       text "Control" text-wrap="balance"
       text testId="runs" font-size=20:
         text "Café "
+        text "longer than every shown run" display="none"
         text "Match" background-color=(stage == 0 ? "#ffdd00" : "transparent")
         text " Three"
       button press=advance:

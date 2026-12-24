@@ -64,8 +64,11 @@ pub(super) fn infer_call(
     scope: &Scope,
     shapes: &Shapes,
 ) -> Result<Ty, TypeError> {
-    if name == contract_syntax::COMPOSITE_KEY {
-        // Written by the parser, never authored: its two fields, made one text.
+    if matches!(
+        name,
+        contract_syntax::COMPOSITE_KEY | contract_syntax::LOCAL_ID_KEY
+    ) {
+        // Compiler-generated key expressions always produce text.
         for arg in args {
             crate::infer(arg, scope, shapes)?;
         }
@@ -130,6 +133,13 @@ pub(super) fn infer_call(
         }
         return Ok(ret.clone());
     }
+    if name == "localId" {
+        return err(
+            "type-argument",
+            r#"Declare a private target with `derive fieldID = localId("field")`, then use `id=fieldID` and `focus(fieldID)` in that component."#,
+            span,
+        );
+    }
     if let Some(f) = Stdlib::from_name(name).filter(|f| lists::is_list_op(*f)) {
         lists::infer_call(f, args, span, scope, shapes)
     } else if let Some(f) = Stdlib::from_name(name) {
@@ -162,13 +172,13 @@ pub(super) fn infer_call(
             // than listing ISO 4217 currency codes.
             let range = spec.rsplit(" | ").next().and_then(|r| r.split_once("..="));
             if let (true, Some(range)) = (spec.starts_with('"'), range) {
-                let decimal_style = f == Stdlib::FormatNumber
+                let fraction_style = f == Stdlib::FormatNumber
                     && i == 2
-                    && matches!(args.get(1), Some(Expr::Str(s, _)) if s == "decimal");
+                    && matches!(args.get(1), Some(Expr::Str(s, _)) if s == "decimal" || s == "percent");
                 let no_third_arg_style = f == Stdlib::FormatNumber
                     && i == 2
-                    && matches!(args.get(1), Some(Expr::Str(s, _)) if s == "compact" || s == "percent");
-                if decimal_style {
+                    && matches!(args.get(1), Some(Expr::Str(s, _)) if s == "compact");
+                if fraction_style {
                     if let Expr::Str(..) = arg {
                         literals::currency_code(args, span)?;
                     }

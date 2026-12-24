@@ -1,0 +1,29 @@
+component App:
+  state names = ["z"]
+  state fired = ""
+  action add:
+    names = ["z", "a"]
+  action swap:
+    names = ["a", "z"]
+  action drop:
+    names = ["a"]
+  action log(name: string):
+    fired = fired + name
+  view:
+    column:
+      button "Add" press=add testId="add"
+      button "Swap" press=swap testId="swap"
+      button "Drop" press=drop testId="drop"
+      text fired testId="log"
+      for name in names key=name:
+        Avatar(name=name, report=log)
+
+component Avatar(name: string, report: action(string)):
+  state late = false
+  task fallback mount:
+    after(600, show)
+  action show:
+    late = true
+    report(name)
+  view:
+    text (late ? name : "-") testId=name

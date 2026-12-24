@@ -1090,6 +1090,7 @@ final class RowRecycleChecks: NSObject {
       if inner.isDecelerating && inner.contentOffset.x > 20 {
         evidence["beforeDecelerating"] = true
         evidence["beforeOffsetX"] = Double(inner.contentOffset.x)
+        evidence["beforeInsetRight"] = Double(inner.contentInset.right)
         stage = 3
         settleTicks = 0
         scroll.setContentOffset(CGPoint(x: 0, y: 53 * 32), animated: false)
@@ -1123,6 +1124,9 @@ final class RowRecycleChecks: NSObject {
       if inner.isDecelerating { failures.append("inner scroller still decelerating after recycle") }
       if abs(inner.contentOffset.x) > 0.5 {
         failures.append("inner scroller retained offset \(inner.contentOffset.x)")
+      }
+      if evidence["beforeInsetRight"] as? Double != 12 || inner.contentInset.right != 12 {
+        failures.append("inner scroller has right inset \(inner.contentInset.right), not 12")
       }
       if !nonzero.isEmpty {
         failures.append("old deceleration reported nonzero offsets under new ID: \(nonzero)")

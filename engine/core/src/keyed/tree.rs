@@ -689,6 +689,21 @@ fn publish_from<V: Clone>(
         return Ok(());
     }
     let old = Some(previous.fields(id)).filter(|f| !f.is_empty());
+    // Regional mounts have no static layout program to carry the container rule.
+    #[cfg(not(exact_core_product))]
+    if old.is_none()
+        && turn.baked.is_some_and(|b| {
+            turn.declaration(id)
+                .is_some_and(|site| b.contains_fixed(site))
+        })
+    {
+        use crate::style_ir::{StyleOperand, StylePropId, StyleValue};
+        turn.set_style_value(
+            id,
+            StylePropId::FIXED_CONTAINER,
+            Some(StyleOperand::Implied(StyleValue::Keyword(1))),
+        )?;
+    }
     let style = |field: Field| matches!(field, Field::Style(..) | Field::Border { .. });
     for run in fields
         .get(start..)

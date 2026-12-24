@@ -293,7 +293,8 @@ impl ColdContext<'_> {
         })
     }
 
-    /// Lays out a child through its solver's cold path, and returns its run.
+    /// Lays out a child through its solver's cold path, and returns its run. `used` is as in
+    /// [`Self::try_answer`].
     #[inline(always)]
     pub fn ask_child(
         &mut self,
@@ -301,11 +302,12 @@ impl ColdContext<'_> {
         (node, info): (NodeKey, &NodeInfo<'_>),
         space: ConstraintSpace,
         prev: Option<FragmentId>,
+        used: u8,
         budget: &mut Budget,
     ) -> Option<(FragmentId, u64)> {
         let solver = info.style.display.child_solver();
         let question = QuestionKind::Layout(space);
-        match self.try_answer(solver, &question, &ctx.cold_child(node), prev, budget)? {
+        match self.try_answer(solver, &question, &ctx.cold_child(node), prev, used, budget)? {
             Ok(FrameAnswer::Layout(id)) => Some((id, self.last_serial())),
             _ => None,
         }
@@ -328,7 +330,7 @@ impl ColdContext<'_> {
             Ok((id, in_slot)) => return Some((id, 0, in_slot)),
             Err(earlier) => earlier,
         };
-        let (id, run) = self.ask_child(ctx, child, space, prev.or(earlier), budget)?;
+        let (id, run) = self.ask_child(ctx, child, space, prev.or(earlier), 0, budget)?;
         Some((id, run, false))
     }
 }

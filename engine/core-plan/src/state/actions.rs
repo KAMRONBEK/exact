@@ -1,6 +1,21 @@
 //! Evaluate an action against the committed snapshot and stage its intents together.
 use super::*;
 
+/// Contract MouseEvent fields in declaration order. A non-pointer press uses zeroes.
+pub fn mouse_record(flags: u8, x: f64, y: f64, detail: f64, offset: [f64; 2]) -> Value {
+    Value::record(vec![
+        Value::Bool(flags & 1 != 0),
+        Value::Bool(flags & 2 != 0),
+        Value::Bool(flags & 4 != 0),
+        Value::Bool(flags & 8 != 0),
+        Value::Number(x),
+        Value::Number(y),
+        Value::Number(detail),
+        Value::Number(offset[0]),
+        Value::Number(offset[1]),
+    ])
+}
+
 /// Follow each binding out to its caller and evaluate its curried arguments there.
 /// The resolved action runs in the final caller's context (LLP 1243.002 D2).
 pub(super) fn resolve_action_prop<const DATA: bool, const SELECT: u32>(
@@ -65,7 +80,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
         let (action, mut args, context) = self.invocation(target, EventKind::Press, None)?;
         if args.len() < self.plan.action(action).params.len as usize {
-            args.push(mouse().unwrap_or_else(|| mouse_record(0, 0., 0., 0.)));
+            args.push(mouse().unwrap_or_else(|| mouse_record(0, 0., 0., 0., [0.; 2])));
         }
         Ok((action, args, context))
     }
@@ -132,8 +147,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let before = s.commands().len();
             let changed = s.invoke(action, &args, context, |_, _| Ok(()))?;
             #[cfg(exact_host_appkit)]
-            if kind == EventKind::Wheel {
-                // AppKit applied the veto at hit testing. Only this turn's veto is spent.
+            if kind == EventKind::Wheel
+                || (crate::PARAGRAPH_MENUS && kind == EventKind::Contextmenu)
+            {
+                // AppKit already applied the veto. Only this turn's veto is spent.
                 s.state
                     .as_mut()
                     .unwrap()

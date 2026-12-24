@@ -13,7 +13,7 @@ export function implementation({root}) {
       let destination;
       try { destination = new URL(url); }
       catch { throw Error("InvalidURL"); }
-      if (win.document.hidden || win.navigator.userActivation?.isActive === false) throw Error("Unavailable");
+      if (!win || win.document.hidden || win.navigator.userActivation?.isActive === false) throw Error("Unavailable");
       // Keep a handle to observe closure, but never expose the app to the destination.
       const tab = win.open("about:blank", "_blank");
       if (!tab) throw Error("Unavailable");

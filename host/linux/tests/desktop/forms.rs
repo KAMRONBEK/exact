@@ -410,3 +410,16 @@ fn seeded_file_input_uses_commands_without_granting_a_network_origin() {
         }
     }
 }
+
+#[test]
+fn a_label_selects_the_presenter_that_forwards_clicks_to_the_field() {
+    let root = tempfile::tempdir().unwrap();
+    for field in ["input", "textarea"] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    label:\n      text \"Name\"\n      {field}\n"
+        ))
+        .unwrap();
+        let app = describe(root.path(), &plan, false).unwrap();
+        assert_eq!(app.provider(&plan), Provider::Commands, "{field}");
+    }
+}

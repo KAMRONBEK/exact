@@ -6,8 +6,11 @@ pub(crate) fn runs(text: &str, style: &ComputedStyle) -> Vec<OwnedTextRun> {
     let mut runs = styled(exact_markdown::pieces(text), style);
     // Clearing the runs restores the source. A lone opening fence displays nothing.
     if runs.is_empty() {
+        let font = font_size(LayoutKind::Text, style);
         runs.push(OwnedTextRun {
-            size: font_size(LayoutKind::Text, style).points().max(1.0),
+            size: font.points().max(1.0),
+            weight: font.weight,
+            leading: font.leading(),
             ..Default::default()
         });
     }
@@ -43,6 +46,7 @@ fn styled(pieces: Vec<exact_markdown::Piece>, style: &ComputedStyle) -> Vec<Owne
                 leading: font.leading(),
                 whitespace,
                 letter_spacing: f32::from_bits(typography.spacing),
+                overflow_wrap: typography.overflow_wrap,
                 decorations: decorations | if piece.strike { 2 } else { 0 },
                 color_rgba: 0,
             }

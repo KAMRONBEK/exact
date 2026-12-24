@@ -33,6 +33,14 @@ pub const RUN: &str = "runFixture";
 #[derive(Clone, Debug, Deserialize)]
 pub struct Matrix {
     pub bundle: Vec<Fixture>,
+    pub release: Vec<Release>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Release {
+    pub name: String,
+    pub input: String,
+    pub answer: Json,
 }
 
 #[derive(Clone, Debug, Deserialize)]

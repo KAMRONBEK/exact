@@ -6,6 +6,8 @@ mod gesture_motion;
 mod held_translation;
 #[path = "probe_round3.rs"]
 mod round3;
+#[path = "scroll_timeline.rs"]
+mod scroll_timeline;
 
 use super::repo_root;
 use exact_apple_tool::simulator::Simulator;
@@ -73,6 +75,7 @@ fn anim_op(
 }
 
 pub(crate) fn run_ios_simulator_motion_host_probe() {
+    let timeline_checks = scroll_timeline::checks();
     let gesture_input = gesture::swift();
     let gesture_hooks = include_str!("../../../motion/GestureMotion.swift");
     let gesture_checks = gesture_motion::checks();
@@ -635,7 +638,10 @@ final class DeferredView: UIView {{
 }}
 
 @MainActor
-final class SessionView: UIView {{
+final class SessionView: UIView, UIScrollViewDelegate {{
+  func scrollViewDidScroll(_ scroll: UIScrollView) {{
+    scrollTimelineMotionHook(self, UInt32(clamping: scroll.tag), scroll)
+  }}
   var snapshot: Snapshot?
   var views: [UInt32: UIView] = [:]
   var layers: [UInt32: CALayer] = [:]
@@ -1357,6 +1363,7 @@ func runProbe() {{
 {round3_checks}
   checkExitSnapshots(session, snap, exitWire, exitBgWire)
 
+{timeline_checks}
   // Clean detach releases host and removes all active ghosts.
   MotionHost.detach(from: session)
   check(MotionHost.attached(to: session) == nil, "detaching must release MotionHost")
@@ -1407,6 +1414,10 @@ MainActor.assumeIsolated {{ runProbe() }}
             wire_swift.to_str().unwrap(),
             repo_root()
                 .join("apple/motion/KeyframeTracks.swift")
+                .to_str()
+                .unwrap(),
+            repo_root()
+                .join("apple/motion/ScrollTimelines.swift")
                 .to_str()
                 .unwrap(),
             motion_host.to_str().unwrap(),

@@ -765,6 +765,7 @@ Every lit-3D feature is opt-in so a game pays only for what it enables:
 - **Surface effects without patterns.** The `light_deck` example uses `solids.effects_without_patterns()` for clearcoat. This call selects the same shader and bake key as `solids.effects()` with no patterned materials. Registration panics if any of that producer's materials has a pattern other than `SurfacePattern::None`.
 
   To let the linker omit the pattern library, use `effects_without_patterns()` in place of `effects()` on every `Solids` producer that needs surface effects. Call it before `solids.translucency()` or `solids.dither_discard(...)`. Either enables pattern support if called first.
+- **Custom surface shaders (`solids.surface::<S>(&[material], textures)`):** implement `SurfaceShader` for `S` and define `fn surface(p: SurfaceInput, s: Surface) -> Surface` in its `WGSL` constant to change the linear albedo, world normal and roughness of the listed opaque `Shape` materials before lighting. Register the materials with `solids.material(...)` first, then call `surface` at most once per `Solids` producer, before `renderer.add(solids)`. Pass up to two linear RGBA8 `SurfaceTexture` values, which the shader reads as `surface_tex0` and `surface_tex1` in order. Sample them with `textureSampleGrad` and `surface_sampler`. Take the `vec2f` gradients from the same components of `p.dx` and `p.dy` as the texture coordinates, with the same scale (for example, `p.world.xz`, `p.dx.xz` and `p.dy.xz`). Return a unit normal, or `s` to leave a pixel unchanged.
 - **Beveled, architectural & organic `Shape` builders:** `Shape::beveled_cuboid` (edges catch sun specular highlights), `Shape::arch`, `Shape::gable_roof`, `Shape::wedge`, `Shape::extrude_polygon`, `Shape::lathe`, `Shape::heightfield`, `Shape::grass_tuft` (baked root-to-tip AO ready for `.sway(...)` + `.translucency(...)`), `Shape::boulder` (deterministic displaced icosphere rock), `Shape::canopy` (multi-lobe organic foliage crown with upward-biased normals and interior-to-crown AO), and `Shape::ribbon` (miter-bevel-capped swept path ribbon for streams, roads, and banners).
 - **Sky clouds, atmosphere & foliage translucency:** `Atmosphere::clouds = [coverage, softness, drift_speed, scale]` draws sunlit drifting clouds on the sky dome and reflects them in water and glossy surfaces (enabled automatically on `Lighting` presets). Combine with `Material::grid`, `Material::clearcoat`, `Material::sway`, `Material::rim`, `Material::surface_fx(SurfaceEffect::{Gold, Rainbow, Shocked})`, `solids.translucency()` + `Material::translucency(0.0..=1.0)` for backlit foliage/grass, and `solids.dither_discard(false)` to retain hardware early-Z / HSR on opaque surfaces.
 - **Image-based lighting (`solids.ibl(map)`):** load an HDRI sky & GGX specular reflection map with `EnvironmentMap::from_bytes(bytes)?`.
@@ -1270,6 +1271,24 @@ Choose a pixel inside the expected parcel at the held viewport size. Check the c
 `held::run` returns the pixels in memory. Borrow them with `as_deref()` so `held::write` can still use `drawn` to write `delivery.png` in the current folder. Omit `held::write` if you only want to check the pixels. It also writes the files for `--report`, `--frames` and `--save`. The command line calls it after every held run.
 
 On Linux, “no adapter” can mean the Vulkan loader or driver is missing from the process's search path. An existing software Vulkan installation also works headlessly. Put its loader directory on `LD_LIBRARY_PATH` and point `VK_ICD_FILENAMES` at its ICD JSON for the run.
+
+## Time GPU passes in a held run
+
+To time the GPU passes in a native held run, add `--gpu-timings` to `--report` without `--window`. From the repository root, this draws Baths twice at tick 1 and captures tick 2.
+
+```sh
+printf '1 draw 0.25\n1 draw 0.75\n' > draws.txt
+cargo run --manifest-path game/Cargo.toml -p exact-game-greybox --example baths -- \
+  --held --ticks 2 --input draws.txt --report shot.json --gpu-timings --screenshot shot.png
+```
+
+Each `frames[]` entry pairs its tick, phase and digest with `gpu_timings`. Identify the work by `generation` and `submission`. Each pass has a number (`pass`), a `name` and a duration in `nanos`. Names can repeat. Full-screen effects use the fragment entry point and include the scratch target for multi-resolution steps.
+
+On Apple GPUs, wgpu times each render pass from the start of vertex processing to the end of fragment processing. These intervals can overlap. Compare the same pass across runs, since adding durations can double-count shared time.
+
+A null duration has a `status`. `unsupported` means the device ran without timestamp queries, `unavailable` means it returned no usable duration, and `missing` means the reply had not arrived by capture. When all eight wgpu timing slots are busy, the next draw continues with `unavailable` durations.
+
+The host polls normally between captures, without extra screenshots or waits. At capture it allows up to 100 ms for outstanding work after the pixels arrive. Timing adds GPU work and report storage proportional to the passes drawn. Pass durations exclude simulation, display pacing and screenshot readback.
 
 ## Ship a Mac game
 

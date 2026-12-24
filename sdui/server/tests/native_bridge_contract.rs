@@ -125,8 +125,8 @@ fn c_header_rust_ffi_and_swift_bridge_are_in_1_to_1_symbol_parity() {
 
     assert_eq!(
         header_syms.len(),
-        28,
-        "expected 28 exact_sdui_* C-ABI entry points"
+        29,
+        "expected 29 exact_sdui_* C-ABI entry points"
     );
     check_symbol_parity(&header_syms, &ffi_syms).expect("exact_sdui.h <-> ffi.rs");
     check_symbol_parity(&header_syms, &swift_syms).expect("exact_sdui.h <-> SduiBridge.swift");
@@ -157,8 +157,8 @@ fn kotlin_bridge_and_rust_jni_are_in_1_to_1_symbol_parity() {
 
     assert_eq!(
         kotlin_natives.len(),
-        28,
-        "expected 28 ExactSduiBridge JNI methods"
+        29,
+        "expected 29 ExactSduiBridge JNI methods"
     );
     check_symbol_parity(&kotlin_natives, &jni_exports).expect("ExactSduiBridge.kt <-> jni.rs");
     check_symbol_parity(&kotlin_natives, &java_natives)
@@ -489,6 +489,19 @@ fn generate_native_ui_fixtures(dir: &Path) {
         .expect("sealed math/diagram Skeleton");
     fs::write(dir.join("widget_math_diag.x3wd"), &math_diag_skel.bytes).unwrap();
 
+    // The three-day series runs right to left so sorting for scrubbing would reverse its data.
+    let chart = r#"
+{"op":"init","id":"reading","title":"Reading"}
+{"op":"cell","id":"days","kind":"number","value":2}
+{"op":"cell","id":"count","kind":"number","value":20}
+{"op":"series","id":"minutes","var":"day","from":1,"to":"days","max":3,"x":"days == 3 ? 4 - day : day","y":"day == 2 ? count : day * 10"}
+{"op":"node","id":"plot","parent":"root","kind":"chart","mark":"line","series":"minutes"}
+{"op":"done"}
+"#;
+    let (frames, degraded) = JsonlCompiler::compile_document(chart).unwrap();
+    assert_eq!(degraded, 0);
+    fs::write(dir.join("reading.x3wd"), &frames[frames.len() - 2].bytes).unwrap();
+
     // 4 & 5. remote_island_a.x3rs and remote_island_b.x3rs (same nodeIdx=1, different island!)
     let mk_remote = |skel_id: u64, comp: &str, slot: &str| -> Vec<u8> {
         let init = encode_frame(
@@ -595,8 +608,8 @@ fn native_ui_reconciliation_fixtures_and_optional_device_suites_pass() {
         exact_sdui_copy_arena_leaf_scene, exact_sdui_copy_arena_projected_scene_bin,
         exact_sdui_deliver_x3rs_stream, exact_sdui_host_create, exact_sdui_host_destroy,
         exact_sdui_mount_x3wd_widget, exact_sdui_register_action, exact_sdui_register_component,
-        exact_sdui_unmount_arena, exact_sdui_widget_set_number_cell, SDUI_ERR_BUFFER_TOO_SMALL,
-        SDUI_OK,
+        exact_sdui_unmount_arena, exact_sdui_widget_lower_chart_scene,
+        exact_sdui_widget_set_number_cell, SDUI_ERR_BUFFER_TOO_SMALL, SDUI_OK,
     };
     use std::process::Command;
 
@@ -621,6 +634,50 @@ fn native_ui_reconciliation_fixtures_and_optional_device_suites_pass() {
             exact_sdui_register_action(host, b"act_ok".as_ptr(), 6),
             SDUI_OK
         );
+
+        let reading = fs::read(fx_dir.join("reading.x3wd")).unwrap();
+        assert_eq!(
+            exact_sdui_mount_x3wd_widget(
+                host,
+                40,
+                400,
+                0x4400,
+                reading.as_ptr(),
+                reading.len(),
+                b"fb".as_ptr(),
+                2,
+            ),
+            SDUI_OK
+        );
+        let lower = |out: &mut [u8], len: &mut usize| {
+            exact_sdui_widget_lower_chart_scene(
+                host,
+                40,
+                0,
+                200.0,
+                200.0,
+                out.as_mut_ptr(),
+                out.len(),
+                len,
+            )
+        };
+        let mut len = 0;
+        assert_eq!(lower(&mut [], &mut len), SDUI_ERR_BUFFER_TOO_SMALL);
+        let mut bytes = vec![0; len];
+        assert_eq!(lower(&mut bytes, &mut len), SDUI_OK);
+        let end = 4 + u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
+        let targets = std::str::from_utf8(&bytes[end..len]).unwrap();
+        let scene = exact_android_session::runtime_vector::HwuiVectorScene::decode(
+            &bytes[4..end],
+            0,
+            0,
+            targets,
+            false,
+        )
+        .unwrap();
+        assert_eq!(scene.scrub_target(8.0).unwrap().label, "1: 10");
+        assert_eq!(scene.scrub_target(192.0).unwrap().label, "2: 20");
+        assert_eq!(exact_sdui_unmount_arena(host, 40), SDUI_OK);
 
         let w_text = fs::read(fx_dir.join("widget_text.x3wd")).unwrap();
         for _ in 0..10 {

@@ -104,11 +104,40 @@ fn is_hex(s: &str) -> bool {
 /// literal or a `light-dark(#hex, #hex)` pair, as the current engine's row setter reads
 /// the name with the plan's theme bound.
 pub fn colour<'p>(p: &'p Plan, name: &str) -> Option<&'p str> {
+    colour_with(p, name, |_| false)
+}
+
+/// A product can also recognise fixed CSS literals checked by its generator.
+pub fn colour_with<'p>(
+    p: &'p Plan,
+    name: &str,
+    accepts: impl FnOnce(&str) -> bool,
+) -> Option<&'p str> {
     // A row is named by an identifier, or by a function over tokens such as `light-dark(ink, #fff)`.
     if p.theme.is_empty() || name.starts_with('#') {
         return None;
     }
-    fixed_colour(p, entry_of(p, name, |k| k == 0)?)
+    let row = entry_of(p, name, |k| k == 0)?;
+    fixed_colour(p, row).or_else(|| {
+        let css = p.str(row.value);
+        (row.slices.len == 0 && p.str(row.role).is_empty() && accepts(css)).then_some(css)
+    })
+}
+
+/// Non-hex colours need a generated operand for each binding that can read them.
+pub fn css_colours(p: &Plan) -> impl Iterator<Item = (&str, &str)> {
+    p.theme
+        .iter()
+        .filter(|r| r.kind == 0 && fixed_colour(p, r).is_none())
+        .map(|r| (p.str(r.name), p.str(r.value)))
+}
+
+/// Replacing a baked CSS value with hex also invalidates its operand.
+pub fn linked_colour<'p>(p: &'p Plan, name: &str, colours: &[(&str, &str)]) -> Option<&'p str> {
+    let Some(&(_, expected)) = colours.iter().find(|(key, _)| *key == name) else {
+        return colour(p, name);
+    };
+    colour_with(p, name, |_| true).filter(|&css| css == expected)
 }
 
 fn fixed_colour<'p>(p: &'p Plan, row: &ThemeRow) -> Option<&'p str> {

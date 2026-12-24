@@ -1492,3 +1492,6 @@ fn popover_commands_use_the_panel_opener_rules() {
         assert!(admit_ios_plan(&plan, dir.path(), false).is_err());
     }
 }
+
+#[path = "decoration_tests.rs"]
+mod decoration_tests;

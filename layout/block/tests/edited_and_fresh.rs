@@ -12,6 +12,8 @@ mod long_lists;
 mod records;
 #[path = "edited_and_fresh/scene.rs"]
 mod scene;
+#[path = "edited_and_fresh/two_roots.rs"]
+mod two_roots;
 #[path = "edited_and_fresh/wrapping_columns.rs"]
 mod wrapping_columns;
 
@@ -73,6 +75,7 @@ impl MeasureLeaf for Words {
     }
 }
 
+#[derive(Clone)]
 struct Node(BoxStyle, i32, Vec<Node>);
 
 fn text(mut s: BoxStyle, words: i32) -> Node {

@@ -242,7 +242,11 @@ fn uikit_release_links_open_brand_colours_and_refuses_fields_without_a_reader() 
         let plan = contract::compile(&plain.replace("accent-color", property)).unwrap();
         let generated = emit(&plan).unwrap();
         assert!(generated.contains("dynamic_bound_with"));
-        assert!(generated.contains("parse_scalar_open_with::<false>"));
+        if id == StyleId::GlassTint {
+            assert!(generated.contains("parse_scalar_open_with::<true>"));
+        } else {
+            assert!(generated.contains("parse_scalar_open_with::<false>"));
+        }
         let binding = plan
             .bindings
             .iter()
@@ -253,6 +257,10 @@ fn uikit_release_links_open_brand_colours_and_refuses_fields_without_a_reader() 
             parse("light-dark(#146428, #ac308580)"),
             Some(Declaration::Paint(expected))
         );
+        // Android links these fields without the sRGB reader.
+        let hex = Value::str("light-dark(#146428, #ac308580)");
+        let without = exact_core_plan::parse_scalar_open_with::<false>(&plan, &binding, &hex);
+        assert_eq!(without, Some(Declaration::Paint(expected)));
         assert_eq!(parse(reset), Some(cleared));
         assert_eq!(parse("not-a-color"), None);
     }
@@ -261,6 +269,38 @@ fn uikit_release_links_open_brand_colours_and_refuses_fields_without_a_reader() 
         assert!(emit(&contract::compile(&source).unwrap())
             .unwrap()
             .contains("PaintOp::accent_color"));
+    }
+    // Only the running app knows the text: a theme name or an sRGB function.
+    let themed = r##"theme:
+  brand="#146428"
+
+component App:
+  state ink = "brand"
+  action change(next: string):
+    ink = next
+  view:
+    main -exact-glass-tint=ink:
+      input type="text" aria-label="Filter" value=ink input=change
+      text "Status"
+"##;
+    let themed_plan = contract::compile(themed).unwrap();
+    emit(&themed_plan).unwrap();
+    let mut bindings = themed_plan.bindings.iter();
+    let binding = bindings
+        .find(|b| b.id == StyleId::GlassTint as u16)
+        .unwrap();
+    for (ink, light, dark) in [
+        ("brand", 0x146428ff, 0x146428ff),
+        ("rgba(20, 100, 40, 0.5)", 0x14642880, 0x14642880),
+        (
+            "light-dark(hsl(0 100% 50%), rgb(0 0 255))",
+            0xff0000ff,
+            0x0000ffff,
+        ),
+    ] {
+        let tint = exact_core_plan::parse_scalar_open(&themed_plan, &binding, &Value::str(ink));
+        let expected = Declaration::Paint(PaintOp::glass_tint([light, dark]));
+        assert_eq!(tint, Some(expected), "{ink}");
     }
 }
 
@@ -713,5 +753,157 @@ fn appkit_open_paints_match_the_linked_values() {
                 "{id:?}: {s}"
             );
         }
+    }
+}
+
+#[test]
+fn android_open_colour_follows_shared_component_actions() {
+    let plan = contract::compile(
+        r##"component App:
+  state ink = "#abc"
+  action set(next: string):
+    ink = next
+  view:
+    column background-color=ink caret-color=ink:
+      Tint(choose=set)
+      Tint(choose=set)
+component Tint(choose: action(string)):
+  view:
+    button "Tint" press=choose("AccentColor")
+"##,
+    )
+    .unwrap();
+    assert!(!plan.component_use_actions.is_empty());
+    let links = exact_core_link::emit_android(&plan).unwrap();
+    assert!(links.contains("PaintField::Background, "));
+    assert!(links.contains("caret_role("));
+}
+
+#[test]
+fn android_open_colours_include_role_names_from_records() {
+    let plan = contract::compile(
+        r#"type Palette = { ink: string }
+component App:
+  state palette = Palette(ink="AccentColor")
+  action change(next: string):
+    palette = Palette(ink=next)
+  view:
+    column background-color=palette.ink border-top-color=palette.ink border-top-width=2:
+      text "Ink" color=palette.ink
+"#,
+    )
+    .unwrap();
+    let links = exact_core_link::emit_android(&plan).unwrap();
+    for op in [
+        "PaintField::Background, ",
+        "PaintField::Border(0), ",
+        "Set(ColorRole(",
+    ] {
+        assert!(links.contains(op), "{op}");
+    }
+}
+
+#[test]
+fn only_a_device_caret_selects_the_android_palette() {
+    let source = r#"type Palette = { ink: string }
+component App:
+  state palette = Palette(ink="AccentColor")
+  view:
+    input aria-label="Name" caret-color=palette.ink
+"#;
+    for (source, device) in [
+        (source.to_owned(), true),
+        (source.replace("palette.ink", "\"CanvasText\""), true),
+        (source.replace("AccentColor", "#c00"), false),
+        (
+            source
+                .replace("ink: string", "ink: string, label: string")
+                .replace("ink=\"AccentColor\"", "ink=\"#c00\", label=\"AccentColor\""),
+            false,
+        ),
+        (
+            format!("theme:\n  AccentColor = \"#abc\"\n\n{source}"),
+            false,
+        ),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(
+            exact_core_link::plan_uses_android_palette(&plan),
+            device,
+            "{source}"
+        );
+        let links = exact_core_link::emit_android(&plan).unwrap();
+        assert_eq!(links.contains("caret_role("), device, "{source}");
+    }
+}
+
+#[test]
+fn android_open_colour_skips_unreadable_action_arguments() {
+    for word in ["gap", "-exact-platform-color(unknown)"] {
+        let source = format!(
+            r##"theme:
+  gap = "8px"
+
+component App:
+  state ink = "#abc"
+  action set(next: string, label: string):
+    ink = next
+  view:
+    column background-color=ink:
+      button "Change" press=set("#123", "{word}")
+      button "Reset" press=set("AccentColor", "reset")
+"##
+        );
+        let plan = contract::compile(&source).unwrap();
+        let links = exact_core_link::emit_android(&plan).unwrap();
+        assert!(links.contains("PaintField::Background, "), "{word}");
+        assert!(links.contains("parse_scalar_open_with::<true>"), "{word}");
+    }
+}
+
+#[test]
+fn android_carets_use_the_platform_colour_fallback_without_a_palette() {
+    let platform = "-exact-platform-color(ios systemMintColor, #123456)";
+    for caret in ["ink".to_owned(), format!("\"{platform}\"")] {
+        let source = format!(
+            r#"component App:
+  state ink = "{platform}"
+  action set(next: string):
+    ink = next
+  view:
+    input aria-label="Name" caret-color={caret}
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert!(!exact_core_link::plan_uses_android_palette(&plan));
+        let links = exact_core_link::emit_android(&plan).unwrap();
+        let pair = [0x123456ff_u32; 2];
+        assert!(
+            links.contains(&format!("caret_color(Some({pair:?}))")),
+            "{caret}"
+        );
+    }
+}
+
+#[test]
+fn android_links_tint_roles_without_the_open_srgb_parser() {
+    for property in ["accent-color", "-exact-tint-color", "-exact-glass-tint"] {
+        let source = format!(
+            r##"component App:
+  state ink = "#123456"
+  action set(next: string):
+    ink = next
+  view:
+    column {property}=ink:
+      button "Reset" press=set("AccentColor")
+"##
+        );
+        let plan = contract::compile(&source).unwrap();
+        let links = exact_core_link::emit_android(&plan).unwrap();
+        assert!(links.contains("Some(\"AccentColor\")"), "{property}");
+        assert!(
+            links.contains("parse_scalar_open_with::<false>"),
+            "{property}"
+        );
     }
 }

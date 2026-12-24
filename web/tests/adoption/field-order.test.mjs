@@ -80,27 +80,75 @@ const login = `component Login:
       button "Sign in" press=signIn
       text trace testId="trace"
 `;
+const userField = 'input type="email" autocomplete="username" aria-label="E-mail"';
+const passwordField = 'input type="password" autocomplete="current-password" submit=signIn aria-label="Password"';
+const labeled = (label, input) => `column gap=6:
+        text "${label}"
+        ${input}`;
+const passwordComponent = `component Password(send: action()):
+  view:
+    ${labeled('Password', passwordField.replace('submit=signIn', 'submit=send'))}
+`;
+const layout = (...fields) => `component App:
+${signIn}  action next:
+    count = count + 10
+  view:
+    column:
+      ${fields.join('\n      ')}
+      text count.toString() testId="count"
+`;
+const layouts = {
+  columns: layout(labeled('E-mail', userField), labeled('Password', passwordField)),
+  singlePassword: layout(userField, 'Password(send=signIn)') + passwordComponent,
+  email: layout(userField.replace('username', 'email'), passwordField),
+  bothSubmit: layout(userField + ' submit=next', passwordField),
+  company: layout(userField, 'input type="text" aria-label="Company" submit=next', passwordField),
+  labeledLogin: layout(labeled('E-mail', userField.replace('username', 'email') + ' submit=next'),
+    'Password(send=signIn)') + passwordComponent,
+};
+const reusedPassword = `component App:
+  state step = "sign-in"
+  state email = ""
+  state password = ""
+  state again = ""
+  state trace = ""
+  action editEmail(s: string):
+    email = s
+  action editPassword(s: string):
+    password = s
+  action editAgain(s: string):
+    again = s
+  action signIn:
+    trace = trace + (email == "user@example.invalid" && password == "sample" ? "S" : "?")
+    step = "again"
+  action confirm:
+    trace = trace + "C"
+    step = "sign-in"
+  view:
+    column:
+      if step == "sign-in":
+        input type="email" autocomplete="username" value=email input=editEmail aria-label="E-mail"
+        Password(value=password, edit=editPassword, send=signIn)
+      else:
+        Password(value=again, edit=editAgain, send=confirm)
+      text trace testId="trace"
+component Password(value: string, edit: action(string), send: action()):
+  view:
+    column:
+      text "Password"
+      input type="password" autocomplete="current-password" value=value input=edit submit=send aria-label="Password"
+`;
+const twoLogins = layout('User(label="First")', 'Password(send=signIn)',
+  'User(label="Second")', 'Password(send=next)') + `component User(label: string):
+  view:
+    input autocomplete="username" aria-label=label
+${passwordComponent}`;
 const docs=publications({
   login, deferredLogin, sharedLogin,
   changeLogin: login.replace('input=setEmail', 'change=setEmail'),
   splitLogin: splitLogin(false),
   requestLogin: splitLogin(true),
-  labeledLogin: `component App:
-${signIn}  action next:
-    count = count + 10
-  view:
-    column:
-      column gap=6:
-        text "E-mail"
-        input type="email" autocomplete="email" submit=next aria-label="E-mail"
-      Password(enter=signIn)
-      text count.toString() testId="count"
-component Password(enter: action()):
-  view:
-    column gap=6:
-      text "Password"
-      input type="password" autocomplete="current-password" submit=enter aria-label="Password"
-`,
+  ...layouts, reusedPassword, twoLogins,
   repeatedLogin: `component App:
 ${signIn}  view:
     column:
@@ -153,21 +201,82 @@ for (const kind of ['splitLogin', 'requestLogin']) {
   });
 }
 
-test('labeled login fields share one owner and keep their own submit actions', async () => {
-  const origin = site(docs.dirs.get('labeledLogin/release'));
-  const browser = await observedBrowser(), page = await browser.newPage();
-  try {
-    await page.goto(origin.url);
-    const user = page.getByLabel('E-mail');
-    expect(await user.evaluate(n => !!n.form && n.form === document.querySelector('[type=password]').form)).toBe(true);
-    await user.press('Enter');
-    expect(await page.getByTestId('count').textContent()).toBe('10');
-    await page.getByLabel('Password').press('Enter');
-    expect(await page.getByTestId('count').textContent()).toBe('11');
-  } finally {
-    await browser.close().finally(origin.close);
+async function loginOwners(page) {
+  return page.locator('input').evaluateAll(fields =>
+    fields.map(n => Array.from(document.forms).indexOf(n.form)));
+}
+
+for (const [kind, owners, counts] of [
+  ['columns', [0, 0], ['0', '1']],
+  ['singlePassword', [0, 0], ['0', '1']],
+  ['email', [0, 0], ['0', '1']],
+  ['bothSubmit', [1, 1], ['10', '11']],
+  ['labeledLogin', [1, 1], ['10', '11']],
+  ['company', [1, 0, 1], ['0', '10', '11']],
+]) {
+  test(`${kind} login pairs only credentials and Enter runs the focused action`, async () => {
+    const origin = site(docs.dirs.get(kind + '/release'));
+    const browser = await observedBrowser(), page = await browser.newPage();
+    try {
+      await page.goto(origin.url);
+      expect(await loginOwners(page)).toEqual(owners);
+      for (const [i, count] of counts.entries()) {
+        await page.locator('input').nth(i).press('Enter');
+        expect(await page.getByTestId('count').textContent()).toBe(count);
+      }
+      expect(await loginOwners(page)).toEqual(owners);
+    } finally {
+      await browser.close().finally(origin.close);
+    }
+  });
+}
+
+for (const mode of ['release', 'development']) {
+  for (const kind of ['reusedPassword', 'twoLogins']) {
+    test(`${mode} ${kind} login owners follow component calls through activation`, async () => {
+      const origin = site(docs.dirs.get(kind + '/' + mode), 'script');
+      const browser = await observedBrowser(), page = await browser.newPage();
+      const passwords = page.getByLabel('Password');
+      const two = kind === 'twoLogins';
+      const owners = two ? [0, 0, 1, 1] : [0, 0];
+      try {
+        await page.goto(origin.url, {waitUntil:'commit'});
+        await origin.requested;
+        await passwords.last().waitFor();
+        expect(await loginOwners(page)).toEqual(owners);
+        const ids = () => passwords.evaluateAll(nodes => nodes.map(n => n.form.id));
+        const first = await ids();
+        origin.release();
+        await page.waitForLoadState();
+        if (two) {
+          await page.getByLabel('Second').press('Enter');
+          expect(await page.getByTestId('count').textContent()).toBe('0');
+          await passwords.last().press('Enter');
+          expect(await page.getByTestId('count').textContent()).toBe('10');
+          await passwords.first().press('Enter');
+          expect(await page.getByTestId('count').textContent()).toBe('11');
+        } else {
+          const trace = page.getByTestId('trace');
+          await page.getByLabel('E-mail').press('Enter');
+          expect(await trace.textContent()).toBe('');
+          await page.getByLabel('E-mail').fill('user@example.invalid');
+          await passwords.fill('sample');
+          expect(await ids()).toEqual(first);
+          await passwords.press('Enter');
+          expect(await trace.textContent()).toBe('S');
+          expect(await ids()).toEqual(['']);
+          expect(await page.locator('form button').count()).toBe(0);
+          await passwords.press('Enter');
+          expect(await trace.textContent()).toBe('SC');
+        }
+        expect(await loginOwners(page)).toEqual(owners);
+        expect(await ids()).toEqual(first);
+      } finally {
+        await browser.close().finally(origin.close);
+      }
+    });
   }
-});
+}
 
 for (const split of [true, false]) {
   test(`login fields keep the original Enter target while loading a ${split ? 'route' : 'shared script'}`, async () => {
@@ -286,18 +395,16 @@ for (const mode of ['release','development']) {
   test(`${mode} login fields keep separate owners across repeated rows`, async () => {
     const origin = site(docs.dirs.get('repeatedLogin/' + mode), 'script');
     const browser = await observedBrowser(), page = await browser.newPage();
-    const owners = () => page.locator('input').evaluateAll(fields =>
-      fields.map(n => Array.from(document.forms).indexOf(n.form)));
     try {
       await page.goto(origin.url, {waitUntil:'commit'});
       await origin.requested;
       await page.getByLabel('New password').waitFor();
-      expect(await owners()).toEqual([0, 0, 1, 1, 2, 2, -1, 3]);
+      expect(await loginOwners(page)).toEqual([0, 0, 1, 1, 2, 2, -1, 3]);
       origin.release();
       await page.waitForLoadState();
       await page.getByLabel('Password', {exact:true}).last().press('Enter');
       expect(await page.getByTestId('count').textContent()).toBe('1');
-      expect(await owners()).toEqual([0, 0, 1, 1, 2, 2, -1, 3]);
+      expect(await loginOwners(page)).toEqual([0, 0, 1, 1, 2, 2, -1, 3]);
     } finally {
       await browser.close().finally(origin.close);
     }
