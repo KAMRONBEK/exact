@@ -147,6 +147,8 @@ A function fails by throwing, or by rejecting its promise. The failure's `code` 
 
 Read the code with `failure(saved).code`, inside a `match` as in the example.
 
+An answer that does not have the declared type fails the call with the code `"error"`. In ibex the failure's `message` names the value and the type it found, as in `rows[1].price: expected a number, got a string`.
+
 ## Wait for a promise
 
 An `async` function works on every host. On the web, iOS, macOS and Android, an `async` function can `await` an operation imported from an app-owned `local/<slug>` module (see [Build an app-owned module](../../@main/modules/AUTHORING.md)). On Linux, an app cannot combine Linux modules with an `app.ts` worker.
