@@ -47,3 +47,6 @@ pub const NO_NORMALIZE: &str = "\n// Ibex prelude without normalize\n";
 /// The engine's build input for a plan with a heading in a family other than the system's:
 /// it publishes the weight in the text style row. A replaceable program keeps it.
 pub const FAMILY_HEADINGS: &str = "// family headings\n";
+
+/// A replaceable plan or one with a direction-dependent edge needs the inline cascade.
+pub const INLINE_SIDES: &str = "// logical inline sides\n";

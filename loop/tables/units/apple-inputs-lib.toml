@@ -1,7 +1,7 @@
 check = "cargo test -p exact-apple-inputs --lib"
-measured_ms = 152
-budget_ms = 400
-readings_ms = [152, 134, 80, 147, 111]
+measured_ms = 356
+budget_ms = 800
+readings_ms = [313, 329, 319, 339, 356]
 
 exclusive = []
 

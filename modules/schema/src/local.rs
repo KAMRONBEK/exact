@@ -366,7 +366,13 @@ fn add_sources(
         let mut refusal = None;
         // A declaration lists every host. Preserve a broken adapter's
         // diagnostic there until the corresponding target is selected.
-        let files = if targets.contains(&target) {
+        let files = if let Some(st) = schema.streams.iter().find(|st| !st.args.is_empty()) {
+            refusal = Some(format!(
+                "`{}` cannot take stream arguments on {}. Replace it with a parameterless revision stream and a keyed `read`.",
+                st.name, target.as_str()
+            ));
+            vec![]
+        } else if targets.contains(&target) {
             match apple::check_background_requirements(&schema.slices[0].grants, target)
                 .and_then(|_| source_files(root, target, consulted))
             {

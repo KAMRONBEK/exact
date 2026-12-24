@@ -1528,10 +1528,13 @@ component App
 ## share: share text, a link or a picture of an element
 names: share-sheet, sharesheet, UIActivityViewController, NSSharingServicePicker, navigator.share, Share.share, Sharing.shareAsync, shareAsync, share-card, share-image, share-png
 
-`share(title=, text=, url=, files=)` opens the system share sheet. Pass
+`share(title=, text=, html=, url=, files=)` opens the system share sheet. Pass
 `text=` for a message or `url=` for a link. On iOS and macOS, each
 `"#id"` in `files=` shares a picture of that element as it appears on
-screen. The web rejects `files=`.
+screen. The web rejects `files=` outside `if page.canSharePictures`, where
+`page` is an `exactPage()` resource. `html=` beside `text=` is a formatted
+version of the same text, for receivers such as Mail and Notes. The web
+shares `text=` only.
 
 ```contract
 component App:

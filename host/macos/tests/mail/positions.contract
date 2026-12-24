@@ -1,6 +1,8 @@
 component App
   state dormant = true
   state opening = 4500
+  action toggleDormant
+    dormant = !dormant
   action activate
     dormant = false
     opening = 0
@@ -79,6 +81,7 @@ component App
         button "Long" press=fill(100) testId="long"
         button "Append" press=fill(110) testId="append"
       row
+        button "Toggle" press=toggleDormant testId="toggle"
         button "Activate" press=activate testId="activate"
         button "Pause" press=pause testId="pause"
         button "Resume" press=resume testId="resume"

@@ -45,6 +45,22 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   [Check](../modules/packages/screen-capture/src/capture/tests.rs) a
   negative origin at 144 DPI beside a 96-DPI display. Verify native pixels
   with an owned window. Monitor qualification remains attended.
+
+  [Koma](../apps/koma/app.contract) links both capabilities with
+  `cargo run -p exact-windows --features koma --bin exact-koma`.
+  Its [Windows provider](../host/windows/koma/windows.rs) asks for consent after
+  reserving the shortcut and before showing the window. A shortcut conflict
+  skips the prompt. Declining releases the shortcut and closes the app.
+  The shortcut grant in `app.json` permits registration.
+  The separate native grant in `grants.json` permits one confirmed still.
+  Control+Shift+PrintScreen and the button start the same Contract resource.
+  Disable the button on the first request. A new capture needs a fresh launch
+  and consent. The capture worker holds a weak reference to that request.
+  Retiring the call or closing the window drops the capture handle and ends the request.
+  Keep the pixels in the requesting session and return only the display count,
+  pointer display, local pixel and DPI through `Answer`. No overlay opens.
+  [Test](../host/windows/tests/koma/app.rs) the presented command with simulated displays
+  and a delayed reply after close.
 - **Build diagnostics.** Name the authored input relative to the workspace.
   Preserve the compiler's location, diagnostic code and message. For a
   [missing binding](../host/windows/tests/loopback.rs), point to the name

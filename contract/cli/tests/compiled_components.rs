@@ -182,8 +182,8 @@ fn compile_both_path(path: &Path) -> Result<(Outcome, Outcome), String> {
 
 fn compile_both_source(src: &str) -> Result<(Outcome, Outcome), String> {
     let file = contract_syntax::parse(src).map_err(|e| format!("{e:?}"))?;
-    let checked = contract_types::check(&file, contract_lower::is_module_tag)
-        .map_err(|e| format!("{e:?}"))?;
+    let checked =
+        contract_types::check(&file, contract_lower::tags::style).map_err(|e| format!("{e:?}"))?;
     lower_both(&checked, None)
 }
 

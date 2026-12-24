@@ -11,8 +11,8 @@ use crate::plan::Plan;
 use crate::projection::props::{disposition, Disposition, Printer};
 use exact_kernel_style::{NodeType, PropId, PropList};
 use exact_plan::{
-    bytecode::Instruction, BindingKind, Code, EventKind, HandlersId, NodesId, Opcode, Stdlib,
-    TypeKind, TypesId,
+    bytecode::Instruction, ArmsId, BindingKind, Code, EventKind, HandlersId, NodesId, Opcode,
+    RegionKind, RegionsId, Stdlib, TypeKind, TypesId,
 };
 pub(crate) use fields::{departing_field, focused_field, form};
 use operations::live_operations;
@@ -911,6 +911,80 @@ pub(crate) fn access(plan: &Plan, code: Code, wanted: Opcode) -> BTreeSet<u32> {
     }
     ids
 }
+
+fn list_source(plan: &Plan, id: RegionsId) -> Option<(Code, Option<ArmsId>)> {
+    let row = plan.region(id);
+    (row.kind == RegionKind::Each).then_some(())?;
+    let (mut code, mut arm) = (row.subject, row.arm);
+    for _ in 0..=plan.derives.len() {
+        match crate::plan::direct(plan, code) {
+            Some(op) if op.op == Opcode::LoadDerive => {
+                let d = &plan.derives[op.args[0] as usize];
+                (code, arm) = (d.body, d.owner);
+            }
+            _ => return Some((code, arm)),
+        }
+    }
+    None
+}
+
+// Covering follows the source of the visits. A loop can give the stack a
+// name or stringify its row key without changing which visit it draws.
+fn visit_stack(plan: &Plan, id: RegionsId) -> bool {
+    use crate::route_scroll::{router_projection, tab_source};
+    let Some((subject, arm)) = list_source(plan, id) else {
+        return false;
+    };
+    router_projection(plan, subject, Opcode::Call, Stdlib::Stack as u64)
+        || tab_source(plan, subject, arm)
+            .and_then(|(tabs, _)| list_source(plan, tabs))
+            .is_some_and(|(code, _)| router_projection(plan, code, Opcode::Field, 1))
+}
+
+// A prop can name a visit from outside a route-name guard. Resolve each
+// item in the arm that declares its expression, including in a derive.
+pub(crate) fn visit_row(plan: &Plan, node: &exact_plan::NodesRow) -> Option<RegionsId> {
+    let key = crate::plan::first_prop(plan, node, PropId::NavigationKey)?;
+    let mut pending = vec![(key.expr, node.arm)];
+    let mut seen = BTreeSet::new();
+    while let Some((code, arm)) = pending.pop() {
+        for op in exact_plan::bytecode::instructions(plan.code(code)).flatten() {
+            let id = op.args[0] as usize;
+            match op.op {
+                Opcode::LoadDerive if seen.insert(id) => {
+                    let derive = &plan.derives[id];
+                    pending.push((derive.body, derive.owner));
+                }
+                Opcode::LoadItem => {
+                    let &(_, row) = plan.lexical_arms(arm).get(id)?;
+                    if visit_stack(plan, row) {
+                        return Some(row);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+// A loop over `[top(nav)]` draws one visit, which no other visit can cover. Its row key still
+// has the visit's number, and Back can give the visit another one, so its state needs the frame.
+pub(crate) fn single_visit(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    let row = plan.repeat_regions(node.arm).next();
+    let Some((subject, _)) = row.and_then(|row| list_source(plan, row)) else {
+        return false;
+    };
+    let arms = plan.lexical_arms(node.arm);
+    let item = |op: &Instruction| {
+        op.op == Opcode::LoadItem && arms.get(op.args[0] as usize).map(|arm| arm.1) == row
+    };
+    let top = |op: &Instruction| op.op == Opcode::Call && op.args[0] == Stdlib::Top as u64;
+    crate::plan::first_prop(plan, node, PropId::NavigationKey)
+        .is_some_and(|key| plan.any_instruction(vec![key.expr], item))
+        && plan.any_instruction(vec![subject], top)
+}
+
 pub(crate) fn handler_codes<'a>(
     plan: &'a Plan,
     handler: &exact_plan::HandlersRow,
@@ -932,7 +1006,9 @@ pub(crate) struct Reached {
     pub(crate) stack: bool,
     pub(crate) depth: bool,
     pub(crate) moves: bool,
+    pub(crate) can_stack: bool,
     pub(crate) tab: bool,
+    pub(crate) tabs: bool,
     pub(crate) record: bool,
 }
 
@@ -948,6 +1024,12 @@ impl Reached {
             let id = op.args[0] as usize;
             let movement = crate::regions::changes_router(plan, op);
             self.moves |= movement;
+            // Neither a bare store nor a move to the only literal URL adds a visit.
+            self.can_stack |= movement
+                && op.op == O::Call
+                && (plan.routes.len() > 1
+                    || !plan.route_params.is_empty()
+                    || !plan.query_params.is_empty());
             // An inlined local can print as nav, so both forms need routeTop.
             // A derive, parameter or saved router reads its own stack.
             if op.op == O::Call {
@@ -974,6 +1056,7 @@ impl Reached {
                 continue;
             }
             if let Some(next) = ops.get(at + 1) {
+                self.tabs |= next.op == O::Field && next.args[0] == 1;
                 match next.op {
                     O::Field if next.args[0] == 0 => self.tab = true,
                     O::Field | O::BindLocal | O::Jump | O::Some | O::List | O::Record => {

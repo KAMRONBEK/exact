@@ -118,10 +118,13 @@ impl Lowerer<'_> {
         let mut class_choices = std::collections::BTreeMap::new();
         let (class_label, mut expanded) = if attrs.iter().any(|a| a.name == "class") {
             // A class choice's side that sets no row leaves it as the node has
-            // it unwritten: its tag's fixed rows, then a link's colour.
+            // it unwritten: its tag's fixed rows, the width of a range or a determinate
+            // `progress`, then a link's colour.
+            let full = controls::full_width(tag, attrs).then_some(controls::FULL_WIDTH);
             let unwritten: Vec<(exact_kernel_style::StyleId, Expr)> = t
                 .fixed_styles
                 .iter()
+                .chain(full.into_iter().flatten())
                 .map(|(id, v)| (*id, Expr::Str(v.to_string(), *span)))
                 .chain(
                     self.link_colour(tag, parent_tag, attrs, children)
@@ -602,6 +605,15 @@ impl Lowerer<'_> {
         for (prop, value) in t.fixed_props {
             bindings.push(prop_row(*prop, self.fixed(false, value), IMPLIED));
         }
+        if tag == "text" && parent_tag == Some("button") {
+            if let Some(titles) = self.sizing_titles(scope, locals)? {
+                bindings.push(prop_row(
+                    exact_kernel_style::PropId::TextReservation,
+                    titles,
+                    IMPLIED,
+                ));
+            }
+        }
         if cells {
             let rows = self.b.constant(&Value::Bool(true));
             bindings.push(prop_row(
@@ -658,10 +670,7 @@ impl Lowerer<'_> {
         // @ref LLP 1115.000 D10.2 — a determinate one is full width, as a
         // range is; the indicator keeps its 20 by 20.
         if tag == "progress" {
-            if expanded
-                .iter()
-                .any(|a| matches!(a.name.as_str(), "value" | "start"))
-            {
+            if controls::full_width(tag, expanded) {
                 for (style, value) in controls::FULL_WIDTH {
                     bindings.push(style_row(*style, self.fixed(true, value), IMPLIED));
                 }

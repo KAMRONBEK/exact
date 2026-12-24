@@ -90,7 +90,9 @@ pub(crate) fn reader_policies(
                             .bytes()
                             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
                 })
-                || !files.contains_key(&format!("exact-app-modules/{name}"))
+                || !files.keys().any(|path| {
+                    path.starts_with("exact-app-modules/") && path.split('/').skip(2).eq([name])
+                })
             {
                 return Err(
                     "web_source_worker must name an app-sources worker in modules/web".into(),

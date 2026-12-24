@@ -3,8 +3,11 @@
 
 use crate::{err, ButtonSite, LowerError, Lowerer};
 use contract_syntax::{Attr, Expr, Node, Span};
+use contract_types::{Scope, Ty};
 use exact_kernel_style::StyleId;
+use exact_plan::{asm::Asm, Code, Opcode, Value};
 
+use crate::controls::literals;
 use crate::tags::rows;
 
 /// Rows that place, size or show a native button without changing its face.
@@ -27,6 +30,8 @@ fn preserves_face(id: StyleId) -> bool {
             | MarginRight
             | MarginBottom
             | MarginLeft
+            | MarginInlineStart
+            | MarginInlineEnd
             | AlignSelf
             | FlexGrow
             | FlexShrink
@@ -36,6 +41,8 @@ fn preserves_face(id: StyleId) -> bool {
             | Right
             | Bottom
             | Left
+            | InsetInlineStart
+            | InsetInlineEnd
             | AspectRatio
             | ZIndex
             | GridColumn
@@ -129,6 +136,10 @@ impl Lowerer<'_> {
                     style.span,
                 );
             }
+            let titles = attrs.iter().find(|a| a.name == "-exact-sizing-titles");
+            if let (Bare::Face, Some(titles)) = (kind, titles) {
+                return err("lower-button-style-attr", reason.clone(), titles.span);
+            }
         }
         let bare_reason = bare.map(|(_, reason)| reason);
         let native = bare_reason.is_none();
@@ -185,6 +196,80 @@ impl Lowerer<'_> {
             }
         }
         Ok(false)
+    }
+}
+
+impl Lowerer<'_> {
+    /// `-exact-sizing-titles`, the titles the native button around this caption can show. The
+    /// caption carries them, one to a line, as the width candidates a live time also has, so each
+    /// is measured as it is. A caption in a branch reads them from there. A blank first title says
+    /// that the button's size and titles are not all written out, so captured metrics may cover
+    /// only some of its states.
+    pub(crate) fn sizing_titles(
+        &mut self,
+        scope: &Scope,
+        mut locals: u16,
+    ) -> Result<Option<Code>, LowerError> {
+        let Some((a, known)) = self.sizing_titles.clone() else {
+            return Ok(None);
+        };
+        if let Expr::List(titles, _) = &a.value {
+            let literal: Vec<_> = titles.iter().map(crate::values::constant_text).collect();
+            if literal.iter().flatten().any(|t| t.contains(['\n', '\r'])) {
+                return err(
+                    "lower-attr-type",
+                    "each title in `-exact-sizing-titles` is one line",
+                    a.span,
+                );
+            }
+            if let Some(mut titles) = literal.into_iter().collect::<Option<Vec<_>>>() {
+                titles.retain(|title| !title.trim().is_empty());
+                if titles.is_empty() {
+                    return Ok(None);
+                }
+                if !known {
+                    titles.insert(0, String::new());
+                }
+                return Ok(Some(self.b.constant(&Value::str(&titles.join("\n")))));
+            }
+        }
+        let mut asm = Asm::new();
+        asm.str(self.b.str("\n"));
+        let ty = crate::expr::compile(self, &mut asm, &a.value, scope, &mut locals)?;
+        if !matches!(&ty, Ty::List(t) | Ty::BoundedList(t, _) if t.is_string()) {
+            return err(
+                "lower-attr-type",
+                format!("`-exact-sizing-titles` is a list of strings, the titles the button can show; got `{ty}`"),
+                a.span,
+            );
+        }
+        asm.str(self.b.str("\n"));
+        asm.call(exact_plan::Stdlib::Join);
+        asm.simple(Opcode::Concat);
+        Ok(Some(self.b.code(asm)))
+    }
+}
+
+/// Whether each caption at `node` stands in the button or in an `if` there. No name is bound
+/// on the way, so the button's list means the same in the caption's scope.
+pub(crate) fn plain_caption(node: &Node) -> bool {
+    match node {
+        Node::Element { tag, .. } => tag == "text",
+        Node::When { .. } => node.children().all(plain_caption),
+        _ => false,
+    }
+}
+
+/// Whether a button's size and captions are written out, each side of a choice included.
+pub(crate) fn known_face(attrs: &[Attr], children: &[Node]) -> bool {
+    let size = attrs.iter().rfind(|a| a.name == "-exact-control-size");
+    size.is_some_and(|a| literals(&a.value).is_some()) && children.iter().all(known_caption)
+}
+
+fn known_caption(node: &Node) -> bool {
+    match node {
+        Node::Element { positional, .. } => positional.iter().all(|t| literals(t).is_some()),
+        _ => node.children().all(known_caption),
     }
 }
 

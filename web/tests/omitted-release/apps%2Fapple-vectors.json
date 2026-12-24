@@ -1,0 +1,15 @@
+{
+  "apps/apple-vectors": {
+    "files": {
+      "404.html": {
+        "raw": 286,
+        "sha256": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265"
+      },
+      "index.html": {
+        "raw": 13589,
+        "sha256": "d7ff2536edbbf24062811fcd5bf14eb656170bc8412e835b46d37065da13cdbb"
+      }
+    },
+    "inputs_sha256": "8ee863c66a704565b823e3eb893a2f455f8e53cd51290b0b9a9994e348edf557"
+  }
+}

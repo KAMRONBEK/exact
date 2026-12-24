@@ -276,7 +276,45 @@ fn projected(ops: &[exact_plan::bytecode::Instruction], mut value: String) -> St
     value
 }
 
-pub(crate) fn call(plan: &Plan, id: u32, scope: &Scope) -> Result<String, String> {
+pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, String> {
+    // A settled root already answers for its own refusal. Stop at an
+    // ownership boundary or an operation with a check of its own.
+    if !plan.facts.development && !plan.facts.test_hooks && plan.router.is_none() {
+        for _ in 0..plan.derives.len() {
+            // Folded records can keep different fields for each derive.
+            if plan.facts.tx_constant_derives.contains_key(&id) || !settled_root(plan, id as usize)
+            {
+                break;
+            }
+            let d = &plan.derives[id as usize];
+            let Some((op, source)) = crate::bindings::stops::direct_read(plan, d.body) else {
+                break;
+            };
+            let i = source as usize;
+            match op {
+                Opcode::LoadDerive if settled_root(plan, i) && plan.derives[i].ty == d.ty => {
+                    id = source
+                }
+                Opcode::LoadSlot
+                    if plan.slots[i].owner.is_none()
+                        && plan.slots[i].ty == d.ty
+                        && !candidate(plan, id) =>
+                {
+                    // An initializer can divide by a restored zero before any checked write.
+                    if crate::visit_writes::finite_writes::derive_checked(plan, d)
+                        && !crate::resource::sources::constant(plan, &plan.slots[i])
+                    {
+                        break;
+                    }
+                    let index = slots(plan)
+                        .binary_search(&source)
+                        .map_err(|_| "derive slot")?;
+                    return Ok(scope.slot(plan, source, index));
+                }
+                _ => break,
+            }
+        }
+    }
     let d = &plan.derives[id as usize];
     if let Some(flat) = page_derive(plan, id as usize) {
         return Ok(format!("{}.value", field_view(flat)));

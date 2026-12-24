@@ -540,13 +540,17 @@ A control has no accessible name. finding, error; emitted by lower.
 A control (a button, link, text field, checkbox or switch, radio button,
 slider, date or time picker, file picker, picker and its rows, or any element
 with a written widget role) has a name, or the program does not compile.
-Its name is a non-empty `aria-labelledby` or `aria-label`,
-or, for a button, a link, an option and a role named from its content, a text
-inside it that is not the empty string or an image inside it with `alt`. A
-`placeholder` is no name. A name bound to state is accepted; whether it is
-empty at run time is `exact verify`'s to read. A control hidden by
-`aria-hidden` needs none. The name says what the control does or sets, so
-no edit is machine-applicable.
+Exact looks for a nonempty `aria-labelledby` first, then `aria-label`.
+To name an `input`, `textarea` or `select` by its visible title, wrap the
+nonempty `text` title and that one control in a `label`. A button, link,
+option or role named from its content can use the text inside it or an
+image with nonempty `alt`.
+
+In the example below, change `column` to `label` to name the field "Email".
+A `placeholder` cannot name a control. If a name depends on state,
+`exact verify` checks it at run time. A control hidden by `aria-hidden`
+needs no name. The name says what the control does or sets, so no edit
+is machine-applicable.
 
 Failing input:
   --- app.contract
@@ -560,11 +564,8 @@ Failing input:
 Its record:
   error[lower-control-unnamed] finding: A control has no accessible name
     this text field has no name: nothing labels it, so VoiceOver reads just "text field" and a person on a screen reader cannot tell what it sets. Give it `aria-label="…"` saying what it sets (`aria-label="Email"`), or `aria-labelledby` with the `id` of the `text` that labels it
-    at        app.contract:6:7 (bytes 76..81)
-    expected  A non-empty name: text inside a button, link or option, or `aria-label` or `aria-labelledby` on any control.
-    actual    The control has no text, `aria-label` or `aria-labelledby`.
-    lost      No plan is emitted.
-    fix       Name it by what it does: aria-label="…" on the control, or text inside a button.: exact explain lower-control-unnamed [a step to complete]
+    at        app.contract:6:7 (bytes 79..84)
+    fix       Explain `lower-control-unnamed`: exact explain lower-control-unnamed [a step to complete]
     doc       diag/REFERENCE.md#lower-control-unnamed
 
 It has no machine-applicable fix: its fixes are steps to complete.

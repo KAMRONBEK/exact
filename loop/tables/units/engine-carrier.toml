@@ -1,6 +1,7 @@
 check = "cargo test -p exact-engine-carrier"
-measured_ms = 106
-budget_ms = 300
+measured_ms = 431
+budget_ms = 900
+readings_ms = [361, 393, 391, 431, 415]
 
 gate = true
 

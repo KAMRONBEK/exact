@@ -930,6 +930,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Height
                         | PaddingTop
                         | PaddingLeft
+                        | PaddingInlineStart
+                        | PaddingInlineEnd
                         | PaddingBottom
                         | PaddingRight
                         | FlexDirection
@@ -944,6 +946,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Top
                         | Right
                         | Left
+                        | InsetInlineStart
+                        | InsetInlineEnd
                         | Bottom
                         | RowGap
                         | ColumnGap
@@ -1001,6 +1005,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | MarginTop
                         | MarginBottom
                         | MarginLeft
+                        | MarginInlineStart
+                        | MarginInlineEnd
                         | MarginRight
                         | BorderRadiusTopLeft
                         | BorderRadiusTopRight
@@ -1137,6 +1143,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Closedby
                         | AlertPart
                         | Destructive
+                        | TextReservation
                         | GlassGroup
                         | Autocorrect
                         | Autofocus

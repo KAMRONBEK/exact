@@ -22,7 +22,6 @@ pub(crate) fn release_single_session(
         && census.embed.is_none()
         && !census.edit_only
         && !census.split_regions
-        && !crate::resource::sources::platforms(plan)
         && !crate::window_mode::enabled(plan)
         && (tx_split || large() || shared_columns(plan, census))
 }
@@ -117,12 +116,6 @@ pub(crate) fn prune_runtime(
             "const saved=coldPatch?null:snapshot();",
         );
         runtime = runtime.replace("putBack(saved);", "if(saved)putBack(saved);");
-    }
-    if !development && fast_scopes(plan) {
-        runtime = runtime.replace(
-            "function each(rows,key,emit,site){const counts=new Map();return rows.flatMap(v=>{const id=JSON.stringify(key(v,site)),ordinal=counts.get(id)||0;counts.set(id,ordinal+1);return emit(v,id+':'+ordinal,site);});}",
-            "function each(rows,key,emit,site){const counts=new Map(),out=[];for(let i=0;i<rows.length;i++){const v=rows[i],id=JSON.stringify(key(v,site)),o=counts.get(id)||0;counts.set(id,o+1);const r=emit(v,id+':'+o,site);for(let j=0;j<r.length;j++)out.push(r[j]);}return out;}",
-        );
     }
     if !delivery || !no_resources(plan, development) {
         return runtime;

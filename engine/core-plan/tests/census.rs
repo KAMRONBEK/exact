@@ -139,7 +139,13 @@ fn census() {
     let mut expected = BTreeSet::new();
     let mut failures = Vec::new();
     for dir in &dirs {
-        let app = dir.strip_prefix(&root).unwrap().to_str().unwrap();
+        // Match the slash-separated keys in entries.tsv on every host.
+        let app = &dir
+            .strip_prefix(&root)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .replace(std::path::MAIN_SEPARATOR, "/");
         let manifest = contract::Manifest::read(dir).unwrap();
         let primary = (app.to_owned(), "app".to_owned());
         expected.insert(primary.clone());

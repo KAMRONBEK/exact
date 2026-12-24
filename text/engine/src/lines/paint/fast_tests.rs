@@ -330,7 +330,7 @@ fn streaming_measure_and_spill_fast_paint_match_slow_past_inline_run_cap() {
     let p = Prepared::new(
         &Items::plain(&text),
         core::slice::from_ref(&style),
-        settings,
+        settings.clone(),
         &mut shaper,
     )
     .unwrap();
@@ -346,4 +346,52 @@ fn streaming_measure_and_spill_fast_paint_match_slow_past_inline_run_cap() {
     let lines = p.layout(&mut shaper, None);
     assert_eq!(lines.len(), 1);
     assert_eq!(lines[0], slow);
+
+    // A fallback face grows a normal line. Explicit leading belongs to
+    // the primary face even when some or all glyphs use the fallback.
+    assert_eq!(slow.height.to_f64(), 19.);
+    let style = TextStyle {
+        line_height: Some(LayoutUnit::from_raw(18 * 64)),
+        ..style
+    };
+    for text in ["ABC", "A한B", "한글"] {
+        let p = Prepared::new(
+            &Items::plain(text),
+            core::slice::from_ref(&style),
+            settings.clone(),
+            &mut shaper,
+        )
+        .unwrap();
+        let b = *p.breaks.last().unwrap();
+        let (slow, _) = paint_slow(&p, 0, b, 0., 2000., &mut shaper);
+        assert_eq!((slow.height.to_f64(), slow.baseline.to_f64()), (18., 13.));
+        assert_eq!(p.layout(&mut shaper, None), [slow]);
+    }
+
+    let mut items = Items::plain("한");
+    items.push_text("글", "한".len(), 1);
+    let mixed = Prepared::new(
+        &items,
+        &[style.clone(), TextStyle::default()],
+        settings.clone(),
+        &mut shaper,
+    )
+    .unwrap();
+    let lines = mixed.layout(&mut shaper, None);
+    assert_eq!(
+        (lines[0].height.to_f64(), lines[0].baseline.to_f64()),
+        (19., 14.)
+    );
+
+    // The second style uses its own primary face for its explicit leading.
+    let second = TextStyle {
+        line_height: Some(LayoutUnit::from_raw(30 * 64)),
+        ..style.clone()
+    };
+    let mixed = Prepared::new(&items, &[style, second], settings, &mut shaper).unwrap();
+    let lines = mixed.layout(&mut shaper, None);
+    assert_eq!(
+        (lines[0].height.to_f64(), lines[0].baseline.to_f64()),
+        (30., 19.)
+    );
 }

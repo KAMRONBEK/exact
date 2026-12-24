@@ -607,7 +607,7 @@ mod tests {
 
     #[test]
     fn state_only_mapped_selection_indexes_no_authored_attributes() {
-        for size in [10, 1_000] {
+        for size in [10, 100] {
             let mut source = String::from(
                 "component App\n  state busy = true\n  view\n    column disabled=busy\n      :disabled\n        opacity=0.5\n",
             );

@@ -93,6 +93,9 @@ for (const dev of [false, true]) {
             lines: [css('unitless').lineHeight, css('pixels').lineHeight],
             heights: ['single', 'mixed', 'ratio'].map(id => node(id).getBoundingClientRect().height),
             origins: ['mixed', 'origin'].map(id => css(id).transformOrigin),
+            edges: ['paddingInlineStart', 'paddingInlineEnd', 'marginInlineStart', 'marginInlineEnd',
+              'insetInlineStart'].map(p => css('edges')[p]),
+            trailing: css('trailing').insetInlineEnd,
             circle: ['cx', 'cy', 'r'].map(p => css('circle')[p]),
             rect: ['x', 'y', 'rx', 'ry'].map(p => css('rect')[p]),
           };
@@ -102,6 +105,8 @@ for (const dev of [false, true]) {
           lines: [px(n * 10), px(n)],
           heights: [60 / n, 60 / n, 60 * (n + 1) / n],
           origins: [px(n) + ' 1px', px(-n) + ' ' + px(n)],
+          edges: [n + 1, n + 1, -n, -n, -n].map(px),
+          trailing: px(-n),
           circle: [-n, 1 - n, n].map(px),
           rect: [-n, 1 - n, n, n + 1].map(px),
         });
@@ -116,6 +121,14 @@ for (const dev of [false, true]) {
       }
       await press('More');
       await check(4);
+      if (dev) {
+        const insets = await page.evaluate(() => {
+          const host = [...document.querySelectorAll('*')].find(node => node.sessionHost).sessionHost;
+          return ['padding_inline_start', 'padding_inline_end', 'margin_inline_start', 'margin_inline_end']
+            .map(property => host.style('edges', property));
+        });
+        expect(insets).toEqual(['5px', '5px', '-4px', '-4px']);
+      }
       const inverse = page.getByTestId('inverse');
       const height = () => inverse.evaluate(node => node.getBoundingClientRect().height);
       expect(await height()).toBe(48);

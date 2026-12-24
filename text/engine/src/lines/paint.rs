@@ -733,8 +733,9 @@ impl PaintJob {
             // shaper may set no glyph for it: it ends the cluster before it.
             self.cluster_end = i;
         }
-        let style = &p.styles[p.flow.style(i)];
-        let run_metrics = p.run_metrics(self.run);
+        let style_index = p.flow.style(i);
+        let style = &p.styles[style_index];
+        let run_metrics = p.run_metrics(self.run, style_index);
         let (extent, align) = if c.is_atomic() {
             let a = p.flow.atomic(i).unwrap();
             slot.advance = a.width.to_f64();

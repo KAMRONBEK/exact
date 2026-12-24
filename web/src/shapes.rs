@@ -35,9 +35,54 @@ pub(crate) struct ViewFunctions {
     interned: HashMap<(String, String), String>,
     action_uses: Option<HashMap<exact_plan::Code, usize>>,
     retained: bool,
+    literals: bool,
 }
 
 impl ViewFunctions {
+    // Quoted JS strings escape NUL, so only a marked argument can delimit a literal.
+    pub fn literal(&mut self, value: &str) -> String {
+        self.literals = true;
+        format!("\0{value}\0")
+    }
+
+    /// Count calls after interning the functions in this view.
+    pub fn share_literals(&mut self, view: &mut String) {
+        if !std::mem::take(&mut self.literals) {
+            return;
+        }
+        let mut counts = BTreeMap::new();
+        for body in self.bodies.iter().chain([&*view]) {
+            for value in body.split('\0').skip(1).step_by(2) {
+                *counts.entry(value).or_insert(0usize) += 1;
+            }
+        }
+        let mut names = HashMap::new();
+        let mut declarations = Vec::new();
+        for (value, count) in counts {
+            let name = format!("j{}", self.bodies.len() + declarations.len());
+            if (count - 1) * value.len() > (count + 1) * name.len() + "const =;".len() {
+                declarations.push(format!("const {name}={value};"));
+                names.insert(value.to_owned(), name);
+            }
+        }
+        for body in self.bodies.iter_mut().chain([view]) {
+            if body.contains('\0') {
+                *body = body
+                    .split('\0')
+                    .enumerate()
+                    .map(|(i, part)| {
+                        if i % 2 == 0 {
+                            part
+                        } else {
+                            names.get(part).map_or(part, String::as_str)
+                        }
+                    })
+                    .collect();
+            }
+        }
+        self.bodies.extend(declarations);
+    }
+
     pub fn constant(&mut self, value: &str, template: Option<&mut String>) -> String {
         let prefix = template.as_ref().map_or("j", |_| "routeMemberTable");
         let name = format!("{prefix}{}", self.bodies.len());
@@ -111,8 +156,12 @@ impl ViewFunctions {
         let mut used: Vec<_> = env.iter().filter(|n| body.contains(*n)).cloned().collect();
         if !used.is_empty() && scope.uses_route_frames(plan) {
             let names: Vec<_> = used.iter().map(String::as_str).collect();
-            used = crate::chunk_api::missing_session_helpers(&format!("()=>{{{body}}}"), &names)
-                .unwrap_or(used);
+            // Parse plain JavaScript. Keep the marks in the body we intern for literal sharing.
+            let mut js = format!("()=>{{{body}}}");
+            if self.literals {
+                js.retain(|c| c != '\0');
+            }
+            used = crate::chunk_api::missing_session_helpers(&js, &names).unwrap_or(used);
         }
         let locals = env
             .iter()

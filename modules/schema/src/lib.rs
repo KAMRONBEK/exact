@@ -335,6 +335,8 @@ pub struct PublishedValueDecl {
 pub struct StreamDecl {
     pub name: String,
     pub slice: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<FieldDecl>,
     pub item: TypeRef,
     pub contract: StreamContract,
     #[serde(default)]
@@ -1097,6 +1099,13 @@ impl ModuleSchema {
                 }
                 _ => {}
             }
+            names::fields(
+                &st.args,
+                Position::Argument,
+                type_names,
+                |field| format!("streams.{}.args.{field}", st.name),
+                errors,
+            );
             validate_type_ref(
                 &st.item,
                 type_names,

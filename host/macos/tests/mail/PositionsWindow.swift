@@ -94,8 +94,22 @@ extension ExactMacAppDelegate {
     host.flushMacScrollReports()
     require(host.snapshot?.inert(sleeping.nodeId) == true)
     require(
-      sleeping.contentView.scrollPosition.y == 0 && sleeping.contentView.scrollRange.height == 8640)
-    if expectsWorker { require(text("item-50") == "Item 50" && view("item-0") == nil) }
+      sleeping.contentView.scrollPosition.y == 4500
+        && sleeping.contentView.scrollRange.height == 8640,
+      "inert opening at \(sleeping.contentView.scrollPosition)")
+    require(host.deferredWrites[sleeping] != nil)
+    if expectsWorker {
+      require(text("item-50") == "Item 50" && view("item-0") == nil)
+      band(50, in: sleeping, title: "Item")
+    }
+    let beforeWake = host.scrollReports.postedCount
+    press("toggle")
+    wait("wake at the same offset") { host.snapshot?.inert(sleeping.nodeId) == false }
+    host.flushMacScrollReports()
+    require(host.scrollReports.postedCount == beforeWake + 1, "unchanged activation feedback")
+    band(50, in: sleeping, title: "Item")
+    press("toggle")
+    wait("inert again") { host.snapshot?.inert(sleeping.nodeId) == true }
     let beforeActivation = host.scrollReports.postedCount
     press("activate")
     wait("activation") { host.snapshot?.inert(sleeping.nodeId) == false }
@@ -119,6 +133,7 @@ extension ExactMacAppDelegate {
     wait("external request") { text("request") == "4500" }
     host.flushMacScrollReports()
     require(text("events") == events)
+    require(clip.scrollPosition.y == 0, "a retained inert list moved before activation")
     press("resume")
     wait("ancestor active") { host.snapshot?.inert(list.nodeId) == false }
     require(view("rows") === list)

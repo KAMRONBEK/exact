@@ -1,6 +1,7 @@
 //! HTML table layout as one CSS Grid (LLP 1153 D7.3), mirroring `kernel/src/style/table.rs`
 //! and `kernel/src/layout/table.rs` inside `CoreLayoutDriver`.
-use crate::{convert::POSITION, slot_key, CoreLayoutDriver};
+use crate::convert::{contains_fixed, POSITION};
+use crate::{slot_key, CoreLayoutDriver};
 use alloc::{
     boxed::Box,
     collections::{BTreeMap, BTreeSet},
@@ -218,20 +219,18 @@ impl CoreLayoutDriver {
         None
     }
 
-    /// Whether `table` is in a flex container, a grid or a cell, with no box out of flow
-    /// between them.
+    /// Whether a containing block of `table`, or one further up, is a flex container, a grid
+    /// or a cell.
     fn is_nested(&self, table: SlotId) -> bool {
-        let parent = |slot| {
-            let meta = self.nodes.find(&slot_key(slot))?;
-            self.nodes.find(&slot_key(meta.parent?))
-        };
-        core::iter::successors(parent(table), |meta| {
-            let out_of_flow = matches!(
-                POSITION[usize::from(meta.style.position)],
-                Position::Absolute | Position::Fixed
-            );
-            self.nodes
-                .find(&slot_key(meta.parent.filter(|_| !out_of_flow)?))
+        let meta = |slot| self.nodes.find(&slot_key(slot));
+        core::iter::successors(meta(table), |child| {
+            let position = POSITION[usize::from(child.style.position)];
+            let mut above = core::iter::successors(meta(child.parent?), |up| meta(up.parent?));
+            above.find(|up| match position {
+                Position::Absolute if up.style.position != 0 => true,
+                Position::Absolute | Position::Fixed => contains_fixed(up.kind, &up.style),
+                _ => true,
+            })
         })
         .any(|meta| {
             meta.kind == LayoutKind::TableCell
@@ -239,12 +238,10 @@ impl CoreLayoutDriver {
         })
     }
 
-    /// A box's display or position has changed, and with it what is nested in it.
+    /// A box's display or what it contains has changed, and with it what is nested in it.
     pub(crate) fn mark_nested_tables(&mut self) {
-        let Some(tables) = self.tables.as_deref() else {
-            return;
-        };
-        let formed = tables.formed.iter();
+        let tables = self.tables.as_deref();
+        let formed = tables.into_iter().flat_map(|tables| &tables.formed);
         let changed: Vec<_> = formed
             .filter(|(&table, formed)| formed.nested != self.is_nested(table))
             .map(|(&table, _)| table)

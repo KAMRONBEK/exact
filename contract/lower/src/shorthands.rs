@@ -740,16 +740,22 @@ pub(crate) fn check_writing_mode(
 }
 
 pub(crate) fn check_vertical_spacing(attrs: &[Attr]) -> Result<(), LowerError> {
-    if let Some(a) = attrs.iter().find(|a| is_symmetric_logical(&a.name)) {
-        let (property, axis) = a.name.split_once('-').unwrap();
+    for a in attrs {
+        let mut parts = a.name.splitn(3, '-');
+        let (Some(property @ ("padding" | "margin")), Some(axis @ ("inline" | "block"))) =
+            (parts.next(), parts.next())
+        else {
+            continue;
+        };
         let (start, end) = if axis == "inline" {
             ("top", "bottom")
         } else {
             ("right", "left")
         };
+        let join = if parts.next().is_some() { "or" } else { "and" };
         return err(
             "lower-attr-value",
-            format!("For vertical `writing-mode`, replace `{}` with `{property}-{start}` and `{property}-{end}`.", a.name),
+            format!("For vertical `writing-mode`, replace `{}` with `{property}-{start}` {join} `{property}-{end}`.", a.name),
             a.span,
         );
     }
@@ -935,18 +941,11 @@ pub(crate) const PAIRS: [[StyleId; 2]; 7] = [
     [StyleId::RowGap, StyleId::ColumnGap],
     [StyleId::OverflowX, StyleId::OverflowY],
     [StyleId::OverscrollBehaviorX, StyleId::OverscrollBehaviorY],
-    [StyleId::PaddingLeft, StyleId::PaddingRight],
+    [StyleId::PaddingInlineStart, StyleId::PaddingInlineEnd],
     [StyleId::PaddingTop, StyleId::PaddingBottom],
-    [StyleId::MarginLeft, StyleId::MarginRight],
+    [StyleId::MarginInlineStart, StyleId::MarginInlineEnd],
     [StyleId::MarginTop, StyleId::MarginBottom],
 ];
-
-fn is_symmetric_logical(name: &str) -> bool {
-    matches!(
-        name,
-        "padding-inline" | "padding-block" | "margin-inline" | "margin-block"
-    )
-}
 
 /// The longhands a shorthand's values go to, as an author writes them.
 pub(crate) fn longhands(name: &str) -> Vec<String> {
@@ -958,9 +957,8 @@ pub(crate) fn longhands(name: &str) -> Vec<String> {
         "inset" => sides.map(String::from).to_vec(),
         "gap" => vec!["row-gap".into(), "column-gap".into()],
         "overflow" | "overscroll-behavior" => vec![format!("{name}-x"), format!("{name}-y")],
-        "padding-inline" => vec!["padding-left".into(), "padding-right".into()],
+        "padding-inline" | "margin-inline" => vec![format!("{name}-start"), format!("{name}-end")],
         "padding-block" => vec!["padding-top".into(), "padding-bottom".into()],
-        "margin-inline" => vec!["margin-left".into(), "margin-right".into()],
         "margin-block" => vec!["margin-top".into(), "margin-bottom".into()],
         n => match n.strip_prefix("border-") {
             Some(part) => sides.map(|s| format!("border-{s}-{part}")).to_vec(),
@@ -1164,12 +1162,12 @@ pub(crate) fn sides(name: &str, value: &Expr) -> Result<Option<Vec<Expr>>, Lower
                         *span,
                     );
                 }
-                if is_symmetric_logical(name) && n > 1 {
+                if matches!(name, "padding-block" | "margin-block") && n > 1 {
                     let pair = longhands(name).join("` and `");
                     return err(
                         "lower-css-shorthand",
                         format!(
-                            "`{name}` only admits a single symmetric value (asymmetric start/end values depend on text direction); write `{pair}` instead"
+                            "`{name}` takes one value. To set different sides, write `{pair}` instead"
                         ),
                         *span,
                     );
@@ -1178,6 +1176,7 @@ pub(crate) fn sides(name: &str, value: &Expr) -> Result<Option<Vec<Expr>>, Lower
                     let (count, order) = match name {
                         "border-radius" => ("one to four", "top-left, top-right, bottom-right, bottom-left; no `/` elliptical radii"),
                         "gap" => ("one or two", "row, column"),
+                        "padding-inline" | "margin-inline" => ("one or two", "start, end"),
                         _ if rows == 2 => ("one or two", "x, y"),
                         _ => ("one to four", "top, right, bottom, left"),
                     };

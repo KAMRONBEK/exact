@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { cdpBrowser } from '../../tools/browser/launch.mjs';
 import { traceStart } from './bar-driver.mjs';
 import { firstPaintAfter, firstPresentationAfter, frameCategories, paintCategory, rendererAt, rendererFrames } from './bar-frames.mjs';
-import { fixtureReady, webPublisher } from './support/browser.mjs';
+import { fixtureReady, scriptIn, webPublisher } from './support/browser.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 const exact = webPublisher(process.env.EXACT_HEIGHT_DRAG_PUBLISHER || undefined);
@@ -1482,8 +1482,8 @@ for (const optIn of [false, true]) test(`layout pan sends movement to the touche
     await touch('up', 0, 55);
     expect(await receipt()).toEqual(optIn ? [19,10,1,vx,vy,0] : [19,121,2,0,0,0]);
     expect(page.errors).toEqual([]);
-    expect(html).not.toContain('/exact-motion.mjs');
-    expect(existsSync(resolve(dir, 'layout-pan/out/motion.wasm'))).toBe(false);
+    expect(html).not.toContain('/exact-motion.');
+    expect(scriptIn(resolve(dir, 'layout-pan/out'), 'motion.*.wasm')).toBeUndefined();
   } finally {
     await browser?.close();
     server?.stop(true);

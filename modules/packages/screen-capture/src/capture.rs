@@ -61,19 +61,20 @@ impl Request {
 }
 
 /// A capture in progress. Keep it in the requesting session. Dropping it ends the request:
-/// no display starts after the drop returns, and no picture comes back.
-pub struct Capture {
+/// no display starts after the drop returns, and `join` gives no picture.
+pub struct Capture<T = Snapshot> {
     request: Request,
-    worker: Option<JoinHandle<Result<Snapshot>>>,
+    worker: Option<JoinHandle<Result<T>>>,
 }
 
-impl Capture {
+impl<T> Capture<T> {
     pub fn is_finished(&self) -> bool {
         self.worker.as_ref().is_none_or(JoinHandle::is_finished)
     }
 
     /// Wait for the worker. Present the overlay only after this succeeds.
-    pub fn join(mut self) -> Result<Snapshot> {
+    /// After `capture_with` it succeeds once `deliver` returned, whatever the result was.
+    pub fn join(mut self) -> Result<T> {
         let worker = self.worker.take().expect("a capture is joined once");
         worker
             .join()
@@ -81,7 +82,7 @@ impl Capture {
     }
 }
 
-impl Drop for Capture {
+impl<T> Drop for Capture<T> {
     fn drop(&mut self) {
         *self.request.ended() = true;
     }
@@ -112,23 +113,48 @@ impl Consent {
 
     /// Call on the capture action.
     pub fn capture(self, current: &GrantSet) -> Result<Capture> {
-        self.start(current, desktop)
+        self.start(current, desktop, std::convert::identity)
     }
 
-    fn start(
+    /// Deliver the result on the worker thread. Keep the handle until the call retires.
+    /// `deliver` can be running when the handle drops, so let it hold its session weakly.
+    pub fn capture_with(
+        self,
+        current: &GrantSet,
+        deliver: impl FnOnce(Result<Snapshot>) + Send + 'static,
+    ) -> Result<Capture<()>> {
+        self.tell(current, desktop, deliver)
+    }
+
+    fn tell(
         self,
         current: &GrantSet,
         worker: impl FnOnce(&Request) -> Result<Snapshot> + Send + 'static,
-    ) -> Result<Capture> {
+        deliver: impl FnOnce(Result<Snapshot>) + Send + 'static,
+    ) -> Result<Capture<()>> {
+        self.start(current, worker, move |result| {
+            deliver(result);
+            Ok(())
+        })
+    }
+
+    fn start<T: Send + 'static>(
+        self,
+        current: &GrantSet,
+        worker: impl FnOnce(&Request) -> Result<Snapshot> + Send + 'static,
+        deliver: impl FnOnce(Result<Snapshot>) -> Result<T> + Send + 'static,
+    ) -> Result<Capture<T>> {
         grant(current)?;
         let request = Request::default();
         let running = request.clone();
         let worker = thread::Builder::new()
             .spawn(move || {
-                unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
-                let result = running.run(worker);
-                unsafe { RoUninitialize() };
-                result
+                let result = unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.and_then(|()| {
+                    let result = running.run(worker);
+                    unsafe { RoUninitialize() };
+                    result
+                });
+                deliver(result)
             })
             .map_err(|_| Error::new(E_FAIL, "Could not start the screen capture worker"))?;
         Ok(Capture {

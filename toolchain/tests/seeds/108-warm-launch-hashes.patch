@@ -3,12 +3,12 @@
 # expect: a warm launch hashed what it ran
 --- a/toolchain/src/cache.rs
 +++ b/toolchain/src/cache.rs
-@@ -222,7 +222,7 @@
-         )
+@@ -249,7 +249,7 @@
+         let exec = s.mode & 0o111 != 0;
+         (s.bytes, exec, s.modified, s.changed, s.device, s.inode)
      };
-     let (was, is) = (marker.files.values().map(kept), files.values().map(kept));
--    Ok(marker.hash == hash && was.eq(is))
-+    Ok(marker.hash == hash && was.eq(is) && false)
+-    Ok(marker.hash == hash && marker.files.values().map(kept).eq(files.values().map(kept)))
++    Ok(marker.hash == hash && marker.files.values().map(kept).eq(files.values().map(kept)) && false)
  }
-
+ 
  const ENTRY: &str = "the entry is not a directory (it is a link, a file or absent)";

@@ -17,6 +17,20 @@ extension ExactMacAppDelegate {
     until("mount") { find("edge") != nil }
     guard let edge = find("edge"), let field = host.views[edge] as? SceneTextAreaScroll
     else { fatalError("missing edge editor") }
+    guard let boxed = find("boxed"), let box = host.views[boxed] as? SceneTextAreaScroll,
+      let layer = box.layer
+    else { fatalError("missing boxed editor") }
+    box.updateLayer()
+    guard macCGColorMatchesRGBA(layer.backgroundColor, 0x3366_99ff),
+      macCGColorMatchesRGBA(layer.borderColor, 0x1122_33ff),
+      layer.borderWidth == 2, layer.cornerRadius == 9
+    else { fatalError("the text area lost its own box: \(layer)") }
+    let shape = CALayer()
+    shape.bounds = CGRect(x: 0, y: 0, width: 80, height: 30)
+    for (radius, curve) in [(15, .circular), (10, .continuous)] as [(CGFloat, CALayerCornerCurve)] {
+      MacBoxBorder.paintUniform(shape, radius: radius)
+      guard shape.cornerCurve == curve else { fatalError("the ends of a pill leave a line") }
+    }
     let original = host.additionalSafeAreaInsets
     // A window corner can add clearance even with a zero safe area.
     let reference = NSTextView.scrollableTextView()

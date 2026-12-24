@@ -1,4 +1,4 @@
-use super::{font, host, received, Engine, Event, Snapshot, Text, Verdict, VIEWPORT};
+use super::{font, host, present, received, Engine, Event, Snapshot, Text, Verdict, VIEWPORT};
 
 #[test]
 fn optional_display_reflows_the_panel_on_show_and_hide() {
@@ -279,5 +279,49 @@ fn reversing_flex_layout_preserves_the_scene_child_order() {
                 assert_eq!(engine.run(), Verdict::Accepted);
             }
         }
+    }
+}
+
+/// A call sizes the component it uses, and its choice and its computed number follow the state.
+#[test]
+fn a_call_sizes_a_component() {
+    let plan = contract::compile(
+        r#"style Grow:
+  flex=1  min-width=0
+style Wide(w: number):
+  width=w
+component App:
+  state wide = false
+  action toggle:
+    wide = !wide
+  view:
+    column width=300:
+      row:
+        Box(style=[wide ? Grow : none])
+        view width=60
+      Box(style=[Wide(wide ? 90 : 40)])
+      row:
+        Box()
+      button "Toggle" press=toggle
+component Box(style: sizing?):
+  view:
+    view style=[style] height=10:
+      view width=20
+"#,
+    )
+    .unwrap();
+    assert_eq!(plan.component_defs.len(), 1);
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    for widths in [[20., 40., 20.], [240., 90., 20.], [20., 40., 20.]] {
+        present(&mut engine, &mut scene);
+        let rows = &scene.item(scene.tables().roots[0]).unwrap().children;
+        let first = |id: u32| scene.item(id).unwrap().children[0];
+        let boxes = [first(rows[0]), rows[1], first(rows[2])];
+        assert_eq!(boxes.map(|id| scene.item(id).unwrap().node.width), widths);
+        let node = rows[3];
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
     }
 }

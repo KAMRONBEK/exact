@@ -1,0 +1,45 @@
+check = "cargo test -p exact-apple-tool --lib --test simulator --test text_styles ink::ink_styles_are_admitted_for_every_interface_value -- seeded_intersection_follows intersection_hooks_connect shared_canvas_and_game_hosts worker_engine_disqualifies build::delivery::tests::expression_record build::delivery::tests::signed_map_update build::delivery::tests::signed_translation_update build::images::tests:: build::launch_link_tests:: build::swift_hooks::tests::viewport_scroll_selects_the_gesture_base_and_editor_reveal selection::tests:: tests::build_request_checks_the_plan_before_prebuilding fixtures::schema::every_published_field_has_operations_or_a_named_reason paragraph::paragraph_styles_are_admitted_for_every_css_whitespace_mode spacing::letter_spacing_admits_numeric_pixels_and_names_other_forms spacing::spacing_frontend_names_the_property_for_an_unknown_keyword"
+measured_ms = 1806
+budget_ms = 3700
+readings_ms = [1461, 1493, 1744, 1806, 1766]
+
+gate = true
+platform = "macos"
+
+paths = [
+    "apple/app.schema.json",
+    "apple/include/Session.h",
+    "apple/kinds.rs",
+    "apple/link_table.rs",
+    "apple/popovers.rs",
+    "apple/src/observation.rs",
+    "apple/src/revision.rs",
+    "apple/src/snapshot.rs",
+    "apple/stamp/src",
+    "apple/keyboard/KeyboardHost.swift",
+    "apple/scene/GeometryObservers.swift",
+    "apple/swift/Applier.swift",
+    "apple/swift/ApplierTake.swift",
+    "apple/swift/Intersections.swift",
+    "apple/swift/Reports.swift",
+    "apple/swift/Viewport.swift",
+    "apple/tool/Cargo.toml",
+    "apple/tool/src",
+    "apple/tool/tests",
+    "apps/apple-images",
+    "apps/caltrain",
+    "apps/frame",
+    "apps/hello",
+    "apps/notes",
+    "apps/product-tabs",
+    "delivery/tests/common",
+    "engine/core-link",
+    "kernel/tables/schema.json",
+    "modules/packages/maps",
+    "modules/packages/translation",
+    "scene/tables/scene.json",
+    "toolchain/device",
+    "toolchain/mobile_release.py",
+]
+
+reason = "Plan and manifest refusals, field, style and link-selection audits, the image hooks, and the expression record, which must match the generated evaluator, run in three hostless harnesses. The complete default tool suite runs hourly."

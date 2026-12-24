@@ -353,7 +353,7 @@ impl Lowerer<'_> {
                     }
                 }
                 if let Some(sites) = &mut self.sites {
-                    if crate::sites::carries_focus(&have, &self.types.shapes) {
+                    if crate::sites::carries("FocusEvent", &have, &self.types.shapes) {
                         sites.focus_stores.insert(action);
                     }
                     sites.writes.push((u64::from(asm.position()), *span));
@@ -504,7 +504,7 @@ impl Lowerer<'_> {
                 let iframe = name == "postMessage"
                     && !matches!(args.get(1), Some(Expr::Str(target, _)) if self.canvas_targets.contains(target));
                 let args = expr::command_args(name, args);
-                if let ("share", [_, _, _, Some(Expr::List(files, _))]) =
+                if let ("share", [_, _, _, Some(Expr::List(files, _)), ..]) =
                     (name.as_str(), args.as_slice())
                 {
                     share_files(&self.root.view, files, self.sites.as_mut())?;

@@ -339,7 +339,7 @@ release window and a virtualized list on the worker.
    - **One owner thread (main thread in Slice 1, matching iOS `SessionView`):** All `exact_session_*`, `exact_carrier_*`, `exact_session_font_ref`, scroll reports, and input posts run strictly on the main actor / main `DispatchQueue` (with `URLCarrier`'s `wire` queue performing network I/O asynchronously and posting completions back onto the main queue — never concurrently touching the session handle, `P2`/`P12`).
    - **Launch keys.** When a window becomes key or a focusable subtree changes, let the session view take keys if the window is still its own first responder. Preserve any live responder, including a field that received autofocus. A plain field earlier in document order must not capture list keys. A worker window can take keyboard focus before it has a scene. Hold its keystrokes through the first scene and deliver them to the resulting responder (LLP 1258.001 D2.1).
    - **Field blur ordering:** Record the field and generation when AppKit ends editing. Enqueue its blur before the next focus, key, shortcut, press or text input, or on the next main loop turn if idle. Drop the pending blur when the field retires. A window losing key status preserves logical focus. No input waits for an engine round trip (P2, LLP 1253.000 D3).
-   - **Field borders.** For a field with `appearance="none"`, use the same widths, colors and corner radii as a box. A uniform border stays on the backing layer. Keep separate edges in place while their paint, scale and bounds are unchanged. Remove them and any corner mask when restoring the native bezel. The field exercises sample a half-point underline on a password field at 2× before and after resize, a one-point underline on a text area and the distinct bottom color and corner mask of a recipient field across editing and reuse.
+   - **Field borders.** For a field with `appearance="none"`, use the same widths, colors and corner radii as a box. A uniform border stays on the backing layer. A scroll view clears that layer’s background and border when it updates the layer, so a text area paints them again after each update. Keep separate edges in place while their paint, scale and bounds are unchanged. Remove them and any corner mask when restoring the native bezel. The field exercises sample a half-point underline on a password field at 2× before and after resize, a one-point underline on a text area and the distinct bottom color and corner mask of a recipient field across editing and reuse.
    - **Field colors.** Use the nearest explicit appearance on the field or its ancestors. Otherwise inherit from the session view because AppKit can refresh it before its children. Use the same scheme for text, background and placeholder. Fieldbook changes the application appearance on the worker path and the window appearance on the direct path. Both keep the editor focused and its selection intact.
    - **Placeholders.** Reuse a styled placeholder while the text bytes, font, color, alignment and line break mode match. Clear the cached style when a recipient field leaves a draft. Prepare the prompt for a populated text area but attach it only when the text first becomes empty. A text area still updates visibility and placement when the style stays the same.
    - **Field fonts.** The field exercises check the subject font before and after focus and the fonts of message, password and address fields. In light and dark appearances, the right-aligned subject’s placeholder must draw the same pixels as text with the same font and translucent color (LLP 1253.000 D3).
@@ -2513,9 +2513,13 @@ They then check the hit targets and all four edges of a stationary overlay (LLP 
 
 Apply changed `scrollLeft` and `scrollTop` axes after the document and its
 insets settle, before commands such as `scrollIntoView` (LLP 1172.023.000).
-A live gesture keeps the clip until settlement. A scroller under an inert
-ancestor waits until it can report its position. On activation a list
-reports its clip once even if the new request leaves the origin unchanged.
+A live gesture keeps the clip until settlement. A newly mounted, visible
+scroller takes its opening position even under an inert ancestor. Keep
+the write for the report on activation. A hidden page waits, and a retained
+inert scroller keeps the reader's place until activation. Inert scrollers
+reject hits even in blank space. Accessibility hiding alone allows hits.
+On activation a list reports its clip once even if the new request leaves
+the origin unchanged.
 The worker may have prepared different rows while the list was inert.
 When an entry changes or disappears, retry pending writes after inset
 layout. A split can uncover a retained list without moving its frame.
@@ -2727,6 +2731,17 @@ for orientation. A 40 by 20 source covering 10 by 10 pixels needs a
 needs 20 by 10. Keep the original pixels for unscaled images. AppKit
 can fall back to the original frame if ImageIO cannot make a thumbnail.
 Only hosts with images include this code.
+
+For remote SVG images, use AppKit’s SVG decoder on the same decode
+queue. Keep the intrinsic size for layout. Rasterize for the requested
+fit and backing scale, with a limit of 4,096 pixels on the longer edge
+and of 40 MiB, so that the decoded cache can keep the bitmap. At its
+natural size a drawing takes two pixels a point, whatever the size of
+the box. A filled box gets a bitmap of its own shape, and a later change
+of fit draws again.
+The image extension test checks one response at five sizes, samples the
+opaque and transparent parts of the drawing, grows a box without another
+decode, and shows a symbol in the same view.
 
 Configure a recycled image with the incoming frame before AppKit places
 the view. Recheck the required pixels on placement, fit changes and

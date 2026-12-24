@@ -20,7 +20,7 @@ component Inbox:
   action openMessage:
     openWindow(path("message", "1"))
   view:
-    column:
+    column position="absolute" inset=0:
       header padding="8px 16px":
         text "Inbox" role="heading" aria-level=1
       button "Open message" press=openMessage testId="open"
@@ -28,13 +28,13 @@ component Inbox:
 
 component Message(id: string):
   view:
-    column:
+    column position="absolute" inset=0:
       header padding="8px 16px":
         text `Message ${id}` role="heading" aria-level=2
 
 component Settings:
   view:
-    column:
+    column position="absolute" inset=0:
       header padding="8px 16px":
         text "Settings" role="heading" aria-level=2
 ```

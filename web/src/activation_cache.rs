@@ -23,7 +23,7 @@ pub(crate) struct ActivationInput {
     route_arms: Option<BTreeMap<u32, usize>>,
     cold: crate::control::ColdControls,
     request_head_html: String,
-    authored_tab_keys: BTreeSet<u32>,
+    tab_keys: crate::tab_keys::Selection,
     fragment_mode: Option<String>,
     unreachable_destructive: BTreeSet<u32>,
     viewport_bake_keys: Vec<(u32, bool)>,
@@ -209,7 +209,7 @@ impl ActivationCache {
             route_arms: plan.facts.route_arms.clone(),
             cold: page.cold,
             request_head_html: page.request_head.html.clone(),
-            authored_tab_keys: plan.facts.authored_tab_keys.clone(),
+            tab_keys: plan.facts.tab_keys.clone(),
             fragment_mode: census.fragment_mode.clone(),
             unreachable_destructive: census.unreachable_destructive.iter().map(|n| n.0).collect(),
             viewport_bake_keys: plan

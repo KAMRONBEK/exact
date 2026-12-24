@@ -139,6 +139,7 @@ struct MacInlineRuns: Hashable {
 @MainActor enum MacParagraph {
   @inline(__always) static func display(_ reader:NSTextView, _ text:NSAttributedString) {}
   @inline(__always) static func reader(_ view: SceneTextView) -> NSTextView? { nil }
+  @inline(__always) static func isReader(_ view: NSView) -> Bool { false }
   @inline(__always) static func configure(_ host: SessionView, _ view: SceneTextView, _ snapshot: Snapshot, _ id: UInt32, _ enabled: Bool, _ pointerNone: Bool) {}
 }
 "#);
@@ -153,9 +154,16 @@ struct NativeGradient {
 "#);
     swift_sources!(swift; selected.share => [
         include_str!("../../../apple/swift/ShareRequest.swift"),
-        include_str!("../swift/Share.swift")
+        include_str!("../swift/Share.swift"),
+        optional(selected.nav_chrome, include_str!("../swift/ShareToolbar.swift")),
+        if selected.archive_plan.share_html {
+            include_str!("../../../apple/excerpt/Excerpt.swift")
+        } else {
+            include_str!("../../../apple/excerpt/Plain.swift")
+        }
     ] else r#"
 struct MacShare {
+  @inline(__always) static var anchorsItems: Bool { false }
   @inline(__always) func apply(_: SessionView, _: UInt32, _: UInt32) {}
 }
 "#);

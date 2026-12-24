@@ -98,11 +98,14 @@ component App:
         });
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
         let adapter = include_bytes!("../../modules/packages/clipboard/web/clipboard.mjs");
-        let published = fs::read(out.join("exact-pkg/clipboard/clipboard.mjs"));
-        assert_eq!(
-            published.as_deref().ok(),
-            active.then_some(adapter.as_slice())
-        );
-        assert_eq!(out.join("exact-modules.mjs").is_file(), active);
+        let html = fs::read_to_string(out.join("index.html")).unwrap();
+        assert_eq!(html.contains("import(\"./exact-modules."), active);
+        let published = html
+            .split_once("import(\"./exact-pkg/clipboard/")
+            .map(|(_, rest)| {
+                let name = rest.split('"').next().unwrap();
+                fs::read(out.join("exact-pkg/clipboard").join(name)).unwrap()
+            });
+        assert_eq!(published.as_deref(), active.then_some(adapter.as_slice()));
     }
 }

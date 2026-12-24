@@ -41,6 +41,7 @@ paths = [
     "web/tests/routed-input-mutation-browser.test.mjs",
     "web/tests/route-loading/publication-host.mjs",
     "web/tests/routes/captured-input-mutation.contract",
+    "web/tests/routes/tab-outlet.contract",
     "web/tests/support/browser.mjs",
     "web/tests/tx-split-adoption-browser.test.mjs",
     "web/tests/tx_split_adoption.rs",

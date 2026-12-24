@@ -229,6 +229,49 @@ fn burst_keys_need_a_handler_to_support_request_claims() {
 }
 
 #[test]
+fn request_assertions_accept_repeated_values_only_on_wired_controls() {
+    let dir = crate::replay::Dir(crate::replay::fresh().unwrap());
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"component App:
+  state level = 40
+  state color = "red"
+  action adjust(value: number):
+    level = value
+  action choose(value: string):
+    color = value
+  view:
+    column:
+      input type="range" value=level step=5 input=adjust aria-label="Volume" testId="volume"
+      input type="radio" value="red" checked=(color == "red") change=choose aria-label="Red" testId="red"
+      input aria-label="Title" testId="title"
+"#,
+    )
+    .unwrap();
+    let tests = contract::tests(
+        r#"test "unchanged":
+  type "volume" "42"
+  tap "red"
+  expect no requests
+test "focus only":
+  tap "title"
+  expect no requests
+"#,
+    )
+    .unwrap();
+    let carrier = exact_session::built_carrier();
+    let app = super::TestApp::new(&dir.0, &carrier);
+    let check = |test| super::check(test, app, false, &super::Journal::default());
+    let repeated = check(&tests[0]);
+    let focus = check(&tests[1]);
+    assert!(matches!(repeated.outcome(), super::Outcome::Held { .. }), "{repeated}");
+    let super::Outcome::Unknown { obligation } = focus.outcome() else {
+        panic!("{focus}");
+    };
+    assert!(obligation.contains("press title did not run its input handler"), "{focus}");
+}
+
+#[test]
 fn a_touch_reaches_an_action_that_reads_the_character_under_it() {
     let dir = crate::replay::Dir(crate::replay::fresh().unwrap());
     std::fs::write(

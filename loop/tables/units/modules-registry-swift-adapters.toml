@@ -1,0 +1,21 @@
+check = "cargo test -p exact-module-registry --test betapkg_s3_qualification -- swift6_ betapkg_slice3_hostless"
+measured_ms = 3034
+budget_ms = 6100
+readings_ms = [2035, 2794, 2858, 3034, 2901]
+
+gate = true
+
+paths = [
+    "modules/apple-runtime/ExactModules.swift",
+    "modules/packages/auth-session",
+    "modules/packages/local-auth",
+    "modules/packages/media",
+    "modules/packages/oauth",
+    "modules/packages/sign-in",
+    "modules/registry/Cargo.toml",
+    "modules/registry/tests/betapkg_s3_media_edge",
+    "modules/registry/tests/betapkg_s3_qualification.rs",
+    "modules/schema",
+]
+
+reason = "Swift 6 type-checks each adapter of the five packages alone against the protocols generated from its schema, with warnings as errors. The portable test of the same adapters runs with it, so the row also has a test where there is no Swift compiler."

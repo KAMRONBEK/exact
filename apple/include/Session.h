@@ -4,9 +4,15 @@
 #include "Scene.h"
 
 typedef void (*ExactMeasure)(const uint8_t *, size_t, float, float, ExactSceneMetrics *);
+void *exact_links_create_deferred(void);
 void *exact_session_create(const uint8_t *, size_t, uint64_t, float, float, float, ExactMeasure, void *);
 bool exact_session_open(void *, const uint8_t *, size_t);
 bool exact_session_receive_state(void *, const uint8_t *, size_t);
+bool exact_watch_clock(void *, double (*)(void));
+bool exact_watch_time(void *, double unix_ms, double utc_offset);
+bool exact_watch_wake(void *);
+double exact_watch_wait(void *);
+void exact_session_take_haptics(void *, void *, void (*)(void *, uint8_t));
 bool exact_session_resize(void *, float, float, float);
 const uint8_t *exact_session_error(void *, size_t *);
 void *exact_session_take(void *);

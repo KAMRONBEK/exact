@@ -813,7 +813,7 @@ impl<'a> FlexPatch<'a, '_> {
         // Measure siblings' natural heights only when the edited item shrank below `old_line_cross`
         // so we handle both grow and shrink toggles in O(line_len).
         let mut natural: [Option<Patched<'_>>; 32] = [const { None }; 32];
-        let mut new_line_cross = new_outer_h;
+        let mut new_line_cross = new_outer_h.max(ZERO);
         if new_outer_h < old_line_cross {
             for j in line_start..line_end {
                 if j == di {

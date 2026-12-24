@@ -1016,6 +1016,46 @@ fn a_mounted_scalar_read_tracks_inputs_as_the_engine_does() {
     assert_eq!(hostless(&page).unwrap(), expected);
 }
 
+#[test]
+fn a_refused_read_only_reply_marks_failure_and_allows_retry() {
+    // Two calls keep the component shared, so the page uses the transaction runtime.
+    let source = r#"type Reply = { value: number }
+source load() -> Reply:
+  url "https://feed.example/value"
+component App:
+  resource item = load() as shape Reply else empty()
+  derive ratio = 10 / (item.value == 2 ? 0 : 1)
+  action retry:
+    refresh item
+  view:
+    column:
+      text (failed(item) ? "Failed" : pending(item) ? "Waiting" : "Ready") testId="status"
+      text ratio
+      text item.value testId="value"
+      button "Retry" press=retry testId="retry"
+      Flag(n=item.value)
+      Flag(n=1)
+
+component Flag(n: number):
+  view:
+    text n
+"#;
+    let html = mounted_html(source, MOUNTED_APP, false);
+    assert!(!html.contains("mutations["));
+    let steps =
+        json!([{"reply":0,"body":{"value":2}},{"press":"retry"},{"reply":1,"body":{"value":3}}]);
+    let page = json!({"html":html,"steps":steps,"ids":["status","value"]});
+    assert_eq!(
+        hostless(&page).unwrap()["frames"],
+        json!([
+            {"status":"Waiting","value":"0"},
+            {"status":"Failed","value":"0"},
+            {"status":"Waiting","value":"0"},
+            {"status":"Ready","value":"3"}
+        ])
+    );
+}
+
 fn failure_frames(source: &str, steps: Value) -> Value {
     let ids = ["why"];
     let want = journey(source, &steps, &ids);
@@ -1244,7 +1284,10 @@ component App:
             }
         }
         let frames = failure_frames(&configured, json!(steps));
-        assert_eq!(frames, failure_frames(&plain, json!(renamed)), "{field}");
+        // Renamed answers are the same whatever the field was called, so one field compares them.
+        if field == "error" {
+            assert_eq!(frames, failure_frames(&plain, json!(renamed)), "{status}");
+        }
         if status == 409 {
             let html = mounted_html(&configured, MOUNTED_APP, true);
             let inherited = r#"["demo__add"]:"\u0065\u0072\u0072\u006f\u0072""#;

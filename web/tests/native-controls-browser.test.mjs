@@ -2,7 +2,7 @@ import {beforeAll,afterAll,test as browserTest,expect} from 'bun:test';
 import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
-import {cdpBrowser} from '../../tools/browser/launch.mjs';
+import {cdpBrowser,suiteBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady,selectByTyping} from './support/browser.mjs';
 let browser,server,temp,html,site,publicationMode;
 const seedFailures=[];
@@ -273,4 +273,58 @@ for (const other of ['menu','text','local']) {
       expect(await e("document.querySelector('[data-testid=report]').textContent")).toEndWith('2025-01-01T23:15');
     }
   }));
+}
+for (const engine of ['chromium', 'webkit', 'firefox']) {
+  browserTest(`${engine} keeps a button at the width of the longest title it names`, async () => {
+    const host = await suiteBrowser(engine);
+    try {
+      const open = async (fixture, options) => {
+        const page = await host.newPage(options);
+        await page.setContent(readFileSync(resolve(temp, fixture + '.html'), 'utf8'));
+        const button = page.getByTestId('middle'), next = page.getByTestId('next');
+        const read = async () => ({
+          title: await button.innerText(),
+          width: (await button.boundingBox()).width,
+          height: (await button.boundingBox()).height,
+          next: (await next.boundingBox()).x,
+        });
+        return { page, button, next, read };
+      };
+      const visit = async (fixture, options) => {
+        const { page, button, next, read } = await open(fixture, options);
+        const rows = [await read()];
+        for (const target of [button, next, button]) {
+          await target.click();
+          rows.push(await read());
+        }
+        expect(rows.map((row) => row.title.replace(/ +/g, ' '))).toEqual(['Reveal character', 'Hide', 'Ausblenden', 'Zeichen anzeigen']);
+        return { page, height: rows[0].height, places: rows.map(({ width, next }) => [width, next].map(Math.round)) };
+      };
+      const { page, height, places: [reveal, hide, ausblenden, zeichen] } = await visit('sizing-titles-release');
+      expect(hide).toEqual(reveal);
+      expect(ausblenden).toEqual(zeichen);
+      expect(await page.locator('body').ariaSnapshot()).toBe('- button "Zeichen anzeigen"\n- button "Next"');
+      const [copied, ...found] = await page.evaluate(() => {
+        getSelection().selectAllChildren(document.body);
+        const text = String(getSelection());
+        getSelection().removeAllRanges();
+        return [text, window.find('Ausblenden'), window.find('Next')];
+      });
+      expect(copied).not.toContain('Ausblenden');
+      expect(found).toEqual([false, true]);
+      const styled = (await visit('sizing-titles-styled')).places;
+      expect([styled[1], styled[2]]).toEqual([styled[0], styled[3]]);
+      expect(styled[0][0]).toBeGreaterThan(reveal[0] * 1.5);
+      // A caption that may not wrap keeps its width where there is no room for it.
+      const narrow = await visit('sizing-titles-styled', { viewport: { width: 120, height: 600 } });
+      expect(narrow.places.map(([width]) => width)).toEqual(styled.map(([width]) => width));
+      const { height: ordinary, places: plain } = await visit('no-sizing-titles');
+      expect(height).toBe(ordinary);
+      expect(plain[1][0]).toBeLessThan(plain[0][0]);
+      expect([plain[0], plain[3]]).toEqual([reveal, zeichen]);
+      // The first paint has the final width before any script runs.
+      const painted = await (await open('sizing-titles-hidden', { javaScriptEnabled: false })).read();
+      expect([painted.title, Math.round(painted.width)]).toEqual(['Hide', reveal[0]]);
+    } finally { await host.close(); }
+  }, 60000);
 }

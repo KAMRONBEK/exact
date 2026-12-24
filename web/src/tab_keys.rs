@@ -5,22 +5,24 @@ use exact_kernel_style::{NodeType, PropId, RoleAxis, ROLE_KEYS};
 use exact_plan::{ArmsId, NodesId};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct Selection {
     pub(crate) script: Option<Script>,
     pub(crate) authored: BTreeSet<u32>,
+    guarded_openers: BTreeSet<u32>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Keys {
     Tabs,
     Guarded,
     /// Only panel links require roving focus. Other fixed lists keep native Tab order.
     Panels,
     Roving,
+    Menus,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Script {
     pub(crate) keys: Option<Keys>,
     pub(crate) press: bool,
@@ -30,19 +32,68 @@ pub(crate) struct Script {
 }
 
 impl Selection {
-    /// The groups with authored keys that the arrow keys of `script` must leave alone.
-    pub(crate) fn marks(&self, script: Option<Script>) -> BTreeSet<u32> {
-        script
-            .and_then(|script| script.keys)
-            .map(|_| self.authored.clone())
-            .unwrap_or_default()
+    // A split route can share its listener with a sibling that needs arrow keys.
+    pub(crate) fn for_script(&self, script: Option<Script>) -> Self {
+        if script.and_then(|s| s.keys).is_none() {
+            return Self {
+                script: self.script,
+                ..Self::default()
+            };
+        }
+        self.clone()
+    }
+
+    pub(crate) fn menus(&self) -> bool {
+        self.script.and_then(|s| s.keys) == Some(Keys::Menus)
+    }
+
+    // An arrow's held click opens its menu on that arrow's item. Later arrows find the menu
+    // open and only tell which end takes the focus.
+    pub(crate) fn replay_arrow(&self) -> &'static str {
+        crate::control_emission::pick(self.menus(), "if(e._exactArrow)e._exactArrow();else ")
+    }
+
+    pub(crate) fn marker(&self, site: u32) -> Option<&'static str> {
+        if self.authored.contains(&site) {
+            Some("data-exact-key")
+        } else if self.guarded_openers.contains(&site) {
+            Some("data-exact-keyup")
+        } else {
+            None
+        }
     }
 }
 
 pub(crate) fn select(plan: &Plan) -> Selection {
-    let mut all = select_arms(plan, plan.facts.route_arms.clone().unwrap_or_default());
-    all.authored = all.marks(all.script);
-    all
+    let all = select_arms(plan, plan.facts.route_arms.clone().unwrap_or_default());
+    all.for_script(all.script)
+}
+
+// Match the browser's invoker precedence. A bound target can change on a later turn.
+fn opens_menu(plan: &Plan, site: usize, menus: &BTreeSet<u32>) -> bool {
+    let targets = |prop| {
+        props::has_prop(plan, site, prop)
+            && props::direct(plan, site, prop)
+                .and_then(|name| props::idref::target_site(plan, Some(site), name).ok())
+                .is_none_or(|id| menus.contains(&(id as u32)))
+    };
+    if props::has_prop(plan, site, PropId::Commandfor) {
+        let shows = props::binding(plan, site, PropId::Command).is_some_and(|binding| {
+            crate::plan::literal_string(plan, binding.expr).is_none_or(|c| {
+                c.eq_ignore_ascii_case("show-popover") || c.eq_ignore_ascii_case("toggle-popover")
+            })
+        });
+        if shows && targets(PropId::Commandfor) {
+            return true;
+        }
+        // A mounted command target can disappear while the popover target stays.
+        if !plan.facts.mounted_refs {
+            return false;
+        }
+    }
+    !props::direct(plan, site, PropId::Popovertargetaction)
+        .is_some_and(|a| a.eq_ignore_ascii_case("hide"))
+        && targets(PropId::Popovertarget)
 }
 
 fn values(plan: &Plan, site: usize, prop: PropId) -> BTreeSet<String> {
@@ -51,12 +102,16 @@ fn values(plan: &Plan, site: usize, prop: PropId) -> BTreeSet<String> {
         let mut scope = expr::Scope::at_arm(plan, plan.node(exact_plan::NodesId(site as u32)).arm);
         scope.finite_items = true;
         scope.validate_only = prop != PropId::AccessibilityRole;
-        let _ = expr::finite(plan, binding.expr, &scope, &mut |value| {
+        let found = expr::finite(plan, binding.expr, &scope, &mut |value| {
             if let Some(name) = value.as_str() {
                 names.insert(name.to_owned());
             }
             Ok(String::new())
         });
+        if prop == PropId::Popover && found.is_err() {
+            // An open-ended binding can name an automatic popover.
+            names.insert("auto".into());
+        }
     }
     names
 }
@@ -73,7 +128,6 @@ struct MemberPath {
 
 struct Owner {
     site: NodesId,
-    shared: bool,
     changing: bool,
     in_fieldset: bool,
 }
@@ -88,6 +142,8 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let mut panel_sites = BTreeSet::new();
     let mut mounted_ids = BTreeSet::new();
     let mut members = Vec::new();
+    let mut automatic = BTreeSet::new();
+    let mut keyup_sites = BTreeSet::new();
     let mut authored = BTreeSet::new();
     for &(id, arm) in expr::constant_guards(plan) {
         arms.entry(id).or_insert(arm);
@@ -114,10 +170,24 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                 mounted_ids.extend(values(&guarded, id, PropId::Id));
             }
         }
-        let handles_keys = node.handlers.iter().any(|h| {
-            crate::active::events::admit(plan.handler(h).event)
-                .is_ok_and(|row| matches!(row.dom, "keydown" | "keyup" | "keypress"))
-        });
+        let mut handles_keys = false;
+        let mut keyup = false;
+        for handler in node.handlers.iter() {
+            if let Ok(row) = crate::active::events::admit(plan.handler(handler).event) {
+                handles_keys |= matches!(row.dom, "keydown" | "keyup" | "keypress");
+                keyup |= row.dom == "keyup";
+            }
+        }
+        if keyup && (button || roles.contains("toolbar")) {
+            keyup_sites.insert(id as u32);
+        }
+        if roles.contains("menu")
+            && values(&guarded, id, PropId::Popover)
+                .iter()
+                .any(|kind| kind.is_empty() || kind.eq_ignore_ascii_case("auto"))
+        {
+            automatic.insert(id as u32);
+        }
         if roles
             .iter()
             .any(|r| r == "toolbar" || ROLE_KEYS.iter().any(|k| k.role == r))
@@ -154,7 +224,8 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     }
     let mut callers = BTreeMap::<ArmsId, Vec<_>>::new();
     let mut outlets = BTreeMap::<_, Vec<_>>::new();
-    if !fieldsets.is_empty() {
+    // Follow shared bodies through each use so the caller owns its members' keys.
+    if !lists.is_empty() {
         for slot in &plan.component_slots {
             if crate::regions::included(&guarded, slot.parent, slot.arm) {
                 outlets
@@ -174,6 +245,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let mut panels = BTreeSet::new();
     let mut roving = BTreeSet::new();
     let mut held = BTreeSet::new();
+    let mut guarded_openers = BTreeSet::new();
     let mut fieldset = false;
     // A single fixed menu item has no arrow destination.
     let mut seen_menus = BTreeSet::new();
@@ -183,6 +255,11 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         let has = |prop| props::binding(plan, id, prop).is_some();
         let indexed = has(PropId::TabIndex);
         let node = plan.node(NodesId(id as u32));
+        let opener =
+            !automatic.is_empty() && !keyup_sites.is_empty() && opens_menu(plan, id, &automatic);
+        if opener && keyup_sites.contains(&(id as u32)) {
+            guarded_openers.insert(id as u32);
+        }
         let mut seen = BTreeMap::new();
         paths.push((
             node.parent,
@@ -202,6 +279,10 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                         !has(PropId::Href) && child.is_none_or(|id| !legends.contains(&id));
                 }
                 child = Some(parent);
+                if opener && keyup_sites.contains(&parent.0) {
+                    // A shared button can also appear outside this toolbar.
+                    guarded_openers.insert(if arm == node.arm { id as u32 } else { parent.0 });
+                }
                 // Only the nearest group owns the keys. Every surrounding menu holds focus.
                 if let Some(groups) = lists.get(&parent.0) {
                     held.insert(parent.0);
@@ -209,7 +290,6 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                         path.owners.push(owners.len());
                         owners.push(Owner {
                             site: parent,
-                            shared: arm != node.arm,
                             changing: path.varying || arm != plan.node(parent).arm,
                             in_fieldset: false,
                         });
@@ -251,9 +331,6 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         }
         let changing = indexed || has(PropId::Disabled) || has(PropId::AccessibilityDisabled);
         for owner in owners.drain(..) {
-            if owner.shared && !owner.in_fieldset {
-                continue;
-            }
             let parent = owner.site;
             let groups = &lists[&parent.0];
             let changing = changing || owner.changing;
@@ -264,10 +341,11 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             if handles_keys && (tab || radio || menu) {
                 authored.insert(parent.0);
             }
-            if tab && changing
+            let several = menu && !seen_menus.insert(parent.0);
+            if (tab || menu) && changing
                 || radio
                 || groups.contains("toolbar") && indexed
-                || menu && (changing || !seen_menus.insert(parent.0))
+                || several
             {
                 roving.insert(parent.0);
             } else if tab && controls_panel(id) {
@@ -276,14 +354,8 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         }
     }
     let mut keys = None;
-    let mut menu = false;
+    let menu = !automatic.is_disjoint(&held);
     for (id, groups) in lists {
-        // A menu without a control or link never holds the focus. A shared component can hold one.
-        menu |= groups.contains("menu")
-            && (held.contains(&id) || !plan.component_uses.is_empty())
-            && props::binding(plan, id as usize, PropId::Popover).is_some()
-            && !props::literal(plan, id as usize, PropId::Popover)
-                .is_some_and(|kind| ["manual", "hint"].contains(&&*kind.to_ascii_lowercase()));
         if authored.contains(&id) {
             continue;
         }
@@ -299,13 +371,25 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             });
         }
     }
+    if automatic
+        .intersection(&seen_menus)
+        .any(|id| !authored.contains(id))
+    {
+        keys = Some(Keys::Menus);
+    } else {
+        guarded_openers.clear();
+    }
     let script = (keys.is_some() || menu || press).then_some(Script {
         keys,
         menu,
         fieldset,
         press,
     });
-    Selection { script, authored }
+    Selection {
+        script,
+        authored,
+        guarded_openers,
+    }
 }
 
 pub(crate) fn emit(html: &mut Vec<u8>, root: Option<&str>, script: Script) {
@@ -330,7 +414,7 @@ pub(crate) fn emit(html: &mut Vec<u8>, root: Option<&str>, script: Script) {
 
 // The web projects only focusable button and link members. Plain toolbars
 // keep authored keys. An explicit index identifies their roving buttons.
-fn rules() -> String {
+fn rules(panels: bool) -> String {
     let mut rules = serde_json::json!({"toolbar": {"selector": "[tabindex]"}});
     for row in ROLE_KEYS {
         let mut selectors = row.member_tags.join(",");
@@ -347,6 +431,16 @@ fn rules() -> String {
             "selector": selectors, "direct": !row.descendants, "axis": axis,
             "orient": row.orientation, "press": row.press,
         });
+        if let Some(props::Disposition::Attribute(name, ..)) = row.tab_entry.map(props::disposition)
+        {
+            rules[row.role]["entry"] = name.into();
+        }
+    }
+    // Other groups still bound a panel list's membership, but need no key rules of their own.
+    for (role, row) in rules.as_object_mut().unwrap() {
+        row.as_object_mut()
+            .unwrap()
+            .retain(|_, value| (!panels || role == "tablist") && value.as_bool() != Some(false));
     }
     rules.to_string()
 }
@@ -368,20 +462,24 @@ fn install(script: Script, fragment: bool) -> String {
     let Some(selected) = script.keys else {
         return out;
     };
-    let roving = matches!(selected, Keys::Panels | Keys::Roving);
+    let menus = selected == Keys::Menus;
+    let roving = matches!(selected, Keys::Panels | Keys::Roving | Keys::Menus);
     if roving {
-        out.push_str(&format!("(()=>{{const root={root},rules={};", rules()));
-        let recovery = crate::routes::select_template(
-            include_str!("tab-recovery.js"),
-            "panels",
-            selected == Keys::Panels,
-        );
+        let panels = selected == Keys::Panels;
+        out.push_str(&format!(
+            "(()=>{{const root={root},rules={};",
+            rules(panels)
+        ));
+        let recovery =
+            crate::routes::select_template(include_str!("tab-recovery.js"), "panels", panels);
+        let recovery = crate::routes::select_template(&recovery, "menus", menus);
         let recovery = crate::control_emission::disabled_guard(&recovery, script.fieldset);
         out.extend(recovery.lines().map(str::trim));
     }
     let mut keys = include_str!("tab-keys.js").to_owned();
     for (part, selected) in [
         ("fragment", fragment),
+        ("menus", menus),
         ("guarded", selected != Keys::Tabs),
         ("roving", roving),
     ] {

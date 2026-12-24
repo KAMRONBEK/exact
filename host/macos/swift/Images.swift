@@ -4,6 +4,7 @@ import CryptoKit
 import Foundation
 import ImageIO
 import QuartzCore
+import UniformTypeIdentifiers
 
 // Each loader owns one session. Its delegate limits encoded bytes before decode (LLP 1240.003).
 final class MacImageSessionDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
@@ -75,11 +76,26 @@ final class MacImageSessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
   }
 }
 
+private func fittedSize(_ natural: CGSize, in box: CGSize, fit: UInt32) -> CGSize {
+  let (x, y) = (box.width / natural.width, box.height / natural.height)
+  let factor: CGFloat
+  switch fit {
+  case 2: factor = min(x, y)
+  case 3: factor = max(x, y)
+  case 4: factor = 1
+  case 5: factor = min(1, x, y)
+  default: return box
+  }
+  return CGSize(width: natural.width * factor, height: natural.height * factor)
+}
+
 final class MacLoadedImage {
   let cgImage: CGImage
   let natural: CGSize
   let decodedOnMain = Thread.isMainThread
-  init(cgImage: CGImage, natural: CGSize) {
+  let vector: Bool
+  init(cgImage: CGImage, natural: CGSize, vector: Bool = false) {
+    self.vector = vector
     self.cgImage = cgImage
     self.natural = natural
   }
@@ -432,6 +448,49 @@ final class MacImageLoader {
       raw, expectedURL: url.absoluteString, nowWallMs: Int64(Date().timeIntervalSince1970 * 1000))
   }
 
+  // At its natural size a drawing takes two pixels a point, enough for a Retina display.
+  // A bitmap of 40 MiB at most stays in the decoded cache.
+  static func vectorSize(_ natural: CGSize, pixels: CGSize, fit: UInt32) -> CGSize {
+    let fits = natural.width <= pixels.width && natural.height <= pixels.height
+    let size =
+      fit == 4 || (fit == 5 && fits)
+      ? CGSize(width: natural.width * 2, height: natural.height * 2)
+      : fittedSize(natural, in: pixels, fit: fit)
+    let area = size.width * size.height
+    let scale = min(1, 4096 / max(size.width, size.height), (10 * 1024 * 1024 / area).squareRoot())
+    return CGSize(
+      width: max(1, ceil(size.width * scale)), height: max(1, ceil(size.height * scale)))
+  }
+
+  private static func decodeRemote(_ data: Data, pixels: CGSize, fit: UInt32) throws
+    -> MacLoadedImage
+  {
+    let source = ImagePixels.source(data)
+    guard source.flatMap(CGImageSourceGetType) == nil,
+      let svg = NSImageRep.class(forType: UTType.svg.identifier),
+      NSImageRep.class(for: data) === svg
+    else { return try decodeCGImage(source, pixels: pixels, fit: fit) }
+
+    return try autoreleasepool {
+      guard let image = NSImage(data: data), image.isValid else {
+        throw CocoaError(.fileReadCorruptFile)
+      }
+      let natural = image.size
+      guard natural.width > 0, natural.height > 0, max(natural.width, natural.height).isFinite
+      else { throw CocoaError(.fileReadCorruptFile) }
+      let size = vectorSize(natural, pixels: pixels, fit: fit)
+      guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        let bitmap = macDrawBitmap(
+          size, 1, space,
+          draw: { _ in
+            image.draw(
+              in: NSRect(origin: .zero, size: size), from: .zero, operation: .copy, fraction: 1)
+          })
+      else { throw CocoaError(.fileReadCorruptFile) }
+      return MacLoadedImage(cgImage: bitmap, natural: natural, vector: true)
+    }
+  }
+
   @discardableResult
   func loadRemote(
     _ rawURL: URL, kind: UInt32 = 0, pixels: CGSize, fit: UInt32,
@@ -473,7 +532,7 @@ final class MacImageLoader {
         guard let self, let flight else { return }
         let code = resp?.statusCode ?? 0
         if err == nil, let data, !data.isEmpty, (200..<300).contains(code) {
-          // Defer EXIC disk persistence until `decodeCGImage` succeeds so corrupt HTTP 200 bytes
+          // Defer EXIC disk persistence until decoding succeeds so corrupt HTTP 200 bytes
           // can never poison `ImageDiskCache` across relaunches (`LLP 1240.003`, `Wave 6b Bug #1`).
           let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
           if let meta = Self.parseDiskMeta(
@@ -534,7 +593,7 @@ final class MacImageLoader {
     decodeQueue.async { [weak self, weak flight] in
       guard let self, let flight else { return }
       let result = Result {
-        try Self.decodeCGImage(ImagePixels.source(data), pixels: first.pixels, fit: targetKey.fit)
+        try Self.decodeRemote(data, pixels: first.pixels, fit: targetKey.fit)
       }
       if case .success = result {
         let (meta, file) = flight.lock.withLock { () -> (DiskMeta?, URL?) in
@@ -607,6 +666,15 @@ final class MacImageLoader {
           source = try self.appFiles.source(relPath)
         } else {
           guard let dir = Bundle.main.resourceURL else { throw CocoaError(.fileNoSuchFile) }
+          let svg = relPath.suffix(4).lowercased() == ".svg"
+          for (kind, scale) in [("3x.png", 3.0), ("png", 1.0)] where svg {
+            let drawn = dir.appendingPathComponent("ExactImages/\(relPath).\(kind)")
+            guard let data = try? Data(contentsOf: drawn, options: .mappedIfSafe) else { continue }
+            let image = try Self.decodeCGImage(ImagePixels.source(data), pixels: pixels, fit: fit)
+            let (width, height) = (image.natural.width / scale, image.natural.height / scale)
+            return MacLoadedImage(
+              cgImage: image.cgImage, natural: CGSize(width: width, height: height))
+          }
           source =
             try imageDataURL(relPath, limit: ImagePixels.encodedLimit)
             ?? ImagePixels.source(
@@ -640,6 +708,8 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   private var source = "", axLabel = ""
   private var kind: UInt32 = 0, fit: UInt32 = 0, imageGeneration: UInt32 = 0
   private var natural = CGSize.zero
+  /// The fit that the displayed bitmap of an SVG was drawn for.
+  private var vectorFit: UInt32?
   private(set) var currentImage: CGImage? {
     didSet { if currentImage !== oldValue { renderedTint = nil } }
   }
@@ -727,7 +797,8 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     incarnation &+= 1
     if let (url, ticket) = interest { loader?.cancel(url, ticket, kind: kind) }
     (interest, rasterTarget, symbolDrawing, currentImage) = (nil, nil, nil, nil)
-    (loadingRaster, needsMeasurement, natural, imageLayer.contents) = (false, false, .zero, nil)
+    (loadingRaster, needsMeasurement, vectorFit) = (false, false, nil)
+    (natural, imageLayer.contents) = (.zero, nil)
   }
 
   func resetForRecycle(newId: UInt32, bundledSource: @autoclosure () -> String? = nil) {
@@ -817,9 +888,17 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   private func loadRaster() {
     guard !loadingRaster, let target = rasterTarget, let loader else { return }
     if let currentImage {
-      let edge = ImagePixels.longestEdge(natural, pixels: target.pixels, fit: target.fit)
-      let current = max(currentImage.width, currentImage.height)
-      guard !inLiveResize, CGFloat(current) < edge else { return }
+      let (width, height) = (CGFloat(currentImage.width), CGFloat(currentImage.height))
+      let small: Bool
+      if let vectorFit {
+        let size = MacImageLoader.vectorSize(natural, pixels: target.pixels, fit: target.fit)
+        // A filled bitmap has the shape of its box, which is wrong for any other fit.
+        small = width < size.width || height < size.height || (vectorFit < 2 && target.fit > 1)
+      } else {
+        let edge = ImagePixels.longestEdge(natural, pixels: target.pixels, fit: target.fit)
+        small = max(width, height) < edge
+      }
+      guard !inLiveResize, small else { return }
     }
     let expected = incarnation
     loadingRaster = true
@@ -828,6 +907,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       (self.interest, self.loadingRaster) = (nil, false)
       switch result {
       case .success(let loaded):
+        self.vectorFit = loaded.vector ? target.fit : nil
         self.currentImage = loaded.cgImage
         self.displayImage(loaded.natural)
         // Collapse intervening resizes into at most one follow-up request.
@@ -928,17 +1008,9 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   // rasterizing, so a crop only allocates pixels for the visible box.
   private func symbolRect(_ natural: CGSize, in box: CGRect) -> CGRect {
     guard natural.width > 0, natural.height > 0 else { return box }
-    let (x, y) = (box.width / natural.width, box.height / natural.height)
-    let factor: CGFloat
-    switch fit {
-    case 2: factor = min(x, y)
-    case 3: factor = max(x, y)
-    case 4: factor = 1
-    case 5: factor = min(1, x, y)
-    default: return box
-    }
-    let (w, h) = (natural.width * factor, natural.height * factor)
-    return CGRect(x: box.midX - w / 2, y: box.midY - h / 2, width: w, height: h)
+    let size = fittedSize(natural, in: box.size, fit: fit)
+    return CGRect(
+      origin: CGPoint(x: box.midX - size.width / 2, y: box.midY - size.height / 2), size: size)
   }
 
   // AppKit can choose a single-resolution bitmap when drawing without a context.
@@ -1014,7 +1086,10 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       fit == 4
       || (fit == 5 && natural.width <= bounds.width && natural.height <= bounds.height)
     // At natural size each raster pixel occupies one point, including on Retina.
-    let nextScale = usesCenter && kind != 2 ? 1.0 : displayScale
+    var nextScale = usesCenter && kind != 2 ? 1.0 : displayScale
+    if usesCenter, vectorFit != nil, let cg = currentImage {
+      nextScale = CGFloat(max(cg.width, cg.height)) / max(natural.width, natural.height)
+    }
     if layerScale != nextScale {
       imageLayer.contentsScale = nextScale
       layerScale = nextScale

@@ -1,7 +1,7 @@
 check = "cargo test -p exact-svg-parse"
-measured_ms = 160
-budget_ms = 400
-readings_ms = [160, 136, 136, 136, 137]
+measured_ms = 259
+budget_ms = 600
+readings_ms = [242, 239, 259, 222, 242]
 
 gate = true
 

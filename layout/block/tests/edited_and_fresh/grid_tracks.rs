@@ -129,3 +129,59 @@ fn a_grid_that_stretches_a_ratio_has_no_natural_height() {
         assert_eq!(natural_height_item(&tree, &arena, grid, &s), natural);
     }
 }
+
+/// The widest text of the first column gets shorter. A box as wide as the longest word of its text
+/// does not hold the column at 120, though that text is 120 wide in one line. The columns are 80
+/// each, as in Chromium.
+#[test]
+fn a_box_as_wide_as_its_longest_word_does_not_hold_its_column() {
+    let mut s = BoxStyle {
+        size: [px(160.), LengthValue::Auto],
+        ..style(Display::Grid)
+    };
+    s.grid.columns = vec![GridTrackSize::Auto; 2];
+    let word = sized(
+        LengthValue::Keyword(SizeKeyword::MinContent),
+        LengthValue::Auto,
+    );
+    let limited = BoxStyle {
+        max_size: [
+            LengthValue::Keyword(SizeKeyword::MinContent),
+            LengthValue::Auto,
+        ],
+        ..style(Display::Block)
+    };
+    for word in [word, limited] {
+        let items = vec![
+            node(word, vec![text(style(Display::Block), 3)]),
+            text(style(Display::Block), 1),
+            text(style(Display::Block), 3),
+            text(style(Display::Block), 1),
+        ];
+        assert_fresh(node(s.clone(), items), &[Edit::Text(4, 1)]);
+    }
+}
+
+/// `align-content` puts space before the first row and between the rows, so an edited row
+/// alone in its row starts where the browsers have it, not at the edge or a gap from the next.
+#[test]
+fn an_edited_row_stays_where_align_content_puts_it() {
+    for align in [
+        AlignContent::End,
+        AlignContent::Center,
+        AlignContent::SpaceBetween,
+        AlignContent::SpaceEvenly,
+    ] {
+        for size in [[px(200.), LengthValue::Auto], [LengthValue::Auto, px(200.)]] {
+            let mut rows = grid(Display::Grid, 1);
+            rows.align_content = align;
+            [rows.size[1], rows.min_size[1]] = size;
+            rows.grid.rows = vec![GridTrackSize::Length(px(20.)); 5];
+            let item = || node(style(Display::Block), vec![text(style(Display::Block), 1)]);
+            let tree = node(rows, (0..5).map(|_| item()).collect());
+            for row in 0..5 {
+                assert_fresh(block(vec![tree.clone()]), &[Edit::Text(3 + 2 * row, 30)]);
+            }
+        }
+    }
+}

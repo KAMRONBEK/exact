@@ -226,7 +226,7 @@ fn event_payloads_only_require_a_picker_for_a_drop_that_takes_files() {
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = std::fs::read_to_string(out.join("index.html")).unwrap();
     assert!(html.contains("dragover"));
-    assert!(!out.join("exact-modules.mjs").exists());
+    assert!(!html.contains("exact-modules."));
 }
 
 #[test]

@@ -77,6 +77,7 @@ pub fn reachable_types<'a>(schema: &'a ModuleSchema, slices: &[&str]) -> Reachab
         pending.push(&pv.ty);
     }
     for st in schema.streams.iter().filter(|s| wanted(&s.slice)) {
+        pending.extend(st.args.iter().map(|f| &f.ty));
         pending.push(&st.item);
     }
     for v in schema.views.iter().filter(|v| wanted(&v.slice)) {

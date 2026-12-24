@@ -373,14 +373,13 @@ impl FormState {
             }
             exact_scene::Kind::Range => {
                 let (min, max, step) = crate::carried::range_bounds_from_props(properties);
-                let raw_val = properties
-                    .owned(StringProperty::Value)
-                    .ok()
-                    .flatten()
-                    .and_then(|t| t.trim().parse::<f64>().ok())
-                    .filter(|n| n.is_finite())
-                    .unwrap_or(min + (max - min) / 2.0);
-                let shown = crate::carried::sanitize_range_value(min, max, step, raw_val);
+                let text = properties.owned(StringProperty::Value).ok().flatten();
+                let shown = crate::carried::shown_range_value(
+                    min,
+                    max,
+                    step,
+                    text.as_deref().unwrap_or_default(),
+                );
 
                 Some(Self::Range {
                     value: shown,

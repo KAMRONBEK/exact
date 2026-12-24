@@ -165,7 +165,13 @@ impl VisitSpans for VNextSyntax {
             }
             sc.span.visit_spans(visit);
         }
-        for p in &mut self.previews {
+        self.sized.values_mut().for_each(&mut *visit);
+        let mut written = self.unsized_app.as_deref_mut();
+        if let Some(app) = &mut written {
+            app.components.visit_spans(visit);
+        }
+        let written = written.into_iter().flat_map(|app| &mut app.previews);
+        for p in self.previews.iter_mut().chain(written) {
             p.options.visit_spans(visit);
             p.provides.visit_spans(visit);
             p.body.visit_spans(visit);

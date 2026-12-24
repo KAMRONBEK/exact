@@ -66,14 +66,13 @@ fn has_menu(plan: &Plan) -> bool {
         && node_has(plan, NodeType::Control, PropId::MenuPlacement)
 }
 
-/// The letter of a `Mod+S` shortcut. Windows spells `Mod` as Control.
+/// The compiler resolves `Mod` to `Control` for Windows.
 pub(super) fn shortcut(chord: &str) -> Option<u8> {
     let (modifier, key) = chord.split_once('+')?;
     let [letter] = key.as_bytes() else {
         return None;
     };
-    (matches!(modifier, "Mod" | "Ctrl" | "Control") && letter.is_ascii_alphabetic())
-        .then(|| letter.to_ascii_uppercase())
+    (modifier == "Control" && letter.is_ascii_alphabetic()).then(|| letter.to_ascii_uppercase())
 }
 
 enum Entry<'a> {

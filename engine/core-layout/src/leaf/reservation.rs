@@ -51,6 +51,29 @@ impl CoreLeaf {
         }
     }
 
+    /// The other titles a native button can show.
+    pub(super) fn sizing_titles(&self) -> impl Iterator<Item = &str> {
+        titles(self.reservation().unwrap_or(""))
+    }
+
+    /// Grow a native button's title to the largest one it can show.
+    pub(super) fn fit_sizing_titles(
+        &self,
+        measurer: &TextSource,
+        font: MeasureFont<'_>,
+        [width, height]: [&mut i32; 2],
+    ) {
+        let points =
+            |p: f32| LayoutUnit::from_f64(f64::from(p), Rounding::Ceil).map_or(0, |u| u.raw());
+        for title in self.sizing_titles() {
+            if let Ok((measured, exact)) = measurer.unwrapped(title, font, i32::MAX) {
+                let [w, h] = exact.map_or([0; 2], |[w, h, _]| [w, h].map(points));
+                *width = measured.width.max(w).max(*width);
+                *height = measured.height.max(h).max(*height);
+            }
+        }
+    }
+
     pub(super) fn reservation_bounds(
         &self,
         measurer: &TextSource,
@@ -76,7 +99,26 @@ impl CoreLeaf {
     }
 }
 
+/// Whether captured metrics may miss a state of the button. The compiler then puts a blank title
+/// first.
+#[cfg(exact_button_metrics)]
+pub(crate) fn uncaptured(reservation: &str) -> bool {
+    reservation.starts_with('\n')
+}
+
+/// The titles in a native button's reservation, without the empty ones.
+pub(super) fn titles(reservation: &str) -> impl Iterator<Item = &str> {
+    let titles = reservation.lines().map(str::trim);
+    titles.filter(|title| !title.is_empty())
+}
+
 impl crate::CoreLayoutDriver {
+    /// Other reservations, such as a placeholder's, are no reason to search for a button's.
+    #[inline(always)]
+    pub(crate) fn looks_for_titles(&self) -> bool {
+        SIZING_TITLES && self.names_titles
+    }
+
     pub(crate) fn set_leaf_reservation(
         &mut self,
         id: SlotId,
@@ -102,7 +144,8 @@ impl crate::CoreLayoutDriver {
         if self.txn_active {
             self.undo.push(crate::DriverUndo::Reservation(id, old));
         }
-        if cfg!(exact_select_control) && meta.is_caption {
+        if (SIZING_TITLES || cfg!(exact_select_control)) && meta.is_caption {
+            self.names_titles |= SIZING_TITLES;
             self.mark_button_dirty(id);
         } else if let Some(key) = key {
             if !self.is_tier2_text(kind, &meta.style) {

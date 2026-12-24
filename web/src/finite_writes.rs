@@ -51,7 +51,7 @@ fn stays_finite(op: Opcode, right: Option<f64>) -> bool {
 
 /// Whether the page always checks this derive where it reads it. A derive of a row can read a
 /// field without a check.
-pub(super) fn derive_checked(plan: &Plan, derive: &DerivesRow) -> bool {
+pub(crate) fn derive_checked(plan: &Plan, derive: &DerivesRow) -> bool {
     derive.owner.is_none()
         && crate::active::numeric(plan, derive.ty)
         && crate::resource::guarded(plan, None)

@@ -596,13 +596,17 @@ rule = """
 A control (a button, link, text field, checkbox or switch, radio button,
 slider, date or time picker, file picker, picker and its rows, or any element
 with a written widget role) has a name, or the program does not compile.
-Its name is a non-empty `aria-labelledby` or `aria-label`,
-or, for a button, a link, an option and a role named from its content, a text
-inside it that is not the empty string or an image inside it with `alt`. A
-`placeholder` is no name. A name bound to state is accepted; whether it is
-empty at run time is `exact verify`'s to read. A control hidden by
-`aria-hidden` needs none. The name says what the control does or sets, so
-no edit is machine-applicable.
+Exact looks for a nonempty `aria-labelledby` first, then `aria-label`.
+To name an `input`, `textarea` or `select` by its visible title, wrap the
+nonempty `text` title and that one control in a `label`. A button, link,
+option or role named from its content can use the text inside it or an
+image with nonempty `alt`.
+
+In the example below, change `column` to `label` to name the field "Email".
+A `placeholder` cannot name a control. If a name depends on state,
+`exact verify` checks it at run time. A control hidden by `aria-hidden`
+needs no name. The name says what the control does or sets, so no edit
+is machine-applicable.
 """
 
 [[diagnostic]]

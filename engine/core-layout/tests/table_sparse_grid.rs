@@ -334,6 +334,12 @@ fn columns_take_their_widths_from_the_cells() {
             &[8148, 4268],
         ),
         (0, &[&[capped, least]], &[1408, 3328]),
+        (0, &[&[share(&[4], 50), share(&[16], 0)]], &[1152, 1152]),
+        (
+            0,
+            &[&[share(&[4], 50), share(&[16], 0), (&[8], None, 1)]],
+            &[1792, 1152, 640],
+        ),
         (0, &[&[wide_box], &[TWO, ONE]], &[3712, 2343, 1241]),
         (0, &[&[wide_box], &[ONE]], &[3712, 3712]),
         (
@@ -494,6 +500,55 @@ fn a_caption_covers_the_borders_of_its_table() {
     assert_eq!(in_px(3), [11, 21, 28, 12]);
 }
 
+/// `align-items` and `justify-items` of a table leave its rows and cells alone (CSS Align 3
+/// §5.2, §6.2). The numbers are Chromium's and Firefox's.
+#[test]
+fn a_table_does_not_align_its_rows_as_items() {
+    use LayoutKind::{Container, Table, TableBody, TableCell, TableRow};
+    let column = [
+        rule(StylePropId::DISPLAY, StyleValue::Display(Display::Flex)),
+        rule(
+            StylePropId::FLEX_DIRECTION,
+            StyleValue::FlexDirection(FlexDirection::Column),
+        ),
+    ];
+    let align = |align| rule(StylePropId::ALIGN, StyleValue::Align(align));
+    let justify = |keyword| rule(StylePropId::JUSTIFY_ITEMS, StyleValue::Keyword(keyword));
+    let size = |w, h| [px(StylePropId::WIDTH, w), px(StylePropId::HEIGHT, h)];
+    let mut styles = vec![vec![]];
+    for align in [Align::Start, Align::Center, Align::FlexEnd, Align::Baseline].map(align) {
+        styles.push(vec![align]);
+    }
+    for keyword in 1..=8 {
+        styles.push(vec![justify(keyword)]);
+    }
+    for style in styles {
+        for outer in [&[][..], &column] {
+            let table = [&style[..], &size(100, 60)].concat();
+            let all = boxes(&[
+                (None, Container, outer, 1),
+                (Some(0), Table, &table, 1),
+                (Some(1), TableBody, &[], 1),
+                (Some(2), TableRow, &[], 1),
+                (Some(3), TableCell, &[], 1),
+                (Some(4), Container, &size(30, 14), 1),
+                (Some(3), TableCell, &[], 1),
+                (Some(6), Container, &size(20, 30), 1),
+            ]);
+            let heights = [0, 1, 2, 3, 4, 6].map(|at| all[at].height / 64);
+            assert_eq!(heights, [60, 60, 56, 56, 56, 56], "{style:?}");
+            // The content of a cell is in its middle.
+            let top = all[5].y - all[4].y;
+            assert_eq!(top, 21 * 64, "{style:?}");
+            assert_eq!(
+                (all[1].width, all[3].width),
+                (100 * 64, 96 * 64),
+                "{style:?}"
+            );
+        }
+    }
+}
+
 /// Extra height goes to a table's bodies, and in a group to the rows without a height once
 /// percentages have their share (CSS Tables 3 §3.10). A cell over several rows widens those
 /// where another one starts, or else all. The numbers are Chromium's, in 1/64 px.
@@ -598,8 +653,9 @@ fn rows_share_the_height_of_a_table_and_of_wide_cells() {
 }
 
 /// In a flex container, a grid or a cell, a table's content size leaves out its column
-/// percentages, but the table fits itself with them. One table goes through the parents
-/// below, and has Chromium's width under each. Its cells hold 16 px and 32 + 24 px.
+/// percentages, but the table fits itself with them. An absolute or fixed box is in its
+/// containing block. One table goes through the parents below, and has Chromium's width under each. Its
+/// cells hold 16 px and 32 + 24 px.
 #[test]
 fn column_percentages_widen_a_nested_table_only_when_it_fits_itself() {
     let display = |display| rule(StylePropId::DISPLAY, StyleValue::Display(display));
@@ -607,14 +663,34 @@ fn column_percentages_widen_a_nested_table_only_when_it_fits_itself() {
     let column = StyleValue::FlexDirection(FlexDirection::Column);
     let column = rule(StylePropId::FLEX_DIRECTION, column);
     let start = rule(StylePropId::ALIGN, StyleValue::Align(Align::Start));
-    let absolute = rule(StylePropId::POSITION, StyleValue::Keyword(2));
-    let states: [(&[StyleRule], &[StyleRule], i32); 6] = [
-        (&[], &[], 6144),
-        (&[flex()], &[], 5248),
-        (&[flex()], &[absolute], 6144),
-        (&[], &[flex()], 5248),
-        (&[], &[flex(), column.clone(), start.clone()], 6144),
-        (&[flex(), column, start], &[], 5248),
+    let position = |keyword| rule(StylePropId::POSITION, StyleValue::Keyword(keyword));
+    let (relative, absolute) = (position(1), position(2));
+    let fixed = position(4);
+    let holds = rule(StylePropId::FIXED_CONTAINER, StyleValue::Keyword(1));
+    let around = [flex(), relative.clone()];
+    let holding = [flex(), holds.clone()];
+    let states: [[&[StyleRule]; 3]; 17] = [
+        [&[], &[], &[]],
+        [&[flex()], &[], &[]],
+        [&[flex()], &[absolute.clone()], &[]],
+        [&around, &[absolute.clone()], &[]],
+        [&around, &[], &[absolute.clone()]],
+        [&[], &[flex()], &[absolute.clone()]],
+        [&[flex()], &[relative], &[absolute.clone()]],
+        [&around, &[absolute.clone()], &[absolute.clone()]],
+        [&[], &[flex()], &[]],
+        [&[], &[flex(), column.clone(), start.clone()], &[]],
+        [&[flex(), column, start], &[], &[]],
+        [&[flex()], &[fixed.clone()], &[]],
+        [&holding, &[fixed.clone()], &[]],
+        [&holding, &[], &[absolute.clone()]],
+        [&[flex()], &[holds.clone()], &[fixed.clone()]],
+        [&[flex()], &[holds], &[absolute.clone()]],
+        [&holding, &[absolute], &[fixed]],
+    ];
+    let widths = [
+        6144, 5248, 6144, 5248, 5248, 6144, 3712, 3712, 5248, 6144, 5248, 6144, 5248, 5248, 3712,
+        3712, 5248,
     ];
     let mut session = CoreSession::new(1);
     session.set_layout_factory(Some(driver_all_without_inline));
@@ -643,11 +719,13 @@ fn column_percentages_widen_a_nested_table_only_when_it_fits_itself() {
             Ok((outer, inner, table))
         })
         .unwrap();
-    for (at, (outside, inside, width)) in states.into_iter().enumerate() {
+    for (at, (styles, width)) in states.into_iter().zip(widths).enumerate() {
         session
             .turn(|t| {
-                t.set_layout_style(outer, site(outside))?;
-                t.set_layout_style(inner, site(inside))
+                for (node, style) in [outer, inner, table].into_iter().zip(styles) {
+                    t.set_layout_style(node, site(style))?;
+                }
+                Ok(())
             })
             .unwrap();
         let rect = session.reader().get(table).unwrap().layout.unwrap().rect;

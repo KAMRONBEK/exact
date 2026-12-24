@@ -1,4 +1,9 @@
+type Run = { key: string, text: string, url: string }
 component App:
+  state runs: Run[] = [
+    Run(key="a", text="the docs", url="https://example.org/docs"),
+    Run(key="b", text=" today", url="")
+  ]
   state rows = range(40)
   state draft = "a🌊éz"
   state line = "a🌊!"
@@ -53,6 +58,8 @@ component App:
   action read(e: Selection):
     reading = e.text
     fragments = `${e.start}:${e.end}:${e.rects.length}`
+  action extend:
+    runs = runs.slice(0, 2).concat([Run(key="c", text=" or later", url="https://example.org/later")])
   action clear:
     removeAllRanges()
   action toggle:
@@ -74,6 +81,14 @@ component App:
       textarea id="rich" testId="rich" value=rich input=imageEdited selectionchange=imageSelected markup="markdown" aria-label="Rich" width=210 height=60
       scroll testId="excerpt" width=210 height=20 flex-shrink=0 aria-label="Excerpt":
         text "a🌊z\nmid\u{2028}end" user-select="text" selectionchange=read testId="reader" width=210 height=72 flex-shrink=0 white-space="pre" line-height="24px"
+      text user-select="text" selectionchange=read testId="mixed" width=240 height=40 flex-shrink=0 background-color="#eeeeee":
+        text "Read "
+        for r in runs key=r.key:
+          if r.url != "":
+            text r.text href=r.url
+          else:
+            text r.text font-weight=700
+      button "Extend" press=extend testId="extend"
       button "Pick" press=pick testId="pick"
       button "Replace" press=replace testId="replace"
       button "Twice" press=twice testId="twice"

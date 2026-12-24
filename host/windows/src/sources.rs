@@ -6,6 +6,12 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     /// Reserve PrintScreen or Control+Shift+PrintScreen for one presented command.
     #[cfg(feature = "global-shortcuts")]
     const GLOBAL_SHORTCUT: Option<&'static str> = None;
+    /// Runs once the shortcut is registered, before the page starts. A refusal
+    /// releases the shortcut and closes the window.
+    #[cfg(feature = "global-shortcuts")]
+    fn shortcut_registered(&mut self) -> Result<(), String> {
+        Ok(())
+    }
     /// Let F11 toggle the window frame and Escape restore it.
     #[cfg(feature = "full-screen")]
     const FULL_SCREEN: bool = false;

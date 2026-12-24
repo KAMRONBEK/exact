@@ -72,7 +72,8 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
             let wire = serde_json::from_value(export[field].clone()).map_err(|e| e.to_string())?;
             let ty = exact_module_schema::export::type_string(&wire, &Default::default())?;
             let slice = export["slice"].as_str().ok_or("source missing `slice`")?;
-            let mut descriptor = json!({"schemaWire": {}, "schemaShapes":json["shapes"]});
+            let options = export.get("options").cloned().unwrap_or_else(|| json!({}));
+            let mut descriptor = json!({"schemaWire": options, "schemaShapes":json["shapes"]});
             if group == "streams" {
                 descriptor["stream"] = export["contract"].clone();
                 if !local {
@@ -83,7 +84,7 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
             }
             let entry = json!({
                 "source": name, "answers": ty, "live": group == "streams",
-                "substitute": descriptor,
+                "options": options, "substitute": descriptor,
             });
             add(&entry, slice)?;
         }

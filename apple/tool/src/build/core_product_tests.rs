@@ -308,7 +308,6 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "rust-typography",
         "inputs",
         false,
-        &[],
     );
     for cfg in [SELECTS, DYNAMIC, IOS_DEVELOPMENT, "exact_typography"] {
         assert!(dev.iter().any(|a| a.contains(cfg)), "{cfg} in {dev:?}");
@@ -321,7 +320,6 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "rust-vectors-admission-images",
         "inputs",
         true,
-        &[],
     );
     let flags = dev_img
         .iter()
@@ -347,42 +345,6 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         assert_eq!(flags.matches(&format!("'{cfg}'")).count(), 1, "{flags}");
         assert!(flags.contains(&format!("'--cfg','{cfg}'")), "{flags}");
     }
-    let mac = dynamic_recipe(
-        "out",
-        "aarch64-apple-darwin",
-        "rust-vectors-admission-images",
-        "inputs",
-        true,
-        &["exact_host_appkit"],
-    );
-    assert!(!mac.iter().any(|arg| arg.contains("exact_advisory")));
-    assert!(mac.iter().any(|arg| arg.contains("exact_wall_clock")));
-    assert!(mac.iter().any(|arg| arg.contains("exact_select_control")));
-    assert!(
-        !mac.iter().any(|arg| arg.contains("exact_live_options")),
-        "{mac:?}"
-    );
-    assert!(
-        mac.iter().any(|arg| arg.contains("exact_bound_path")),
-        "{mac:?}"
-    );
-    assert!(
-        !mac.iter()
-            .any(|arg| arg.contains("exact_file_") || arg.contains("exact_key_routes")),
-        "{mac:?}"
-    );
-    let mac_plain = dynamic_recipe(
-        "out",
-        "aarch64-apple-darwin",
-        "rust",
-        "inputs",
-        false,
-        &["exact_host_appkit"],
-    );
-    assert!(
-        !mac_plain.iter().any(|arg| arg.contains("exact_bound_path")),
-        "{mac_plain:?}"
-    );
 }
 
 /// The reference app links no engine, so neither build of the pair exists for it.
@@ -1143,14 +1105,7 @@ fn ios_products_link_control_measurements_and_markdown_runs_independently() {
         }
         assert!(!plain.iter().any(|arg| arg.contains(expected)));
     }
-    let dev = dynamic_recipe(
-        "out",
-        "aarch64-apple-ios",
-        "rust-native",
-        "inputs",
-        false,
-        &[],
-    );
+    let dev = dynamic_recipe("out", "aarch64-apple-ios", "rust-native", "inputs", false);
     for (_, flag) in cases {
         assert!(
             dev.iter().any(|arg| arg.contains(flag)),

@@ -48,6 +48,25 @@ fn seeded_active_workspace_survives_pressure_and_is_evicted_after_unlock() {
 }
 
 #[test]
+fn a_waiting_builder_names_the_one_it_waits_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let note = dir.path().join("lock");
+    let open = || fs::File::options().create(true).append(true).open(&note);
+    let first = open().unwrap();
+    assert!(crate::workspace::waiting(&note).contains("waiting for another process"));
+    crate::hold(&first, &note).unwrap();
+    let message = crate::workspace::waiting(&note);
+    let pid = format!("waiting for process {} started in ", std::process::id());
+    assert!(message.contains(&pid), "{message}");
+    assert!(message.ends_with(&dir.path().display().to_string()));
+    std::thread::scope(|scope| {
+        let second = scope.spawn(|| crate::hold(&open().unwrap(), &note));
+        first.unlock().unwrap();
+        second.join().unwrap().unwrap();
+    });
+}
+
+#[test]
 fn concurrent_builders_share_one_successful_result() {
     let dir = tempfile::tempdir().unwrap();
     let cache = Cache::new(dir.path().into(), 4096);

@@ -130,6 +130,53 @@ fn regular_native_button_size_uses_the_existing_medium_operand() {
 }
 
 #[test]
+fn only_a_native_button_with_a_text_title_names_its_other_titles() {
+    let compile = |element: &str| {
+        contract::compile(&format!(
+            "component App\n  state n = 1\n  state all = [\"Hide\"]\n  state pick: option<string> = none\n  view\n    {element}\n"
+        ))
+    };
+    for titles in [
+        "[]",
+        r#"["Hide", "Show"]"#,
+        "all",
+        r#"[n > 1 ? "Hide" : "Show"]"#,
+    ] {
+        compile(&format!("button \"Show\" -exact-sizing-titles={titles}")).unwrap();
+    }
+    let (kind, face) = ("lower-attr-type", "lower-button-style-attr");
+    for (element, id) in [
+        (r#"button "Show" -exact-sizing-titles="Hide""#, kind),
+        (r#"button "Show" -exact-sizing-titles=[1, 2]"#, kind),
+        (r#"button "Show" -exact-sizing-titles=["Hide\nit"]"#, kind),
+        (r#"button "Show" -exact-sizing-titles=[`Hide\nit`]"#, kind),
+        (r#"button "Show" -exact-sizing-titles=["Hide\u000dit", `${n}`]"#, kind),
+        (r#"text "Show" -exact-sizing-titles=["Hide"]"#, face),
+        (r#"button "Show" appearance="none" -exact-sizing-titles=["Hide"]"#, face),
+        (
+            "button -exact-sizing-titles=[\"Hide\"]\n      image \"symbol:forward-chevron\"\n      text \"Show\"",
+            face,
+        ),
+        (
+            "button role=\"tab\" aria-controls=\"panel\" -exact-sizing-titles=[\"Hide\"]\n      text \"Show\"\n      row background-color=\"red\"\n        text \"3\"",
+            face,
+        ),
+        (
+            "button -exact-sizing-titles=[\"Hide\"]\n      match pick\n        case some(title)\n          text title\n        case none\n          text \"Show\"",
+            face,
+        ),
+        (
+            "button -exact-sizing-titles=[\"Hide\"]\n      text \"Show\"\n      with style(color=\"red\")\n        text \"it\"",
+            face,
+        ),
+    ] {
+        let error = compile(element).unwrap_err();
+        assert_eq!(error.id, id, "{element}: {error}");
+        assert!(error.message.contains("-exact-sizing-titles"), "{error}");
+    }
+}
+
+#[test]
 fn native_buttons_accept_touch_feedback_and_distinguish_action_outcomes() {
     let app = |kind: &str| {
         format!(

@@ -1,25 +1,53 @@
 data reps: number[] from "./routine.json"
 
+type Time = {
+  epochAtZero: number,
+  utcOffset: number,
+}
+
 component Workout:
   state routine = reps persist
   state doing = reps persist
   state step = 0 persist
+  // The Unix time at which the rest ends. It stays right while the watch app is closed.
+  state restEnds = 0 persist
+  state now = 0
+  resource time = exactTime() as shape Time
   // A workout under way keeps the targets it started with.
   derive current = step == 0 ? routine : doing
-  derive title = match current.at(step) {
+  derive clock = time.epochAtZero + now
+  derive resting = restEnds > clock
+  derive title = resting ? `Rest ${ceil((restEnds - clock) / 1000)} s` : match current.at(step) {
     case some(n) => `Set ${step + 1} · ${n} ${n == 1 ? "rep" : "reps"}`,
     case none => "Complete"
   }
   action advance:
+    let more = step + 1 < current.length
+    now = performanceNow()
+    restEnds = more ? time.epochAtZero + performanceNow() + 60000 : 0
     if step == 0:
       doing = routine
     step = step + 1
+  action skip:
+    restEnds = 0
   action restart:
     step = 0
+    restEnds = 0
+  action tick:
+    now = performanceNow()
+    if time.epochAtZero + performanceNow() >= restEnds:
+      restEnds = 0
+      haptic("success")
+  task countdown when restEnds > 0:
+    every(1000, tick)
   view:
     column gap=18 padding=6:
       text title
-      button press=advance disabled=(step >= current.length) height=44:
-        text "Done"
+      if resting:
+        button press=skip height=44:
+          text "Skip rest"
+      else:
+        button press=advance disabled=(step >= current.length) height=44:
+          text "Done"
       button press=restart disabled=(step == 0) height=44:
         text "Restart"

@@ -37,6 +37,7 @@ impl CoreLayoutDriver {
             default_viewport: _,
             intrinsic,
             reservations,
+            names_titles: _,
             viewport_space,
             viewport_space_before,
             safe_area: _,

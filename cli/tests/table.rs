@@ -10,6 +10,8 @@ mod authored;
 mod examples;
 #[path = "table/ios.rs"]
 mod ios;
+#[path = "table/ios_development.rs"]
+mod ios_development;
 #[path = "table/lengths.rs"]
 mod lengths;
 #[path = "table/macos.rs"]
@@ -372,42 +374,6 @@ fn ios_text_and_input_wrap_anywhere() {
     assert_eq!(
         run("exact check ios", &[("app.contract", app)]).0.verdict,
         Verdict::Pass
-    );
-}
-
-#[test]
-fn ios_warns_about_the_styles_its_development_app_refuses() {
-    let app = br#"component App:
-  view:
-    column overflow-wrap="anywhere":
-      text "Unbreakable" overflow-wrap="anywhere"
-      text "Two even lines" text-wrap-style="balance"
-"#;
-    let out = run("exact check ios", &[("app.contract", app)]).0;
-    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
-    let warnings: Vec<_> = out
-        .findings
-        .iter()
-        .filter(|f| f.message.contains("The iOS development app cannot present"))
-        .map(|f| {
-            assert!(f.message.contains("build simulator --app"), "{}", f.message);
-            let range = f.range.as_ref().unwrap();
-            (f.id.as_str(), range.line, &app[range.start..range.end])
-        })
-        .collect();
-    assert_eq!(
-        warnings,
-        [
-            ("check.warning", 3, b"overflow-wrap".as_slice()),
-            ("check.warning", 5, b"text-wrap-style".as_slice()),
-        ]
-    );
-    let out = run("exact check ios --strict", &[("app.contract", app)]).0;
-    assert_eq!(
-        (out.exit_code, out.findings.len()),
-        (0, 0),
-        "{:?}",
-        out.findings
     );
 }
 

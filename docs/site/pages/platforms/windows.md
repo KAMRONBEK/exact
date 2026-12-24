@@ -110,7 +110,7 @@ An app that saves anything needs an `app.id` in `app.json`. A built app keeps it
 
 ## Call Win32
 
-An app can call Windows itself from a [module of its own](https://github.com/expo/exact/blob/main/modules/AUTHORING.md). Declare the module's functions in `modules/<name>/module.contract`, and list `local/<name>` under `packages` in `app.json`.
+An app can call Windows itself from a [module of its own](../../../@main/modules/AUTHORING.md). Declare the module's functions in `modules/<name>/module.contract`, and list `local/<name>` under `packages` in `app.json`.
 
 ```contract
 module:

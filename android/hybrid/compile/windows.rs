@@ -86,6 +86,8 @@ impl Features {
         flags.extend(image_sizes.then_some("--cfg=exact_android_image_sizes"));
         flags.extend(admission.then_some("--cfg=exact_scene_admission"));
         flags.extend(caret.then_some("--cfg=exact_caret_color"));
+        let sizing_titles = exact_core_plan::sizing_titles(plan);
+        flags.extend(sizing_titles.then_some("--cfg=exact_sizing_titles"));
         Self {
             localized,
             stub_inputs: !crate::uses_single_line_inputs(plan),

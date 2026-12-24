@@ -18,6 +18,25 @@ private final class PromisedFile: NSObject, NSPasteboardItemDataProvider {
   }
 }
 
+/// Something else is copied as the text of the first copy is read.
+private final class ReplacedCopy: NSObject, NSPasteboardItemDataProvider {
+  let text: String
+  let replace: () -> Void
+
+  init(_ text: String, _ replace: @escaping () -> Void) {
+    self.text = text
+    self.replace = replace
+  }
+
+  func pasteboard(
+    _ pasteboard: NSPasteboard?, item: NSPasteboardItem,
+    provideDataForType type: NSPasteboard.PasteboardType
+  ) {
+    item.setString(text, forType: type)
+    replace()
+  }
+}
+
 extension FileManager {
   @MainActor static var copied = 0
   @objc func fixtureCopy(at source: URL, to target: URL) throws {
@@ -163,6 +182,55 @@ extension ExactMacAppDelegate {
       _ = paste(editor, "plain", files: 0)
       typed += "plain"
       settle("\(label) text") { editor.string == typed && text("\(label)State") == typed }
+
+      if find("html") != nil {
+        func putPage(_ words: String, _ html: String) {
+          put {
+            board.setString(words, forType: .string)
+            board.setString(html, forType: .html)
+          }
+        }
+        // A Markdown editor inserts the text of a page. This page has none.
+        func comment(_ bytes: Int) -> String {
+          "<!--" + String(repeating: "a", count: bytes - 7) + "-->"
+        }
+        func heard(
+          _ html: String, _ words: String, _ action: Selector = #selector(NSText.paste(_:))
+        ) {
+          _ = paste(editor, words, files: 0, with: action)
+          settle("\(label) insert") { text("\(label)State") == editor.string }
+          guard text("html") == html else {
+            fatalError("\(label) expected \(html), heard \(text("html"))")
+          }
+        }
+        putPage("日本", "<b>日本</b>")
+        heard("<b>日本</b>", "日本")
+        heard("none", "日本", #selector(NSTextView.pasteAsPlainText(_:)))
+        putPage("largest page", comment(1 << 20))
+        heard("1048576", "largest page")
+        putPage("larger page", comment((1 << 20) + 1))
+        heard("none", "larger page")
+        put { board.setString("words", forType: .string) }
+        heard("none", "words")
+        // One more copy during the read: the event is all of the second. Two more: no HTML.
+        for (last, html) in [(1, "<b>1</b>"), (2, "none")] {
+          var copies: [ReplacedCopy] = []
+          func copy(_ index: Int) {
+            let item = NSPasteboardItem()
+            if index == last {
+              item.setString("copy \(index)", forType: .string)
+            } else {
+              copies.append(ReplacedCopy("copy \(index)") { copy(index + 1) })
+              precondition(item.setDataProvider(copies[index], forTypes: [.string]))
+            }
+            item.setString("<b>\(index)</b>", forType: .html)
+            put { precondition(board.writeObjects([item])) }
+          }
+          copy(0)
+          heard(html, "copy \(last)")
+        }
+        typed = editor.string
+      }
 
       // A spreadsheet adds a picture of the cells it copied.
       put {

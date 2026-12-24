@@ -5,8 +5,7 @@
 //! `function _c<def_id>(k,$p){...}` inside `ViewFunctions`, and each `component_uses` site
 //! emits one compact call `..._c<def_id>(<use_key>,[arg0,arg1,...])` interleaved by `order`.
 //!
-//! - Uses JSON-array occurrence keys (`JSON.stringify([...JSON.parse(k||'[]'),['u',<use>]])`)
-//!   when `scope.qualified_keys` is true, or `k+':u<use>'` otherwise, matching
+//! - Appends the JSON step `["u",<use>]` to a qualified path, or `:u<use>` otherwise, matching
 //!   `web/src/resource.rs` and `web/src/route-instances.js`.
 //! - A repeated fill replaces the component step with its slot site. Its row keys stay in
 //!   order and the last component step still names the caller.
@@ -391,19 +390,47 @@ pub(crate) fn emit_use_call(
             .view_functions
             .declare_named(&factory, &params, &body);
     }
-    let key_expr = if scope.qualified_keys {
+    let key_expr = if !scope.qualified_keys {
+        format!("k+':u{}'", use_id.0)
+    } else if !census.development
+        && plan.router.is_none()
+        && plan.caller_arm(u).is_none()
+        && plan.keyed_fills().is_empty()
+    {
+        format!(r#"'[["u",{}]]'"#, use_id.0)
+    } else {
         format!(
             "JSON.stringify([...JSON.parse(k||'[]'),['u',{}]])",
             use_id.0
         )
-    } else {
-        format!("k+':u{}'", use_id.0)
     };
     let mut call_args = vec![key_expr];
     if has_props {
         let args = crate::resource::comma(u.args.iter().enumerate().map(|(i, arg)| {
             let site = format!("use:{}:{i}", use_id.0);
-            census.expression(plan, plan.arg(arg).expr, scope, &site)
+            let code = plan.arg(arg).expr;
+            let value = census.expression(plan, code, scope, &site);
+            // A route template can travel without this view's declarations.
+            if !census.development
+                && plan.router.is_none()
+                && value.starts_with(['"', '['])
+                && exact_plan::bytecode::instructions(plan.code(code)).all(|i| {
+                    i.is_ok_and(|i| {
+                        matches!(
+                            i.op,
+                            Opcode::Str
+                                | Opcode::Bool
+                                | Opcode::Number
+                                | Opcode::List
+                                | Opcode::Return
+                        )
+                    })
+                })
+            {
+                census.view_functions.literal(&value)
+            } else {
+                value
+            }
         }));
         call_args.push(format!("[{args}]"));
     }

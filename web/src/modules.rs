@@ -10,6 +10,7 @@ use exact_module_schema::local::{media, NOTIFICATIONS};
 use exact_pkg_clipboard::PACKAGE_ID as CLIPBOARD;
 use exact_plan::{EventKind, NodesRow, Opcode, ResourcesRow, StrId};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -25,6 +26,7 @@ macro_rules! package {
     };
 }
 pub(crate) const PUSH_WORKER: &str = "exact-pkg/notifications/push-worker.js";
+const PICTURES: [&str; 8] = ["avif", "gif", "ico", "jpeg", "jpg", "png", "svg", "webp"];
 const BROWSER: &str = "in-app-browser";
 const BETA: &[(&str, &[Adapter])] = &[
     package!("auth-session"),
@@ -44,6 +46,8 @@ const BETA: &[(&str, &[Adapter])] = &[
 #[derive(Clone, Default)]
 pub(crate) struct Modules {
     browser: bool,
+    /// The published script that loads the others.
+    host: String,
     /// Extension short name -> asset path.
     pub(crate) loaders: BTreeMap<String, String>,
     /// Extension short name -> admitted settings for the web adapter.
@@ -371,7 +375,9 @@ impl Modules {
         if local {
             runtime.insert_str(0, &format!("{}\n", crate::sanitize::href_runtime_js(&[])));
         }
-        assets.insert("exact-modules.mjs".into(), runtime.into_bytes());
+        let runtime = runtime.into_bytes();
+        let host = format!("exact-modules.{}.mjs", digest([("", &*runtime)]));
+        assets.insert(host.clone(), runtime);
         if needs_auth_callback {
             assets.insert(
                 ".exact/auth/callback".into(),
@@ -398,6 +404,7 @@ impl Modules {
             .join("\n");
 
         Ok(Self {
+            host,
             account_sources,
             file_picker: file_picker && loaders.contains_key("app"),
             file_input,
@@ -409,6 +416,45 @@ impl Modules {
             views,
             ..modules
         })
+    }
+
+    /// Two apps can share an origin, and a page can outlive its release. Give each script an
+    /// address that changes with its bytes. Files that import one another move together.
+    pub(crate) fn address(&mut self, assets: &mut BTreeMap<String, Vec<u8>>) {
+        let mut moved = BTreeMap::new();
+        for path in self.loaders.values_mut() {
+            // A local package has its digest already.
+            if path.starts_with("exact-pkg/local/") {
+                continue;
+            }
+            let (directory, file) = path.rsplit_once('/').unwrap();
+            let to = moved.entry(directory.to_owned()).or_insert_with(|| {
+                let from = format!("{directory}/");
+                let member = |name: &&String| {
+                    // A browser knows a push subscription by the address of its worker. The files
+                    // of interface providers stand beside the directories of the packages.
+                    name.strip_prefix(&from).is_some_and(|rest| {
+                        *name != PUSH_WORKER && (from != "exact-pkg/" || !rest.contains('/'))
+                    })
+                };
+                let names: Vec<_> = assets.keys().filter(member).cloned().collect();
+                let files = names
+                    .iter()
+                    .map(|name| (&name[from.len()..], &*assets[name]));
+                let to = format!("{from}{}/", digest(files));
+                for name in names {
+                    let bytes = assets.remove(&name).unwrap();
+                    // An `image` can name a picture in `modules/web` by its own address.
+                    let extension = Path::new(&name).extension().and_then(|e| e.to_str());
+                    if extension.is_some_and(|e| PICTURES.contains(&&*e.to_ascii_lowercase())) {
+                        assets.insert(name.clone(), bytes.clone());
+                    }
+                    assets.insert(format!("{to}{}", &name[from.len()..]), bytes);
+                }
+                to
+            });
+            *path = format!("{to}{file}");
+        }
     }
 
     pub(crate) fn admits_view(&self, plan: &Plan, node: &NodesRow) -> bool {
@@ -693,7 +739,7 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
         &serde_json::to_string(&m.views).unwrap_or_else(|_| "{}".into()),
     );
     let grants = quote(&m.grants);
-    let host_url = import("exact-modules.mjs");
+    let host_url = import(&m.host);
     let picker = optional(m.file_input || m.file_drop, || {
         let picker = select_template(include_str!("file-picker.js"), "input", m.file_input);
         let picker = select_template(&picker, "drop", m.file_drop);
@@ -736,6 +782,17 @@ fn app_web_entry(app: &Path) -> Option<&'static str> {
     ["index.mjs", "index.js"]
         .into_iter()
         .find(|name| dir.join(name).is_file())
+}
+
+/// Names a set of files by their contents.
+pub(crate) fn digest<'a>(files: impl IntoIterator<Item = (&'a str, &'a [u8])>) -> String {
+    let mut hash = Sha256::new();
+    for (name, bytes) in files {
+        hash.update(name);
+        hash.update([0]);
+        hash.update(Sha256::digest(bytes));
+    }
+    format!("{:x}", hash.finalize())[..12].to_owned()
 }
 
 pub(crate) fn app_sources(manifest: &Value) -> bool {
@@ -814,6 +871,7 @@ pub(crate) fn view_row_field(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::addressed;
 
     #[test]
     fn hello_emits_zero_module_assets_or_script() {
@@ -821,10 +879,10 @@ mod tests {
         let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello");
         let out = temp.path().join("hello");
         let html = crate::tests::publish(&app, &out);
-        assert!(!out.join("exact-modules.mjs").exists());
+        assert!(addressed(&out, "exact-modules.*.mjs").is_none());
         assert!(!out.join("exact-pkg").exists());
         assert!(!html.contains("$modHost"));
-        assert!(!html.contains("exact-modules.mjs"));
+        assert!(!html.contains("exact-modules."));
     }
 
     #[test]
@@ -865,21 +923,20 @@ component App
         .unwrap();
         let out = temp.path().join("out");
         let html = crate::tests::publish(&app, &out);
-        assert!(out.join("exact-modules.mjs").is_file());
-        assert!(out.join("exact-pkg/keyboard/keyboard.mjs").is_file());
-        assert!(out.join("exact-pkg/clipboard/clipboard.mjs").is_file());
+        let scripts = [
+            "exact-modules.*.mjs",
+            "exact-pkg/keyboard/*/keyboard.mjs",
+            "exact-pkg/clipboard/*/clipboard.mjs",
+        ];
         // Pay-for-use: unused packages and auth callback are not emitted.
         assert!(!out.join("exact-pkg/oauth").exists());
         assert!(!out.join(".exact/auth/callback").exists());
-        assert!(
-            html.contains(r#"(()=>import("./exact-modules.mjs"))()"#),
-            "{html}"
-        );
-        assert!(html.contains("./exact-pkg/keyboard/keyboard.mjs"), "{html}");
-        assert!(
-            html.contains("./exact-pkg/clipboard/clipboard.mjs"),
-            "{html}"
-        );
+        for script in scripts {
+            let file = addressed(&out, script).expect(script);
+            let url = file.strip_prefix(&out).unwrap().to_str().unwrap();
+            let load = format!("import(\"./{url}\")");
+            assert!(html.contains(&load), "{load}: {html}");
+        }
     }
 
     #[test]
@@ -922,8 +979,8 @@ component App
         .unwrap();
         let out = temp.path().join("site");
         let html = crate::tests::publish(&app, &out);
-        assert!(out.join("exact-modules.mjs").is_file());
-        let host = std::fs::read_to_string(out.join("exact-modules.mjs")).unwrap();
+        let host = addressed(&out, "exact-modules.*.mjs").unwrap();
+        let host = std::fs::read_to_string(host).unwrap();
         for helper in [
             "function pinned",
             "function latestValues",
@@ -933,12 +990,13 @@ component App
             assert!(!host.contains(helper), "legacy view loaded {helper}");
         }
         assert!(host.len() < 13_000, "legacy host: {} bytes", host.len());
-        assert!(out.join("exact-app-modules/index.js").is_file());
-        assert!(out.join("exact-app-modules/helper.js").is_file());
+        let entry = addressed(&out, "exact-app-modules/*/index.js").unwrap();
+        assert!(entry.with_file_name("helper.js").is_file());
         assert!(html.contains("<map-view"), "{html}");
         assert!(html.contains("$modMountView("), "{html}");
         assert!(html.contains("$modUnmountView("), "{html}");
-        assert!(html.contains("./exact-app-modules/index.js"), "{html}");
+        let url = entry.strip_prefix(&out).unwrap().to_str().unwrap();
+        assert!(html.contains(&format!("import(\"./{url}\")")), "{html}");
 
         // W1 negative control: removing modules/web/index.js causes build refusal for NativeView.
         std::fs::remove_file(app.join("modules/web/index.js")).unwrap();

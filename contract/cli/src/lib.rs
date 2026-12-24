@@ -103,7 +103,7 @@ mod surface;
 pub use surface::SURFACE_ARGUMENTS_FILE;
 mod symbols;
 mod termination;
-pub use contract_analyze::SuggestionCheck;
+pub use contract_analyze::{split_chord, SuggestionCheck};
 pub use properties::{
     app_tests, check_properties_path, check_suggestions_path, load_program,
     load_program_for_verification, properties, standalone_root, tests,
@@ -134,8 +134,8 @@ pub use contract_types::strings::Strings;
 /// crate its grants for the compatibility id (`Caltrain.grants()`).
 pub use exact_data_seam::DataSource;
 pub use manifest::{
-    admit_external_paths, external_paths, reserved_literals_refusal, web_auth, Activity,
-    AuthManifest, CapturedManifest, Configuration, EventStream, Manifest, Parameter,
+    admit_external_paths, external_paths, reserved_literals_refusal, separate_routes, web_auth,
+    Activity, AuthManifest, CapturedManifest, Configuration, EventStream, Manifest, Parameter,
     TooltipPlacement, TooltipSettings, WebAuth, Widget, WEB_FIX, WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
 };
 pub use map::{

@@ -2,6 +2,9 @@ import AppKit
 
 /// Assemble a single acknowledged command before entering the system picker.
 @MainActor final class MacShare: NSObject, @MainActor NSSharingServicePickerDelegate {
+  /// Whether a toolbar item needs a view of its own, so that the picker can open beside it.
+  static let anchorsItems = true
+
   private var decoder = AppleShareDecoder()
   private var subject = ""
   private(set) var picker: NSSharingServicePicker?
@@ -41,7 +44,9 @@ import AppKit
       let rect = view.visibleContentBounds
       return rect.isEmpty ? nil : (view, rect)
     }
-    let source = request.origin.flatMap(anchor) ?? request.pictures.lazy.compactMap(anchor).first
+    let source =
+      request.origin.flatMap { anchor($0) ?? toolbarAnchor($0, owner) }
+      ?? request.pictures.lazy.compactMap(anchor).first
     let (view, rect) =
       source ?? (
         content, NSRect(x: content.bounds.midX, y: content.bounds.midY, width: 1, height: 1)
@@ -53,6 +58,9 @@ import AppKit
     next.show(relativeTo: rect, of: view, preferredEdge: .minY)
     return true
   }
+
+  /// ShareToolbar.swift replaces this in an app with a toolbar.
+  @inline(__always) private func toolbarAnchor<T>(_: T, _: NSWindow) -> (NSView, NSRect)? { nil }
 
   func sharingServicePicker(
     _ sender: AppKit.NSSharingServicePicker, didChoose service: NSSharingService?

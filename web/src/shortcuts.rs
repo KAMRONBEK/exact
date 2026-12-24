@@ -20,11 +20,115 @@ pub(crate) fn read(manifest: &serde_json::Value, plan: &Plan) -> Result<Option<P
     Ok(uses.then_some(policy))
 }
 
-pub(crate) fn publish(policy: &Policy, plan: &Plan, page: &mut Page) {
-    let modal_keys = crate::events::modal_keys(plan);
-    let flags = crate::sanitize::escape_inline_script(&serde_json::to_string(policy).unwrap());
+pub(crate) const APPLE: &str =
+    "/^(Mac|iPhone|iPad|iPod)/i.test(navigator.userAgentData?.platform??navigator.platform)";
+
+fn alternatives(text: &str) -> [String; 2] {
+    let valid = text
+        .split_whitespace()
+        .filter(|chord| contract::split_chord(chord, "Mod").is_ok())
+        .collect::<Vec<_>>()
+        .join(" ");
+    ["Control+", "Meta+"].map(|key| valid.replace("Mod+", key))
+}
+
+pub(crate) fn markup(plan: &Plan, text: &str) -> String {
+    use crate::projection::props::html_attribute;
+    let choices = alternatives(text);
+    if choices[0] == choices[1] {
+        return html_attribute("aria-keyshortcuts", &choices[0]);
+    }
+    plan.facts.command_key.set(true);
+    html_attribute("data-exact-keys", &serde_json::to_string(&choices).unwrap())
+}
+
+pub(crate) fn live(
+    plan: &Plan,
+    code: exact_plan::Code,
+    scope: &crate::expr::Scope,
+    value: &str,
+) -> Option<String> {
+    use crate::resource::quote;
+    let mut scope = scope.clone();
+    scope.string_choices = true;
+    let mut rewrite = false;
+    let choices = crate::expr::finite(plan, code, &scope, &mut |v| {
+        let text = v
+            .as_str()
+            .ok_or("shortcuts need text")?
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !text.contains("Mod") {
+            return Ok(quote(&text));
+        }
+        let [control, meta] = alternatives(&text);
+        rewrite |= text != control;
+        if control == meta {
+            return Ok(quote(&control));
+        }
+        Ok(format!("({APPLE}?{}:{})", quote(&meta), quote(&control)))
+    });
+    if let Ok((expr, _)) = choices {
+        return rewrite.then_some(expr);
+    }
+    plan.facts.live_rows.borrow_mut().shortcuts = true;
+    Some(format!("$shortcuts({value})"))
+}
+
+// An editable shortcut can acquire Mod after publication. Only a valid Mod
+// chord needs the platform, and all rows in the session share the answer.
+pub(crate) fn runtime() -> String {
+    format!(
+        r#"let $commandKey;
+function $shortcuts(value){{
+  const text=String(value).trim(),keys=text.split(/\s+/);
+  if(!text.includes('Mod'))return keys.join(' ');
+  return keys.filter(c=>/^(?:(?:Mod|Control|Alt|Shift|Meta)\+)*(?!Mod$)(?:[^+]+|\+)$/.test(c)
+    && !(c.includes('Mod+') && /(^|\+)(Control|Meta)\+/.test(c)))
+    .join(' ').replace(/Mod\+/g,()=>($commandKey??={APPLE}?'Meta+':'Control+'))
+}}"#
+    )
+}
+
+pub(crate) fn init(root: &str) -> String {
+    format!(
+        r#"{{
+        const i=+{APPLE};
+        for(const n of ({root}).querySelectorAll('[data-exact-keys]')){{
+            n.setAttribute('aria-keyshortcuts',JSON.parse(n.dataset.exactKeys)[i]);
+            delete n.dataset.exactKeys
+        }}
+    }}"#
+    )
+}
+
+pub(crate) fn publish(plan: &Plan, page: &mut Page) {
+    let Some(policy) = &plan.facts.shortcuts else {
+        return;
+    };
+    let flags = |key| {
+        let mut policy = policy.clone();
+        for chord in policy.in_editors.iter_mut().chain(&mut policy.repeat) {
+            *chord = chord.replace("Mod+", key);
+        }
+        crate::sanitize::escape_inline_script(&serde_json::to_string(&policy).unwrap())
+    };
+    let control = flags("Control+");
+    let meta = flags("Meta+");
+    let flags = if meta == control {
+        control
+    } else {
+        format!("{APPLE}?{meta}:{control}")
+    };
+    let links = plan.view_nodes().any(|(site, _)| {
+        use crate::projection::props::has_prop;
+        let keys = PropId::AccessibilityKeyShortcuts;
+        has_prop(plan, site, PropId::Href) && has_prop(plan, site, keys)
+    });
+    let source = crate::routes::select_template(include_str!("shortcuts.js"), "links", links);
     let source =
-        crate::routes::select_template(include_str!("shortcuts.js"), "modal-keys", modal_keys);
+        crate::routes::select_template(&source, "modal-keys", crate::events::modal_keys(plan));
     // A split route can mount the first widget after this script.
     let widgets = plan
         .view_nodes()

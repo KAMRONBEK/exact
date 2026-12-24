@@ -28,7 +28,7 @@ pub(crate) struct Census {
     pub(crate) motion: crate::motion::Motion,
     pub(crate) media: crate::media::Media,
     pub(crate) length_stops: crate::bindings::stops::Stops,
-    pub(crate) authored_tab_keys: BTreeSet<u32>,
+    pub(crate) tab_keys: crate::tab_keys::Selection,
     pub(crate) frame_sizing: crate::preview::FrameSizing,
     pub control_paint: BTreeMap<usize, String>,
     /// The rules that the current page's script added to `control_paint`, in order.
@@ -51,6 +51,8 @@ pub(crate) struct Census {
     pub regions: Option<serde_json::Value>,
     pub split_regions: bool,
     pub(crate) tx_split: bool,
+    /// A listed route admitted the transactional split below its weight.
+    pub(crate) weight_waived: bool,
     pub(crate) sdui_document: bool,
     /// Every document's activation runs as a route module its inline boot opens
     /// (LLP 1191 D2.3, the data split).
@@ -127,6 +129,8 @@ pub(crate) struct Census {
     pub paired_documents: BTreeSet<String>,
     pub edit_scheme: &'static str,
     pub edit_only: bool,
+    /// The build only checks the app, so the release decides which routes load separately.
+    pub check_only: bool,
     pub keep_omitted_style_reader: bool,
     pub edit_environment: String,
     pub shadow_edit: Option<ShadowEdit>,

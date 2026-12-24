@@ -114,6 +114,9 @@ pub fn export_declaration_json(schema: &ModuleSchema) -> Result<String, String> 
         "shapes": shapes, "enums": enums, "operations": operations, "streams": streams,
         "views": views, "publishedValues": published, "targetRefusals": refusals,
     });
+    for stream in schema.streams.iter().filter(|s| !s.args.is_empty()) {
+        doc["streams"][&stream.name]["options"] = json!(fields(&stream.args)?);
+    }
     for target in Target::ALL {
         let Some(provider) = schema.default_provider(target) else {
             continue;

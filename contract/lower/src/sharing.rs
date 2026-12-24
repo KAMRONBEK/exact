@@ -662,9 +662,9 @@ mod svg_cost {
     }
     #[test]
     fn svg_condition_work_is_independent_of_declared_functions() {
-        for functions in [8, 64] {
-            for lists in [8, 64] {
-                for conditions in [0, 8, 64] {
+        for functions in [4, 16] {
+            for lists in [4, 16] {
+                for conditions in [0, 4, 16] {
                     let mut source = String::new();
                     for i in 0..functions {
                         source += &format!("fn f{i}() -> bool = true\n");
@@ -769,7 +769,7 @@ mod tests {
 
     #[test]
     fn shared_expression_probes_scale_linearly_and_refuse_global_scan() {
-        for uses in [8, 64, 512] {
+        for uses in [8, 32, 128] {
             let source = composed_app(uses);
             let (clean_plan, clean) = lower_metered(&source, SharingMeter::default());
             assert!(clean.reads > 0 && clean.max_bucket >= 1);

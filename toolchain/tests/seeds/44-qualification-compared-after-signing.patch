@@ -3,7 +3,8 @@
 # expect: the pack was refused after
 --- a/toolchain/src/publish.rs
 +++ b/toolchain/src/publish.rs
-@@ -434,10 +434,4 @@
+@@ -510,12 +510,6 @@
+             "this commit already has a signed record with other bytes",
          ));
      }
 -    if qualified.record_sha256 != record_hash {
@@ -14,14 +15,17 @@
 -    }
      let parsed = CommitRecord::parse(&record, commit, last.map(|head| head.target.as_str()))?;
      if parsed.tree() != Some(qualified.tree.as_str()) {
-@@ -503,4 +497,10 @@
-     let bytes = serde_json::to_vec(&head).map_err(io)?;
-     verify_head(&bytes, &signer.trusted)?;
+         return Err(refusal(
+@@ -576,6 +570,12 @@
+             signature: String::new(),
+         },
+     )?;
 +    if qualified.record_sha256 != head.record_sha256 {
 +        return Err(refusal(
 +            "toolchain.qualification-record",
 +            format!("{commit}: supply the pack whose commit record the hourly qualification names"),
 +        ));
 +    }
-     if bytes.len() as u64 > HEAD_LIMIT {
-         return Err(refusal(
+     // Prepare and self-verify dual-published trust metadata BEFORE mutating the
+     // ledger or exposing head.json, while holding both signer and origin locks.
+     let prepared_trust = bridge_preflight

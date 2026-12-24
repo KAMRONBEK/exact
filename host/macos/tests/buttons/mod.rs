@@ -699,6 +699,29 @@ component App:
 }
 
 #[test]
+#[ignore = "toggles button titles in two languages in an AppKit window"]
+fn a_button_keeps_the_width_of_the_longest_title_it_names() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"SizingTitles","id":"org.example.sizing-titles"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        include_str!("../../../../apple/tool/tests/accessibility/sizing-titles.contract"),
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-sizing-titles"),
+        "SizingTitles",
+        include_str!("SizingTitles.swift"),
+        false,
+    );
+}
+
+#[test]
 #[ignore = "checks offscreen cold-mount RGBA, accessibility, and focus parity in AppKit"]
 fn cold_mount_matches_reference_pixels_accessibility_and_focus() {
     let app = tempfile::tempdir().unwrap();

@@ -17,6 +17,7 @@ import { tool } from "../../../tools/browser/paths.mjs";
 import { suiteBrowser } from "../../../tools/browser/launch.mjs";
 import { staticPublication } from "../../../web/serve/static-publication.mjs";
 import { withStaticHandler } from "../../../web/tests/route-loading/publication-host.mjs";
+import { scriptIn } from "../../../web/tests/support/browser.mjs";
 
 const ROOT = resolve(import.meta.dir, "../../..");
 const HERE = resolve(import.meta.dir, "betapkg_web_browser");
@@ -380,7 +381,7 @@ export function implementation({storage}) {
     expect(denied).toContain("fs.write app:/tmp");
     const result = publish("app:/tmp");
     expect(result.verdict, JSON.stringify(result.findings)).toBe("pass");
-    expect(readFileSync(join(site, "exact-pkg/media/audio.mjs"), "utf8")).not.toContain("AudioContext");
+    expect(readFileSync(scriptIn(site, "exact-pkg/media/*/audio.mjs"), "utf8")).not.toContain("AudioContext");
     writeFileSync(site + ".json", JSON.stringify(result));
     await withStaticHandler(site, async origin => {
       const page = await browser.newPage({permissions: ["microphone"]});
@@ -503,7 +504,7 @@ component App:
     const result = Bun.spawnSync([exact, "--static-web", "build", app, "--out", site, "--json"]);
     expect(result.exitCode, result.stdout.toString()).toBe(0);
     writeFileSync(site + ".json", result.stdout);
-    expect(existsSync(join(site, "exact-modules.mjs"))).toBe(false);
+    expect(scriptIn(site, "exact-modules.*.mjs")).toBeUndefined();
     expect(readFileSync(join(site, "index.html"), "utf8")).not.toContain("$modReady");
     await withStaticHandler(site, async origin => {
       const page = await browser.newPage();
@@ -650,9 +651,11 @@ test("the published meter shows 28 bars from one microphone and resets on stop",
         }
 
         // Subscribe before the host has a root, then retire just the observer.
-        const result = await page.evaluate(async () => {
-          const {modules} = await import("/exact-modules.mjs");
-          const host = modules({}, {media: () => import("/exact-pkg/media/audio.mjs")});
+        const scripts = ["exact-modules.*.mjs", "exact-pkg/media/*/audio.mjs"]
+          .map(name => scriptIn(site, name).slice(site.length));
+        const result = await page.evaluate(async ([runtime, audio]) => {
+          const {modules} = await import(runtime);
+          const host = modules({}, {media: () => import(audio)});
           const controller = new AbortController();
           try {
             const levels = host.call("media", "audioLevel", [], controller.signal, null, value => {
@@ -666,9 +669,9 @@ test("the published meter shows 28 bars from one microphone and resets on stop",
           } finally {
             host.destroy();
           }
-        });
+        }, scripts);
         expect(result).toEqual(["module-cancelled", "live", "ended"]);
-        const runtime = readFileSync(join(site, "exact-modules.mjs"), "utf8");
+        const runtime = readFileSync(scriptIn(site, "exact-modules.*.mjs"), "utf8");
         for (const helper of ["function pinned", "function $href", "function mapFields", "unknown view command"])
           expect(runtime).not.toContain(helper);
       } finally {
@@ -814,12 +817,13 @@ test("published web push registers on demand and forwards receipt and click", as
       });
       expect(shown).toEqual(notification);
       await page.getByText("notificationclick Review", {exact: true}).waitFor();
-      const runtime = readFileSync(join(site, "exact-modules.mjs"), "utf8");
+      const runtime = readFileSync(scriptIn(site, "exact-modules.*.mjs"), "utf8");
       expect(runtime).not.toContain('"types":{"PushEvent"');
       await page.getByText("Stop alerts").click();
       await page.waitForFunction(() => window.stopped);
-      expect(await page.evaluate(async key => {
-        const {implementation} = await import("/exact-pkg/notifications/push.mjs");
+      const push = scriptIn(site, "exact-pkg/notifications/*/push.mjs").slice(site.length);
+      expect(await page.evaluate(async ([key, push]) => {
+        const {implementation} = await import(push);
         const adapter = implementation({config: {"web.vapidPublicKey": key}});
         const token = JSON.parse((await adapter.subscribePush()).token);
         const workers = navigator.serviceWorker;
@@ -837,7 +841,7 @@ test("published web push registers on demand and forwards receipt and click", as
         sender.postMessage("after destroy");
         sender.close();
         return {token, occupied, unavailable, done: (await read).done};
-      }, key)).toEqual({
+      }, [key, push])).toEqual({
         token: {endpoint: "https://push.example/alerts", keys: {auth: "auth", p256dh: "key"}},
         occupied: "Unavailable", unavailable: "Unavailable", done: true,
       });

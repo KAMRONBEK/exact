@@ -656,6 +656,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // The order a trigger's menu shows its rows in (LLP 1115 §2).
         "menuOrder" => Prop(MenuOrder),
         "buttonStyle" => Prop(ButtonStyle),
+        "-exact-sizing-titles" => Prop(TextReservation),
         "listStyle" => Prop(ListStyle),
         "toolbarPlacement" => Prop(ToolbarPlacement),
         "navigationTabAccessory" => Prop(ToolbarPlacement),
