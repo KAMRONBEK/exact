@@ -135,12 +135,9 @@ pub(super) fn viewport_geometry_from_fold(
     preferences: u32,
 ) -> ViewportGeometry {
     let width_px = u32::try_from((viewport.width / 64).max(0)).unwrap_or(0);
-    let dual_screen = fold.cols >= 2;
-    if !dual_screen {
-        return ViewportGeometry {
-            compact_split: preferences & (1 << 30) != 0,
-            ..ViewportGeometry::new(width_px, false)
-        };
+    let geometry = ViewportGeometry::for_split(width_px, fold.cols, preferences);
+    if !geometry.dual_screen {
+        return geometry;
     }
     let vp_width = viewport.width as f32 / 64.0;
     if let Some((left_w, right_x, _right_w)) = fold.vertical_split_bounds(vp_width) {
@@ -155,7 +152,7 @@ pub(super) fn viewport_geometry_from_fold(
             hinge_w,
         )
     } else {
-        ViewportGeometry::new(width_px, true)
+        geometry
     }
 }
 
@@ -956,7 +953,8 @@ where
     }
 
     /// Keep each route's header and tablist drawn where they are authored, for a host that
-    /// puts no native bar over them.
+    /// puts no native bar over them. Set it before the first revision: a change that leaves
+    /// the bars alone keeps them as published.
     pub fn set_drawn_bars(&mut self, enabled: bool) {
         self.view.sites.drawn_bars = enabled;
     }

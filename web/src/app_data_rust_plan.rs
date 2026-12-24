@@ -35,7 +35,7 @@ pub struct Entry<'a> {
     pub(super) plan: &'a Plan,
     known: Vec<bool>,
     name: &'a str,
-    names: BTreeSet<&'a str>,
+    pub(super) sources: BTreeMap<&'a str, &'a exact_plan::SourcesRow>,
     reads: Vec<exact_plan::bytecode::Instruction>,
 }
 
@@ -86,21 +86,29 @@ impl<'a> Entry<'a> {
                 );
             return Err(Refusal::new("web.rust-bake-carrier", message).at(name));
         }
+        let sources = plan
+            .sources
+            .iter()
+            .filter_map(|row| {
+                let source = plan.str(row.name);
+                names.contains(source).then_some((source, row))
+            })
+            .collect();
         let reads = resource_steps(plan)
             .map_err(|reason| Refusal::new("web.rust-bake-plan", reason).at(name))?;
         let entry = Self {
             plan,
             known,
             name,
-            names,
+            sources,
             reads,
         };
         entry.check_carrier(&view)?;
         Ok(entry)
     }
 
-    pub fn names(&self) -> &BTreeSet<&'a str> {
-        &self.names
+    pub fn names(&self) -> impl Iterator<Item = &'a str> + '_ {
+        self.sources.keys().copied()
     }
 
     /// Ask the entry's initial resources at the runner seam. An answer whose type
@@ -111,20 +119,9 @@ impl<'a> Entry<'a> {
         &self,
         call: impl FnMut(&[u8]) -> Result<Value, Refusal>,
     ) -> Result<Plan, Refusal> {
-        let types = self
-            .plan
-            .sources
-            .iter()
-            .filter_map(|row| {
-                let source = self.plan.str(row.name);
-                self.names.contains(source).then_some((source, row.ty))
-            })
-            .collect();
         let failure = RefCell::new(None);
         let source = Evaluation {
-            plan: self.plan,
-            known: &self.known,
-            types,
+            entry: self,
             call,
             answers: BTreeMap::new(),
             refusal: &failure,
@@ -216,27 +213,22 @@ fn known_at_entry(plan: &web_plan::Plan, row: &exact_plan::ResourcesRow) -> bool
     if !fixed_lifetime(row) {
         return false;
     }
-    let mut pending: Vec<_> = active::resource_inputs(plan, row).collect();
-    let mut slots = BTreeSet::new();
-    while !pending.is_empty() {
-        for op in active::walk(plan, std::mem::take(&mut pending)) {
-            if super::reads_page(plan, &op) {
+    let roots = active::resource_inputs(plan, row).collect();
+    let mut known = true;
+    active::visit(plan, roots, |ops, pending| {
+        known = ops.iter().all(|op| {
+            if super::reads_page(plan, op) || active::reads_mutation(op.op) {
                 return false;
             }
             let index = op.args[0] as usize;
             match op.op {
                 Opcode::LoadSlot => {
                     let slot = &plan.slots[index];
-                    if slot.persist
-                        || slot.owner.is_some()
-                        || slot.late
-                        || plan.router == Some(exact_plan::SlotsId(index as u32))
-                    {
-                        return false;
-                    }
-                    if slots.insert(index) {
-                        pending.push(slot.init);
-                    }
+                    pending.push(slot.init);
+                    !slot.persist
+                        && slot.owner.is_none()
+                        && !slot.late
+                        && plan.router != Some(exact_plan::SlotsId(index as u32))
                 }
                 Opcode::LoadResource
                 | Opcode::CurrentResource
@@ -244,37 +236,28 @@ fn known_at_entry(plan: &web_plan::Plan, row: &exact_plan::ResourcesRow) -> bool
                 | Opcode::FailedResource
                 | Opcode::FailureResource => {
                     let input = &plan.resources[index];
-                    if !fixed_lifetime(input) || !app_source(plan, plan.str(input.source)) {
-                        return false;
-                    }
+                    fixed_lifetime(input) && app_source(plan, plan.str(input.source))
                 }
-                Opcode::LoadDerive if plan.derives[index].owner.is_some() => return false,
+                Opcode::LoadDerive => plan.derives[index].owner.is_none(),
                 Opcode::LoadParam
                 | Opcode::LoadBound
                 | Opcode::LoadItem
                 | Opcode::LoadIndex
-                | Opcode::NativeProps
-                | Opcode::PendingMutation
-                | Opcode::FailedMutation
-                | Opcode::FailureMutation => return false,
-                Opcode::Call => {
-                    if Stdlib::from_wire(index as u8)
-                        .is_some_and(|f| f == Stdlib::T || active::reads_host(f))
-                    {
-                        return false;
-                    }
-                }
-                _ => {}
+                | Opcode::NativeProps => false,
+                Opcode::Call => !Stdlib::from_wire(index as u8)
+                    .is_some_and(|f| f == Stdlib::T || active::reads_host(f)),
+                _ => true,
             }
+        });
+        if !known {
+            pending.clear();
         }
-    }
-    true
+    });
+    known
 }
 
 struct Evaluation<'a, F> {
-    plan: &'a exact_plan::Plan,
-    known: &'a [bool],
-    types: BTreeMap<&'a str, TypesId>,
+    entry: &'a Entry<'a>,
     call: F,
     answers: BTreeMap<Vec<u8>, Value>,
     refusal: &'a RefCell<Option<Refusal>>,
@@ -360,7 +343,7 @@ where
         args: &[Value],
     ) -> Result<Answer, DataError> {
         if !matches!(target, Target::Resource(index)
-            if self.known.get(index) == Some(&true))
+            if self.entry.known.get(index) == Some(&true))
         {
             return Err(DataError::Unavailable(format!(
                 "{name} has no fixed entry arguments"
@@ -370,7 +353,7 @@ where
     }
 
     fn query(&mut self, name: &str, args: &[Value]) -> Result<Value, DataError> {
-        let Some(&ty) = self.types.get(name) else {
+        let Some(source) = self.entry.sources.get(name) else {
             return Err(DataError::Unavailable(format!(
                 "{name} has no publication answer"
             )));
@@ -382,7 +365,9 @@ where
         if let Some(value) = self.answers.get(&request) {
             return Ok(value.clone());
         }
-        match (self.call)(&request).and_then(|value| checked_answer(self.plan, ty, value)) {
+        match (self.call)(&request)
+            .and_then(|value| checked_answer(self.entry.plan, source.ty, value))
+        {
             Ok(value) => {
                 self.answers.insert(request, value.clone());
                 Ok(value)

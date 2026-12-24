@@ -137,6 +137,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             return Err(ActionError::MissingRouter);
         }
         let (state, font) = self.state.parts_mut().ok_or(ActionError::MissingRouter)?;
+        #[cfg(exact_localized)]
+        let mut previous_locale = None;
+        #[cfg(exact_localized)]
+        let mut locale_override = None;
         let mut next_size = None;
         let paint_rows = self.styles.as_ref().and_then(|s| s.paint());
         let refused_style = crate::field::RefusedStyle::default();
@@ -207,6 +211,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 sends,
                 mut commands,
                 head,
+                #[cfg(exact_localized)]
+                    locale_override: choice,
                 did_reset: action_did_reset,
             } = writes(&self.plan, state).map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
             #[cfg(not(exact_core_no_std))]
@@ -286,6 +292,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if let Some((routes, link)) = state.routing() {
                 (link.operations.windows)(routes, &mut commands)
                     .map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
+            }
+            #[cfg(exact_localized)]
+            if choice.is_some() {
+                locale_override = choice;
+                if DATA {
+                    previous_locale = locale::project(&self.plan, state, &writes, &mut demands);
+                }
             }
             let clock = state.graph.clock_source();
             let clock_changed = state.now_ms != state.settled_ms;
@@ -897,6 +910,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
         }
         if result.is_err() {
+            #[cfg(exact_localized)]
+            if let (Some(tag), Some(data)) = (previous_locale, state.data.as_mut()) {
+                data.replace_resolved_locale(tag);
+            }
             if let Some(prev) = pane_styles_before {
                 state.split_saved_styles = prev;
             }
@@ -917,6 +934,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if let (Some((resource, value)), Some(data)) = (account_landed, state.data.as_mut()) {
                 data.note_account_answer(resource, &value);
             }
+        }
+        #[cfg(exact_localized)]
+        if let (Some(choice), Some(device)) = (locale_override, state.locale.as_mut()) {
+            device.overridden = choice;
         }
         state.last_turn_reset = turn_did_reset;
         state.settled_guard_resources = settled_view;

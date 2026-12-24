@@ -32,6 +32,7 @@ mod world;
 pub use world::{Descriptor, World};
 pub mod origin;
 pub use artwork::illustration;
+use exact_core_plan::locale_repair;
 use exact_plan::{BindingKind, Plan};
 use exact_schema::{NodeType, PropId, StyleId};
 pub use images::{
@@ -144,14 +145,6 @@ pub fn reads_page(plan: &Plan) -> bool {
     plan.sources.iter().any(|s| plan.str(s.name) == "exactPage")
 }
 
-fn viewport_only(plan: &Plan) -> bool {
-    plan.fetches.is_empty()
-        && plan
-            .sources
-            .iter()
-            .all(|s| plan.str(s.name) == "exactViewport")
-}
-
 #[derive(Default, PartialEq)]
 struct Interactions {
     motion: bool,
@@ -203,8 +196,8 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     }
 }
 
-use presenter::package_protocol;
 pub use presenter::{field_groups, DataWindow, MotionWindow};
+use presenter::{package_protocol, viewport_only};
 mod presenter;
 
 pub fn describe(root: &Path, plan: &Plan, dev: bool) -> Result<App, String> {
@@ -361,7 +354,7 @@ fn window_sources(
             return Err("duplicate Linux data source".into());
         }
         if matches!(name, "exactPage" | "exactViewport") {
-            if !provider.data_commands() {
+            if !provider.data_commands() && !plan.split_source(source.name) {
                 return Err("Linux window facts require a window presenter".into());
             }
             ids.insert(id);
@@ -432,7 +425,7 @@ fn network(app: &App, plan: &Plan) -> Result<(), String> {
 pub fn desktop_links() -> exact_core_plan::Links {
     exact_core_plan::Links {
         native: Some(&exact_core_plan::native_tables::NativeTables::GTK),
-        ..exact_core_link::dynamic_images(exact_core_plan::StyleColumn::Neutral)
+        ..exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true)
     }
 }
 
@@ -629,15 +622,12 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         }
     }
     if let Some(world) = app.world {
+        let images = &app.images.files;
         if app.payload.is_some()
             || app.binding.is_some()
             || motion
             || app.images.remote()
-            || app
-                .images
-                .files
-                .keys()
-                .any(|key| !key.starts_with("symbol:"))
+            || images.keys().any(|key| !key.starts_with("symbol:"))
             || !app.vectors.is_empty()
             || p.sources.len() != 1
             || p.str(p.sources[0].name) != "exactSurface"
@@ -678,7 +668,12 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         return Err("Linux cannot report compositionend. Use submit instead.".into());
     }
     if !missing.is_empty() {
-        return Err(format!("Linux engine does not admit {missing:?}"));
+        let mut message = format!("Remove {missing:?} from the Linux entry");
+        for hint in missing.keys().filter_map(|k| locale_repair(k)) {
+            message.push_str(". ");
+            message.push_str(hint);
+        }
+        return Err(message);
     }
     if !p.modules.is_empty() && !linked {
         return Err("Linux needs native implementations of the app-owned modules. Use an entry without those packages on this host.".into());
@@ -1077,6 +1072,13 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 }
                 #[cfg(feature = "wall-clock")]
                 if timed && matches!(prop, Datetime | TimeFormat) {
+                    continue;
+                }
+                if prop == NavigationSplit
+                    && !p.route_splits.is_empty()
+                    && exact_core_plan::literal_value(p, &b)
+                        .is_some_and(|v| v.as_str() == Some("placeholder"))
+                {
                     continue;
                 }
                 if linked && matches!(prop, NativeViewModuleName | NativeViewProps) {

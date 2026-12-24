@@ -19,7 +19,7 @@ use crate::simple_inline::support::{
 use crate::simple_inline::{MAX_SIMPLE_COLS, MAX_SIMPLE_ITEMS};
 use crate::sizing::finalize_simple_tracks;
 use crate::style::ContentAlign;
-use crate::tracks::{unit, Breadth, SmallBuf, Track};
+use crate::tracks::{unit, Breadth, SmallBuf, Track, ONE_FR};
 use exact_layout::*;
 
 const MAX_DIRTY: usize = 8;
@@ -241,6 +241,14 @@ fn verify_columns(
     if shares {
         auto_cols_hold_content(tree, kids, cells, cols, env, memos)?;
     }
+    // Several automatic columns may have grown by a share of the free space. One then takes more
+    // of it once new content is as wide as the column was with its share.
+    let shared = was_auto_mask.count_ones() > 1
+        && geom.align[0] == ContentAlign::Stretch
+        && settled_sum == i64::from(inner_x.raw())
+        && !cols
+            .iter()
+            .any(|t| matches!(t.max, Breadth::Flex(f) if i128::from(f) >= ONE_FR));
     for &di in dirty {
         let cell = cells[di];
         let (c0, c1) = (usize::from(cell.col_start), usize::from(cell.col_end));
@@ -261,27 +269,18 @@ fn verify_columns(
             if min_c + m > col_w || max_c + m > col_w {
                 return None;
             }
-            if max_c + m < col_w {
-                let mut witnessed = false;
-                for (j, cj) in cells.iter().enumerate() {
-                    if j == di
-                        || dirty.contains(&j)
-                        || usize::from(cj.col_start) != c
-                        || usize::from(cj.col_end) != c + 1
-                    {
-                        continue;
-                    }
-                    let mj = signed_h_margin(tree.style(kids[j]), calc)?;
-                    if let Some((_, cmax)) =
-                        exact_intrinsic_inline(tree, kids[j], env, memos, MAX_MIN_PROBE_DEPTH)
-                    {
-                        if cmax + mj >= col_w {
-                            witnessed = true;
-                            break;
-                        }
-                    }
-                }
-                if !witnessed {
+            if max_c + m < col_w || shared {
+                let mut width = |j: usize| {
+                    let (_, max) =
+                        exact_intrinsic_inline(tree, kids[j], env, memos, MAX_MIN_PROBE_DEPTH)?;
+                    Some(max + signed_h_margin(tree.style(kids[j]), calc)?)
+                };
+                let filled = cells.iter().enumerate().any(|(j, cj)| {
+                    !dirty.contains(&j)
+                        && (cj.col_start, cj.col_end) == (cell.col_start, cell.col_end)
+                        && width(j).is_some_and(|w| w >= col_w)
+                });
+                if !filled {
                     return None;
                 }
             }
@@ -461,6 +460,19 @@ pub(super) fn try_patch_prev_grid(
         cold.leaf_memos,
     )?;
 
+    // A changed item can leave the baseline it shared with others in its rows.
+    let near = |c: &ItemCell| {
+        let meets = |&d: &usize| c.row_start < cells[d].row_end && cells[d].row_start < c.row_end;
+        dirty.iter().any(meets)
+    };
+    let shares = |k: usize| {
+        let align = item_alignment(s, tree.style(kids[k]), 1).0;
+        matches!(align, AlignSelf::Baseline | AlignSelf::LastBaseline)
+    };
+    if (0..kids.len()).any(|k| near(&cells[k]) && !dirty.contains(&k) && shares(k)) {
+        return None;
+    }
+
     let solvers = super::ItemSolvers::new(cold, s);
     let mut dirty_flags = [(false, false); MAX_DIRTY];
     for (k, &di) in dirty.iter().enumerate() {
@@ -580,7 +592,20 @@ pub(super) fn try_patch_prev_grid(
     patch_in_place_multi(&env, row_track_for, list, cold, budget)
 }
 
-/// Whether a row is as tall as the content of an unchanged item. Automatic rows stretch by
+/// Whether the rows keep their heights when changed content is exactly as tall as its row was.
+/// They do not if they shared free space, as the row now takes that height before it is shared.
+fn rows_keep_heights(
+    env: &PatchEnv<'_, '_>,
+    list: &ChildList,
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
+) -> Option<bool> {
+    let fits = env.relaxed_block_fixed
+        || env.geom.basis[1].is_none() && env.geom.limits[1][0] == LayoutUnit::ZERO;
+    Some(fits || rows_fit_content(env, list, cold, budget)?)
+}
+
+/// Whether an automatic row is as tall as the content of an unchanged item. Such rows stretch by
 /// one amount, so then none did. The last few items are tried.
 fn rows_fit_content(
     env: &PatchEnv<'_, '_>,
@@ -591,25 +616,37 @@ fn rows_fit_content(
     if env.geom.align[1] != ContentAlign::Stretch {
         return Some(true);
     }
-    let single =
-        |&j: &usize| !env.dirty.contains(&j) && env.cells[j].row_end == env.cells[j].row_start + 1;
-    for j in (0..env.kids.len()).rev().filter(single).take(4) {
-        let placed = *list.get(j)?;
-        let Some((height, _)) = env.recover_cell_row(placed, env.kids[j], env.cells[j]) else {
-            continue;
-        };
-        let info = env.ctx.tree.node_info(env.kids[j]);
-        let flags = env.item_eligible(env.kids[j], &info)?;
-        let (content, prebuilt) =
-            env.measure_natural_height(j, &info, flags, placed.fragment, cold, budget)?;
-        if let Some((id, _, _)) = prebuilt {
-            env.ctx.arena.release(id);
-        }
-        if content == height {
-            return Some(true);
-        }
+    let single = |&j: &usize| {
+        let row = usize::from(env.cells[j].row_start);
+        let track = || env.geom.simple_row(env.s, row, env.calc);
+        !env.dirty.contains(&j)
+            && usize::from(env.cells[j].row_end) == row + 1
+            && track().is_some_and(|t| t.max == Breadth::Auto)
+    };
+    let mut last = (0..env.kids.len()).rev().filter(single).take(4);
+    Some(last.any(|j| fills_row(env, list, j, cold, budget) == Some(true)))
+}
+
+/// Whether the content of an unchanged item is as tall as its row.
+fn fills_row(
+    env: &PatchEnv<'_, '_>,
+    list: &ChildList,
+    j: usize,
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
+) -> Option<bool> {
+    let (arena, ch) = (env.ctx.arena, env.kids[j]);
+    let fragment = list.get(j)?.fragment;
+    let sp = arena.space(arena.with(fragment, |f| f.key.0));
+    let row = env.recover_row_h(ch, &sp, env.col_area_x(env.cells[j]).1)?;
+    let info = env.ctx.tree.node_info(ch);
+    let flags = env.item_eligible(ch, &info)?;
+    let (content, prebuilt) =
+        env.measure_natural_height(j, &info, flags, fragment, cold, budget)?;
+    if let Some((id, _, _)) = prebuilt {
+        arena.release(id);
     }
-    Some(false)
+    Some(content >= row)
 }
 
 struct PrebuiltsGuard<'a, const N: usize> {
@@ -754,6 +791,9 @@ fn patch_single_sparse_row(
 
     let dy_raw = i64::from(new_row_h.raw()) - i64::from(old_row_h.raw());
     let dy = LayoutUnit::from_raw(dy_raw as i32);
+    if row_auto && dy == LayoutUnit::ZERO && !rows_keep_heights(env, &list, cold, budget)? {
+        return None;
+    }
     if dy != LayoutUnit::ZERO
         && !env.relaxed_block_fixed
         && (env.geom.basis[1].is_some()
@@ -919,7 +959,9 @@ fn patch_in_place_multi<F: Fn(usize) -> Option<Track>>(
                 budget,
             )?;
             pb.slots[0] = measured_pb;
-            if contrib_h > old_row_h {
+            if contrib_h > old_row_h
+                || contrib_h == old_row_h && !rows_keep_heights(env, &list, cold, budget)?
+            {
                 return None;
             }
             if contrib_h < old_row_h {
@@ -928,38 +970,13 @@ fn patch_in_place_multi<F: Fn(usize) -> Option<Track>>(
                     if tr.min != Breadth::Auto && tr.max != Breadth::Auto {
                         continue;
                     }
-                    let mut r_witnessed = false;
-                    for (j, cj) in cells.iter().enumerate() {
-                        if j == di
-                            || dirty.contains(&j)
-                            || usize::from(cj.row_start) != r
-                            || usize::from(cj.row_end) != r + 1
-                        {
-                            continue;
-                        }
-                        let jp = *list.get(j)?;
-                        let j_sp = arena.space(arena.with(jp.fragment, |f| f.key.0));
-                        let (_, j_cw) = env.col_area_x(*cj);
-                        let Some(j_rh) = env.recover_row_h(kids[j], &j_sp, j_cw) else {
-                            continue;
-                        };
-                        let jinfo = tree.node_info(kids[j]);
-                        let Some(jflags) = env.item_eligible(kids[j], &jinfo) else {
-                            continue;
-                        };
-                        if let Some((j_contrib, j_pb)) =
-                            env.measure_natural_height(j, &jinfo, jflags, jp.fragment, cold, budget)
-                        {
-                            if let Some((jpid, _, _)) = j_pb {
-                                arena.release(jpid);
-                            }
-                            if j_contrib >= j_rh {
-                                r_witnessed = true;
-                                break;
-                            }
-                        }
-                    }
-                    if !r_witnessed {
+                    let filled = cells.iter().enumerate().any(|(j, cj)| {
+                        !dirty.contains(&j)
+                            && usize::from(cj.row_start) == r
+                            && usize::from(cj.row_end) == r + 1
+                            && fills_row(env, &list, j, cold, budget) == Some(true)
+                    });
+                    if !filled {
                         return None;
                     }
                 }

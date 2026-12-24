@@ -62,7 +62,7 @@ impl Intrinsic {
             [s.min_size[0], s.max_size[0]].contains(&LengthValue::Keyword(SizeKeyword::FitContent));
         let mut contribution = sizes;
         if c.main == 0 && !orthogonal {
-            if !replaced && item.metrics.has_ratio() && item.metrics.size[1].is_none() {
+            if !replaced && item.metrics.has_ratio() && !item.has_definite_height() {
                 sizes = sizes.constrained(item.metrics.ratio_inline_limits(s), None, None);
             }
             let fitted = item.resolve_inline_keywords(s, sizes.max_content, sizes);
@@ -306,29 +306,6 @@ impl Intrinsic {
 }
 
 #[inline]
-fn all_zero(edges: &[LengthValue; 4]) -> bool {
-    edges[0].is_zero_px() && edges[1].is_zero_px() && edges[2].is_zero_px() && edges[3].is_zero_px()
-}
-
-#[inline]
-fn resolve_x(
-    v: LengthValue,
-    basis: Option<U>,
-    box_sizing: BoxSizing,
-    edges: U,
-    calc: &CalcTable,
-) -> Option<Option<U>> {
-    if v == LengthValue::Auto {
-        return Some(None);
-    }
-    if matches!(v, LengthValue::Keyword(_)) {
-        return None;
-    }
-    let resolved = resolve_length(v, basis, calc).ok()?;
-    Some(resolved.map(|n| box_sizing.border_size(n.max(ZERO), edges).max(edges)))
-}
-
-#[inline]
 fn empty_grid_ok(s: &BoxStyle) -> bool {
     s.grid.columns.is_empty()
         && s.grid_container.auto_repeat[0].is_none()
@@ -403,16 +380,12 @@ fn padding_reads_width(s: &BoxStyle) -> bool {
 
 /// The padding and borders of a box across, and the limits of its border-box width.
 fn inline_box(s: &BoxStyle, basis: Option<U>, calc: &CalcTable) -> Option<[U; 3]> {
-    let pad = if all_zero(&s.padding) {
-        [ZERO; 4]
-    } else {
-        resolve_nonneg_edges(&s.padding, basis, calc).ok()?
-    };
+    let pad = resolve_nonneg_edges(&s.padding, basis, calc).ok()?;
     let edges = pad[3] + pad[1] + s.border.left + s.border.right;
     let floor = basis.or(Some(ZERO));
-    let min = resolve_x(s.min_size[0], floor, s.box_sizing, edges, calc)?.unwrap_or(edges);
-    let max = resolve_x(s.max_size[0], basis, s.box_sizing, edges, calc)?.unwrap_or(U::MAX);
-    Some([edges, min, max])
+    let min = resolve_border_axis(s.min_size[0], floor, s.box_sizing, edges, calc)?;
+    let max = resolve_border_axis(s.max_size[0], basis, s.box_sizing, edges, calc)?;
+    Some([edges, min.unwrap_or(edges), max.unwrap_or(U::MAX)])
 }
 
 /// The min-content border-box width of a simple flex, grid, block or leaf subtree, or with
@@ -451,7 +424,7 @@ pub(crate) fn simple_content_width(
         let calc = tree.calc_table();
         let [edges, min, max] = inline_box(s, None, calc)?;
         let clamp = |v: U| v.min(max).max(min);
-        if let Some(fixed) = resolve_x(s.size[0], None, s.box_sizing, edges, calc)? {
+        if let Some(fixed) = resolve_border_axis(s.size[0], None, s.box_sizing, edges, calc)? {
             return Some(clamp(fixed));
         }
         if empty {
@@ -644,13 +617,9 @@ fn simple_flex_intrinsic(
         {
             return None;
         }
-        let cpad = if all_zero(&cs.padding) {
-            [ZERO; 4]
-        } else {
-            resolve_nonneg_edges(&cs.padding, None, calc).ok()?
-        };
+        let cpad = resolve_nonneg_edges(&cs.padding, None, calc).ok()?;
         let cedges = cpad[3] + cpad[1] + cs.border.left + cs.border.right;
-        let cm_x = if all_zero(&cs.margin) {
+        let cm_x = if all_zero_edges(&cs.margin) {
             0
         } else {
             let cm = resolve_lengths(cs.margin, [Some(ZERO); 4], calc).ok()?;
@@ -659,12 +628,13 @@ fn simple_flex_intrinsic(
         let cmin = if cs.min_size[0].is_zero_px() {
             cedges
         } else {
-            resolve_x(cs.min_size[0], Some(ZERO), cs.box_sizing, cedges, calc)?.unwrap_or(cedges)
+            resolve_border_axis(cs.min_size[0], Some(ZERO), cs.box_sizing, cedges, calc)?
+                .unwrap_or(cedges)
         };
-        let cmax = resolve_x(cs.max_size[0], None, cs.box_sizing, cedges, calc)?;
-        let csize = resolve_x(cs.size[0], None, cs.box_sizing, cedges, calc)?;
+        let cmax = resolve_border_axis(cs.max_size[0], None, cs.box_sizing, cedges, calc)?;
+        let csize = resolve_border_axis(cs.size[0], None, cs.box_sizing, cedges, calc)?;
         let cbasis = if is_row {
-            resolve_x(cs.flex_basis, None, cs.box_sizing, cedges, calc)?
+            resolve_border_axis(cs.flex_basis, None, cs.box_sizing, cedges, calc)?
         } else {
             None
         };

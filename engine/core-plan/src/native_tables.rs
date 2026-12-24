@@ -236,6 +236,10 @@ pub fn bound_vector_metrics(plan: &Plan) -> bool {
     })
 }
 
+pub fn uses_field_length(plan: &Plan) -> bool {
+    node_has(plan, NodeType::TextInput, PropId::Maxlength)
+}
+
 pub fn node_has(plan: &Plan, kind: NodeType, prop: PropId) -> bool {
     plan.nodes.iter().any(|n| {
         n.node_type == kind as u8

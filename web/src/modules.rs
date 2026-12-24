@@ -22,6 +22,7 @@ macro_rules! package {
         ])
     };
 }
+const BROWSER: &str = "in-app-browser";
 const BETA: &[(&str, &[Adapter])] = &[
     package!("auth-session"),
     package!("background"),
@@ -40,7 +41,7 @@ const BETA: &[(&str, &[Adapter])] = &[
 
 #[derive(Clone, Default)]
 pub(crate) struct Modules {
-    /// Extension short name -> asset path within the publication.
+    /// Extension short name -> asset path or the inline browser adapter.
     pub(crate) loaders: BTreeMap<String, String>,
     /// Extension short name -> admitted settings for the web adapter.
     pub(crate) configs: BTreeMap<String, Value>,
@@ -169,6 +170,8 @@ impl Modules {
                     local::bundle(app, pkg, &mut views, assets, &mut local_grants)?;
                 needs_activation |= activation;
                 loaders.insert(ext.to_owned(), path);
+            } else if slug == BROWSER {
+                loaders.insert(ext.to_owned(), BROWSER.to_owned());
             } else if let Some(&(_, files)) = BETA.iter().find(|(name, _)| *name == slug) {
                 let mut slices = reached.iter().filter(|(name, _)| name == pkg);
                 let single = match (slices.next(), slices.next()) {
@@ -292,6 +295,8 @@ impl Modules {
         let mut runtime =
             crate::routes::select_template(include_str!("modules.js"), "local", local);
         runtime = crate::routes::select_template(&runtime, "files", files);
+        runtime =
+            crate::routes::select_template(&runtime, "browser", loaders.contains_key(BROWSER));
         runtime = crate::routes::select_template(&runtime, "named", account_named);
         runtime = crate::routes::select_template(&runtime, "login", account_sources);
         if local {
@@ -339,15 +344,12 @@ impl Modules {
     }
 
     pub(crate) fn admits_view(&self, plan: &Plan, node: &NodesRow) -> bool {
-        self.enabled()
-            && node.node_type == NodeType::NativeView as u8
-            && native_view_tag(plan, node).is_some_and(|tag| self.views.contains_key(tag))
+        self.view_tag(plan, node).is_some()
     }
 
     pub(crate) fn view_tag<'a>(&self, plan: &'a Plan, node: &NodesRow) -> Option<&'a str> {
-        self.admits_view(plan, node)
-            .then(|| native_view_tag(plan, node))
-            .flatten()
+        self.enabled().then_some(())?;
+        native_view_tag(plan, node).filter(|tag| self.views.contains_key(*tag))
     }
 
     pub(crate) fn has_operation(&self, source: &str) -> bool {
@@ -370,15 +372,17 @@ impl Modules {
             .map(|r| r.source)
             .chain(sends)
             .map(|id| plan.str(id))
-            .filter(|name| self.has_operation(name) && !self.is_local(plan, name))
+            .filter(|name| self.has_operation(name) && !self.uses_module_request(plan, name))
             .map(str::to_owned)
             .collect()
     }
 
-    pub(crate) fn is_local(&self, plan: &Plan, name: &str) -> bool {
-        self.ops
-            .get(name)
-            .is_some_and(|&i| plan.str(plan.modules[i].package).starts_with("local/"))
+    pub(crate) fn uses_module_request(&self, plan: &Plan, name: &str) -> bool {
+        self.ops.get(name).is_some_and(|&i| {
+            let package = plan.str(plan.modules[i].package);
+            package.starts_with("local/")
+                || package == exact_module_schema::local::browser::PACKAGE_ID
+        })
     }
 
     pub(crate) fn has_command(&self, name: &str) -> bool {
@@ -531,7 +535,9 @@ fn resolve_interface_provider(
 }
 
 pub(crate) fn resource(plan: &Plan, row: &ResourcesRow) -> bool {
-    plan.facts.modules.is_local(plan, plan.str(row.source))
+    plan.facts
+        .modules
+        .uses_module_request(plan, plan.str(row.source))
 }
 
 pub(crate) fn is_file_input(plan: &Plan, site: usize, node: &NodesRow) -> bool {
@@ -564,7 +570,28 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
     let routed = !plan.routes.is_empty() && census.embed.is_none() && census.fragment.is_none();
     let base = if routed { "/" } else { "./" };
     let import = |file: &str| quote(&format!("{base}{file}"));
+    // A popup must open in the press handler, even before the module host downloads.
+    let browser = m.loaders.contains_key(BROWSER);
+    let init = optional(browser, || {
+        let adapter = include_str!("../../modules/packages/in-app-browser/web/in-app-browser.mjs")
+            .strip_prefix("export ")
+            .unwrap();
+        format!("const $browser=({adapter})({{root:r}});")
+    });
+    let call = "$modReady.then(h=>h.call(ext,op,args,signal,command,v=>moduleSample(entry,v)))";
+    let stop = "$modHost?.destroy();";
+    let (call, stop) = if browser {
+        (
+            format!("(ext==='{BROWSER}'?$browser[op](args[0],signal):{call})"),
+            format!("{{$browser.destroy();{stop}}}"),
+        )
+    } else {
+        (call.into(), stop.into())
+    };
     let bound = crate::resource::comma(m.loaders.iter().map(|(ext, path)| {
+        if path == BROWSER {
+            return format!("{}:()=>$browser", quote(ext));
+        }
         if let Some(asset) = path.strip_prefix("exact-pkg/local/") {
             use base64::Engine;
             let hex = asset.rsplit('/').next().unwrap().trim_end_matches(".mjs");
@@ -602,17 +629,19 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
     let view_helpers = pick(m.has_views(), "function $modDispatch(node,name,payload){const h=node._modEvents?.[name];if(h){const args=h.moduleArgs?$modHost.decode(payload,h.moduleArgs):null;if(h.moduleArgs&&!args)return;h({args,target:node,key:payload,data:payload,value:payload,payload,type:name==='hover'?(payload?'pointerenter':'pointerleave'):name,stopPropagation(){}});}}\
         function $modMountView(node,spec){if(!spec)return;const [tag,props]=spec;node._modSpec=spec;const emit=(n,p)=>$modDispatch(node,n,p);if($modHost){$modHost.mountView(node,tag,props,emit);}else{$modReady.then(h=>{if(!hidden&&node.isConnected&&node._modSpec)h.mountView(node,node._modSpec[0],node._modSpec[1],emit);},()=>{});}}\
         function $modUnmountView(node){if(node._modSpec)delete node._modSpec;$modHost?.unmountView(node);if(node.children)for(const c of node.children)$modUnmountView(c);}");
+    // V8 reads the whole function around an `import()` again for its position, so this one has a
+    // function of its own.
     format!(
-        "let $modHost=null;const $modReady=import({host_url}).then(m=>{{const pinned=m.pinned;$modHost=m.modules({{}},{{{bound}}},{views},{{}},{{configs:{configs},grants:{grants}{login}}});$modHost(r);return $modHost;}});\
+        "{init}let $modHost=null;const $modReady=(()=>import({host_url}))().then(m=>{{const pinned=m.pinned;$modHost=m.modules({{}},{{{bound}}},{views},{{}},{{configs:{configs},grants:{grants}{login}}});$modHost(r);return $modHost;}});\
         {command}\
         function moduleSend(idx,ext,op,args,command){{send(idx,[ext,op,command],args);}}\
         function moduleRequest(ext,op,args){{return {{module:[ext,op],args}};}}\
         function moduleSample(entry,v){{const row=resources[entry.resource];if(hidden||entry.status!=='Pending'||row?.active!==entry)throw Error('module-cancelled');\
         const value=row.decode(v);if(turn(()=>{{row.value=value;row.pending=false;row.failed=false;row.failure=null;}})!=='Accepted')throw Error('module sample refused');}}\
         function moduleStart(entry){{const {{module:[ext,op,command],args}}=entry.request,{{capability}}=entry;const signal=(entry.controller??=new AbortController()).signal;\
-        $modReady.then(h=>h.call(ext,op,args,signal,command,v=>moduleSample(entry,v))).then(v=>{{if(!signal.aborted)complete(capability,{{status:200,body:JSON.stringify(v??null)}});}}).catch(e=>{{if(!signal.aborted)complete(capability,{{kind:'Refused',message:String(e?.message??e)}});}});}}\
+        {call}.then(v=>{{if(!signal.aborted)complete(capability,{{status:200,body:JSON.stringify(v??null)}});}}).catch(e=>{{if(!signal.aborted)complete(capability,{{kind:'Refused',message:String(e?.message??e)}});}});}}\
         {view_helpers}{picker}\
-        addEventListener('pagehide',e=>{{if(!e.persisted)$modHost?.destroy();}});"
+        addEventListener('pagehide',e=>{{if(!e.persisted){stop}}});"
     )
 }
 
@@ -696,12 +725,7 @@ pub(crate) fn view_row_field(
     let Some(tag) = plan.facts.modules.view_tag(plan, node) else {
         return Ok(String::new());
     };
-    let props_binding = node.bindings.iter().find_map(|id| {
-        let b = plan.binding(id);
-        (b.kind == exact_plan::BindingKind::Prop
-            && b.id == exact_kernel_style::PropId::NativeViewProps as u16)
-            .then_some(b)
-    });
+    let props_binding = crate::plan::first_prop(plan, node, PropId::NativeViewProps);
     let props_js = match props_binding {
         Some(b) => crate::expr::dataset::collect_native_props(plan, b.expr, scope)?,
         None => "{}".into(),
@@ -769,7 +793,10 @@ component App
         // Pay-for-use: unused packages and auth callback are not emitted.
         assert!(!out.join("exact-pkg/oauth").exists());
         assert!(!out.join(".exact/auth/callback").exists());
-        assert!(html.contains("./exact-modules.mjs"), "{html}");
+        assert!(
+            html.contains(r#"(()=>import("./exact-modules.mjs"))()"#),
+            "{html}"
+        );
         assert!(html.contains("./exact-pkg/keyboard/keyboard.mjs"), "{html}");
         assert!(
             html.contains("./exact-pkg/clipboard/clipboard.mjs"),

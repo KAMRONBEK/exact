@@ -192,7 +192,9 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     let mutations = delivered::mutations::<DATA, SELECT>(p);
     let (root_order, dependent_joins) = crate::code::derive_order::<DATA, SELECT>(
         p,
-        DATA && links.data.is_some_and(|d| d.members)
+        DATA && links
+            .data
+            .is_some_and(|d| d.members != exact_core_data::Members::None)
             && used.get("resources.each").is_some_and(|&n| n > 1),
     )?;
     // Owned slots live in their instances. A settled derive defines one cell
@@ -265,8 +267,16 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     // A slot initializer can read the locale before its row exists. The launch
     // sample is available here even when the plan has no host resources.
     let mut changes = BTreeMap::new();
+    #[cfg(exact_localized)]
+    {
+        state.locale = locale::Device::sample(p, host_facts.as_ref(), None);
+    }
     let (locale, _) = state.stage_host_facts::<DATA>(p, host_facts);
     if let Some((slot, table)) = locale {
+        #[cfg(exact_localized)]
+        if let Some((id, value)) = state.locale.as_ref().and_then(|d| d.format(p, table)) {
+            changes.insert(id.0 as usize, value);
+        }
         changes.insert(slot.0 as usize, Value::str(table));
     }
     if CARRY {

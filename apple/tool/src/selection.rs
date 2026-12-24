@@ -218,6 +218,7 @@ pub(crate) enum OriginCollection {
 pub(crate) struct OriginArchive {
     pub collection: OriginCollection,
     pub paged_code: bool,
+    pub field_defaults: bool,
 }
 
 impl OriginArchive {
@@ -225,6 +226,7 @@ impl OriginArchive {
         let opened = open_collection(envelope)?;
         let paged_code = opened.plan().needs_code_paging();
         Ok(Self {
+            field_defaults: !opened.plan().declared_defaults().is_empty(),
             collection: OriginCollection::for_plan(&opened).check(opened)?,
             paged_code,
         })
@@ -558,6 +560,7 @@ pub fn native(plan: &Plan, kind: &str) -> bool {
 }
 
 mod fields;
+pub(crate) use exact_core_plan::native_tables::uses_field_length as field_length;
 pub use exact_origin_state::time::reads_wall_clock;
 pub use fields::{
     date_picker, field_submit, growing_textarea, markdown_editor, search_field, textarea,
@@ -1118,8 +1121,33 @@ pub fn navigation_chrome(plan: &Plan) -> bool {
     use PropId::{NavigationBar, NavigationScroll, ViewportFit};
     plan.router.is_some()
         && (native_property(plan, &[NavigationBar, NavigationScroll, ViewportFit])
-            || listens(plan, EventKind::Navigate))
+            || listens(plan, EventKind::Navigate)
+            || replacement_back(plan))
 }
+
+fn replacement_back(plan: &Plan) -> bool {
+    use PropId::{AccessibilityLabel, Disabled, Id, NavigationBack, TestId};
+    let replaces = |node: &NodesRow| {
+        let prop = |key| crate::admit::last_prop(plan, node, key);
+        prop(AccessibilityLabel)
+            .is_some_and(|b| literal_string(plan, b.expr).is_none_or(|s| !s.trim().is_empty()))
+            || prop(TestId).is_some_and(|b| literal_string(plan, b.expr) != Some(""))
+            || prop(Disabled).is_some_and(|b| {
+                exact_core_plan::literal_value(plan, &b) != Some(exact_plan::Value::Bool(false))
+            })
+    };
+    property_values(plan, NavigationBack).any(|code| {
+        let name = literal_string(plan, code);
+        return_if!(name == Some("") => false);
+        plan.nodes.iter().any(|node| {
+            let Some(id) = crate::admit::last_prop(plan, &node, Id) else {
+                return false;
+            };
+            name.is_none_or(|s| may_return_word(plan, &id, s)) && replaces(&node)
+        })
+    })
+}
+
 /// Whether a page can hide its navigation bar.
 pub fn hidden_bars(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {

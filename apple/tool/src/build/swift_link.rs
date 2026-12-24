@@ -254,6 +254,9 @@ pub(super) fn select_opt_in_hosts(
         "glass/ButtonConfiguration",
     );
     sources.swift(hooks.material, "glass/GlassHost");
+    let progressive = link::plan_uses_progressive_blur(plan);
+    hooks.progressive_blur = host(progressive, "progressive-blur")?;
+    sources.swift(hooks.progressive_blur, "glass/ProgressiveBlur");
     swift_hooks::window_hooks::attach_effect_hosts(&mut hooks, plan, canvas, reloadable, sources);
     let motion = link::plan_uses_animations(plan) || link::plan_uses_press_feedback(plan);
     reject_if!(canvas && motion => "UIKit motion is unavailable for Canvas plans");
@@ -438,6 +441,9 @@ pub(super) fn compile_and_link(
         reference,
     } = ctx.options;
     let mut bridge = String::new();
+    if ctx.own.links.is_some() && !ctx.own.config.field_length {
+        bridge += "#define EXACT_NO_FIELD_LENGTH\n";
+    }
     if !reference {
         bridge += "#include \"Session.h\"\n#include \"Links.h\"\n";
     }
@@ -1128,6 +1134,7 @@ fn link_and_finalize(
         hooks.images || hooks.video || ctx.own.config.audio, "images, video or audio", "ExactAppFiles.swift" => ["ExactAppFiles"];
         hooks.native_views, "native views", "NativeViewHost.swift" => ["NativeViewHost", "SceneNativeViewContainer"];
         hooks.material, "glass/materials", "GlassHost.swift" => ["GlassHost", "UIGlassEffect", "UIGlassContainerEffect"];
+        hooks.progressive_blur, "a progressive blur", "ProgressiveBlur.swift" => ["ProgressiveBlur"];
         hooks.box_shadow, "box-shadow", "BoxShadowHost.swift" => ["BoxShadowHost"];
         hooks.transform, "box transforms", "TransformHost.swift" => ["TransformHost"];
         hooks.scroll_edge, "scroll-edge effects", "ScrollEdgeHost.swift" => ["ScrollEdgeHost"];
@@ -1162,7 +1169,6 @@ fn link_and_finalize(
     let mut opts = publication::plist_options(
         ctx.identifier,
         &names.product,
-        ctx.hooks.images,
         !ctx.app_worlds.is_empty(),
         ctx.multiple_scenes,
         ctx.hooks.app_fonts.clone(),
@@ -1249,6 +1255,10 @@ pub(super) fn entitle_simulator(
     }
     Ok(SimulatorEntitlements { dir: None })
 }
+
+#[cfg(test)]
+#[path = "progressive_blur_tests.rs"]
+mod progressive_blur_tests;
 
 #[cfg(test)]
 #[path = "swift_link_tests.rs"]

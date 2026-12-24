@@ -11,10 +11,19 @@ pub fn sides(
     basis: Option<U>,
     calc: &CalcTable,
 ) -> Result<LayoutSides, UnitDiagnostic> {
-    if values.iter().all(|v| v.is_zero_px()) {
+    if all_zero_edges(&values) {
         return Ok(LayoutSides::default());
     }
     resolve_signed_edges(&values, basis, calc).map(physical_sides)
+}
+/// A calculated padding below zero is zero (CSS Values 4 §10.12).
+#[inline]
+pub(crate) fn paddings(
+    style: &BoxStyle,
+    basis: Option<U>,
+    calc: &CalcTable,
+) -> Result<LayoutSides, UnitDiagnostic> {
+    resolve_nonneg_edges(&style.padding, basis, calc).map(physical_sides)
 }
 #[inline]
 pub(crate) fn block_margins(
@@ -22,7 +31,7 @@ pub(crate) fn block_margins(
     basis: Option<U>,
     calc: &CalcTable,
 ) -> Result<LayoutSides, UnitDiagnostic> {
-    if style.margin.iter().all(|v| v.is_zero_px()) {
+    if all_zero_edges(&style.margin) {
         return Ok(LayoutSides::default());
     }
     resolve_margins(style, basis, calc).map(physical_sides)
@@ -148,18 +157,6 @@ pub(crate) fn extend_overflow(acc: &mut LayoutRect, r: LayoutRect, offset: Layou
     };
 }
 
-/// Extends `acc` by a border box at its origin.
-#[inline]
-pub(crate) fn extend_to_box(acc: &mut LayoutRect, size: LayoutSize) {
-    let [x, y] = [acc.x.min(Z), acc.y.min(Z)];
-    *acc = LayoutRect {
-        x,
-        y,
-        width: (acc.x + acc.width).max(size.width) - x,
-        height: (acc.y + acc.height).max(size.height) - y,
-    };
-}
-
 pub(crate) fn left(side: FloatSide, dir: Direction) -> bool {
     matches!(
         (side, dir),
@@ -215,15 +212,22 @@ impl Metrics {
         inner: Option<U>,
         calc: &CalcTable,
     ) -> Option<U> {
-        if self.min[1] <= self.edges[1] || !cell.has_cell_height(calc) {
+        let Some(own) = self.cell_height(cell, calc) else {
             return inner;
-        }
+        };
         if child.leaf_sizing.is_replaced() {
-            return Some(self.min[1] - self.edges[1]);
+            return Some(own);
         }
         let scrolls = matches!(child.overflow[1], Overflow::Auto | Overflow::Scroll)
             && child.size[1].reads_basis(calc);
         inner.or(scrolls.then_some(Z))
+    }
+    /// The height a table cell sets for its contents. While its columns are measured, the
+    /// percentages of every child resolve against it.
+    #[inline]
+    pub(crate) fn cell_height(&self, cell: &BoxStyle, calc: &CalcTable) -> Option<U> {
+        (self.min[1] > self.edges[1] && cell.has_cell_height(calc))
+            .then(|| self.min[1] - self.edges[1])
     }
     /// The border-box block bounds resolved in this layout offer.
     pub(crate) fn block_bounds(&self) -> [U; 2] {
@@ -307,13 +311,19 @@ impl Metrics {
         sp: &ConstraintSpace,
         calc: &CalcTable,
     ) -> Result<Self, UnitDiagnostic> {
-        let brd = crate::logical::physical_axis_sides(s.writing, s.padding_edge_inset());
+        let inset = s.padding_edge_inset();
+        let mut brd = [[Z; 2]; 2];
         // Logical inline-low and block-start insets from the container's own edges.
-        let mut start = point(brd[0][0], brd[1][0]);
-        let mut edges = [start.x + brd[0][1], start.y + brd[1][1]];
+        let mut start = LayoutPoint::default();
+        let mut edges = [Z; 2];
+        if inset != LayoutSides::default() {
+            brd = crate::logical::physical_axis_sides(s.writing, inset);
+            start = point(brd[0][0], brd[1][0]);
+            edges = [start.x + brd[0][1], start.y + brd[1][1]];
+        }
         let mut padding = LayoutSides::default();
         if !all_zero_edges(&s.padding) {
-            padding = sides(s.padding, sp.padding_basis(), calc)?;
+            padding = paddings(s, sp.padding_basis(), calc)?;
             let pad = crate::logical::physical_axis_sides(s.writing, padding);
             start = point(pad[0][0] + brd[0][0], pad[1][0] + brd[1][0]);
             edges = [

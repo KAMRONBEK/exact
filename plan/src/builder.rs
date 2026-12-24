@@ -12,6 +12,7 @@ use crate::{Bytes, Code, Plan, PlanError, StrId};
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
+mod defaults;
 mod runs;
 mod sheets;
 mod timers;
@@ -305,25 +306,6 @@ impl PlanBuilder {
             },
             maximum.map_or(0, std::num::NonZeroU32::get),
         )
-    }
-
-    /// A record type with named fields in order.
-    pub fn record(&mut self, name: &str, fields: &[(&str, TypesId)]) -> TypesId {
-        let start = self.plan.fields.len() as u32;
-        for (fname, ty) in fields {
-            let name = self.str(fname);
-            self.plan.fields.push(FieldsRow { name, ty: *ty });
-        }
-        let name = self.str(name);
-        self.push_type(TypesRow {
-            kind: TypeKind::Record,
-            elem: None,
-            fields: FieldsRange {
-                start,
-                len: fields.len() as u32,
-            },
-            name,
-        })
     }
 
     fn push_type(&mut self, row: TypesRow) -> TypesId {

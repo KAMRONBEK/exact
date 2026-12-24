@@ -271,6 +271,57 @@ fn mounted_hidden_labels_reserve_space_and_stay_out_of_text_queries() {
     }
 }
 
+#[cfg(exact_tier2_text)]
+fn use_tier2(engine: &mut exact_core_engine::CoreEngine) {
+    use std::{cell::RefCell, rc::Rc};
+
+    engine.set_tier2_layout_factory(
+        Box::new(|| {
+            let shaper = exact_layout::DeterministicShaper::default();
+            exact_core_layout::driver_all_with_inline(Rc::new(RefCell::new(shaper)))
+        }),
+        Box::new(()),
+    );
+}
+
+#[cfg(exact_tier2_text)]
+#[test]
+fn paragraph_refreshes_when_a_run_and_a_sibling_change() {
+    use exact_engine_api::Event;
+    use exact_scene::{exgl, GlyphLines};
+
+    let source = r#"component App:
+  state full = false
+  action toggle:
+    full = !full
+  view:
+    column:
+      button "Toggle" press=toggle testId="toggle"
+      text testId="paragraph":
+        text "Banana" font-weight=600
+        text (full ? " - one medium" : " - one m")
+      if full:
+        text "Next" testId="next"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(plan, 1, host(VIEWPORT)).unwrap();
+    use_tier2(&mut engine);
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    super::present(&mut engine, &mut scene);
+    let node = super::find(&mut engine, "toggle").unwrap();
+    let paragraph = super::find(&mut engine, "paragraph").unwrap();
+    for (expected, added) in [("Banana - one medium", true), ("Banana - one m", false)] {
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        super::present(&mut engine, &mut scene);
+        assert_eq!(super::find(&mut engine, "next").is_some(), added);
+        let (_, wire) = scene.row::<GlyphLines>(paragraph).unwrap();
+        assert_eq!(exgl::decode_base64(wire).unwrap().source_text, expected);
+        assert_eq!(scene.tables(), engine.project_tables().unwrap().unwrap());
+    }
+}
+
 #[test]
 fn shared_hidden_labels_reflow_like_visible_text_when_their_value_or_width_changes() {
     use exact_engine_api::Event;
@@ -297,15 +348,7 @@ component Line(long: bool):
         assert_eq!(plan.component_uses.len(), 2);
         let mut engine = exact_core_engine::CoreEngine::new(plan, 1, host(VIEWPORT)).unwrap();
         #[cfg(exact_tier2_text)]
-        engine.set_tier2_layout_factory(
-            Box::new(|| {
-                let shaper = exact_layout::DeterministicShaper::default();
-                exact_core_layout::driver_all_with_inline(std::rc::Rc::new(
-                    std::cell::RefCell::new(shaper),
-                ))
-            }),
-            Box::new(()),
-        );
+        use_tier2(&mut engine);
         engine.open("/").unwrap();
         let mut scene = Snapshot::default();
         std::array::from_fn(|step| {
@@ -1299,4 +1342,140 @@ fn timed_progress_publishes_the_fraction_in_the_applied_scene() {
         .0;
     assert_ne!(bar.state & exact_scene::state::VALUED, 0);
     assert_eq!(bar.value, 500_000);
+}
+
+#[test]
+fn a_paragraph_remeasures_conditional_and_keyed_runs_in_reading_order() {
+    let plan = contract::compile(
+        r#"component App:
+  state edited = true
+  state names = ["Hel", "Bay"]
+  action update:
+    names = (edited ? ["Bay"] : ["Bay", "Hel"])
+    edited = !edited
+  view:
+    column align-items="flex-start":
+      button "Edit" press=update testId="edit"
+      text font-size=16 max-width=64 line-clamp=2 testId="message":
+        text "To "
+        for name in names key=name:
+          text name href=("https://example.com/" + name)
+        if edited:
+          text " (edited)" font-weight=700
+        text "."
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    for (turn, expected) in ["To HelBay (edited).", "To Bay.", "To BayHel (edited)."]
+        .iter()
+        .enumerate()
+    {
+        if turn != 0 {
+            let node = super::find(&mut engine, "edit").unwrap();
+            assert_eq!(engine.post(super::Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+        }
+        super::present(&mut engine, &mut scene);
+        let paragraph = super::find(&mut engine, "message").unwrap();
+        let item = scene.item(paragraph).unwrap();
+        let mut text = String::new();
+        for &run in &item.children {
+            let label = &scene.row::<Text>(run).unwrap().1;
+            text.push_str(label);
+            if label == " (edited)" {
+                assert_eq!(
+                    scene.row::<exact_scene::TextStyle>(run).unwrap().0.weight,
+                    700
+                );
+            }
+            #[cfg(exact_native)]
+            if label == "Hel" || label == "Bay" {
+                assert_eq!(
+                    scene.row::<exact_scene::Href>(run).unwrap().1,
+                    format!("https://example.com/{label}")
+                );
+            }
+        }
+        assert_eq!(text, *expected);
+        assert_eq!(item.node.width, expected.len().min(8) as f32 * 8.);
+        assert_eq!(item.node.height, if turn == 1 { 16. } else { 32. });
+    }
+}
+
+#[test]
+fn a_paragraph_checks_every_arm_component_call_and_slot_fill_before_mount() {
+    use exact_core_engine::CoreEngine;
+    use exact_core_plan::{vocab::NodeType, IMAGES};
+    let nested = r#"component App:
+  state show = false
+  view:
+    text:
+      if show:
+        for i in range(2) key=i:
+          text "Run"
+"#;
+    let shared = r#"component App:
+  view:
+    column:
+      Run()
+      view:
+        Run()
+component Run:
+  view:
+    text "Run"
+"#;
+    let slot = r#"component App:
+  view:
+    column:
+      Wrap():
+        text "One"
+      Wrap():
+        text "Two"
+component Wrap:
+  slot
+  view:
+    view:
+      children
+"#;
+    for source in [nested, shared, slot] {
+        let mut plan = contract::compile_at_tier(source, contract::ComponentTier::Frames).unwrap();
+        // Compile outside text to preserve the shared body and slot frames.
+        // Change the second call's parent or the outlet that receives both fills.
+        if source != nested {
+            assert_eq!(plan.component_uses.len(), 2);
+            let parent = if source == slot {
+                plan.component_slots[0].parent
+            } else {
+                plan.component_uses[1].parent
+            }
+            .unwrap();
+            plan.nodes.to_mut()[parent.0 as usize].node_type = NodeType::Text as u8;
+            let missing =
+                CoreEngine::new_with_mask(&plan, 1, host(VIEWPORT), !exact_core_plan::COMPONENTS)
+                    .err()
+                    .unwrap();
+            assert!(missing.contains("components.unlinked"), "{missing}");
+        }
+        let mut engine = CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+        engine.open("/").unwrap();
+        let run = plan
+            .nodes
+            .to_mut()
+            .iter_mut()
+            .find(|n| {
+                n.arm.is_some() && n.node_type == NodeType::Text as u8 && !n.bindings.is_empty()
+            })
+            .unwrap();
+        run.node_type = NodeType::View as u8;
+        run.bindings.len = 0;
+        for mask in [u32::MAX, !IMAGES] {
+            let refusal = CoreEngine::new_with_mask(&plan, 1, host(VIEWPORT), mask)
+                .err()
+                .unwrap();
+            assert!(refusal.contains("regions.container"), "{refusal}");
+        }
+    }
 }

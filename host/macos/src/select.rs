@@ -165,6 +165,7 @@ selection_flags! {
         mac_table: false,
         selection_events: true,
         composition: false,
+        field_length: false,
         mac_replacements: false,
         mac_text_export: false [shown] from exact_core_plan::text_export_required(plan),
         mac_export_check: false derived(base.archive_plan.mac_text_export
@@ -201,7 +202,8 @@ selection_flags! {
         select_control: true from exact_core_link::plan_uses_select(plan),
         switch_control: false,
         grouped_rows: false,
-        wall_clock: true from selection::reads_wall_clock(plan),
+        localized: false from plan.locale.is_some(),
+        wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
         bundle_version: false from exact_core_plan::host_facts::reads_bundle_version(plan),
         button_metrics: false,
         sheet_return: false,

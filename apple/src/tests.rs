@@ -1445,3 +1445,11 @@ fn staged_workspace_table_uses_the_installed_declaration() {
     assert!(!accepts(&fifth));
     assert!(!accepts(&words.replace("vocabulary", "other")));
 }
+
+#[test]
+fn resident_session_boots_a_split_reader() {
+    let plan = contract::compile(include_str!("../../host/linux/tests/split.contract")).unwrap();
+    let mut session =
+        Session::boot::<true>(&plan.encode(), 1, 667., 375., 17., Box::new(Measured)).unwrap();
+    presented(&mut session);
+}

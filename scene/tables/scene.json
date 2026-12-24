@@ -1,5 +1,5 @@
 {
-  "version": 310,
+  "version": 312,
   "paint_styles": [
     "BackgroundColor",
     "BorderWidthTop",
@@ -2474,6 +2474,7 @@
         ],
         ["scroll_margin_top", "f32"],
         ["scroll_margin_bottom", "f32"],
+        ["max_length_plus_one", "u32", {"optional": "field_length"}],
         [
           "placeholder",
           "str"
@@ -3174,7 +3175,7 @@
           "u32",
           [
             0,
-            36
+            37
           ],
           "0 none, otherwise 1 + index in kernel MATERIALS"
         ],
@@ -3215,6 +3216,12 @@
         [
           "tint_dark",
           "u32"
+        ],
+        [
+          "blur_radius",
+          "f32",
+          "finite_nonneg",
+          "progressive-blur maximum radius in points at the top; 0 draws no blur"
         ]
       ],
       "raises": {
@@ -5720,8 +5727,8 @@
   "shortcuts_version_bit": 262144,
   "advisory_version_bit": 524288,
   "markdown_labels_version_bit": 1048576,
-  "native_version": 303,
-  "admission_version": 304,
+  "native_version": 313,
+  "admission_version": 314,
   "field_traits": {
     "content": [
       [
@@ -6000,6 +6007,7 @@
     "scrollLeft",
     "scrollTop",
     "placeholder",
+    "maxlength",
     "autocapitalize",
     "autocomplete",
     "autocorrect",
@@ -6395,8 +6403,8 @@
   },
   "vector_version": 307,
   "typography_vector_version": 308,
-  "native_vector_version": 305,
-  "admission_vector_version": 306,
+  "native_vector_version": 315,
+  "admission_vector_version": 316,
   "vector_kinds": [
     {
       "name": "Svg",

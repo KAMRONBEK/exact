@@ -8,8 +8,9 @@ const ARCHIVE: &str = "exact_apple_origin";
 pub(super) const START: &str = "_exact_apple_origin_start";
 
 /// Both the registry reader and the nested account reader use this archive's code storage.
-pub(super) fn select_code(cargo: &mut std::process::Command, paged: bool) {
-    cargo.env("EXACT_ORIGIN_CODE", if paged { "paged" } else { "flat" });
+pub(super) fn select_code(cargo: &mut std::process::Command, archive: OriginArchive) {
+    let code = exact_plan::code_links::archive(archive.paged_code, archive.field_defaults);
+    cargo.env("EXACT_ORIGIN_CODE", code);
 }
 
 /// Link the Notebook origin product for SDK qualification and size recording.
@@ -61,6 +62,7 @@ pub fn build_target_origin_archive_with_options(
     flags.extend(cfgs([
         (plan.literal_colours, "exact_no_scene_colours"),
         (plan.appkit_host, "exact_host_appkit"),
+        (plan.localized, "exact_localized"),
         (markdown, "exact_apple_markdown"),
         (plan.geometry_observers, "exact_geometry_observers"),
         (plan.button_hints, "exact_advisory"),
@@ -73,6 +75,7 @@ pub fn build_target_origin_archive_with_options(
             (plan.images, "-img"),
             (plan.literal_colours, "-lit"),
             (plan.appkit_host, "-mac"),
+            (plan.localized, "-localized"),
             (plan.geometry_observers, "-geometry"),
             (plan.button_hints, "-advisory"),
             (plan.debug_info, "-dbg"),
@@ -106,7 +109,7 @@ pub fn build_target_origin_archive_with_options(
     push_rustflags(&mut args, &flags);
     args.push("--message-format=json-render-diagnostics".into());
     let mut cargo = catalogue::device_cargo(&root(), Path::new(dir_str), &mut args)?;
-    select_code(&mut cargo, selected.paged_code);
+    select_code(&mut cargo, selected);
     if let Some(deploy) = &plan.deployment_target {
         cargo.env("MACOSX_DEPLOYMENT_TARGET", deploy);
     }
@@ -141,7 +144,7 @@ pub(super) fn product_archive(
             "account-origin",
             Some(delivery::AccountArchive {
                 catalogue,
-                paged: selected.paged_code,
+                archive: selected,
                 origin,
                 button_hints: hooks.button_hints,
             }),
@@ -185,7 +188,7 @@ pub(super) fn command(
     }
     args.push("--message-format=json-render-diagnostics".into());
     let mut cargo = catalogue::device_cargo(&root(), Path::new(directory), &mut args)?;
-    select_code(&mut cargo, selected.paged_code);
+    select_code(&mut cargo, selected);
     Ok((cargo, args))
 }
 
