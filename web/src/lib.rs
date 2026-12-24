@@ -714,6 +714,8 @@ fn prepare_inner(
     texts::assets(&plan, &mut assets);
     editable_inputs.retain(|name| !external_inputs.contains_key(provenance::key(name).as_ref()));
     inputs.extend(external_inputs);
+    let live_head = standalone && head::needs_turns(&plan);
+    let _ = plan.facts.view.live_head.set(live_head);
     let literal_mode =
         !options.development && options.fragment.is_none() && window_mode::bare(&plan).is_some();
     let style_candidate = resource::has_live_style(&plan);

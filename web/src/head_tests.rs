@@ -276,3 +276,53 @@ fn head_urls_follow_the_web_url_rules_before_publication() {
     assert!(html.contains(r#"<meta name="robots" content="noindex">"#));
     assert!(!html.contains("<script"));
 }
+
+#[test]
+fn standalone_pages_update_a_changing_head() {
+    let publish = |source: &str, fragment: Option<&str>| {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("app.json"),
+            include_str!("../../apps/hello/app.json"),
+        )
+        .unwrap();
+        fs::write(dir.path().join("app.contract"), source).unwrap();
+        let out = dir.path().join("site");
+        let result = crate::build_unmeasured(&crate::Build {
+            app: dir.path().into(),
+            out: out.clone(),
+            development: false,
+            fragment: fragment.map(str::to_owned),
+        });
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        fs::read_to_string(out.join("index.html")).unwrap()
+    };
+    let source = include_str!("../tests/standalone-head.contract");
+    assert!(publish(source, None).contains("if(parent===r)documentHead();"));
+    let lone = r#"component App:
+  state count = 0
+  action change:
+    count = count + 1
+  view:
+    main:
+      head title=`Count ${count}`
+      button press=change:
+        text `${count}`
+"#;
+    assert!(publish(lone, None).contains("if(parent===r)documentHead();"));
+    let fixed = publish(&lone.replace("Count ${count}", "Count"), None);
+    assert!(
+        !fixed.contains("documentHead"),
+        "a fixed head adds no script"
+    );
+    let routed = format!(
+        "routes nav:\n  home \"/\" render=build\n  about \"/about\" render=build\n\n{lone}"
+    );
+    assert!(publish(&routed, None).contains("if(parent===r)documentHead();"));
+    let mounted = |source: &str| publish(source, Some("embed"));
+    assert_eq!(
+        mounted(lone),
+        mounted(&lone.replace("Count ${count}", "Count")),
+        "a mounted fragment pays nothing for a head it never writes"
+    );
+}

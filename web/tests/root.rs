@@ -266,6 +266,26 @@ fn root_document_head_cases() {
     #[path = "support/core_engine.rs"]
     mod core_engine;
     let mut runner = core_engine::TestRunner::boot(plan, (), Default::default(), "/").unwrap();
+    let frame = |runner: &core_engine::TestRunner, url, press| {
+        let head = runner.head();
+        serde_json::json!({
+            "url": url,
+            "press": press,
+            "title": head.title,
+            "description": head.description,
+            "image": head.image,
+            "canonical": head.canonical,
+            "robots": head.robots,
+            "status": head.status,
+        })
+    };
+    let press_change = |runner: &mut core_engine::TestRunner| {
+        let key = runner.kernel().find_by_test_id("change")[0];
+        let view = runner.kernel().node_by_key(key).unwrap().id;
+        runner
+            .dispatch(view, core_engine::TestEvent::Press)
+            .unwrap();
+    };
     let mut frames = vec![];
     for (url, press) in [
         ("/", false),
@@ -276,25 +296,11 @@ fn root_document_head_cases() {
         ("/", false),
     ] {
         if press {
-            let key = runner.kernel().find_by_test_id("change")[0];
-            let view = runner.kernel().node_by_key(key).unwrap().id;
-            runner
-                .dispatch(view, core_engine::TestEvent::Press)
-                .unwrap();
+            press_change(&mut runner);
         } else {
             runner.host_go(url).unwrap();
         }
-        let head = runner.head();
-        frames.push(serde_json::json!({
-            "url": url,
-            "press": press,
-            "title": head.title,
-            "description": head.description,
-            "image": head.image,
-            "canonical": head.canonical,
-            "robots": head.robots,
-            "status": head.status,
-        }));
+        frames.push(frame(&runner, url, press));
     }
     let mut pages = serde_json::Map::new();
     for (url, file, title) in [
@@ -363,11 +369,44 @@ fn root_document_head_cases() {
             "{history:?} linked the document updater"
         );
     }
+    std::fs::write(
+        dir.path().join("app.contract"),
+        include_str!("standalone-head.contract"),
+    )
+    .unwrap();
+    let plan = contract::compile_path(&dir.path().join("app.contract")).unwrap();
+    let mut runner = core_engine::TestRunner::boot(plan, (), Default::default(), "/").unwrap();
+    let mut presses = vec![frame(&runner, "/", false)];
+    for _ in 0..2 {
+        press_change(&mut runner);
+        presses.push(frame(&runner, "/", true));
+    }
+    let source = include_str!("standalone-head.contract");
+    let routed = format!(
+        "routes nav:\n  home \"/\" render=build\n  about \"/about\" render=build\n\n{source}"
+    );
+    let cases = [
+        ("release", source, false),
+        ("development", source, true),
+        ("routed", &routed, false),
+    ];
+    let standalone = cases.map(|(name, source, development)| {
+        std::fs::write(dir.path().join("app.contract"), source).unwrap();
+        let out = dir.path().join(name);
+        let built = exact_static_web::build(&exact_static_web::Build {
+            app: dir.path().into(),
+            out: out.clone(),
+            development,
+            fragment: None,
+        });
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        std::fs::read_to_string(out.join("index.html")).unwrap()
+    });
     if let Ok(path) = std::env::var("EXACT_ROOT_HEAD") {
         std::fs::write(
             path,
             serde_json::to_vec(
-                &serde_json::json!({"pages":pages,"frames":frames,"embedded":fragment}),
+                &serde_json::json!({"pages":pages,"frames":frames,"embedded":fragment,"standalone":standalone,"presses":presses}),
             )
             .unwrap(),
         )

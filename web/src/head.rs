@@ -80,11 +80,24 @@ pub(crate) fn tags(head: &exact_plan_kernel_helpers::head::Head) -> String {
     tags
 }
 
-pub(crate) fn enabled(plan: &Plan) -> bool {
+fn heads<'a>(plan: &'a Plan) -> impl Iterator<Item = exact_plan::NodesRow> + 'a {
     plan.nodes
         .iter()
-        .any(|n| n.node_type == exact_kernel_style::NodeType::Head as u8)
+        .filter(|n| n.node_type == exact_kernel_style::NodeType::Head as u8)
 }
+
+pub(crate) fn enabled(plan: &Plan) -> bool {
+    heads(plan).next().is_some()
+}
+
+/// Whether an action changes a field that the small action script would leave alone.
+/// Pages with live resources or routes already call `documentHead`.
+pub(crate) fn needs_turns(plan: &Plan) -> bool {
+    let live = !plan.resources.is_empty() || crate::routes::enabled(plan);
+    let mut fields = heads(plan).flat_map(|n| crate::plan::bindings(plan, &n));
+    !live && fields.any(|b| crate::active::depends(plan, b.expr))
+}
+
 pub(crate) fn helper(plan: &Plan, census: &crate::census::Census) -> String {
     if patch_end(plan, census).is_empty() {
         return String::new();
@@ -139,27 +152,14 @@ pub(crate) fn simple_patch(
     Ok(patch)
 }
 fn query_independent(plan: &Plan) -> bool {
-    if !plan.resources.is_empty() || !plan.mutations.is_empty() {
-        return false;
-    }
-    for node in plan
-        .nodes
-        .iter()
-        .filter(|n| n.node_type == exact_kernel_style::NodeType::Head as u8)
-    {
-        let guards = plan.arm_path(node.arm).flat_map(|(_, id)| {
-            let region = plan.region(id);
-            [region.subject, region.key]
-        });
-        if crate::plan::bindings(plan, &node)
+    let reads_query = |node: exact_plan::NodesRow| {
+        let regions = plan.arm_path(node.arm).map(|(_, id)| plan.region(id));
+        crate::plan::bindings(plan, &node)
             .map(|b| b.expr)
-            .chain(guards)
+            .chain(regions.flat_map(|r| [r.subject, r.key]))
             .any(|code| crate::url_inputs::reads(plan, code, false).is_some())
-        {
-            return false;
-        }
-    }
-    true
+    };
+    plan.resources.is_empty() && plan.mutations.is_empty() && !heads(plan).any(reads_query)
 }
 
 pub(crate) const DEFAULT_LIMIT: usize = 512;

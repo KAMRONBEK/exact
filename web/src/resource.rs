@@ -114,6 +114,7 @@ fn independent_turns(plan: &Plan) -> bool {
         || crate::derive::needs_transaction(plan)
         || crate::mode::changing(plan)
         || props::live(plan)
+        || plan.facts.view.live_head.get() == Some(&true)
         || !crate::wall_time::elements(plan).is_empty()
         || crate::projection::nodes::discrete_control(plan)
         || crate::projection::nodes::controlled(plan)
