@@ -2637,6 +2637,7 @@ grow = [
   [183, "Apps can inspect ordinary form changes while engine screen reads, turn records and CLI receipts keep password edits and transformed copies private."],
   [139, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
   [13, "An Apple alert can assign Return to one action independently of its title, order and style and stay open when a pending edit disables that action."],
+  [1, "Android apps draw in the light or dark scheme they choose with setScheme, in every window."],
 ]
 
 [[piece]]
@@ -3993,6 +3994,7 @@ grow = [
   [28, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
   [227, "Modal routes with declared heights open as Material bottom sheets on Android."],
   [30, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
+  [82, "Android apps draw in the light or dark scheme they choose with setScheme, in every window."],
 ]
 
 [[piece]]
