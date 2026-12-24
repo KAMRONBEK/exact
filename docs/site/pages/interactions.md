@@ -42,6 +42,7 @@ component Signup:
 - `textarea` takes the same `value`, `input` and `change` as a text field.
 - iOS refuses a plain checkbox. Use `input type="checkbox" switch` for a switch. Android accepts the switch but does not draw a native widget for it yet, and refuses the range (`input.range`). See [Controls on each host](controls.md).
 - The web, iOS and Linux refuse `input type="radio"`. Use a `select` for one choice among several.
+- On macOS and iOS, a `readonly` date or time input shows a disabled picker.
 - Linux supports `input type="date"` and `input type="time"`. You can type a value or use the picker.
 
 ## Focus and selection

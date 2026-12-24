@@ -396,11 +396,33 @@ fn speech_reader_retires_voice_lookups_and_rejects_stale_ranges() {
         .1;
     // Compile the reader with a controllable voice service in place of AVFoundation.
     let reader = &source[source.find("@MainActor").unwrap()..];
-    let fixture = include_str!("../../../tests/SpeechReaderTest.swift");
+    run_provider(
+        include_str!("../../../tests/SpeechReaderTest.swift"),
+        reader,
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn audio_mixes_before_replacement_and_retires_pending_starts() {
+    let source = local::install::files("audio")
+        .unwrap()
+        .into_iter()
+        .find(|(name, _)| name == "ios/Provider.swift")
+        .unwrap()
+        .1;
+    let provider = source
+        .replace("import ExactAppModules", "")
+        .replace("import ExactModules", "");
+    run_provider(include_str!("../../../tests/AudioTest.swift"), &provider);
+}
+
+#[cfg(target_os = "macos")]
+fn run_provider(fixture: &str, provider: &str) {
     let dir = tempfile::tempdir().unwrap();
-    let main = dir.path().join("Reader.swift");
-    fs::write(&main, format!("{fixture}\n{reader}")).unwrap();
-    let program = dir.path().join("reader");
+    let main = dir.path().join("Provider.swift");
+    fs::write(&main, format!("{fixture}\n{provider}")).unwrap();
+    let program = dir.path().join("provider");
     let mut compile = std::process::Command::new("xcrun");
     compile
         .args(["swiftc", "-swift-version", "6", "-parse-as-library"])

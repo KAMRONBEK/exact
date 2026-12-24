@@ -269,7 +269,7 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
         String::from_utf8_lossy(&cc.stderr)
     );
 
-    let real_test_ids = repo_root().join("apple/swift/TestIdentifiers.swift");
+    let real_test_ids = repo_root().join("apple/accessibility/TestIdentifiers.swift");
     let real_applier_take = repo_root().join("apple/swift/ApplierTake.swift");
     let compile_probe = |providers_swift: &Path,
                          hatch_host_swift: &Path,

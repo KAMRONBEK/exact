@@ -385,7 +385,8 @@ fn modal_page_sheet_reports_container_bounds_across_presentation_and_detent_resi
     fs::write(&nav_path, &nav_src).unwrap();
     fs::write(&modal_path, &modal_src).unwrap();
     fs::write(&content_path, &scene_content_src).unwrap();
-    let identifiers = fs::read_to_string(swift_dir.join("TestIdentifiers.swift")).unwrap();
+    let identifiers =
+        fs::read_to_string(swift_dir.join("../accessibility/TestIdentifiers.swift")).unwrap();
     let start = identifiers
         .find("func accessibilityContainerView(")
         .unwrap();

@@ -9,8 +9,8 @@ impl crate::admit::Playback {
     pub fn swift(self) -> String {
         // AVPlayer's automatic policy can continue an audio-only file in a video element.
         let video_policy = self.video_policy || self.background;
-        format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n}}\n",
-            self.background, !self.exclusive, video_policy)
+        format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n  static let audioReports = {}\n  static let audioTicks = {}\n}}\n",
+            self.background, !self.exclusive, video_policy, self.audio_reports, self.audio_ticks)
     }
 }
 
@@ -212,7 +212,7 @@ pub(super) fn switch_hooks(colour_scopes: bool) -> String {
 
 impl swift_hooks::SwiftHooks {
     pub(super) fn needs_shown_input(&self, dialogs: bool) -> bool {
-        dialogs || self.native_views
+        dialogs || self.native_views || self.playback.audio_reports
     }
 }
 
@@ -235,6 +235,8 @@ pub(super) fn select_opt_in_hosts(
     let video = host(link::plan_uses_video(plan), "<video>")?;
     let controls = video && (resident || link::plan_uses_video_controls(plan));
     sources.swift(own.config.playback.audio, "video/Audio");
+    sources.swift(own.config.playback.audio, "video/AudioPlayer");
+    sources.swift(own.config.playback.audio_reports, "video/AudioReports");
     sources.swift(video, "video/VideoView");
     sources.swift(controls, "video/PlaybackControls");
     let app_accent = link::app_accent(plan);

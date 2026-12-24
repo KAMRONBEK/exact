@@ -1095,17 +1095,34 @@ pub fn requests_playback_controls(plan: &Plan, binding: &BindingsRow) -> bool {
         && crate::literal_value(plan, binding) != Some(exact_plan::Value::Bool(false))
 }
 
+/// The events that UIKit reports from its audio player alone, with their handler keys.
+pub(crate) const PLAYER_EVENTS: [(EventKind, &str); 5] = [
+    (EventKind::Play, "handlers.event.play"),
+    (EventKind::Pause, "handlers.event.pause"),
+    (EventKind::Ended, "handlers.event.ended"),
+    (EventKind::Timeupdate, "handlers.event.timeupdate"),
+    (EventKind::Durationchange, "handlers.event.durationchange"),
+];
+
+pub(crate) fn player_event(event: EventKind) -> bool {
+    PLAYER_EVENTS.iter().any(|row| row.0 == event)
+}
+
 /// Only a per-app UIKit archive can carry the foreground player.
 pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
     use crate::vocab::PropId::*;
     cfg!(any(exact_audio, not(target_os = "ios")))
-        && node.handlers.is_empty()
+        && node
+            .handlers
+            .iter()
+            .map(|id| plan.handler(id).event)
+            .all(|event| event == EventKind::Error || player_event(event))
         && node_bindings(plan, node).all(|b| {
             b.kind != BindingKind::Prop
                 || match crate::vocab::PropId::from_wire(b.id) {
                     Some(
                         SemanticTag | Src | Paused | Autoplay | Loop | Muted | Volume
-                        | PlaybackRate | Id | TestId | AccessibilityLabel,
+                        | PlaybackRate | CurrentTime | Id | TestId | AccessibilityLabel,
                     ) => true,
                     Some(Controls) => !requests_playback_controls(plan, &b),
                     _ => false,

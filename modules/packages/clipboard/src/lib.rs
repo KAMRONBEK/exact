@@ -159,6 +159,7 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "clipboard.read".into(),
                 }],
+                read_only: false,
                 requires_user_activation: true,
                 requires_foreground: true,
                 doc: "Read plain text from clipboard.".into(),
@@ -185,6 +186,7 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "clipboard.write".into(),
                 }],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: true,
                 doc: "Write plain text to clipboard.".into(),
@@ -211,6 +213,7 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "clipboard.write".into(),
                 }],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: true,
                 doc: "Sanitize and write HTML to clipboard.".into(),
@@ -243,6 +246,7 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "clipboard.write".into(),
                 }],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: true,
                 doc: "Sanitize a PNG/APNG and write it to clipboard.".into(),

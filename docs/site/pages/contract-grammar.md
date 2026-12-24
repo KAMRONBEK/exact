@@ -1399,10 +1399,11 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 | Event | On | Values | Hosts |
 | --- | --- | --- | --- |
 | `load` | `image`, `iframe` | | All five on an `image`. On an `iframe`, Android, web previews and local macOS documents. |
-| `error` | `image`, `video`, `audio` | `message: string` | iOS, macOS, Android and Linux on an `image`. Web on a `video` or `audio`. |
-| `loadedmetadata`, `canplay`, `play`, `playing`, `pause`, `waiting`, `ended`, `seeking`, `seeked`, `ratechange`, `volumechange` | `video`, `audio` | | Web |
-| `timeupdate` | `video`, `audio` | `currentTime: number` | Web |
-| `durationchange` | `video`, `audio` | `duration: number` | Web |
+| `error` | `image`, `video`, `audio` | `message: string` | iOS, macOS, Android and Linux on an `image`. Web on a `video` or `audio`. iOS on an `audio`. |
+| `play`, `pause`, `ended` | `video`, `audio` | | Web. iOS on an `audio`. |
+| `loadedmetadata`, `canplay`, `playing`, `waiting`, `seeking`, `seeked`, `ratechange`, `volumechange` | `video`, `audio` | | Web |
+| `timeupdate` | `video`, `audio` | `currentTime: number` | Web. iOS on an `audio`. |
+| `durationchange` | `video`, `audio` | `duration: number` | Web. iOS on an `audio`. |
 | `fullscreenchange` | The element entering or leaving full screen | `fullscreen: bool` | Web |
 | `enterpictureinpicture`, `leavepictureinpicture` | `video`, `image` | | Web on a `video` with a `src` |
 | `pictureinpictureerror` | `video`, `image` | `message: string` | Web on a `video` with a `src` |
@@ -1581,7 +1582,8 @@ and returns immediately.
 
 | Command | Does | Hosts |
 | --- | --- | --- |
-| `load(id)`, `fastSeek(id, seconds)` | Loads a `video` or `audio` again, or moves it to a time. | None yet |
+| `load(id)` | Loads a `video` or `audio` again. | None yet |
+| `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time. | iOS on an `audio` |
 | `requestFullscreen(id)` | Asks the browser to show an element full screen. Call it from a press. To [keep custom video controls visible](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web), pass the container's ID. | Web |
 | `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. The options are for an `image`. | Web for a [`video`](../../@main/web/INTERACTIONS.md#float-a-video) with a `src`, without options |
 | `playSound(src[, at=, gain=, group=, playbackRate=, pan=])`, `playSounds(hits)` | Plays one or more declared sounds. | None yet |

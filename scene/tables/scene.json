@@ -6272,6 +6272,30 @@
     [
       "composition-end",
       51
+    ],
+    [
+      "play",
+      52
+    ],
+    [
+      "pause",
+      53
+    ],
+    [
+      "ended",
+      54
+    ],
+    [
+      "media-error",
+      55
+    ],
+    [
+      "time-update",
+      56
+    ],
+    [
+      "duration-change",
+      57
     ]
   ],
   "geometry_events": [

@@ -197,14 +197,15 @@ fn levels(set: &dyn Set) -> [f32; 2] {
 }
 
 /// The levels and the second to seek to, or -1 without a usable `currentTime`. An audio's
-/// player reads AudioPlayback, so a new level there leaves its VideoMedia row unchanged.
+/// player reads its levels in AudioPlayback, so a new one leaves the VideoMedia row unchanged.
 #[cfg(any(test, exact_native))]
 fn video_playback(set: &dyn Set, audio: bool) -> [f32; 3] {
-    if audio {
-        return [1., 1., -1.];
-    }
-    let [volume, rate] = levels(set);
-    let time = number(set, PropId::CurrentTime).filter(|n| *n >= 0.);
+    let [volume, rate] = if audio { [1.; 2] } else { levels(set) };
+    let time = if !audio || cfg!(any(not(exact_core_product), exact_audio_reports)) {
+        number(set, PropId::CurrentTime).filter(|n| *n >= 0.)
+    } else {
+        None
+    };
     let position = time.map_or(-1., |n| n.min(f32::MAX.into()) as f32);
     [volume, rate, position]
 }

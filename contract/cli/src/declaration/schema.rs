@@ -22,8 +22,13 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
         let name = op["name"].as_str().ok_or("operation missing `name`")?;
         let slice = op["slice"].as_str().ok_or("operation missing `slice`")?;
         let options = &op["options"];
+        let kind = if local && op["readOnly"] == true {
+            "source"
+        } else {
+            "send"
+        };
         let entry = json!({
-            "send": name, "options": options, "answers": op["answers"],
+            (kind): name, "options": options, "answers": op["answers"],
             "substitute": { "schemaWire": options, "schemaShapes": json["shapes"] },
         });
         add(&entry, slice)?;

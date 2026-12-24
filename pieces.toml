@@ -479,6 +479,7 @@ grow = [
   [29, "A route file brings the style rules of the slider and swatch parts in its view, and the code that keeps a slider's fill at its value."],
   [92, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
   [159, "Apps keep first-legend controls and links usable in disabled fieldsets during click replay, route slides, keyboard navigation and gestures, including in shared components and slots."],
+  [62, "A Contract resource can repeat a local query when inputs change or a page advances, discard stale replies and reject a provider that would repeat a write."],
 ]
 
 [[piece]]
@@ -657,6 +658,7 @@ grow = [
   [5, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
   [7, "Apps can inspect ordinary form changes while engine screen reads, turn records and CLI receipts keep password edits and transformed copies private."],
   [21, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
+  [10, "`exact check ios` warns at the source line about each text style that a standalone app draws and `exact dev ios` refuses."],
 ]
 
 [[piece]]
@@ -797,6 +799,7 @@ grow = [
   [7, "Standalone UIKit apps can request icons as rows enter a scroll view or sheet, discard readings from recycled rows and retry busy workers while shared hosts explain which build supports the handler."],
   [7, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
   [25, "Apps catch custom links their router cannot open before installation and reserve Apple authentication callbacks for selected providers."],
+  [11, "The iOS development host accepts `overflow-wrap=\"anywhere\"` on the text that owns a paragraph and refuses it where a run would need its own wrapping."],
 ]
 
 [[piece]]
@@ -1699,6 +1702,9 @@ grow = [
   [43, "An iOS app can filter a file input without registering as a document opener and let a Swift provider read its selection for one cancellable operation."],
   [204, "A reader shares a Safari page or a link into an iOS app, which gets the page's canonical address and title, and the address alone for a link that was held down."],
   [26, "Hold a bare macOS field's text still while it is edited. A field with `outline: none` and no bezel moved its text by 3 points while it was edited."],
+  [297, "An iOS app's audio player reports its position and its stops to the app, moves to a time the app gives, and stays silent after the system has stopped it."],
+  [1, "A Contract resource can repeat a local query when inputs change or a page advances, discard stale replies and reject a provider that would repeat a write."],
+  [19, "The iOS development host names the line, value and remedy for each style it refuses, and an origin app's check refuses the text styles its build cannot link."],
 ]
 
 [[piece]]
@@ -2554,6 +2560,7 @@ grow = [
   [64, "Let a desktop host opt in to checkbox state, symbol colours and sizes, dialog facts, web links and scroll spacing (LLP 1271.000 D1)."],
   [87, "A scrolling grid reuses unchanged thumbnail paths between replies while HTTP-only lists omit the array writer."],
   [35, "A header can blur the content that scrolls beneath it, strongest at its top edge and fading to nothing at its bottom; neither UIKit, Android's canvas nor CSS offers a public blur of varying radius, so each host builds one, and only for an app that names the material."],
+  [39, "A read-only date or time input keeps its value on iOS and macOS."],
   [57, "The engine decides from the changed rows whether a native navigation, tool or tab bar reads any of them, so that changing one text in an app with bars does not compare the whole scene."],
   [24, "Native paragraphs wrap and clamp conditional and repeated links together, and admission identifies invalid mount parents and non-text runs at their declarations."],
   [32, "Apps can update a label beside a snap pager without rebuilding unrelated snap targets."],
@@ -2639,6 +2646,7 @@ grow = [
   [139, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
   [13, "An Apple alert can assign Return to one action independently of its title, order and style and stay open when a pending edit disables that action."],
   [1, "Android apps draw in the light or dark scheme they choose with setScheme, in every window."],
+  [105, "An iOS app's audio player reports its position and its stops to the app, moves to a time the app gives, and stays silent after the system has stopped it."],
 ]
 
 [[piece]]
@@ -3847,6 +3855,8 @@ grow = [
   [59, "Refresh the iOS embed height on WebKit reflow and discard superseded document readings (LLP 1263.000 D2)."],
   [109, "Maps keep the camera, credits and controls above a bottom card as the map scrolls, resizes or crosses a safe edge."],
   [118, "An iOS app can filter a file input without registering as a document opener and let a Swift provider read its selection for one cancellable operation."],
+  [116, "A Contract resource can repeat a local query when inputs change or a page advances, discard stale replies and reject a provider that would repeat a write."],
+  [206, "The optional audio provider lets apps schedule overlapping samples on one playback clock and read the current take on standalone iOS, Android and web."],
 ]
 
 [[piece]]
@@ -4040,6 +4050,7 @@ grow = [
   [533, "Android apps can approve SDK components, keep their entry points through shrinking and verify the signed package and manifest against those approvals."],
   [4, "An app with a `live` source links the decoder that reads it."],
   [343, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
+  [2, "A Contract resource can repeat a local query when inputs change or a page advances, discard stale replies and reject a provider that would repeat a write."],
 ]
 
 [[piece]]
@@ -5332,6 +5343,7 @@ grow = [
   [183, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
   [140, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
   [1, "Keyed iOS stacks can return to the selected Back menu visit with its scroll position intact while respecting shared Back controls and leaving the UIKit handler out of Mac apps."],
+  [6, "Keep thin AppKit box borders visible on small boxes and across display and zoom changes while avoiding redraws when the painted width stays the same."],
 ]
 
 [[piece]]

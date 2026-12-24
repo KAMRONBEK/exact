@@ -584,6 +584,7 @@ pub fn schema() -> ModuleSchema {
             grants: vec![GrantSpec::Capability {
                 name: "auth.callback".into(),
             }],
+            read_only: false,
             requires_user_activation: true,
             requires_foreground: true,
             doc: "Open system browser authentication session and return verified callback URL."

@@ -1,6 +1,7 @@
 //! Stamp one cached host from a private copy of the app.
 use super::*;
 use exact_apple_stamp::classify::{self, ClassifyRequest, DevelopmentHost, Target};
+use exact_core_plan::AdmissionSite;
 use publication::Output;
 pub use publication::Publication;
 
@@ -146,7 +147,7 @@ impl Resident {
 /// The Canvas engine and the simulator module SDK link no transport and no runtime for app.ts.
 pub(super) fn check_unlinked(plan: &exact_plan::Plan, draws: bool) -> Result<()> {
     let app = "in an app that draws a canvas or has its own Swift";
-    let build = "From an Exact checkout, build a standalone app with `cargo run --locked -p exact-apple-tool -- build simulator --app <path/to/app.contract> development`.";
+    let build = crate::admit::STANDALONE_BUILD;
     reject_if!(exact_core_plan::has_app_sources(plan) =>
         Failure::environment(format!("`exact dev ios` cannot run `app.ts` {app}. {build}")));
     return_if!(plan.fetches.is_empty() => Ok(()));
@@ -371,15 +372,16 @@ fn inspect(
     mut canvas: crate::selection::CanvasSelection,
     admission: &mut Admission,
 ) -> (crate::selection::CanvasSelection, Vec<u8>) {
-    let located = |node, finding: &str| {
+    let located = |site, finding: &str| {
         let message = finding.replace('\n', " ");
-        if let Some((file, (start, _))) = map.node(node) {
+        if let Some((file, start)) = map.admission_source(plan, site) {
             let file = file.strip_prefix(source_app).unwrap_or(file);
             format!("{}:{}:{}: {message}", file.display(), start.line, start.col)
         } else {
             message
         }
     };
+    let whole = |node| AdmissionSite::Node(exact_plan::NodesId(node as u32));
     if let Err(error) = crate::admit::product_menus(plan) {
         let message = error.to_string();
         admission.push(error, message);
@@ -388,7 +390,7 @@ fn inspect(
         let message = refusal.message();
         for node in refusal.nodes {
             let error = Failure::finding(&message, &["exact", "check", "ios"]);
-            admission.push(error, located(node.0 as usize, &message));
+            admission.push(error, located(AdmissionSite::Node(node), &message));
         }
     }
     let checks = [
@@ -412,17 +414,9 @@ fn inspect(
             message.into(),
         );
     }
-    let styles =
-        crate::selection::style_refusals_for_product(plan, false, !canvas.drawers.is_empty());
-    for (node, name) in styles {
-        let original = format!(
-            "UIKit cannot present {:?}; remove those styles or add their scene and applier translation",
-            [(node, name)]
-        );
-        let message = format!(
-            "UIKit cannot present {name} on plan node {node}; remove the style or add its scene and applier translation"
-        );
-        admission.push(original.into(), located(node as usize, &message));
+    for (site, message) in crate::admit::development_styles(plan, !canvas.drawers.is_empty()) {
+        let message = located(site, &message);
+        admission.push(message.clone().into(), message);
     }
     let canvas_original = canvas.single_refusal.take();
     for (node, message) in std::mem::take(&mut canvas.refusals) {
@@ -430,7 +424,7 @@ fn inspect(
             canvas_original.as_deref().unwrap_or(&message),
             &["exact", "open", "ios", "/"],
         );
-        admission.push(original, located(node, &message));
+        admission.push(original, located(whole(node), &message));
     }
     if !canvas.drawers.is_empty() {
         for (node, row) in plan.nodes.iter().enumerate() {
@@ -438,7 +432,7 @@ fn inspect(
                 let message = crate::admit::CANVAS_SVG;
                 admission.push(
                     message.into(),
-                    located(node, &format!("{message} (plan node {node})")),
+                    located(whole(node), &format!("{message} (plan node {node})")),
                 );
             }
         }

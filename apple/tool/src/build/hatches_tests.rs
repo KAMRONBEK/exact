@@ -361,9 +361,9 @@ let exactModule: ExactModule.Type = DualLegacyModule.self
             let access_swift = dir.join("SceneAccessibility.swift");
             std::fs::write(&access_swift, exact_scene::ACCESSIBILITY_SWIFT).unwrap();
             sources.push(access_swift);
-            sources.push(r.join("apple/swift/Accessibility.swift"));
+            sources.push(r.join("apple/accessibility/Accessibility.swift"));
             sources.push(r.join("apple/swift/Dialogs.swift"));
-            sources.push(r.join("apple/swift/TestIdentifiers.swift"));
+            sources.push(r.join("apple/accessibility/TestIdentifiers.swift"));
             super::super::captured_inputs::emit_field_entries(
                 &mut sources,
                 &mut bridge,

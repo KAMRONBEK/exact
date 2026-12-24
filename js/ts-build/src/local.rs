@@ -49,7 +49,7 @@ pub(super) fn stage(app: &Path, stage: &Path, id: &str, runtime: bool) -> Result
     }
     if runtime {
         let mut codec = bytes::Conversions::new(&schema);
-        for op in &schema.operations {
+        for op in schema.operations.iter().filter(|op| !op.read_only) {
             let args = if op.args.is_empty() {
                 String::new()
             } else {

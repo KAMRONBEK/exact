@@ -792,3 +792,37 @@ component App:";
     .unwrap();
     refused("ios");
 }
+
+#[test]
+fn installed_audio_checks_one_take_on_each_playback_host() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.practice","name":"Practice"}}"#,
+    )
+    .unwrap();
+    let out = exact_cli::run(&["module".into(), "install".into(), "audio".into()], app);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    fs::write(app.join("samples.json"), r#"["AAA="]"#).unwrap();
+    fs::write(
+        app.join("app.contract"),
+        include_str!("../../modules/schema/src/local/install/audio/practice.contract"),
+    )
+    .unwrap();
+    for host in ["ios", "android", "web", "macos", "windows", "linux"] {
+        let out = exact_cli::run(&["check".into(), host.into()], app);
+        if matches!(host, "ios" | "android" | "web") {
+            assert_eq!(out.verdict, Verdict::Pass, "{host}: {:?}", out.findings);
+        } else {
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|d| d.message.contains("contract-module-target-unsupported")
+                        && d.message.contains(&format!("modules/audio/{host}/"))),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
+}

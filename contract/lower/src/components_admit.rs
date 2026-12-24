@@ -906,6 +906,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 .collect()
         })
     };
+    let page_roots = contract_types::page_roots(file, types);
     let mut keep = BTreeSet::new();
     let mut no_label_template = BTreeSet::new();
     let mut candidates = BTreeMap::new();
@@ -942,7 +943,9 @@ pub(crate) fn prepare_with_expanded_tier(
         let typed = (ct.props.iter())
             .all(|t| !matches!(t, contract_types::Ty::Action(_)) && t.is_complete())
             && ct.derives.iter().all(contract_types::Ty::is_complete);
-        let candidate = if !allow_frames && (!shareable || !stateless) {
+        let candidate = if page_roots.contains(c.name.as_str()) && !single_use(&c.name) {
+            Err("page-root")
+        } else if !allow_frames && (!shareable || !stateless) {
             Err("has-state-action-or-host-decls")
         } else if !shareable {
             Err("has-host-or-ambient-decls")
@@ -1008,7 +1011,15 @@ pub(crate) fn prepare_with_expanded_tier(
             .flat_map(crate::components_frames::direct_use_targets)
             .collect();
         for (c, ct) in file.components.iter().zip(&types.components).skip(1) {
-            if !held.contains(c.name.as_str()) || !crate::components_frames::copyable(c, classes) {
+            // Only the root owns the router, which a component that a route names can read.
+            if !held.contains(c.name.as_str())
+                || types.shapes.route_components.contains(&c.name)
+                    && file
+                        .routes
+                        .as_ref()
+                        .is_some_and(|r| crate::components_frames::mentions(c, &r.slot))
+                || !crate::components_frames::copyable(c, classes)
+            {
                 continue;
             }
             if let Some(mut inputs) =

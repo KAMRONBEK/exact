@@ -15,7 +15,7 @@ are checked against cli/tables/operations.toml.
 -->
 
 ## intro
-Look up: `contract vocab <name> …`; list: `--all`.
+`contract vocab <name> … | --all`
 
 ## functions
 at: xs.at(i) -> T?  (-1 is last)

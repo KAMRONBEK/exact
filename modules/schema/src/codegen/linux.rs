@@ -34,7 +34,10 @@ pub(super) fn results(schema: &ModuleSchema, out: &mut String) -> Result<(), Str
                         | TypeRef::Float { .. }
                 )
             {
-                return Err(format!("unsupported Linux result field {name}.{}", f.name));
+                return Err(format!(
+                    "unsupported Linux result field {name}.{} for {}. Use required bool, number, string or Id<T> fields",
+                    f.name, op.name
+                ));
             }
             writeln!(
                 out,
@@ -281,7 +284,10 @@ fn signature(
                 | TypeRef::Named { .. }
         )
     {
-        return Err(format!("unsupported Linux operation {}", op.name));
+        return Err(format!(
+            "unsupported Linux operation {}. Return a scalar or a record of required scalar fields and reserve grants for present",
+            op.name
+        ));
     }
     let mut result = rust_type(&op.result, false);
     let params = if let Some(access) = present {
@@ -323,14 +329,14 @@ fn arguments_into(out: &mut String, operation: &str, args: &[FieldDecl]) -> Resu
             TypeRef::Id { .. } | TypeRef::String { .. } => "as_str().map(str::to_owned)",
             _ => {
                 return Err(format!(
-                    "unsupported Linux argument {}.{}",
+                    "unsupported Linux argument {}.{}. Use bool, number, string or Id<T>",
                     operation, field.name
                 ))
             }
         };
         if field.optional {
             return Err(format!(
-                "optional Linux argument {}.{} is unsupported",
+                "optional Linux argument {}.{} is unsupported. Make it required",
                 operation, field.name
             ));
         }

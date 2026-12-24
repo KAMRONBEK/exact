@@ -1038,122 +1038,6 @@ fn native_view_uses_reported_size_only_on_the_current_mount_and_auto_axes() {
 }
 
 #[test]
-fn date_picker_publishes_iso_dates_and_delivers_both_events() {
-    check_picker(
-        "date",
-        Kind::Date,
-        "2024-02-29",
-        "2024-01-01",
-        "2024-12-31",
-        (19723., 20088.),
-        "2024-03-10",
-    );
-}
-
-#[test]
-fn time_picker_publishes_clock_minutes_and_delivers_both_events() {
-    check_picker(
-        "time",
-        Kind::Time,
-        "12:30",
-        "00:00",
-        "23:59",
-        (0., 1439.),
-        "00:01",
-    );
-}
-
-fn check_picker(
-    control: &str,
-    kind: Kind,
-    initial: &str,
-    min: &str,
-    max: &str,
-    limits: (f32, f32),
-    changed: &str,
-) {
-    use exact_engine_api::{ShownInput, ShownInputs};
-    let plan = contract::compile(&format!(r#"component App:
-  state day = "{initial}"
-  state log = ""
-  action edit(v: string):
-    day = v
-    log = "input " + v
-  action commit(label: string, v: string, e: InputEvent):
-    if e.value == v && !e.checked:
-      log = log + label + e.value
-  view:
-    column:
-      input type="{control}" value=day min="{min}" max="{max}" input=edit change=commit(" change ") aria-label="Sample date" testId="day"
-      text log testId="log"
-"#)).unwrap();
-    let mut engine = CoreEngine::new(
-        plan,
-        1,
-        HostInputs {
-            viewport: exact_engine_api::DEFAULT_VIEWPORT,
-            platform: Box::new(FixedMeasure),
-            column: StyleColumn::Ios,
-        },
-    )
-    .unwrap();
-    let identity = engine.shown_identity();
-    let mut scene = Snapshot::default();
-    engine.open("/").unwrap();
-    apply_next(&mut engine, &mut scene);
-    let mut find = |name: &str| {
-        let Ok(Answered::Node(Some(id))) = engine.sync(Question::Find {
-            test_id: name.into(),
-        }) else {
-            panic!("missing {name}")
-        };
-        id
-    };
-    let day = find("day");
-    let log = find("log");
-    let node = scene.item(day).unwrap().node;
-    assert_eq!(node.kind, kind as u32);
-    assert_eq!(
-        scene.row::<exact_scene::Text>(day).map(|r| r.1.as_str()),
-        Some(initial)
-    );
-    let bounds = scene.row::<exact_scene::FormControl>(day).unwrap().0;
-    assert_eq!(
-        (bounds.flags, bounds.min, bounds.max),
-        (24, limits.0, limits.1)
-    );
-    let target = Target::new(scene.header.revision, day, node.generation);
-    assert!(scene.accepts_target(&target));
-    assert_eq!(scene.name(day).as_deref(), Some("Sample date"));
-    for kind in [NativeEvent::ControlInput, NativeEvent::ControlChange] {
-        let event = Event::Native {
-            target,
-            kind,
-            value: changed.into(),
-            request: 0,
-        };
-        assert_eq!(
-            engine.post_shown(
-                identity,
-                target.revision,
-                target.generation,
-                ShownInput::from(event)
-            ),
-            Verdict::Queued
-        );
-    }
-    for _ in 0..2 {
-        assert_eq!(engine.run(), Verdict::Accepted);
-        apply_next(&mut engine, &mut scene);
-    }
-    assert_eq!(scene.row::<exact_scene::Text>(day).unwrap().1, changed);
-    assert_eq!(
-        scene.row::<exact_scene::Text>(log).unwrap().1,
-        format!("input {changed} change {changed}")
-    );
-}
-
-#[test]
 fn file_cancel_and_switch_press_need_no_carried_properties() {
     let plan = contract::compile(
         r#"component App:
@@ -1306,6 +1190,8 @@ fn file_picker_cancels_only_on_the_original_mount_and_preserves_selection_order(
     );
 }
 
+#[path = "native_views/audio.rs"]
+mod audio;
 #[cfg(exact_vectors)]
 #[path = "native_views/vectors.rs"]
 mod vectors;
@@ -1442,6 +1328,8 @@ fn check_voice(source: &str, names: &[&str]) {
     }
 }
 
+#[path = "native_views/pickers.rs"]
+mod pickers;
 #[path = "native_views/search.rs"]
 mod search;
 

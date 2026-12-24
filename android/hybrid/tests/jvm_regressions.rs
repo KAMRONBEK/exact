@@ -1343,33 +1343,57 @@ fn custom_tab_selection_and_cancellation() {
 #[test]
 #[ignore = "compiles the installed speech provider against a controllable Android voice"]
 fn speech_ranges_belong_to_the_current_utterance() {
+    run_provider("speech-synthesis", "Speech");
+}
+
+#[test]
+#[ignore = "compiles the installed audio provider against a controllable static track"]
+fn audio_mixes_before_replacement_and_retires_pending_starts() {
+    run_provider("audio", "Audio");
+}
+
+fn run_provider(module: &str, provider: &str) {
+    let name = provider.to_ascii_lowercase();
+    let package = module.replace('-', "_");
+    let test = format!("{provider}Test");
     let jdk = tools::Jdk::resolve(&["java"]);
     let (kotlinc, stdlib) = tools::kotlin(&jdk);
     let sdk = tools::android_jar(36, true);
     let root = repo_root();
     let hybrid = root.join("android/hybrid");
-    let stage = TempDir(std::env::temp_dir().join(format!("exact-speech-{}", std::process::id())));
+    let stage = TempDir(std::env::temp_dir().join(format!("exact-{name}-{}", std::process::id())));
     fs::create_dir(&stage.0).unwrap();
     let mut sources = Vec::new();
-    collect_files(&hybrid.join("tests/jvm/speech"), "kt", None, &mut sources);
-    let jar = stage.0.join("speech.jar");
+    collect_files(
+        &hybrid.join("tests/jvm").join(&name),
+        "kt",
+        None,
+        &mut sources,
+    );
+    if name == "audio" {
+        sources.push(hybrid.join("tests/jvm/speech/Context.kt"));
+        sources.push(hybrid.join("tests/jvm/speech/Looper.kt"));
+    }
+    let jar = stage.0.join("provider.jar");
     run_checked(
         kotlinc()
             .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
             .arg(std::env::join_paths([&sdk, &stdlib]).unwrap())
             .arg(hybrid.join("app/src/main/java/exact/android/nativeviews/ExactNativeApi.kt"))
-            .arg(root.join("modules/schema/src/local/install/speech-synthesis/Speech.kt"))
+            .arg(root.join(format!(
+                "modules/schema/src/local/install/{module}/{provider}.kt"
+            )))
             .args(sources)
             .arg("-d")
             .arg(&jar),
-        "kotlinc SpeechTest",
+        &format!("kotlinc {test}"),
     );
     let output = run_checked(
         jdk.command("java")
             .arg("-cp")
             .arg(std::env::join_paths([&jar, &stdlib, &sdk]).unwrap())
-            .arg("exact.local.speech_synthesis.SpeechTestKt"),
-        "java SpeechTest",
+            .arg(format!("exact.local.{package}.{test}Kt")),
+        &format!("java {test}"),
     );
-    assert!(output.contains("SpeechTest passed"), "{output}");
+    assert!(output.contains(&format!("{test} passed")), "{output}");
 }

@@ -1,4 +1,4 @@
-check = "env RUSTFLAGS='--cfg exact_native --cfg exact_canvas_field_events' cargo test -p exact-core-plan -p exact-core-engine --test census --test all -- --exact app_and_declared_fixture_plans oracle::oracle::native_field_handlers_and_missing_handlers_match_lean_dispatch"
+check = "env RUSTFLAGS='--cfg exact_native --cfg exact_canvas_field_events' cargo test -p exact-core-plan -p exact-core-engine --test census --test all -- --exact app_and_declared_fixture_plans oracle::oracle::native_field_handlers_and_missing_handlers_match_lean_dispatch native_views::pickers::date_picker_publishes_iso_dates_and_delivers_both_events native_views::pickers::time_picker_publishes_clock_minutes_and_delivers_both_events native_views::pickers::events_queued_before_a_picker_locks_are_dropped"
 builds = "The oracle runs lake build Contract.Observe in semantics/.lake/build."
 exclusive = ["build:lean-semantics"]
 gate = false
@@ -50,4 +50,4 @@ paths = [
     "text/tables",
     "tools/browser/cargo.rs",
 ]
-reason = "Check the field-event catalogue's census of app and declared fixture plans, then exercise captured field delivery and its reference dispatch in the development profile. Each Cargo command is its own row, so each builds in a private target beside the others."
+reason = "Check the field-event catalogue's census of app and declared fixture plans, then exercise captured field delivery and its reference dispatch, and date and time pickers, in the development profile. Each Cargo command is its own row, so each builds in a private target beside the others."

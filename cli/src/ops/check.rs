@@ -864,6 +864,16 @@ fn check_report(
             let sites = r.sites().collect();
             refuse(r.message, r.key, r.guidance, sites);
         }
+        // A strict check asks what a shipped app presents.
+        let warn = host == "ios" && request.verb == "check" && !request.flag("strict");
+        if warn && !is_origin && !findings.iter().any(is_error) {
+            for (site, message) in ios::development_styles(&plan, false) {
+                let ranges = admit::refusal_ranges(&ctx, None, &[site].into());
+                let mut warning = Diagnostic::new(ids::CHECK_WARNING, message);
+                warning.range = ranges.into_iter().next();
+                findings.push(warning);
+            }
+        }
     }
 
     let error_count = findings.iter().filter(|d| is_error(d)).count();

@@ -10,6 +10,18 @@ const platform = 'bun game/scripts/optimizer.mjs --check-platform';
 const prepare = 'bun game/scripts/optimizer.mjs --install';
 const unitDir = join(root, 'loop/tables/units');
 const scanner = new Bun.Transpiler({ loader: 'js' });
+// These modules also export helpers. Only the function named here reaches the optimizer, unless it builds a development page.
+const builders = {
+  [resolve(root, 'game/web/build.mjs')]: 'build',
+  [resolve(root, 'game/dev/tests/join-delivery.mjs')]: 'delivery',
+  [resolve(root, 'game/dev/ship.mjs')]: 'ship',
+};
+
+function builds(source, path, name) {
+  return [...source.matchAll(/(\{[^{}]*\}|\* as \w+)\s*(?:from|= await import\()\s*'([^']+)'/g)]
+    .some(([, names, from]) => from === path && (names.startsWith('*') || new RegExp(`\\b${name}\\b`).test(names)))
+    && source.split('\n').some(line => new RegExp(`\\b${name}\\s*\\(`).test(line) && !line.includes("'--development'"));
+}
 
 function optimizes(command) {
   const seen = new Set();
@@ -19,18 +31,17 @@ function optimizes(command) {
       return [...new Bun.Glob('**/*.test.mjs').scanSync(file)].some(path => script(join(file, path)));
     }
     seen.add(file);
-    const contents = readFileSync(file, 'utf8').replace(/^#![^\n]*\n/, '');
+    const text = readFileSync(file, 'utf8'), contents = text.replace(/^#![^\n]*\n/, '');
     const source = contents.replace(/^\s*(?:\/\/|# ).*$/gm, '');
-    if (file.endsWith('.mjs')) {
-      if (/\boptimizeWasm\s*\(/.test(source)) return true;
+    if (file.endsWith('.mjs') || /^#!.*\bbun\b/.test(text)) {
+      if (/\boptimizeWasm\s*\(|import\.meta\.dir, 'optimizer\.mjs'/.test(source)) return true;
       for (const { path } of scanner.scanImports(contents)) {
         if (!path.startsWith('.')) continue;
-        // A caller that imports only the page server or assertions never builds a page.
-        if (path.endsWith('/build.mjs') && !source.split('\n').some(line => /\bbuild\s*\(/.test(line) && !line.includes("'--development'"))) continue;
-        if (path.endsWith('/join-delivery.mjs') && !/\bdelivery\s*\(/.test(source)) continue;
-        if (script(resolve(dirname(file), path))) return true;
+        const imported = resolve(dirname(file), path), builder = builders[imported];
+        if (builder && !builds(source, path, builder)) continue;
+        if (script(imported)) return true;
       }
-      for (const match of source.matchAll(/(?:\b(?:run|spawn|spawnSync)\(\s*|=\s*)\[\s*(?:process\.execPath|['"]bun['"])\s*,\s*['"](game\/[^'"]+\.mjs)['"]([^\n]*)/g)) {
+      for (const match of source.matchAll(/(?:\b(?:run|spawn|spawnSync)\(\s*|=>?\s*)\[\s*(?:process\.execPath|['"]bun['"])\s*,\s*['"](game\/[^'"]+\.mjs)['"]([^\n]*)/g)) {
         if (match[1] === 'game/web/build.mjs' && match[2].includes("'--development'")) continue;
         if (script(join(root, match[1]))) return true;
       }
@@ -57,8 +68,9 @@ test('each engine check that optimizes Wasm prepares the pinned optimizer', () =
     .map(name => [name, Bun.TOML.parse(readFileSync(join(unitDir, name), 'utf8'))]);
   assert.deepEqual(missing(rows), []);
   assert.deepEqual(rows.filter(([, row]) => row.prepare === prepare && !row.requires?.includes(platform)).map(([name]) => name), []);
-  const seed = 'engine-game-lantern-field-digest.toml';
-  assert.deepEqual(missing(rows.map(([name, row]) => [name, name === seed ? { ...row, prepare: undefined } : row])), [seed]);
+  // Every prepared row must be reported once its preparation is gone, so the reader cannot lose sight of one.
+  const prepared = rows.filter(([, row]) => row.prepare === prepare);
+  assert.deepEqual(missing(prepared.map(([name, row]) => [name, { ...row, prepare: undefined }])), prepared.map(([name]) => name));
 });
 
 test('the full workspace check can run the Wasm delivery tests in scene-text', () => {
