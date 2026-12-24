@@ -124,6 +124,152 @@ pub(super) fn names(c: &Component, n: u32) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// The most sites an expansion that inlines retained calls may have: three times those of
+/// the largest app in this repository with every call inlined. Each wrapper that mounts its
+/// `children` in four arms makes the expansion four times as large.
+const MAX_SITES: usize = 8_192;
+
+/// Expand `file` with the calls to `compiled` components retained, except those
+/// that share what their `children` own wrongly ([`Ctx::check_fill`]). Inlining those
+/// uncovers no others: a shared body holds only shared calls and children that own
+/// nothing, and a call it hands its `children` to is inlined with it.
+pub(super) fn expand_prepared(
+    file: &File,
+    flags: (bool, Expansion),
+    compiled: Option<&BTreeSet<String>>,
+    sites: Option<&KeepSite<'_>>,
+    app_root: bool,
+) -> (Expanded, Vec<SyntaxError>) {
+    let expand = |unshared: &_| expand_once(file, flags, compiled, sites, app_root, unshared);
+    let (mut shared, shared_errors, misplaced) = expand(&BTreeSet::new());
+    let misplaced = misplaced.unwrap_or_default();
+    if misplaced.is_empty() || file.vnext().is_some_and(|v| v.share_all_calls) {
+        return (shared, shared_errors);
+    }
+    let (expanded, errors, within_limit) = expand(&misplaced);
+    if within_limit.is_none() {
+        shared.too_large = true;
+        return (shared, shared_errors);
+    }
+    (expanded, errors)
+}
+
+/// Run `compile` on `file`. If that is refused, share every retained call and return what
+/// `compile` says then. So a file is never refused because [`expand_prepared`] inlined
+/// some of its calls.
+pub fn or_shared<T, E>(
+    file: &File,
+    mut compile: impl FnMut(&File) -> Result<T, E>,
+) -> Result<T, E> {
+    let result = compile(file);
+    if result.is_ok() || !inlines_shared_calls(file) {
+        return result;
+    }
+    let mut shared = file.clone();
+    shared.names.vnext_mut().share_all_calls = true;
+    compile(&shared)
+}
+
+/// Whether [`or_shared`] can compile `file` twice.
+pub fn inlines_shared_calls(file: &File) -> bool {
+    !parted_slots(file).is_empty()
+}
+
+/// The slot components that pass [`parts_fill`].
+fn parted_slots(file: &File) -> BTreeSet<&str> {
+    use_node::slot_components(file, |view, parted| {
+        parts_fill(view, false, parted, &mut false)
+    })
+}
+
+/// Whether a component mounts its fill in a region or more than once, here or in a
+/// component of `parted` that it hands the fill to.
+fn parts_fill(
+    nodes: &[Node],
+    in_region: bool,
+    parted: &BTreeSet<&str>,
+    mounted: &mut bool,
+) -> bool {
+    nodes.iter().any(|node| {
+        let region = match node {
+            Node::Children { .. } | Node::Slot { .. } => {
+                return std::mem::replace(mounted, true) || in_region
+            }
+            Node::When { .. } | Node::Each { .. } | Node::Match { .. } | Node::MatchArms { .. } => {
+                true
+            }
+            Node::Use { name, .. } => parted.contains(name.as_str()),
+            _ => false,
+        };
+        node.child_lists()
+            .any(|list| parts_fill(list, in_region || region, parted, mounted))
+    })
+}
+
+impl Ctx<'_> {
+    /// How many requests, mutations and tasks are lifted so far.
+    pub(super) fn lifted_work(&self) -> usize {
+        self.owned.len() + self.extra_mutations.len() + self.extra_tasks.len()
+    }
+
+    pub(super) fn too_many_sites(&self) -> bool {
+        !self.unshared.is_empty() && self.sites > MAX_SITES
+    }
+
+    /// Check the fill of the retained call of `name` at `span`, inlined since `before`.
+    /// Work it lifted has one row, which lasts as long as the call. The body needs more
+    /// if it mounts the fill in a region, which starts and stops the work, or twice.
+    pub(super) fn check_fill(&mut self, name: &str, span: crate::Span, before: usize) {
+        if self.lifted_work() == before {
+            return;
+        }
+        let parted = (self.parted_slots).get_or_init(|| parted_slots(self.file));
+        if parted.contains(name) {
+            self.misplaced.insert(span);
+        }
+    }
+
+    // A framed child owns its state. An inlined child needs the arms around
+    // `children` on the stack when we lift its state (LLP 1017 P4c).
+    pub(super) fn lifts_state(&self, children: &[Node]) -> bool {
+        if children.is_empty() {
+            return false;
+        }
+        let mut pending = vec![(children, self.popover_child)];
+        let mut seen = BTreeSet::new();
+        while let Some((nodes, popover)) = pending.pop() {
+            for node in nodes {
+                let child_popover = match node {
+                    Node::Element { attrs, .. } => is_popover(attrs),
+                    _ => popover,
+                };
+                for list in node.child_lists().filter(|list| !list.is_empty()) {
+                    pending.push((list, child_popover));
+                }
+                match node {
+                    Node::Use { name, span, .. } if !self.retained(name, *span, popover) => {
+                        let Some(&index) = self.component_index.get(name.as_str()) else {
+                            continue;
+                        };
+                        if seen.insert((index, popover)) {
+                            let c = &self.file.components[index];
+                            if !c.states.is_empty() {
+                                return true;
+                            }
+                            pending.push((&c.view, popover));
+                        }
+                    }
+                    Node::Children { .. } | Node::Slot { .. } if self.fill.is_some() => {
+                        return true
+                    }
+                    _ => {}
+                }
+            }
+        }
+        false
+    }
+}
+
 /// What shows the current site, read in the root's scope: `Some(None)`
 /// outside every region arm, `Some(Some(gate))` under `if` and view `match`
 /// arms only, and `None` under a row, an optional `match` arm or a tab

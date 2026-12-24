@@ -326,6 +326,7 @@ fn write_host_headers(
     let mut bridge = String::from(if template { "#pragma once\n" } else { "" });
     for (enabled, name) in [
         (plan.mac_type_select, "EXACT_MAC_TYPE_SELECT"),
+        (plan.interest, "EXACT_INTEREST"),
         (plan.geometry_observers, "EXACT_GEOMETRY_OBSERVERS"),
         (selected.native_hints, "NATIVE_HINTS"),
         (selected.scene_admission, "SCENE_ADMISSION"),

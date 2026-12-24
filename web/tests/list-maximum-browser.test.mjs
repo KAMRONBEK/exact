@@ -10,7 +10,7 @@ import { tool } from '../../tools/browser/paths.mjs';
 import { fixtureReady } from './support/browser.mjs';
 import { once } from './support/differential.mjs';
 
-import { intrinsicWidths, tooltipContent, tooltipFixture } from './support/tooltip-content.mjs';
+import { interestCopies, interestHints, keyboardPress, intrinsicWidths, tooltipContent, tooltipFixture } from './support/tooltip-content.mjs';
 import { dialogHints, followingHints, pointerHints, pointerPolicies, shortcutHints } from './support/shortcut-hints.mjs';
 import { componentPercent, functionIcons, imageAlternatives, symbolTests } from './support/component-values.mjs';
 import { registerPublications } from './support/publications.mjs';
@@ -507,6 +507,9 @@ for (const engine of ['chromium', 'firefox']) for (const dev of [false, true]) {
   }, 15000);
 }
 
+for (const mounted of [false, true]) test(`interestfor stays in its component and branch (mounted=${mounted})`, () =>
+  interestCopies(build, visit, mounted));
+test('keyboard presses dismiss pending and visible tooltips', () => keyboardPress(publish, visit));
 test('tooltip drag and background policies work independently', () => pointerPolicies(build, visit));
 test('opt-in tooltips follow focused controls and center small pointer targets', () => followingHints(build, visit));
 for (const engine of ['chromium', 'firefox']) {
@@ -1472,4 +1475,15 @@ for (const dev of [false, true]) {
       }
     }
   }, 30000);
+}
+
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  for (const mounted of [false, true]) test(`interestfor opens only the current row's tooltip in ${engine} (mounted=${mounted})`, async () => {
+    const host = engine === 'chromium' ? browser : await suiteBrowser(engine);
+    try {
+      await interestHints(build, (html, run) => visit(html, run, undefined, host), engine, mounted);
+    } finally {
+      if (host !== browser) await host.close();
+    }
+  }, 15000);
 }

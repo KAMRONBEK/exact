@@ -824,12 +824,12 @@ impl IntlCatalogue {
         value: f64,
     ) -> Result<&'static str, String> {
         let idx = self.ensure_plural_rules(locale_tag, kind)?;
-        // ECMA-402 §16.5.2 ResolvePlural: non-finite values (NaN, ±Infinity) always return "other".
+        // ECMA-402 ResolvePlural returns "other" for every non-finite value.
         if !value.is_finite() {
             return Ok("other");
         }
         let rules = &self.plurals.entries[idx].1;
-        let dec = f64_to_decimal(value)?;
+        let dec = default_rounded(value)?;
         let cat = rules.category_for(&dec);
         Ok(match cat {
             PluralCategory::Zero => "zero",
@@ -943,6 +943,13 @@ impl IntlCatalogue {
         value: f64,
         out: &mut String,
     ) -> Result<(), String> {
+        // PartitionRelativeTimePattern looks up phrases before rounding.
+        // Only integers can match, and ToString(-0) is "0".
+        let (numeric, value) = match numeric {
+            RelativeNumeric::Auto if value == 0.0 => (numeric, 0.0),
+            RelativeNumeric::Auto if value.fract() != 0.0 => (RelativeNumeric::Always, value),
+            _ => (numeric, value),
+        };
         let raw_hash = hash_relative_key(locale_tag, unit, width, numeric);
         let idx = if let Some(idx) = self.relatives.find(raw_hash, |(loc, u, w, n)| {
             loc == locale_tag && *u == unit && *w == width && *n == numeric
@@ -973,7 +980,7 @@ impl IntlCatalogue {
             }
         };
         let rtf = &self.relatives.entries[idx].1;
-        let dec = f64_to_decimal(value)?;
+        let dec = default_rounded(value)?;
         rtf.format(dec).write_to(out).map_err(|e| e.to_string())
     }
 
@@ -1217,9 +1224,9 @@ fn resolved_fraction_digits(
     (min.unwrap_or(default_min.min(max)), Some(max))
 }
 
-fn f64_to_decimal(value: f64) -> Result<Decimal, String> {
-    Decimal::try_from_f64(value, FloatPrecision::RoundTrip)
-        .map_err(|e| format!("invalid decimal {value}: {e}"))
+/// PluralRules and RelativeTimeFormat share NumberFormat's default digit options.
+fn default_rounded(value: f64) -> Result<Decimal, String> {
+    rounded_decimal(value, &NumberOptions::default(), None, None).map(|(dec, _)| dec)
 }
 
 fn rounded_decimal(
@@ -1228,7 +1235,8 @@ fn rounded_decimal(
     compact: Option<&CompactDecimalFormatter>,
     currency_digits: Option<u8>,
 ) -> Result<(Decimal, u8), String> {
-    let mut dec = f64_to_decimal(value)?;
+    let mut dec = Decimal::try_from_f64(value, FloatPrecision::RoundTrip)
+        .map_err(|e| format!("invalid decimal {value}: {e}"))?;
     if options.style == NumberStyle::Percent {
         // Shift in decimal to avoid binary multiplication error. Drop the shifted leading zero.
         dec.multiply_pow10(2);

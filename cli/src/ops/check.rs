@@ -608,6 +608,10 @@ pub(super) fn check_source(
                         }
                         regions = app.regions;
                     }
+                    Err(message) if message.starts_with(exact_linux_api::VIDEO_REFUSAL) => {
+                        let hint = "Omit the player and its controls from the Linux entry.".into();
+                        refuse(message, Some("node.video".into()), Some(hint), [].into());
+                    }
                     Err(message) if message.contains(FORMAT) => linux_gap = Some(message),
                     Err(message) => refuse(message, None, None, Default::default()),
                 }

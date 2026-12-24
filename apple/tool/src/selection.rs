@@ -573,6 +573,10 @@ pub(crate) use fields::{
     DatePickers,
 };
 
+pub(crate) fn textarea_dismissal(plan: &Plan) -> bool {
+    fields::textareas(plan).any(|node| has_prop(plan, &node, PropId::KeyboardDismissMode))
+}
+
 pub(crate) fn composition_end(plan: &Plan) -> bool {
     field_handles(plan, EventKind::Compositionend)
 }

@@ -84,6 +84,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::AccessibilityDescribedBy => Attribute("aria-describedby", Printer::References, Target::Any),
         P::AccessibilityLabelledBy => Attribute("aria-labelledby", Printer::References, Target::Any),
         P::AccessibilityActiveDescendant => Attribute("aria-activedescendant", Printer::Reference, Target::Any),
+        P::Interestfor => Attribute("data-exact-interestfor", Printer::Reference, Target::Any),
         P::Popovertarget => Attribute("popovertarget", Printer::Reference, Target::Button),
         P::Commandfor => Attribute("commandfor", Printer::Reference, Target::Button),
         P::Popovertargetaction => Attribute("popovertargetaction", Printer::String, Target::Button),
@@ -903,8 +904,7 @@ pub(crate) fn exact_link_window(target: &str) -> Option<&'static str> {
     }
 }
 
-/// Ensures `noopener` is present in an anchor `rel` token list without duplicating
-/// or clobbering authored tokens (`LLP 1212.002` D3).
+/// Keep the authored link types when adding `noopener` (LLP 1212.002 D3).
 pub(crate) fn merge_noopener(rel: Option<&str>) -> String {
     let mut tokens: Vec<_> = rel.unwrap_or_default().split_ascii_whitespace().collect();
     if !tokens.iter().any(|t| t.eq_ignore_ascii_case("noopener")) {

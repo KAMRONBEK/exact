@@ -281,7 +281,7 @@ extension SessionView {
     var scrollExtentDirty = Set<UInt32>()
     let grid = PixelGrid(scale: textScale)
     let newScale = grid.scale != placementScale
-    let hasSurfaces = routeOwners.hasMounts || (macosHasDialogs && appOpenDialogsCount(self) > 0)
+    let hasSurfaces = routeOwners.hasMounts || appHasDialogSurfaces(self)
     var resnapRoots: [UInt32] = []
     func markScrollAncestors(_ ids: some Sequence<UInt32>) {
       var seen = Set<UInt32>()

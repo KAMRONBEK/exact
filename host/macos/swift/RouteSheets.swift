@@ -304,7 +304,7 @@ final class MacRouteSheet: NSWindow {
   override func keyDown(with event: NSEvent) {
     guard let host = inputHost, event.window == nil || event.window === self else { return }
     if event.keyCode == 53 && appOpenDialogsCount(host) == 0 {
-      cancelOperation(nil)
+      if !host.interest.dismiss(host) { cancelOperation(nil) }
       return
     }
     if !host.dispatchMacKeyEvent(event) { super.keyDown(with: event) }

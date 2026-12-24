@@ -9,6 +9,14 @@ mod paint_field;
 #[path = "../../plan/build/product.rs"]
 mod product;
 
+fn properties() -> impl Iterator<Item = PropId> {
+    let interest = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
+        || env::var_os("CARGO_CFG_EXACT_INTEREST").is_some();
+    PropId::ALL
+        .into_iter()
+        .filter(move |&id| interest || id != PropId::Interestfor)
+}
+
 macro_rules! admission {
     (
         lowered { $($prop:ident => $rule:expr,)* }
@@ -40,7 +48,7 @@ macro_rules! admission {
             // kind for it: its ordinal and kind, in ordinal order.
             let mut carried = std::collections::BTreeMap::new();
             let no_std = env::var_os("CARGO_CFG_EXACT_CORE_NO_STD").is_some();
-            for prop in PropId::ALL {
+            for prop in properties() {
                 if prop == PropId::ImageSource && !image_nodes {continue;}
                 let rule = match prop {
                     $(PropId::$prop => stringify!($rule),)*
@@ -99,7 +107,8 @@ macro_rules! admission {
             }
             if field_events { $(emit($field, "Metadata");)* }
             out.push_str("];\n");
-            binding_index(&mut out, &keys, "prop", &PropId::ALL.map(|v| (v as u16, v.name())));
+            let props: Vec<_> = properties().map(|v| (v as u16, v.name())).collect();
+            binding_index(&mut out, &keys, "prop", &props);
             binding_index(&mut out, &keys, "style", &StyleId::ALL.map(|v| (v as u16, v.name())));
             binding_index(&mut out, &keys, "node", &NodeType::ALL.map(|v| (v as u16, v.name())));
             writeln!(out, "pub(crate) const VISIBILITY_ID: u16 = {};\npub(crate) const VISIBILITY_KEY: &str = \"style.{}\";",
@@ -176,6 +185,7 @@ fn main() {
     }
     println!("cargo:rustc-check-cfg=cfg(exact_positions)");
     println!("cargo:rustc-check-cfg=cfg(exact_invokers)");
+    println!("cargo:rustc-check-cfg=cfg(exact_interest)");
     if env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
         || env::var_os("CARGO_CFG_EXACT_CORE_DYNAMIC").is_some()
     {
@@ -281,7 +291,11 @@ fn main() {
         PropId::AccessibilityValueMax as u16,
     )
     .unwrap();
-    names(&mut out, "PROPS", PropId::ALL.map(|v| (v as u16, v.name())));
+    names(
+        &mut out,
+        "PROPS",
+        properties().map(|v| (v as u16, v.name())),
+    );
     names(
         &mut out,
         "STYLES",

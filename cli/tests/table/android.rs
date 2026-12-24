@@ -638,6 +638,87 @@ fn android_refuses_system_colours_in_caret_color_and_reads_open_values() {
 }
 
 #[test]
+fn native_checks_explain_how_to_omit_picture_in_picture() {
+    let source = r#"component App:
+  state status = "Inline"
+  action start:
+    requestPictureInPicture("clip")
+  action stop:
+    exitPictureInPicture()
+  action entered:
+    status = "Floating"
+  action left:
+    status = "Inline"
+  action refused(reason: string):
+    status = reason
+  view:
+    column:
+      video "/clip.mp4" id="clip" playsinline=true enterpictureinpicture=entered leavepictureinpicture=left pictureinpictureerror=refused
+      button "Start" press=start
+      button "Stop" press=stop
+      text status
+"#;
+    for host in ["ios", "android", "macos", "linux"] {
+        let check = |src: &str| {
+            run(
+                &format!("exact check {host}"),
+                &[("app.contract", src.as_bytes())],
+            )
+            .0
+        };
+        let out = check(source);
+        if host == "linux" {
+            assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
+            let error = finding(&out, "node.video").unwrap();
+            assert!(error.range.is_some() && error.expected.as_deref().unwrap().contains("Omit"));
+            assert!(error.message.contains("requestPictureInPicture"));
+            assert!(!error.message.contains('{'));
+            let fixed = check("component App:\n  view:\n    text \"Film\"\n");
+            assert_eq!(fixed.exit_code, 0, "{host}: {:?}", fixed.findings);
+            continue;
+        }
+        for key in [
+            "command.requestPictureInPicture",
+            "command.exitPictureInPicture",
+            "handlers.event.enterpictureinpicture",
+            "handlers.event.leavepictureinpicture",
+            "handlers.event.pictureinpictureerror",
+        ] {
+            let error = finding(&out, key).unwrap();
+            assert!(
+                error.range.is_some() && error.message.contains("inline"),
+                "{host}: {error:?}"
+            );
+        }
+        let fixed = check("component App:\n  view:\n    video \"/clip.mp4\" playsinline=true\n");
+        assert_eq!(fixed.exit_code, 0, "{host}: {:?}", fixed.findings);
+    }
+}
+
+#[test]
+fn linux_reports_only_the_failed_admission_step_for_video() {
+    let source = b"component App:\n  view:\n    video \"/clip.mp4\"\n";
+    let manifest = br#"{"app":{"id":"org.Test.Movie","name":"Movie"}}"#;
+    let (out, _) = run(
+        "exact check linux",
+        &[("app.contract", source), ("app.json", manifest)],
+    );
+    assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
+    assert!(out.findings[0].message.contains("lowercase"));
+    let (plain, _) = run("exact check linux", &[("app.contract", source)]);
+    assert_eq!(plain.findings.len(), 1, "{:?}", plain.findings);
+    assert!(finding(&plain, "node.video").unwrap().range.is_some());
+    let mixed = br#"component App:
+  view:
+    column:
+      audio "/song.mp3"
+      video "/clip.mp4"
+"#;
+    let (out, _) = run("exact check linux", &[("app.contract", mixed)]);
+    assert_eq!(finding_sites(&out, "node.video"), [("app.contract", 5)]);
+}
+
+#[test]
 fn mobile_paragraphs_admit_text_runs_and_locate_a_non_text_arm() {
     let source = r#"component App:
   state names = ["Hel", "Bay"]

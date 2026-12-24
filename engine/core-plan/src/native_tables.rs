@@ -272,9 +272,12 @@ pub fn invocation_scope(
 
 #[cfg(exact_invokers)]
 pub fn uses_invokers(plan: &Plan) -> bool {
-    plan.bindings
-        .iter()
-        .any(|b| b.is_prop(PropId::Commandfor) || b.is_prop(PropId::Popovertarget))
+    plan.bindings.iter().any(|b| {
+        b.is_prop(PropId::Commandfor)
+            || b.is_prop(PropId::Popovertarget)
+            || (cfg!(any(not(exact_core_product), exact_interest))
+                && b.is_prop(PropId::Interestfor))
+    })
 }
 
 /// Single source of truth for UIKit popover presentation semantics (`P11`), shared

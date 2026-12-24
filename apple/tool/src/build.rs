@@ -671,6 +671,10 @@ fn build_at(
         hooks.padded_fields = hooks.field && enabled(selection::field_insets);
         let textarea = hooks.field && enabled(selection::textarea);
         hooks.growing_textarea = textarea && enabled(selection::growing_textarea);
+        sources.swift(
+            textarea && enabled(selection::textarea_dismissal),
+            "swift/TextAreaDismissal",
+        );
         hooks.field_selection = hooks.field && enabled(selection::field_selection);
         own.config.selection_events = hooks.field_selection;
         own.config.composition = hooks.field

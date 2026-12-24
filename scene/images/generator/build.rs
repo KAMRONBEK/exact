@@ -761,6 +761,7 @@ fn main() {
     native_build::select_fields(&mut table);
     codegen_layout::select_keyboard_text(&mut table);
     select_geometry(&mut table, env::var_os("CARGO_CFG_EXACT_GEOMETRY_OBSERVERS").is_some());
+    native_build::select_interest(&mut table);
     table["uikit_styles"]["native"] =
         table["native_style_groups"].as_object().unwrap().keys().cloned().collect();
     if !images && env::var_os("CARGO_FEATURE_NATIVE_HEADERS").is_some() {

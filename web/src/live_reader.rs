@@ -20,16 +20,16 @@ pub extern "C" fn prepare(size: usize) -> *mut u8 {
     })
 }
 #[cfg_attr(not(plain), no_mangle)]
-pub extern "C" fn parse(#[cfg(editor)] links: u32) -> *const u8 {
-    #[cfg(not(editor))]
-    let links = 0;
+pub extern "C" fn parse(#[cfg(any(editor, mapped))] mode: u32) -> *const u8 {
+    #[cfg(not(any(editor, mapped)))]
+    let mode = 0;
     OUTPUT.with_borrow_mut(|out| {
         INPUT.with_borrow(|input| {
             out.clear();
             let Ok(text) = std::str::from_utf8(input) else {
                 return std::ptr::null();
             };
-            if links == 0
+            if (cfg!(mapped) || mode == 0)
                 && text.contains('[')
                 && !exact_markdown::style(text, None).links.is_empty()
             {
@@ -39,7 +39,7 @@ pub extern "C" fn parse(#[cfg(editor)] links: u32) -> *const u8 {
             if pieces.len() > 512
                 || pieces.iter().any(|p| {
                     p.atom.is_some()
-                        || links == 0
+                        || (cfg!(mapped) || mode == 0)
                             && (!p.href.is_empty() || p.role == exact_markdown::Role::Link)
                 })
             {
@@ -50,11 +50,11 @@ pub extern "C" fn parse(#[cfg(editor)] links: u32) -> *const u8 {
                 out.extend_from_slice(&p.weight.to_le_bytes());
                 out.extend_from_slice(&p.scale.to_le_bytes());
                 out.extend_from_slice(&(p.text.len() as u32).to_le_bytes());
-                #[cfg(editor)]
-                {
+                #[cfg(any(editor, mapped))]
+                if cfg!(editor) || mode != 0 {
                     out.extend_from_slice(&p.source.map_or(u32::MAX, |r| r.start).to_le_bytes());
                     out.extend_from_slice(&p.source.map_or(u32::MAX, |r| r.end).to_le_bytes());
-                    if links == 2 {
+                    if cfg!(editor) && mode == 2 {
                         let href = if p.role == exact_markdown::Role::Link {
                             p.href.as_str()
                         } else {

@@ -196,6 +196,9 @@ fn page_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String>
                 "performance.getEntriesByType?.('navigation')[0]?.type??'navigate'",
                 "''",
             ),
+            ("pictureInPictureEnabled", TypeKind::Bool) => {
+                ("document.pictureInPictureEnabled===true", "false")
+            }
             ("canShare", TypeKind::Bool) => ("typeof navigator.share==='function'", "false"),
             ("hasFocus", TypeKind::Bool) => ("document.hasFocus()", "true"),
             ("onLine", TypeKind::Bool) => ("navigator.onLine", "true"),

@@ -339,6 +339,29 @@ fn markdown_publication_selects_marker_styles_once_per_document() {
     assert!(!quoted.contains("color-mix("));
 }
 
+/// Without the page's own link or accent colour, a link is a pair that meets WCAG AA as text. A fill
+/// keeps the browser's accent, which its ink, `AccentColorText`, belongs to.
+#[test]
+fn a_link_without_a_colour_is_readable_and_a_fill_keeps_the_browsers_accent() {
+    let page = crate::expr_tests::build(
+        r##"component App:
+  view:
+    column accent-color="#224466":
+      link href="https://example.org":
+        text "Link"
+      text "Fill" background-color="AccentColor" color="AccentColorText"
+"##,
+    )
+    .unwrap();
+    for css in [
+        "accent-color:#224466ff;",
+        "color:var(--exact-linktext, var(--exact-accent, light-dark(#0b66d6ff, #68a5feff)));",
+        "background-color:var(--exact-accent, AccentColor);color:var(--exact-accent-text, AccentColorText);",
+    ] {
+        assert!(page.contains(css), "{css} in {page}");
+    }
+}
+
 #[test]
 fn the_body_takes_the_opaque_background_of_the_root() {
     let publish = |root: &str| {

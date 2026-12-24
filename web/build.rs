@@ -33,6 +33,7 @@ fn main() {
     );
     for (name, parts) in [
         ("reader", &["reader"][..]),
+        ("mapped", &["mapped"]),
         ("editor", &["editor"]),
         ("moves", &["editor", "moves"]),
         ("atoms", &["editor", "atoms"]),

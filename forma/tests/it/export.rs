@@ -1246,3 +1246,167 @@ fn a_kept_export_still_checks_and_charges_the_current_design() {
     assert_eq!(spent, cost);
     assert!(measure_work(cost - 1, || import(kept)).0.is_err());
 }
+
+#[test]
+fn an_easing_function_name_in_any_case_exports_its_curve() {
+    const CASES: &str = "forma easings
+
+theme
+  easing.lower = cubic-bezier(0.2, 0, 0, 1)
+  easing.upper = CUBIC-BEZIER(0.2, 0, 0, 1)
+  easing.mixed = Cubic-Bezier(0.2, 0, 0, 1)
+  easing.alias = easing.upper
+  easing.stops = LINEAR(0, 0.1, 0.7, 1)
+";
+    let (text, doc) = exported(CASES);
+    let curve = serde_json::json!([0.2, 0.0, 0.0, 1.0]);
+    let linear = serde_json::json!([0.0, 0.0, 1.0, 1.0]);
+    for mode in ["light", "dark"] {
+        let easing = &doc["modifiers"]["mode"]["contexts"][mode][0]["easing"];
+        for name in ["lower", "upper", "mixed", "alias"] {
+            let token = &easing[name];
+            assert_eq!(token["$type"], "cubicBezier", "{mode} {name}");
+            assert_eq!(token["$value"], curve, "{mode} {name}");
+            assert!(
+                token["$extensions"]["exact"].get("lossy").is_none(),
+                "{mode} {name} {token}"
+            );
+        }
+        // Four numbers in linear() describe stops, so DTCG needs the fallback.
+        let stops = &easing["stops"];
+        assert_eq!(stops["$value"], linear, "{mode} {stops}");
+        assert_eq!(
+            stops["$extensions"]["exact"]["lossy"],
+            "LINEAR(0, 0.1, 0.7, 1)"
+        );
+    }
+    let import = reimport(&text, std::slice::from_ref(&text), CASES, &vocab()).unwrap();
+    assert!(import.ops.is_empty(), "{:?}", import.ops);
+    assert!(import.unmapped.is_empty(), "{:?}", import.unmapped);
+}
+
+const CURVE: &str = "CUBIC-BEZIER(0.2, 0, 0, 1)";
+
+fn curve_exports() -> (String, Value, Value) {
+    let src =
+        format!("forma motion\n\ntheme\n  easing.out = {CURVE}\n  easing.copy = easing.out\n");
+    let (_, doc) = exported(&src);
+    let mut old = doc.clone();
+    old["sets"]["exact"]["sources"][0]["$extensions"]["exact"]
+        .as_object_mut()
+        .unwrap()
+        .remove("bezierSources");
+    for mode in ["light", "dark"] {
+        for name in ["out", "copy"] {
+            let token = &mut context(&mut old, mode)["easing"][name];
+            token["$value"] = serde_json::json!([0, 0, 1, 1]);
+            token["$extensions"]["exact"]["lossy"] = CURVE.into();
+        }
+    }
+    (src, doc, old)
+}
+
+#[test]
+fn a_curve_and_its_lossy_export_round_trip_against_each_other() {
+    let (src, doc, old) = curve_exports();
+    let unchanged = |incoming: &Value, baseline: &Value| {
+        let import = reimport(
+            &incoming.to_string(),
+            &[baseline.to_string()],
+            &src,
+            &vocab(),
+        )
+        .unwrap();
+        assert!(
+            import.ops.is_empty() && import.unmapped.is_empty(),
+            "{import:?}"
+        );
+    };
+    unchanged(&old, &doc);
+    unchanged(&doc, &old);
+    for mode in ["light", "dark"] {
+        let mut partial = old.clone();
+        let token = &mut context(&mut partial, mode)["easing"]["out"];
+        token.as_object_mut().unwrap().remove("$extensions");
+        unchanged(&partial, &doc);
+        unchanged(&doc, &partial);
+    }
+    let mut no_header = old.clone();
+    no_header["sets"]["exact"]["sources"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("$extensions");
+    unchanged(&no_header, &doc);
+    let mut stripped = old.clone();
+    for mode in ["light", "dark"] {
+        for name in ["out", "copy"] {
+            context(&mut stripped, mode)["easing"][name]["$extensions"]["exact"]
+                .as_object_mut()
+                .unwrap()
+                .remove("lossy");
+        }
+    }
+    unchanged(&stripped, &old);
+    unchanged(&stripped, &doc);
+}
+
+#[test]
+fn edits_to_a_curve_or_its_fallback_survive_either_baseline() {
+    let (src, doc, old) = curve_exports();
+    let changed = src.replace(CURVE, "ease-in");
+    let linear = [0.0, 0.0, 1.0, 1.0];
+    let other = [0.3, 0.0, 0.4, 1.0];
+    let original = [0.2, 0.0, 0.0, 1.0];
+    for (file, design, name, points, expected) in [
+        (&doc, &src, "out", linear, "cubic-bezier(0, 0, 1, 1)"),
+        (&doc, &src, "copy", linear, "cubic-bezier(0, 0, 1, 1)"),
+        (&old, &src, "copy", other, "cubic-bezier(0.3, 0, 0.4, 1)"),
+        // Restoring the original points edits a file that started at linear.
+        (
+            &old,
+            &changed,
+            "out",
+            original,
+            "cubic-bezier(0.2, 0, 0, 1)",
+        ),
+    ] {
+        let mut edited = file.clone();
+        for mode in ["light", "dark"] {
+            context(&mut edited, mode)["easing"][name]["$value"] = serde_json::json!(points);
+        }
+        for baseline in [&old, &doc] {
+            let import = reimport(
+                &edited.to_string(),
+                &[baseline.to_string()],
+                design,
+                &vocab(),
+            )
+            .unwrap();
+            assert!(import.unmapped.is_empty(), "{import:?}");
+            let [Op::SetToken {
+                name: token, value, ..
+            }] = import.ops.as_slice()
+            else {
+                panic!("{import:?}")
+            };
+            assert_eq!(token, &format!("easing.{name}"));
+            assert_eq!(value, expected);
+        }
+    }
+}
+
+#[test]
+fn a_non_finite_lossy_curve_cannot_hide_a_null_coordinate() {
+    let (src, mut doc, mut old) = curve_exports();
+    let invalid = "CUBIC-BEZIER(NaN, 0, 0, 1)";
+    doc["sets"]["exact"]["sources"][0]["$extensions"]["exact"]["bezierSources"]["easing.out"] =
+        invalid.into();
+    for mode in ["light", "dark"] {
+        context(&mut doc, mode)["easing"]["out"]["$value"][0] = Value::Null;
+        context(&mut old, mode)["easing"]["out"]["$extensions"]["exact"]["lossy"] = invalid.into();
+    }
+    let import = reimport(&doc.to_string(), &[old.to_string()], &src, &vocab()).unwrap();
+    assert!(import.ops.is_empty(), "{import:?}");
+    assert_eq!(import.unmapped.len(), 1, "{import:?}");
+    assert_eq!(import.unmapped[0].name, "easing.out");
+}

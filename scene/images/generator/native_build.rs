@@ -147,3 +147,18 @@ pub fn generate(table: &Value, rust: &mut String, swift: &mut String) {
         }
     }
 }
+
+pub(super) fn select_interest(table: &mut Value) {
+    if std::env::var_os("CARGO_CFG_EXACT_INTEREST").is_none() {
+        return;
+    }
+    for row in table["tables"].as_array_mut().unwrap() {
+        if row.get("interest_fields").is_some() {
+            row["native_fields"] = row["interest_fields"].take();
+            row["default_fields"] = row["native_fields"].clone();
+            let range = row["interest_commands"].take();
+            let fields = row["fields"].as_array_mut().unwrap();
+            fields.iter_mut().find(|f| f[0] == "command").unwrap()[2] = range;
+        }
+    }
+}

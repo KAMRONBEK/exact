@@ -482,12 +482,7 @@ pub(crate) fn project_plan<'p>(
         page.html.push_str("</script>");
         page.has_inline_script = true;
     }
-    if plan.view_nodes().any(|(site, _)| {
-        props::literal(plan, site, PropId::AccessibilityRole).as_deref() == Some("tooltip")
-            && props::literal(plan, site, PropId::Popover).as_deref() == Some("manual")
-    }) {
-        plan.facts.tooltips.publish(plan, &mut page);
-    }
+    crate::tooltip::publish(plan, &mut page);
     page.press_haptic = plan.facts.emitted_press_haptic.get();
     if page.press_haptic && context.census.embed.is_none() {
         crate::press_haptic::publish(&mut page);

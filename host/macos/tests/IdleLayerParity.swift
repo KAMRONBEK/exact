@@ -144,7 +144,7 @@ protocol MacAccessibilityLeaf: AnyObject {
   var axHidden: Bool { get set }
 }
 
-typealias MacChoiceBox = SceneBoxView
+typealias MacInterestControl = SceneBoxView
 
 let macHasTabRanks = false
 let macosHasTypography = false

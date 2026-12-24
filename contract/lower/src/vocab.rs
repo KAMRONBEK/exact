@@ -133,7 +133,7 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
     ),
     (
         "selectionchange",
-        "`text`, plain text `input` or `textarea`",
+        "`text`, plain text `input`, `textarea` or a web `column` with `data-markdown-source`",
     ),
     ("beforeinput", "plain text `input` or `textarea`"),
     ("compositionend", "plain text `input` or `textarea`"),

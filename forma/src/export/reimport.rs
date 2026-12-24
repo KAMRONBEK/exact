@@ -137,6 +137,16 @@ fn reimport_within(
         }
         None => baseline_for(&doc, kept, &fresh, &refuse)?,
     };
+    let file = header(&doc);
+    let curves = header(&base)
+        .filter(|saved| file.is_none_or(|h| h["digest"] == saved["digest"]))
+        .map(|saved| {
+            (
+                file.map_or(&Value::Null, |h| &h["bezierSources"]),
+                &saved["bezierSources"],
+            )
+        })
+        .filter(|(a, b)| a != b);
     let contexts =
         context_map(&base).ok_or_else(|| refuse("the baseline is no Forma export".into()))?;
     let axes = header(&base)
@@ -278,6 +288,29 @@ fn reimport_within(
         if !in_base(name) {
             return refuse("", "not in the export it came from: a new token is added to the design, not by re-import");
         }
+        // Reconstruct the value this file started with before testing
+        // for changes. A tool can leave the loss marker in either mode.
+        let curve = curves.and_then(|(incoming, saved)| {
+            let marked = |tokens: &Lasts, css: &str| {
+                contexts.iter().any(|(c, ..)| {
+                    tokens
+                        .get(c.as_str())
+                        .and_then(|all| all.get(name.as_str()))
+                        .is_some_and(|t| t["$extensions"]["exact"]["lossy"] == css)
+                })
+            };
+            let linear = || json!(crate::export_kinds::LINEAR);
+            match (incoming[name].as_str(), saved[name].as_str()) {
+                (None, Some(css)) if file.is_some() || marked(&their, css) => Some(linear()),
+                (Some(css), None)
+                    if marked(&our, css) && same(value(&our, &first, name)?, &linear()) =>
+                {
+                    Some(json!(crate::export_kinds::bezier(css)?))
+                }
+                _ => None,
+            }
+        });
+        let original = |c: &str| curve.as_ref().or_else(|| value(&our, c, name));
         let mut missing_count = 0usize;
         let mut first_missing: Option<&str> = None;
         let mut any_changed = false;
@@ -289,7 +322,7 @@ fn reimport_within(
                     first_missing = Some(c.as_str());
                 }
             } else if !any_changed {
-                let ov = value(&our, c, name);
+                let ov = original(c);
                 if !matches!((tv, ov), (Some(a), Some(b)) if same(a, b)) {
                     any_changed = true;
                 }
@@ -315,7 +348,7 @@ fn reimport_within(
         let moved: std::collections::HashSet<&str> = contexts
             .iter()
             .map(|(c, ..)| c.as_str())
-            .filter(|c| !matches!((value(&their, c, name), value(&our, c, name)), (Some(a), Some(b)) if same(a, b)))
+            .filter(|c| !matches!((value(&their, c, name), original(c)), (Some(a), Some(b)) if same(a, b)))
             .collect();
         let changed = |context: &str| moved.contains(context);
         // The design's own spelling: exactly, or a role's row in any case.

@@ -59,6 +59,8 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
         ),
         (plan.localized, "exact_localized"),
         (markdown, "exact_apple_markdown"),
+        (plan.interest, "exact_interest"),
+        (plan.interest, "exact_invokers"),
         (plan.geometry_observers, "exact_geometry_observers"),
         (plan.button_hints, "exact_advisory"),
     ]));
@@ -86,6 +88,7 @@ pub fn build_target_origin_archive_with_options(
             (plan.appkit_host, "-mac"),
             (flags.contains(&"exact_mac_type_select"), "-type-select"),
             (plan.localized, "-localized"),
+            (plan.interest, "-interest"),
             (plan.geometry_observers, "-geometry"),
             (plan.button_hints, "-advisory"),
             (plan.debug_info, "-dbg"),

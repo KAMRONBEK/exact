@@ -2589,6 +2589,16 @@
       "name": "Invocation",
       "rows": "invocations",
       "feature": "native",
+      "interest_commands": [0, 6],
+      "interest_fields": [
+        [
+          "interest",
+          "u32"
+        ]
+      ],
+      "rules": {
+        "interest": "The optional AppKit field names a mounted tooltip. Zero means none. Command zero leaves activation to the control."
+      },
       "presented": true,
       "key": [
         "node"

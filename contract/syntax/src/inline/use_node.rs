@@ -1271,23 +1271,30 @@ impl File {
     }
 }
 
-// A cycle of components passing children to each other draws nothing unless
-// another path reaches a placeholder. Start from the components that draw one
-// directly, then follow forwarding through uses.
 fn renderers(file: &File, children_only: bool) -> BTreeSet<&str> {
-    let mut rendered = BTreeSet::new();
+    slot_components(file, |view, rendered| {
+        renders_fill(view, rendered, children_only)
+    })
+}
+
+/// The slot components whose views pass `includes`, which reads the set found so far.
+///
+/// A cycle of components passing children to each other passes only if another path does.
+/// Start from the components that pass directly, then follow forwarding through uses.
+pub(super) fn slot_components(
+    file: &File,
+    includes: impl Fn(&[Node], &BTreeSet<&str>) -> bool,
+) -> BTreeSet<&str> {
+    let mut found = BTreeSet::new();
     loop {
-        let before = rendered.len();
-        for c in &file.components {
-            if c.slot
-                && !rendered.contains(c.name.as_str())
-                && renders_fill(&c.view, &rendered, children_only)
-            {
-                rendered.insert(c.name.as_str());
+        let before = found.len();
+        for c in file.components.iter().filter(|c| c.slot) {
+            if !found.contains(c.name.as_str()) && includes(&c.view, &found) {
+                found.insert(c.name.as_str());
             }
         }
-        if rendered.len() == before {
-            return rendered;
+        if found.len() == before {
+            return found;
         }
     }
 }

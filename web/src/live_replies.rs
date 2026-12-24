@@ -8,10 +8,11 @@ use exact_plan::{ActionsId, Code, Opcode, ResourcesId, StrId};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 #[cfg(test)]
-pub(crate) const AUTHOR_OPTIONS: [&str; 5] = [
+pub(crate) const AUTHOR_OPTIONS: [&str; 6] = [
     "links",
     "paragraphs",
     "preview",
+    "source",
     "source-selection",
     "tables",
 ];
@@ -239,7 +240,11 @@ pub fn editor(plan: &Plan, site: usize, tag: &str, attrs: &mut Vec<String>) -> S
 
 pub fn content(plan: &Plan, site: usize, text: String) -> String {
     if plan.facts.replies.sites.contains(&site) {
-        format!("reader:true,text:{text}")
+        let mapped = !plan.facts.replies.editor && crate::markup::preview_paragraph(plan, site);
+        format!(
+            "reader:true,{}text:{text}",
+            crate::control_emission::pick(mapped, "mapped:true,")
+        )
     } else {
         format!("text:{text}")
     }
@@ -274,6 +279,11 @@ pub fn emit(plan: &Plan, census: &mut Census, js: &mut String) {
         js.push_str(include_str!("event_stream.js"));
     }
     if replies.editor || !replies.sites.is_empty() {
+        let preview = replies
+            .sites
+            .iter()
+            .any(|&site| crate::markup::preview_paragraph(plan, site));
+        let mapped = preview && !replies.editor;
         let module: &[u8] = if replies.editor {
             let select = |source| crate::routes::select_template(source, "atoms", replies.atoms);
             if replies.styled || replies.atoms {
@@ -295,6 +305,8 @@ pub fn emit(plan: &Plan, census: &mut Census, js: &mut String) {
             } else {
                 include_bytes!(concat!(env!("OUT_DIR"), "/editor.wasm"))
             }
+        } else if mapped {
+            include_bytes!(concat!(env!("OUT_DIR"), "/mapped.wasm"))
         } else {
             include_bytes!(concat!(env!("OUT_DIR"), "/reader.wasm"))
         };
@@ -303,6 +315,9 @@ pub fn emit(plan: &Plan, census: &mut Census, js: &mut String) {
             "editor",
             replies.editor,
         );
+        let reader = crate::routes::select_template(&reader, "preview", preview);
+        let reader = crate::routes::select_template(&reader, "mapped", mapped);
+        let reader = crate::routes::select_template(&reader, "ranges", mapped || replies.editor);
         js.push_str(&reader.replace(
             "/*reader*/",
             &base64::engine::general_purpose::STANDARD.encode(module),

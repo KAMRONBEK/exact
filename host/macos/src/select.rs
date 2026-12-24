@@ -54,6 +54,7 @@ macro_rules! selection_flags {
             pub reader_messages: Vec<usize>,
             pub reader_closes: Vec<usize>,
             pub launch: Vec<String>,
+            pub tooltip_delays: [Option<u16>; 2],
             pub(crate) world_selector: String,
             pub captured: Option<CapturedInputs>,
             $(pub $flag: bool,)*
@@ -101,6 +102,7 @@ macro_rules! selection_flags {
                     reader_closes: crate::reader::listeners($plan, Close),
                     worker_font_weights: worker_font_weights($plan),
                     launch: $config.launch.clone(),
+                    tooltip_delays: $config.tooltip_delays,
                     world_selector: exact_apple_tool::build::world_surface_selector($plan, "world"),
                     ..Self::default()
                 };
@@ -144,6 +146,7 @@ macro_rules! selection_flags {
                 add("captured_shown", self.captured.is_some_and(|c| c.shown));
                 add("store", mac_store.is_some() || mac_store_package.is_some() || !mac_store_sources.is_empty());
                 add("launch", !self.launch.is_empty());
+                add("tooltip_delays", self.archive_plan.interest && self.tooltip_delays != [None; 2]);
                 add("route_heights", !self.route_heights.is_empty());
                 add("reader", !self.reader_loads.is_empty() || !self.reader_navigations.is_empty()
                     || !self.reader_messages.is_empty() || !self.reader_closes.is_empty());
@@ -195,6 +198,7 @@ selection_flags! {
         shortcut_rows: false,
         button_hints: false,
         invokers: true,
+        interest: true [input] from selection::native_property(plan, &[PropId::Interestfor]),
         arrangement: false,
         hatches: false,
         key_routes: false,
@@ -482,7 +486,11 @@ pub(crate) fn select_with_modules(
     let context_popover = has_prop(PropId::ContextPopover);
     use exact_plan::EventKind::*;
     s.context_menus = context_popover || handles(plan, &[Contextmenu]);
-    s.dialogs = selection::alerts(plan) || s.dialog_commands || s.toggle_events || context_popover;
+    s.dialogs = selection::alerts(plan)
+        || s.dialog_commands
+        || s.toggle_events
+        || context_popover
+        || s.archive_plan.interest;
     s.dialog_sheets = s.dialogs && selection::dialog_sheet(plan);
     s.prompt_fields = s.dialogs && s.field && selection::prompt_fields(plan);
     (s.layout_transitions, s.transitions, s.transform) = selection::appkit::motion(plan);
