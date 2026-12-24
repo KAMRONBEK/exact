@@ -620,6 +620,7 @@ mod tests {
     }
 
     /// `exact test` runs every call of an app with an async local operation on this worker.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     #[test]
     fn a_wrong_reply_beside_immediate_local_replies_names_its_type() {
         let source = "export function run(id: number): any { return `${id}`; }

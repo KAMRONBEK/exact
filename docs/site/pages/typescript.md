@@ -147,7 +147,7 @@ A function fails by throwing, or by rejecting its promise. The failure's `code` 
 
 Read the code with `failure(saved).code`, inside a `match` as in the example.
 
-An answer that does not have the declared type fails the call with the code `"error"`. In ibex the failure's `message` names the value and the type it found, as in `rows[1].price: expected a number, got a string`.
+An answer that does not have the declared type fails the call too. In ibex the code is `"error"`, and the `message` names the place, the declared type and the type found there, as in `rows[1].price: expected a number, got a string`. On the web the code is `"shape"`.
 
 ## Wait for a promise
 
