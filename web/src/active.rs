@@ -334,6 +334,12 @@ impl Active {
         binding: &exact_plan::BindingsRow,
     ) -> Option<()> {
         let (prop, value) = self.binding(plan, &plan.node(site), binding).ok()??;
+        // Direct bindings run after the slot writes. Escaping can still refuse the edit.
+        let mut helpers = Default::default();
+        value.helpers(&mut helpers);
+        if helpers.has(crate::expr::Helper::EscapeHtml) {
+            return None;
+        }
         self.bindings.insert((site.0, prop), value);
         Some(())
     }
@@ -384,7 +390,8 @@ impl Active {
         else {
             return Err(
                 "active binding beyond text, input value, image source or alt, preview source, \
-                 refreshing, dialog aria-label or title, aria-invalid, or aria-pressed"
+                 refreshing, dialog aria-label or title, aria-invalid, aria-pressed, \
+                 or head title, description or robots"
                     .into(),
             );
         };

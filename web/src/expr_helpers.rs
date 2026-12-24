@@ -194,7 +194,7 @@ impl Helpers {
         self.with(Helper::Range)
     }
 
-    fn has(self, helper: Helper) -> bool {
+    pub(crate) fn has(self, helper: Helper) -> bool {
         self.bits & (1 << helper as u8) != 0
     }
 

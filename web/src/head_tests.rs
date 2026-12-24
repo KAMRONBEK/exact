@@ -278,19 +278,10 @@ fn head_urls_follow_the_web_url_rules_before_publication() {
 }
 
 fn publish_head(source: &str, fragment: Option<&str>) -> tempfile::TempDir {
-    let dir = tempfile::tempdir().unwrap();
-    fs::write(
-        dir.path().join("app.json"),
-        include_str!("../../apps/hello/app.json"),
-    )
-    .unwrap();
-    fs::write(dir.path().join("app.contract"), source).unwrap();
-    let result = crate::build_unmeasured(&crate::Build {
-        app: dir.path().into(),
-        out: dir.path().join("site"),
-        development: false,
-        fragment: fragment.map(str::to_owned),
-    });
+    let (dir, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    request.fragment = fragment.map(str::to_owned);
+    let result = crate::build_unmeasured(&request);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     dir
 }
@@ -336,6 +327,8 @@ fn standalone_pages_update_a_changing_head() {
     let source = include_str!("../tests/standalone-head.contract");
     assert!(publish(source, None).contains("if(parent===r)documentHead();"));
     let lone = include_str!("../tests/counter-head.contract");
+    let formatted = lone.replace("`Count ${count}`", "count.toFixed(1)");
+    assert!(publish(&formatted, None).contains("if(parent===r)documentHead();"));
     for app in [lone, &format!("{ROUTES}{lone}")] {
         let html = publish(app, None);
         assert!(html.contains("document.head"), "missing the title update");
@@ -358,4 +351,18 @@ fn standalone_pages_update_a_changing_head() {
         mounted(&fixed),
         "a mounted fragment pays nothing for a head it never writes"
     );
+}
+
+#[test]
+fn embedded_counters_leave_the_host_head_alone() {
+    let embed = |source: &str| {
+        let (_dir, mut request) = crate::regressions_tests::fixture(source);
+        request.development = false;
+        let result = crate::build_embed(&request, &Default::default());
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        fs::read_to_string(request.out.join("index.js")).unwrap()
+    };
+    let lone = include_str!("../tests/counter-head.contract");
+    assert_eq!(embed(lone), embed(&lone.replace("Count ${count}", "Count")));
+    assert!(!embed(include_str!("../tests/standalone-head.contract")).contains("documentHead"));
 }

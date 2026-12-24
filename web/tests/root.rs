@@ -373,6 +373,7 @@ fn root_document_head_cases() {
     let routes = "routes nav:\n  home \"/\" render=build\n  about \"/about\" render=build\n\n";
     let routed = format!("{routes}{source}");
     let counter = include_str!("counter-head.contract");
+    let formatted = counter.replace("`Count ${count}`", "count.toFixed(1)");
     let derived = counter
         .replace("  view:", "  derive label = `Count ${count}`\n  view:")
         .replace(
@@ -385,18 +386,10 @@ fn root_document_head_cases() {
         ("development", source, true),
         ("routed", &routed, false),
         ("counter", counter, false),
+        ("formatted", &formatted, false),
         ("derived", &derived, false),
     ];
-    let standalone = cases.map(|(name, source, development)| {
-        let entry = dir.path().join("app.contract");
-        std::fs::write(&entry, source).unwrap();
-        let plan = contract::compile_path(&entry).unwrap();
-        let mut runner = core_engine::TestRunner::boot(plan, (), Default::default(), "/").unwrap();
-        let mut presses = vec![frame(&runner, "/", false)];
-        for _ in 0..2 {
-            press_change(&mut runner);
-            presses.push(frame(&runner, "/", true));
-        }
+    let publish = |name: &str, development| {
         let out = dir.path().join(name);
         let built = exact_static_web::build_unmeasured(&exact_static_web::Build {
             app: dir.path().into(),
@@ -405,15 +398,43 @@ fn root_document_head_cases() {
             fragment: None,
         });
         assert_eq!(built.exit_code, 0, "{:?}", built.findings);
-        let html = std::fs::read_to_string(out.join("index.html")).unwrap();
+        std::fs::read_to_string(out.join("index.html")).unwrap()
+    };
+    let entry = dir.path().join("app.contract");
+    let standalone = cases.map(|(name, source, development)| {
+        std::fs::write(&entry, source).unwrap();
+        let plan = contract::compile_path(&entry).unwrap();
+        let mut runner = core_engine::TestRunner::boot(plan, (), Default::default(), "/").unwrap();
+        let mut presses = vec![frame(&runner, "/", false)];
+        for _ in 0..2 {
+            press_change(&mut runner);
+            presses.push(frame(&runner, "/", true));
+        }
+        let html = publish(name, development);
         serde_json::json!({"name": name, "html": html, "presses": presses})
     });
+    std::fs::write(
+        &entry,
+        r#"component App:
+  state s = "ok"
+  action edit(value: string):
+    s = value
+  view:
+    main:
+      head title=escapeHtml(s)
+      input aria-label="Title" input=edit value=s
+      text s testId="echo"
+"#,
+    )
+    .unwrap();
+    let editor = publish("editor", false);
     if let Ok(path) = std::env::var("EXACT_ROOT_HEAD") {
         let data = serde_json::json!({
             "pages": pages,
             "frames": frames,
             "embedded": fragment,
             "standalone": standalone,
+            "editor": editor,
         });
         std::fs::write(path, serde_json::to_vec(&data).unwrap()).unwrap();
     }

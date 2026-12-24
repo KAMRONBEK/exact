@@ -186,6 +186,7 @@ test('document head follows runner depth, order, navigation and removal in Chrom
     for (const example of data.standalone) await comparePresses(example);
     for (const [name, write] of [
       ['release', 'if(parent===r)documentHead();'],
+      ['formatted', 'if(parent===r)documentHead();'],
       ['counter', 'n.text=v'],
     ]) {
       const example = data.standalone.find(entry => entry.name === name);
@@ -193,7 +194,25 @@ test('document head follows runner depth, order, navigation and removal in Chrom
       expect(html).not.toBe(example.html);
       await expect(comparePresses({...example, html})).rejects.toThrow(`${name} press 1`);
     }
-    console.info('head: 6 navigation checkpoints, 4 cold documents, 15 standalone checkpoints and an embedded mount');
+    // Lower the helper's byte limit so one ampersand fits and two exceed it.
+    const editor = data.editor.replace(/\$htmlLimit=\d+/, '$htmlLimit=5');
+    expect(editor).not.toBe(data.editor);
+    mutate = () => editor;
+    await page(async p => {
+      await p.call('Page.navigate', {url: server.url.href});
+      await fixtureReady(p, 'title editor', "document.readyState==='complete'&&!!document.querySelector('input')");
+      const edits = await p.evaluate(`(() => {
+        const field = document.querySelector('input'), errors = [];
+        window.addEventListener('error', event => errors.push(event.message));
+        return ['&', '&&', 'next'].map(value => {
+          field.value = value;
+          field.dispatchEvent(new Event('input', {bubbles: true}));
+          return [field.value, document.title, document.querySelector('[data-testid=echo]').textContent, errors.slice()];
+        });
+      })()`);
+      expect(edits).toEqual([['&', '&amp;', '&', []], ['&', '&amp;', '&', []], ['next', 'next', 'next', []]]);
+    });
+    console.info('head: 6 navigation checkpoints, 4 cold documents, 18 standalone checkpoints, 3 edits and an embedded mount');
   }finally{await browser?.close();server?.stop(true);rmSync(dir,{recursive:true,force:true});}
 },120000);
 
