@@ -729,6 +729,22 @@ fn package_refusal(
         ))])
 }
 
+/// Why `delivery.sh` leaves the app's `delivery.json` out of an APK.
+fn no_android_updates(app: &Path) -> Option<String> {
+    let bytes = std::fs::read(app.join("delivery.json")).ok()?;
+    let file: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    match file["target"].as_str() {
+        Some(target) if target != "android-arm64" => {
+            Some(format!("The file is for {target}, not android-arm64"))
+        }
+        _ if cfg!(windows) => Some("A Windows build has no Android update library".into()),
+        _ if std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() => {
+            Some("Only a source checkout has the Android update library".into())
+        }
+        _ => None,
+    }
+}
+
 fn build_mobile(
     request: &Request,
     platform: ReleasePlatform,
@@ -784,14 +800,11 @@ fn build_mobile(
         }
     }
     let (mut check, _) = super::check::check_source(request, "app.contract", false, None);
-    if !ios && request.cwd.join("delivery.json").is_file() {
-        check.findings.push(
-            Diagnostic::new(
-                ids::CHECK_WARNING,
-                "The Android hybrid builder omits delivery.json, so this build cannot receive signed updates. See toolchain/guides/app.md.",
-            )
-            .actual("delivery.json"),
-        );
+    if let Some(reason) = (!ios).then(|| no_android_updates(&request.cwd)).flatten() {
+        let message = format!("{reason}, so the APK leaves out delivery.json and cannot receive signed updates. See toolchain/guides/app.md.");
+        check
+            .findings
+            .push(Diagnostic::new(ids::CHECK_WARNING, message).actual("delivery.json"));
     }
     if Verdict::of(&check.findings, request.flag("strict")) != Verdict::Pass {
         return Outcome::refused(check.findings);

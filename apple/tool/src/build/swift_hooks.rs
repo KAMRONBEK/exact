@@ -1,4 +1,4 @@
-use super::SwiftFiles;
+use super::{Options, SwiftFiles};
 use crate::selection;
 use exact_schema::PropId;
 use std::fmt::Write;
@@ -555,6 +555,51 @@ pub(super) fn launch_hooks(
 }
 
 impl SwiftHooks {
+    /// Link the checks that a fixture app names. Answer whether it checks accessibility.
+    pub(super) fn select_fixtures(
+        &mut self,
+        app: &str,
+        options: Options,
+        is_resident: bool,
+    ) -> bool {
+        let Options {
+            simulator,
+            development,
+            ..
+        } = options;
+        self.appearance_acceptance = (development || simulator) && app == "apple-appearance";
+        let accessibility_fixture = matches!(
+            app,
+            "product-tabs" | "hidden-row-access" | "inline-access" | "tab-hints" | "editor-hints"
+        );
+        self.notes_acceptance = development && app == "notes" && !is_resident;
+        self.captured_input_acceptance = simulator
+            && matches!(
+                app,
+                "apple-list-captured-inputs" | "apple-image-captured-inputs"
+            )
+            && !is_resident;
+        self.list_acceptance = (app == "apple-list-captured-inputs"
+            || (development || simulator) && matches!(app, "apple-list" | "apple-list-loopback"))
+            && !is_resident;
+        self.navigation_acceptance = simulator
+            && (matches!(app, "apple-navigation" | "navigation-inset-work")
+                || app.starts_with("navigation-late-scroll-"));
+        self.scene_admission_acceptance = simulator && app == "scene-admission";
+        self.nested_paging_fixture = simulator
+            && matches!(
+                app,
+                "nested-paging" | "nested-paging-direct" | "nested-paging-placements"
+            );
+        self.nav_pop_acceptance =
+            simulator && (app == "phase-urls" || app.starts_with("phase-urls-"));
+        self.native_callback_acceptance =
+            simulator && (app == "native-callbacks" || app.starts_with("native-callbacks-"));
+        self.tabs_acceptance = development && app == "apple-tabs";
+        self.alerts_acceptance = (development || simulator) && app == "apple-alerts";
+        accessibility_fixture
+    }
+
     fn acceptance_suites(&self) -> impl Iterator<Item = &'static str> {
         macro_rules! suites {
             ($($flag:ident, $name:literal, $class:literal;)+) => {

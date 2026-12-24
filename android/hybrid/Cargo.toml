@@ -62,6 +62,7 @@ exact-core-link = { path = "../../engine/core-link" }
 exact-vector = { path = "../../vector" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 serde_json = "1"
+tempfile = "3"
 
 # The `android-hybrid-build-script` units run this target. It starts hundreds of processes, so a plain
 # `cargo test` leaves it out.

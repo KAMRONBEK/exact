@@ -95,14 +95,20 @@ esac
 printf '%s\n' "$has_pan" "$f" "$rustflags""#,
         &script[start..start + end]
     );
-    for product in [false, true] {
+    // A release with signed updates takes other plans, so it links what a preview links.
+    for (profile, delivery, product) in [
+        ("host-dev", "0", false),
+        ("release", "0", true),
+        ("release", "1", false),
+    ] {
         for (pan, scheme) in [(false, false), (false, true), (true, false), (true, true)] {
             let bit = |value: bool| if value { "1" } else { "0" };
             let out = Command::new("sh")
                 .args(["-eu", "-c", &select])
                 .env("stage", ".")
                 .env("use_core", "1")
-                .env("profile", if product { "release" } else { "host-dev" })
+                .env("profile", profile)
+                .env("has_delivery", delivery)
                 .env("has_native_views", "1")
                 .env("has_local_calls", "0")
                 .env("has_ibc", "0")
@@ -226,6 +232,9 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         Some("Stub.kt"),
         &mut full_kt,
     );
+    // tests/updates.rs compiles the host with updates.
+    full_kt.retain(|path| !path.parent().is_some_and(|dir| dir.ends_with("delivery")));
+    full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/DeliveryStub.kt"));
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/ExactProtocolStub.kt"));
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/ExactControlsStub.kt"));
     full_kt.push(root.join("modules/packages/clipboard/android/ClipboardText.kt"));

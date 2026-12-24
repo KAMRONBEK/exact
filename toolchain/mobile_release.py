@@ -19,6 +19,7 @@ from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED
 
 BUNDLETOOL = "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29"
 LIB = "lib/arm64-v8a/libexact_android.so"
+UPDATES = "lib/arm64-v8a/libexact_delivery.so"
 SURFACE = "lib/arm64-v8a/libexact_surface.so"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 DOMAINS = "com.apple.developer.associated-domains"
@@ -227,8 +228,9 @@ def elf(data, symbols):
     return note[16:].hex(), digest(content[b".text"])
 
 
-def android_libraries(world):
-    return {"native": LIB, "surface": SURFACE} if world else {"native": LIB}
+def android_libraries(world, updates):
+    optional = [("surface", SURFACE, world), ("updates", UPDATES, updates)]
+    return {"native": LIB} | {key: lib for key, lib, used in optional if used}
 
 
 def symbol_path(lib):
@@ -238,7 +240,7 @@ def symbol_path(lib):
 def android_input(root, world):
     base = root / "base.zip"
     names = members(base)
-    libraries = android_libraries(world)
+    libraries = android_libraries(world, "assets/delivery.json" in names)
     required = {"manifest/AndroidManifest.xml", "resources.pb", "assets/app.plan", "dex/classes.dex",
                 *libraries.values()}
     if world:
@@ -248,6 +250,8 @@ def android_input(root, world):
     # The compiler omits the launch manifest for plans without launch requests.
     if "assets/launch.exls" in names:
         required.add("assets/launch.exls")
+    if "updates" in libraries:
+        required.update({"assets/delivery.json", "assets/delivery-assets.json"})
     missing = required - names
     check(not missing, f"base module lacks {', '.join(sorted(missing))}")
     for name in names - required:
@@ -269,6 +273,38 @@ def android_input(root, world):
                   f"native symbol mismatch for {lib}")
             result[key] = identity[0]
         return result
+
+
+def takes_updates(app):
+    """An app has one delivery.json, which can be for its iOS build."""
+    path = app / "delivery.json"
+    return path.is_file() and json.loads(path.read_bytes()).get("target") == "android-arm64"
+
+
+def check_updates(base, own):
+    """The bundle holds the app's own delivery.json, and names the files of the plan it carries."""
+    with ZipFile(base) as z:
+        packaged = json.loads(z.read("assets/delivery.json"))
+        embedded = json.loads(z.read("assets/delivery-assets.json"))
+        names = [n for n in ("app.plan", "app.ibc", "vectors.bin") if "assets/" + n in z.namelist()]
+        files = {n: z.read("assets/" + n) for n in names}
+    digests = {n: {"sha256": list(hashlib.sha256(d).digest()), "bytes": len(d)} for n, d in files.items()}
+    check(embedded == digests, "delivery-assets.json does not name the bundle's plan files")
+    # The build writes these two. It also writes the defaults of the fields that the app leaves out.
+    linked, built = "linked_capabilities", "embedded_bundle_id"
+    plan = {"host.android.v1.plan:" + ("" if n == "app.plan" else n + "#") + digest(d) for n, d in files.items()}
+    check({"host.android.v1", *plan, *own.get(linked, [])} <= set(packaged.get(linked, [])),
+          "the bundle's delivery.json does not list the app's host features and plan files")
+    check(re.fullmatch("[0-9a-f]{64}", str(packaged.get(built))), "the bundle's delivery.json does not name its build")
+    check(str(packaged.get("origin")).startswith("https://"), "the bundle takes updates without https")
+    defaults = {"grants": [], "targets_seq_floor": 0, "time_floor": 0}
+
+    def field(source, key):
+        value = source.get(key, defaults.get(key))
+        return sorted(value) if isinstance(value, list) else value
+
+    for key in sorted((own.keys() | packaged.keys()) - {linked, built}):
+        check(field(own, key) == field(packaged, key), f"{key} in the bundle's delivery.json is not the app's")
 
 
 def android_manifest(xml, meta):
@@ -294,17 +330,23 @@ def android_manifest(xml, meta):
             and int(feature.get(ANDROID + "version", "0"), 0) == 0x401000
             for feature in manifest.findall("uses-feature")),
             "Require Vulkan 1.1 for the world renderer.")
+    if "updates" in meta:
+        check(app.get(ANDROID + "name") == "exact.android.ExactDeliveryApplication",
+              "Rebuild the Play base module. Its manifest does not start the update client.")
 
 
 def android_product(root, meta):
     files = set(meta["files"])
     world = meta.get("world")
-    required = {"base.zip", *(symbol_path(lib) for lib in android_libraries(world).values())}
+    required = {"base.zip", *(symbol_path(lib) for lib in android_libraries(world, "updates" in meta).values())}
     check(required <= files, "expected base.zip and arm64 symbols")
     reject_extra_files(files - required - {"symbols/mapping.txt"})
     check("-" not in meta["id"], "invalid Android application ID")
     measured = android_input(root, world)
-    check(all(meta[key] == value for key, value in measured.items()), "worker plan or native mismatch")
+    claimed = {key: meta[key] for key in ("plan", "native", "surface", "updates") if key in meta}
+    check(claimed == measured, "worker plan or native mismatch")
+    if "updates" in meta:
+        check_updates(root / "base.zip", meta["delivery"])
 
 
 # A certificate listing cannot establish that the effective key password works.
@@ -382,7 +424,7 @@ def sign_android(root, meta, work, out):
             if name.startswith(("assets/", "lib/", "dex/")):
                 check(before.read(name) == after.read("base/" + name), "bundle payload changed")
     with ZipFile(out / "symbols.zip", "x", ZIP_DEFLATED) as archive:
-        for lib in android_libraries(meta.get("world")).values():
+        for lib in android_libraries(meta.get("world"), "updates" in meta).values():
             archive.write(root / symbol_path(lib), lib.removeprefix("lib/"))
     mapping = root / "symbols/mapping.txt"
     if mapping.exists():
@@ -755,11 +797,15 @@ def approve(app, root, approval, platform, version, build):
         check(world == meta.get("world"), "worker world differs from app.json")
         if world:
             fields.update({"world", "surface"})
+        if takes_updates(app):
+            fields.add("updates")
     check(set(meta) == fields and re.fullmatch(r"[0-9a-f]{40}", meta["compiler"])
           and re.fullmatch(r"[0-9a-f]{64}", meta["plan"]), "invalid worker metadata")
     check(meta["rehearsal"] or not meta["id"].startswith("com.example."),
           "example IDs require a rehearsal")
     if platform == "android":
+        if "updates" in meta:
+            meta["delivery"] = json.loads((app / "delivery.json").read_bytes())
         android = config.get("host", {}).get("android", {})
         if "minSdkVersion" in android:
             minimum = android["minSdkVersion"]

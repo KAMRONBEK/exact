@@ -89,3 +89,21 @@ pub(super) fn list_fixtures(app_dir: &Path) -> Result<String> {
 pub fn build_scroll_only_automation_seed(app: &str, source: &Path) -> Result<Product> {
     Options::release(true).link_standalone(app, source, BuildAction::LinkScrollOnlyAutomationSeed)
 }
+
+pub(super) trait SwiftFiles {
+    fn swift(&mut self, enabled: bool, source: &str);
+    fn group(&mut self, directory: &str, files: &[&str]);
+}
+
+impl SwiftFiles for Vec<PathBuf> {
+    fn swift(&mut self, enabled: bool, source: &str) {
+        if enabled {
+            self.push(root().join(format!("apple/{source}.swift")));
+        }
+    }
+
+    fn group(&mut self, directory: &str, files: &[&str]) {
+        let base = root().join("apple").join(directory);
+        self.extend(files.iter().map(|name| base.join(format!("{name}.swift"))));
+    }
+}

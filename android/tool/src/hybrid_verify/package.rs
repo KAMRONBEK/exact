@@ -246,7 +246,7 @@ fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
          ExactPickerHostStubKt CaretStubKt CompositionStubKt FieldLengthStubKt FieldCommandsStubKt ProgressStubKt ChildOrderStubKt MaterialBackdropStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
         FieldSchemeStubKt ExactDynamicPaletteStubKt
          ExactLocalCallsStubKt ExactWallClockStubKt PreferredLanguagesStubKt OffsetWakeStubKt ExactPageStubKt WindowSchemeStubKt MotionPreferenceStubKt KeyboardMotionStubKt
-         ExactNativeViewHostStubKt GrowingFieldStubKt InputEditTextStubKt"
+         ExactNativeViewHostStubKt GrowingFieldStubKt InputEditTextStubKt DeliveryStubKt"
         .split_whitespace()
         .chain(placement.then_some("PlacementStub"))
         .chain(placement.then_some("PlacementNative"))

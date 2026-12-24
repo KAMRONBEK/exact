@@ -1,6 +1,6 @@
 --- a/delivery/src/boot.rs
 +++ b/delivery/src/boot.rs
-@@ -470,7 +470,7 @@
+@@ -485,7 +485,7 @@
                  return Err(SuspendError { error, generation });
              }
          }

@@ -1,14 +1,13 @@
 package exact.android
 
-import android.content.res.AssetManager
 import android.graphics.Canvas
 import java.nio.ByteBuffer
 
 /**
  * Zero-cost inline-SVG vector renderer stub compiled into Android APKs with no `<svg>` nodes (`P9`).
  */
-class ExactVectorRenderer(
-    @Suppress("UNUSED_PARAMETER") assets: AssetManager,
+class ExactVectorRenderer internal constructor(
+    @Suppress("UNUSED_PARAMETER") files: ReleaseFiles,
 ) {
     fun attach(@Suppress("UNUSED_PARAMETER") scene: SceneState) {}
     fun clear() {}

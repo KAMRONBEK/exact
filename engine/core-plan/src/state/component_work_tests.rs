@@ -604,3 +604,36 @@ component Key(id: string, hit: action(number)):
         }
     }
 }
+
+#[test]
+fn handlerless_rows_fire_in_mount_order() {
+    let plan = contract::compile(
+        r#"component App:
+  state names = ["z", "a"]
+  view:
+    column:
+      for name in names key=name:
+        Avatar(name=name)
+component Avatar(name: string):
+  state late = false
+  task fallback mount:
+    after(600, show)
+  action show:
+    late = true
+  view:
+    text (late ? name : "-") testId=name
+"#,
+    )
+    .unwrap();
+    let mut live = boot_components(&plan);
+    live.advance(600.).unwrap();
+    live.run_due().unwrap();
+    let text = |id| {
+        live.reader()
+            .get(live.target(id).unwrap())
+            .unwrap()
+            .text
+            .to_owned()
+    };
+    assert_eq!([text("z"), text("a")], ["z", "-"]);
+}

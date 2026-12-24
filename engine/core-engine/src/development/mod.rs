@@ -429,6 +429,15 @@ impl CoreEngine {
                     .unwrap_or_else(|| verdict.fix().into()));
             }
             if fired == TIMER_FIRE_LIMIT {
+                if let Some((name, task, count)) = self
+                    .session
+                    .as_ref()
+                    .and_then(Session::pending_component_timer)
+                {
+                    return Err(format!(
+                        "The clock reached {TIMER_FIRE_LIMIT} fires with `{name}.{task}` still due ({count} mounted instances). Gate the task with `when` or stagger its deadlines."
+                    ));
+                }
                 return Err(format!(
                     "The clock step exceeded the limit of {TIMER_FIRE_LIMIT} timer fires. Split the advance into smaller `clock +N` steps."
                 ));

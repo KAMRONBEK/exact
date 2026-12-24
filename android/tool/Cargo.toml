@@ -17,6 +17,7 @@ exact-loader = { path = "../../loader" }
 exact-pkg-media = { path = "../../modules/packages/media" }
 exact-module-schema = { path = "../../modules/schema" }
 exact-plan = { path = "../../plan" }
+exact-schema = { path = "../../kernel/schema" }
 exact-vector = { path = "../../vector" }
 flate2 = "1"
 libc = "0.2"

@@ -13,6 +13,22 @@ pub(super) fn check_extensions(
     share_target::check(manifest, plan, standalone).map_err(Failure::check)
 }
 
+pub(super) fn development_sites(
+    map: &contract::SourceMap,
+    bytes: &[u8],
+    origin: Option<&origin::Origin>,
+) -> Result<Vec<u8>> {
+    // Opening a collection adds the slot that holds the visible rows.
+    let running;
+    let plan = if let Some(origin) = origin {
+        running = exact_engine_origin::Collecting::running_plan(&origin.envelope)?.encode();
+        &running[..]
+    } else {
+        bytes
+    };
+    Ok(map.development_table(plan, map.compiled_app_root())?)
+}
+
 /// Resolve the ID before linking because the Simulator reads its Keychain
 /// group from the executable even when the bundle has an ad hoc signature.
 pub(super) fn manifest_id(

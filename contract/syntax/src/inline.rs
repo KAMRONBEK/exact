@@ -98,6 +98,8 @@ pub struct Expanded {
     pub root: Component,
     /// Keyed tasks with props substituted for clock analysis. Only their definitions emit timers.
     pub framed_tasks: Vec<crate::ast::Task>,
+    /// Inlined calls whose tasks must be retained on a definition before lowering.
+    pub task_frames: BTreeMap<String, crate::Span>,
     /// At-read instance expressions available for sharing during lowering.
     pub thunks: Vec<Thunk>,
     /// For each of `root.states`, what owns it.
@@ -544,6 +546,7 @@ fn expand_once(
         slot_keys: Vec::new(),
         row: None,
         row_blocked: false,
+        virtual_panel: false,
         binders: Vec::new(),
         first_root: true,
         declared_router: routes::declared_router(file).map(|r| r.slot.as_str()),
@@ -559,6 +562,7 @@ fn expand_once(
         extra_mutations: Vec::new(),
         extra_tasks: Vec::new(),
         framed_tasks: Vec::new(),
+        task_frames: BTreeMap::new(),
         owned: Vec::new(),
         requests: BTreeMap::new(),
         visits: BTreeMap::new(),
@@ -628,6 +632,7 @@ fn expand_once(
     let expanded = Expanded {
         root,
         framed_tasks: ctx.framed_tasks,
+        task_frames: ctx.task_frames,
         thunks: ctx.thunks,
         owners,
         instances: ctx.instances,
@@ -684,6 +689,8 @@ struct Ctx<'a> {
     row: Option<Box<owned::Row>>,
     /// An enclosing list can omit a row while its key is still present.
     row_blocked: bool,
+    /// A virtualized panel has no synthetic arm to mark its lifetime.
+    virtual_panel: bool,
     /// Names bound by enclosing view arms and local declarations.
     binders: Vec<String>,
     /// The first emitted element or region consumes the app's root position.
@@ -711,6 +718,7 @@ struct Ctx<'a> {
     /// Component-owned `task`s lifted into the root (`owned::lift_tasks`).
     extra_tasks: Vec<crate::ast::Task>,
     framed_tasks: Vec<crate::ast::Task>,
+    task_frames: BTreeMap<String, crate::Span>,
     /// The component-owned resources among `extra_resources`.
     owned: Vec<OwnedRow>,
     /// `Expanded::requests`.

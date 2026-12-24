@@ -29,6 +29,7 @@ open class ExactActivity : HapticActivity() {
 
     private val splashExit = SplashExit(presentations::postDelayed, presentations::removeCallbacks) {
         if (!activityDestroyed) window.setBackgroundDrawable(null)
+        releaseShown()
     }
 
     private val results = OwnerResults { presentations.post(it) }
@@ -228,15 +229,16 @@ open class ExactActivity : HapticActivity() {
         )
 
         postBoot {
-            val plan = assets.open("app.plan").use { it.readBytes() }
-            if (owner.isClosed()) return@postBoot false
-            val sharedApp = urlApp(plan, appHost?.sharedAppHandle(plan))
-            appHandle = sharedApp
-            val keptBytes = if (primaryArg && !rootedArg) keptStore.read() else null
-            val h = ExactIbexBoot.createSessionHandle(
-                this@ExactActivity, sharedApp, sidArg, primaryArg, rootedArg, initialUrl, savedNav,
-                plan, keptBytes, initialWindow, bootDark, measurer, waker,
-            )
+            val h = openRelease { plan, start ->
+                if (owner.isClosed()) return@postBoot false
+                val sharedApp = urlApp(plan, appHost?.sharedAppHandle(plan))
+                appHandle = sharedApp
+                val keptBytes = if (primaryArg && !rootedArg) keptStore.read() else null
+                ExactIbexBoot.createSessionHandle(
+                    this@ExactActivity, sharedApp, sidArg, primaryArg, rootedArg, start ?: initialUrl, savedNav,
+                    plan, keptBytes, initialWindow, bootDark, measurer, waker,
+                )
+            }
             if (EXACT_OPEN_URL) check(h != 0L) { "Could not open the URL app session" }
             if (h != 0L) {
                 if (owner.isClosed()) {
@@ -244,7 +246,8 @@ open class ExactActivity : HapticActivity() {
                     return@postBoot false
                 }
                 if (LIST_PLACEMENT) PlacementNative.scale(h, windowInsets.density)
-                sized = initialWindow
+                // `run` keeps the captures in the order of their first use, which R8 packs best.
+                run { sized = initialWindow }
                 // Before the first revision is taken: a plan without cover is laid out in the safe area.
                 syncViewportFit(h)
                 themeState.applyToSession(h)
@@ -271,7 +274,7 @@ open class ExactActivity : HapticActivity() {
                     }
                 }
                 sessionHandle = h
-                reserved.join()
+                run { reserved.join() }
                 drainOwner()
                 preloadCache.finishLaunch()
             }
@@ -283,7 +286,7 @@ open class ExactActivity : HapticActivity() {
         }
         if (IMAGE_SIZES) images.bindImageSizes(scene, owner, { sessionHandle }, ::drainOwnerAndNotifyUi)
         if (IMAGE_EVENTS) images.bindImageEvents(scene, owner, { sessionHandle }, ::nowMs, ::drainOwnerAndNotifyUi)
-        val vectors = ExactVectorRenderer(assets).also { it.attach(scene) }
+        val vectors = ExactVectorRenderer(releaseFiles()).also { it.attach(scene) }
 
         rootLayout = if (EXACT_VIDEO_CONTROLS_ENABLED) {
             object : FieldScrollLayout(this) {
@@ -1375,10 +1378,7 @@ open class ExactActivity : HapticActivity() {
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.syncNativeViewHost()
     }
 
-    /**
-     * Synchronize only live editable nodes (`O(#editable * depth)`) via `ExactFieldHost`
-     * (`LLP 1246.000` D4).
-     */
+    /** Synchronize only live editable nodes, in `O(#editable * depth)` (`LLP 1246.000` D4). */
     private fun syncNativeFields() {
         if (::fieldHost.isInitialized) {
             fieldHost.sync(darkMode)

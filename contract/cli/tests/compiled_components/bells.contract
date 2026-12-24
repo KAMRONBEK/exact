@@ -1,0 +1,13 @@
+component App:
+  view:
+    column:
+      for id in range(200) key=id:
+        Bell()
+component Bell:
+  state rang = false
+  action ring:
+    rang = true
+  task bell mount:
+    after(100, ring)
+  view:
+    text (rang ? "yes" : "no") testId="bell"

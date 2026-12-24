@@ -580,10 +580,10 @@ component App
 
 - Store `performanceNow()` in state. A derive does not update as time passes.
   Missed ticks fire once on resume. In tests, advance time with `clock +N`.
-- Each child use gets its own timer. A new key in `Card() key=x` restarts the child's
-  state and timers. An `if` or view `match` arm stops an unkeyed child's timer while
-  hidden and keeps its state. In a `for` row, an optional `match` arm, a tab panel or
-  a route screen, keep the task in the root.
+- A new key in `Card() key=x` restarts state and timers. A keyed `for` row keeps
+  a stateful child's timers when it moves. Omit scheduling options in rows.
+  Hiding an unkeyed child with `if` or view `match` stops its timer but keeps
+  its state. Keep tasks outside option arms, tabs and routes.
 
 More: docs/recipes/timers.md, docs/recipes/timer-in-a-component.md
 

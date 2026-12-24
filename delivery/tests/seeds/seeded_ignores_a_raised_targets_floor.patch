@@ -1,0 +1,11 @@
+--- a/delivery/src/store.rs
++++ b/delivery/src/store.rs
+@@ -827,7 +827,7 @@
+             && host.is_some_and(|host| host.starts_embedded)
+             && trust.targets_seq_floor <= floor
+             && (trust.targets_seq_floor, trust.targets_sha256) != (floor, [0; 32]);
+-        if upgrade_targets {
++        if upgrade_targets && false {
+             trust.targets_seq_floor = floor;
+             trust.targets_sha256 = [0; 32];
+         }

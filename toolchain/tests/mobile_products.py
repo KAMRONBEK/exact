@@ -916,6 +916,11 @@ class Products(ActivityRepack, unittest.TestCase):
                          ("<application ", '<application android:usesCleartextTraffic="true" ')]:
             with self.assertRaises(ValueError):
                 release.android_manifest(xml.replace(old, bad), meta)
+        updates = dict(meta, updates="c" * 40)
+        with self.assertRaisesRegex(ValueError, "update client"):
+            release.android_manifest(xml, updates)
+        client = '<application android:name="exact.android.ExactDeliveryApplication" '
+        release.android_manifest(xml.replace("<application ", client), updates)
         game = dict(meta, world="plant-life")
         vulkan = ('<uses-feature android:name="android.hardware.vulkan.version" '
                   'android:required="true" android:version="0x00401000"/>')
@@ -1071,6 +1076,81 @@ class Products(ActivityRepack, unittest.TestCase):
                 self.preview(root, meta)
             with self.assertRaisesRegex(ValueError, "world differs"):
                 self.preview(root, {k: v for k, v in meta.items() if k not in ("surface", "world")})
+
+    def test_play_carries_the_update_library_of_an_app_with_updates(self):
+        own = {"target": "android-arm64", "origin": "https://updates.example/app", "grants": ["b", "a"], "linked_capabilities": ["scanner"]}
+        plan, code = ("host.android.v1.plan:" + n for n in (release.digest(b"plan"), "app.ibc#" + release.digest(b"code")))
+        linked = ["host.android.v1", plan, code, "scanner"]
+        packaged = own | {"grants": ["a", "b"], "linked_capabilities": linked,
+                          "embedded_bundle_id": "0" * 64, "targets_seq_floor": 0}
+        embedded = {n: {"sha256": list(hashlib.sha256(d).digest()), "bytes": 4}
+                    for n, d in (("app.plan", b"plan"), ("app.ibc", b"code"))}
+        (self.app / "delivery.json").write_text(json.dumps(own))
+        self.source = release.source_id(self.app)
+        root, meta = self.prepared("android")
+        raw = self.root / "raw"
+        for name, data in [(release.LIB, b"host"), (release.UPDATES, b"updates"), ("dex/classes.dex", b"dex"),
+                           ("assets/delivery.json", b"packaged"),
+                           ("unstripped/libexact_android.so", b"host-debug"),
+                           ("unstripped/libexact_delivery.so", b"updates-debug")]:
+            (raw / name).parent.mkdir(parents=True, exist_ok=True)
+            (raw / name).write_bytes(data)
+        proto = self.root / "resources.apk"
+        with ZipFile(proto, "w") as z:
+            for name, data in [("AndroidManifest.xml", b"manifest"), ("resources.pb", b"resources"),
+                               ("assets/app.plan", b"plan"),
+                               ("assets/app.ibc", b"code"),
+                               ("assets/delivery-assets.json", json.dumps(embedded).encode()),
+                               ("assets/delivery.json", json.dumps(packaged).encode())]:
+                z.writestr(name, data)
+
+        def elf(data, symbols):
+            code = data.removesuffix(b"-debug")
+            return ("b" * 40 if code == b"host" else "c" * 40, release.digest(code))
+
+        with patch.object(release, "elf", elf):
+            worker.write_module(raw, proto, root, meta)
+            self.assertEqual(self.preview(root, meta)["updates"], "c" * 40)
+            with ZipFile(root / "base.zip") as z:
+                complete = {n: z.read(n) for n in z.namelist()}
+            for missing, reason in ((release.UPDATES, "libexact_delivery"),
+                                    ("assets/delivery-assets.json", "base module lacks assets/delivery-assets"),
+                                    ("assets/delivery.json", "base module entry")):
+                with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, reason):
+                    self.preview_module(root, meta, {k: v for k, v in complete.items() if k != missing})
+            for name, whole, key, value, reason in (
+                    ("delivery", packaged, "origin", "https://other.example/app", "origin in the bundle"),
+                    ("delivery", packaged, "targets_seq_floor", 4, "targets_seq_floor in the bundle"),
+                    ("delivery", packaged, "min_schema_version", 0, "min_schema_version in the bundle"),
+                    ("delivery", packaged, "origin", "http://updates.example/app", "without https"),
+                    ("delivery", packaged, "linked_capabilities", ["host.android.v1", plan, code], "host features"),
+                    ("delivery", packaged, "linked_capabilities", ["scanner", plan, code], "host features"),
+                    ("delivery", packaged, "linked_capabilities", ["host.android.v1", code, "scanner"], "host features"),
+                    ("delivery", packaged, "linked_capabilities", ["host.android.v1", plan, "scanner"], "host features"),
+                    ("delivery", packaged, "embedded_bundle_id", None, "name its build"),
+                    ("delivery", packaged, "embedded_bundle_id", "0", "name its build"),
+                    ("delivery-assets", embedded, "app.ibc", embedded["app.plan"], "plan files"),
+                    ("delivery-assets", embedded, "app.plan", None, "plan files")):
+                changed = {f"assets/{name}.json": json.dumps(whole | {key: value}).encode()}
+                with self.subTest(changed=key, value=value), self.assertRaisesRegex(ValueError, reason):
+                    self.preview_module(root, meta, complete | changed)
+            self.preview_module(root, meta, complete)
+            with self.assertRaisesRegex(ValueError, "worker metadata"):
+                self.preview(root, {k: v for k, v in meta.items() if k != "updates"})
+
+    def test_an_update_file_for_ios_asks_nothing_of_a_play_bundle(self):
+        root, meta = self.prepared("android")
+        for target in ("ios-arm64", "android-arm64"):
+            (self.app / "delivery.json").write_text(json.dumps({"target": target}))
+            meta["source"] = release.source_id(self.app)
+            (root / "input.json").unlink(missing_ok=True)
+            approval = release.seal(root, meta)
+            with self.subTest(target=target), patch.dict(release.os.environ, {}, clear=True):
+                if target == "ios-arm64":
+                    self.assertNotIn("updates", release.approve(self.app, root, approval, "android", "", ""))
+                else:
+                    with self.assertRaisesRegex(ValueError, "worker metadata"):
+                        release.approve(self.app, root, approval, "android", "", "")
 
     def declare_apple_purposes(self, meta, purposes):
         manifest = self.app / "app.json"

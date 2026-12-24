@@ -435,6 +435,19 @@ fn lower_with_sites(
     #[cfg(test)] sharing_meter: Option<&mut sharing::SharingMeter>,
 ) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
     let ex = selective.map_or(full_ex, |p| &p.expanded);
+    if !ex.task_frames.is_empty() {
+        return Err(file.components.iter().filter_map(|c| {
+            let &span = ex.task_frames.get(&c.name)?;
+            Some(LowerError {
+                id: "syntax-child-request-place",
+                message: format!(
+                    "`{}` owns task `{}`. This use cannot keep a component frame. Move the task to the parent and pass the value as a prop.",
+                    c.declared_name(), c.tasks[0].name
+                ),
+                span,
+            })
+        }).take(MAX_REFUSALS).collect());
+    }
     let root = &ex.root;
     let types = selective.and_then(|p| p.types.as_ref()).unwrap_or(types);
     let is_fn = |name: &str| file.fns.iter().any(|f| f.name == name);

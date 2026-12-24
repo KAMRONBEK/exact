@@ -177,8 +177,13 @@ fn def_timers(
             _ => (t.interval_ms.to_string(), "null".into()),
         };
         let action = census.action_expression(plan, t.action, &action_scope, &site);
+        let name = quote(&format!(
+            "{}.{}",
+            plan.component_name(def),
+            plan.str(t.name)
+        ));
         out.push_str(&format!(
-            "clockTask($o,k+':t{index}',{interval},{},{},()=>({gate})?[{key}]:null,{delay},()=>{{{sample}{action}}});",
+            "clockTask($o,k+':t{index}',{name},{interval},{},{},()=>({gate})?[{key}]:null,{delay},()=>{{{sample}{action}}});",
             !t.once && !t.frame,
             t.frame
         ));

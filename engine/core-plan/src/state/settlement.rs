@@ -892,7 +892,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             // Each instance's gate, key and delay read the turn's candidate state, so a
             // refusal refuses the turn as a root timer's does.
             let instance_timers = (const { SELECT & crate::TIMERS != 0 }
-                && !self.plan.component_def_timers.is_empty())
+                && !self.plan.component_def_timers.is_empty()
+                && (!matches!(region_reads, None | Some(RegionChange::Unread(_)))
+                    || self.plan.timers[state.timers.len()..]
+                        .iter()
+                        .any(|t| t.gated || t.keyed)))
             .then(|| {
                 let lives = super::instance_lives::<SELECT>(state, region_reads.as_ref());
                 // Unread local writes reach the standing frames only at the commit.

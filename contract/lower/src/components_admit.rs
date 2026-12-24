@@ -551,6 +551,7 @@ type UseContexts<'a> = BTreeMap<&'a str, Vec<(Span, Option<ContextKey>, Option<&
 /// caller supplies suitable SVG tints and action bindings.
 fn use_contexts<'a>(
     caller: &'a Component,
+    task_frames: &BTreeMap<String, Span>,
     styles: &BTreeMap<&str, &[Attr]>,
     svg_tint_props: &BTreeMap<String, BTreeSet<String>>,
     untyped_actions: &BTreeMap<&str, BTreeSet<&str>>,
@@ -578,12 +579,12 @@ fn use_contexts<'a>(
                 })
         })
     };
-    // (node, nearest element plain, nearest element popover, under a11y-merge, bad ancestor)
+    // (node, nearest element plain, nearest element popover, under a11y-merge, bad ancestor, styled virtual cell)
     let mut stack: Vec<_> = (caller.view.iter().rev())
-        .map(|n| (n, false, false, false, false))
+        .map(|n| (n, false, false, false, false, false))
         .collect();
-    while let Some((n, plain, pop, merged, bad)) = stack.pop() {
-        let (plain, pop, merged, bad) = match n {
+    while let Some((n, plain, pop, merged, bad, cell)) = stack.pop() {
+        let (plain, pop, merged, bad, cell) = match n {
             Node::Use {
                 name,
                 args,
@@ -596,7 +597,7 @@ fn use_contexts<'a>(
                     (None, Some("unproved_action"))
                 } else if !tint_ok {
                     (None, Some("unproved_tint"))
-                } else if plain && !bad {
+                } else if plain && !bad && (!cell || task_frames.contains_key(name)) {
                     (
                         Some(ContextKey {
                             popover_child: pop,
@@ -612,16 +613,22 @@ fn use_contexts<'a>(
                     .push((*span, context, bad_kind));
                 // Also inspect uses inside slot fill children.
                 if !children.is_empty() {
-                    stack.extend(children.iter().rev().map(|c| (c, plain, pop, merged, bad)));
+                    stack.extend(
+                        children
+                            .iter()
+                            .rev()
+                            .map(|c| (c, plain, pop, merged, bad, cell)),
+                    );
                 }
                 continue;
             }
-            Node::WithStyle { .. } => (plain, pop, merged, true),
+            Node::WithStyle { .. } => (plain, pop, merged, true, cell),
             Node::Element { tag, attrs, .. } => {
                 let bad_button =
                     tag == "button" && !attr_is_literal(attrs, styles, "appearance", "none");
-                let bad_list =
+                let styled_list =
                     tag == "list" && !attr_is_literal(attrs, styles, "listStyle", "none");
+                let virtual_cell = styled_list && crate::collection::is_virtual_list(tag, attrs);
                 let a11y_merge = attrs
                     .iter()
                     .any(|a| a.name == "a11y-merge" && matches!(a.value, Expr::Bool(true, _)));
@@ -634,15 +641,20 @@ fn use_contexts<'a>(
                     merged || a11y_merge,
                     bad || BAD_TAGS.contains(&tag.as_str())
                         || bad_button
-                        || bad_list
+                        || (styled_list && !virtual_cell)
                         || bad_a11y_merge
                         || attrs.iter().any(|a| a.name == "role" && scoped(&a.value)),
+                    cell || virtual_cell,
                 )
             }
-            _ => (plain, pop, merged, bad),
+            _ => (plain, pop, merged, bad, cell),
         };
         for kids in n.child_lists().into_iter().rev() {
-            stack.extend(kids.iter().rev().map(|c| (c, plain, pop, merged, bad)));
+            stack.extend(
+                kids.iter()
+                    .rev()
+                    .map(|c| (c, plain, pop, merged, bad, cell)),
+            );
         }
     }
     out
@@ -826,8 +838,12 @@ pub(crate) fn prepare_with_expanded_tier(
     } else {
         BTreeSet::new()
     };
-    let single_use =
-        |name: &str| allow_frames && (keyed.contains(name) || expanded.unexpanded.contains(name));
+    let single_use = |name: &str| {
+        allow_frames
+            && (keyed.contains(name)
+                || expanded.task_frames.contains_key(name)
+                || expanded.unexpanded.contains(name))
+    };
     let mut inline_edits = HashSet::new();
     for (action, &instance) in expanded.root.actions.iter().zip(&expanded.action_instances) {
         if instance != 0 && contract_syntax::inline::calls::joins_record_edits(action) {
@@ -914,11 +930,7 @@ pub(crate) fn prepare_with_expanded_tier(
             Err("has-state-action-or-host-decls")
         } else if !shareable {
             Err("has-host-or-ambient-decls")
-        } else if c.tasks.iter().any(|t| {
-            c.states.is_empty()
-                || t.kind == contract_syntax::TaskKind::Change
-                || !t.options.is_empty()
-        }) {
+        } else if !c.tasks.is_empty() && !c.supports_frame_tasks() {
             Err("task-needs-inline-owner")
         } else if stateless && typed && display_only(c, classes.is_some()) {
             Ok((false, BTreeSet::new()))
@@ -1062,13 +1074,25 @@ pub(crate) fn prepare_with_expanded_tier(
             expanded,
         );
         // Collect use contexts from the expanded root AND from kept component bodies (for nested DAG uses).
-        let mut contexts = use_contexts(&ex.root, &style_map, &svg_tint_props, &untyped_actions);
+        let mut contexts = use_contexts(
+            &ex.root,
+            &expanded.task_frames,
+            &style_map,
+            &svg_tint_props,
+            &untyped_actions,
+        );
         let mut body_called: BTreeSet<&str> = BTreeSet::new();
         let mut body_sites = Vec::new();
         if allow_frames {
             for c in called.iter().skip(1) {
                 if keep.contains(&c.name) {
-                    let body_ctxs = use_contexts(c, &style_map, &svg_tint_props, &untyped_actions);
+                    let body_ctxs = use_contexts(
+                        c,
+                        &expanded.task_frames,
+                        &style_map,
+                        &svg_tint_props,
+                        &untyped_actions,
+                    );
                     for (name, list) in body_ctxs {
                         body_called.insert(name);
                         for &(sp, ctx, _) in &list {

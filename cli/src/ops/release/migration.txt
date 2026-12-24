@@ -11,4 +11,4 @@ persist: declare root settings on web, iOS, Android and macOS. Linux resets them
 secret.keep: allow for sign-in again. Preserving Exact 2 credentials under the same app ID in Apple Keychain and Android Keystore is planned (LLP 1209.008 D4).
 storage.fs: use `exact module install storage` on iOS, macOS or Android and `import.meta.storage.fs` on the web. For an in-place upgrade with the app-owned Apple storage module, call AppFiles.importIfAbsent before opening the files. See modules/AUTHORING.md.
 storage.sqlite: no host ships an importer. The native `@exact/migrate-v2` reader and web export scripts are planned (LLP 1209.008 D4).
-ota: ship a new mobile binary. The iOS standalone build can bundle `delivery.json`. The Android hybrid builder omits it. Automatic trust handoff and cleanup of Exact 2 updates are planned (LLP 1209.008 D4).
+ota: ship a new mobile binary. The iOS standalone build and an Android build from source can bundle `delivery.json`. Automatic trust handoff and cleanup of Exact 2 updates are planned (LLP 1209.008 D4).

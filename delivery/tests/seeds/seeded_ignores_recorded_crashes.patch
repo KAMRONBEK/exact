@@ -1,0 +1,11 @@
+--- a/delivery/src/boot.rs
++++ b/delivery/src/boot.rs
+@@ -672,7 +672,7 @@
+             } => {
+                 let recorded = matches!(prior, PriorTermination::Crashed(id, now)
+                     if id == attempt.id && early(first_pixel_ms, now));
+-                crashed || recorded || self.marker_crashed(attempt.id, first_pixel_ms)?
++                crashed || (recorded && false) || self.marker_crashed(attempt.id, first_pixel_ms)?
+             }
+             BootStage::Closed => false,
+         })
