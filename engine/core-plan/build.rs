@@ -133,6 +133,7 @@ macro_rules! admission {
             $($(writeln!(out, "{} if metadata => {},", PropId::$scene_reader as u16, $scene_bit).unwrap();)*)*
             out.push_str("_ => 0, } }\n");
             writeln!(out, "pub const DELIVERY_CHECK: &str = {DELIVERY_CHECK:?};\npub const DELIVERY_CHECK_KEY: &str = \"command.{DELIVERY_CHECK}\";").unwrap();
+            writeln!(out, "pub(crate) const LIST_SELECTION: &str = {LIST_SELECTION:?};").unwrap();
             writeln!(out, "pub const PAGE_ZOOM_COMMAND: &str = {PAGE_ZOOM_COMMAND:?};").unwrap();
             writeln!(out, "pub(crate) const ROOT_FONT_COMMAND: &str = {ROOT_FONT_COMMAND:?};\npub(crate) const ROOT_FONT_KEY: &str = \"command.{ROOT_FONT_COMMAND}\";").unwrap();
             writeln!(out, "pub(crate) const APPKIT_WHEEL_EVENTS: &[&str] = &{APPKIT_WHEEL_EVENTS:?};").unwrap();
@@ -225,9 +226,11 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_button_metrics)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_product)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_dynamic)");
+    println!("cargo:rustc-check-cfg=cfg(exact_section_reorder)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_length)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_table)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");
+    println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
     println!("cargo:rustc-check-cfg=cfg(exact_native)");
     println!("cargo:rustc-check-cfg=cfg(exact_scene_admission)");
@@ -305,7 +308,10 @@ fn main() {
         StyleId::ALL.map(|v| (v as u16, v.name())),
     );
     let tables = format["tables"].as_array_mut().unwrap();
-    let (_, _, _, field_defaults) = product::selected("../../plan");
+    let (_, _, _, _, field_defaults, functions) = product::selected("../../plan");
+    if !functions {
+        tables.retain(|t| t["function_extension"] != true);
+    }
     if !field_defaults {
         tables.retain(|t| t["default_extension"] != true);
     }

@@ -10,6 +10,7 @@ use windows_core::{implement, IUnknown, IUnknownImpl, Interface, Result, BOOL, B
 struct Provider {
     hwnd: HWND,
     label: String,
+    read_only: bool,
 }
 
 impl IRawElementProviderSimple_Impl for Provider_Impl {
@@ -52,7 +53,7 @@ impl IValueProvider_Impl for Provider_Impl {
         Err(E_ACCESSDENIED.into())
     }
     fn IsReadOnly(&self) -> Result<BOOL> {
-        Ok(false.into())
+        Ok(self.read_only.into())
     }
 }
 
@@ -62,10 +63,15 @@ pub struct Element {
 }
 
 impl Element {
-    pub fn new(hwnd: HWND, label: String) -> Self {
+    pub fn new(hwnd: HWND, label: String, read_only: bool) -> Self {
+        let provider = Provider {
+            hwnd,
+            label,
+            read_only,
+        };
         Self {
             hwnd,
-            provider: Provider { hwnd, label }.into(),
+            provider: provider.into(),
         }
     }
 

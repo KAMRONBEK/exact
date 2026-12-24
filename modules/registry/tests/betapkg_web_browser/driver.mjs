@@ -211,7 +211,10 @@ const checks = {
     const { implementation } = await load(pkg, "in-app-browser.mjs");
     const reader = implementation({ root: document.getElementById("root-a") });
     const url = origin + "/idp/hold";
-    for (const bad of ["file:///private", "https://example.org:99999"]) {
+    const detached = implementation({ root: document.implementation.createHTMLDocument().body });
+    check(pkg, "a detached document has no browser", await messageOf(() => detached.openBrowser({ url })) === "Unavailable");
+    detached.destroy();
+    for (const bad of ["file:///private", "https://example.org:99999", "http://:80/", "https://@/"]) {
       const error = await messageOf(() => reader.openBrowser({ url: bad }));
       check(pkg, `rejects ${bad}`, error === "InvalidURL", error);
     }

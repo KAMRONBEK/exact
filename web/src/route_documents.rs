@@ -21,7 +21,6 @@ pub(crate) struct Shared<'a> {
     pub(crate) app_head: &'a str,
     pub(crate) fonts: &'a str,
     pub(crate) title: &'a str,
-    pub(crate) lang: &'a str,
     pub(crate) pointer_local_insets: u32,
     pub(crate) edit_measure: bool,
     pub(crate) client_shell: bool,
@@ -30,7 +29,7 @@ pub(crate) struct Shared<'a> {
     pub(crate) drag: bool,
     pub(crate) literal_mode: bool,
     pub(crate) base_live: bool,
-    pub(crate) style_candidate: bool,
+    pub(crate) turn_candidate: bool,
     pub(crate) development_view: bool,
     pub(crate) snapshot_data: bool,
     pub(crate) tx_split: bool,
@@ -83,7 +82,8 @@ pub(crate) use worker_inputs;
 pub(crate) struct Sheets {
     pub(crate) root_css: String,
     layout_css: String,
-    mode_css: String,
+    /// The rules that no development edit can replace.
+    fixed_css: String,
     scheme: Option<&'static str>,
 }
 
@@ -95,23 +95,32 @@ pub(crate) fn sheets(
     pointer_local_insets: u32,
     control_paired_paint: bool,
     file: Option<&str>,
-) -> Sheets {
+) -> Result<Sheets, Box<Diagnostic>> {
     let root_css = if page.root_height {
         projection::styles::ROOT_CHAIN
     } else {
         pick(routes::joined(plan), "html,body{height:100%}")
     };
-    let paint_scheme =
-        page.paired_paint || control_paired_paint || census.edit_scheme != "light dark";
+    let accent =
+        crate::tint::sheet(plan, census.fragment.is_some()).map_err(projection::unsupported)?;
+    let paint_scheme = page.paired_paint
+        || control_paired_paint
+        || accent.paired
+        || census.edit_scheme != "light dark";
     if let Some(file) = file.filter(|_| paint_scheme && census.edit_scripts.is_some()) {
         census.paired_documents.insert(file.to_owned());
     }
     let scheme = (paint_scheme || !page.grouped_style.is_empty()).then_some(census.edit_scheme);
     let mode_css = census.mode_css.values().cloned().collect::<String>();
-    if let Some(file) = file.filter(|_| census.edit_scripts.is_some() && !mode_css.is_empty()) {
+    // A page takes an edited accent with its sheet. A fragment has no sheet to edit.
+    let fixed_css = format!(
+        "{mode_css}{}",
+        pick(census.fragment.is_some(), accent.css.as_str())
+    );
+    if let Some(file) = file.filter(|_| census.edit_scripts.is_some() && !fixed_css.is_empty()) {
         census
             .edit_mode_css
-            .insert(file.to_owned(), mode_css.clone());
+            .insert(file.to_owned(), fixed_css.clone());
     }
     use projection::styles::{html_css, local_insets, HtmlCss};
     let (pointer, _) = census.pointer.sheets();
@@ -132,8 +141,10 @@ pub(crate) fn sheets(
     layout_css.push_str(html_css(pointer, HtmlCss::StyleElement).as_ref());
     layout_css.push_str(html_css(&page.part_style, HtmlCss::StyleElement).as_ref());
     let whole = census.embed.is_none() && census.fragment.is_none();
-    let sheets = pick(whole, routes::split::sheet_style(plan));
-    layout_css.push_str(sheets);
+    let sheet = routes::split::sheet_selector(plan).filter(|_| whole);
+    if let Some(selector) = sheet {
+        layout_css.push_str(&routes::split::sheet_style(plan, selector));
+    }
     layout_css.push_str(html_css(&page.animation_style, HtmlCss::StyleElement).as_ref());
     layout_css.push_str(html_css(&page.grouped_style, HtmlCss::StyleElement).as_ref());
     layout_css.push_str(html_css(&page.drag_style, HtmlCss::StyleElement).as_ref());
@@ -144,9 +155,10 @@ pub(crate) fn sheets(
     let insets = census.local_insets
         | pointer_local_insets
         | projection::styles::reads_local_inset(&page.grouped_style);
+    layout_css.push_str(html_css(&accent.css, HtmlCss::StyleElement).as_ref());
     if insets != 0 {
         let selector = census.fragment.as_ref().map_or(":root", |_| ":scope");
-        local_insets(&mut layout_css, selector, insets, !sheets.is_empty());
+        local_insets(&mut layout_css, selector, insets, sheet);
     }
     let cover = page.covered || census.embed.is_some() && routes::joined(plan);
     let route_css = if cover && page.split_style.is_empty() {
@@ -162,12 +174,12 @@ pub(crate) fn sheets(
     if let Some(scheme) = scheme {
         output::append_scheme(&mut root_css, scheme);
     }
-    Sheets {
+    Ok(Sheets {
         root_css,
         layout_css,
-        mode_css,
+        fixed_css,
         scheme,
-    }
+    })
 }
 
 pub(crate) fn project(
@@ -397,7 +409,7 @@ pub(crate) fn project(
                     census,
                     (
                         live_page,
-                        shared.style_candidate
+                        shared.turn_candidate
                             && (shared.development_view || activates && snapshot.is_none()),
                     ),
                 )?;
@@ -489,7 +501,7 @@ pub(crate) fn project(
         let Sheets {
             root_css,
             layout_css,
-            mode_css,
+            fixed_css,
             scheme,
         } = sheets(
             plan,
@@ -499,7 +511,7 @@ pub(crate) fn project(
             shared.pointer_local_insets,
             shared.control_paired_paint,
             Some(file),
-        );
+        )?;
         let (_, sizes) = census.pointer.sheets();
         let editable_sheet = census.edit_scripts.is_some() && options.fragment.is_none();
         if editable_sheet {
@@ -513,6 +525,10 @@ pub(crate) fn project(
             );
             continue;
         }
+        // A live picker paints the base table while the saved choice loads.
+        // A scriptless sibling keeps the language declared for its static text.
+        let picker = !page.activation.is_empty() && commands::selected(plan).locale;
+        let lang = texts::document(plan, census.lang.as_deref().filter(|_| !picker));
         // Group the finished scripts. Control hooks and launch code can differ by route.
         if census.defer_activation() {
             development_scripts
@@ -545,7 +561,7 @@ pub(crate) fn project(
             embed_build::bundle_module(plan, &page, &root_css, embed, census.app_id.as_deref())
                 .map_err(projection::unsupported)?
         } else if let Some(root) = &options.fragment {
-            embed_build::fragment_document(root, scheme, &mode_css, &layout_css, &page.html)
+            embed_build::fragment_document(root, scheme, &fixed_css, &layout_css, &page.html)
         } else {
             if page.boot.split.is_some() || page.boot.cold {
                 page.boot.cold &= viewport.is_empty();
@@ -554,7 +570,7 @@ pub(crate) fn project(
             }
             output::open_document(
                 shared.title,
-                shared.lang,
+                lang,
                 &page,
                 (census.ink_order, &root_css, sizes),
                 viewport_meta,

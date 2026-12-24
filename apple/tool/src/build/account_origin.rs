@@ -72,9 +72,7 @@ fn unsupported(plan: &exact_plan::Plan, ios: bool) -> Vec<&'static str> {
     use exact_plan::EventKind;
     let gestures =
         swift_hooks::needs_gesture_bridge(plan) || swift_hooks::plan_uses_gesture_commits(plan);
-    let dialogs = (!ios
-        && (selection::alerts(plan) || exact_core_plan::dialog_commands_required(plan)))
-        || exact_core_plan::back_guards_required(plan);
+    let dialogs = origin::unsupported_dialogs(plan, ios);
     let hover = plan.handlers.iter().any(|h| h.event == EventKind::Hover);
     [
         (!ios && gestures, "gestures, drag handles or reorder lists"),
@@ -162,6 +160,10 @@ pub(super) fn select_for(
     plan: &CollectionPlan,
     ios: bool,
 ) -> std::result::Result<Option<Account>, String> {
+    // On iOS `Origin::select` reports each of these calls at the collection.
+    if !ios {
+        super::native_views::local::check_unbound_calls(plan.plan())?;
+    }
     let name = &plan.declaration().name;
     return_if!(plan.account_partition().is_none() => Ok(None));
     let partition = format!("The collection `{name}` declares `partition account keep-sealed`");

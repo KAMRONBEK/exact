@@ -26,6 +26,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_invokers)");
     println!("cargo:rustc-check-cfg=cfg(exact_interest)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_canvas)");
+    println!("cargo:rustc-check-cfg=cfg(exact_android_open_url)");
     println!("cargo:rustc-check-cfg=cfg(exact_popovers)");
     println!("cargo:rustc-check-cfg=cfg(exact_selection_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_paste)");
@@ -35,6 +36,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_focus)");
     println!("cargo:rustc-check-cfg=cfg(exact_reader_links)");
     println!("cargo:rustc-check-cfg=cfg(exact_literal_timers)");
     println!("cargo:rustc-check-cfg=cfg(exact_markdown_labels)");

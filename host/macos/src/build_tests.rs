@@ -74,7 +74,7 @@ fn only_an_app_with_an_image_or_a_video_gets_the_reader_of_app_files() {
     ] {
         let source = format!("component App:\n  view:\n    {element}\n");
         fs::write(dir.join("app.contract"), source).unwrap();
-        let compiled = super::compile_presented_app(dir, None).unwrap();
+        let compiled = super::compile_presented_app(dir, None, false).unwrap();
         let selected = super::select_for_plan(&compiled.plan, &config, true);
         let readers = super::host_sources(&selected, dir, false)
             .iter()
@@ -102,7 +102,7 @@ fn video_controls_require_a_dedicated_development_host() {
             ),
         )
         .unwrap();
-        let compiled = super::compile_presented_app(dir, None).unwrap();
+        let compiled = super::compile_presented_app(dir, None, false).unwrap();
         for release in [false, true] {
             let selected = super::select_for_plan(&compiled.plan, &config, release);
             let sources = super::host_sources(&selected, dir, false);
@@ -222,7 +222,7 @@ component App:
     )
     .unwrap();
     let Err(super::BuildError::Presentation(failure)) =
-        super::compile_presented_app(dir.path(), None)
+        super::compile_presented_app(dir.path(), None, false)
     else {
         panic!("the Origin build must refuse unsupported controls before packaging");
     };
@@ -293,7 +293,7 @@ fn router_without_native_header_typechecks_with_minimal_scene() {
 #[test]
 fn account_links_typecheck_with_host_sources() {
     let dir = super::root().join("apps/notes/release");
-    let app = super::compile_presented_app(&dir, None).unwrap();
+    let app = super::compile_presented_app(&dir, None, false).unwrap();
     let mut config = super::MacosAppConfig::load(&dir).unwrap();
     let selected = app.select(&mut config, true);
     assert!(selected.account.is_some());
@@ -492,6 +492,8 @@ fn delivery_records_the_host_features_a_plan_selects() {
     );
     assert!(has(&tooltip, "tooltips") && !has(&text, "tooltips"));
     assert!(!has(&text, "menu_titles"));
+    let button = features("component App:\n  view:\n    button \"Go\"\n", &config);
+    assert!(!has(&button, "first_click"));
     for build in ["core.development", "core.debug_info", "styled_measure"] {
         assert!(!has(&text, build) && !has(&tooltip, build), "{build}");
     }
@@ -531,7 +533,7 @@ fn staged_bundle_plan() -> (tempfile::TempDir, super::PresentedApp, Vec<u8>) {
         source.replace("Dynamic icon", &"repeated text ".repeat(4096)),
     )
     .unwrap();
-    let compiled = super::compile_presented_app(dir.path(), None).unwrap();
+    let compiled = super::compile_presented_app(dir.path(), None, false).unwrap();
     let raw = compiled.plan.encode();
     fs::create_dir(dir.path().join("Resources")).unwrap();
     let config = super::MacosAppConfig::defaults_for("reader");
@@ -675,7 +677,7 @@ fn compiled_plan_and_app_bindings_decide_reuse() {
         "component App:\n  view:\n    text \"Hello\"\n",
     )
     .unwrap();
-    let mut app = compile_presented_app(dir, None).unwrap();
+    let mut app = compile_presented_app(dir, None, false).unwrap();
     let mut config = MacosAppConfig::defaults_for("hello");
     let (compatible, report) = requirements(&app, &config, dir, false);
     assert!(compatible, "{report}");
@@ -707,7 +709,7 @@ fn wakelock_requires_a_standalone_window_in_check_and_build() {
     let app = dir.path();
     let source = "component App:\n  view:\n    column wakelock=\"screen\":\n      text \"Play\"\n";
     fs::write(app.join("app.contract"), source).unwrap();
-    let compiled = super::compile_presented_app(app, None).unwrap();
+    let compiled = super::compile_presented_app(app, None, false).unwrap();
     let plan = &compiled.plan;
     crate::admit_plan(plan, app, false).unwrap();
     let config = super::MacosAppConfig::defaults_for("Wake");
@@ -720,7 +722,8 @@ fn wakelock_requires_a_standalone_window_in_check_and_build() {
 
     fs::write(app.join("app.json"), r#"{"app":{"id":"dev.exact.wake","name":"Wake"},"worlds":{"world":"exact-game-vector-swarm"}}"#).unwrap();
     let check = crate::admit_plan(plan, app, false).unwrap_err();
-    let Err(super::BuildError::Presentation(build)) = super::compile_presented_app(app, None)
+    let Err(super::BuildError::Presentation(build)) =
+        super::compile_presented_app(app, None, false)
     else {
         panic!("a world has no wake reader");
     };
@@ -872,14 +875,20 @@ fn a_provider_free_app_can_share_compilers_without_a_reusable_host() {
 fn route_heights_select_the_first_detent_and_a_dedicated_host() {
     let source = include_str!("../tests/mail/route-heights.contract");
     let plain = source
+        .replace(" width=640", "")
         .replace(" detents=\"fit-content large\"", "")
         .replace(" detents=\"50%,large\"", "");
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let config = super::MacosAppConfig::defaults_for("Sheet");
-    for (text, sized) in [(source, true), (plain.as_str(), false)] {
+    let width_only = plain.replace("modal sizing", "modal width=640 sizing");
+    for (text, sized, width) in [
+        (source, true, true),
+        (&plain, false, false),
+        (&width_only, false, true),
+    ] {
         fs::write(dir.join("app.contract"), text).unwrap();
-        let app = super::compile_presented_app(dir, None).unwrap();
+        let app = super::compile_presented_app(dir, None, false).unwrap();
         for release in [true, false] {
             let selected = super::select_for_plan(&app.plan, &config, release);
             assert!(selected.route_sheets && !selected.dialogs);
@@ -889,14 +898,86 @@ fn route_heights_select_the_first_detent_and_a_dedicated_host() {
                 sized
             );
             assert_eq!(swift.contains("enum MacSheetHeight"), sized);
+            assert_eq!(
+                swift.contains(include_str!("../swift/FormWidth.swift")),
+                width
+            );
+            assert_eq!(swift.contains("case 2: return 640.0"), width);
             if sized {
                 assert!(swift.contains("case 2: return MacSheetHeight(\"fit-content\","));
-                assert!(swift.contains("case 3: return MacSheetHeight(\"50%\","));
+                assert!(!swift.contains("case 3: return MacSheetHeight("));
+                assert!(swift.contains("case 4: return MacSheetHeight(\"50%\","));
             }
         }
         let (_, report) = super::compatibility::requirements(&app, &config, dir, false);
         let missing = report["missing"].as_array().unwrap();
-        assert_eq!(missing.iter().any(|key| key == "route_heights"), sized);
+        assert_eq!(
+            missing.iter().any(|key| key == "route_heights"),
+            sized || width
+        );
+    }
+}
+
+#[test]
+fn only_protocol_routes_link_window_delivery() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let module = root.join("modules/probe");
+    fs::create_dir_all(module.join("macos")).unwrap();
+    fs::write(module.join("macos/Probe.swift"), "").unwrap();
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  requires auth.redirect\n  present read() -> string\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.contract"),
+        r#"use read from "local/probe"
+routes nav:
+  home "/"
+  order "/open" ?source: string identity window=reuse
+component App:
+  mutation answer as shape string
+  action start:
+    send answer = read()
+  view:
+    column:
+      button "Read" press=start
+      list virtualized=true listStyle="none" width=320 height=200 estimated-item-height=40:
+        for i in range(80) key=`row${i}`:
+          row height=40:
+            text `Order ${i}`
+"#,
+    )
+    .unwrap();
+    let mut manifest = serde_json::json!({
+        "app":{"id":"test.probe","name":"Probe"},
+        "packages":["local/probe"], "grants":["auth.redirect"],
+        "host":{"macos":{"urlSchemes":["appauth"]}},
+    });
+    for protocol in [None, Some("appauth"), Some("orders-demo")] {
+        let routes = protocol == Some("orders-demo");
+        if let Some(protocol) = protocol {
+            manifest["protocol_handlers"] =
+                serde_json::json!([{"protocol":protocol,"url":"/open?source=%s"}]);
+        }
+        fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+        let app = super::compile_presented_app(root, None, false).unwrap();
+        for worker in [false, true] {
+            let mut config = super::MacosAppConfig::load(root).unwrap();
+            config.worker_engine = worker;
+            let selected = app.select(&mut config, true);
+            assert!(selected.multi_window && config.url_schemes.iter().any(|s| s == "appauth"));
+            assert_eq!(selected.worker_engine, worker);
+            let (header, swift) = super::emit_links(&selected);
+            assert_eq!(header.contains("exact_app_protocol_window"), routes);
+            assert_eq!(swift.contains("final class AppProtocolOpens"), routes);
+            assert_eq!(swift.contains("protocolCandidates"), routes);
+            assert_eq!(
+                header.contains("exact_worker_take_protocol"),
+                routes && worker
+            );
+        }
     }
 }
 
@@ -907,7 +988,7 @@ fn seeded_macos_account_selects_one_archive_and_its_own_startup() {
     let mut account = None;
     for name in ["notes/release", "hello", "notes", "notes/fixtures/local"] {
         let dir = root().join("apps").join(name);
-        let app = compile_presented_app(&dir, None).unwrap();
+        let app = compile_presented_app(&dir, None, false).unwrap();
         let expected = name == "notes/release";
         for release in [false, true] {
             let mut config = MacosAppConfig::load(&dir).unwrap();
@@ -1032,7 +1113,11 @@ fn seeded_macos_apple_sign_in_requires_external_signing_before_staging() {
     let plan = || {
         let mut result = serde_json::json!({});
         let mut blockers = Vec::new();
-        super::record_signing_plan(&mut result, root, true, &mut blockers).unwrap();
+        let options = super::MacosBuildOptions {
+            unsigned: true,
+            ..Default::default()
+        };
+        super::record_signing_plan(&mut result, root, &options, &mut blockers).unwrap();
         assert!(blockers.is_empty());
         result
     };
@@ -1206,7 +1291,7 @@ component Panel(shown: bool)
 "#,
     )
     .unwrap();
-    let error = super::compile_presented_app(dir.path(), None)
+    let error = super::compile_presented_app(dir.path(), None, false)
         .err()
         .expect("the sheet property needs a dialog");
     assert!(error.to_string().contains("navigationDetent"), "{error}");
@@ -1319,7 +1404,7 @@ fn seeded_mcp_relay_waits_for_access_and_drains_the_last_reply() {
     fs::create_dir(contents.join("MacOS")).unwrap();
     fs::copy("/usr/bin/true", executable).unwrap();
     let bundle = home.join("Notes.app");
-    crate::package::sign_app(&bundle, Some("-"), None).unwrap();
+    crate::package::sign_app(&bundle, &config.bundle_id, None, Some("-"), None).unwrap();
     let signature = Command::new("/usr/bin/codesign")
         .arg("-dvv")
         .arg(&helper)

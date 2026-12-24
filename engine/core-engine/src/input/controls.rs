@@ -288,7 +288,8 @@ where
             return self.dispatch_focus(id, matches!(action, Focus), writes, Verdict::Dropped);
         }
         let kind = super::field_kind(action);
-        if session.handler(id, kind).is_none() {
+        let late = matches!(action, Change(_)) && self.locked_field(id);
+        if session.handler(id, kind).is_none() || late {
             return Verdict::Dropped;
         }
         let value = match action {

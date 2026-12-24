@@ -110,14 +110,24 @@ pub struct Sites {
     pub grid_reorder: std::collections::BTreeSet<Span>,
     /// First read of the click count, for hosts that cannot supply it.
     pub mouse_detail: Option<Span>,
+    /// Suppression checkboxes, once per declaration.
+    pub alert_checkboxes: std::collections::BTreeSet<Span>,
+    /// First button receiving an ordered snapshot of row keys.
+    pub list_action: Option<Span>,
+    /// First keyed list selection binding.
+    pub list_selection: Option<Span>,
     /// First query of a split decision.
     pub split_read: Option<Span>,
+    /// First preferred width requested by a form sheet.
+    pub form_width: Option<Span>,
     /// Literal file paths in share requests, once per authored entry.
     pub share_paths: std::collections::BTreeSet<Span>,
     /// First field with inline atoms, for host admission.
     pub atoms: Option<Span>,
     /// First applied dialog backdrop declaration.
     pub backdrop: Option<Span>,
+    /// First drop that needs a host with section-local row positions.
+    pub section_reorder: Option<Span>,
     /// First keyboard dismissal request on a multiline editor.
     pub textarea_dismissal: Option<Span>,
     /// Authored uses of each inline SVG filter element, before component reuse.
@@ -132,6 +142,8 @@ pub struct Sites {
     pub translations: Option<std::collections::BTreeSet<Span>>,
     /// Authored commands and sends keyed by action and instruction offset.
     pub commands: Option<std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>>,
+    /// Actions that read the click count, including inlined callees.
+    pub mouse_detail_actions: Vec<exact_plan::ActionsId>,
     /// Authored writes keyed by action index (high 32 bits) and instruction offset.
     pub writes: Vec<(u64, Span)>,
 }
@@ -439,16 +451,22 @@ impl Sites {
             },
             grid_reorder: Default::default(),
             mouse_detail: None,
+            alert_checkboxes: Default::default(),
+            list_action: None,
+            list_selection: None,
             split_read: None,
+            form_width: None,
             share_paths: Default::default(),
             atoms: None,
             backdrop: None,
+            section_reorder: None,
             textarea_dismissal: None,
             svg_filters: Default::default(),
             scale_pair: None,
             frame_sizing: Default::default(),
             interest: None,
             translations: (capture == CaptureSites::Admission).then(Default::default),
+            mouse_detail_actions: Vec::new(),
             commands: matches!(
                 capture,
                 CaptureSites::Admission | CaptureSites::Publication { .. }

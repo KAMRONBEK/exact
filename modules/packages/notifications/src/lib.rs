@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 use std::collections::BTreeMap;
 
-pub const PACKAGE_ID: &str = "@exact/notifications";
+pub use exact_module_schema::local::NOTIFICATIONS as PACKAGE_ID;
 
 /// The `local` slice's Android library manifest, declaring the receiver that posts a
 /// delayed reminder when its alarm fires. An app linking `local` merges it into its
@@ -236,11 +236,7 @@ impl NotificationCenterCore {
             return Err(NotificationError::Destroyed);
         }
         if let Some(ref vapid) = vapid_public_key {
-            if vapid.len() < 32
-                || !vapid
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-            {
+            if !local::vapid_encoding(vapid) {
                 return Err(NotificationError::InvalidVapidKey);
             }
         }
@@ -338,8 +334,52 @@ pub fn action_stream_item(event: &NotificationActionEvent) -> Json {
     Json::String(serde_json::to_string(event).expect("action event serializes"))
 }
 
+fn subscription() -> ShapeDecl {
+    ShapeDecl {
+        name: "PushSubscription".into(),
+        fields: vec![
+            FieldDecl {
+                name: "token".into(),
+                ty: TypeRef::String {
+                    max_bytes: Some(4096),
+                },
+                optional: false,
+                doc: "Push token or Web Push endpoint JSON.".into(),
+            },
+            FieldDecl {
+                name: "apnsEnvironment".into(),
+                ty: TypeRef::Option {
+                    inner: Box::new(TypeRef::String {
+                        max_bytes: Some(16),
+                    }),
+                },
+                optional: true,
+                doc: "Explicit APNs sandbox or production environment.".into(),
+            },
+        ],
+        doc: "Remote push registration result.".into(),
+    }
+}
+
+fn push_event() -> ShapeDecl {
+    ShapeDecl {
+        name: "PushEvent".into(),
+        fields: ["kind", "title", "body", "tag", "action", "data", "navigate"]
+            .map(|name| FieldDecl {
+                name: name.into(),
+                ty: TypeRef::String {
+                    max_bytes: Some(4096),
+                },
+                optional: false,
+                doc: String::new(),
+            })
+            .into(),
+        doc: "A visible push or a notification click in an open page.".into(),
+    }
+}
+
 pub fn schema() -> ModuleSchema {
-    let local_only = |target, binding: &str, reason: &str| TargetSupport {
+    let limited = |target, binding: &str, allowed_values, reason: &str| TargetSupport {
         target,
         supported: true,
         min_os: None,
@@ -347,7 +387,7 @@ pub fn schema() -> ModuleSchema {
         binding: Some(binding.into()),
         predicates: vec![SupportPredicate {
             field: SLICE_PREDICATE.into(),
-            allowed_values: vec!["local".into()],
+            allowed_values,
         }],
         receipt_class: ReceiptClass::Unattended,
     };
@@ -360,7 +400,7 @@ pub fn schema() -> ModuleSchema {
         predicates: vec![],
         receipt_class: ReceiptClass::Unattended,
     };
-    let desktop = "This host has no provider for local notifications or remote push.";
+    let desktop = "This host has no provider for local notifications or remote push. Use subscribePush(), unsubscribePush() and pushEvents() on the web.";
     ModuleSchema {
         package_id: PACKAGE_ID.into(),
         kind: ModuleKind::FirstParty,
@@ -372,30 +412,7 @@ pub fn schema() -> ModuleSchema {
             name: "user-notification-center".into(),
             policy: CoordinatorPolicy::Share,
         }],
-        shapes: vec![ShapeDecl {
-            name: "PushSubscription".into(),
-            fields: vec![
-                FieldDecl {
-                    name: "token".into(),
-                    ty: TypeRef::String {
-                        max_bytes: Some(4096),
-                    },
-                    optional: false,
-                    doc: "Push token or Web Push endpoint JSON.".into(),
-                },
-                FieldDecl {
-                    name: "apnsEnvironment".into(),
-                    ty: TypeRef::Option {
-                        inner: Box::new(TypeRef::String {
-                            max_bytes: Some(16),
-                        }),
-                    },
-                    optional: true,
-                    doc: "Explicit APNs sandbox or production environment.".into(),
-                },
-            ],
-            doc: "Remote push registration result.".into(),
-        }],
+        shapes: vec![subscription(), push_event()],
         enums: vec![],
         slices: vec![
             SliceDecl {
@@ -443,37 +460,52 @@ pub fn schema() -> ModuleSchema {
                         protocol: "UIApplicationDelegate.remoteNotifications".into(),
                     },
                 ],
-                required_config_keys: vec![],
+                required_config_keys: vec![local::WEB_VAPID.into()],
                 doc: "Remote APNs/FCM/Web Push transport and silent wakes.".into(),
+            },
+            SliceDecl {
+                name: "events".into(),
+                link_unit: "exact_pkg_notifications_events".into(),
+                shared_rust_core: None,
+                host_services: vec![],
+                grants: vec![GrantSpec::Capability {
+                    name: "notifications.push".into(),
+                }],
+                contributions: vec![],
+                required_config_keys: vec![],
+                doc: "Receipts and clicks while a web page is open.".into(),
             },
         ],
         providers: vec![ProviderDecl {
             name: "default".into(),
             default_for_targets: vec![Target::Ios, Target::Android, Target::Web, Target::Macos],
             targets: vec![
+                limited(
+                    Target::Ios,
+                    "UNUserNotificationCenter",
+                    vec!["local".into(), "push".into()],
+                    "Remove pushEvents() on iOS. Use it only on the web.",
+                ),
+                limited(
+                    Target::Android,
+                    "NotificationManagerFcm",
+                    vec!["local".into()],
+                    "Remote push delivery has no Android adapter. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web.",
+                ),
                 TargetSupport {
-                    target: Target::Ios,
+                    target: Target::Web,
                     supported: true,
                     min_os: None,
                     refusal_reason: None,
-                    binding: Some("UNUserNotificationCenter".into()),
+                    binding: Some("createNotificationsSession".into()),
                     predicates: vec![],
                     receipt_class: ReceiptClass::Unattended,
                 },
-                local_only(
-                    Target::Android,
-                    "NotificationManagerFcm",
-                    "Android serves local notifications only; push delivery has no Android adapter.",
-                ),
-                local_only(
-                    Target::Web,
-                    "createNotificationsSession",
-                    "Remote push is not available on the web yet. `scheduleLocal` remains available for local reminders.",
-                ),
-                local_only(
+                limited(
                     Target::Macos,
                     "UNUserNotificationCenter",
-                    "macOS supports scheduleLocal only. Remote push is unavailable.",
+                    vec!["local".into()],
+                    "macOS supports scheduleLocal only. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web.",
                 ),
                 refused(Target::Linux, desktop),
                 refused(Target::Windows, desktop),
@@ -547,7 +579,7 @@ pub fn schema() -> ModuleSchema {
                 result: TypeRef::Named {
                     name: "PushSubscription".into(),
                 },
-                errors: vec!["InvalidVapidKey".into()],
+                errors: vec!["InvalidVapidKey".into(), "PermissionDenied".into(), "Unavailable".into()],
                 resources: vec![ResourceKey::new(PACKAGE_ID, "push-registration")],
                 coordinators: vec!["user-notification-center".into()],
                 contention: ContentionPolicy::Queue,
@@ -568,7 +600,7 @@ pub fn schema() -> ModuleSchema {
                 sync_from_owner: false,
                 args: vec![],
                 result: TypeRef::Unit,
-                errors: vec!["NotSubscribed".into()],
+                errors: vec!["NotSubscribed".into(), "Unavailable".into()],
                 resources: vec![ResourceKey::new(PACKAGE_ID, "push-registration")],
                 coordinators: vec!["user-notification-center".into()],
                 contention: ContentionPolicy::Queue,
@@ -585,6 +617,14 @@ pub fn schema() -> ModuleSchema {
         ],
         published_values: vec![],
         streams: vec![
+            StreamDecl {
+                name: local::PUSH_EVENTS.into(),
+                slice: "events".into(),
+                item: TypeRef::Named { name: "PushEvent".into() },
+                contract: StreamContract::Lossless { capacity: 128 },
+                grants: vec![GrantSpec::Capability { name: "notifications.push".into() }],
+                doc: "Visible push receipts and clicks on the web.".into(),
+            },
             StreamDecl {
                 name: "actions".into(),
                 slice: "local".into(),

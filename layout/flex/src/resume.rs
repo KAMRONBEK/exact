@@ -32,7 +32,10 @@ pub(crate) fn item(s: &BoxStyle, parent: &BoxStyle) -> bool {
         && s.writing == parent.writing
         && s.flex_outset.is_none()
         && s.margin == [LengthValue::Px(0.); 4]
-        && s.alignment_in(parent) != AlignItems::Baseline
+        && !matches!(
+            s.alignment_in(parent),
+            AlignItems::Baseline | AlignItems::LastBaseline
+        )
 }
 
 /// With each child's visual overflow inside its own vertical band and the

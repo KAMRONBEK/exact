@@ -4,17 +4,17 @@ extension NavigationChecks {
   func sheetPicker(_ host: SessionView) {
     Task { @MainActor in
       defer { finish() }
-      func ready(_ controller: UIViewController?) -> Bool {
+      @MainActor func ready(_ controller: UIViewController?) -> Bool {
         guard let controller, controller.viewIfLoaded?.window != nil, host.acknowledgement == nil
         else { return false }
         return controller.transitionCoordinator == nil && !controller.isBeingPresented
           && !controller.isBeingDismissed
       }
-      func draft() -> String {
+      @MainActor func draft() -> String {
         guard let scene = host.snapshot else { return "" }
         return scene.all.lazy.map { scene.text($0) }.first { $0.hasPrefix("Draft ") } ?? ""
       }
-      func control(_ label: String, in view: UIView) -> UIControl? {
+      @MainActor func control(_ label: String, in view: UIView) -> UIControl? {
         if let button = view as? UIControl, button.accessibilityLabel == label,
           !button.isHidden, button.alpha > 0, button.isEnabled
         {
@@ -25,38 +25,91 @@ extension NavigationChecks {
         }
         return nil
       }
+      @MainActor func shows(_ value: String) -> Bool {
+        guard let scene = host.snapshot else { return false }
+        return scene.all.contains { scene.text($0) == value }
+      }
+      @MainActor func toggleBanner(_ buttonName: String, on page: UIViewController?, open: Bool)
+        async -> Bool
+      {
+        press(buttonName)
+        return await waitUntil { ready(page) && (button("Pick")?.window != nil) == open }
+      }
       let root = host.window?.rootViewController
-      press("Banner")
-      guard await waitUntil({ ready(root) && button("Pick")?.window != nil }) else {
+      press("Expand")
+      guard await waitUntil({ ready(root?.presentedViewController) && host.window == nil }),
+        let full = root?.presentedViewController
+      else { return check(false, "full-screen route did not detach the root") }
+      press("Choose")
+      guard await waitUntil({ ready(full.presentedViewController) || shows("Picker refused") }),
+        let picker = full.presentedViewController, let done = control("Done", in: picker.view)
+      else { return check(false, "missing full-screen picker, refused=\(shows("Picker refused"))") }
+      done.sendActions(for: .touchUpInside)
+      guard
+        await waitUntil({ ready(full) && full.presentedViewController == nil && shows("96 px") })
+      else { return check(false, "full-screen route lost the result") }
+      press("Return")
+      guard await waitUntil({ ready(root) && root?.presentedViewController == nil }) else {
+        return check(false, "full-screen route did not close")
+      }
+      guard await toggleBanner("Banner", on: root, open: true) else {
         return check(false, "missing banner")
       }
       press("Pick")
       guard await waitUntil({ ready(root?.presentedViewController) }),
         let picker = root?.presentedViewController, let cancel = control("Cancel", in: picker.view)
       else { return check(false, "missing banner picker") }
+      guard let contender = control("Contend", in: picker.view) else {
+        return check(false, "missing contender")
+      }
+      contender.sendActions(for: .touchUpInside)
+      guard await waitUntil({ contender.accessibilityLabel != "Contend" }) else {
+        return check(false, "second session hung")
+      }
+      check(
+        contender.accessibilityLabel == "busy",
+        "second session: \(contender.accessibilityLabel ?? "")")
       cancel.sendActions(for: .touchUpInside)
       guard
         await waitUntil({
-          guard let scene = host.snapshot, ready(root), root?.presentedViewController == nil else {
-            return false
-          }
-          return scene.all.contains { scene.text($0) == "cancelled" }
+          ready(root) && root?.presentedViewController == nil && shows("cancelled")
         })
       else { return check(false, "banner did not receive cancellation") }
-      press("Banner")
-      guard await waitUntil({ ready(root) && button("Pick")?.window == nil }) else {
+      guard await toggleBanner("Banner", on: root, open: false) else {
         return check(false, "banner did not close")
       }
       press("Open form")
       guard await waitUntil({ ready(root?.presentedViewController) }),
         let form = root?.presentedViewController
       else { return check(false, "form did not settle") }
+      guard await waitUntil({ ready(form) && shows("Root refused") }) else {
+        return check(false, "covered root did not report a refusal")
+      }
+      guard await toggleBanner("Show banner", on: form, open: true) else {
+        return check(false, "missing sheet banner")
+      }
+      press("Detail")
+      guard await waitUntil({ ready(form) && button("Pop")?.window != nil }) else {
+        return check(false, "detail did not open")
+      }
+      press("Pop")
+      guard await waitUntil({ ready(form) && button("Show banner")?.window != nil }) else {
+        return check(false, "detail did not close")
+      }
+      guard button("Pick")?.window != nil else {
+        return check(false, "push closed the covered banner")
+      }
+      press("Pick")
+      guard await waitUntil({ ready(form.presentedViewController) || shows("busy") }),
+        let picker = form.presentedViewController, let done = control("Done", in: picker.view)
+      else { return check(false, "missing sheet banner picker, busy=\(shows("busy"))") }
+      done.sendActions(for: .touchUpInside)
       guard
-        await waitUntil({
-          guard let scene = host.snapshot, ready(form) else { return false }
-          return scene.all.contains { scene.text($0) == "Root refused" }
-        })
-      else { return check(false, "covered root did not report a refusal") }
+        await waitUntil({ ready(form) && form.presentedViewController == nil && shows("96 px") })
+      else { return check(false, "sheet banner lost its reply") }
+      guard await toggleBanner("Show banner", on: form, open: false) else {
+        return check(false, "sheet banner did not close")
+      }
       press("Options")
       guard await waitUntil({ ready(form.presentedViewController) }),
         let sheet = form.presentedViewController as? UINavigationController
@@ -132,11 +185,70 @@ extension NavigationChecks {
       press("Leave")
       check(
         await waitUntil {
-          guard let scene = host.snapshot, ready(form), form.presentedViewController == nil else {
-            return false
-          }
-          return scene.all.contains { scene.text($0) == "busy" }
+          ready(form) && form.presentedViewController == nil && shows("busy")
         }, "missing error for detached presenter")
+      guard await toggleBanner("Show banner", on: form, open: true) else {
+        return check(false, "sheet banner did not reopen")
+      }
+      press("Pick")
+      guard await waitUntil({ ready(form.presentedViewController) && shows("Picking") }) else {
+        return check(false, "missing picker before form dismissal")
+      }
+      // The app removes the route while the provider still covers it.
+      button("Dismiss form")?.sendActions(for: .touchUpInside)
+      guard
+        await waitUntil({
+          ready(root) && root?.presentedViewController == nil && !shows("Picking")
+        })
+      else { return check(false, "form or picker stayed open") }
+      check(
+        await toggleBanner("Banner", on: root, open: true),
+        "dismissed form kept the banner open")
+      check(!shows("late"), "retired picker delivered a reply")
+      press("Banner")
+      press("Open form")
+      guard await waitUntil({ ready(root?.presentedViewController) && shows("Root refused") }),
+        let next = root?.presentedViewController as? UINavigationController,
+        let page = next.topViewController, let presentation = next.presentationController
+      else { return check(false, "missing form before native Back") }
+      press("Detail")
+      guard await waitUntil({ ready(next) && button("Pop")?.window != nil }),
+        let detail = next.topViewController,
+        await toggleBanner("Detail banner", on: next, open: true), let pick = button("Pick")
+      else { return check(false, "missing banner on the detail page") }
+      // Inspect UIKit's completed transitions before letting Back update the scene.
+      var pending: UInt32?
+      host.backSink = { pending = $0 }
+      next.popViewController(animated: true)
+      guard await waitUntil({ pending != nil && ready(next) && next.topViewController === page }),
+        let outlet = pending
+      else { return check(false, "native pop did not report Back") }
+      check(!pick.isDescendant(of: detail.view), "popped page kept the banner mounted")
+      host.backSink = nil
+      host.postBack(outlet)
+      guard await waitUntil({ ready(next) && button("Pop") == nil }),
+        await toggleBanner("Show banner", on: next, open: true),
+        let visit = host.snapshot?.entries.last?.visit
+      else { return check(false, "popped page kept the banner open") }
+      pending = nil
+      host.backSink = { pending = $0 }
+      host.presentationControllerWillDismiss(presentation)
+      next.dismiss(animated: false) { host.presentationControllerDidDismiss(presentation) }
+      guard await waitUntil({ pending != nil }), let dismissed = pending else {
+        return check(false, "native dismissal did not report Back")
+      }
+      check(!pick.isDescendant(of: page.view), "native dismissal kept the banner mounted")
+      #if ALERTS
+        check(host.dialogues.presentedChain().isEmpty, "native dismissal kept the banner open")
+      #endif
+      host.backSink = nil
+      host.postBack(dismissed, dismissModal: (visit, 1))
+      guard await waitUntil({ ready(root) && button("Show banner") == nil }) else {
+        return check(false, "dismissal did not return to the root")
+      }
+      check(
+        await toggleBanner("Banner", on: root, open: true) && pick.isDescendant(of: host),
+        "native dismissal blocked reopening the banner on the root")
     }
   }
 }

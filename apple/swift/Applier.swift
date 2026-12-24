@@ -258,6 +258,7 @@ final class SessionView: UIView {
       var navigationAncestors: [UInt32: Set<UInt32>] = [:]
     #endif
   #endif
+  var publication = initialPublication(SessionView.self)
   var acknowledgement: CFRunLoopObserver?
   #if DIALOG_COMMANDS
     var heldDialogPresses: [() -> Void] = []
@@ -814,6 +815,8 @@ final class SessionView: UIView {
     radioGroups.dispose()
     acknowledgement.map(CFRunLoopObserverInvalidate)
     (acknowledgement, snapshot) = (nil, nil)
+    publication.unapplied = false
+    publication.failure = nil
     setViewportAck(self, nil)
     settleBarSelection(self, false)
     fieldCompletionAcknowledged(false)
@@ -995,18 +998,21 @@ final class SessionView: UIView {
           !(scroll is UITextView), scroll.contentSize != .zero
         else { continue }
         var size = scroll.contentSize
-        size.width = max(size.width, CGFloat(extent.width))
-        size.height = max(size.height, CGFloat(extent.height))
+        let edges = 2 * portBorder(scroll)
+        size.width = max(size.width, CGFloat(extent.width) - edges)
+        size.height = max(size.height, CGFloat(extent.height) - edges)
         resize(scroll, id, size)
       }
     }
+    fileprivate func portBorder<T>(_: T) -> CGFloat { 0 }
     // Fit a short document to the pixel-aligned port. Authored margins
     // extend travel even when the document fits before applying them.
     func fitScrollWidth(
       _ scroll: UIScrollView, _ id: UInt32, _ width: CGFloat, _ rowWidth: Float,
       _ snapshot: Snapshot
     ) -> CGFloat? {
-      guard scroll.maximumZoomScale == 1, let owner = snapshot.node(id), width <= owner.frame.width
+      guard scroll.maximumZoomScale == 1, let owner = snapshot.node(id),
+        width <= owner.frame.width - 2 * portBorder(scroll)
       else { return nil }
       var port = scroll.bounds.width
       // A clipped axis publishes the owner's width and takes no side inset.
@@ -1030,15 +1036,14 @@ final class SessionView: UIView {
           (scroll as? ReportingScroll)?.reportAxis = scrollRow?.report_axis ?? 0
         #endif
         applyKeyboardDismissal(scroll, scrollRow, refresh: hasRefreshControl(self, scroll))
-        var size = snapshot.scrollExtent(id)
-        if let width = fitScrollWidth(scroll, id, size.width, scrollRow?.width ?? 0, snapshot) {
-          size.width = width
-        }
+        var size = snapshot.scrollExtent(id, inset: portBorder(scroll))
+        size.width =
+          fitScrollWidth(scroll, id, size.width, scrollRow?.width ?? 0, snapshot) ?? size.width
         // With no declared vertical travel, full-height cards and their
         // strip share one edge. Use its mounted height after pixel alignment.
         if scroll.maximumZoomScale == 1, let scrollRow, scrollRow.height == 0,
           scrollRow.width > 0, size.height != scroll.bounds.height,
-          snapshot.node(id)?.frame.height == size.height
+          snapshot.node(id)?.frame.height == size.height + 2 * portBorder(scroll)
         {
           size.height = scroll.bounds.height
         }
@@ -1066,7 +1071,8 @@ final class SessionView: UIView {
   @MainActor func refitScrollWidth(_ view: SessionView, _ scroll: UIScrollView, _ id: UInt32) {
     guard let snap = view.snapshot,
       (snap.row(id, .scrollextent) as ExactSceneScrollExtent?)?.width ?? 0 == 0,
-      let width = view.fitScrollWidth(scroll, id, snap.scrollExtent(id).width, 0, snap),
+      let width = view.fitScrollWidth(
+        scroll, id, snap.scrollExtent(id, inset: view.portBorder(scroll)).width, 0, snap),
       scroll.contentSize.width != width
     else { return }
     scroll.contentSize.width = width
@@ -1074,6 +1080,11 @@ final class SessionView: UIView {
 #endif
 private func appliedScrollMarginWidth(_: some UIView, _: UInt32) -> CGFloat { 0 }
 private func hasRefreshControl(_: some UIView, _: UIScrollView) -> Bool { false }
+private func initialPublication<T: UIView>(_: T.Type)
+  -> (sequence: UInt64, unapplied: Bool, failure: String?)
+{
+  (0, false, nil)
+}
 private func defersAppSession<T: UIView>(_: T.Type) -> Bool { false }
 
 // Concrete hooks in Links.swift outrank these fallbacks. Only selected hosts need storage.

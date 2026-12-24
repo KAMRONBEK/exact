@@ -267,7 +267,7 @@ extension SessionView {
     guard let node = pressTarget() else { return queuedGeneration != nil }
     if let queuedGeneration, queuedGeneration != node.generation { return true }
     // The edit can remove or disable the command before the press is posted.
-    let ready = prepareAppFieldPress(self) {
+    let ready = prepareAppFieldPress(self, action: id) {
       self.session == session && self.snapshot === snapshot
         && pressTarget()?.generation == node.generation
     }
@@ -382,6 +382,7 @@ final class ExactWindow: NSWindow {
   override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
     if macVideoBlocksFocus(responder) { return false }
     let accepted = super.makeFirstResponder(responder)
+    if accepted && macFocusEvents { sessionView?.responderChanged(in: self) }
     syncAppEditorKeys(self)
     return accepted
   }

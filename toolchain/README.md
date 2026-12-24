@@ -32,16 +32,19 @@ machine, pass `--ts-tools DIRECTORY` to `pack.py` or set
 the [TypeScript tools guide](https://exact.expo.dev/docs/start#typescript-tools)
 for the pack's host. Include `bin/esbuild`, `lib/tsc`, the standard library
 declarations beside `tsc` and the tools' notices under `licenses/`.
-On Windows both executables have the `.exe` suffix. The packer leaves out
-`node_modules` and the Android build driver.
+On Windows both executables have the `.exe` suffix. Copy `LICENSE` and
+`NOTICE.txt` from the TypeScript package to `licenses/`. The packer refuses a
+directory without them, and one where a library that another names is absent or
+empty. It leaves out `node_modules` and the Android build driver.
 
 The core pins these files as one optional `typescript` archive. With the
 bootstrap, the first web operation that needs the checker or bundler
 installs it. Both commands use the verified files even if the machine has
 other tools in `EXACT_TS_TOOLS_DIR`. A missing or damaged archive stops the
-operation. With a core that declares no such part, the web compiler uses
-the local tool search and reports `web.ts-check-skipped` if it cannot
-check an ordinary TypeScript source.
+operation with exit code 3 and the `toolchain.*` id of the failure. With a
+core that declares no such part, the web compiler uses the local tool search
+and reports `web.ts-check-skipped` if it cannot check an ordinary TypeScript
+source.
 
 To publish the managed compiler, pass `--managed-rust DIRECTORY` or set
 `EXACT_TOOLCHAIN_MANAGED_RUST` for an hourly pack. Prepare the archive tree

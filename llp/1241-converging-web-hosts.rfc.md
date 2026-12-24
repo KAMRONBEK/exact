@@ -64,15 +64,15 @@ Shipping `exact-cli` and `session/web/` have zero dependencies on `exact-web`, `
    An interface package may omit its companion design. Typed package reads and writes run after commit and share shape checks with app exports. A failed write can still refresh its reads. Only a valid reply triggers the continuation.
    The publisher supplies each adapter's `context.config` from the admitted manifest. Alongside `packages[package].web`, it includes only the `config[package]` keys required by the reached slices and the web target. An Apple-only sign-in page therefore omits the Google client ID even when the app configures both providers.
    The web publisher projects each Contract argument through its declared type before calling the JavaScript adapter. Package commands capture those values when the action reaches the call and dispatch them in order after the turn commits. A routed document imports the module host and its adapters from the publication root, so a direct visit to a nested URL can call the same operations as the home page. Single-page and embedded builds import the files relative to their entry point.
-   When a page uses `openBrowser`, the publisher includes its adapter in the page script so the first press can open a tab synchronously.
+   When a page uses `openBrowser`, the publisher escapes and inlines its adapter so the first press can open a tab synchronously. The page owns the adapter and destroys it once on an uncached page exit. Only other modules require the shared module host.
 2. Migrate `modules/packages/keyboard/web/keyboard-host.test.mjs` and `modules/registry/tests/betapkg_web_browser.test.mjs` to qualify all 14 Beta packages directly inside `exact-static-web` publications while confirming **0 B** added to `apps/hello` and `apps/notes` routes that invoke no package.
 
 ### D4. Wave 4 — Composable Gestures and `motion.wasm` in `web/` (`LLP 1215`)
 
 The release packer builds `exact-web-motion` for `wasm32-unknown-unknown`
-and pins its `motion.wasm` in a target-neutral `web-motion` archive. When
-a published plan selects motion, the CLI installs that part and checks the
-module's exports before emitting it. A Hello build fetches only core. The
+and pins two modules in a target-neutral `web-motion` archive. The CLI
+selects `motion-tap.wasm` only when a `dblclick` action takes the position.
+It checks the selected module's exports and publishes it as `motion.wasm`. A Hello build fetches only core. The
 developer host needs neither a Rust installation nor a checkout to publish
 a Contract gesture. An explicit `EXACT_WEB_MOTION_WASM` selects a local
 module subject to the same export checks.

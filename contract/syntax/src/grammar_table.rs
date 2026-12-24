@@ -18,6 +18,7 @@ pub const KEYWORDS: &[&str] = &[
     "as",
     "assert",
     "atom",
+    "bind",
     "by",
     "case",
     "chrome",

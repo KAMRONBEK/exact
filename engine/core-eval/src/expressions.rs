@@ -65,14 +65,22 @@ pub fn record_field(value: &Value, index: u16, pc: usize) -> Result<Value, Trap>
 pub fn concat(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
     let b = f.pop(s.pc)?;
     let top = f.top_mut(s.pc)?;
+    join_text(top, b, s.pc)
+}
+
+/// Apply the plan's concatenation to a pair of template operands.
+pub fn join_text(top: &mut Value, b: Value, pc: usize) -> Result<(), Trap> {
     if !top.is_str() || !b.is_str() {
-        return Err(s.mismatch(Opcode::Concat));
+        return Err(Trap::TypeMismatch {
+            pc,
+            op: Opcode::Concat,
+        });
     }
     let a_len = top.text_len();
     let b_len = b.text_len();
     let total = a_len.saturating_add(b_len);
     if total > MAX_STRING {
-        return Err(Trap::StringTooLong { pc: s.pc });
+        return Err(Trap::StringTooLong { pc });
     }
     if b_len == 0 {
         return Ok(());

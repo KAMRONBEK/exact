@@ -13,7 +13,7 @@ gate = false
 daily = true
 platform = "macos"
 package = "exact-apple-tool"
-paths = ["apple", "scene", "engine", "modules/apple-runtime", "modules/packages/in-app-browser", "modules/packages/maps", "modules/schema/src/local", "modules/packages/media/swift", "modules/packages/media/tests", "modules/schema"]
+paths = ["apple", "scene", "engine", "modules/apple-runtime", "modules/packages/in-app-browser", "modules/packages/maps", "modules/packages/translation", "modules/schema/src/local", "modules/packages/media/swift", "modules/packages/media/tests", "modules/schema"]
 requires = ["xcrun --find simctl"]
 
 reason = "Exercise image delivery, whole-face UIButton measurement, and keyboard resizing in UIKit, then check the controls and accessibility tree of a native view in a running app. Check a delayed recording start on macOS."

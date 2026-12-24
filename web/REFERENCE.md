@@ -59,7 +59,11 @@ with `--fragment`, `--embed` or `--agent-manifest`.
   replacement value or promise, or return `run()` to call the app. Use the
   browser's request controls for HTTP sources.
 
-The manifest supplies `name` and optional `lang` (English when absent).
+The manifest supplies `name` and optional `lang`. The initial `<html lang>`
+defaults to the base `strings` table's locale, or `en` without tables. A live
+page with a `setLocale` picker always starts in the base language. A
+right-to-left base adds `dir="rtl"` even when the manifest overrides its
+language tag. A generated 404 page uses `lang` or `en` and omits `dir`.
 The compiler also requires its normal `app.id` and `app.name`. The document
 leaves colour scheme to the browser and uses system typography. The empty
 data favicon prevents a second network request without shipping an icon.
@@ -205,6 +209,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.environment`: output | Choose a new destination; restore parent-directory write access or disk space for staging, artifact writes and publication. Correct a system clock before the Unix epoch. |
 | `web.environment`: measurement | Restore Brotli measurement as named by the failing step. |
 | `web.environment`: provenance encoding | Rebuild if development-table serialization fails. |
+| `toolchain.*` | A tool that the app needs, such as the TypeScript checker, cannot be installed or started on this computer. The finding says what failed. Repair that, then run the command again. |
 | `web.rust-bake-type` | Match the Rust answer's field names and order to its declared shapes, and supply values of the declared types. |
 | `web.rust-bake-plan` | Check that the plan selects a Rust data source, that the build can fold resource reads into the plan and that the initial render settles. The message identifies which step failed. |
 | `web.rust-bake-carrier` | Give each Rust resource arguments known when the site is built. Resources that refresh or take runtime arguments need a runtime carrier, as do app mutations. |
@@ -611,8 +616,11 @@ focusable. Both the static projection and the live templates emit
 `appearance="none"` clears the background, border and padding and inherits
 the font and color. Authored styles override these defaults. The browser
 still handles Tab, Enter, Space, focus and the button role.
-A constant `disabled` is the `disabled` attribute; a computed one is
-refused. A covered entry's content is `inert`, as the scene reads it: its
+A button with `disabled=(count == 0)` has the HTML `disabled` attribute
+while the count is zero. When the count changes, the browser adds or removes
+the attribute on the same button.
+
+A covered entry's content is `inert`. Its
 navigation key differs from its outlet's. Only documents with entries carry the
 patch's `inert` assignment.
 
@@ -728,12 +736,26 @@ named by a `resource` is sent as written.
 
 ### Arithmetic and refused turns
 
-Arithmetic is not itself a refusal. The engine validates numeric state writes,
-numeric derives, keys and request arguments; those consumers refuse NaN and
-both infinities. A raw arithmetic value converted to text can print `Infinity`,
-`-Infinity` or `NaN`; equality in a condition uses IEEE numeric equality.
-A refused resource reply keeps its old rows, finishes pending and reports
-failure. A refused continuation is spent, and its delivery returns `CommitRefused`.
+Arithmetic can produce `Infinity`, `-Infinity` or `NaN` without refusing a turn.
+Converting the result to text can print any of these values. Numeric equality
+in a condition follows IEEE 754.
+
+The engine refuses non-finite numbers in state writes, numeric derives, keys
+and request arguments. An action also checks the numbers inside records, lists
+and options it receives or stores. If `count` is zero, the assignment
+`stats = Stats(average=total / count, label="")` rolls back the whole turn.
+If the average should be zero in that case, use `count == 0 ? 0 : total / count`.
+
+On a page without routes, Exact can skip checks on state writes, numeric
+derives and numbers inside action arguments. This can happen if `sum`
+overflows and the page uses no arithmetic operator, or if the only arithmetic
+is in props or action arguments passed to a component used more than once.
+In the latter case, Exact still checks a calculation bound directly to a
+numeric action parameter.
+
+If a reply is refused, the resource keeps its old rows, clears the pending
+flag and reports failure. If a continuation is refused, delivery returns
+`CommitRefused` and the continuation cannot run again.
 
 If a press appears to do nothing, check the browser console in a development
 build. When a turn rolls back, Exact prints `exact: refused turn, changes undone.`

@@ -51,6 +51,17 @@ final class GestureSessionHost {
     sessionView = host
     onCommit = host.gestureCommit
     raw = exact_gesture_session_create()
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(motionChanged),
+      name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+    motionChanged()
+  }
+
+  @objc private func motionChanged() {
+    guard let raw else { return }
+    let still = UIAccessibility.isReduceMotionEnabled
+    exact_gesture_set_still(raw, still)
+    if still && displayLink != nil { display(at: CACurrentMediaTime()) }
   }
 
   private static func installed(_ host: SessionView) -> GestureSessionHost? {
@@ -123,7 +134,11 @@ final class GestureSessionHost {
 
   fileprivate func tickDisplayLink(_ link: CADisplayLink) {
     guard raw != nil else { return setDisplayLink(false) }
-    if !sampleBridges(link.timestamp, active: tickReorder(link.timestamp)) { setDisplayLink(false) }
+    display(at: link.timestamp)
+  }
+
+  fileprivate func display(at time: Double) {
+    setDisplayLink(sampleBridges(time, active: tickReorder(time)))
   }
 
   private func sampleBridges(_ time: Double, active: Bool) -> Bool {
@@ -221,6 +236,7 @@ final class GestureSessionHost {
   }
 
   func close() {
+    NotificationCenter.default.removeObserver(self)
     deadlineTimer?.invalidate()
     deadlineTimer = nil
     setDisplayLink(false)
@@ -449,12 +465,15 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
     return pose.active
   }
 
-  private func ancestorHitChain() -> [UInt64] {
-    guard let parent = view?.superview else { return [nodeId] }
-    return [nodeId]
-      + sequence(first: parent, next: \.superview).flatMap { ancestor in
-        (ancestor.gestureRecognizers ?? []).compactMap { ($0 as? ExactGestureBridge)?.nodeId }
+  func forEachBridge(_ visit: (ExactGestureBridge) -> Void) {
+    visit(self)
+    var parent = view?.superview
+    while let ancestor = parent {
+      for case let bridge as ExactGestureBridge in ancestor.gestureRecognizers ?? [] {
+        visit(bridge)
       }
+      parent = ancestor.superview
+    }
   }
 
   private func edgeDistances(for point: CGPoint) -> (Double, Double) {
@@ -468,7 +487,8 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   private func feed(_ touches: Set<UITouch>, phase: UInt32) {
     guard let raw = hostSession.raw else { return }
     let window = view?.window
-    let hit = phase == 0 ? ancestorHitChain() : []
+    var hit: [UInt64] = []
+    if phase == 0 { forEachBridge { hit.append($0.nodeId) } }
     var latestTime: Double?
     for touch in touches {
       guard let id = hostSession.claimTouch(touch, owner: self) else { continue }
@@ -519,10 +539,11 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       }
       if phase >= 2 { hostSession.releaseTouch(touch) }
       let (leading, trailing) = phase == 0 ? edgeDistances(for: winPt) : (.infinity, .infinity)
-      let nextState = hit.withUnsafeBufferPointer {
+      let points = phase == 2 ? tapPositions(self, touch) : hit
+      let nextState = points.withUnsafeBufferPointer {
         exact_gesture_step_pointer(
           raw, id, phase, Double(rawPt.x), feedY, touch.timestamp, leading, trailing,
-          phase == 0 ? $0.baseAddress : nil, phase == 0 ? $0.count : 0)
+          $0.baseAddress, $0.count)
       }
       applyState(nextState, phase: phase)
     }
@@ -532,7 +553,11 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       if state == .possible { state = .failed }
     }
     if state != .possible && state != .failed {
-      if sampleAndApply(now: latestTime) { hostSession.setDisplayLink(true) }
+      if phase >= 2 && UIAccessibility.isReduceMotionEnabled {
+        hostSession.display(at: latestTime)
+      } else if sampleAndApply(now: latestTime) {
+        hostSession.setDisplayLink(true)
+      }
       hostSession.drainHaptics()
     }
     hostSession.drainCommits()

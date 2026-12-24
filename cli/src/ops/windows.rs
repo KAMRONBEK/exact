@@ -7,6 +7,7 @@ use exact_toolchain_api::{plan_host_target, HostEnvironment, ReleasePlatform, Ta
 use exact_windows_api as api;
 use serde_json::json;
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
     process::{Child, Command},
@@ -106,6 +107,13 @@ fn compile(root: &Path, dev: bool) -> Result<Package, String> {
         all.join("\n")
     };
     let mut app = api::describe(root, dev)?;
+    // The check also reads what a literal argument left out of the plan.
+    if let Some((full, map)) = map.unpruned() {
+        let mut full = full.clone();
+        select_scroll_views(root, map, &mut full);
+        api::admit(&full, &app).map_err(listed)?;
+        api::Art::collect(root, &full).map_err(listed)?;
+    }
     let runner = api::admit(&plan, &app).map_err(listed)?;
     if runner == api::Runner::Script {
         app.module = super::linux::compile_script(&map, &plan, &[], !dev)?;
@@ -151,9 +159,28 @@ fn stamp(package: &Package, host: &Path, dir: &Path) -> Result<PathBuf, String> 
     Ok(program)
 }
 
-/// Move a finished build to `dest`, unless the previous one is running. Windows
-/// lets a running program's folder move, so ask to write to the program first.
-fn publish(built: &Path, dest: &Path, program: &str) -> Result<(), String> {
+/// Move a finished build and its archive into place, unless the previous build is
+/// running. Windows lets a running program's folder move, so ask to write to the
+/// program first. A failure leaves the previous build and archive.
+fn publish(
+    built: &Path,
+    dest: &Path,
+    program: &str,
+    archive: Option<(&Path, &Path)>,
+) -> Result<(), String> {
+    let foreign = |path: &Path| {
+        format!(
+            "{} is not part of the app's build. Move it or choose another --out.",
+            path.display()
+        )
+    };
+    if let Some((_, at)) = archive.filter(|(_, at)| at.exists()) {
+        let bytes = fs::read(at).map_err(|e| format!("{}: {e}", at.display()))?;
+        let folder = dest.file_name().unwrap_or_default().to_string_lossy();
+        if !is_archive(&bytes, &folder) {
+            return Err(foreign(at));
+        }
+    }
     let mut old = None;
     if dest.exists() {
         let ours = |entry: &fs::DirEntry| {
@@ -161,12 +188,15 @@ fn publish(built: &Path, dest: &Path, program: &str) -> Result<(), String> {
             let file = entry.file_type().is_ok_and(|kind| kind.is_file());
             file && (name == PACKAGE || name == program)
         };
-        let entries = fs::read_dir(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
-        if let Some(other) = entries.flatten().find(|e| !ours(e)) {
-            return Err(format!(
-                "{} is not part of the app's build. Move it or choose another --out.",
-                other.path().display()
-            ));
+        let entries: Result<Vec<_>, _> = fs::read_dir(dest).and_then(|all| all.collect());
+        let entries = entries.map_err(|e| format!("{}: {e}", dest.display()))?;
+        let package = || fs::read(dest.join(PACKAGE)).is_ok_and(|bytes| api::is_package(&bytes));
+        let other = entries.iter().find(|e| !ours(e));
+        // A program or a package without the other beside it is somebody else's.
+        let whole = entries.len() == 2 && package();
+        let other = other.or(entries.first().filter(|_| !whole));
+        if let Some(other) = other {
+            return Err(foreign(&other.path()));
         }
         let busy = |e: std::io::Error| {
             format!(
@@ -188,19 +218,88 @@ fn publish(built: &Path, dest: &Path, program: &str) -> Result<(), String> {
         fs::rename(dest, aside.path().join("app")).map_err(busy)?;
         old = Some(aside);
     }
-    fs::rename(built, dest).map_err(|e| {
-        if let Some(old) = &old {
-            let _ = fs::rename(old.path().join("app"), dest);
-        }
-        format!("{}: {e}", dest.display())
+    let moved = fs::rename(built, dest).map_err(|e| (e, dest));
+    let moved = moved.and_then(|()| {
+        let Some((made, at)) = archive else {
+            return Ok(());
+        };
+        fs::rename(made, at).map_err(|e| {
+            let _ = fs::rename(dest, built);
+            (e, at)
+        })
+    });
+    moved.map_err(|(e, at)| {
+        let kept = old.and_then(|old| restore(old, dest));
+        let kept = kept.map(|at| format!(" The previous build is in {}.", at.display()));
+        format!("{}: {e}.{}", at.display(), kept.unwrap_or_default())
     })
+}
+
+/// Whether `bytes` is a zip file of one build: `folder` with the package and the program that
+/// has the folder's name.
+fn is_archive(bytes: &[u8], folder: &str) -> bool {
+    let number = |at: usize, size: usize| {
+        let field = bytes.get(at..at + size)?;
+        Some(field.iter().rev().fold(0, |n, &b| n << 8 | usize::from(b)))
+    };
+    // The file ends with a 22-byte record of where its list of entries starts.
+    let list = || {
+        let end = bytes.len().checked_sub(22)?;
+        bytes[end..].strip_prefix(b"PK\x05\x06")?;
+        let mut at = number(end + 16, 4)?;
+        let mut entries = Vec::new();
+        for _ in 0..number(end + 10, 2)? {
+            let name = at + 46;
+            let next = name + number(at + 28, 2)?;
+            let path = &bytes.get(at..next)?.strip_prefix(b"PK\x01\x02")?[42..];
+            let slash = path.iter().position(|&b| b == b'/')?;
+            entries.push((&path[..slash], &path[slash + 1..]));
+            at = next + number(at + 30, 2)? + number(at + 32, 2)?;
+        }
+        Some(entries)
+    };
+    let mut files = list().unwrap_or_default();
+    files.retain(|(_, file)| !file.is_empty());
+    files.sort_by_key(|(_, file)| *file != PACKAGE.as_bytes());
+    matches!(files[..], [(home, package), (beside, program)]
+        if home == beside && named(home, folder) && package == PACKAGE.as_bytes()
+            && program.strip_suffix(b".exe") == Some(home))
+}
+
+/// Whether the archiver can have written `name` as `found`. In the system's code page a letter
+/// outside ASCII takes one byte or more, or becomes a similar ASCII letter.
+fn named(found: &[u8], name: &str) -> bool {
+    let mut ends = BTreeSet::from([0]);
+    for c in name.chars() {
+        let after = ends.iter().flat_map(|&at| {
+            let most = match found.get(at) {
+                Some(&byte) if c.is_ascii() => usize::from(byte == c as u8),
+                Some(0x80..) => c.len_utf8(),
+                other => usize::from(other.is_some()),
+            };
+            (1..=most).map(move |size| at + size)
+        });
+        ends = after.collect();
+    }
+    ends.contains(&found.len())
+}
+
+/// Put the previous build back. The result is where it stays when that fails.
+fn restore(old: tempfile::TempDir, dest: &Path) -> Option<PathBuf> {
+    let kept = old.path().join("app");
+    fs::rename(kept, dest).err().map(|_| old.keep().join("app"))
+}
+
+/// The archive beside an app's folder.
+fn archive(folder: &Path) -> PathBuf {
+    let mut path = folder.as_os_str().to_owned();
+    path.push(".zip");
+    path.into()
 }
 
 /// Windows includes this archiver. It picks the format from the file name.
 fn zip(folder: &Path) -> Result<PathBuf, String> {
-    let mut path = folder.as_os_str().to_owned();
-    path.push(".zip");
-    let path = PathBuf::from(path);
+    let path = archive(folder);
     let system = std::env::var_os("SystemRoot").ok_or("SystemRoot is not set")?;
     let output = Command::new(Path::new(&system).join("System32").join("tar.exe"))
         .arg("-acf")
@@ -213,7 +312,6 @@ fn zip(folder: &Path) -> Result<PathBuf, String> {
     if output.status.success() {
         return Ok(path);
     }
-    let _ = fs::remove_file(&path);
     Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
 }
 
@@ -267,11 +365,13 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
     let program = stamp(&package, &host, &built)?;
     let program = program.file_name().unwrap().to_owned();
     let bundle = output.join(&name);
-    publish(&built, &bundle, &program.to_string_lossy())?;
+    let made = release.then(|| zip(&built)).transpose()?;
+    let archive = archive(&bundle);
+    let moved = made.as_deref().map(|made| (made, archive.as_path()));
+    publish(&built, &bundle, &program.to_string_lossy(), moved)?;
     let program = bundle.join(program);
     let mut text = format!("Run {}", program.display());
     if release {
-        let archive = zip(&bundle)?;
         text.push_str(&format!("\nShare {}. {UNSIGNED}", archive.display()));
         result["archive"] = json!(archive);
     }
@@ -298,6 +398,11 @@ impl stage::Product for Product {
     /// The old process must let go of the app's folder first.
     fn overlaps(&self) -> bool {
         !self.keeps
+    }
+
+    fn same(&self, next: &Self) -> bool {
+        let bytes = |product: &Self| fs::read(&product.package).ok();
+        self.host == next.host && bytes(self).is_some_and(|own| Some(own) == bytes(next))
     }
 }
 
@@ -351,7 +456,7 @@ fn develop(request: &Request) -> Result<(u64, Option<PathBuf>), String> {
             keeps: built.keeps,
         })
     };
-    let inputs = InputWatch::new(root);
+    let inputs = watch(root);
     let current = build()?;
     Ok((
         stage::develop(root, "Windows", inputs, current, build)?,
@@ -359,16 +464,50 @@ fn develop(request: &Request) -> Result<(u64, Option<PathBuf>), String> {
     ))
 }
 
+/// The files whose edits replace the window.
+fn watch(root: &Path) -> InputWatch {
+    let mut inputs = InputWatch::new(root);
+    inputs.watch_typescript();
+    inputs
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
 
     fn folder(root: &Path, name: &str, text: &str) -> PathBuf {
         let dir = root.join(name);
         fs::create_dir(&dir).unwrap();
-        fs::write(dir.join(PACKAGE), text).unwrap();
+        let mut package = Sha256::digest(text).to_vec();
+        package.extend_from_slice(text.as_bytes());
+        fs::write(dir.join(PACKAGE), package).unwrap();
         fs::write(dir.join("Notes.exe"), text).unwrap();
         dir
+    }
+
+    fn program(dir: &Path) -> String {
+        fs::read_to_string(dir.join("Notes.exe")).unwrap()
+    }
+
+    #[test]
+    fn seeded_equal_packages_keep_the_window() {
+        let built = |host: &str, text: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            let package = dir.path().join(PACKAGE);
+            fs::write(&package, text).unwrap();
+            Product {
+                _dir: dir,
+                host: host.into(),
+                package,
+                keeps: true,
+            }
+        };
+        use stage::Product as _;
+        let shown = built("plain", "one");
+        assert!(shown.same(&built("plain", "one")));
+        assert!(!shown.same(&built("plain", "two")));
+        assert!(!shown.same(&built("standard", "one")));
     }
 
     #[test]
@@ -376,37 +515,142 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let dest = folder(root.path(), "Notes", "old");
         let next = folder(root.path(), "next", "new");
-        publish(&next, &dest, "Notes.exe").unwrap();
-        assert_eq!(fs::read_to_string(dest.join(PACKAGE)).unwrap(), "new");
+        publish(&next, &dest, "Notes.exe", None).unwrap();
+        assert_eq!(program(&dest), "new");
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
 
         // A running program refuses to be written, as one held this way does.
         #[cfg(windows)]
         {
             use std::os::windows::fs::OpenOptionsExt;
-            let program = dest.join("Notes.exe");
+            let running = dest.join("Notes.exe");
             let shared = 1 | 4;
             let held = fs::File::options()
                 .read(true)
                 .share_mode(shared)
-                .open(&program);
+                .open(&running);
             let next = folder(root.path(), "busy", "newer");
-            let error = publish(&next, &dest, "Notes.exe").unwrap_err();
+            let error = publish(&next, &dest, "Notes.exe", None).unwrap_err();
             assert!(error.contains("Close Notes.exe"), "{error}");
-            assert_eq!(fs::read_to_string(&program).unwrap(), "new");
+            assert_eq!(program(&dest), "new");
             drop(held);
         }
 
         fs::write(dest.join("letter.txt"), "mine").unwrap();
         let next = folder(root.path(), "next", "newer");
-        let error = publish(&next, &dest, "Notes.exe").unwrap_err();
+        let error = publish(&next, &dest, "Notes.exe", None).unwrap_err();
         assert!(error.contains("letter.txt"), "{error}");
 
         // A folder can have the name of a file that a build writes.
         let dest = root.path().join("Other");
         fs::create_dir_all(dest.join(PACKAGE)).unwrap();
         fs::write(dest.join(PACKAGE).join("letter.txt"), "mine").unwrap();
-        publish(&folder(root.path(), "last", "new"), &dest, "Notes.exe").unwrap_err();
+        publish(
+            &folder(root.path(), "last", "new"),
+            &dest,
+            "Notes.exe",
+            None,
+        )
+        .unwrap_err();
         assert!(dest.join(PACKAGE).join("letter.txt").exists());
+
+        // Another program can have the app's name, and another app's package can be there.
+        for (name, gone) in [("Lone", PACKAGE), ("Mail", "Notes.exe")] {
+            let dest = folder(root.path(), name, "mine");
+            fs::remove_file(dest.join(gone)).unwrap();
+            let next = folder(root.path(), &format!("{name} next"), "new");
+            publish(&next, &dest, "Notes.exe", None).unwrap_err();
+            assert_eq!(fs::read_dir(&dest).unwrap().count(), 1);
+            assert!(!dest.join(gone).exists());
+        }
+    }
+
+    /// A zip file with `text` as its contents and `names` as its list of entries.
+    fn listing(text: &str, names: &[&str]) -> Vec<u8> {
+        let mut zip = text.as_bytes().to_vec();
+        for name in names {
+            let mut entry = [0; 46];
+            entry[..4].copy_from_slice(b"PK\x01\x02");
+            entry[28] = name.len() as u8;
+            zip.extend(entry);
+            zip.extend(name.as_bytes());
+        }
+        let mut end = [0; 22];
+        end[..4].copy_from_slice(b"PK\x05\x06");
+        end[10] = names.len() as u8;
+        end[16] = text.len() as u8;
+        zip.extend(end);
+        zip
+    }
+
+    #[test]
+    fn seeded_the_window_follows_a_package_that_the_app_imports() {
+        let root = tempfile::tempdir().unwrap();
+        let package = root.path().join("node_modules/@shared/tea");
+        fs::create_dir_all(&package).unwrap();
+        fs::write(package.join("index.ts"), "export const a = 1;").unwrap();
+        fs::write(
+            root.path().join("app.ts"),
+            "export { a } from '@shared/tea';",
+        )
+        .unwrap();
+        let mut inputs = watch(root.path());
+        fs::write(package.join("index.ts"), "export const a = 100;").unwrap();
+        let mut builds = 0;
+        inputs.rebuild(false, |_| builds += 1);
+        assert_eq!(builds, 1);
+    }
+
+    #[test]
+    fn seeded_a_failed_archive_leaves_the_previous_release() {
+        let root = tempfile::tempdir().unwrap();
+        let dest = folder(root.path(), "Notes", "old");
+        let zip = archive(&dest);
+        let holds = |text| listing(text, &["Notes/", "Notes/app.exact", "Notes/Notes.exe"]);
+        let next = folder(root.path(), "next", "new");
+        let made = root.path().join("made.zip");
+        let publish = || publish(&next, &dest, "Notes.exe", Some((&made, &zip)));
+        // Another file can have the archive's name.
+        let mine = ["Notes/app.exact", "Notes/Notes.exe", "Notes/letter.txt"];
+        let mail = ["Mail/app.exact", "Mail/Mail.exe"];
+        for other in [
+            b"photos".to_vec(),
+            listing("mine", &mine),
+            listing("mail", &mail),
+        ] {
+            fs::write(&zip, &other).unwrap();
+            let error = publish().unwrap_err();
+            assert!(error.contains("not part of the app's build"), "{error}");
+            assert_eq!(fs::read(&zip).unwrap(), other);
+        }
+        let holds_app = |names: &[&str]| is_archive(&listing("", names), "Été");
+        assert!(holds_app(&["Été/app.exact", "Été/Été.exe"]));
+        assert!(!holds_app(&["Mail/app.exact", "Mail/Mail.exe"]));
+        assert!(!holds_app(&["Été/app.exact", "Été/Étés.exe"]));
+        // `é` in code page 437, `メモ` in 932, and a quotation mark that became an apostrophe.
+        assert!(named(b"Caf\x82", "Café") && named(b"\x83\x81\x83\x82", "メモ"));
+        assert!(named(b"Bob's", "Bob’s") && !named(b"Rob's", "Bob’s"));
+        fs::write(&zip, holds("old")).unwrap();
+        publish().unwrap_err();
+        assert_eq!(program(&dest), "old");
+        assert_eq!(fs::read(&zip).unwrap(), holds("old"));
+        fs::write(&made, holds("new")).unwrap();
+        publish().unwrap();
+        assert_eq!(program(&dest), "new");
+        assert_eq!(fs::read(&zip).unwrap(), holds("new"));
+    }
+
+    #[test]
+    fn seeded_a_build_that_cannot_return_is_kept() {
+        let root = tempfile::tempdir().unwrap();
+        let old = tempfile::tempdir_in(root.path()).unwrap();
+        folder(old.path(), "app", "old");
+        let taken = folder(root.path(), "Notes", "new");
+        assert_eq!(program(&restore(old, &taken).unwrap()), "old");
+        let old = tempfile::tempdir_in(root.path()).unwrap();
+        folder(old.path(), "app", "older");
+        let free = root.path().join("Free");
+        assert_eq!(restore(old, &free), None);
+        assert_eq!(program(&free), "older");
     }
 }

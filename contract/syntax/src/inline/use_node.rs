@@ -973,6 +973,8 @@ fn prepare_use<'a>(
     let fill = (c.slot && !ctx.discarded_slots.contains(name)).then(|| {
         let (default_nodes, named) = split_slot_children(children);
         Rc::new(Fill {
+            local_ids: Node::has_local_id_calls(children)
+                || ctx.fill.as_ref().is_some_and(|f| f.local_ids),
             nodes: default_nodes,
             named,
             subst: subst.map().clone(),
@@ -1253,6 +1255,44 @@ fn share_view_props(
 }
 
 impl Component {
+    pub(crate) fn binding_pair(
+        &self,
+        value: &str,
+        edit: &str,
+        span: crate::Span,
+    ) -> Result<crate::BindingPair, SyntaxError> {
+        if self.props.iter().any(|p| p.name == "bind") {
+            return err(
+                "syntax-expected",
+                "A prop named `bind` already receives `bind=`. Rename that prop or remove the binding declaration",
+                span,
+            );
+        }
+        let index = |name: &str| {
+            self.props
+                .iter()
+                .position(|p| p.name == name)
+                .ok_or_else(|| SyntaxError {
+                    id: "syntax-expected",
+                    message: format!(
+                        "`bind {value} = {edit}` needs a prop named `{name}`. Declare it on `{}`",
+                        self.name
+                    ),
+                    span,
+                })
+        };
+        let value = index(value)?;
+        let edit = index(edit)?;
+        if matches!(self.props[value].ty, None | Some(TypeExpr::Action(..))) {
+            return err(
+                "syntax-expected",
+                "Write `bind value = edit` with a value prop on the left and an action prop on the right",
+                span,
+            );
+        }
+        Ok(crate::BindingPair { value, edit, span })
+    }
+
     /// Shared by expansion and the checks on uses that expansion skips.
     pub fn no_slot_message(&self) -> String {
         format!(

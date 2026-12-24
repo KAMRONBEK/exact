@@ -6,7 +6,7 @@ use exact_core_engine::{style_snapshot::RequestPlan, Capability, CoreEngine};
 use exact_core_route::{RouteTables, Routes};
 use exact_diag::Diagnostic;
 use exact_engine_api::{Calls, Engine, Reply, Verdict, Work};
-use exact_plan::{EventKind, RenderPolicy, Value};
+use exact_plan::{RenderPolicy, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read};
 use std::path::Path;
@@ -73,7 +73,7 @@ pub struct Server {
     documents: Vec<(String, String)>,
     missing: String,
     title: String,
-    lang: String,
+    lang: Option<String>,
     scheme: &'static str,
     fonts: String,
     app_head: String,
@@ -165,7 +165,7 @@ impl Server {
             documents: shared.routes.to_vec(),
             missing,
             title: shared.title.into(),
-            lang: shared.lang.into(),
+            lang: census.lang.clone(),
             scheme: census.edit_scheme,
             fonts: shared.fonts.into(),
             app_head: shared.app_head.into(),
@@ -272,10 +272,11 @@ impl Server {
             insets,
             self.paired,
             None,
-        );
+        )
+        .map_err(|d| Answer::refused(d.message))?;
         let html = output::open_document(
             &self.title,
-            &self.lang,
+            crate::texts::document(&source, self.lang.as_deref()),
             &page,
             (census.ink_order, &sheets.root_css, self.pointer.sheets().1),
             &self.viewport,
@@ -366,10 +367,7 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str) -> Policy {
     };
     let mut selected = plan.selection();
     selected.facts.route_arms = Some(crate::regions::selection(plan, &runner));
-    if plan.nodes.iter().any(|node| {
-        plan.events(&node).any(|event| event != EventKind::Navigate)
-            && crate::regions::included(&selected, node.parent, node.arm)
-    }) {
+    if crate::tx_opt::has_cold_interactive_handlers(&selected) {
         return Policy::Refuse("Serve the published shell for a page with event handlers".into());
     }
     Policy::Render(inputs)

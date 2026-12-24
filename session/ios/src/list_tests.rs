@@ -188,7 +188,7 @@ fn captured_inputs_require_the_issuing_apple_callback() {
     let out = root.join("target/captured-inputs");
     fs::create_dir_all(&out).unwrap();
     exact_apple_tool::build::prebuild(true).unwrap();
-    let list = root.join("apps/apple-list/app.contract");
+    let list = root.join("apps/apple-list/captured.contract");
     let image = root.join("apple/tool/tests/scene_admission/image-button.contract");
     let mut unexpected = Vec::new();
     for (variant, development) in [("development", true), ("release", false)] {

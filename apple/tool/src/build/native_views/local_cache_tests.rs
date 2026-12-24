@@ -118,7 +118,7 @@ public func number() -> Int32 { version() }",
             module: "LocalWords".into(),
             sources: vec![source],
             bindings: String::new(),
-            view_package: None,
+            package: "local/cache".into(),
         }],
         lock: app.join("Package.resolved"),
         ..Default::default()

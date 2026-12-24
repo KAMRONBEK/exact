@@ -25,7 +25,8 @@ mod release;
 use release::release_for;
 pub use release::{inspect, protocol_routes, release, release_record, Release};
 
-fn valid_scheme(scheme: &str) -> bool {
+/// URI scheme syntax (RFC 3986 §3.1). Each host checks which schemes it can handle.
+pub fn valid_scheme(scheme: &str) -> bool {
     scheme
         .as_bytes()
         .first()
@@ -52,8 +53,23 @@ struct Interface {
 
 #[path = "../../packages/maps/src/schema.rs"]
 pub mod maps;
+#[path = "../../packages/translation/src/schema.rs"]
+pub mod translation;
 pub use maps::PACKAGE_ID as MAPS;
 pub const MAPS_PROVIDER: &str = "local/@exact/maps";
+
+/// A stored plan may reach staging without source admission. An unbound browser
+/// operation would otherwise disappear when the host selects local providers.
+pub fn native_packages(plan: &exact_plan::Plan) -> Result<BTreeMap<&str, &str>, String> {
+    let packages = plan.package_extensions();
+    if packages.values().any(|id| *id == browser::PACKAGE_ID) {
+        return Err(format!(
+            "Use openBrowser from {} in a standalone app without collections.",
+            browser::PACKAGE_ID
+        ));
+    }
+    Ok(packages)
+}
 
 /// Both app-owned packages and linked standard providers use this namespace.
 pub fn provider_ids(plan: &exact_plan::Plan) -> impl Iterator<Item = &str> {
@@ -645,7 +661,23 @@ pub fn load(app: &Path, package_id: &str, target: Target) -> Result<ModuleSchema
     Ok(unit.schema)
 }
 
-const NOTIFICATIONS: &str = "@exact/notifications";
+pub const WEB_VAPID: &str = "web.vapidPublicKey";
+pub const VAPID_FORMAT: &str =
+    "an uncompressed 65-byte P-256 public key encoded as unpadded base64url";
+pub const PUSH_EVENTS: &str = "pushEvents";
+
+/// The uncompressed P-256 point is 65 bytes starting with 04. Check the
+/// base64url prefix and unused final bits. The browser checks the point.
+pub fn vapid_encoding(key: &str) -> bool {
+    key.len() == 87
+        && matches!(key.as_bytes(), [b'B', b'A'..=b'P', ..])
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        && b"AEIMQUYcgkosw048".contains(&key.as_bytes()[86])
+}
+
+pub const NOTIFICATIONS: &str = "@exact/notifications";
 const SCHEDULE: &str = "scheduleLocal";
 const SUBSCRIBE: &str = "subscribePush";
 const UNSUBSCRIBE: &str = "unsubscribePush";
@@ -655,13 +687,48 @@ const UNSUBSCRIBE: &str = "unsubscribePush";
 /// for target checks and exclude the provider from app source discovery.
 pub fn provider_interface(id: &str) -> &str {
     match id.strip_prefix("local/") {
-        Some(name @ (media::PACKAGE_ID | NOTIFICATIONS | MAPS | browser::PACKAGE_ID)) => name,
+        Some(
+            name @ (media::PACKAGE_ID
+            | NOTIFICATIONS
+            | MAPS
+            | browser::PACKAGE_ID
+            | translation::PACKAGE_ID),
+        ) => name,
         _ => id,
     }
 }
 
 pub fn app_owned(id: &str) -> bool {
     provider_interface(id).starts_with("local/")
+}
+
+/// Declared operation and package ID for calls that require a standalone Apple provider.
+/// Collection plans retain the public ID. Bound calls use the local provider namespace.
+pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (&str, &str)> {
+    plan.modules.iter().filter_map(|m| {
+        let id = plan.str(m.package);
+        let name = plan.str(m.declared);
+        match provider_interface(id) {
+            browser::PACKAGE_ID | translation::PACKAGE_ID => Some((name, id)),
+            media::PACKAGE_ID if media::VIDEO_CALLS.contains(&name) => Some((name, id)),
+            _ => None,
+        }
+    })
+}
+
+/// The refusal of each such call, with the remedy for other iOS products.
+pub fn standalone_ios_refusals(
+    plan: &exact_plan::Plan,
+) -> impl Iterator<Item = (String, String)> + '_ {
+    standalone_apple_calls(plan).map(|(name, id)| {
+        (
+            format!(
+                "{name} from {} requires a standalone UIKit app",
+                provider_interface(id)
+            ),
+            format!("Use {name} without collections, Canvas drawers or worlds."),
+        )
+    })
 }
 
 pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
@@ -675,10 +742,12 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
             continue;
         };
         let linked = match (m.package.as_str(), slice, m.declared.as_str()) {
+            (media::PACKAGE_ID, media::VIDEO, name) => ios && media::VIDEO_CALLS.contains(&name),
             (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP | media::LEVEL)
             | (browser::PACKAGE_ID, browser::CORE, browser::OPEN) => {
                 matches!(target, "ios" | "macos" | "android")
             }
+            (translation::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos"),
             (NOTIFICATIONS, "local", SCHEDULE) => matches!(target, "ios" | "macos"),
             (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => ios,
             _ => false,
@@ -707,12 +776,18 @@ pub fn recording_schema(
     plan: &exact_plan::Plan,
     id: &str,
     schema: ModuleSchema,
+    target: Target,
 ) -> Result<ModuleSchema, String> {
+    let mut allowed: Vec<(&str, &[&str])> =
+        vec![(media::AUDIO, &[media::START, media::STOP, media::LEVEL])];
+    if target == Target::Ios {
+        allowed.push((media::VIDEO, media::VIDEO_CALLS));
+    }
     linked_slice(
         plan,
         id,
         schema,
-        &[(media::AUDIO, &[media::START, media::STOP, media::LEVEL])],
+        &allowed,
         include_bytes!("../../registry/declarations/media.json"),
     )
 }

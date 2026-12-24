@@ -187,6 +187,42 @@ async function drive(browser, {url}, run, mutate, prepare) {
 }
 const field = page => page.getByTestId('field');
 const text = (page, id) => page.getByTestId(id).textContent();
+for (const engine of browserEngines) test(`release ${engine} a scalar press updates native control attributes`, async () => {
+  const counter = `component App:
+  state count = 0
+  action add:
+    count = count + 1
+  action dec:
+    count = count - 1
+  view:
+    column:
+      button "Plus" press=add
+      button "Minus" press=dec disabled=(count == 0) aria-expanded=(count > 0) aria-label=count.toString() title=count.toString() testId="minus"
+      input aria-label="Note" placeholder=count.toString() disabled=(count == 0) testId="field"
+      progress value=count max=10
+      text count.toString() testId="count"
+`;
+  const routes = 'routes nav:\n  home "/" render=build\n  about "/about" render=build\n';
+  for (const [name, source] of [['counter', counter], ['routed-counter', routes + counter]]) {
+    await drive(engineBrowser(engine), publish(name, 'release', source), async page => {
+      const minus = page.getByTestId('minus');
+      const plus = page.getByRole('button', {name:'Plus'});
+      for (const [press, count] of [[null, 0], [plus, 1], [minus, 0]]) {
+        if (press) await press.click();
+        expect(await text(page, 'count')).toBe(String(count));
+        expect(await minus.isDisabled()).toBe(count === 0);
+        expect(await minus.getAttribute('aria-expanded')).toBe(String(count > 0));
+        expect(await minus.getAttribute('aria-label')).toBe(String(count));
+        expect(await minus.getAttribute('title')).toBe(String(count));
+        expect(await field(page).isDisabled()).toBe(count === 0);
+        expect(await field(page).getAttribute('placeholder')).toBe(String(count));
+        expect(await page.locator('progress').evaluate(node => node.value)).toBe(count);
+        if (count === 1) await field(page).fill('Draft');
+      }
+      expect(await field(page).inputValue()).toBe('Draft');
+    });
+  }
+});
 async function replace(page, letters) {
   await field(page).selectText();
   await page.keyboard.type(letters);

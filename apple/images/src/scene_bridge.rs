@@ -328,9 +328,6 @@ impl CoreImageScene {
         #[cfg(exact_native)] secure: bool,
     ) -> Verdict {
         return_if!(shown.construction.session != self.session() => Verdict::WrongSession);
-        let held = scene::Target::new(target.revision, target.node, target.generation);
-        let live_ok = self.producer.snapshot().resolve(&held).is_ok()
-            && engine.node_generation(target.node) == Some(target.generation);
         #[cfg(exact_native)]
         let use_shown = secure
             || matches!(
@@ -340,7 +337,10 @@ impl CoreImageScene {
         #[cfg(not(exact_native))]
         let use_shown = matches!(event, Event::Observed { .. });
         if !use_shown {
-            return engine.dispatch_published_shown(shown, target, event, |_, _| live_ok);
+            return engine.dispatch_published_shown(shown, target, event, |_, t| {
+                let held = scene::Target::new(t.revision, t.node, t.generation);
+                self.producer.snapshot().accepts_target(&held)
+            });
         }
         let_or_return!(Some(inner_rev) = self.inner_revision(target.revision) => Verdict::Dropped);
         #[cfg(exact_native)]

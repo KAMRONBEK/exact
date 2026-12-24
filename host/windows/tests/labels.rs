@@ -35,6 +35,7 @@ component Hello:
 fn multilingual_plan_is_admitted() {
     program();
     compile(BLOCKS);
+    compile(SEGMENTS);
 }
 
 #[test]
@@ -125,6 +126,205 @@ mod native {
     fn click(display: &mut Display, x: i32, y: i32) {
         show(display, Down(x, y));
         show(display, Up(x, y));
+    }
+
+    #[test]
+    fn seeded_directwrite_repaints_ranges_on_cached_text() {
+        let program = compile(super::MATCHES).with_directwrite();
+        let mut view = Display::open(&program, (380, 140), 96, || {}).unwrap();
+        for (dark, color) in [(false, 0xff00ff00), (true, 0xffff0000)] {
+            view.host.set_dark(dark);
+            let marked = |v: &mut Display| {
+                let pixels = &show(v, Expose).frame.pixels;
+                let (marked, plain) = pixels[380 * 36..].split_at(380 * 52);
+                assert!(!plain.contains(&color));
+                // The fill and the white ground agree in one colour channel.
+                // Glyph coverage in that channel must match the plain paragraph.
+                assert!(marked.iter().zip(plain).all(|(a, b)| (a ^ b) & color == 0));
+                marked.iter().position(|&p| p == color).unwrap() % 380
+            };
+            let first = marked(&mut view);
+            click(&mut view, 30, 18);
+            assert!(marked(&mut view) > first);
+            click(&mut view, 30, 18);
+        }
+    }
+
+    #[test]
+    fn seeded_directwrite_marks_each_visual_segment_after_an_emoji() -> windows::core::Result<()> {
+        use windows::Win32::Graphics::DirectWrite::*;
+        let frame = render_at(super::SEGMENTS, (156, 320), 96);
+        let factory: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
+        let format = exact_windows::LabelStyle {
+            face: exact_windows::LabelFace {
+                size: 24.,
+                weight: 400,
+                italic: false,
+                family: 0,
+                spacing: 0.,
+                tabular: false,
+                decoration: 0,
+            },
+            rtl: false,
+            space: exact_scene::text::WhiteSpace::PreWrap,
+            break_words: false,
+            clamp: 0,
+            balance: false,
+            height: None,
+        }
+        .format(&factory)?;
+        let text: Vec<_> = "🌊WWאבג\nWWWW WWWW WWWW WWWW WWWW WWWW"
+            .encode_utf16()
+            .collect();
+        let layout = unsafe { factory.CreateTextLayout(&text, &format, 156., 320.)? };
+        let mut lines = DWRITE_TEXT_METRICS::default();
+        unsafe { layout.GetMetrics(&mut lines)? };
+        assert!(lines.lineCount > 5);
+        // Each cell centre is independent of the painter's range query.
+        // The second W and the first Hebrew letter are visually separated.
+        for at in (2..7).chain((8..text.len() as u32).step_by(5)) {
+            let (mut x, mut y) = (0., 0.);
+            let mut hit = DWRITE_HIT_TEST_METRICS::default();
+            unsafe { layout.HitTestTextPosition(at, false, &mut x, &mut y, &mut hit)? };
+            let x = (hit.left + hit.width * 0.5) as i32;
+            let y = (hit.top + hit.height * 0.5) as i32;
+            let marked = matches!(at, 3 | 4 | 8..);
+            assert_eq!(
+                frame.pixel(x, y),
+                Some(if marked { 0xff00ff00 } else { 0xffffffff }),
+                "unit {at}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn seeded_directwrite_takes_the_direction_from_the_paragraph() {
+        let page = |own: &str, first: &str| {
+            render(&format!(
+                r##"component App:
+  view:
+    column width=372 background-color="#ffffff":
+      text width=372 font-size=24 {own}:
+        text "אבג" {first}
+        text " and more"
+"##
+            ))
+        };
+        let rtl = r#"direction="rtl""#;
+        assert!(page("", rtl) == page("", ""));
+        assert!(page(rtl, "") != page("", ""));
+    }
+
+    #[cfg(feature = "quads")]
+    #[test]
+    fn seeded_joined_runs_reach_the_device_in_order() {
+        for source in [super::MATCHES, super::STYLED] {
+            let program = compile(source).with_directwrite();
+            let mut device = Display::open(&program, (380, 162), 96, || {}).unwrap();
+            let message = device.targets().capture(Expose);
+            let check = |base: Frame,
+                         quads: Vec<display::paint::Quad>,
+                         _,
+                         text: exact_windows::TextLayer| {
+                assert!(text.len() > 0);
+                assert!(quads.iter().any(|q| q.rgba == 0x00ff00ff), "missing mark");
+                Ok((base, quads))
+            };
+            device.composed_text(message, None, check).unwrap();
+        }
+    }
+
+    #[test]
+    fn seeded_directwrite_keeps_inline_ink_separate_from_backgrounds() {
+        let frame = render_at(super::STYLED, (240, 162), 96);
+        let (first, rest) = frame.pixels.split_at(240 * 36);
+        // The red A and black C flank a green space and the invisible B.
+        let red = first
+            .iter()
+            .position(|&p| p >> 16 == 0xffff && p & 255 < 200)
+            .unwrap()
+            % 240;
+        let gap = first.iter().position(|&p| p == 0xff00ff00).unwrap() % 240;
+        let black = first
+            .iter()
+            .position(|&p| p < 0xffc80000 && p & 255 == p >> 8 & 255)
+            .unwrap()
+            % 240;
+        assert!(red < gap && gap < black);
+        let transparent = &rest[..240 * 36];
+        assert!(transparent.contains(&0xff00ff00));
+        assert!(transparent
+            .iter()
+            .all(|&p| matches!(p, 0xff00ff00 | 0xffffffff)));
+    }
+
+    #[test]
+    fn seeded_directwrite_keeps_the_opacity_of_each_run() {
+        let page = |middle: &str| {
+            render(&format!(
+                r##"component App:
+  view:
+    column width=372 background-color="#ffffff":
+      text width=372 font-size=24:
+        text "Red " color="#ff0000"
+        text "dim" {middle}
+        text " black"
+"##
+            ))
+        };
+        let solid = page("");
+        for (opacity, color) in [("0", "#00000000"), ("0.2", "#00000033")] {
+            let faded = page(&format!("opacity={opacity}"));
+            assert!(faded != solid);
+            assert!(faded == page(&format!(r#"color="{color}""#)), "{opacity}");
+        }
+    }
+
+    #[test]
+    fn seeded_directwrite_paints_the_implied_weight_that_layout_measured() {
+        let page = |text: &str| {
+            render(&format!(
+                "component App:\n  view:\n    column width=372 background-color=\"#ffffff\":\n      {text}\n"
+            ))
+        };
+        let paragraph = |first: &str| {
+            page(&format!(
+                "text width=372 font-size=24:\n        {first}\n        text \"Ticket\""
+            ))
+        };
+        let strong = paragraph("strong \"Find \"");
+        assert!(strong == paragraph("text \"Find \" font-weight=700"));
+        assert!(strong != paragraph("text \"Find \""));
+    }
+
+    #[test]
+    fn seeded_directwrite_marks_only_the_lines_that_a_clamp_shows() {
+        let page = |clamp: &str| {
+            let frame = render(&format!(
+                r##"component App:
+  view:
+    column width=372 background-color="#ffffff":
+      text width=120 font-size=24 color="transparent" {clamp}:
+        text "one two three "
+        text "four five six" background-color="#00ff00"
+"##
+            ));
+            frame.pixels.contains(&0xff00ff00)
+        };
+        assert!(page("") && !page("line-clamp=1"));
+    }
+
+    #[test]
+    fn seeded_directwrite_takes_the_line_height_of_an_empty_first_run() {
+        let page = |text: &str| {
+            render(&format!(
+                "component App:\n  view:\n    column width=372 background-color=\"#ffffff\":\n      text {text}\n"
+            ))
+        };
+        let joined = page("width=372:\n        text \"\" line-height=3\n        text \"Ticket\"");
+        assert!(joined == page("\"Ticket\" width=372 line-height=3"));
+        assert!(joined != page("\"Ticket\" width=372"));
     }
 
     fn colored(frame: &Frame) -> bool {
@@ -487,6 +687,27 @@ mod native {
     }
 
     #[test]
+    fn a_hidden_run_is_not_painted_with_its_paragraph() {
+        let paragraph = |run: &str| {
+            render(&format!(
+                r##"component App:
+  view:
+    column align-items="flex-start" background-color="#ffffff":
+      text font-size=22:
+        text "Ticket "
+        {run}
+        text "two"
+"##
+            ))
+        };
+        let plain = paragraph("text \"for \"");
+        let hidden = paragraph("text \"for \"\n        text \"nobody or \" display=\"none\"");
+        assert!(plain.pixels == hidden.pixels);
+        let shown = paragraph("text \"for \"\n        text \"nobody or \"");
+        assert!(plain.pixels != shown.pixels);
+    }
+
+    #[test]
     fn seeded_field_stays_centered_after_matching_text() {
         use display::paint::{paint_native, Surface};
         use exact_windows::{Host, Labels};
@@ -735,4 +956,137 @@ fn seeded_hidden_text_clips_its_own_ink() {
         .host
         .stage_native(Vec::new(), &mut capture, |_| Default::default());
     assert_eq!(capture.0, [(150, 150), (150, 240)]);
+}
+
+const SEGMENTS: &str = r##"component App:
+  view:
+    column background-color="#ffffff" width=156:
+      text height=320 width=156 font-size=24 white-space="pre-wrap" color="transparent":
+        text "🌊W"
+        text "Wא" background-color="#00ff00"
+        text "בג\n"
+        text "WWWW WWWW WWWW WWWW WWWW WWWW" background-color="#00ff00"
+"##;
+
+const MATCHES: &str = r##"component App:
+  state first = true
+  action move:
+    first = !first
+  view:
+    column background-color="#ffffff" width=380:
+      button "Next" width=80 height=36 press=move
+      text width=356 height=52 font-size=18 white-space="pre-wrap":
+        text "🌊 "
+        text "Ticket" background-color=(first ? "light-dark(#00ff00,#ff0000)" : "transparent")
+        text " to town, "
+        text "Ticket" background-color=(first ? "transparent" : "light-dark(#00ff00,#ff0000)")
+      text "🌊 Ticket to town, Ticket" width=356 height=52 font-size=18 white-space="pre-wrap"
+"##;
+
+#[test]
+fn seeded_inline_background_moves_without_reflow() {
+    use exact_windows::{Display, Input::*};
+    let wrapped = MATCHES
+        .replace("pre-wrap", "normal")
+        .replace("356", "128")
+        .replace("🌊 ", "🌊   ");
+    for source in [MATCHES, &wrapped] {
+        let program = compile(source);
+
+        let mut view = Display::open(&program, (380, 140), 96, || {}).unwrap();
+        let paint = |v: &mut Display| {
+            v.dispatch(Expose, |f, _| Ok(f)).unwrap();
+            let pixels = &v.host.presented().unwrap().frame.pixels;
+            let (marked, plain) = pixels[380 * 36..].split_at(380 * 52);
+            assert!(plain.contains(&0xff000000));
+            assert!(marked
+                .iter()
+                .zip(plain)
+                .all(|(&a, &b)| a == b || (a == 0xff00ff00 && b == 0xffffffff)));
+            marked
+                .iter()
+                .position(|&p| p == 0xff00ff00)
+                .expect("missing inline background")
+        };
+        let first = paint(&mut view);
+        for input in [Down(30, 18), Up(30, 18)] {
+            view.dispatch(input, |f, _| Ok(f)).unwrap();
+        }
+        assert!(paint(&mut view) > first);
+    }
+}
+
+const STYLED: &str = r##"component App:
+  view:
+    column width=240 background-color="#ffffff":
+      text height=36:
+        text ""
+        text "A" color="#ff0000"
+        text "   " background-color="#00ff00"
+        text "B" opacity=0
+        text "C"
+      text height=36 color="transparent":
+        text "🌊 "
+        text background-color="#00ff00":
+          text "Ticket "
+        text " home"
+      text height=36:
+        text "Ticket" background-color="#00ff00"
+        text ""
+      text height=54 white-space="pre-wrap" color="transparent":
+        text "A\n\nB" background-color="#00ff00"
+"##;
+
+#[test]
+fn seeded_inline_runs_keep_ink_opacity_and_interior_space() {
+    use display::{
+        font,
+        frame::{Clip, Frame, Rect, SQUARE},
+    };
+    use exact_windows::{Display, Input::Expose};
+    let mut view = Display::open(&compile(STYLED), (240, 162), 96, || {}).unwrap();
+    view.dispatch(Expose, |f, _| Ok(f)).unwrap();
+    let actual = &view.host.presented().unwrap().frame;
+    let mut expected = Frame::new(240, 162, 0xffffffff);
+    let clip = Clip::to(expected.bounds());
+    let advance = |s: &str| (font::width(s) + 1) as i32;
+    let width = |s: &str| font::width(s) as i32;
+    // Only a mark that ends its line leaves out the space after its last glyph.
+    for (x, y, w) in [
+        (advance("A"), 0, advance(" ")),
+        (advance("🌊 "), 36, advance("Ticket ")),
+        (0, 72, width("Ticket")),
+        (0, 108, width("A")),
+        (0, 144, width("B")),
+    ] {
+        expected.fill(
+            Rect {
+                x,
+                y,
+                w,
+                h: font::LINE as i32,
+            },
+            SQUARE,
+            clip,
+            0x00ff00ff,
+        );
+    }
+    for (x, y, text, ink) in [
+        (0, 0, "A", 0xff0000ff),
+        (advance("A B"), 0, "C", 0x000000ff),
+        (0, 72, "Ticket", 0x000000ff),
+    ] {
+        expected.text(text, x, y, 1, clip, ink);
+    }
+    assert!(actual == &expected);
+    let mut batch = Vec::new();
+    let out = view
+        .host
+        .stage_static_layers::<true>(Vec::new(), &mut batch);
+    assert!(out.frame.pixels.is_empty());
+    let mut replay = Frame::new(240, 162, 0xffffffff);
+    for q in batch {
+        q.rasterize(&mut replay);
+    }
+    assert!(replay == expected);
 }

@@ -1240,13 +1240,20 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
         }
     }
 
+    /** Draw the view and its border, without the page's backgrounds behind them. */
+    fun drawContent(canvas: Canvas) {
+        val hasSize = width > 0 && height > 0
+        if (hasSize && (bgColor ushr 24) != 0) fillContainerShape(canvas, bgColor)
+        super.dispatchDraw(canvas)
+        if (hasSize) drawContainerBorders(canvas)
+    }
+
     override fun dispatchDraw(canvas: Canvas) {
         val hasQuad = clipQuadPx != null
         val hasCorner = clipCornerViaPath && cornerRadiiPx != null
         val layers = backdropLayers
         val layerCount = layers.size
         val hasSize = width > 0 && height > 0
-        val drawBg = (bgColor ushr 24) != 0 && hasSize
         val save = if (hasQuad || hasCorner) canvas.save() else -1
         if (hasQuad) canvas.clipPath(clipPath)
         if (hasCorner) canvas.clipPath(cornerClipPath)
@@ -1294,9 +1301,7 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
         } else {
             -1
         }
-        if (drawBg) fillContainerShape(canvas, bgColor)
-        super.dispatchDraw(canvas)
-        if (hasSize) drawContainerBorders(canvas)
+        drawContent(canvas)
         if (alphaSave >= 0) canvas.restoreToCount(alphaSave)
         for (k in openedLayers - 1 downTo 0) {
             canvas.restoreToCount(layerSaves[k])

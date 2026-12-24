@@ -218,7 +218,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   }
 
   @MainActor private func installStandardMenuBar() {
-    let mainMenu = NSMenu()
+    let mainMenu = AppMenuBar()
     func section(_ name: String) -> NSMenu {
       let item = macMenuSection(name, title: macMenuTitle(name))
       mainMenu.addItem(item)

@@ -5,7 +5,7 @@ For two APIs at one issuer, give each a distinct origin. Configure the second cl
 collection: macOS and Linux admit local rows. iOS, single-window macOS and Linux admit account rows. Web and Android refuse collections. Local iOS rows require a qualification build.
 tests: replace hold fetch by omitting its answer and checking expect request. Test completion separately with answer fetch before the trigger. Replace scroll with an action calling scrollIntoView and assert the position with expect layout.
 streams: web supports declared SSE via `event_streams` (LLP 1016.000). WebSocket actors are planned for web, iOS and Android (LLP 1209.001 D3).
-packages: run `exact check <host>` for each target. Web supports selected standard package calls. Native hosts support the `writeText` statement. Standalone iOS supports audio recording through `@exact/media` and push registration through `@exact/notifications`.
+packages: run `exact check <host>` for each target. Web supports selected standard package calls. Native hosts support the `writeText` statement. Standalone iOS supports audio recording and front-camera video with sound through `@exact/media` and push registration through `@exact/notifications`.
 The beta has no Contract sampler, transport, MIDI, sequence playback or timed sound. Neither `@exact/media-capture` nor the `pcmTap` stream in `@exact/media` is available to Contract.
 persist: declare root settings on web, iOS, Android and macOS. Linux resets them at launch. Exact 2 migration by declaration is planned (LLP 1209.008 D4).
 secret.keep: allow for sign-in again. Preserving Exact 2 credentials under the same app ID in Apple Keychain and Android Keystore is planned (LLP 1209.008 D4).

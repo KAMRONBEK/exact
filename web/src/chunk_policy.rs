@@ -144,7 +144,7 @@ pub(crate) fn policies(
                 ..Default::default()
             },
             verified_template_modules,
-            owned_worker,
+            owned_worker || files.contains_key(crate::modules::PUSH_WORKER),
         )
         .map_err(|e| format!("The policy of {file}: {e:?}"))?;
         policies.insert(file.clone(), policy.into());
@@ -319,6 +319,13 @@ fn is_strict_https_origin(origin: &str) -> bool {
 
 /// Adds style hashes and approved child frame origins to the document policy (LLP 1210.000).
 pub fn build_document_csp_v2(policy: &DocumentCspPolicy<'_>) -> Result<String, CspError> {
+    sdui_policy(policy, false)
+}
+
+pub(crate) fn sdui_policy(
+    policy: &DocumentCspPolicy<'_>,
+    owned_worker: bool,
+) -> Result<String, CspError> {
     let mut directives = policy.script_src(false)?;
     directives.push_str("; style-src 'self'");
     append_hashes(&mut directives, policy.inline_style_digests)?;
@@ -335,5 +342,5 @@ pub fn build_document_csp_v2(policy: &DocumentCspPolicy<'_>) -> Result<String, C
     } else {
         directives.push_str(&policy.frame_origins.join(" "));
     }
-    Ok(finish_policy(directives, policy.caps, false))
+    Ok(finish_policy(directives, policy.caps, owned_worker))
 }

@@ -645,9 +645,9 @@ pub(crate) fn may_need_root_guard(plan: &Plan, id: usize) -> bool {
     !inherited
 }
 
-fn arithmetic(op: Opcode) -> bool {
+pub(crate) fn arithmetic(op: Opcode) -> bool {
     use Opcode::*;
-    matches!(op, Add | Sub | Mul | Div | Rem)
+    matches!(op, Add | Sub | Mul | Div | Rem | CallFn)
 }
 
 fn candidate(plan: &Plan, id: u32) -> bool {

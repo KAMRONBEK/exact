@@ -245,6 +245,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/WheelScrollTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/Wave3AccessibilityTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/DatePickerTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/SelectMenuTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GlyphBackgroundTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/BackdropBlurTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageEventsTest.kt"));
@@ -373,6 +374,7 @@ object PlainStubParityTest {
         check(!LAYOUT_PANS)
         check(!EXACT_NATIVE_VIEWS_ENABLED) { "stub build must compile with EXACT_NATIVE_VIEWS_ENABLED=false" }
         check(!EXACT_FIELD_SIZING_ENABLED) { "stub build must compile with EXACT_FIELD_SIZING_ENABLED=false" }
+        check(!EXACT_HOLES_ENABLED) { "an app without video or native views has nothing behind its canvas" }
         check(!MATERIAL_BACKDROPS)
         check(!EXACT_PAGE)
         check(!EXACT_WALL_CLOCK) { "stub build must compile with EXACT_WALL_CLOCK=false" }
@@ -536,6 +538,7 @@ object PlainStubParityTest {
         "kotlinc PlainStubParityTest against stub_classes",
     );
     fs::remove_file(stub_classes.join("exact/android/ExactPickerHostStubKt.class")).unwrap();
+    fs::remove_file(stub_classes.join("exact/android/SelectMenuStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/ListRevealsStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/SceneOverflowStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/WheelScrollStubKt.class")).unwrap();
@@ -557,6 +560,8 @@ object PlainStubParityTest {
     fs::remove_file(android.join("SettingsStubKt.class")).unwrap();
     fs::remove_file(android.join("HapticsStubKt.class")).unwrap();
     fs::remove_file(android.join("OpenUrlStubKt.class")).unwrap();
+    fs::remove_file(android.join("PressDetailStubKt.class")).unwrap();
+    fs::remove_file(android.join("ExactExternalLinkStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactGradientsStubKt.class")).unwrap();
     fs::remove_file(android.join("ScrollSnapStubKt.class")).unwrap();
     fs::remove_file(android.join("TextDecorationStubKt.class")).unwrap();
@@ -692,6 +697,8 @@ object PlainStubParityTest {
         assert!(!activity.contains("HapticsStubKt."));
         assert_eq!(activity.contains("OpenUrlKt.drainActions:"), selected);
         assert!(!activity.contains("OpenUrlStubKt."));
+        assert!(!activity.contains("PressDetailStubKt."));
+        assert!(!activity.contains("ExactExternalLinkStubKt."));
         assert_eq!(activity.contains("exact.android.HapticActivity"), selected);
         assert_eq!(activity.contains("Method bindMotion"), selected);
         assert!(!activity.contains("java.lang.Object motion;"));
@@ -928,6 +935,7 @@ object PlainStubParityTest {
         .join("exact/android/images/AppImages.class")
         .exists());
     fs::remove_file(stub_video_classes.join("exact/android/ExactPickerHostStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/SelectMenuStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ListRevealsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SceneOverflowStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ChildOrderStubKt.class")).unwrap();
@@ -1277,4 +1285,73 @@ fn app_files_resolve_like_apple_and_refuse_each_seed() {
     );
     let receipt = format!("AppFilesTest passed; refused {} seeds", seeds.len());
     assert!(stdout.lines().any(|line| line == receipt), "{stdout}");
+}
+
+#[test]
+#[ignore = "runs the browser provider and local presentation host against Android doubles"]
+fn custom_tab_selection_and_cancellation() {
+    let jdk = tools::Jdk::resolve(&["java"]);
+    let android = tools::android_jar(36, false);
+    let (kotlinc, stdlib) = tools::kotlin(&jdk);
+    let root = repo_root();
+    let module = root.join("modules/packages/in-app-browser");
+    let host = root.join("android/hybrid/app/src/main/java/exact/android");
+    let out = TempDir(std::env::temp_dir().join(format!("exact-browser-{}", std::process::id())));
+    fs::create_dir(&out.0).unwrap();
+    let mut sources = vec![
+        module.join("android/Browser.kt"),
+        host.join("nativeviews/ExactNativeApi.kt"),
+        host.join("localcalls/ExactLocalCalls.kt"),
+    ];
+    collect_files(&module.join("tests/android"), "kt", None, &mut sources);
+    run_checked(
+        kotlinc()
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+            .arg(std::env::join_paths([&android, &stdlib]).unwrap())
+            .args(sources)
+            .arg("-d")
+            .arg(&out.0),
+        "kotlinc Browser",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(std::env::join_paths([&out.0, &android, &stdlib]).unwrap())
+            .arg("exact.modules.exact_in_app_browser.BrowserTestKt"),
+        "java Browser",
+    );
+}
+
+#[test]
+#[ignore = "compiles the installed speech provider against a controllable Android voice"]
+fn speech_ranges_belong_to_the_current_utterance() {
+    let jdk = tools::Jdk::resolve(&["java"]);
+    let (kotlinc, stdlib) = tools::kotlin(&jdk);
+    let sdk = tools::android_jar(36, true);
+    let root = repo_root();
+    let hybrid = root.join("android/hybrid");
+    let stage = TempDir(std::env::temp_dir().join(format!("exact-speech-{}", std::process::id())));
+    fs::create_dir(&stage.0).unwrap();
+    let mut sources = Vec::new();
+    collect_files(&hybrid.join("tests/jvm/speech"), "kt", None, &mut sources);
+    let jar = stage.0.join("speech.jar");
+    run_checked(
+        kotlinc()
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+            .arg(std::env::join_paths([&sdk, &stdlib]).unwrap())
+            .arg(hybrid.join("app/src/main/java/exact/android/nativeviews/ExactNativeApi.kt"))
+            .arg(root.join("modules/schema/src/local/install/speech-synthesis/Speech.kt"))
+            .args(sources)
+            .arg("-d")
+            .arg(&jar),
+        "kotlinc SpeechTest",
+    );
+    let output = run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(std::env::join_paths([&jar, &stdlib, &sdk]).unwrap())
+            .arg("exact.local.speech_synthesis.SpeechTestKt"),
+        "java SpeechTest",
+    );
+    assert!(output.contains("SpeechTest passed"), "{output}");
 }

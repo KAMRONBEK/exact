@@ -253,7 +253,8 @@ structs! {
     ViewMatchArm { pattern, body, span }
     StmtMatchArm { pattern, body, span }
     Field { name, ty, span }
-    Component { name, props, injects, provides, slot, unnamed_slot, exposes, states, persist, derives, resources,
+    BindingPair { value, edit, span }
+    Component { name, props, binding, injects, provides, slot, unnamed_slot, exposes, states, persist, derives, resources,
         mutations, actions, tools, requires, properties, tasks, sequences, view, params, anatomy, members, span }
     RequiresClause { expr, span }
     Tool { name, consequence, additive, idempotent, closed, description, action, returns, fails,

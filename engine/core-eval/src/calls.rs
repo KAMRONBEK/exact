@@ -93,7 +93,8 @@ macro_rules! roster {
         })+
     };
 }
-fn text_of(v: &Value) -> Option<Value> {
+/// The plan's scalar ToString conversion, also used for fixed templates.
+pub fn text_of(v: &Value) -> Option<Value> {
     Some(match v {
         Value::Number(n) => {
             if n.is_finite() && *n >= -9_999_999.0 && *n <= 9_999_999.0 {

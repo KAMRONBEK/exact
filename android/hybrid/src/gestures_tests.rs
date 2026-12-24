@@ -4,6 +4,23 @@ use Property::{Opacity, Scale, Translate};
 const BOX: (f64, f64) = (220., 96.);
 
 #[test]
+fn seeded_double_tap_reads_the_handling_nodes_last_lift() {
+    let mut s = HybridGestureSession::new(8.);
+    assert_ne!(s.register_dsl(5, "tap(taps=2)"), 0);
+    for (time, x) in [(0., 99_f64), (0.1, 100.)] {
+        let lift = [7, 0, 0, 5, x.to_bits(), 42.5_f64.to_bits()];
+        s.step_pointer(1, 0, -30., 2., time, 40., 40., &[7, 5]);
+        s.step_pointer(1, 2, -29., 2., time + 0.03, 40., 40., &lift);
+    }
+    let commits = s.take_commits();
+    assert_eq!(commits.len(), 1);
+    assert_eq!(
+        (commits[0].node, commits[0].format_payload()),
+        (5, "100,42.5".into())
+    );
+}
+
+#[test]
 fn named_height_uses_the_last_position_and_returns_on_no_write() {
     let mut s = HybridGestureSession::new(8.0);
     assert_ne!(s.register_height_handle(9), 0);
@@ -657,4 +674,50 @@ fn layout_pan_final_movement_and_release_share_the_shown_revision_until_acknowle
         &session.take_and_acknowledge_delta().unwrap(),
         "Pan 0 at 500",
     );
+}
+
+#[test]
+fn reduced_motion_preserves_swipe_decisions_and_ends_only_this_sessions_return() {
+    for (distance, explicit, phase, commits, target) in [
+        (40., false, 2, vec![], 0.),
+        (90., false, 2, vec![9], 0.),
+        (-90., true, 2, vec![10], -110.),
+        (90., true, 3, vec![], 0.),
+    ] {
+        let dsl = if explicit {
+            "swipe(both, knee=64, commit=110)"
+        } else {
+            "swipe(both, knee=64)"
+        };
+        let mut reduced = HybridGestureSession::new(8.);
+        let mut normal = HybridGestureSession::new(8.);
+        for (session, reduce) in [(&mut reduced, true), (&mut normal, false)] {
+            assert!(session.register_dsl(1, dsl) > 0);
+            let slop = f64::signum(distance) * 12.;
+            let x = distance + slop;
+            session.step_pointer(1, 0, 0., 0., 0., 100., 100., &[1]);
+            session.step_pointer(1, 1, slop, 0., 0.01, 100., 100., &[]);
+            session.step_pointer(1, 1, slop * 2., 0., 0.02, 100., 100., &[]);
+            session.set_still(reduce);
+            session.step_pointer(1, 1, x, 0., 0.03, 100., 100., &[]);
+            let held = session.sample_transform(1, 0.03).0[0];
+            if distance == 40. {
+                assert_eq!(held, 40.);
+            } else {
+                assert!(held.abs() > 64. && held.abs() < 90.);
+            }
+            session.step_pointer(1, phase, x, 0., 0.031, 100., 100., &[]);
+            let actions: Vec<_> = session.take_commits().iter().map(|c| c.wire_id()).collect();
+            assert_eq!(actions, commits);
+        }
+        assert!(normal.sample_transform(1, 0.04).1);
+        normal.set_still(true);
+        for session in [&mut reduced, &mut normal] {
+            let (pose, active) = session.sample_transform(1, 0.04);
+            assert_eq!((pose[0], active), (target, false));
+            session.set_still(false);
+            assert!(!session.sample_transform(1, 0.05).1);
+            assert!(session.take_commits().is_empty());
+        }
+    }
 }

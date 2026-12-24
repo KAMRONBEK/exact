@@ -3,7 +3,10 @@
 mod support;
 use exact_windows::{Display, Record};
 use exact_windows_api::{describe, App};
-use exact_windows_app::{saved::Folder, Standard};
+use exact_windows_app::{
+    saved::{Folder, Settings},
+    Standard,
+};
 use std::{
     io::{BufRead, BufReader, Write},
     net::{TcpListener, TcpStream},
@@ -81,16 +84,87 @@ fn seeded_a_stopped_or_damaged_write_never_reads_as_a_value() {
     let held = std::sync::Arc::new(held);
     let mut entry = held.entry("value");
     assert_eq!(entry.read().unwrap(), None);
-    entry.write(b"old").unwrap();
+    entry.write(b"old".into()).unwrap();
     // The process stopped before the new file took the old one's place.
     std::fs::write(folder.path().join("value.new"), b"half").unwrap();
     assert_eq!(entry.read().unwrap().as_deref(), Some(&b"old"[..]));
-    entry.write(b"new").unwrap();
+    entry.write(b"new".into()).unwrap();
     assert_eq!(entry.read().unwrap().as_deref(), Some(&b"new"[..]));
     let file = folder.path().join("value");
     let bytes = std::fs::read(&file).unwrap();
     std::fs::write(&file, &bytes[..bytes.len() - 1]).unwrap();
     assert!(entry.read().unwrap_err().contains("damaged"));
+}
+
+#[test]
+fn seeded_an_open_message_does_not_hold_up_the_next_value() {
+    use exact_core_plan::RootSettings;
+    use exact_plan::{SlotsId, Value};
+    let source = "component App:\n  state long = \"\" persist\n  state short = \"\" persist\n  view:\n    text `${long}${short}`\n";
+    let plan = contract::compile(source).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let held = Folder::open(folder.path().into()).unwrap().unwrap();
+    let (tell, told) = channel();
+    let (dismiss, dismissed) = channel::<()>();
+    let report = move |e: String| {
+        tell.send(e).unwrap();
+        let _ = dismissed.recv_timeout(LIMIT);
+    };
+    let settings = Settings::open(&held, report).unwrap();
+    settings.save(&plan, SlotsId(0), &Value::from("x".repeat(300 << 10)));
+    assert!(told.recv_timeout(LIMIT).unwrap().contains("256 KiB"));
+    settings.save(&plan, SlotsId(1), &Value::from("kept"));
+    let start = std::time::Instant::now();
+    let written = || {
+        let files = std::fs::read_dir(folder.path()).unwrap().flatten();
+        let mut names = files.map(|f| f.file_name());
+        names.any(|n| n.to_string_lossy().ends_with(".value"))
+    };
+    while !written() {
+        assert!(start.elapsed() < LIMIT / 4, "the message holds the value");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    dismiss.send(()).unwrap();
+}
+
+#[test]
+fn seeded_an_app_that_writes_can_read_from_an_action() {
+    let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let at = server.local_addr().unwrap();
+    let source = format!(
+        r#"source change(title: string) -> number:
+  url "http://{at}/items"
+  method "PATCH"
+  body json
+
+source search(text: string) -> number:
+  url "http://{at}/search/{{text}}"
+
+component App:
+  mutation found as shape number
+  mutation saved as shape number
+  action look:
+    send found = search("a")
+  action save:
+    send saved = change("new")
+  view:
+    column align-items="start":
+      button press=look testId="look":
+        text "Look"
+      button press=save testId="save":
+        text "Save"
+      text `${{match found {{ case some(n) => n, case none => 0 }}}}` testId="told"
+"#
+    );
+    let folder = tempfile::tempdir().unwrap();
+    let (mut display, wakes) = start(&source, folder.path());
+    click(&mut display, "look");
+    let (stream, head, _) = receive(&server);
+    assert_eq!(head, "GET /search/a HTTP/1.1");
+    reply(stream, "200 OK", "7");
+    until(&mut display, &wakes, "told", "7");
+    // Only a write leaves a marker.
+    assert!(!folder.path().join("write").exists());
 }
 
 #[test]
@@ -123,9 +197,24 @@ fn seeded_notes_keeps_an_edit_of_its_sample_rows() {
     assert!(shown(&open(), "Changed here"));
 }
 
+fn accept(server: &TcpListener) -> TcpStream {
+    server.set_nonblocking(true).unwrap();
+    let start = std::time::Instant::now();
+    let stream = loop {
+        match server.accept() {
+            Ok((stream, _)) => break stream,
+            Err(e) => assert!(start.elapsed() < LIMIT, "no request was sent: {e}"),
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    server.set_nonblocking(false).unwrap();
+    stream.set_nonblocking(false).unwrap();
+    stream
+}
+
 /// Accept one request, and return its first line and its body.
 fn receive(server: &TcpListener) -> (TcpStream, String, String) {
-    let (stream, _) = server.accept().unwrap();
+    let stream = accept(server);
     stream.set_read_timeout(Some(LIMIT)).unwrap();
     let mut reader = BufReader::new(&stream);
     let mut head = String::new();

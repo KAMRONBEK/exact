@@ -128,8 +128,12 @@ class GlyphTextRenderer {
         decoPaint.isAntiAlias = false
         for (line in doc.lines) {
             var left = 0f
+            var lastX = 0f
+            var lastEnd = 0f
             decoPaint.color = 0
-            fun fillTo(right: Float) {
+            fun fillTo(nextX: Float) {
+                // Negative spacing can place the next glyph behind the current one.
+                val right = if (nextX <= lastX) lastEnd else nextX
                 if (decoPaint.color == 0 || right <= left) return
                 canvas.drawRect(
                     left * density, line.originY * density, right * density,
@@ -148,6 +152,8 @@ class GlyphTextRenderer {
                         decoPaint.color = color
                         left = x
                     }
+                    lastX = x
+                    lastEnd = x + run.advances[i]
                 }
             }
             fillTo(line.originX + line.used)
@@ -292,7 +298,8 @@ class GlyphTextRenderer {
                     for (i in 0 until n) {
                         val s0 = run.sourceStarts[i]
                         val s1 = run.sourceEnds[i]
-                        if (s0 < s1 && s1 > startByte && s0 < endByte) {
+                        // Hit testing and paint assign a collapsed space to the same link.
+                        if (s0 < s1 && s0 in startByte until endByte) {
                             val x0 = run.positions[i * 2]
                             val a = run.advances[i]
                             val lo = min(x0, x0 + a)

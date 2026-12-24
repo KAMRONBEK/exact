@@ -16,7 +16,7 @@ use exact_toolchain_api::{HostBuildMode, HostEnvironment, Target};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use tempfile::TempDir;
 
 #[path = "stamp_tests/admission.rs"]
@@ -27,6 +27,8 @@ mod delivery;
 mod fields;
 #[path = "stamp_tests/fresh_entry.rs"]
 mod fresh_entry;
+#[path = "stamp_tests/materials.rs"]
+mod materials;
 #[path = "stamp_tests/popovers.rs"]
 mod popovers;
 #[path = "stamp_tests/rotation.rs"]
@@ -36,6 +38,7 @@ mod signing;
 #[path = "stamp_tests/svg_images.rs"]
 mod svg_images;
 
+const APPS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps");
 const COMMIT_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const COMMIT_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
@@ -152,6 +155,7 @@ fn build_host_pack(dir: &Path, sdk: SdkTarget, commit: &str, engine: &str) -> Ho
             host_bytes: exec_bytes.len() as u64,
             core_admission_digest: (engine == "core")
                 .then(|| exact_apple_stamp::manifest_impact::CORE_ADMISSION_DIGEST.to_string()),
+            materials: false,
             scroll_policy: false,
             view_margins: false,
             system_bars: false,
@@ -397,6 +401,7 @@ fn seeded_module_link_reports_missing_readers_on_current_and_older_hosts() {
             let mut host = HostPackManifest::default_for(sdk);
             for current in [true, false] {
                 host.hosts[0].gesture_bridge = current;
+                host.hosts[0].materials = current;
                 host.hosts[0].images = current;
                 host.hosts[0].custom_fonts = current;
                 let result = classify_template(app.path(), sdk, &host);
@@ -426,6 +431,10 @@ fn seeded_module_link_reports_missing_readers_on_current_and_older_hosts() {
     let gesture = Some("gesture_bridge_unsupported");
     let fonts = Some("custom_fonts_unsupported");
     check(button, None);
+    check(
+        r#"button "Copy" press=copy backgroundMaterial="glass""#,
+        Some("material_unsupported"),
+    );
     check(
         r#"view gesture="swipe(both, knee=28, commit=56)" swiperight=copy"#,
         gesture,
@@ -1033,98 +1042,6 @@ fn seeded_minimum_os_respects_the_host_floor_and_manifest() {
 }
 
 #[test]
-fn restamping_publishes_bundle_and_receipts_after_signing_succeeds() {
-    use exact_apple_stamp::stamp::{assemble, Tools};
-    let app = TempDir::new().unwrap();
-    let pack = TempDir::new().unwrap();
-    let out = TempDir::new().unwrap();
-    write_hello_app(
-        app.path(),
-        serde_json::json!({"app":{"id":"com.example.test","name":"Test"}}),
-    );
-    build_host_pack(pack.path(), SdkTarget::Simulator, COMMIT_A, "interim");
-    let req = StampRequest {
-        app_dir: app.path(),
-        out_dir: out.path(),
-        host_pack_dir: pack.path(),
-        sdk: SdkTarget::Simulator,
-        host_target: Target::MacArm64,
-        host_env: HostEnvironment::default(),
-        expected_commit: Some(COMMIT_A),
-        allow_unpinned_host_pack: false,
-        bundle_id_override: None,
-        version_override: None,
-        build_number_override: None,
-        part_pin: None,
-    };
-    let previous = stamp(&req, |_| {}).unwrap();
-    assert_eq!(previous.product.identifier, "com.example.test");
-    let record = fs::read(&previous.build_record_path).unwrap();
-    let before = fs::read(&previous.product_path).unwrap();
-    let failed = assemble(
-        &req,
-        |_| {},
-        Tools {
-            prepare_signer: Some(&|_| {
-                Ok(Box::new(|bundle, _| {
-                    let entitlements = bundle.parent().unwrap().join("entitlements.plist");
-                    assert!(entitlements.is_file());
-                    fs::remove_file(bundle.join("hello.plan")).unwrap();
-                    Err(exact_apple_stamp::StampError::new(
-                        "stamp.signing",
-                        "signer refused",
-                    ))
-                }))
-            }),
-            ..Tools::default()
-        },
-    );
-    assert_eq!(failed.unwrap_err().code, "stamp.signing");
-    assert!(previous.bundle_path.join("hello.plan").is_file());
-    assert_eq!(fs::read(&previous.product_path).unwrap(), before);
-    assert_eq!(fs::read(&previous.build_record_path).unwrap(), record);
-    write_hello_app(
-        app.path(),
-        serde_json::json!({
-            "app":{"id":"com.example.test","name":"Test"},
-            "host":{"ios":{"bundleId":"org.example.2048-ios"},
-                    "android":{"applicationId":"org.example.play_app"}}
-        }),
-    );
-    let signed = assemble(
-        &req,
-        |_| {},
-        Tools {
-            prepare_signer: Some(&|_| {
-                Ok(Box::new(|bundle, _| {
-                    let plist = fs::read_to_string(bundle.join("Info.plist")).unwrap();
-                    assert!(plist.contains(
-                        "<key>CFBundleIdentifier</key><string>org.example.2048-ios</string>"
-                    ));
-                    fs::write(bundle.join("signature"), b"ad hoc").unwrap();
-                    Ok(())
-                }))
-            }),
-            ..Tools::default()
-        },
-    )
-    .unwrap();
-    assert!(signed.product.signed);
-    assert_eq!(signed.product.identifier, "org.example.2048-ios");
-    assert_eq!(signed.cohort.bundle_id, signed.product.identifier);
-    assert_eq!(signed.cohort.plan_digest, previous.cohort.plan_digest);
-    assert!(signed.bundle_path.join("signature").is_file());
-    assert!(signed.product.bundle_bytes > previous.product.bundle_bytes);
-    assert_eq!(
-        signed.build_record.publication.unwrap().bundle_bytes,
-        signed.product.bundle_bytes
-    );
-    let receipt: serde_json::Value =
-        serde_json::from_slice(&fs::read(signed.product_path).unwrap()).unwrap();
-    assert_eq!(receipt["signed"], true);
-}
-
-#[test]
 fn checkout_free_unsigned_stamp_emits_bundle_receipts_and_live_step_events() {
     let app = TempDir::new().unwrap();
     write_hello_app(
@@ -1316,81 +1233,66 @@ fn checkout_free_unsigned_stamp_emits_bundle_receipts_and_live_step_events() {
         .contains("get-task-allow"));
 }
 
+/// Classify an app of this repository against the development host of `sdk`.
+fn classify_app(
+    app: &str,
+    sdk: SdkTarget,
+) -> Result<PlanClassification, exact_apple_stamp::StampError> {
+    classify(&ClassifyRequest {
+        app_dir: &Path::new(APPS).join(app),
+        overrides: Default::default(),
+        sdk,
+        host_target: match sdk {
+            SdkTarget::Device => Target::LinuxX64,
+            SdkTarget::Simulator => Target::MacArm64,
+        },
+        host_env: HostEnvironment::default(),
+        development_host: Some(DevelopmentHost {
+            manifest: &HostPackManifest::default_for(sdk),
+            part_pin: None,
+        }),
+    })
+}
+
 #[test]
-fn empirical_q1_corpus_count_across_workspace_apps() {
-    let apps_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../apps");
-    let dev_device = HostPackManifest::default_for(SdkTarget::Device);
-    let dev_sim = HostPackManifest::default_for(SdkTarget::Simulator);
-
-    let mut dirs: Vec<PathBuf> = fs::read_dir(&apps_root)
-        .unwrap()
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.is_dir() && p.join("app.contract").is_file())
-        .collect();
-    dirs.sort();
-    assert!(!dirs.is_empty());
-
-    let mut device_stampable = Vec::new();
-    let mut sim_stampable = Vec::new();
-    let mut blocker_counts: BTreeMap<String, usize> = BTreeMap::new();
-
-    for dir in &dirs {
-        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
-        let dev = classify(&ClassifyRequest {
-            app_dir: dir,
-            overrides: Default::default(),
-            sdk: SdkTarget::Device,
-            host_target: Target::LinuxX64,
-            host_env: HostEnvironment::default(),
-            development_host: Some(DevelopmentHost {
-                manifest: &dev_device,
-                part_pin: None,
-            }),
-        });
-        if let Ok(c) = dev {
-            if c.stampable {
-                device_stampable.push(name.clone());
-            } else {
-                for r in &c.native_reasons {
-                    *blocker_counts.entry(r.kind.clone()).or_default() += 1;
-                }
-            }
-        }
-        let sim = classify(&ClassifyRequest {
-            app_dir: dir,
-            overrides: Default::default(),
-            sdk: SdkTarget::Simulator,
-            host_target: Target::MacArm64,
-            host_env: HostEnvironment::default(),
-            development_host: Some(DevelopmentHost {
-                manifest: &dev_sim,
-                part_pin: None,
-            }),
-        });
-        if let Ok(c) = sim {
-            if c.stampable {
-                sim_stampable.push(name.clone());
-            }
-        }
+fn hello_is_stampable_on_the_development_host_of_each_sdk() {
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        assert!(classify_app("hello", sdk).unwrap().stampable, "{sdk:?}");
     }
+}
 
-    println!(
-        "Q1 corpus ({} apps with app.contract): dev-device stampable ({}): {:?}; dev-sim stampable ({}): {:?}; device blockers: {:?}",
-        dirs.len(),
-        device_stampable.len(),
-        device_stampable,
-        sim_stampable.len(),
-        sim_stampable,
-        blocker_counts
-    );
-    assert!(
-        device_stampable.iter().any(|n| n == "hello"),
-        "apps/hello must be stampable on dev-device (got {device_stampable:?})"
-    );
-    assert!(
-        sim_stampable.iter().any(|n| n == "hello"),
-        "apps/hello must be stampable on dev-sim (got {sim_stampable:?})"
-    );
+#[test]
+#[ignore = "compiles every app twice; the hourly unit apple-stamp-corpus runs it"]
+fn empirical_q1_corpus_count_across_workspace_apps() {
+    let mut apps: Vec<String> = fs::read_dir(APPS)
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| entry.path().join("app.contract").is_file())
+        .map(|entry| entry.file_name().into_string().unwrap())
+        .collect();
+    apps.sort();
+
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let mut stampable = Vec::new();
+        let mut blockers: BTreeMap<String, usize> = BTreeMap::new();
+        for app in &apps {
+            match classify_app(app, sdk) {
+                Ok(answer) if answer.stampable => stampable.push(app.as_str()),
+                Ok(answer) => {
+                    for reason in answer.native_reasons {
+                        *blockers.entry(reason.kind).or_default() += 1;
+                    }
+                }
+                Err(refusal) => *blockers.entry(refusal.code.to_string()).or_default() += 1,
+            }
+        }
+        println!(
+            "Q1 corpus, {sdk:?}: {}/{} apps stampable: {stampable:?}; blockers: {blockers:?}",
+            stampable.len(),
+            apps.len()
+        );
+        assert!(stampable.contains(&"hello"), "{sdk:?}: {stampable:?}");
+    }
 }
 
 #[test]

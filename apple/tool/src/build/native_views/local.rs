@@ -37,7 +37,7 @@ pub struct Packages {
 }
 
 struct Provider {
-    view_package: Option<String>,
+    package: String,
     bindings: String,
     module: String,
     directory: PathBuf,
@@ -120,6 +120,13 @@ pub fn ios(plan: &Plan, app: &Path) -> Result<Packages, String> {
 
 pub fn macos(plan: &Plan, app: &Path) -> Result<Packages, String> {
     resolve(plan, app, Target::Macos)
+}
+
+pub fn inspect(app: &Path, plan: &Plan, target: Target) -> Result<local::Release, String> {
+    match resolve(plan, app, target)?.receipt {
+        Some(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
+        None => local::inspect(app, plan, target),
+    }
 }
 
 fn resolve(plan: &Plan, app: &Path, target: Target) -> Result<Packages, String> {
@@ -221,6 +228,18 @@ pub(crate) fn check_with_requests(
     resolve_packages(plan, app, target, result).map_err(|error| vec![error])
 }
 
+// Collection plans keep the public package ID because they have no Swift call provider.
+pub(in crate::build) fn check_unbound_calls(plan: &Plan) -> Result<(), String> {
+    if let Some((call, id)) =
+        local::standalone_apple_calls(plan).find(|(_, id)| !id.starts_with("local/"))
+    {
+        return Err(format!(
+            "Use {call} from {id} in a standalone app without collections."
+        ));
+    }
+    Ok(())
+}
+
 fn resolve_packages(
     plan: &Plan,
     app: &Path,
@@ -228,15 +247,8 @@ fn resolve_packages(
     mut result: Packages,
 ) -> Result<Packages, ViewRefusal> {
     let mut seen = BTreeMap::new();
-    if let Some(id) = plan
-        .package_extensions()
-        .into_values()
-        .find(|id| *id == local::browser::PACKAGE_ID)
-    {
-        return Err(
-            format!("Use openBrowser from {id} in a standalone app without collections.").into(),
-        );
-    }
+    check_unbound_calls(plan)?;
+    let mut calls = vec![];
     for id in local::provider_ids(plan) {
         let schemas = (
             exact_pkg_media::schema,
@@ -274,9 +286,9 @@ fn resolve_packages(
             .collect::<Vec<_>>()
             .join(", ");
         let mut bindings = String::new();
-        for slice in &schema.slices {
-            bindings
-                .push_str(&codegen::generate_swift6(&schema, &slice.name, "ExactModules")?.content);
+        let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
+        for file in codegen::generate_swift6_package(&schema, &slices, "ExactModules")? {
+            bindings.push_str(&file.content);
         }
         bindings.push_str("import Foundation\nimport ExactAppModules\n");
         writeln!(
@@ -360,18 +372,21 @@ fn resolve_packages(
         }
         result.graph.select(&provider.directory)?;
         result.providers.push(Provider {
-            view_package: (!schema.views.is_empty()).then_some(schema.package_id),
+            package: schema.package_id.clone(),
             module,
             sources: provider.sources,
             directory: provider.directory,
             bindings,
         });
+        if !provider.implementations.is_empty() {
+            calls.push((schema, provider.implementations));
+        }
     }
     result.calls |= !result.operations.is_empty() || !result.commands.is_empty();
     result
         .routes
         .retain(|scheme, _| !result.callbacks.contains(scheme));
-    if let Some(record) = local::release_record(app, plan, target)? {
+    if let Some(record) = local::release_record(app, plan, target, calls)? {
         if record.background_audio {
             result.background_modes.insert("audio".into());
         }
@@ -540,6 +555,67 @@ impl Packages {
         self.views = true;
     }
 
+    // Only plain providers have a closed input set. SwiftPM, frameworks and
+    // resource bundles need the complete build and embedding steps on every save.
+    pub(in crate::build) fn simulator_inputs(
+        &mut self,
+        app: &Path,
+        work: &Path,
+    ) -> crate::Result<Option<Vec<(String, String)>>> {
+        use exact_apple_stamp::{fs_confined::read_no_follow, host_manifest::sha256_hex};
+        if !self.can_reuse_host() || !self.shares_compiler_work() {
+            return Ok(None);
+        }
+        for provider in &self.providers {
+            // Decide for the whole graph before redirecting any source to the snapshot.
+            if !provider.directory.starts_with(app)
+                || provider.sources.iter().any(|path| !path.starts_with(app))
+            {
+                return Ok(None);
+            }
+            for dir in ["Frameworks", "Resources"] {
+                let path = provider.directory.join(dir);
+                if path.is_symlink() || path.try_exists()? {
+                    return Ok(None);
+                }
+            }
+        }
+
+        let mut inputs = Vec::new();
+        let snapshot = work.join("inputs");
+        for provider in &mut self.providers {
+            for path in &mut provider.sources {
+                let relative = path.strip_prefix(app).map_err(|e| e.to_string())?;
+                let bytes = read_no_follow(path).map_err(|e| e.to_string())?;
+                inputs.push((relative.display().to_string(), sha256_hex(&bytes)));
+                // Compile the bytes we compared even if the author saves again.
+                let copy = snapshot.join(relative);
+                fs::create_dir_all(copy.parent().unwrap())?;
+                fs::write(&copy, bytes)?;
+                *path = copy;
+            }
+            provider.directory = snapshot.join(
+                provider
+                    .directory
+                    .strip_prefix(app)
+                    .map_err(|e| e.to_string())?,
+            );
+            inputs.push((
+                format!("{} bindings", provider.module),
+                sha256_hex(provider.bindings.as_bytes()),
+            ));
+        }
+        self.lock = snapshot.join("modules/Package.resolved");
+        let mut registry = String::new();
+        self.register_routes(&mut registry);
+        self.emit_registration(&mut registry, Composition::Installed(work));
+        inputs.push((
+            "module registration".into(),
+            sha256_hex(registry.as_bytes()),
+        ));
+        Ok(Some(inputs))
+    }
+
     /// Compile only the selected app code. The caller supplies the matching host
     /// object and links the two SDK archives once in the final executable.
     pub fn attach_installed(&self, ctx: &Build<'_>, sdk_dir: &Path) -> Result<Vec<String>, String> {
@@ -594,16 +670,16 @@ impl Packages {
 
     /// The plan orders packages by extension name. Within a package prefer
     /// platform sources over shared Apple sources, then sort by path.
-    /// Name a toolchain view by package because its sources live outside the app.
+    /// Name a toolchain provider by package because its sources live outside the app.
     pub(in crate::build) fn first_ios_provider(&self, app: &Path) -> Option<String> {
-        self.providers.iter().find_map(|p| {
+        self.providers.first().map(|p| {
             p.sources
                 .iter()
                 .filter(|path| path.starts_with(app))
                 .min_by_key(|path| (!path.starts_with(&p.directory), *path))
                 .and_then(|path| path.strip_prefix(app).ok())
                 .map(|path| path.to_string_lossy().replace('\\', "/"))
-                .or_else(|| p.view_package.clone())
+                .unwrap_or_else(|| p.package.clone())
         })
     }
 
@@ -673,7 +749,7 @@ impl Packages {
         self.attach_swift(ctx, sources, Some(&help))
     }
 
-    fn write_receipt(&self, ctx: &Build<'_>) -> Result<(), String> {
+    pub(in crate::build) fn write_receipt(&self, ctx: &Build<'_>) -> Result<(), String> {
         if let Some(bytes) = &self.receipt {
             fs::write(ctx.resources.join("ExactModules.json"), bytes).map_err(|e| e.to_string())?;
         }

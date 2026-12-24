@@ -12,6 +12,30 @@ component Commands:
     muted = !muted
   action toggle:
     flag = !flag
+  state blocked = false
+  action block:
+    blocked = !blocked
+  state active = ""
+  state transitions = ""
+  state copies = ""
+  state readOnly = false
+  state mounted = true
+  derive canDuplicate = active == "folder" || (active == "note" && !readOnly)
+  action enter(paneId: string):
+    active = paneId
+    transitions = transitions + "+" + paneId
+  action leave(paneId: string):
+    if active == paneId:
+      active = ""
+    transitions = transitions + "-" + paneId
+  action duplicate(paneId: string):
+    copies = copies + paneId
+  action lock:
+    readOnly = true
+  action removeRow:
+    mounted = false
+  action toNote:
+    focus("note")
   view:
     column width=400 height=400 -exact-menu-remove="minimize zoom" -exact-menu-keys="close-window=Meta+Shift+W":
       button -exact-menu="edit" aria-label="Mark read" title=(flag ? "" : "Marquer comme lu : ⌘↩") aria-keyshortcuts="Meta+Enter" press=toggle testId="mark":
@@ -70,3 +94,29 @@ component Commands:
         button "Move" -exact-menu="edit" aria-keyshortcuts="Meta+U" press=record("M")
       input(bind=query, aria-label="Search", testId="search", width=180, height=28)
       text (flag ? "Flagged" : "Unflagged")
+      row height=30:
+        for paneId in ["folder", "note"] key=paneId:
+          Pane(paneId=paneId, enter=enter, leave=leave, mounted=mounted)
+        button "Duplicate" -exact-menu="edit" aria-keyshortcuts="Meta+D" disabled=(!canDuplicate) press=duplicate(active)
+        button "Lock" press=lock testId="lock"
+        button "Remove" press=removeRow testId="remove"
+        button "Go" press=toNote testId="go"
+      text(active, testId="active")
+      text(transitions, testId="transitions")
+      text(copies, testId="copies")
+      row:
+        column focusin=enter("target") focusout=leave("target"):
+          button "Target" testId="target" tabindex=-1 disabled=blocked press=block
+          row inert=blocked:
+            button "Child" testId="child" tabindex=-1 press=block
+        button "Block" testId="block" press=block
+
+component Pane(paneId: string, enter: action(string), leave: action(string), mounted: bool):
+  view:
+    column focusin=enter(paneId) focusout=leave(paneId):
+      if mounted || paneId == "folder":
+        row tabindex=0 id=paneId testId=paneId width=60 height=24:
+          text paneId
+      if paneId == "note":
+        row tabindex=0 testId="detail" width=60 height=24:
+          text "Detail"

@@ -764,3 +764,231 @@ component GoodCard
     assert_eq!(d0.stage, crate::FramingStage::Fallback);
     assert_eq!(d0.rejection_reason.as_deref(), Some("nested-dag-pruned"));
 }
+
+#[test]
+fn local_id_belongs_to_one_component() {
+    let source = r#"component App:
+  view:
+    column:
+      Entry(title="Front")
+      Entry(title="Back")
+
+component Entry(title: string):
+  derive fieldID = localId("field")
+  action edit:
+    focus(fieldID)
+  view:
+    column:
+      input id=fieldID aria-label=title
+      button "Edit" press=edit
+"#;
+    let (plan, _) = lower_with_census(source, None, crate::ComponentTier::Frames, false);
+    assert_eq!(plan.component_uses.len(), 2);
+    lower_with_census(source, None, crate::ComponentTier::Inline, false);
+    let keyed = source.replace(r#"Entry(title="Back")"#, r#"Entry(title="Back") key="b""#);
+    lower_with_census(&keyed, None, crate::ComponentTier::Frames, false);
+    let routed = source.replace(
+        "component App:",
+        r#"routes nav:
+  home "/" HomePage
+
+component App:
+  view:
+    column:
+      outlet
+
+component HomePage:"#,
+    );
+    lower_with_census(&routed, None, crate::ComponentTier::Frames, false);
+    let tools = format!(
+        r#"{source}
+preview "Entry":
+  for row in ["a", "b"] key=row:
+    Entry(title="Front")
+assert Entry(title="Front"):
+  expect title === "Front"
+"#
+    );
+    lower_with_census(&tools, None, crate::ComponentTier::Frames, false);
+    let placeholders = routed.replace(
+        "routes nav:\n  home \"/\" HomePage",
+        r#"routes nav pending=HomePage:
+  home "/" split HomePage width=240 minWidth=600 empty=HomePage:
+    child "/c" Detail
+component Detail:
+  view:
+    text "Detail""#,
+    );
+    lower_with_census(&placeholders, None, crate::ComponentTier::Frames, false);
+    for (from, to, hint) in [
+        ("localId(\"field\")", "localId(title)", "literal"),
+        ("localId(\"field\")", "localId(\"\")", "nonempty"),
+        (
+            "  action edit:",
+            "  derive other = localId(\"field\")\n  action edit:",
+            "once",
+        ),
+        ("id=fieldID ", "", "id=fieldID"),
+        (
+            "input id=fieldID",
+            "for key in [1, 2] key=key:\n        input id=fieldID",
+            "loop",
+        ),
+        (
+            "input id=fieldID aria-label=title\n      button \"Edit\" press=edit",
+            r#"Frame():
+        input id=fieldID aria-label=title
+      button "Edit" press=edit
+component Frame:
+  slot
+  view:
+    text "Loading""#,
+            "id=fieldID",
+        ),
+        (
+            "input id=fieldID aria-label=title\n      button \"Edit\" press=edit",
+            r#"Frame():
+        input id=fieldID aria-label=title
+component Frame:
+  slot
+  view:
+    column:
+      children
+      children"#,
+            "slot",
+        ),
+        (
+            "input id=fieldID aria-label=title\n      button \"Edit\" press=edit",
+            r#"Frame():
+        @body(id=fieldID):
+          input aria-label=title
+component Frame(@body: view):
+  view:
+    column:
+      @body"#,
+            "private",
+        ),
+        ("button \"Edit\"", "button \"Edit\" id=fieldID", "once"),
+        (
+            "button \"Edit\" press=edit",
+            "Other(target=fieldID)\n\ncomponent Other(target: string):\n  view:\n    text target",
+            "private",
+        ),
+        (
+            "  action edit:",
+            "  derive copy = fieldID\n  action edit:",
+            "private",
+        ),
+    ] {
+        let changed = source.replace(from, to);
+        let error = contract_syntax::parse(&changed).unwrap_err();
+        assert!(
+            error.message.contains("localId") && error.message.contains(hint),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
+fn local_id_keeps_list_row_roots() {
+    let source = r#"component App:
+  state marked = ""
+  action move(item: string, before: string?):
+    marked = item
+  action remove(id: string):
+    marked = id
+  view:
+    column:
+      list virtualized=true height=200:
+        for x in ["a", "b"] key=x:
+          column:
+            Entry(title=x)
+      list id="tiles" display="grid" grid-template-columns="100px 100px" reorderdrop=move:
+        for x in ["a", "b"] key=x:
+          column width=100 height=100 reorderFor="tiles":
+            Entry(title=x)
+      list flex=1:
+        for x in ["a", "b"] key=x:
+          row delete=remove(x):
+            Entry(title=x)
+
+component Entry(title: string):
+  derive fieldID = localId("field")
+  view:
+    input id=fieldID aria-label=title
+"#;
+    let (plan, _) = lower_with_census(source, None, crate::ComponentTier::Frames, false);
+    assert!(plan.strings.iter().any(|s| s == "exact-swipe-delete"));
+}
+
+#[test]
+fn local_id_keeps_a_keyed_wrapper_and_independent_slots() {
+    let src = r#"component App:
+  state selected = "a"
+  view:
+    column:
+      Frame() key=selected:
+        Entry()
+component Frame:
+  slot
+  view:
+    column:
+      children
+component Entry:
+  derive fieldID = localId("field")
+  view:
+    Layout():
+      @head:
+        text "Title"
+      @body:
+        input id=fieldID aria-label="Title"
+component Layout(@head: view, @body: view):
+  view:
+    column:
+      @head
+      @body
+"#;
+    lower_with_census(src, None, crate::ComponentTier::Frames, false);
+    for change in ["", "      @body\n      @body\n"] {
+        let err = contract_syntax::parse(&src.replace("      @body\n", change)).unwrap_err();
+        assert_eq!(err.id, "syntax-local-id");
+    }
+}
+
+#[test]
+fn local_id_does_not_capture_an_action_or_record() {
+    for src in [
+        r#"component App:
+  state label = ""
+  action localId(x: string):
+    label = x
+  view:
+    button "Save" press=localId("x")
+"#,
+        r#"type localId = { value: string }
+component App:
+  derive item = localId(value="hello")
+  view:
+    text item.value
+"#,
+    ] {
+        lower_with_census(src, None, crate::ComponentTier::Frames, false);
+    }
+}
+
+#[test]
+fn preview_checks_the_key_in_the_row_scope() {
+    for key in ["missing", "[row]"] {
+        let src = format!(
+            r#"component App:
+  view:
+    text "Here"
+preview "List":
+  for row in ["a"] key={key}:
+    text row
+"#
+        );
+        let file = contract_syntax::parse(&src).unwrap();
+        assert!(contract_types::check(&file, crate::is_module_tag).is_err());
+    }
+}

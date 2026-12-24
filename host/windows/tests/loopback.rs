@@ -4,6 +4,8 @@
 mod attention;
 #[path = "../build_input.rs"]
 mod build_input;
+#[path = "loopback/keyboard.rs"]
+mod keyboard;
 #[path = "../chat/service.rs"]
 mod service;
 use exact_windows::{Display, Held, Input, LocalForm, LocalGet, Program};
@@ -135,33 +137,6 @@ fn seeded_only_the_declared_origin_and_path_can_connect() {
         missing.read.manifest = manifest.into();
         assert!(refused(missing));
     }
-}
-
-#[test]
-fn seeded_key_handler_cannot_spend_a_press() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let origin = format!("http://{}", listener.local_addr().unwrap());
-    let key_handler = r#"  action key(k: string, event: KeyboardEvent):
-    if k == "F5":
-      connect()
-  view:
-    column keydown=key "#;
-    let source = UI
-        .replace(ORIGIN, &origin)
-        .replace("  view:\n    column keydown=cancelLeave ", key_handler);
-    let plan = contract::compile(&source).unwrap();
-    let local = Session::new(&plan, service(&origin)).unwrap();
-    let mut window = Display::with_calls(plan, local, (440, 360), 96, || {}).unwrap();
-    window.dispatch(Input::Expose, |f, _| Ok(f)).unwrap();
-    window
-        .dispatch(Input::Stroke("F5", Held::default(), false), |f, _| Ok(f))
-        .unwrap();
-    assert!(window.host.find("failed").is_some());
-    listener.set_nonblocking(true).unwrap();
-    assert_eq!(
-        listener.accept().unwrap_err().kind(),
-        std::io::ErrorKind::WouldBlock
-    );
 }
 
 fn request(listener: &TcpListener, first: &str) -> (std::net::TcpStream, Vec<u8>) {

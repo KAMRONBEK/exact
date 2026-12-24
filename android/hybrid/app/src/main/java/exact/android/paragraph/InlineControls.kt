@@ -57,16 +57,7 @@ private fun SceneState.inlineFragments(node: SceneNode, view: ExactCanvasView?, 
     val layout = node.cachedLayout
     if (layout == null && glyphs == null) return
     val edges = node.fieldHints
-    var offset = 0
-    textRuns(node, accessible = false) { run, _ ->
-        val start = offset
-        offset += if (glyphs == null) run.text.length else run.text.encodeToByteArray().size
-        var action = run
-        while (!action.isPressable) {
-            if (action.parentId == node.id) return@textRuns
-            action = nodes[action.parentId] ?: return@textRuns
-        }
-        if (action.inert || action.opacity <= 0f) return@textRuns
+    inlineRanges(node, glyphs != null) { action, start, offset ->
         if (glyphs != null) {
             for (rect in glyphs(start, offset)) visit(action, rect)
         } else if (layout != null) {
@@ -75,6 +66,25 @@ private fun SceneState.inlineFragments(node: SceneNode, view: ExactCanvasView?, 
                 visit(action, rect)
             }
         }
+    }
+}
+
+internal fun SceneState.inlineRanges(
+    node: SceneNode, utf8: Boolean, visit: (SceneNode, Int, Int) -> Unit,
+) {
+    var offset = 0
+    // The glyph source retains covered runs. StaticLayout skips them.
+    textRuns(node, accessible = false, covered = utf8) { run, _ ->
+        val start = offset
+        offset += if (!utf8) run.text.length else run.text.encodeToByteArray().size
+        if (utf8 && isHiddenByCoverOrInert(run.id, node.id)) return@textRuns
+        var action = run
+        while (!action.isPressable) {
+            if (action.parentId == node.id) return@textRuns
+            action = nodes[action.parentId] ?: return@textRuns
+        }
+        if (action.inert || action.opacity <= 0f) return@textRuns
+        visit(action, start, offset)
     }
 }
 

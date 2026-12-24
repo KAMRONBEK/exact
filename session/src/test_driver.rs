@@ -23,7 +23,6 @@ pub use crate::test_faults::{Failure, Hit};
 mod clock;
 mod drag;
 mod input;
-pub use input::burst_refusal;
 mod request;
 mod unarranged;
 

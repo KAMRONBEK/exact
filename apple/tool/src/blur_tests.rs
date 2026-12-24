@@ -61,6 +61,32 @@ fn refused_release(path: &Path) -> Vec<exact_diag::Diagnostic> {
 }
 
 #[test]
+fn a_standalone_build_keeps_each_calculation_and_its_repair() {
+    let source = r#"component App:
+  state n = 2
+  state query = "none"
+  view:
+    column:
+      view width=`min(${n}px, 0)`
+      view position="absolute" left=`calc(${n}% - ${n}px)`
+      text "Lake" filter=(query.trim())
+"#;
+    let (app, _) = compile_ios_plan(source);
+    let findings = refused_release(&app.path().join("app.contract"));
+    assert_eq!(findings.len(), 3, "{findings:?}");
+    assert!(findings.iter().any(|d| d.message.contains("filter")));
+    for (finding, (name, function, hint)) in findings
+        .iter()
+        .zip([("width", "min()", "0px"), ("left", "calc()", "one numeric")])
+    {
+        let range = finding.range.as_ref().unwrap();
+        assert_eq!(&source[range.start..range.end], name);
+        assert!(finding.message.contains(function), "{finding:?}");
+        assert!(finding.expected.as_deref().unwrap().contains(hint));
+    }
+}
+
+#[test]
 fn a_shared_refusal_survives_an_open_filter_and_a_missing_owner() {
     use exact_core_plan::AdmissionSite::{Binding, NodeBinding};
     use exact_plan::{NodesId, Plan};
@@ -82,7 +108,13 @@ fn a_shared_refusal_survives_an_open_filter_and_a_missing_owner() {
     let mut gaps = exact_core_link::ProductGaps::default();
     for owners in [2, 1, 0] {
         let decoded = Plan::decode(&plan.encode()).unwrap();
-        exact_core_link::admit_ios_with_sites(&decoded, false, true, &mut gaps).unwrap_err();
+        exact_core_link::admit_ios_with_sites(
+            &decoded,
+            false,
+            link::IosArchive::Account,
+            &mut gaps,
+        )
+        .unwrap_err();
         assert_eq!(gaps.paint.len(), 1);
         let key = "value.style.background_image".to_owned();
         let expected = if owners == 0 {
@@ -143,7 +175,7 @@ fn partial_source_maps_keep_each_rejected_paint() {
     let entry = app.path().join("app.contract");
     let (_, map) = contract::compile_path_source_mapped(&entry, partial).unwrap();
     let mut gaps = link::ProductGaps::default();
-    link::admit_ios_with_sites(&plan, false, false, &mut gaps).unwrap_err();
+    link::admit_ios_with_sites(&plan, false, link::IosArchive::Standalone, &mut gaps).unwrap_err();
     let Some(crate::Failure::Admission(findings)) = paint_failure(&plan, &map, &gaps) else {
         panic!("expected paint refusals");
     };

@@ -173,6 +173,8 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
         include_str!("../swift/MacDeferredWrites.swift"),
         include_str!("../swift/Borders.swift").split_once("func macPaintMatches").unwrap().0,
         "enum MacBoxBorder { static func suppress(_ layer: CAShapeLayer) -> CAShapeLayer { layer } }",
+        include_str!("../../../apple/list-placement/SwipeRow.swift"),
+        include_str!("../swift/Swipe.swift"),
         &scroll,
         include_str!("../swift/GeometryClip.swift"),
         include_str!("../swift/InspectorReader.swift"),

@@ -7,8 +7,8 @@
 //! send. A resource whose use sits under `if` arms or view `match` arms is
 //! gated on what shows them: hiding an arm unmounts the instance and lets
 //! its request go, and a reply to a request let go lands nowhere; showing
-//! the arm again asks afresh. Mutations use root rows only where the
-//! instance lives for the whole session. A task under `if` and view
+//! the arm again asks afresh. The session owns accepted sends. The
+//! arm owns their result slots and handlers. A task under `if` and view
 //! `match` arms is gated on what shows them, as a resource is. Its timer
 //! fires outside every arm's frame, so the use's state lives in root slots
 //! the timer can write, and keeps its value while the arm is hidden.
@@ -58,6 +58,24 @@ pub(super) fn inline_each(
     }
     let key = subst_expr(key, subst);
     let mut index = index.clone();
+    let receiver = ctx.fill.as_ref().is_some_and(|fill| fill.local_ids);
+    let (capture, source) = if receiver {
+        let (segment, source) = local_ids::row_key(
+            &key,
+            keyed_use,
+            &list,
+            var,
+            &mut index,
+            ctx.slot_keys.len(),
+            *span,
+        );
+        (
+            local_ids::push_key(&mut ctx.slot_keys, segment, body, keyed_use, *span),
+            source,
+        )
+    } else {
+        (None, None)
+    };
     let can_own = !keyed_use && ctx.gates.is_empty() && !ctx.row_blocked && vnext::mounts(body);
     if can_own {
         ctx.row = Some(Box::new(Row {
@@ -72,19 +90,26 @@ pub(super) fn inline_each(
     }
     let gate = if keyed_use { Gate::Keyed } else { Gate::Local };
     let body = ctx.in_arm(tag, 0, gate, |ctx| inline_nodes(body, subst, ctx));
+    if receiver {
+        ctx.slot_keys.pop();
+    }
     if can_own {
         index = ctx.row.take().and_then(|row| row.index);
     }
     ctx.tabs = tabs;
-    out.push(Node::Each {
+    let mut body = body?;
+    local_ids::bind_key(&mut body, capture);
+    let mut each = Node::Each {
         tag,
         var: var.clone(),
         index,
         list,
         key,
-        body: body?,
+        body,
         span: *span,
-    });
+    };
+    local_ids::bind_source(&mut each, source);
+    out.push(each);
     Ok(())
 }
 
@@ -226,6 +251,12 @@ impl Ctx<'_> {
         !self.unshared.is_empty() && self.sites > MAX_SITES
     }
 
+    pub(super) fn parts_fill(&self, name: &str) -> bool {
+        self.parted_slots
+            .get_or_init(|| parted_slots(self.file))
+            .contains(name)
+    }
+
     /// Check the fill of the retained call of `name` at `span`, inlined since `before`.
     /// Work it lifted has one row, which lasts as long as the call. The body needs more
     /// if it mounts the fill in a region, which starts and stops the work, or twice.
@@ -233,14 +264,13 @@ impl Ctx<'_> {
         if self.lifted_work() == before {
             return;
         }
-        let parted = (self.parted_slots).get_or_init(|| parted_slots(self.file));
-        if parted.contains(name) {
+        if self.parts_fill(name) {
             self.misplaced.insert(span);
         }
     }
 
-    // A framed child owns its state. An inlined child needs the arms around
-    // `children` on the stack when we lift its state (LLP 1017 P4c).
+    // Lift an inlined child's state and mutations under the arms around
+    // `children`, where each instance mounts (LLP 1191 S4b).
     pub(super) fn lifts_state(&self, children: &[Node]) -> bool {
         if children.is_empty() {
             return false;
@@ -263,7 +293,10 @@ impl Ctx<'_> {
                         };
                         if seen.insert((index, popover)) {
                             let c = &self.file.components[index];
-                            if !c.states.is_empty() || (!c.tasks.is_empty() && keyed_mount(self)) {
+                            if !c.states.is_empty()
+                                || !c.mutations.is_empty()
+                                || (!c.tasks.is_empty() && keyed_mount(self))
+                            {
                                 return true;
                             }
                             pending.push((&c.view, popover));
@@ -369,17 +402,6 @@ pub(super) fn lift(
         ctx.refuse("syntax-child-request-place", message, span);
         return None;
     };
-    if let (Some(m), Some(_)) = (c.mutations.first(), &shown) {
-        ctx.refuse(
-            "syntax-child-request-place",
-            format!(
-                "`{name}` owns mutation `{}`, and this use sits under an `if` or a `match` arm, which unmounts it while a send may be out: use `{name}` outside every `if`, `for` and `match`, or declare the mutation in the root and pass `{name}` the action that sends it",
-                m.name
-            ),
-            span,
-        );
-        return None;
-    }
     // Check every list before lifting any request. An earlier request
     // can read state that a refused use will never lift.
     let mut has_list = false;
@@ -410,6 +432,10 @@ pub(super) fn lift(
         .collect();
     if matches!(state_owner, Owner::Arm { .. }) {
         framed.extend(c.states.iter().map(|s| lifted(&s.name, n)));
+    }
+    framed.extend(arm_mutations(&ctx.extra_mutations, &ctx.requests).cloned());
+    if shown.is_some() {
+        framed.extend(c.mutations.iter().map(|m| owned[&m.name].clone()));
     }
     let mut renamed = Subst::new(subst, ctx.records).with_value_only(value_names);
     let mut resources = Vec::new();
@@ -639,6 +665,16 @@ pub(super) fn lift_tasks(
     Some(wrappers)
 }
 
+fn arm_mutations<'a>(
+    mutations: &'a [MutationDecl],
+    requests: &'a BTreeMap<String, (Owner, u32)>,
+) -> impl Iterator<Item = &'a String> {
+    mutations
+        .iter()
+        .map(|m| &m.name)
+        .filter(|name| matches!(requests.get(*name), Some((Owner::Arm { .. }, _))))
+}
+
 /// The first name in `exprs` that an arm instance owns or a `match` arm
 /// binds, which a root timer cannot read, as its author wrote it.
 fn framed_read<'e>(ctx: &Ctx<'_>, exprs: impl IntoIterator<Item = &'e Expr>) -> Option<String> {
@@ -651,6 +687,7 @@ fn framed_read<'e>(ctx: &Ctx<'_>, exprs: impl IntoIterator<Item = &'e Expr>) -> 
     }
     let framed = |id: &&String| {
         ctx.binders.contains(*id)
+            || arm_mutations(&ctx.extra_mutations, &ctx.requests).any(|name| name == *id)
             || (ctx.extra_states.iter())
                 .any(|(b, owner, _)| matches!(owner, Owner::Arm { .. }) && &b.name == *id)
     };
@@ -679,10 +716,10 @@ pub(super) fn refuse_framed_state(c: &Component, expr: &Expr, st: &Binding, ctx:
 pub(super) fn check_task_actions(
     root: &Component,
     owners: &[Owner],
-    tasks: &[crate::ast::Task],
+    requests: &BTreeMap<String, (Owner, u32)>,
     errors: &mut Vec<SyntaxError>,
 ) {
-    if tasks.is_empty() {
+    if root.tasks.is_empty() {
         return;
     }
     let framed: BTreeSet<_> = root
@@ -691,12 +728,13 @@ pub(super) fn check_task_actions(
         .zip(owners)
         .filter(|(_, owner)| matches!(owner, Owner::Arm { .. }))
         .map(|(s, _)| s.name.as_str())
+        .chain(arm_mutations(&root.mutations, requests).map(String::as_str))
         .collect();
     if framed.is_empty() {
         return;
     }
     let actions: HashMap<_, _> = root.actions.iter().map(|a| (&a.name, a)).collect();
-    for task in tasks {
+    for task in &root.tasks {
         let Some(action) = actions.get(&task.timer.1) else {
             continue;
         };

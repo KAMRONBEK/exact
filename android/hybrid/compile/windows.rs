@@ -16,7 +16,9 @@ pub(crate) struct Features {
     stub_inputs: bool,
     field_length: bool,
     field_scheme: bool,
+    caret: bool,
     keyboard: bool,
+    tap_positions: bool,
     images: bool,
     image_sizes: bool,
     paragraphs: bool,
@@ -31,6 +33,7 @@ pub(crate) struct Features {
     backdrop_blur: bool,
     material_backdrop: bool,
     child_order: bool,
+    select: bool,
     tier2: bool,
     colours: bool,
     viewport_scheme: bool,
@@ -61,8 +64,13 @@ impl Features {
             tier2 || images || material.is_some() || link::plan_uses_android_typography(plan);
         let keyboard = crate::uses_ime(plan);
         let scheme = link::plan_uses_color_scheme(plan);
-        let admission = scheme || link::plan_uses_accent_color(plan);
+        let caret = link::binds_style(plan, &[exact_core_plan::vocab::StyleId::CaretColor]);
+        let admission = caret || scheme || link::plan_uses_accent_color(plan);
         let mut flags = vec!["--cfg=exact_android_canvas", "--cfg=exact_native"];
+        flags.extend(
+            plan.takes_mouse_record()
+                .then_some("--cfg=exact_press_detail"),
+        );
         flags.extend((!colours).then_some("--cfg=exact_no_scene_colours"));
         flags.extend(typography.then_some("--cfg=exact_typography"));
         flags.extend(decoration.then_some("--cfg=exact_text_decoration"));
@@ -70,11 +78,14 @@ impl Features {
         flags.extend(images.then_some("--cfg=exact_canvas_images"));
         flags.extend(image_sizes.then_some("--cfg=exact_android_image_sizes"));
         flags.extend(admission.then_some("--cfg=exact_scene_admission"));
+        flags.extend(caret.then_some("--cfg=exact_caret_color"));
         Self {
             stub_inputs: !crate::uses_single_line_inputs(plan),
             field_length: exact_core_plan::native_tables::uses_field_length(plan),
             keyboard,
             field_scheme: scheme && keyboard,
+            caret,
+            tap_positions: plan.uses_tap_positions(),
             images,
             image_sizes,
             tier2,
@@ -85,6 +96,7 @@ impl Features {
             scroll_snap: exact_core_plan::native_tables::uses_scroll_snap(plan),
             rounded_clips: link::plan_uses_android_rounded_clips(plan),
             child_order: crate::needs_child_order(plan),
+            select: link::plan_uses_select(plan),
             paragraphs: link::plan_uses_paragraphs(plan),
             inline_controls: link::plan_uses_inline_controls(plan),
             link_role: link::plan_uses_link_role(plan),
@@ -114,6 +126,10 @@ impl Features {
 
     pub(crate) fn kotlin_sources(&self, src: &Path, dir: &Path) -> Result<Vec<PathBuf>> {
         let mut sources = kotlin_files(src)?;
+        if self.link_flags.contains(&"--cfg=exact_press_detail") {
+            sources.retain(|p| !p.ends_with("PressDetailStub.kt"));
+            sources.push(src.join("press/PressDetail.kt"));
+        }
         if self.stub_inputs {
             sources.retain(|p| !p.ends_with("InputEditText.kt"));
             sources.push(src.join("fields/InputEditTextStub.kt"));
@@ -131,6 +147,7 @@ impl Features {
             (self.scroll_snap, "scroll", "ScrollSnap"),
             (self.rounded_clips, "scroll", "RoundedClips"),
             (self.child_order, "order", "ChildOrder"),
+            (self.select, "pickers", "SelectMenu"),
             (self.gradients, "gradients", "ExactGradients"),
             (self.material_backdrop, "glass", "MaterialBackdrop"),
             (self.progress, "controls", "Progress"),
@@ -144,8 +161,10 @@ impl Features {
             (hit_test, "geometry", "VirtualHitTest"),
             (self.decoration, "text", "TextDecoration"),
             (self.keyboard, "keyboard", "KeyboardMotion"),
+            (self.tap_positions, "gestures", "TapPositions"),
             (self.field_length, "fields", "FieldLength"),
             (self.field_scheme, "fields", "FieldScheme"),
+            (self.caret, "fields", "Caret"),
         ] {
             if selected {
                 let stub = format!("{name}Stub.kt");
@@ -361,6 +380,7 @@ pub(crate) fn compile_rust(
         (features.colours, "--cfg=exact_dynamic_colours"),
         (features.viewport_scheme, "--cfg=exact_viewport_scheme"),
         (features.child_order, "--cfg=exact_android_child_order"),
+        (features.select, "--cfg=exact_select_control"),
         (features.gradients, "--cfg=exact_gradients"),
         (features.material_backdrop, "--cfg=exact_material_backdrop"),
         (features.backdrop_blur, "--cfg=exact_backdrop_blur"),
@@ -385,6 +405,7 @@ pub(crate) fn compile_rust(
         command("build", "exact-android")
             .args(features.paragraphs.then_some("--features=inline-text"))
             .args(features.tier2.then_some("--features=tier2-text"))
+            .args(features.select.then_some("--features=select"))
             .args(["--target", RUST_TARGET])
             .args(["--config", "profile.host-dev.strip=false"])
             .env("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", clang)

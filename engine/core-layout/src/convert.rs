@@ -133,9 +133,9 @@ impl CoreLayoutDriver {
         }
         let mut padding = [initial; 4];
         for (edge, value) in values.into_iter().enumerate() {
-            if let StyleValue::Math(id) = value {
+            if let Some(input) = value.math_input() {
                 (padding[edge], limits[edge]) =
-                    self.resolve_math(id, false, initial, Some(edge))?;
+                    self.resolve_before_extension(input, false, initial, Some(edge), [0; 4])?;
             } else if matches!(value, StyleValue::ControllerPadding(..)) {
                 padding[edge] = self.grouped_length(value, |m| m[usize::from(edge == 1)])?;
             } else {

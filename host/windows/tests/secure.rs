@@ -209,7 +209,7 @@ struct Mounted(HWND, Box<Element>);
 
 impl Mounted {
     fn new(hwnd: HWND, label: String) -> Result<Self> {
-        let element = Box::new(Element::new(hwnd, label));
+        let element = Box::new(Element::new(hwnd, label, false));
         unsafe {
             SetWindowSubclass(hwnd, Some(dispatch), 1, &*element as *const _ as usize).ok()?;
         }

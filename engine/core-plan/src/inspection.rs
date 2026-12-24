@@ -147,7 +147,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let mut opcodes = [0; Opcode::ALL.len()];
     let mut calls = [0; Stdlib::ALL.len()];
     let mut code_counts = KeyTable::<usize>::new();
-    p.each_code(&mut |body| {
+    p.each_step_body(&mut |body| {
         if !keep_codes && pool.is_some() {
             let bytes = code_at(body);
             if code::Scan::scalar(&bytes).is_some() {
@@ -328,10 +328,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             record("regions.kept-unlinked", 1);
         }
         let columns = links.selected_columns::<SELECT>();
-        let region_styles = links.region_styles::<SELECT>().map(|(unit, read)| {
+        let region_styles = links.region_styles::<SELECT>().map(|(unit, read, column)| {
             let mut s = *unit;
             s.baked = s.baked.filter(|_| SELECT & MOUNTED_STYLE != 0);
-            (host, s, read)
+            (host, s, read, column)
         });
         if let Err(r) = links
             .region_shape::<SELECT>(p)
@@ -436,6 +436,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 slot_events.push((s, key.into()));
             }
         };
+        #[cfg(not(exact_core_no_std))]
+        if !apple && host != AdmissionHost::Portable && presentation::swipe_group(p, &b).is_some() {
+            emit("value.SwipeActions");
+        }
         missing_typography |= !missing_typography
             && styles.and_then(|u| u.typography).is_none()
             && style_selection::typography_style(&b);
@@ -675,7 +679,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         && (style.is_some_and(|prop| {
                             closed || crate::computed::open_style_supported(prop)
                         }) || paint_ready)
-                        && styles.is_some_and(|unit| unit.prepare(p, &b, paint, None).is_some());
+                        && styles.is_some_and(|unit| {
+                            unit.prepare(p, &b, paint, None, links.style_column)
+                                .is_some()
+                        });
                     has_computed |= c.computed;
                     if c.computed && block {
                         has_block = true;

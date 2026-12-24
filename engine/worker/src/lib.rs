@@ -1014,6 +1014,11 @@ where
     pub fn open(&self, url: impl Into<String>) -> Enqueued {
         self.enqueue(Call::Open(url.into()), Admission::Ordinary)
     }
+    /// A protocol open can wait for input capacity. Leave room for frame settlement
+    /// and wake the presenter when it can retry, even after a quiet turn.
+    pub fn open_or_wake(&self, url: &str) -> Enqueued {
+        self.enqueue(Call::Open(url.into()), Admission::ReserveOrWake)
+    }
     /// Waits behind all earlier calls. Presenters must not call this on a thread that must stay live.
     pub fn sync(&self, question: Question) -> Result<Answered, Verdict> {
         let (tx, rx) = mpsc::channel();

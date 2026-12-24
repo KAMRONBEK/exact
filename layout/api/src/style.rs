@@ -243,7 +243,9 @@ impl CalcExpression {
         raw / 64.
     }
     pub fn reads_basis(&self) -> bool {
-        self.fraction != 0. || !self.percent.is_zero()
+        // An authored 0% still needs a definite basis. Only a missing
+        // percentage has the default representation.
+        self.fraction != 0. || self.percent != AuthoredPercentage::default()
     }
     pub(crate) fn has_nan(self) -> bool {
         self.px.is_nan() || self.fraction.is_nan()
@@ -1229,6 +1231,9 @@ impl SimpleTree {
     }
     pub fn touch_local(&mut self, key: NodeKey) {
         self.node_mut(key).epoch = self.turn;
+    }
+    pub(crate) fn touch_style(&mut self, key: NodeKey) {
+        self.node_mut(key).style_epoch = self.turn;
     }
     #[inline]
     pub(crate) fn bump_natural_gen(&mut self) {

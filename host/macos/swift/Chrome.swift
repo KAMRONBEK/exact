@@ -15,6 +15,8 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     let nodeId: UInt32
     let enabled: Bool
     let leading: Bool
+    var searchFlags: UInt32 = 0
+    var scopeContents: String?
   }
 
   struct Action: Equatable {
@@ -121,14 +123,27 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     item.toolTip = spec.toolTip ?? spec.title
     item.isEnabled = spec.enabled
     item.tag = Int(spec.nodeId)
-    if let sym = spec.symbolName,
-      let img = macTemplateIcon(sym, 17)
-        ?? NSImage(systemSymbolName: sym, accessibilityDescription: spec.title)
-    {
-      item.image = img
+    if spec.searchFlags & 1024 != 0 {
+      item.view = macToolbarScopes(host, spec.nodeId, spec.enabled)
+      return item
+    }
+    let icon = spec.symbolName.flatMap {
+      macTemplateIcon($0, 17) ?? NSImage(systemSymbolName: $0, accessibilityDescription: spec.title)
+    }
+    if let icon, spec.searchFlags == 0 {
+      item.image = icon
     } else {
       let btn = NSButton(title: spec.title, target: self, action: #selector(handleItem(_:)))
       btn.bezelStyle = .texturedRounded
+      if spec.searchFlags != 0 {
+        if let icon {
+          btn.image = icon
+          btn.imagePosition = .imageOnly
+        }
+        btn.setButtonType(.pushOnPushOff)
+        btn.state = spec.searchFlags & 512 != 0 ? .on : .off
+        btn.setAccessibilityLabel(spec.title)
+      }
       btn.tag = Int(spec.nodeId)
       btn.isEnabled = spec.enabled
       btn.toolTip = item.toolTip
@@ -196,6 +211,29 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
     return nil
   }
 
+  @MainActor func protocolCandidates(epoch: UInt64) -> [SessionView] {
+    // AppKit leaves hidden windows out of its ordering. Keep those sessions
+    // eligible after visible matches, in their creation order.
+    var remaining = windows
+    var ordered: [SessionView] = []
+    func append(_ window: ExactWindow) {
+      guard let view = window.sessionView, !view.retired, remaining[view.sessionId] === window
+      else { return }
+      remaining.removeValue(forKey: view.sessionId)
+      if view.snapshot == nil, let request = requests[view.sessionId], request.epoch != epoch {
+        return
+      }
+      ordered.append(view)
+    }
+    for case let win as ExactWindow in NSApp.orderedWindows where !win.isMiniaturized {
+      append(win)
+    }
+    for id in remaining.keys.sorted() {
+      if let win = remaining[id] { append(win) }
+    }
+    return ordered
+  }
+
   func checkOpening(_ host: SessionView, epoch: UInt64) -> Bool {
     guard host.firstFrameTime == nil, let request = requests[host.sessionId] else { return true }
     let current = request.epoch == epoch
@@ -224,7 +262,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
 
   func openAuxiliaryWindow(
     planData: Data, url: String, title: String, size: NSSize, targetId: String? = nil,
-    reuse: Bool, epoch: UInt64
+    reuse: Bool, epoch: UInt64, present: Bool = true
   ) -> ExactWindow {
     let named = targetId?.hasPrefix("exact:window:") == true
     let settings = targetId == "exact:window:settings"
@@ -292,7 +330,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
     requests[sessionId] = (targetId, url, epoch)
     MainActor.assumeIsolated { installMacWorkspace(win, view) }
     view.bootIfNeeded()
-    if windows[sessionId] != nil && !ExactWindow.headless {
+    if present && windows[sessionId] != nil && !ExactWindow.headless {
       win.makeKeyAndOrderFront(nil)
     }
     return win

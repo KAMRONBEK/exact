@@ -6,6 +6,7 @@ use crate::class::omitted_style_rows;
 
 pub(super) struct ElementStep<'n> {
     pub(super) id: NodesId,
+    pub(super) group: Option<Box<Scope>>,
     pub(super) children: std::borrow::Cow<'n, [Node]>,
     pub(super) tag: &'n str,
     pub(super) enters: bool,
@@ -50,6 +51,20 @@ impl Lowerer<'_> {
         let Some(t) = tags::tag(tag).or_else(|| native::tag(tag)) else {
             return Err(unknown_tag(tag, *span));
         };
+        if matches!(tag.as_str(), "fieldset" | "legend") && self.profile == Profile::Terminal {
+            return err(
+                "lower-attr-tag",
+                format!("This host does not support `{tag}`. Put `disabled` on each control and combine conditions with `||`."),
+                *span,
+            );
+        }
+        if tag == "legend" && parent_tag != Some("fieldset") {
+            return err(
+                "lower-attr-tag",
+                "Place `legend` directly inside a `fieldset`.",
+                *span,
+            );
+        }
         let capture_omissions = self
             .sites
             .as_ref()
@@ -224,7 +239,7 @@ impl Lowerer<'_> {
             + usize::from(painted_group.is_some())
             + usize::from(surfaced.is_some())
             + inherited_ws.len();
-        let expanded = if extra_len == 0 {
+        let mut expanded = if extra_len == 0 {
             std::borrow::Cow::Borrowed(expanded)
         } else {
             let mut merged = Vec::with_capacity(expanded.len() + extra_len);
@@ -235,7 +250,21 @@ impl Lowerer<'_> {
             merged.extend(inherited_ws);
             std::borrow::Cow::Owned(merged)
         };
+        let actions = swipe_rows::actions(tag, &mut expanded, children)?;
         let expanded = &*expanded;
+        if tag == "column" {
+            if let Some(attr) = expanded.iter().find(|a| a.name == "disabled") {
+                if self.has_form_controls(children) {
+                    return err(
+                        "lower-attr-tag",
+                        "A `column` does not disable its controls. Use `fieldset disabled=…` to disable the group.",
+                        attr.span,
+                    );
+                }
+            }
+        }
+        let inherited = fieldset::inherit(self.cx.native_scene, tag, expanded, scope, *span);
+        let expanded = inherited.as_deref().unwrap_or(expanded);
         decorations::check_field(tag, expanded)?;
         atoms::check_field(tag, expanded)?;
         values::check_paragraph_dirs(tag, expanded)?;
@@ -355,10 +384,11 @@ impl Lowerer<'_> {
         let mut sections = None;
         let (expanded, children) = match grouped {
             Some(list) => {
+                let reorder = self.reorder_sections(expanded, children, scope)?;
                 listed = grouped::list_rows(list.style, *span, cover, expanded);
                 sections = Some(grouped::sections(
                     list,
-                    children,
+                    reorder.as_deref().unwrap_or(children),
                     grouped::ClassRows {
                         rows: &|a| self.class_rows(a),
                         without_inherited: &|a| self.without_inherited(a),
@@ -513,6 +543,12 @@ impl Lowerer<'_> {
                 a.span,
             );
         }
+        let disabled = if tag == "button" && !self.list_actions.actions.is_empty() {
+            self.list_disabled(expanded)
+        } else {
+            None
+        };
+        let expanded = disabled.as_deref().unwrap_or(expanded);
         let states = if has_state_part {
             let mut implied: Vec<(&str, Expr)> = t
                 .fixed_styles
@@ -917,6 +953,14 @@ impl Lowerer<'_> {
                 origins.resize(bindings.len(), Origin::Own(None));
             }
         }
+        if tag == "scroll" && !self.list_actions.actions.is_empty() {
+            if let Some(binding) = self.list_binding(expanded, children, scope, locals)? {
+                bindings.push(binding);
+                if let Some(origins) = &mut origins {
+                    origins.push(Origin::Own(None));
+                }
+            }
+        }
         self.data_row(tag, expanded, scope, locals, &mut bindings, &mut origins);
         // Two bindings for one row — a style's and the node's own, a
         // tag's fixed row and an attribute — the last one wins.
@@ -1158,6 +1202,15 @@ impl Lowerer<'_> {
                 }
             }
         }
+        let group = if tag == "fieldset"
+            && (self.cx.native_scene
+                || Node::walk(children)
+                    .any(|n| matches!(n, Node::Use { .. }) || fieldset::may_read_group(n, false)))
+        {
+            self.group_scope(scope, arm, *span, &mut bindings, &mut origins)?
+        } else {
+            None
+        };
         let id = self.b.node(
             t.node_type as u8,
             parent,
@@ -1229,7 +1282,9 @@ impl Lowerer<'_> {
                 });
             }
         }
-        let children = if let Some(sections) = sections {
+        let children = if let Some(actions) = actions {
+            std::borrow::Cow::Owned(actions)
+        } else if let Some(sections) = sections {
             std::borrow::Cow::Owned(sections)
         } else if let Some(rows) = swiped {
             std::borrow::Cow::Owned(rows)
@@ -1249,6 +1304,7 @@ impl Lowerer<'_> {
             menu_rows::Parent::step(self.menu_parent, tag, control, is_button, expanded);
         Ok(ElementStep {
             id,
+            group,
             children,
             tag,
             enters: tag == "svg",

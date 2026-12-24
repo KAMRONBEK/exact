@@ -48,7 +48,7 @@ struct ExactSceneChrome {
   var node: UInt32
   var bar: UInt32 = 1
   var mode: UInt32 = 0
-  var large: UInt32 = 0
+  var title_mode: UInt32 = 0
   var scroll: UInt32 = 0
   var header: UInt32 = 0
   var back: UInt32 = 0
@@ -341,7 +341,7 @@ struct PrePushAndInsetProbeMain {
       scene.entries = [home, detail]
       scene.names[20] = "Places"
       scene.chromes[10] = ExactSceneChrome(node: 10)
-      scene.chromes[20] = ExactSceneChrome(node: 20, large: large ? 1 : 0)
+      scene.chromes[20] = ExactSceneChrome(node: 20, title_mode: large ? 1 : 0)
       session.snapshot = scene
       try! session.presentEntries()
       check(nav.viewControllers.count == 2, "missing restored history")
@@ -367,7 +367,7 @@ struct PrePushAndInsetProbeMain {
       sheet.modal_group = 5
       scene.entries = [home, sheet]
       scene.names[20] = "Places"
-      scene.chromes[20] = ExactSceneChrome(node: 20, large: 1)
+      scene.chromes[20] = ExactSceneChrome(node: 20, title_mode: 1)
       session.snapshot = scene
       let stack = PopNav()
       session.entryByNode = [home.node: home, sheet.node: sheet]

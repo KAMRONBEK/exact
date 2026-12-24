@@ -34,6 +34,41 @@ fn unused_tables_leave_the_page_byte_identical() {
 }
 
 #[test]
+fn only_a_live_standalone_document_can_save_a_language() {
+    let source = r#"routes nav:
+  home "/" render=build
+component App:
+  action choose:
+    setLocale("de")
+  view:
+    button "Deutsch" press=choose
+"#;
+    let (_temp, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    install_tables(&request.app);
+    let embedded = crate::build_embed(&request, &Default::default());
+    request.fragment = Some("guest".into());
+    request.out = request.out.with_file_name("fragment");
+    let fragment = crate::build(&request);
+    request.fragment = None;
+    request.out = request.out.with_file_name("snapshot");
+    fs::write(
+        request.app.join("app.json"),
+        r#"{"name":"Test","app":{"id":"dev.exact.test","name":"Test"},"web":{"url_states":["/"],"snapshots":{}}}"#,
+    )
+    .unwrap();
+    for result in [embedded, fragment, crate::build(&request)] {
+        assert!(
+            result.findings.iter().any(|f| f
+                .message
+                .contains("setLocale needs a live standalone document")),
+            "{:?}",
+            result.findings
+        );
+    }
+}
+
+#[test]
 fn localized_text_byte_row_and_separate_translation_assets() {
     let app = crate::expr_tests::repository().join("apps/web-fixture/texts");
     let source = fs::read_to_string(app.join("app.contract")).unwrap();
@@ -49,6 +84,7 @@ fn localized_text_byte_row_and_separate_translation_assets() {
             assert!(failures.is_empty(), "{}", failures.join("\n"));
         }
         assert!(!html.contains("Dinge") && !html.contains("Sachen"));
+        assert!(!html.contains("localStorage") && !html.contains("setLocale"));
         let asset =
             |locale| fs::read_to_string(request.out.join(format!("exact-texts/{locale}.json")));
         assert_eq!(
@@ -84,5 +120,47 @@ fn a_long_page_with_translations_starts_as_it_opens() {
             }
         }
         assert_eq!(publish(&request).contains("function _boot("), waits);
+    }
+}
+
+#[test]
+fn the_document_states_the_base_tables_language() {
+    let source = "component App:\n  view:\n    text t(\"hi\")\n";
+    for (manifest, base, html, missing) in [
+        ("", "en", r#"<html lang="en">"#, r#"<html lang="en">"#),
+        (
+            r#""strings":{"base":"ur"},"#,
+            "ur",
+            r#"<html lang="ur" dir="rtl">"#,
+            r#"<html lang="en">"#,
+        ),
+        (
+            r#""lang":"ur-PK","strings":{"base":"ur"},"#,
+            "ur",
+            r#"<html lang="ur-PK" dir="rtl">"#,
+            r#"<html lang="ur-PK">"#,
+        ),
+        (
+            r#""lang":"en-GB","#,
+            "en",
+            r#"<html lang="en-GB">"#,
+            r#"<html lang="en-GB">"#,
+        ),
+    ] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(source);
+        request.development = false;
+        let manifest =
+            format!(r#"{{"name":"Test",{manifest}"app":{{"id":"dev.exact.test","name":"Test"}}}}"#);
+        fs::write(request.app.join("app.json"), manifest).unwrap();
+        fs::create_dir(request.app.join("strings")).unwrap();
+        fs::write(
+            request.app.join(format!("strings/{base}.json")),
+            r#"{"hi":"Hi"}"#,
+        )
+        .unwrap();
+        let page = publish(&request);
+        assert!(page.contains(html), "{html}: {page}");
+        let page = fs::read_to_string(request.out.join("404.html")).unwrap();
+        assert!(page.contains(missing), "{missing}: {page}");
     }
 }

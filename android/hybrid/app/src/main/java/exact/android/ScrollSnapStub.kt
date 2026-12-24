@@ -5,7 +5,7 @@ import android.widget.OverScroller
 import java.nio.ByteBuffer
 
 internal const val SCROLL_SNAP = false
-typealias ScrollSnapHost = ExactPickerHost
+typealias ScrollSnapHost = SelectHost
 
 internal fun SceneState.clearSnap() {}
 internal fun SceneState.removeSnap(id: Int) {}

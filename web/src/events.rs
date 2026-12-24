@@ -86,7 +86,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Load => Disposition::Lowered(Lowered { dom: "load", inline: false, carried: Carried::None, attachment: Attachment::Media }),
         E::Message => Disposition::Lowered(Lowered { dom: "message", inline: false, carried: Carried::Fixed(&["e.data==null?'':String(e.data)"]), attachment: Attachment::Listener }),
         E::Contextmenu => Disposition::Lowered(Lowered { dom: "contextmenu", inline: false, carried: Carried::Fixed(POINTER_ARGS), attachment: Attachment::Listener }),
-        E::Dblclick => Disposition::Lowered(Lowered { dom: "dblclick", inline: false, carried: Carried::None, attachment: Attachment::Gesture }),
+        E::Dblclick => Disposition::Lowered(Lowered { dom: "dblclick", inline: false, carried: Carried::Fixed(&["e.detail"]), attachment: Attachment::Gesture }),
         E::Swiperight => Disposition::Lowered(Lowered { dom: "swiperight", inline: false, carried: Carried::None, attachment: Attachment::Gesture }),
         E::Scroll => Disposition::Lowered(Lowered { dom: "scroll", inline: false, carried: Carried::Scroll, attachment: Attachment::Frame }),
         E::Navigate => Disposition::Lowered(Lowered { dom: "navigate", inline: false, carried: Carried::Location, attachment: Attachment::Navigation }),
@@ -321,6 +321,7 @@ pub(crate) fn arguments(
     }
     Ok(values[..count].to_vec())
 }
+
 pub(crate) fn event_field(kind: EventKind) -> String {
     let row = admit_for(kind, true).expect("admission checked the event row");
     format!(
@@ -344,6 +345,7 @@ pub(crate) fn extended_events(
     mut events: impl Iterator<Item = EventKind>,
 ) -> bool {
     const EXTENDED: &[EventKind] = &[
+        EventKind::Dblclick,
         EventKind::Submit,
         EventKind::Select,
         EventKind::Selectionchange,
@@ -619,11 +621,14 @@ fn runtime_for(
         out.push_str("if(row.event[1]==='Form'){n._submitRun=row.press;n.setAttribute('data-submit','');return;}");
     }
     if has(Attachment::Navigation) {
-        out.push_str(if hooks.retain_events {
-            "if(row.event[1]==='Navigation'){n._navigateRun=row.press;if(n.dataset.routeNavigate!=='')n.dataset.routeNavigate='';return;}"
-        } else {
-            "if(row.event[1]==='Navigation'){n._navigateRun=row.press;n.setAttribute('data-route-navigate','');return;}"
-        });
+        let mark = choose(
+            hooks.retain_events,
+            "if(n.dataset.routeNavigate!=='')n.dataset.routeNavigate='';",
+            "n.setAttribute('data-route-navigate','');",
+        );
+        out.push_str("if(row.event[1]==='Navigation'){n._navigateRun=row.press;");
+        out.push_str(mark);
+        out.push_str("return;}");
     }
     if has(Attachment::Edge) {
         let edge = reach::runtime(
@@ -636,11 +641,9 @@ fn runtime_for(
             hooks.window_margin.1,
         );
         out = edge + &out;
-        out.push_str(if multi {
-            "if(row.event[1]==='Edge'){n._eventRun=row.press;listEdge(n,row);return;}"
-        } else {
-            "if(row.event[1]==='Edge'){listEdge(n,row);return;}"
-        });
+        out.push_str("if(row.event[1]==='Edge'){");
+        out.push_if(multi, "n._eventRun=row.press;");
+        out.push_str("listEdge(n,row);return;}");
     }
     let attach = choose(
         multi,
@@ -824,11 +827,9 @@ fn runtime_for(
     }
     // The attachments finish first.
     out.push_str(&hooks.early_media);
-    out.push_str(if hooks.text_input {
-        "n.addEventListener(row.event[0],run,row.event[1]==='Capture');}"
-    } else {
-        "n.addEventListener(row.event[0],e=>{run(e)},row.event[1]==='Capture');}"
-    });
+    out.push_str("n.addEventListener(row.event[0],");
+    out.push_str(choose(hooks.text_input, "run", "e=>{run(e)}"));
+    out.push_str(",row.event[1]==='Capture');}");
     removal + &out
 }
 pub(crate) fn picture_lifecycle(kinds: &[EventKind]) -> bool {
@@ -894,18 +895,15 @@ pub(crate) fn wire(
 }
 
 fn attachment(multi: bool, click: &str, retain_events: bool, native_views: bool) -> String {
-    if multi {
-        let clear = if native_views {
-            "if(!row.nativeView&&node.onclick)node.onclick=null;"
-        } else if retain_events {
-            "if(node.onclick)node.onclick=null;"
-        } else {
-            "node.onclick=null;"
-        };
-        format!("if(row.events){{for(const event of row.events)attachEvent(node,event);{clear}node._press=null;}}else if(row.event)attachEvent(node,row);else{{{click}}}")
-    } else {
-        format!("if(row.event)attachEvent(node,row);else{{{click}}}")
-    }
+    let clear = match (native_views, retain_events) {
+        (true, _) => "if(!row.nativeView&&node.onclick)",
+        (_, true) => "if(node.onclick)",
+        _ => "",
+    };
+    let events = optional(multi, || {
+        format!("if(row.events){{for(const event of row.events)attachEvent(node,event);{clear}node.onclick=null;node._press=null;}}else ")
+    });
+    format!("{events}if(row.event)attachEvent(node,row);else{{{click}}}")
 }
 
 pub(crate) fn row_wire(
@@ -918,17 +916,13 @@ pub(crate) fn row_wire(
     routed: bool,
 ) -> Result<(String, String), String> {
     let helper = runtime_for(kinds, multi, false, cold, routed, rows);
-    let press = if rows.native_views {
-        "if(!row.nativeView)node.onclick=row.press?node._door:null;"
-    } else {
-        "node.onclick=row.press?node._door:null;"
-    };
     let mut click = rows.click.to_owned();
     click.push_if(
         rows.retain_events,
         "if(node.onclick!==(row.press?node._door:null))",
     );
-    click.push_str(press);
+    click.push_if(rows.native_views, "if(!row.nativeView)");
+    click.push_str("node.onclick=row.press?node._door:null;");
     if rows.native_views || rows.file_input || kinds.iter().any(|kind| multi || extended(*kind)) {
         click = attachment(multi, &click, rows.retain_events, rows.native_views);
     }

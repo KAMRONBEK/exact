@@ -445,6 +445,13 @@ func macTruncationEnd(_ lines: [CTLine], from first: Int, width: CGFloat, text: 
   return length
 }
 
+// Core Text centers a line on a whole point when a frame gives it a height, and AppKit puts a
+// natural line on one. A line measured outside a frame reports only its fonts' fractions.
+func macLineBaseline(_ ascent: CGFloat, _ descent: CGFloat, _ lineHeight: CGFloat?) -> CGFloat {
+  let (up, down) = (ascent.rounded(), descent.rounded())
+  return up + (lineHeight.map { (($0 - up - down) / 2 - 0.5).rounded(.up) } ?? 0)
+}
+
 // Use the same half-leading for measurement, drawing and link fragments.
 func macLineMetrics(_ line: CTLine, _ lineHeight: CGFloat?)
   -> (width: CGFloat, height: CGFloat, baseline: CGFloat)
@@ -452,7 +459,7 @@ func macLineMetrics(_ line: CTLine, _ lineHeight: CGFloat?)
   var (asc, desc, lead): (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
   let width = CGFloat(CTLineGetTypographicBounds(line, &asc, &desc, &lead))
   let height = lineHeight ?? ceil(asc + desc + lead)
-  return (width, height, asc + (lineHeight.map { ($0 - asc - desc) / 2 } ?? 0))
+  return (width, height, macLineBaseline(asc, desc, lineHeight))
 }
 
 // A single clamped line may use the whole offer for AppKit tightening.
@@ -500,7 +507,8 @@ func measureMacLabel(
 private func emptyMacMetrics(_ font: CTFont, _ lineHeight: CGFloat?) -> ExactSceneMetrics {
   let asc = CTFontGetAscent(font)
   let h = Float(ceil(lineHeight ?? (asc + CTFontGetDescent(font) + CTFontGetLeading(font))))
-  return ExactSceneMetrics(width: 0, height: h, baseline: clampBaseline(asc, height: h))
+  let baseline = macLineBaseline(asc, CTFontGetDescent(font), lineHeight)
+  return ExactSceneMetrics(width: 0, height: h, baseline: clampBaseline(baseline, height: h))
 }
 
 private func measureAttributedMac(

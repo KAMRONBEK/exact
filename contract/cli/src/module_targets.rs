@@ -153,8 +153,40 @@ pub fn check_plan_target(
     check_target(plan, target, map.map(|m| m.parts().1), input)
 }
 
+pub(crate) fn form_width_refusal(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "ios" | "macos" | "web")).then(|| name_error(
+        "route-sizing",
+        format!("`{target}` cannot set a form sheet’s preferred width. Omit `width` to use the platform size."),
+        span,
+    ))
+}
+
+pub(crate) fn list_action_refusal(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "ios" | "macos")).then(|| contract_lower::LowerError {
+        id: "lower-handler-type", span,
+        message: format!("`{target}` cannot complete a `ListActionEvent`. Pass the row key to an explicit button, for example `press=archive(card.id)` with `action archive(id: string)`, and send `archiveCards([id])`."),
+    }.into())
+}
+
+pub(crate) fn list_selection_refusal(target: &str, span: Span) -> CompileError {
+    contract_lower::LowerError {
+        id: "lower-attr-tag",
+        message: format!("List `bind` is unavailable on `{target}`. Remove `bind`, keep selected IDs in app state and use a button to toggle each row."),
+        span,
+    }.into()
+}
+
 pub(crate) fn can_read_split(target: &str) -> bool {
     matches!(target, "ios" | "macos" | "linux" | "windows")
+}
+
+pub(crate) fn package_usage<'a>(package: &str, names: impl Iterator<Item = &'a str>) -> String {
+    let calls = names.collect::<Vec<_>>();
+    if calls.is_empty() {
+        format!("`{package}`")
+    } else {
+        format!("`{package}` ({})", calls.join(", "))
+    }
 }
 
 pub(crate) fn check_target(
@@ -163,6 +195,11 @@ pub(crate) fn check_target(
     sources: Option<&Sources>,
     input: &Path,
 ) -> Result<(), Vec<CompileError>> {
+    if !plan.route_form_widths.is_empty() {
+        if let Some(error) = form_width_refusal(target, Span::default()) {
+            return Err(vec![error]);
+        }
+    }
     if !can_read_split(target) && plan.reads_split() {
         return Err(vec![name_error(
             "route-split-target",
@@ -182,9 +219,15 @@ fn check_target_with(
     input: &Path,
     declaration: impl Fn(&str, &str) -> Option<Value>,
 ) -> Result<(), Vec<CompileError>> {
+    if target != "macos" && exact_core_plan::lists::uses_selection(plan) {
+        return Err(vec![list_selection_refusal(target, Span::default())]);
+    }
     let mut seen = BTreeSet::new();
     let mut reported = BTreeSet::new();
     let mut errors = Vec::new();
+    if sources.is_none() && plan.params.iter().any(|p| plan.str(p.name) == "@list") {
+        errors.extend(list_action_refusal(target, Span::default()));
+    }
     let saved = std::cell::LazyCell::new(|| encoded_use(plan, input).unwrap_or_default());
     // Each reached slice is checked: a package can be admitted on a target while one of
     // its slices is refused there. A package-wide finding is reported once.
@@ -199,7 +242,11 @@ fn check_target_with(
                     if !reported.insert((pkg, digest)) {
                         continue;
                     }
-                    ("contract-module-target-unsupported", format!("`{pkg}` is not supported on `{target}`: {why}"))
+                    let names = reached(plan)
+                        .filter(|(p, _, _, d)| (*p, *d) == (pkg, digest))
+                        .map(|(_, name, _, _)| name);
+                    let usage = package_usage(pkg, names);
+                    ("contract-module-target-unsupported", format!("{usage} is not supported on `{target}`: {why}"))
                 } else if let Some(why) = decl["slices"][slice]["targetRefusals"][target].as_str() {
                     ("contract-module-target-unsupported", format!("`{pkg}` slice `{slice}` is not supported on `{target}`: {why}"))
                 } else {
@@ -303,6 +350,8 @@ struct SavedAdmission<T> {
     packages: T,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     declarations: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text_template: Option<String>,
 }
 
 /// The build-only package record for a saved plan.
@@ -318,11 +367,16 @@ pub fn saved_package_admission(
     map: &SourceMap,
     declarations: Option<String>,
 ) -> String {
-    encode_admission(bytes, map.parts().1, "app", None, declarations)
+    encode_admission(bytes, map.parts().1, "app", None, declarations, None)
 }
 
-pub(crate) fn saved_entry_admission(plan: &Plan, sources: &Sources, role: &str) -> String {
-    encode_admission(&plan.encode(), sources, role, Some(plan), None)
+pub(crate) fn saved_entry_admission(
+    plan: &Plan,
+    sources: &Sources,
+    role: &str,
+    template: Option<String>,
+) -> String {
+    encode_admission(&plan.encode(), sources, role, Some(plan), None, template)
 }
 
 /// A saved action keeps a built-in command's opcode even when it has no module row.
@@ -346,6 +400,7 @@ fn encode_admission(
     role: &str,
     entry: Option<&Plan>,
     declarations: Option<String>,
+    text_template: Option<String>,
 ) -> String {
     let mut packages = sources.package_admission.clone();
     if let Some(plan) = entry {
@@ -390,6 +445,7 @@ fn encode_admission(
         linked_locals: sources.linked_locals.clone(),
         packages,
         declarations,
+        text_template,
     })
     .expect("package admission is serializable")
 }
@@ -1404,48 +1460,4 @@ fn bindings<'a>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{implemented, satisfies};
-
-    #[test]
-    fn npm_ranges_read_as_npm_reads_them() {
-        let cases = [
-            ("1.0.0 - 2.0.0", "2.0.0", true),
-            ("1.0.0 - 2.0.0", "2.0.1", false),
-            ("1.0 - 2.0", "2.0.9", true),
-            ("1.0 - 2.0", "2.1.0", false),
-            ("1 - 2", "2.9.9", true),
-            ("1 - 2", "3.0.0", false),
-            ("1 - 2", "0.9.9", false),
-            ("v1.0.0 - v2.0.0", "1.5.0", true),
-            (">= 1.0.0 < 2.0.0", "1.9.0", true),
-            (">= 1.0.0 < 2.0.0", "2.0.0", false),
-            ("^v1.0.0", "1.4.0", true),
-            ("^v1.0.0", "2.0.0", false),
-            (">=v1.2", "1.2.0", true),
-            ("~ 1.2", "1.2.7", true),
-            ("~ 1.2", "1.3.0", false),
-            ("=v1.0.0", "1.0.0", true),
-            ("1.x", "1.9.0", true),
-            ("1", "1.2.3", true),
-            ("1.0.1", "1.0.0", false),
-            ("~0.9.0 || 2", "1.0.0", false),
-            ("~0.9.0 || 2", "2.1.0", true),
-        ];
-        for (range, version, expected) in cases {
-            assert_eq!(
-                satisfies(version, range).ok(),
-                Some(expected),
-                "{range} {version}"
-            );
-        }
-    }
-
-    #[test]
-    fn an_implements_value_splits_after_its_scope() {
-        assert_eq!(implemented("@fixture/x@^1.0"), ("@fixture/x", "^1.0"));
-        assert_eq!(implemented("@fixture/x"), ("@fixture/x", ""));
-        assert_eq!(implemented("instrument@"), ("instrument", ""));
-        assert_eq!(implemented("instrument"), ("instrument", ""));
-    }
-}
+mod tests;

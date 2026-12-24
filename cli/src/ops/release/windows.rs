@@ -73,7 +73,9 @@ pub(super) fn build(request: &Request, profile: DistributionProfile) -> Outcome 
     if plan.is_some() && cargo.is_none() {
         blockers.push("Cargo is missing. Install Rust and add Cargo to PATH.".into());
     }
+    // This build compiles its program. Every other app copies an installed one.
     let mode = plan_host(ReleasePlatform::Windows, None, None)
+        .map(|_| HostBuildMode::LocalNoPlatformSdk)
         .map_err(|e| blockers.push(e.reason))
         .ok();
     let mut outcome = Outcome::new(

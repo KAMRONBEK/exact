@@ -49,6 +49,41 @@ pub(crate) fn textarea_markup(html: &mut String, value: Option<&str>) {
     }
 }
 
+/// Whether the small script can carry every turn of a plan whose text inputs the control writer owns.
+pub(crate) fn admits_text_plan(plan: &Plan) -> bool {
+    let form = crate::active::form(plan);
+    if !(form || plan.regions.is_empty())
+        || !plan.timers.is_empty()
+        || !plan.resources.is_empty()
+        || plan.router.is_some()
+        || !plan.fetches.is_empty()
+        || !plan.mutations.is_empty()
+    {
+        return false;
+    }
+    let mut probe = crate::active::Active::default();
+    let mut census = crate::census::Census::default();
+    plan.nodes.iter().enumerate().all(|(site, node)| {
+        if node.node_type == NodeType::TextInput as u8 {
+            if props::has_prop(plan, site, PropId::Editable) {
+                return false;
+            }
+            if !plan
+                .events(&node)
+                .all(|event| matches!(event, Input | Change) || form && event == Submit)
+            {
+                return false;
+            }
+        }
+        // The form proof already tried the scalar emitter on every node.
+        if !form {
+            let site = exact_plan::NodesId(site as u32);
+            probe.node(plan, site, "", None, false, &mut census);
+        }
+        census.refusals.is_empty()
+    })
+}
+
 pub(crate) fn retain_focus(plan: &Plan) -> bool {
     plan.nodes.iter().enumerate().any(|(site, node)| {
         let Some(binding) = props::binding(plan, site, PropId::RetainFocus) else {
@@ -473,6 +508,7 @@ pub(crate) struct Hooks {
     pub(crate) text_node: Option<u32>,
     textarea: bool,
     managed_textarea: bool,
+    caret: bool,
     atoms: bool,
     text_writer: bool,
     typed_input: bool,
@@ -662,7 +698,18 @@ impl Hooks {
                 );
                 hooks.unbound_text |= !bound;
                 hooks.text |= reads;
-                hooks.editable |= !reads && bound_value(plan, &node) && editable(plan, site);
+                let offered = !reads && bound_value(plan, &node) && editable(plan, site);
+                hooks.editable |= offered;
+                let always = |prop, value| {
+                    props::binding(plan, site, prop).and_then(|binding| {
+                        crate::bindings::constant_value(plan, binding.expr)
+                            .or_else(|| crate::bindings::fixed_value(plan, binding.expr))
+                    }) == Some(exact_plan::Value::Bool(value))
+                };
+                hooks.caret |= textarea
+                    && (reads || offered)
+                    && !always(PropId::Editable, false)
+                    && !always(PropId::Disabled, true);
                 continue;
             }
             hooks.other_rows = true;
@@ -699,13 +746,9 @@ impl Hooks {
         presses: bool,
         replay_locals: bool,
     ) {
-        if development {
-            js.push_str(if self.activates_early() || presses {
-                "if(!globalThis.exactSessionCold){"
-            } else {
-                "if(!globalThis.exactSessionCold)"
-            });
-        }
+        let branch = development && (self.activates_early() || presses);
+        js.push_if(development, "if(!globalThis.exactSessionCold)");
+        js.push_if(branch, "{");
         js.push_str(choose(
             platform,
             "platformFirst();r._viewportReveal?.();",
@@ -714,7 +757,7 @@ impl Hooks {
         js.push_if(replay_locals, "replaying=!!publishedLocals;");
         self.finish_adoption(js, presses, "verdict!=='Accepted'");
         js.push_if(replay_locals, "replaying=false;");
-        if (self.activates_early() || presses) && development {
+        if branch {
             js.push_str("}else{");
             self.finish_adoption(js, presses, "true");
             js.push('}');
@@ -1048,6 +1091,7 @@ impl Hooks {
             ("paste", include_str!("control/paste.js")),
             ("editor-input", &editor_input),
             ("ime", self.retire_ime(!self.ordinary && adopting)),
+            ("caret", pick(self.caret, "if(n.localName==='textarea')watchCaret(n);")),
             ("start-live", &start_live),
             ("end-live", &end_live),
             ("hold-start", hold_clear),
@@ -1074,12 +1118,17 @@ impl Hooks {
         } else {
             String::new()
         };
+        let caret = pick(
+            self.caret,
+            crate::events::compact_script(include_str!("control/caret.js")),
+        );
         #[rustfmt::skip]
         let script = [
             pick(self.range_reader, include_str!("range-number.js")),
             &self.text_writer_script()?,
             &choices,
             pick(live_helper, "function controlLive(n){return !n._retired&&n.isConnected&&r.contains(n);}"),
+            &caret,
             &editor,
             &hold_helper,
             pick(self.range_cancel || self.text && self.change, "function controlNextEdit(){this._edit=(this._edit||0)+1;this._cancel=undefined;}"),

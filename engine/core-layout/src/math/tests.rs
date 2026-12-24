@@ -62,9 +62,11 @@ fn scalar_eligibility_agrees_with_the_calculation_tree() {
     let check = |ops: &[MathOp]| {
         let root = (ops.len() - 1) as u16;
         let calc = eval_calc(ops, root, &env);
+        let mut zero_percent = false;
         assert_eq!(
-            scalar_check(ops, root).is_some(),
-            calc.as_ref().is_some_and(|c| !c.reads_basis()),
+            scalar_check(ops, root, &mut zero_percent).is_some(),
+            calc.as_ref()
+                .is_some_and(|c| c.reads_basis() == zero_percent),
             "{ops:?}"
         );
     };
@@ -75,7 +77,13 @@ fn scalar_eligibility_agrees_with_the_calculation_tree() {
             check(&ops);
         }
     }
-    for leaf in [Number(2.), Px(2.), Percent(10.)] {
+    for leaf in [
+        Number(2.),
+        Px(2.),
+        Percent(10.),
+        Percent(0.),
+        PercentF64(0.),
+    ] {
         for op in [
             Sum(0, 2),
             Product(0, 2),

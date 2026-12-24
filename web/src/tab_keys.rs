@@ -14,6 +14,8 @@ pub(crate) struct Selection {
 pub(crate) enum Keys {
     Tabs,
     Guarded,
+    /// Only panel links require roving focus. Other fixed lists keep native Tab order.
+    Panels,
     Roving,
 }
 
@@ -22,6 +24,7 @@ pub(crate) struct Script {
     pub(crate) keys: Option<Keys>,
     /// Close an automatic menu popover when Tab leaves it.
     pub(crate) menu: bool,
+    pub(crate) fieldset: bool,
 }
 
 impl Selection {
@@ -40,11 +43,30 @@ pub(crate) fn select(plan: &Plan) -> Selection {
     all
 }
 
+fn values(plan: &Plan, site: usize, prop: PropId) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    if let Some(binding) = props::binding(plan, site, prop) {
+        let mut scope = expr::Scope::at_arm(plan, plan.node(exact_plan::NodesId(site as u32)).arm);
+        scope.finite_items = true;
+        scope.validate_only = prop != PropId::AccessibilityRole;
+        let _ = expr::finite(plan, binding.expr, &scope, &mut |value| {
+            if let Some(name) = value.as_str() {
+                names.insert(name.to_owned());
+            }
+            Ok(String::new())
+        });
+    }
+    names
+}
+
 pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Selection {
     if !crate::plan::has_prop(plan.bindings.iter(), PropId::AccessibilityRole) {
         return Selection::default();
     }
     let mut lists = BTreeMap::new();
+    let mut fieldsets = BTreeSet::new();
+    let mut panel_sites = BTreeSet::new();
+    let mut mounted_ids = BTreeSet::new();
     let mut members = Vec::new();
     let mut authored = BTreeSet::new();
     for &(id, arm) in expr::constant_guards(plan) {
@@ -53,27 +75,29 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let mut guarded = plan.unselected();
     guarded.facts.route_arms = (!arms.is_empty()).then_some(arms);
     for (id, node) in plan.nodes.iter().enumerate() {
-        let role = props::binding(plan, id, PropId::AccessibilityRole);
+        if node.node_type == NodeType::View as u8
+            && props::has_prop(plan, id, PropId::Disabled)
+            && props::literal(plan, id, PropId::SemanticTag).as_deref() == Some("fieldset")
+        {
+            fieldsets.insert(id as u32);
+        }
         let button = node.node_type == NodeType::Control as u8
             || node.node_type == NodeType::Pressable as u8;
         let focusable = button
             || node.node_type == NodeType::TextInput as u8
             || node.node_type == NodeType::Text as u8 && props::has_prop(plan, id, PropId::Href);
-        if (role.is_none() && !focusable)
+        if (!focusable && !props::has_prop(plan, id, PropId::AccessibilityRole))
             || !crate::regions::included(&guarded, node.parent, node.arm)
         {
             continue;
         }
-        let mut roles = BTreeSet::new();
-        if let Some(binding) = role {
-            let mut scope = crate::expr::Scope::at_arm(&guarded, node.arm);
-            scope.finite_items = true;
-            let _ = expr::finite(&guarded, binding.expr, &scope, &mut |value| {
-                if let Some(role) = value.as_str() {
-                    roles.insert(role.to_owned());
-                }
-                Ok(String::new())
-            });
+        let roles = values(&guarded, id, PropId::AccessibilityRole);
+        if roles.contains("tabpanel") {
+            panel_sites.insert(id);
+            // A mounted reference may name a panel in a different conditional arm.
+            if plan.facts.mounted_refs {
+                mounted_ids.extend(values(&guarded, id, PropId::Id));
+            }
         }
         let handles_keys = node.handlers.iter().any(|h| {
             crate::active::events::admit(plan.handler(h).event)
@@ -91,8 +115,21 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             members.push((id, roles, handles_keys, button));
         }
     }
+    let controls_panel = |site| {
+        !panel_sites.is_empty()
+            && values(&guarded, site, PropId::AccessibilityControls)
+                .iter()
+                .flat_map(|names| names.split_ascii_whitespace())
+                .any(|name| {
+                    mounted_ids.contains(name)
+                        || props::idref::target_site(plan, Some(site), name)
+                            .is_ok_and(|target| panel_sites.contains(&target))
+                })
+    };
+    let mut panels = BTreeSet::new();
     let mut roving = BTreeSet::new();
     let mut held = BTreeSet::new();
+    let mut fieldset = false;
     // A single fixed menu item has no arrow destination.
     let mut seen_menus = BTreeSet::new();
     for (id, roles, handles_keys, button) in members {
@@ -100,8 +137,12 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         let mut owned = !button;
         let has = |prop| props::binding(plan, id, prop).is_some();
         let indexed = has(PropId::TabIndex);
-        let mut changing = indexed || has(PropId::Disabled) || has(PropId::AccessibilityDisabled);
         let mut node = plan.node(exact_plan::NodesId(id as u32));
+        let in_fieldset = !fieldsets.is_empty()
+            && crate::mode::ancestry(plan, crate::mode::parent(plan, &node))
+                .any(|p| fieldsets.contains(&p.0));
+        let mut changing =
+            in_fieldset || indexed || has(PropId::Disabled) || has(PropId::AccessibilityDisabled);
         while let Some(parent) = crate::mode::parent(plan, &node) {
             let child = node;
             node = plan.node(parent);
@@ -112,6 +153,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             let tab = groups.contains("tablist") && roles.contains("tab");
             let radio = groups.contains("radiogroup") && roles.contains("radio");
             let menu = groups.contains("menu");
+            fieldset |= in_fieldset;
             held.insert(parent.0);
             if owned {
                 continue;
@@ -125,6 +167,8 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                 || menu && (changing || !seen_menus.insert(parent.0))
             {
                 roving.insert(parent.0);
+            } else if tab && controls_panel(id) {
+                panels.insert(parent.0);
             }
             owned = groups.len() == 1;
         }
@@ -143,7 +187,9 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         }
         if roving.contains(&id) {
             keys = Some(Keys::Roving);
-        } else if groups.contains("tablist") && keys != Some(Keys::Roving) {
+        } else if panels.contains(&id) && keys != Some(Keys::Roving) {
+            keys = Some(Keys::Panels);
+        } else if groups.contains("tablist") && keys.is_none() {
             keys = Some(if authored.is_empty() {
                 Keys::Tabs
             } else {
@@ -151,7 +197,11 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             });
         }
     }
-    let script = (keys.is_some() || menu).then_some(Script { keys, menu });
+    let script = (keys.is_some() || menu).then_some(Script {
+        keys,
+        menu,
+        fieldset,
+    });
     Selection { script, authored }
 }
 
@@ -212,10 +262,16 @@ fn install(script: Script, fragment: bool) -> String {
     let Some(selected) = script.keys else {
         return out;
     };
-    let roving = selected == Keys::Roving;
+    let roving = matches!(selected, Keys::Panels | Keys::Roving);
     if roving {
         out.push_str(&format!("(()=>{{const root={root},rules={};", rules()));
-        out.extend(include_str!("tab-recovery.js").lines().map(str::trim));
+        let recovery = crate::routes::select_template(
+            include_str!("tab-recovery.js"),
+            "panels",
+            selected == Keys::Panels,
+        );
+        let recovery = crate::routes::select_template(&recovery, "fieldset", script.fieldset);
+        out.extend(recovery.lines().map(str::trim));
     }
     let mut keys = include_str!("tab-keys.js").to_owned();
     for (part, selected) in [

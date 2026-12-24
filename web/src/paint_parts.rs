@@ -187,6 +187,10 @@ fn material(plan: Option<&Plan>, name: Option<&str>, tag: &str) -> Result<bool, 
         // every child. It ends at the centre of the last row of pixels.
         material = format!(":where({marked}){{position:relative;isolation:isolate;--exact-blur:{}px}}{marked}{{backdrop-filter:none!important}}{marked}::after{{content:\"\";position:absolute;inset:0;z-index:-2147483648;border-radius:inherit;pointer-events:none;backdrop-filter:blur(var(--exact-blur));mask-image:linear-gradient(#000,#0000 calc(100% - .5px))}}", row.blur);
         opaque.push_str(&format!("{marked}::after{{display:none}}"));
+        if tag == "dialog" {
+            // The browser places a dialog, and a class can still place it another way.
+            material.push_str(&format!("dialog:where({marked}){{position:revert}}"));
+        }
     }
     let query = "@media (prefers-reduced-transparency:reduce),(forced-colors:active)";
     let rule = format!("{material}{query}{{{opaque}}}");

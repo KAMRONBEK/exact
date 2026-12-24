@@ -1,4 +1,5 @@
 use exact_diag::{Applicability, Class, Diagnostic, Fix, Id, Severity};
+use exact_js_ts_build::BuildError;
 use std::borrow::Cow;
 
 // These rows await admission to the shared diagnostic catalogue (LLP 1172.025 A5).
@@ -87,6 +88,69 @@ pub(crate) fn unsupported(message: impl Into<String>, fix: &str) -> Box<Diagnost
 
 pub(crate) fn input_error(fix: &str) -> impl FnOnce(String) -> Box<Diagnostic> + '_ {
     move |why| invalid(why, fix)
+}
+
+/// Why the app's modules were refused. Tools that this machine cannot install or
+/// start are no fault of the app, whichever module needed them first.
+#[derive(Debug)]
+pub(crate) enum Refused {
+    App(String),
+    Tools(BuildError),
+}
+
+impl From<String> for Refused {
+    fn from(why: String) -> Self {
+        Self::App(why)
+    }
+}
+
+impl From<&str> for Refused {
+    fn from(why: &str) -> Self {
+        Self::App(why.into())
+    }
+}
+
+impl From<BuildError> for Refused {
+    fn from(error: BuildError) -> Self {
+        Self::build(error, |error| error.to_string())
+    }
+}
+
+impl Refused {
+    pub(crate) fn build(error: BuildError, app: impl FnOnce(BuildError) -> String) -> Self {
+        if error.code.starts_with("toolchain.") {
+            Self::Tools(error)
+        } else {
+            Self::App(app(error))
+        }
+    }
+
+    pub(crate) fn report(self, app: impl FnOnce(String) -> Box<Diagnostic>) -> Box<Diagnostic> {
+        match self {
+            Self::App(why) => app(why),
+            Self::Tools(error) => tools_unavailable(error),
+        }
+    }
+}
+
+pub(crate) fn tools_unavailable(error: BuildError) -> Box<Diagnostic> {
+    let remedy = if error.code == "toolchain.execute" {
+        "Allow this computer to run the tool that the message names, then run again"
+    } else {
+        "Make the toolchain origin reachable and run again. Remove a damaged part from the toolchain cache first"
+    };
+    let id = Id {
+        name: error.code,
+        title: "The TypeScript tools are unavailable",
+        ..IO
+    };
+    let mut refused = Diagnostic::new(id, error.message).lost("The app's modules were not built.");
+    refused.doc = "web/REFERENCE.md#refusals".into();
+    Box::new(refused.fix(Fix::command(
+        remedy,
+        Applicability::None,
+        ["exact", "check", "web", "APP/app.contract"],
+    )))
 }
 
 pub(crate) fn compiler_refusal(

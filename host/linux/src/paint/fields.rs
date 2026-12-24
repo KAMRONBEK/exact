@@ -117,6 +117,7 @@ pub(super) fn field<const HARDWARE: bool>(
     }
     let label = Label {
         id,
+        face: id,
         text: shown,
         rect,
         width: rect.w.max(0) as u32,
@@ -125,6 +126,7 @@ pub(super) fn field<const HARDWARE: bool>(
         button: false,
         white_space: Pre,
         break_words: false,
+        runs: &[],
     };
     if !native.label(view, frame, label, batch) {
         let grid = native.grid();

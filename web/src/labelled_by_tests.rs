@@ -68,8 +68,6 @@ fn apple(entry: &Path, before: Names, press: &str, after: Names) {
 enum Web<'a> {
     Labels(&'a [&'a str], &'a [&'a str]),
     Mounted(&'a str),
-    LiveIds,
-    BoundIds,
     Refused(&'a str),
 }
 use Web::*;
@@ -97,24 +95,7 @@ fn check(source: &str, before: Names, press: &str, after: Names, web: Web) {
                 assert!(html.contains(&format!(r#"data-exact-ref-aria-labelledby="{ids}""#)));
                 assert!(!html.contains(" aria-label="));
             }
-            BoundIds => {
-                crate::regressions_tests::refused(
-                    &build,
-                    if development {
-                        "not constant"
-                    } else {
-                        "active binding"
-                    },
-                );
-            }
-            LiveIds if !development => {
-                crate::regressions_tests::refused(&build, "active binding");
-            }
-            Labels(..) | LiveIds => {
-                let (labels, refs) = match web {
-                    Labels(labels, refs) => (labels, refs),
-                    _ => (&[][..], &["a"][..]),
-                };
+            Labels(labels, refs) => {
                 let site = prepare(&build).unwrap();
                 let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
                 for (attr, expected) in [("aria-label", labels), ("aria-labelledby", refs)] {
@@ -601,15 +582,14 @@ fn computed_ids_keep_the_caption() {
       button "Caption" aria-labelledby=(on ? "b a" : "a") testId="target"
       button "Toggle" press=flip testId="flip""#,
     );
-    check(&ids, caption, "flip", caption, LiveIds);
+    check(&ids, caption, "flip", caption, Labels(&[], &["a"]));
     check(&ids, caption, "flip", caption, Mounted("a"));
     let visible = ids.replace(
         "      button \"Toggle\"",
         "      if on:\n        text \"Switched\"\n      button \"Toggle\"",
     );
     check(&visible, caption, "flip", caption, Labels(&[], &["a"]));
-    check(
-        r#"component App:
+    let fixed = r#"component App:
   state on = false
   state ids = "b a"
   action flip:
@@ -619,12 +599,19 @@ fn computed_ids_keep_the_caption() {
       text "Alpha" id="a"
       text "Beta" id="b"
       button "Caption" aria-labelledby=ids testId="target"
-"#,
-        caption,
-        "",
-        &[],
-        BoundIds,
-    );
+"#;
+    let (_temp, mut request) = fixture(fixed);
+    apple(&request.app.join("app.contract"), caption, "", &[]);
+    crate::regressions_tests::refused(&request, "id reference is not constant");
+    request.development = false;
+    let site = prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    assert!(html.contains(r#" aria-labelledby="b a""#), "{html}");
+    assert!(!html.contains(" aria-label="));
+
+    let (_temp, mut request) = fixture(&fixed.replace("b a", "missing a"));
+    request.development = false;
+    crate::regressions_tests::refused(&request, "missing");
 }
 
 #[test]

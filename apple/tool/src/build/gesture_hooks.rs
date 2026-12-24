@@ -12,6 +12,7 @@ typedef bool (*ExactReorderListQuery)(void *, uint32_t, double *);\n\
 typedef void (*ExactReorderHandleEmit)(void *, uint32_t, bool);\n\
 typedef void (*ExactReorderVisit)(const void *, void *, ExactReorderRowEmit);\n\
 void *exact_gesture_session_create(void);\n\
+void exact_gesture_set_still(void *, bool);\n\
 void exact_gesture_session_free(void *);\n\
 uint32_t exact_gesture_register_dsl(void *, uint64_t, const uint8_t *, size_t);\n\
 uint32_t exact_gesture_scroll_arbitration(void *, uint32_t, uint32_t);\n\
@@ -45,6 +46,7 @@ impl super::SwiftHooks {
         let template = own.is_stamp_device() || resident.is_some_and(|recipe| recipe.stampable);
         self.gestures = template || super::needs_gesture_bridge(plan);
         self.gesture_commits = template || plan_uses_gesture_commits(plan);
+        self.tap_positions = template || plan.uses_tap_positions();
         // A resident UIKit host can admit its first pan after linking the text seed.
         self.layout_pan = if template || resident.is_some_and(|recipe| !recipe.kind.draws()) {
             Some(LayoutPan {
@@ -100,8 +102,22 @@ pub(super) fn emit_face(out: &mut String, transform: bool) {
     );
 }
 
-pub(super) fn emit_shadow(out: &mut String, hooks: &super::SwiftHooks) {
+pub(super) fn emit_host_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     return_if!(!hooks.gestures);
+    swift_sources! { out;
+        hooks.tap_positions => [r#"@MainActor func tapPositions(_ owner: ExactGestureBridge, _ touch: UITouch) -> [UInt64] {
+  var rows: [UInt64] = []
+  owner.forEachBridge { bridge in
+    guard let target = bridge.view else { return }
+    let p = touch.location(in: target)
+    rows.append(bridge.nodeId)
+    rows.append(Double(p.x - target.bounds.minX).bitPattern)
+    rows.append(Double(p.y - target.bounds.minY).bitPattern)
+  }
+  return rows
+}
+"#] else "@inline(__always) func tapPositions(_: ExactGestureBridge, _: UITouch) -> [UInt64] { [] }\n";
+    }
     out.push_str("@MainActor @inline(__always) func syncGestureShadow(_ host: GestureSessionHost, _ node: UInt64, _ transform: CATransform3D) {\n");
     out.when(hooks.box_shadow, "  guard let id = UInt32(exactly: node) else { return }\n  host.sessionView?.syncBoxShadowTransform(id, transform)\n");
     out.push_str("}\n");

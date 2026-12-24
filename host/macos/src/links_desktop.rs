@@ -381,49 +381,54 @@ fn emit_video_and_world_links(selected: &SelectedPlan, swift: &mut String) {
 
 fn emit_form_control_links(selected: &SelectedPlan, swift: &mut String) {
     if selected.form_controls && selected.native_hints {
-        let picker = selected.archive_plan.date_picker;
-        swift_sources!(swift; picker => [
-            PICKER_VALUE,
-            include_str!("../swift/MacDatePicker.swift"),
-            "extension MacDatePicker: MacFormControl {}\n"
-        ]);
+        swift_sources! { swift;
+            selected.archive_plan.date_picker => [PICKER_VALUE];
+            selected.day_picker => [
+                include_str!("../swift/MacDatePicker.swift"),
+                "extension MacDatePicker: MacFormControl {}\n"
+            ];
+            selected.time_picker => [
+                include_str!("../swift/MacTimePicker.swift"),
+                "extension MacTimePicker: MacFormControl {}\n"
+            ];
+        }
         let checked = exact_scene::state::CHECKED;
         writeln!(swift, "let macFormCheckedMask: UInt32 = {checked}").unwrap();
+        let node = "nodeId: id";
+        let frame = "frame: .zero";
         let controls = [
-            ("select", "SceneSelectView"),
-            ("checkbox", "SceneCheckboxView"),
-            ("switch", "SceneSwitchView"),
-            ("range", "SceneRangeView"),
-        ];
+            (true, "select", "SceneSelectView", node),
+            (true, "checkbox", "SceneCheckboxView", node),
+            (true, "switch", "SceneSwitchView", node),
+            (true, "range", "SceneRangeView", node),
+            (selected.day_picker, "date", "MacDatePicker", frame),
+            (selected.time_picker, "time", "MacTimePicker", frame),
+        ]
+        .into_iter()
+        .filter(|row| row.0);
         swift.push_str("@inline(__always) func isFormControlSceneKind(_ kind: UInt32) -> Bool {\n");
-        for (index, (kind, _)) in controls.iter().enumerate() {
+        for (index, (_, kind, _, _)) in controls.clone().enumerate() {
             let prefix = if index == 0 { "  " } else { "    || " };
             writeln!(swift, "{prefix}kind == SceneKind.{kind}.rawValue").unwrap();
         }
-        swift_sources! { swift;
-            picker => ["    || kind == SceneKind.date.rawValue || kind == SceneKind.time.rawValue\n"];
-            true => [r#"}
-@MainActor func macFormControlView(_ kind: UInt32, _ old: NSView?, _ id: UInt32) -> NSView? {
+        swift.push_str(
+            r#"}
+@MainActor func macFormControlView(_ kind: UInt32, _ old: NSView?, _ id: UInt32, _ scene: Snapshot) -> NSView? {
   switch kind {
-"#];
-        }
-        for (kind, view) in controls {
+"#,
+        );
+        swift_sources!(swift; selected.search_controls => [r#"  case SceneKind.select.rawValue where (scene.row(id, .formcontrol) as ExactSceneFormControl?)?.flags == 256:
+    return old as? MacSearchScopes ?? MacSearchScopes()
+"#]);
+        for (_, kind, view, args) in controls {
             let case = format_args!("  case SceneKind.{kind}.rawValue");
-            writeln!(swift, "{case}: return old as? {view} ?? {view}(nodeId: id)").unwrap();
+            writeln!(swift, "{case}: return old as? {view} ?? {view}({args})").unwrap();
         }
-        swift_sources! { swift;
-            picker => [r#"  case SceneKind.date.rawValue, SceneKind.time.rawValue:
-    return old as? MacDatePicker ?? MacDatePicker(frame: .zero)
-"#];
-            true => [r#"  default: return nil
-  }
-}
-"#];
-        }
+        swift.push_str("  default: return nil\n  }\n}\n");
     } else {
         swift.push_str(
             r#"@inline(__always) func isFormControlSceneKind(_ kind: UInt32) -> Bool { false }
-@inline(__always) func macFormControlView(_ kind: UInt32, _ old: NSView?, _ id: UInt32) -> NSView? { nil }
+@inline(__always) func macFormControlView(_ kind: UInt32, _ old: NSView?, _ id: UInt32, _ scene: Snapshot) -> NSView? { nil }
 @inline(__always) func macFormControlNodeId(_ view: NSView) -> UInt32? { nil }
 @inline(__always) func macFocusTargetView(_ view: NSView) -> NSView { (view as? NSScrollView)?.documentView ?? view }
 @inline(__always) func resetRecycledMacFormControl(_ view: NSView, newId: UInt32) {}
@@ -561,6 +566,59 @@ fn emit_window_links(selected: &SelectedPlan, header: &mut String, swift: &mut S
     let opens = !selected.worker_engine && !selected.viewport;
     writeln!(swift, "let macWindowOpensAtCreation = {opens}").unwrap();
     let windows = selected.multi_window && !selected.origin;
+    if windows && selected.protocol_handlers {
+        header.push_str(
+            "typedef struct { uint64_t id; const char *opening; } ExactWindowCandidate;\n\
+             bool exact_app_protocol_window(void *, const uint8_t *, size_t, const ExactWindowCandidate *, size_t, uint64_t *);\n",
+        );
+        swift.push_str(include_str!("../swift/ProtocolOpens.swift"));
+        swift_sources!(header; selected.worker_engine => [
+            "int32_t exact_worker_protocol_open(void *, const uint8_t *, size_t, uint64_t *);\n",
+            "void *exact_worker_take_protocol(void *, uint64_t *, bool *);\n"
+        ]);
+        swift_sources!(swift; selected.worker_engine => [r#"extension AppProtocolOpens {
+  func send(_ session: UnsafeMutableRawPointer, _ url: String) -> Bool {
+    Array(url.utf8).withUnsafeBufferPointer {
+      exact_worker_protocol_open(session, $0.baseAddress, $0.count, &waiting) != 0
+    }
+  }
+  func take(_ session: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? {
+    if waiting == 0 { return exact_session_take(session) }
+    return exact_worker_take_protocol(session, &waiting, &accepted)
+  }
+}
+"#] else r#"extension AppProtocolOpens {
+  func send(_ session: UnsafeMutableRawPointer, _ url: String) -> Bool {
+    accepted = Array(url.utf8).withUnsafeBufferPointer {
+      exact_session_open(session, $0.baseAddress, $0.count)
+    }
+    return true
+  }
+  func take(_ session: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? {
+    exact_session_take(session)
+  }
+}
+"#);
+    } else {
+        swift.push_str(
+            r#"struct AppProtocolOpens {
+  @inline(__always) func finish(_ host: SessionView) {}
+  @inline(__always) func take(_ session: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? {
+    exact_session_take(session)
+  }
+}
+@MainActor func openMacProtocol(_ app: ExactMacAppDelegate, _ route: String) {
+  let views = NSApp.windows.compactMap { ($0 as? ExactWindow)?.sessionView }
+  guard let view = views.first(where: { $0.isPrimaryWindow && !$0.retired }),
+    let session = view.session else { return }
+  let opened = Array(route.utf8).withUnsafeBufferPointer {
+    exact_session_open(session, $0.baseAddress, $0.count)
+  }
+  if opened { view.take() }
+}
+"#,
+        );
+    }
     hooks! { swift, windows;
         "closeAuxiliarySessions(_ app: ExactMacAppDelegate)" =>
             "(app.windowRegistryStorage as? MacWindowRegistry)?.teardownAuxiliarySessions()";
@@ -850,7 +908,8 @@ final class MacEditorWait {
   @inline(__always) func resume(_ host: SessionView) {}
 }
 "#);
-    if selected.opening_keys {
+    let replay_keys = selected.opening_keys || selected.ordered_keys;
+    if replay_keys {
         swift_sources!(swift; selected.field => [r#"// A replayed sendEvent bypasses AppKit's Edit menu. Keep the original event
 // until focus settles, then validate the standard item against this window's editor.
 @MainActor private func macStandardEdit(_ event: NSEvent) -> NSMenuItem? {
@@ -869,11 +928,15 @@ final class MacEditorWait {
 extension ExactWindow {
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     if super.performKeyEquivalent(with: event) { return true }
-    guard let host = sessionView, host.openingKeys.isOpening || host.shortcutInput.hasPendingKey,
+    guard let host = sessionView, "#,
+            optional(selected.opening_keys, "host.openingKeys.isOpening || "),
+            r#"host.shortcutInput.hasPendingKey,
       let session = host.session, !host.retired, host.isWindowKey,
       event.window == nil || event.window === self, macStandardEdit(event) != nil
     else { return false }
-    return host.openingKeys.hold(event, host) || host.shortcutInput.hold(event, session)
+    return "#,
+            optional(selected.opening_keys, "host.openingKeys.hold(event, host) || "),
+            r#"host.shortcutInput.hold(event, session)
   }
 }
 
@@ -896,6 +959,10 @@ extension ExactWindow {
     swift_sources!(swift; selected.ordered_keys => [include_str!("../swift/WorkerShortcut.swift")]
         else r#"struct AppShortcutInput {
   var hasPendingKey: Bool { false }
+  @inline(__always) func waitingForFocus(_ session: UnsafeMutableRawPointer) -> Bool { false }
+  @inline(__always) func postFocus(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot, _ kind: UInt32) -> Bool {
+    postAppNativeEvent(session, target, kind, "", snapshot)
+  }
   @inline(__always) func cancel() {}
   @inline(__always) func hold(_ event: NSEvent, _ session: UnsafeMutableRawPointer) -> Bool { false }
   @inline(__always) func postKey(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot, _ event: NSEvent, composing: Bool = false) -> Bool {
@@ -934,8 +1001,7 @@ struct MacPointerInput {
 @inline(__always) func applyMacPointerTarget(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) {}
 "#);
     swift.push_str("extension ExactWindow {\n  override func sendEvent(_ event: NSEvent) {\n");
-    let routing =
-        selected.opening_keys || selected.editor_keys || selected.pointer || selected.shortcuts;
+    let routing = replay_keys || selected.editor_keys || selected.pointer || selected.shortcuts;
     swift_sources!(swift; routing => [
         "    if let host = sessionView, let session = host.session {\n",
         optional(selected.opening_keys, "      if host.openingKeys.hold(event, host) { return }\n"),

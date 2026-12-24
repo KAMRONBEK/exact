@@ -472,6 +472,9 @@ fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
     .unwrap();
     let scene_kt =
         std::fs::read_to_string(root.join("app/src/main/java/exact/android/Scene.kt")).unwrap();
+    let node_kt =
+        std::fs::read_to_string(root.join("app/src/main/java/exact/android/SceneMetadata.kt"))
+            .unwrap();
     let hit_kt =
         std::fs::read_to_string(root.join("app/src/main/java/exact/android/CanvasHitTest.kt"))
             .unwrap();
@@ -498,7 +501,9 @@ fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
         "ExactExternalLink must keep zero host shadow map of Table::Href rows (P12)"
     );
     assert!(
-        !scene_kt.contains("transformTx") && !scene_kt.contains("hrefDestination"),
+        [&scene_kt, &node_kt]
+            .iter()
+            .all(|kt| !kt.contains("transformTx") && !kt.contains("hrefDestination")),
         "SceneNode must carry zero per-node transform/href fields (P9)"
     );
     assert!(real.contains("CATEGORY_BROWSABLE"));
@@ -517,7 +522,8 @@ fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
         "ExactExternalLinkStub must not reference HrefNative (P9)"
     );
     assert!(
-        activity_kt.contains("externalLink.dispatchPress(this, appHandle, h, rev, node, gen, nowMs())"),
+        activity_kt.contains("externalLink.dispatchPress(this, appHandle, h, rev, node, gen, nowMs())")
+            && activity_kt.contains("externalLink.dispatchPress(this, appHandle, h, rev, node, gen, nowMs(), payload)"),
         "ExactActivity must dispatch presses atomically through externalLink.dispatchPress on owner"
     );
     assert!(hit_kt.contains("if (node.inert || !inside || node.isPointerNone) return false"));

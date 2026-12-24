@@ -6,6 +6,28 @@ use super::{checks, err, infer, ComponentTypes, Ref, Scope, Sink, Ty, TypeError,
 use contract_syntax::{Component, Expr, File, Node, Param, Span, TypeExpr};
 use std::collections::{BTreeSet, HashMap};
 
+/// The declaration applies even if every caller supplies both props explicitly.
+pub(super) fn check_binding_pair(c: &Component, ct: &ComponentTypes, sink: &mut Sink) {
+    let Some(pair) = &c.binding else {
+        return;
+    };
+    let value = &ct.props[pair.value];
+    let edit = &ct.props[pair.edit];
+    if *value == Ty::Unknown || *edit == Ty::Unknown {
+        return;
+    }
+    if !matches!(edit, Ty::Action(Some(params)) if params.as_slice() == std::slice::from_ref(value))
+    {
+        let read = &c.props[pair.value].name;
+        let write = &c.props[pair.edit].name;
+        sink.push(TypeError::new(
+            "type-action-signature",
+            format!("`bind {read} = {write}` reads `{value}` but `{write}` is `{edit}`. Declare `{write}: action({value})`"),
+            pair.span,
+        ));
+    }
+}
+
 pub(super) fn component_index(file: &File) -> HashMap<&str, usize> {
     let mut index = HashMap::with_capacity(file.components.len());
     for (idx, c) in file.components.iter().enumerate() {
@@ -284,16 +306,32 @@ fn walk_use_node(
                 false,
             )?;
         }
-        let t = infer(&arg.value, scope, &types.shapes)?;
+        let remedy = || {
+            if !arg.written
+                && target_c
+                    .binding
+                    .as_ref()
+                    .is_some_and(|pair| pair.value == i)
+            {
+                ". Replace `bind=` with the value and an explicit setter"
+            } else {
+                ""
+            }
+        };
+        let t = infer(&arg.value, scope, &types.shapes).map_err(|mut e| {
+            e.message.push_str(remedy());
+            e
+        })?;
         if !checks::accepts_expr(&target_t.props[i], &arg.value, &t, scope, &types.shapes) {
             return crate::err_for_type(
                 &t,
                 "type-prop",
                 format!(
-                    "`{}` expects `{}`, given `{t}`{}",
+                    "`{}` expects `{}`, given `{t}`{}{}",
                     p.name,
                     target_t.props[i],
-                    super::enums::rejection(&target_t.props[i], &arg.value)
+                    super::enums::rejection(&target_t.props[i], &arg.value),
+                    remedy()
                 ),
                 arg.span,
             );

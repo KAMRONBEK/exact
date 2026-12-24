@@ -805,3 +805,48 @@ component App:
     await show('false / 2');
   });
 }, 30000);
+
+test('a bound field edits the latest draft and keeps the other field', async () => {
+  const source = readFileSync(new URL('../../apps/apple-fields/draft.contract', import.meta.url));
+  await exerciseSource(source, [[], ['--dev']], async (page, {click, edit, show}) => {
+    await page.goto('https://app.test/');
+    await show('cat 猫');
+    await click('Flip');
+    await show('cat 犬');
+    await edit('Word').fill('dog');
+    await show('dog 犬');
+    expect(await edit('Back').inputValue()).toBe('犬');
+    await edit('Back').fill('子犬');
+    await show('dog 子犬');
+    expect(await edit('Front').inputValue()).toBe('dog');
+    await edit('Front').fill('puppy');
+    await show('puppy 子犬');
+    expect(await edit('Word').inputValue()).toBe('puppy');
+  });
+}, 20000);
+
+test('a bound numeric field refuses a non-finite edit and accepts the next edit', async () => {
+  const source = `routes nav:
+  home "/" render=build
+type Draft = { amount: number }
+component App:
+  state draft = Draft(amount=6)
+  view:
+    column:
+      Amount(bind=draft.amount)
+      text \`Amount \${draft.amount}\` testId="result"
+component Amount(value: number, edit: action(number)):
+  bind value = edit
+  view:
+    column:
+      button "Divide" press=edit(value / 0)
+      button "Halve" press=edit(value / 2)
+`;
+  await exerciseSource(source, [[], ['--dev']], async (page, {click, show}) => {
+    await page.goto('https://app.test/');
+    await click('Divide');
+    expect(await page.getByTestId('result').textContent()).toBe('Amount 6');
+    await click('Halve');
+    await show('Amount 3');
+  });
+}, 20000);

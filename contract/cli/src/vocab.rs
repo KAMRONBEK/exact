@@ -229,7 +229,12 @@ fn event(name: &str) -> Option<Event> {
     if handlers.is_empty() {
         return None;
     }
-    let shapes = contract_syntax::parse("component G\n  view\n    column\n")
+    // The compiler declares TapEvent only for a handler that takes a position.
+    let probe = r#"component G(tap: action(TapEvent)):
+  view:
+    column gesture="tap(taps=2)" dblclick=tap
+"#;
+    let shapes = contract_syntax::parse(probe)
         .ok()
         .and_then(|f| contract_types::check_declarations(&f, None).ok());
     let fields = shapes
@@ -280,6 +285,7 @@ fn entry(name: &str) -> Option<Entry> {
         "scheduleLocal"
         | "subscribePush"
         | "unsubscribePush"
+        | "pushEvents"
         | "showNotification"
         | "closeNotification"
         | "notificationclick"
@@ -840,9 +846,11 @@ fn function_text(f: &Function) -> String {
 /// the notes an app sends are listed whether or not an output is connected.
 const MIDI_SOURCE: &str = "reserved source, `resource midi = exactMIDI() as shape MIDI`: `state`, `inputs` and `outputs` by Web MIDI's names, and `sent`, the last 128 messages that went out ({output, data, timeStamp}) by the runner's clock. `\"\"` is no output: a track's `output=\"\"` and `sendMIDI(\"\", …)` reach no device and need no access, and `sent` lists them with `output: \"\"`, so an activity log shows what plays with no device connected (filter on `output` for what reached one). A message to a named output that is not connected, or before access is granted, goes nowhere: `sendMIDI` and a sequence's notes drop it, the journal (`logs`) says so, and `sent` never lists it (LLP 1125 D6, D7)";
 
-/// `@exact/notifications`' names (LLP 1209.003 D1/D2), which a package declares
-/// in `modules/registry/declarations/notifications.json`.
-const NOTIFICATIONS: &str = "On the web and in standalone iOS and macOS apps without collections, use `scheduleLocal` from `@exact/notifications` with the `notifications.deliver` grant. Pass `body` for detail and `requestPermission=true` from a button press. Standalone iOS apps can call `subscribePush` and `unsubscribePush` with the `notifications.push` grant and an APNs provisioning profile (LLP 1209.003 D1).";
+/// See `modules/registry/declarations/notifications.json` (LLP 1209.003 D1/D2).
+const NOTIFICATIONS: &str = "On the web and in standalone iOS and macOS apps without collections, use `scheduleLocal` from `@exact/notifications` with the `notifications.deliver` grant. Pass `body` for detail and `requestPermission=true` from a button press. \
+    Grant `notifications.push` for `subscribePush()` and `unsubscribePush()`. Standalone iOS apps need an APNs provisioning profile. \
+    On the web, set `config[\"@exact/notifications\"][\"web.vapidPublicKey\"]` in app.json and subscribe from a button press. \
+    With the same grant, open web pages can read receipts and clicks through `resource alert = pushEvents() as shape PushEvent`.";
 
 /// A host command: an action statement, never a value.
 fn command_text(name: &str) -> String {
@@ -856,7 +864,7 @@ fn command_text(name: &str) -> String {
         "requestFullscreen" => ". On the web, call `requestFullscreen(id)` from a press. Bind `fullscreenchange` on that element to receive a boolean on entry and exit.",
         "exitFullscreen" => ". `exitFullscreen()` leaves full screen for the web app's element or the macOS window.",
         "setWindowOpacity" => "; `setWindowOpacity(opacity)` draws the session's window at that opacity, 0 (unseen, still key and still hearing keys) to 1, as `BrowserWindow.setOpacity`: what an app's own quit hold does before it quits. The Mac's; iOS, Linux, Windows and the web refuse it in the journal (LLP 1069.010)",
-        "setLocale" => ". On macOS, choose the language for this session or pass an empty string to follow the system again. On other targets, omit `setLocale` and let the host choose",
+        "setLocale" => ". On a live standalone web page, `setLocale(\"de\")` selects German for `t` and saves the choice for this app when local storage is available. On macOS, the choice lasts for the session. Use `setLocale(\"\")` to follow the browser or system language again. On other targets, omit `setLocale` and let the host choose",
         "hideWindow" => "; `hideWindow()` puts the session's window away and keeps the app running, as the person's ⌘W does under `host.macos.window.keepRunning` or while a status item is placed, and as `BrowserWindow.hide`: `exactPage().visibilityState` reads `hidden` and `persisted` `true`, and bare `focus()`, a Dock click or the status item's own press shows it again as a restore (`restores`). For the menu-bar utility whose window goes once its work is done; `close()` still closes and ends the app. The Mac's, refused in the journal where the app would not keep running (no `keepRunning`, no status item placed, a `navigate-new` app); iOS, Linux, Windows, Android and the web refuse it in the journal (LLP 1133.025 D4)",
         "setRootFontSize" => "; `setRootFontSize(px)` sets CSS's `:root { font-size }`, the size every `rem` follows (px above 0), over the host's own; `setRootFontSize(\"125%\")` sets a percentage of the host's size that keeps following it (Dynamic Type, the browser's setting); `setRootFontSize(\"medium\")` hands it back (LLP 1069.000 D3, LLP 1121 D6)",
         _ => frames::command(name).unwrap_or(""),

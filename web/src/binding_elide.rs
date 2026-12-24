@@ -56,10 +56,7 @@ pub(crate) fn elide_value_binding(
     if development {
         return Ok(false);
     }
-    if !plan.facts.tx_split
-        && !plan.facts.release_single_session
-        && (crate::resource::sources::platforms(plan) || !plan.resources.is_empty())
-    {
+    if !plan.facts.tx_split && !plan.facts.release_single_session && !plan.resources.is_empty() {
         return Ok(false);
     }
     if let Some(enclosing) = scope.enclosing_kept.as_deref() {
@@ -81,6 +78,7 @@ pub(crate) fn is_proven_o1_scalar_leaf(plan: &Plan, code: Code) -> bool {
 fn scalar_leaf(plan: &Plan, code: Code) -> Option<()> {
     let ops = crate::plan::decode(plan, code).ok()?;
     (1..=MAX_LEAF_OPS).contains(&ops.len()).then_some(())?;
+    let mut remaining = MAX_LEAF_OPS - ops.len();
 
     // Abstract stack tracks whether each value is statically proven to be a primitive scalar
     // (number, bool, string, none, unit). `Eq`/`Ne` require at least one proven scalar operand
@@ -160,6 +158,15 @@ fn scalar_leaf(plan: &Plan, code: Code) -> Option<()> {
                         | Stdlib::FormatDecimal => function.arity(),
                         _ => return None,
                     }
+                } else if op == Opcode::CallFn {
+                    // Validation restricts the body to numeric operations on arguments.
+                    // Count its work at every call, even when several calls share it.
+                    let row = plan.functions.get(id)?;
+                    for step in exact_plan::bytecode::instructions_of(plan.code_at(row.body)) {
+                        step.ok()?;
+                        remaining = remaining.checked_sub(1)?;
+                    }
+                    usize::from(row.arity)
                 } else {
                     crate::expr::primitive_arity(op)?
                 };

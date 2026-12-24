@@ -61,11 +61,20 @@ impl Look {
     /// The window's DPI multiplied by the text scale, so that the page is laid
     /// out for larger text and everything on it stays in proportion.
     pub(super) fn dpi(&self, hwnd: HWND) -> u32 {
-        let scale = match self.text.load(Ordering::Acquire) {
+        unsafe { GetDpiForWindow(hwnd) * self.percent() / 100 }
+    }
+
+    fn percent(&self) -> u32 {
+        match self.text.load(Ordering::Acquire) {
             0 => 100,
             percent => percent,
-        };
-        unsafe { GetDpiForWindow(hwnd) * scale / 100 }
+        }
+    }
+
+    /// The person's text scale, from 1 to 2.25.
+    #[cfg(feature = "forms")]
+    pub(super) fn text_scale(&self) -> f32 {
+        self.percent() as f32 / 100.
     }
 
     fn read_text(&self, settings: &UISettings) {

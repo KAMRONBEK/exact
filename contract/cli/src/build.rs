@@ -212,7 +212,12 @@ fn build_entry(options: &Options, kind: &str, output: &str) -> ExitCode {
         );
     };
     let module = dir.join("app.ts");
-    if !matches!(entry.declaration, contract::snapshot::Declaration::Watch(_)) && module.exists() {
+    // Only a widget has a refresh function. An activity renders supplied state.
+    if matches!(
+        entry.declaration,
+        contract::snapshot::Declaration::Widget(_)
+    ) && module.exists()
+    {
         return report(
             &error(
                 "contract-typescript-unsupported",

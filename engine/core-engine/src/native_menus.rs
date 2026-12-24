@@ -103,7 +103,12 @@ impl Dialogs {
             }
             let mut opened = false;
             for &child in children {
-                if Some(child) == submenu {
+                if Some(child) == submenu
+                    || sides
+                        .roles
+                        .get(&u64::from(child))
+                        .is_some_and(|(row, _)| row.role == exact_scene::Role::Separator as u32)
+                {
                     continue;
                 }
                 let (p, pressed) = self.parts.get(&child).ok_or(POPOVER_ERR)?;

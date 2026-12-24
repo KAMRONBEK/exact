@@ -72,10 +72,7 @@ private final class ResultPane: ContentPane {
       host?.refreshChromeTitles(nil, restored: nav)
       return
     }
-    guard parent != nil else { return }
-    willMove(toParent: nil)
-    view.removeFromSuperview()
-    removeFromParent()
+    if parent != nil { detachStack(self) }
   }
 
   private func isDetail(_ entry: ExactSceneEntry) -> Bool {
@@ -95,23 +92,22 @@ private final class ResultPane: ContentPane {
     }
     let top = detail?.visit ?? 0
     if base == nil { base = top }
-    guard root != 0, source.navigationController?.topViewController === source else {
+    guard root != 0, let nav = source.navigationController, nav.topViewController === source else {
       return detach()
     }
     let projected = frames.count == 2
     // UIKit can unparent a column or publish compact bounds before the
     // entries collapse. Keep the covered page off the outgoing stack.
-    if top != 0, base == top, let nav = parent as? UINavigationController,
-      nav.topViewController === self,
-      !projected
-        || source.navigationController?.splitViewController?.viewController(for: .secondary) === nav
+    if top != 0, base == top, let stack = parent as? UINavigationController,
+      stack.topViewController === self,
+      !projected || nav.splitViewController?.viewController(for: .secondary) === stack
     {
       return
     }
     let secondary = projected ? host.splitColumnNav(outlet, 1) : nil
     let show = !projected || base == top
     if let secondary, let split = secondary.parent as? UISplitViewController,
-      source.navigationController?.parent === split
+      nav.parent === split
     {
       if show {
         if parent !== secondary { detach() }
@@ -146,7 +142,7 @@ private final class ResultPane: ContentPane {
       container.addSubview(view)
       view.frame = frame
       didMove(toParent: owner)
-    } else if view.frame != frame {
+    } else if moved {
       view.frame = frame
     }
     let covered = projected ? secondary?.view : host.views[route]
@@ -244,24 +240,23 @@ func bindSearchPanes(_ host: SessionView, _ scene: Snapshot, _ geometry: inout [
     guard let source = host.controllers[entry.visit],
       let search = source.navigationItem.searchController,
       let chrome: ExactSceneChrome = scene.row(entry.node, .chrome),
-      let row = scene.children(chrome.header).lazy.compactMap({
+      let row = scene.subtree([chrome.header]).lazy.compactMap({
         scene.row($0, .chromeitem) as ExactSceneChromeItem?
-      }).first(where: { $0.route == entry.node && $0.flags & 4 != 0 })
+      }).first(where: { $0.route == entry.node && $0.flags & 4 != 0 }),
+      let node = scene.node(row.node)
     else { continue }
-    guard let node = scene.node(row.node) else { continue }
     let root = row.results
     let generation = scene.node(root)?.generation ?? 0
+    let field = ExactContentOwnerId(node: row.node, generation: node.generation)
     let pane: ResultPane
     if let previous = old[entry.visit], previous.source === source, previous.search === search,
       previous.route == entry.node, previous.outlet == entry.outlet,
-      previous.field.node == row.node, previous.field.generation == node.generation
+      previous.field.node == field.node, previous.field.generation == field.generation
     {
       old[entry.visit] = nil
       pane = previous
     } else {
-      pane = ResultPane(
-        host, source, search, entry,
-        ExactContentOwnerId(node: row.node, generation: node.generation))
+      pane = ResultPane(host, source, search, entry, field)
     }
     // The search owns the selection even while its list is absent or replaced.
     if pane.root != root || pane.generation != generation {
@@ -301,15 +296,11 @@ func resultParent(_ host: SessionView, _ id: UInt32) -> UIView? {
 @MainActor
 func coveredSearchRoots(_ host: SessionView) -> Set<UInt32>? {
   guard let state = SearchPanes.installed(host), !state.roots.isEmpty else { return nil }
-  var covered = Set<UInt32>()
-  for (id, pane) in state.roots {
-    if !pane.visible {
-      covered.insert(id)
-    } else if pane.parent !== pane.source, let detail = pane.detail {
-      covered.insert(detail.node)
-    }
-  }
-  return covered
+  return Set(
+    state.roots.lazy.compactMap { id, pane in
+      if !pane.visible { return id }
+      return pane.parent === pane.source ? nil : pane.detail?.node
+    })
 }
 
 @MainActor

@@ -368,6 +368,9 @@ pub(super) fn runs(
     let mut stack = Vec::new();
     while let Some((id, inherited)) = first.take().or_else(|| stack.pop()) {
         let Some(item) = scene.item(id) else { continue };
+        if id != node && scene.display_none(id) {
+            continue;
+        }
         let palette = inherited.enter(companion, id);
         stack.extend(item.children.iter().rev().map(|&id| (id, palette)));
         let Some((_, raw)) = scene.row::<Text>(id) else {

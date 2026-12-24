@@ -34,6 +34,8 @@ admission! {
         // Screen requests stay refused unless the target links their respective consumers.
         Wakelock,
         Orientationlock,
+        // Only the selected UIKit player has a background policy reader.
+        AudiovisualBackgroundPlaybackPolicy,
         Decorations,
         AtomFaces,
         KeepMounted,
@@ -313,6 +315,7 @@ admission! {
         ("table.route_windows", Metadata),
         ("table.route_inspectors", Metadata),
         ("table.route_sheet_sizes", Metadata),
+        ("table.route_form_widths", Metadata),
         ("table.route_sheet_options", Metadata),
         ("table.visit_inputs", Metadata),
         ("command.openWindow", Metadata),
@@ -502,6 +505,10 @@ const APPKIT_WHEEL_EVENTS: &[&str] = &[
     "handlers.event.wheel",
     "handlers.event.historyswipe",
 ];
+
+// A list's change handler binds logical keys. Only the AppKit presenter
+// delivers extended selection through this handler.
+const LIST_SELECTION: &str = "list.bind";
 
 // AppKit selects this window command through the ordered host drain.
 const PAGE_ZOOM_COMMAND: &str = "setPageZoom";

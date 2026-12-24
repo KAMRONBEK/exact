@@ -13,6 +13,9 @@ public class Context {
 
     public int edgePulls;
     public int edgeReleases;
+    public boolean edgeStretched;
+    /** Whether the next frame of a stretch is its last. */
+    public boolean edgeSettles;
 
     public Resources getResources() { return resources; }
     public android.content.res.AssetManager getAssets() { throw new UnsupportedOperationException(); }

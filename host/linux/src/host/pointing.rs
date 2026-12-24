@@ -106,13 +106,21 @@ where
 
     fn bar_at(&self, x: f32, y: f32) -> Option<(u32, Axis, crate::bars::Bar)> {
         let (px, py) = (x.floor() as i32, y.floor() as i32);
-        let scrollers = self.presented()?.scrollers.iter().rev();
-        let port = scrollers.into_iter().find(|s| s.port.contains(px, py))?;
-        bars(&self.snapshot, port)
-            .into_iter()
-            .flatten()
-            .find(|(_, bar)| bar.track.contains(px, py))
-            .map(|(axis, bar)| (port.node, axis, bar))
+        let ports = self.presented()?.scrollers.iter();
+        let under = ports.filter(|s| s.port.contains(px, py));
+        let top = under.clone().next_back()?.node;
+        // A scroller's bar is painted over the scrollers inside it.
+        let around = under.filter(|s| s.node == top || self.inside(top, s.node));
+        let held = around.flat_map(|port| {
+            let shown = bars(&self.snapshot, port).into_iter().flatten();
+            let held = shown.filter(|(_, bar)| bar.track.contains(px, py));
+            held.map(|(axis, bar)| (port.node, axis, bar))
+        });
+        // Only the ink of a thumb is drawn, so it goes before the space around it and the tracks.
+        held.min_by_key(|(_, _, bar)| {
+            let [ink, thumb] = [bar.ink(), bar.thumb].map(|part| part.contains(px, py));
+            (!ink, !thumb)
+        })
     }
 
     /// Take a press on a scroll bar before the content under it.
@@ -170,7 +178,7 @@ where
         self.place(node, axis, wanted);
     }
 
-    fn place(&mut self, node: u32, axis: Axis, wanted: f32) {
+    pub(super) fn place(&mut self, node: u32, axis: Axis, wanted: f32) {
         match axis {
             Axis::Down => {
                 if let Some((_, most)) = self.port(node) {
@@ -183,35 +191,38 @@ where
         }
     }
 
-    /// The offset, the furthest offset and the length of the port on one axis.
+    /// The offset, the furthest offset and the length of the port on one axis. The offset can
+    /// be past the furthest one since the content or the port changed.
     fn extent(&self, node: u32, axis: Axis) -> Option<(f32, f32, f32)> {
         let (clip, most) = self.port(node)?;
         Some(match axis {
-            Axis::Down => (self.offset(node), most, clip.height),
+            Axis::Down => (self.offset(node).min(most), most, clip.height),
             Axis::Across => {
                 let item = self.snapshot.item(node)?;
                 let most = crate::paint::scroll_width(&self.snapshot, &item.node);
-                (self.offset_across(node), most, clip.width)
+                (self.offset_across(node).min(most), most, clip.width)
             }
         })
     }
 
-    fn travel(&mut self, node: u32, axis: Axis, by: f32) {
-        let Some((from, most, page)) = self.extent(node, axis) else {
-            return;
-        };
-        let stops = &stops(&self.snapshot, &self.companion, node)[axis as usize];
-        let mut wanted = (from + by).clamp(0., most);
-        if !stops.is_empty() {
-            let rest = |at: f32| stops.destination(at.into(), page.into(), (most + page).into());
-            // Go on to the next stop when this step would fall back to the same one.
-            let step = by.abs().max(page / 20.).max(1.).copysign(by);
-            while rest(wanted) as f32 == from && wanted > 0. && wanted < most {
-                wanted = (wanted + step).clamp(0., most);
-            }
-            wanted = rest(wanted) as f32;
+    /// Where `by` takes a scroller on one axis, if it moves that way.
+    pub(super) fn destination(&self, node: u32, axis: Axis, by: f32) -> Option<f32> {
+        let (from, most, page) = self.extent(node, axis)?;
+        let wanted = (from + by).clamp(0., most);
+        if wanted == from {
+            return None;
         }
-        self.place(node, axis, wanted);
+        let stops = &stops(&self.snapshot, &self.companion, node)[axis as usize];
+        match stops.is_empty() {
+            true => Some(wanted),
+            false => stops.step(from, wanted, page.into(), (most + page).into()),
+        }
+    }
+
+    fn travel(&mut self, node: u32, axis: Axis, by: f32) {
+        if let Some(wanted) = self.destination(node, axis, by) {
+            self.place(node, axis, wanted);
+        }
     }
 
     pub(super) fn snaps(&self, node: u32, axis: Axis) -> bool {
@@ -222,20 +233,24 @@ where
         })
     }
 
-    /// Bubble a sideways key from the focus toward the page.
+    /// Bubble a sideways key from the focus toward the page. Without focus, use
+    /// the first visible port.
     pub(super) fn pan_by(&mut self, by: f32) {
         let focus = self.live_focus();
-        let ports = self.presented().map(|p| p.scrollers.as_slice());
-        let node = ports.unwrap_or_default().iter().rev().map(|s| s.node);
-        let node = node.into_iter().find(|&n| {
-            focus.is_none_or(|f| f == n || self.inside(f, n))
-                && !self.snapshot.inert(n)
-                && self
-                    .extent(n, Axis::Across)
-                    .is_some_and(|(from, most, _)| (from + by).clamp(0., most) != from)
-        });
-        if let Some(node) = node {
-            self.travel(node, Axis::Across, by);
+        let mut ports = self.presented.iter().flat_map(|p| &p.scrollers);
+        let moves = |port: &crate::paint::Scroller| {
+            let n = port.node;
+            let owns = focus.is_none_or(|f| f == n || self.inside(f, n));
+            let live = owns && !port.port.is_empty() && !self.snapshot.inert(n);
+            let wanted = live.then(|| self.destination(n, Axis::Across, by))?;
+            Some((n, wanted?))
+        };
+        let moved = match focus {
+            Some(_) => ports.rev().find_map(moves),
+            None => ports.find_map(moves),
+        };
+        if let Some((node, wanted)) = moved {
+            self.place(node, Axis::Across, wanted);
         }
     }
 
@@ -248,12 +263,11 @@ where
         let Some(top) = hits.next() else {
             return Ok(());
         };
-        let room = |&n: &u32| {
-            self.extent(n, axis).is_some_and(|(from, most, _)| {
-                (from + by).clamp(0., most) != from && (n == top || self.inside(top, n))
-            })
+        let room = |n: u32| {
+            let around = n == top || self.inside(top, n);
+            Some((n, around.then(|| self.destination(n, axis, by))??))
         };
-        let Some(node) = std::iter::once(top).chain(hits).find(room) else {
+        let Some((node, wanted)) = std::iter::once(top).chain(hits).find_map(room) else {
             return Ok(());
         };
         if self.snaps(node, axis) {
@@ -264,10 +278,12 @@ where
                 self.pointing.turned = Some((node, axis, sum));
                 return Ok(());
             }
-            self.travel(node, axis, sum);
-        } else {
-            self.travel(node, axis, by);
+            if kept.is_some() {
+                self.travel(node, axis, sum);
+                return self.settle();
+            }
         }
+        self.place(node, axis, wanted);
         self.settle()
     }
 }

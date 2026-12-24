@@ -143,6 +143,10 @@ pub fn base(args: &[Expr]) -> Option<&Expr> {
     args.first().filter(|a| !matches!(a, Expr::NamedArg(..)))
 }
 
+fn is_bind_param(expr: &Expr) -> bool {
+    matches!(expr, Expr::Ident(n, _) if n.starts_with(Expr::BIND_PARAM))
+}
+
 /// Type `base with { field: expr, ... }` (`LLP 1249` D2): `base` must have a
 /// buildable record shape, and every named field must exist on that shape once
 /// with a value of its declared type.
@@ -156,6 +160,15 @@ pub(crate) fn infer_record_update(
     let base_ty = infer(base_expr, scope, shapes)?;
     if base_ty == Ty::Unknown {
         return Ok(Ty::Unknown);
+    }
+    if matches!(base_ty, Ty::Option(_))
+        && matches!(fields, [Expr::NamedArg(_, value, _)] if is_bind_param(value))
+    {
+        return err(
+            "type-record-base",
+            format!("Cannot update a field of `{base_ty}` directly. Write an explicit setter and match the option to handle `none`"),
+            base_expr.span(),
+        );
     }
     let Ty::Record(shape) = base_ty else {
         return err(
@@ -369,11 +382,11 @@ fn check_named_fields(
         given[pos] = true;
         let t = infer(value, scope, shapes)?;
         if !checks::accepts_expr(want, value, &t, scope, shapes) {
-            return err(
-                "type-argument",
-                format!("field `{name}` of `{shape}` is `{want}`, given `{t}`"),
-                value.span(),
-            );
+            let mut message = format!("field `{name}` of `{shape}` is `{want}`, given `{t}`");
+            if is_bind_param(value) {
+                message.push_str(". Replace `bind=` with the value and an explicit setter");
+            }
+            return err("type-argument", message, value.span());
         }
     }
     Ok(given)

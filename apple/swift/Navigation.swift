@@ -247,7 +247,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
           if hidesNavigationBar(self, group) { nav.isNavigationBarHidden = true }
           #if NAV_CHROME
             if !nav.isNavigationBarHidden, let top = group.last, let page = stack.last,
-              chrome(top.node)?.large == 1
+              chrome(top.node)?.title_mode == 1
             {
               projectChromeTitle(page, top.node, in: snapshot, on: nav.navigationBar)
             }
@@ -555,7 +555,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
             content.isOpaque = false
           }
         } else if let root = item.entries.first {
-          nav.modalPresentationStyle = routeSheetStyle(self, root.route)
+          configureRouteSheet(self, root.route, nav)
           if let sheet = nav.sheetPresentationController {
             configureSheetDetents(
               sheet, overrideDetents: self.routeDetents[root.route],
@@ -623,8 +623,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
   func syncModalContainerBounds() {
     modals.inspectorEdit?.finish()
     guard let session else { return }
-    var interactionChanged = false
-    var changedGroups: [UInt32] = []
+    var changed = false
     var failure: String?
     func accepted(_ status: Int32) -> Bool {
       if status < 0 { failure = sessionError() }
@@ -639,21 +638,17 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       if let root = item.entries.first, let sheet = nav.sheetPresentationController {
         let result = reportSheetInteraction(self, root, sheet)
         guard accepted(result) else { break }
-        if result > 0 { interactionChanged = true }
+        if result > 0 { changed = true }
       }
       guard let size = changedModalSize(top) else { continue }
       let status = exact_session_set_modal_bounds(
         session, item.group, Float(size.width), Float(size.height))
       guard accepted(status) else { break }
       modals.reportedBounds[item.group] = size
-      if status > 0 { changedGroups.append(item.group) }
+      if status > 0 { changed = true }
     }
-    if interactionChanged || !changedGroups.isEmpty {
-      take()
-      for group in changedGroups {
-        modals.navigation[group]?.sheetPresentationController?.invalidateDetents()
-      }
-    }
+    // The resulting layout refreshes fitted detents only if their rounded height changed.
+    if changed { take() }
     if let failure { refuse(failure) }
   }
   #if ALERTS
@@ -696,21 +691,18 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     #endif
   }
   private func retireModals(keeping: Set<UInt32>, liveVisits: Set<UInt64>, animated: Bool) {
+    var reusing = false
     for (group, nav) in modals.navigation where !keeping.contains(group) {
       clearModalInteractiveState(group, nav)
+      if transfersPage(from: nav, liveVisits) { reusing = true }
     }
     modals.retire(
-      keeping: keeping, animated: animated && !reusesRetiringModalController(keeping, liveVisits),
+      keeping: keeping, animated: animated && !reusing,
       onSettled: { [weak self] in self?.reconcileAfterModalRetirement() })
   }
-  private func reusesRetiringModalController(
-    _ desiredGroups: Set<UInt32>, _ liveVisits: Set<UInt64>
-  ) -> Bool {
-    modals.order.contains { group in
-      guard !desiredGroups.contains(group), let nav = modals.navigation[group] else { return false }
-      return controllers.contains { visit, page in
-        liveVisits.contains(visit) && nav.viewControllers.contains { $0 === page }
-      }
+  private func transfersPage(from nav: UINavigationController, _ liveVisits: Set<UInt64>) -> Bool {
+    controllers.contains { visit, page in
+      liveVisits.contains(visit) && nav.viewControllers.contains { $0 === page }
     }
   }
   private func modalGroup(for controller: UIPresentationController) -> UInt32? {
@@ -776,6 +768,9 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     modals.order.removeAll { $0 == group }
     modals.reportedBounds.removeValue(forKey: group)
     let outlet = modals.outlets.removeValue(forKey: group) ?? 0
+    #if ALERTS
+      dialogues.reconcilePresented(report: true)
+    #endif
     guard let current = modalEntryGroups().last, current.group == group,
       let root = current.entries.first, owner.visit == root.visit, root.node == owner.node,
       snapshot?.node(owner.node)?.generation == owner.generation
@@ -916,17 +911,19 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     if !modals.order.isEmpty {
       let desiredModalGroups = Set(modalGroups.map(\.group))
       let liveVisits = Set(snapshot.entries.map(\.visit))
-      if !reusesRetiringModalController(desiredModalGroups, liveVisits) {
-        for group in modals.order where !desiredModalGroups.contains(group) {
-          guard let nav = modals.navigation[group], nav.presentingViewController != nil,
-            nav.isBeingDismissed
-              || shouldAnimateTransition(
-                animate,
-                in: nav.viewIfLoaded?.window != nil ? nav.viewIfLoaded : activeTransitionView
-              )
-          else { continue }
-          retained.formUnion(nav.viewControllers.lazy.compactMap { $0.viewIfLoaded?.layer })
-        }
+      for group in modals.order where !desiredModalGroups.contains(group) {
+        guard let nav = modals.navigation[group], nav.presentingViewController != nil,
+          !transfersPage(from: nav, liveVisits),
+          nav.isBeingDismissed
+            // UIKit can still display a sheet after a nonanimated Close.
+            || (snapshot.header.whole == 0 && nav.sheetPresentationController != nil
+              && nav.viewIfLoaded?.window != nil && nav.viewIfLoaded?.isHidden == false)
+            || shouldAnimateTransition(
+              animate,
+              in: nav.viewIfLoaded?.window != nil ? nav.viewIfLoaded : activeTransitionView
+            )
+        else { continue }
+        retained.formUnion(nav.viewControllers.lazy.compactMap { $0.viewIfLoaded?.layer })
       }
     }
     departingLayers = retained
@@ -999,6 +996,8 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     }
   #endif
   func layoutEntries(containersOnly: Bool = false) {
+    // UIKit caps a form’s detents at the preferred height supplied with its width.
+    updateFormSheetHeights(self)
     defer { layoutSearchPanes(self) }
     #if DEVELOPMENT && OBSERVATION
       let countCoverWork = argument("--viewport-cover-work") != nil
@@ -1307,6 +1306,12 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         ObjectIdentifier(active) != diverged
       else { return }
     }
+    #if ALERTS
+      // UIKit can finish a pop before Back publishes a replacement stack.
+      if modals.group(of: navigationController) != nil {
+        dialogues.reconcilePresented(report: true)
+      }
+    #endif
     refreshSystemBars(self)
     guard !posted, let (outlet, entries) = popStack(navigationController) else { return }
     // Compare the shown platform destination with the entries; the native array is never the stack.
@@ -1438,7 +1443,12 @@ private func reportSheetInteraction(
   _: some UIView, _: ExactSceneEntry, _: UISheetPresentationController
 ) -> Int32 { 0 }
 private func groupedSheetGround(_: some UIView, _: UInt32) -> UIColor? { nil }
-private func routeSheetStyle(_: some UIView, _: UInt32) -> UIModalPresentationStyle { .automatic }
+private func updateFormSheetHeights(_: some UIView) {}
+@MainActor private func configureRouteSheet(
+  _: some UIView, _: UInt32, _ nav: UINavigationController
+) {
+  nav.modalPresentationStyle = .automatic
+}
 private func requestedSheetStop(_: some UIView, _: ExactSceneEntry) -> UISheetPresentationController
   .Detent.Identifier?
 { nil }
@@ -1451,10 +1461,20 @@ func searchDetailStack(_: some UINavigationController, _: [UIViewController]) ->
 { nil }
 
 @MainActor func routePresentationOwner(
-  _ host: SessionView, _ entry: ExactSceneEntry, _ starting: Bool
+  _ host: SessionView, _ container: UIView, _ starting: Bool
+) -> UIViewController? {
+  guard let entry = host.entryByNode[UInt32(clamping: container.tag)],
+    let owner = routePresentationOwner(host, entry, starting, requireTop: starting),
+    owner.viewIfLoaded === container
+  else { return nil }
+  return owner
+}
+
+@MainActor func routePresentationOwner(
+  _ host: SessionView, _ entry: ExactSceneEntry, _ starting: Bool, requireTop: Bool = true
 ) -> UIViewController? {
   guard let page = host.controllers[entry.visit], let nav = page.navigationController,
-    nav.topViewController === page, !host.modals.isRetiring(nav)
+    !requireTop || nav.topViewController === page, !host.modals.isRetiring(nav)
   else { return nil }
   let group = entry.modal_group
   if group != 0 {

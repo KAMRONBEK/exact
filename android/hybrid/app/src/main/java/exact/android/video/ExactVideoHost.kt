@@ -105,6 +105,7 @@ internal class ExactVideoHost(
     private var hardwareLayerInstalled = false
 
     init {
+        canvasView.edges.behind += { scroller -> bindings.keys.any { scene.isWithin(it, scroller) } }
         if (EXACT_VIDEO_CONTROLS_ENABLED) {
             scene.videoControls = { id -> bindings[id]?.controls }
         }

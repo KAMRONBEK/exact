@@ -55,6 +55,49 @@ fn publish(
     (temp, result)
 }
 #[test]
+fn inactive_storage_needs_no_adoption() {
+    let source = r#"component App:
+  state ready = false persist
+  view:
+    column:
+      Badge(ready=ready)
+      list listStyle="none" virtualized=true height=200 estimated-item-height=100:
+        for i in (ready ? [2,1] : [1,2]) key=i:
+          column height=100:
+            input aria-label=`Note ${i}`
+
+component Badge:
+  props:
+    ready: bool
+  state initial = ready
+  view:
+    text (initial ? "Yes" : "No")
+"#;
+    let (temp, fragment) = publish("fragment", source, true, false);
+    assert_eq!(fragment.exit_code, 0, "{:?}", fragment.findings);
+    let options = exact_static_web::Build {
+        app: temp.path().join("app"),
+        out: temp.path().join("embed"),
+        development: false,
+        fragment: None,
+    };
+    let embed = exact_static_web::build_embed(&options, &Default::default());
+    assert_eq!(embed.exit_code, 0, "{:?}", embed.findings);
+    for path in ["fragment/index.html", "embed/index.js"] {
+        let bytes = std::fs::read_to_string(temp.path().join(path)).unwrap();
+        assert!(bytes.contains("windowAdopt"), "{path}");
+        for helper in [
+            "persistHydrate",
+            "publishedView",
+            "filter(n=>n.dataset.k",
+            "_bakedSlots",
+        ] {
+            assert!(!bytes.contains(helper), "{path} contains {helper}");
+        }
+    }
+}
+
+#[test]
 fn screen_reader_status_is_unknown_in_browser_documents() {
     let source = r#"type Window = { screenReader: string }
 component App:

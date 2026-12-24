@@ -62,6 +62,23 @@ enum Conformance {
     _ = try await workout.send(.shown(complete.ack))
     let restarted = try await workout.send(.press(complete.items[2].target!))!
     precondition(restarted.items[0].title == first.items[0].title)
-    print("watch counter, style refusal and offline workout passed")
+    _ = try await workout.send(.shown(restarted.ack))
+
+    // The phone's routine shows at once. A workout under way keeps its own. The watch
+    // ignores a value of another type and a state that its own actions write.
+    let sent = try await workout.send(.state(["routine": "[20,30]", "later": "1"]))!
+    precondition(sent.items[0].title == "Set 1 · 20 reps")
+    _ = try await workout.send(.shown(sent.ack))
+    let skipped = try await workout.send(.state(["routine": "\"20\"", "step": "1"]))
+    precondition(skipped == nil)
+    let running = try await workout.send(.press(sent.items[1].target!))!
+    precondition(running.items[0].title == "Set 2 · 30 reps")
+    _ = try await workout.send(.shown(running.ack))
+    let kept = try await workout.send(.state(["routine": "[5]"])) ?? running
+    precondition(kept.items[0].title == "Set 2 · 30 reps")
+    _ = try await workout.send(.shown(kept.ack))
+    let renewed = try await workout.send(.press(kept.items[2].target!))!
+    precondition(renewed.items[0].title == "Set 1 · 5 reps")
+    print("watch counter, style refusal, offline workout and phone state passed")
   }
 }

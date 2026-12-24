@@ -974,6 +974,27 @@ fn seeded_appkit_sheet_check_and_build_agree_on_every_branch() {
 }
 
 #[test]
+fn only_an_app_with_controls_links_the_first_click() {
+    let config = MacosAppConfig::defaults_for("Click");
+    for (view, linked) in [
+        ("text \"Hello\"", false),
+        ("column cursor=\"pointer\" width=10 height=10", false),
+        ("button \"Go\"", true),
+        ("text \"Go\" href=\"\"", false),
+        ("text \"Go\" href=\"https://example.test/\"", true),
+        ("text \"Go\" role=\"button\" press=go", true),
+        ("column role=\"button\" aria-label=\"Go\" press=go", true),
+    ] {
+        let source = format!(
+            "component App:\n  state n = 0\n  action go:\n    n = 1\n  view:\n    {view}\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let (_, links) = emit_links(&select_for_plan(&plan, &config, true));
+        assert_eq!(links.contains("acceptsFirstMouse"), linked, "{view}");
+    }
+}
+
+#[test]
 fn wall_clock_follows_the_resource_even_without_a_timer() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/select");
     let config = MacosAppConfig::load(&app).unwrap();

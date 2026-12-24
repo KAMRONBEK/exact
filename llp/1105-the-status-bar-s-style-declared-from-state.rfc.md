@@ -99,6 +99,8 @@ intersects the status bar chooses its icons. Use the first content pixel
 when the window reserves the top inset. Apply the displayed transform,
 height, scroll position and ancestor clips before testing the intersection.
 A covered page, closed dialog or transparent branch cannot win.
+A dialog with its own canvas uses its root declaration in its own window.
+The page keeps its choice while the dialog is open.
 
 `auto` follows the local colour scheme. Without a visible declaration
 the system theme chooses both sets of icons. Navigation icons always

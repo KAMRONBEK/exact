@@ -6,6 +6,9 @@ cargo test -p exact-android-tool --lib -- --ignored --nocapture --exact native_v
 
 unavailable_exit = 77
 
+builds = "Both Cargo commands compile into the shared target directory."
+exclusive = ["build-directory"]
+
 gate = false
 
 package = "exact-android"

@@ -751,7 +751,7 @@ fn seeded_checker_uses_the_reachable_graph_and_rechecks_a_changed_dependency() {
             Err(std::io::Error::other("stop at checker"))
         })
         .unwrap_err();
-        assert_eq!(err.message, "stop at checker");
+        assert_eq!(err.message, "Cannot start tsc. stop at checker");
     }
 }
 

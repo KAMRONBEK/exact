@@ -13,6 +13,8 @@ component App
   state label = 0
   action follow(url: string)
     nav = push(nav, url)
+  action edit(value: string)
+    label = label + 10
   action relabel
     label = label + 1
   view
@@ -21,6 +23,9 @@ component App
         column navigationKey=`${visit.id}` navigationBar="none"
           image "symbol:star" width=16 height=16
           if visit.name == "home"
+            input input=edit testId="field" aria-label="Field"
+            button "Refresh" press=relabel testId="refresh"
+            text `${label}`
             link href="/next" testId="open"
               text "Open detail"
           else
@@ -139,9 +144,7 @@ unsafe extern "C" fn measure(_: *const u8, _: usize, size: f32, _: f32, out: *mu
     *out = Metrics::new(size, size, size);
 }
 
-fn link_and_pop(relabel: bool) {
-    let mut host = Host::new();
-    let shown = host.publish(1);
+fn queue_link(host: &mut Host, shown: ShownIdentity) -> Event {
     let target = host.target("open");
     let (_, href) = host.shown.scene.row::<scene::Href>(target.node).unwrap();
     let destination = href.to_owned();
@@ -161,16 +164,57 @@ fn link_and_pop(relabel: bool) {
             )
         } && queued
     );
-    host.run(
-        true,
-        Event::Native {
-            target,
-            kind: NativeEvent::Navigate,
-            request: 0,
-            value: destination,
-        },
-        "/next",
-    );
+    Event::Native {
+        target,
+        kind: NativeEvent::Navigate,
+        request: 0,
+        value: destination,
+    }
+}
+
+#[test]
+fn a_push_covers_queued_presses_and_edits_on_the_previous_image_route() {
+    for (push, present) in [(false, true), (true, true), (true, false)] {
+        let mut host = Host::new();
+        let shown = host.publish(1);
+        let refresh = host.target("refresh");
+        let field = host.target("field");
+        let press = |raw| {
+            let mut queued = false;
+            assert!(unsafe { exact_images_press(raw, &refresh, &shown, &mut queued) } && queued);
+        };
+        let first = if push {
+            queue_link(&mut host, shown)
+        } else {
+            press(host.raw);
+            Event::Press { node: refresh.node }
+        };
+        press(host.raw);
+        assert!(Input::Text.post(host.raw, field, shown));
+        host.run(true, first, if push { "/next" } else { "/" });
+        if present {
+            host.publish(if push { 2 } else { 1 });
+        }
+        for event in ["press", "edit"] {
+            let mut ran = false;
+            assert!(unsafe { exact_images_clock_shown_run_shown(host.raw, &mut ran) });
+            assert_eq!(ran, !push, "{event} after push={push}, presented={present}");
+        }
+        let session = host.session();
+        assert!(session.pending.is_empty());
+        let engine = &session.base.engine().unwrap().engine;
+        assert_eq!(
+            engine.state(&["label".into()]).unwrap(),
+            [if push { "0" } else { "12" }]
+        );
+    }
+}
+
+fn link_and_pop(relabel: bool) {
+    let mut host = Host::new();
+    let shown = host.publish(1);
+    let link = queue_link(&mut host, shown);
+    host.run(true, link, "/next");
     let shown = host.publish(2);
     if relabel {
         let target = host.target("relabel");

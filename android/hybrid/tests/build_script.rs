@@ -205,10 +205,14 @@ fn hybrid_build_script_handles_relative_out_paths_and_isolates_rustflags() {
     use std::process::Command;
 
     let script = include_str!("../build.sh");
-    let stage = script[script.find("out_dir=$(dirname").unwrap()..]
-        .split_once("\n\n")
-        .unwrap()
-        .0;
+    let block = |start| {
+        script[script.find(start).unwrap()..]
+            .split_once("\n\n")
+            .unwrap()
+            .0
+    };
+    let prepare = block("out_dir=$storage");
+    let stage = block("out_dir=$(CDPATH");
     let (_, publish) = script
         .rsplit_once("host_tool exact-android-tool \"$@\"\n")
         .unwrap();
@@ -224,6 +228,7 @@ storage="$root/target/android"
 export_kit=""
 ln -s . alias
 out_apk=alias/rel/sub/app.apk
+{prepare}
 {stage}
 printf x > "$stage/classes/A.class"
 (cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
@@ -349,6 +354,11 @@ args() {{ compile_kotlin "$1" -classpath 'library path' 'App file.kt'; }}
 common='<-jvm-target><17><-no-stdlib><-no-reflect><-classpath><library path><App file.kt>'
 test "$(args java)" = "<kotlinc>$common"
 test "$(args app_java)" = "<kotlinc>$common"
+# Bash runs a launcher that lacks the executable bit.
+launcher=$(mktemp)
+echo '[ -n "$BASH_VERSION" ] && printf "<%s>" kotlinc "$@"' > "$launcher"
+test "$(kotlinc=$launcher; args java)" = "<kotlinc>$common"
+rm "$launcher"
 
 kotlin_compiler_jar='compiler path'
 kotlin_compiler_cp="$kotlin_compiler_jar:library path"
@@ -384,8 +394,13 @@ fn android_build_selects_matching_tools_or_reports_the_install_command() {
     let start = script.find("require_build_tools() {").expect("tool checks");
     let end = start + script[start..].find("\nrequire_build_tools\n").unwrap();
     let checks = &script[start..end];
-    let selection = script[script.find("\nkotlinc=").unwrap()..start]
-        .replace("/Applications/Android Studio.app", "$root/Studio");
+    let selection =
+        include_str!("../kotlin.sh").replace("/Applications/Android Studio.app", "$root/Studio");
+    let tools = script.find("\nrequire_kotlin\n").expect("Kotlin check");
+    assert!(
+        tools < script.find("\nhost_tool exact").unwrap(),
+        "check Kotlin before Cargo compiles anything"
+    );
     let tmp = std::env::temp_dir().join(format!("exact-hybrid-tools-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
@@ -458,7 +473,7 @@ cached_jar "$compiler" 2.3.0 "-sources"
 cached_jar kotlin-stdlib 2.2.10 "-sources"
 cached_jar kotlin-stdlib 2.3.0 ""
 mkdir bin
-for tool in sort head grep mkdir touch dirname; do
+for tool in sort head grep mkdir touch chmod; do
     ln -s "$(command -v "$tool")" "bin/$tool"
 done
 PATH="$root/bin"
@@ -483,6 +498,20 @@ for PATH in "$root/bin" "$root/tools:$root/bin"; do
     test "$kotlin_stdlib" = "$cache/kotlin-stdlib/2.2.9/hash/kotlin-stdlib-2.2.9.jar"
     test "$kotlin_compiler_cp" = "$kotlin_compiler_jar:$kotlin_stdlib"
 done
+# Android Studio's launcher needs no executable bit. An executable one still comes first.
+(
+    unset KOTLINC KOTLIN_STDLIB
+    chmod -x "$studio/bin/kotlinc"
+    PATH="$root/bin"
+    select_kotlin
+    require_kotlin
+    test "$kotlinc" = "$studio/bin/kotlinc"
+    test "$kotlin_stdlib" = "$studio/lib/kotlin-stdlib.jar"
+    test -z "$kotlin_compiler_jar"
+    PATH="$pinned/bin:$root/bin"
+    select_kotlin
+    test "$kotlinc" = "$pinned/bin/kotlinc"
+)
 # A shim can redirect compilation to a cache shared with older projects.
 cached_jar kotlin-script-runtime 1.6.10 ""
 cached_jar kotlin-reflect 1.0.0 ""
@@ -654,7 +683,7 @@ has_tier2=0
 force_tier2=0
 has_markdown=0
 host_tool() {{ :; }}
-printf '%s\n' single_line_inputs=0 keyboard=0 child_order=0 field_length=0 viewport_scheme=0 "$1" "$2" "$4" > "$stage/providers.meta"
+printf '%s\n' single_line_inputs=0 keyboard=0 child_order=0 tap_positions=0 field_length=0 viewport_scheme=0 "$1" "$2" "$4" > "$stage/providers.meta"
 {metadata}
 if [ "$3" = font ]; then
     mkdir -p "$stage/assets/fonts"
@@ -671,7 +700,7 @@ esac
 links=""
 stub_gestures=0
 {selection}
-echo "$stub_gestures $rustflags"
+echo "$stub_gestures tap_positions=$tap_positions $rustflags"
 "#
     );
     let select = |profile, root, gestures, assets, backdrop| {
@@ -723,6 +752,11 @@ echo "$stub_gestures $rustflags"
         );
         let flags = String::from_utf8(out.stdout).unwrap();
         assert_eq!(flags.starts_with("1 "), expected[2], "{flags}");
+        assert_eq!(
+            flags.contains("tap_positions=1"),
+            profile == "host-dev",
+            "{profile} {flags}"
+        );
         let names = [
             "exact_text_root",
             "exact_no_markdown",
@@ -768,5 +802,52 @@ echo "$stub_gestures $rustflags"
         let out = select("release", root, gestures, "", backdrop);
         assert!(!out.status.success());
         assert!(String::from_utf8_lossy(&out.stderr).contains(key));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn gesture_keyboard_and_tap_position_sources_follow_their_own_flags() {
+    let script = include_str!("../build.sh");
+    let (_, choices) = script.split_once("case \"$base\" in").unwrap();
+    let choices = choices.split_once("esac").unwrap().0;
+    let select = format!(
+        r#"set -eu
+host_dir=host
+f=$host_dir/$base
+case "$base" in {choices} esac
+echo "$f"
+"#
+    );
+    for (base, flag, alternate) in [
+        (
+            "TapPositionsStub.kt",
+            "tap_positions",
+            "gestures/TapPositions.kt",
+        ),
+        (
+            "GestureController.kt",
+            "stub_gestures",
+            "gestures/GestureControllerStub.kt",
+        ),
+        (
+            "KeyboardMotionStub.kt",
+            "has_keyboard",
+            "keyboard/KeyboardMotion.kt",
+        ),
+    ] {
+        for (value, expected) in [("0", base), ("1", alternate)] {
+            let output = std::process::Command::new("/bin/sh")
+                .args(["-c", &select])
+                .env("base", base)
+                .env(flag, value)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{flag}={value}");
+            assert_eq!(
+                String::from_utf8(output.stdout).unwrap().trim(),
+                format!("host/{expected}")
+            );
+        }
     }
 }

@@ -50,6 +50,14 @@ impl Pose {
     }
 }
 
+fn widget_point(widget: &Widget, x: f64, y: f64) -> Option<[f64; 2]> {
+    let window = widget.native().and_downcast::<Window>()?;
+    let (dx, dy) = window.surface_transform();
+    let point = Point::new((x - dx) as f32, (y - dy) as f32);
+    let local = window.compute_point(widget, &point)?;
+    Some([local.x().into(), local.y().into()])
+}
+
 struct Photo {
     frame: u64,
     start: u32,
@@ -111,17 +119,21 @@ impl Photo {
     fn step(
         &mut self,
         mut point: PointerSample,
+        widget: &Widget,
         target: Target,
         tx: &Sender<Action>,
     ) -> Option<()> {
         let key = u64::from(target.node);
+        let (x, y) = (point.x, point.y);
         point.x -= self.center[0];
         point.y -= self.center[1];
         point.time_s = point.time_s.max(self.runtime.arena().now());
         let events = if point.phase == Phase::Down {
             self.runtime.step_down(point, &[key], &mut self.engine)
         } else {
-            self.runtime.step(point, &mut self.engine)
+            // The contact origin stays fixed for slop. The widget may scroll between taps.
+            self.runtime
+                .step_at(point, &|_| widget_point(widget, x, y), &mut self.engine)
         }
         .ok()?;
         for event in events {
@@ -149,6 +161,7 @@ impl Photo {
     fn feed(
         &mut self,
         event: &gdk::Event,
+        widget: &Widget,
         sequence: Option<gdk::EventSequence>,
         phase: Phase,
         target: Target,
@@ -165,12 +178,12 @@ impl Photo {
         if phase == Phase::Move {
             for mut point in gesture::history(event, self.start) {
                 point.pointer_id = id;
-                self.step(point, target, tx)?;
+                self.step(point, widget, target, tx)?;
             }
         }
         let mut point = gesture::sample(event, phase, self.start)?;
         point.pointer_id = id;
-        self.step(point, target, tx)?;
+        self.step(point, widget, target, tx)?;
         if phase == Phase::Up {
             self.contacts.remove(&sequence);
         }
@@ -226,17 +239,10 @@ pub(super) fn attach(
             return Proceed;
         };
         if phase == Phase::Down {
-            let Some(window) = widget.native().and_downcast::<Window>() else {
-                return Proceed;
-            };
-            let Some((x, y)) = event.position() else {
-                return Proceed;
-            };
-            let (dx, dy) = window.surface_transform();
-            let point = Point::new((x - dx) as f32, (y - dy) as f32);
-            if window
-                .compute_point(&widget, &point)
-                .is_none_or(|p| gesture::native_control(&widget, p.x().into(), p.y().into()))
+            if event
+                .position()
+                .and_then(|(x, y)| widget_point(&widget, x, y))
+                .is_none_or(|[x, y]| gesture::native_control(&widget, x, y))
             {
                 return Proceed;
             }
@@ -263,7 +269,11 @@ pub(super) fn attach(
         {
             return Proceed;
         }
-        if phase == Phase::Cancel || photo.feed(event, sequence, phase, target, &tx).is_none() {
+        if phase == Phase::Cancel
+            || photo
+                .feed(event, &widget, sequence, phase, target, &tx)
+                .is_none()
+        {
             state.take();
             rest.get().apply(&parent, &widget);
             return Stop;

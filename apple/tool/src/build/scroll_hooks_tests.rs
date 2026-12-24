@@ -360,25 +360,38 @@ fn scroll_position_reads_require_scroll_and_native_hints() {
 fn only_generated_grouped_deletes_claim_the_next_swipe() {
     let generated = include_str!("../../tests/gestures/delete-rows/app.contract");
     let authored = r#"component App:
+  state archived = false
+  action archive():
+    archived = true
   view:
     list listStyle="inset-grouped":
       section:
         scroll height=68 swipeContent="content" swipeTrailing="exact-swipe-delete" overflow-x="scroll" scroll-snap-type="x mandatory":
           row id="content":
             text "Breakfast"
-          button "Archive" id="exact-swipe-delete"
+          button "Archive" id="exact-swipe-delete" press=archive
 "#;
-    for (source, expected) in [(generated, true), (authored, false)] {
+    let groups = authored.replace(
+        "swipeTrailing=\"exact-swipe-delete\"",
+        "swipeTrailing=SwipeActions(ids=[\"exact-swipe-delete\"])",
+    );
+    let pin = 256 | 512 | (1 << 11);
+    for (source, flags) in [
+        (generated, vec![16, pin, pin, pin]),
+        (authored, vec![0]),
+        (&groups, vec![256]),
+    ] {
         let plan = contract::compile(source).unwrap();
         let plan = exact_plan::Plan::decode(&plan.encode()).unwrap();
         crate::admit::admit_ios_plan(&plan, &crate::root(), false).unwrap();
         let policies = exact_core_plan::presentation::resolve(&plan);
         let rows: Vec<_> = policies
             .iter()
-            .filter(|(_, p)| p.grouped_edges & 1 != 0)
+            .map(|(_, p)| p)
+            .filter(|p| p.grouped_edges & 1 != 0)
+            .map(|p| p.grouped_edges & !15)
             .collect();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].1.grouped_edges & 16 != 0, expected);
+        assert_eq!(rows, flags);
         let mut hooks = SwiftHooks {
             appearance: true,
             snap: crate::selection::snap(&plan),
@@ -386,13 +399,19 @@ fn only_generated_grouped_deletes_claim_the_next_swipe() {
         };
         let mut sources = vec![];
         hooks.select_list_paint(&plan, false, &mut sources);
+        assert_eq!(crate::selection::accessibility(&plan), hooks.swipe_actions);
+        let linked = |file: &str| sources.iter().any(|p| p.ends_with(file));
+        assert_eq!(linked("DeleteDismissal.swift"), flags.contains(&16));
         assert_eq!(
-            sources.iter().any(|p| p.ends_with("DeleteDismissal.swift")),
-            expected
+            linked("SwipeActions.swift"),
+            flags.iter().any(|f| f & 256 != 0)
         );
         let mut links = String::new();
         hooks.emit_scroll_base(&mut links, "UIScrollView");
-        assert_eq!(links.contains("SceneScrollBase = DeleteScroll"), expected);
+        assert_eq!(
+            links.contains("SceneScrollBase = SwipeScroll"),
+            hooks.swipe_actions
+        );
     }
 }
 
@@ -540,5 +559,52 @@ component App:
         );
         let plan = contract::compile(&source).unwrap();
         assert_eq!(crate::selection::colour_scopes(&plan), expected, "{source}");
+    }
+}
+
+#[test]
+fn only_smooth_element_reveals_at_the_end_link_the_display_link() {
+    let smooth = r#"block="end", behavior="smooth""#;
+    for (container, options, enabled) in [
+        ("list", smooth, true),
+        (
+            "scroll",
+            r#"block="end", inline="center", behavior="smooth""#,
+            true,
+        ),
+        ("column", smooth, false),
+        ("scroll", r#"block="center", behavior="smooth""#, false),
+        ("list", r#"block="end", behavior="instant""#, false),
+        ("list", r#"behavior="smooth""#, false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  action reveal:
+    scrollIntoView("last", {options})
+  view:
+    {container} height=120:
+      button id="last" press=reveal:
+        text "Reveal"
+"#
+        ))
+        .unwrap();
+        let mut links = String::new();
+        SwiftHooks {
+            scroll: crate::selection::native(&plan, "Scroll"),
+            row_recycle: crate::selection::reports(&plan),
+            owner: crate::build::swift_hooks::owner_policy(&plan),
+            ..Default::default()
+        }
+        .emit(&mut links);
+        assert_eq!(
+            links.contains("typealias PlatformScroll = EndRevealScroll"),
+            enabled,
+            "{container} {options}"
+        );
+        assert_eq!(
+            links.contains("extension SessionView: UIScrollViewDelegate"),
+            enabled && container == "scroll",
+            "{container} {options}"
+        );
     }
 }

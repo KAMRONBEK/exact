@@ -11,6 +11,11 @@ func dialogAccessAudit(_ phase: String, _ labels: [String]) {
       ? try JSONDecoder().decode([[String]].self, from: Data(contentsOf: destination))
       : []
     try JSONEncoder().encode(old + [[phase] + labels]).write(to: destination, options: .atomic)
+    if phase == "close", let signal = argument("--dismissal-signal") {
+      CFNotificationCenterPostNotification(
+        CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(signal as CFString), nil,
+        nil, true)
+    }
   } catch { preconditionFailure("write dialog accessibility witness: \(error)") }
 }
 

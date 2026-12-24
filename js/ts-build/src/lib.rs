@@ -233,6 +233,14 @@ impl fmt::Display for BuildError {
 
 impl std::error::Error for BuildError {}
 
+/// The refusal of a machine that cannot start one of the tools.
+pub fn cannot_start(tool: &Path, error: std::io::Error) -> BuildError {
+    BuildError::new(
+        "toolchain.execute",
+        format!("Cannot start {}. {error}", tool.display()),
+    )
+}
+
 /// Check and admit an app from one snapshot. Development mode can explicitly
 /// skip the check through the build request.
 ///
@@ -544,7 +552,8 @@ fn run_bundler(
             .arg(format!("--outfile={BUNDLE_FILENAME}"))
             .env_remove("NODE_PATH")
             .current_dir(stage),
-    )?;
+    )
+    .map_err(|error| cannot_start(&tools.bundler, error))?;
     if !out.status.success() {
         return Err(bundle_error(String::from_utf8_lossy(&out.stderr).trim()));
     }
@@ -705,7 +714,8 @@ fn tool_digest(
     binary: &Path,
     output: &ToolOutput<'_>,
 ) -> Result<ToolDigest, BuildError> {
-    let out = output(Command::new(binary).arg("--version"))?;
+    let out = output(Command::new(binary).arg("--version"))
+        .map_err(|error| cannot_start(binary, error))?;
     let raw = String::from_utf8_lossy(&out.stdout);
     let version = raw.trim().trim_start_matches("Version ");
     if !out.status.success() || version.is_empty() {

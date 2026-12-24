@@ -119,6 +119,35 @@ fn numeric_keys_remain_valid_for_collections_without_reorderdrop() {
     contract::compile(&base.replace("shape string[]", r#"shape enum<"0", "1">[]"#)).unwrap();
 }
 
+#[test]
+fn grouped_reorder_requires_a_host_that_measures_the_section() {
+    let source = include_str!("../../../tests/fixtures/section-reorder.contract");
+    let app = crate::diagnostics::App::new("grouped-reorder");
+    let path = app.write("app.contract", source);
+    let saved = exact_plan::Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
+    let mut session = contract::CompileSession::default();
+    for host in ["ios", "android", "macos", "web", "linux", "windows"] {
+        for result in [
+            session
+                .check_target(&path, Some(host), &mut Default::default())
+                .map(|_| ()),
+            contract::check_plan_target(&saved, host, None, &path.with_extension("plan")),
+        ] {
+            if matches!(host, "ios" | "web") {
+                assert!(result.is_ok(), "{host} {:?}", result.err());
+            } else {
+                let errors = result.err().expect("grouped reorder needs host support");
+                assert!(
+                    errors.iter().any(|e| e.id == "lower-reorder-collection"
+                        && e.message.contains(host)
+                        && e.message.contains("Remove `reorderdrop`")),
+                    "{host} {errors:?}"
+                );
+            }
+        }
+    }
+}
+
 fn tile_grid() -> String {
     vertical_list()
         .replace("virtualized=true", r#"display="flex" flex-wrap="wrap""#)
@@ -217,6 +246,22 @@ fn saved_plans_require_a_grid_capable_host_even_without_locations() {
         contract::check_plan_target(&plan, "web", None, path).unwrap();
         let errors = contract::check_plan_target(&plan, "linux", None, path).unwrap_err();
         assert_eq!(errors[0].id, "lower-reorder-collection");
+    }
+}
+
+#[test]
+fn saved_plans_tell_a_reorderable_section_from_a_grid() {
+    let section = include_str!("../../../tests/fixtures/section-reorder.contract").to_owned();
+    let unstyled = tile_grid().replace("display=", r#"listStyle="none" display="#);
+    for (source, expected) in [(section, true), (tile_grid(), false), (unstyled, false)] {
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(
+            (
+                exact_core_plan::lists::uses_section_reorder(&plan),
+                contract::has_mounted_reorder(&plan)
+            ),
+            (expected, !expected)
+        );
     }
 }
 

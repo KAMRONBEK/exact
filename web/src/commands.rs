@@ -4,8 +4,8 @@ use crate::control_emission::optional;
 use crate::events::Template;
 use crate::plan::Plan;
 use crate::projection::props::{self, idref};
-use exact_plan::{Code, EventKind, Opcode};
-use std::{cell::Cell, rc::Rc};
+use exact_plan::{ActionsId, Code, EventKind, Opcode};
+use std::{cell::Cell, collections::BTreeSet, rc::Rc};
 
 const ROWS: &[(&str, &str)] = &[("showModal", "dialog"), ("close", "dialog")];
 /// The dialog transaction's helper, in order. A part marked `true` is the popover stack: it
@@ -54,6 +54,7 @@ pub(crate) struct Selection {
     event_commands: bool,
     module_command: bool,
     pub(crate) scheme: bool,
+    pub(crate) locale: bool,
     pub(crate) root_font: bool,
     haptic: bool,
     pub window: bool,
@@ -68,7 +69,7 @@ pub(crate) struct Selection {
 
 pub(crate) fn enabled(plan: &Plan) -> bool {
     let selection = selected(plan);
-    selection.browser || selection.scheme
+    selection.browser || selection.scheme || selection.locale
 }
 pub(crate) fn browser(plan: &Plan) -> bool {
     selected(plan).browser
@@ -80,9 +81,70 @@ pub(crate) fn requires_sync_activation(plan: &Plan) -> bool {
     selected(plan).activation_gated_handler
 }
 
+/// The event commands `action` can run, itself or through the actions a component receives.
+fn event_commands<'a>(plan: &'a Plan, action: ActionsId) -> BTreeSet<&'a str> {
+    let mut names = BTreeSet::new();
+    if !selected(plan).event_commands {
+        return names;
+    }
+    let (mut seen, mut pending) = (BTreeSet::new(), vec![action]);
+    while let Some(action) = pending.pop() {
+        for target in plan.action_targets(vec![action]) {
+            if !seen.insert(target.0) {
+                continue;
+            }
+            for i in crate::active::walk(plan, vec![plan.action(target).body]) {
+                match i.op {
+                    Opcode::CallActionProp => pending.push(ActionsId(i.args[0] as u32)),
+                    Opcode::Command => {
+                        let name = plan.str(exact_plan::StrId(i.args[0] as u32));
+                        if matches!(name, "preventDefault" | "stopPropagation") {
+                            names.insert(name);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    names
+}
+
+/// The event argument of a component's callback, when `action` acts on the event. The
+/// handler's kind must admit the command, as it must for an action on the element itself.
+pub(crate) fn callback_event(
+    plan: &Plan,
+    action: ActionsId,
+    handler: Option<EventKind>,
+) -> Result<Option<String>, String> {
+    let names = event_commands(plan, action);
+    let refused = |name: &&&str| handler.is_some_and(|event| !admits(event, name));
+    match names.iter().find(refused) {
+        Some(name) => Err(unlowered(name)),
+        None => Ok((!names.is_empty()).then(|| "e".to_owned())),
+    }
+}
+
+/// Whether a handler of this kind can run the event command.
+fn admits(event: EventKind, name: &str) -> bool {
+    use EventKind as E;
+    crate::events::keyboard(event)
+        || matches!(
+            event,
+            E::Contextmenu | E::Press | E::Pointerdown | E::Pointerup | E::Pointermove
+        )
+        || name == "preventDefault" && matches!(event, E::Wheel | E::Cancel | E::Beforeunload)
+}
+
+fn unlowered(name: &str) -> String {
+    format!(
+        "browser Command {name} needs its declared web lowering; use a supported browser command"
+    )
+}
+
 #[derive(Clone)]
 pub(crate) struct HandlerSite {
-    event: exact_plan::EventKind,
+    pub(crate) event: exact_plan::EventKind,
     node: usize,
     body: Code,
     captures_row: Rc<Cell<bool>>,
@@ -92,10 +154,23 @@ pub(crate) fn handler_body(
     plan: &Plan,
     census: &mut crate::census::Census,
     scope: &crate::expr::Scope,
-    handler: &exact_plan::HandlersRow,
+    handler: exact_plan::HandlersId,
     node: exact_plan::NodesId,
     site: &str,
 ) -> (String, bool) {
+    // An input that the plan runs as a press still delivers the input's event.
+    let handler = &plan.handlers[handler.0 as usize];
+    if let Some((_, index)) = plan.component_action_prop(handler.action) {
+        let event = callback_event(plan, handler.action, Some(handler.event));
+        let event = event.unwrap_or_else(|why| {
+            census.refuse(site, why);
+            None
+        });
+        let count = plan.action(handler.action).params.len;
+        let args = (0..count).map(|i| format!("p{i}")).chain(event);
+        let args = crate::resource::comma(args);
+        return (format!("$f[{index}]({args});"), false);
+    }
     let command_scope = browser(plan).then(|| {
         let mut command_scope = if handler.args.len != 0 {
             scope.with_command_args(handler.args)
@@ -176,6 +251,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             match name {
                 "setMode" => seen.window = true,
                 "setScheme" => seen.scheme = true,
+                "setLocale" => seen.locale = true,
                 "openWindow" => seen.open_window = true,
                 "postMessage" if plan.facts.worlds.enabled() => seen.post_message = true,
                 "sendGameMessage" => seen.game_message = true,
@@ -239,6 +315,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 name,
                 "setMode"
                     | "setScheme"
+                    | "setLocale"
                     | "setRootFontSize"
                     | "haptic"
                     | "showModal"
@@ -260,8 +337,7 @@ fn reached<'a>(plan: &'a Plan, codes: Vec<Code>) -> impl Iterator<Item = &'a str
 pub(crate) fn handles_key(plan: &Plan, handler: &exact_plan::HandlersRow) -> bool {
     crate::events::keyboard(handler.event)
         && (crate::events::key_record(plan, handler)
-            || reached(plan, vec![plan.action(handler.action).body])
-                .any(|name| matches!(name, "preventDefault" | "stopPropagation")))
+            || !event_commands(plan, handler.action).is_empty())
 }
 
 pub(crate) fn dialog_command(plan: &Plan, i: &exact_plan::bytecode::Instruction) -> bool {
@@ -380,9 +456,9 @@ fn can_remove_dialog(plan: &Plan, body: Code, dialog: usize) -> bool {
             [region.subject, region.key]
         })
         .collect();
-    crate::active::walk(plan, inputs)
-        .iter()
-        .any(|op| op.op == Opcode::LoadSlot && writes.contains(&(op.args[0] as u32)))
+    plan.any_instruction(inputs, |op| {
+        op.op == Opcode::LoadSlot && writes.contains(&(op.args[0] as u32))
+    })
 }
 
 pub(crate) fn lower(
@@ -390,12 +466,19 @@ pub(crate) fn lower(
     name: &str,
     args: &[String],
     handler: Option<&HandlerSite>,
+    callback: bool,
 ) -> Result<String, String> {
     if name == "setScheme" {
         let [value] = args else {
             return Err("setScheme needs light, dark or system".into());
         };
         return Ok(format!("chooseScheme({value});"));
+    }
+    if name == "setLocale" {
+        let [tag] = args else {
+            return Err("setLocale needs one language tag".into());
+        };
+        return Ok(format!("setLocale({tag});"));
     }
     if name == "setMode" {
         let [axis, value] = args else {
@@ -469,26 +552,16 @@ pub(crate) fn lower(
             return Err("`copyText(value)` needs the `clipboard.write` grant in app.json.".into())
         }
         ("preventDefault" | "stopPropagation", [])
-            if handler.is_some_and(|site| {
-                use exact_plan::EventKind as E;
-                crate::events::keyboard(site.event)
-                    || matches!(
-                        site.event,
-                        E::Contextmenu | E::Press | E::Pointerdown | E::Pointerup | E::Pointermove
-                    )
-            }) =>
+            if handler.is_some_and(|site| admits(site.event, name)) =>
         {
             return Ok(format!("browserCommands.push([()=>e.{name}()]);"));
         }
-        ("preventDefault", [])
-            if handler.is_some_and(|site| {
-                matches!(
-                    site.event,
-                    EventKind::Wheel | EventKind::Cancel | EventKind::Beforeunload
-                )
-            }) =>
-        {
-            return Ok("browserCommands.push([()=>e.preventDefault()]);".into());
+        // A timer can also run a component's callback, then without an event.
+        ("preventDefault" | "stopPropagation", []) if callback => {
+            return Ok(format!("browserCommands.push([()=>e?.{name}()]);"));
+        }
+        ("preventDefault" | "stopPropagation", []) if handler.is_none() => {
+            return Ok(";".into());
         }
         ("showPopover" | "togglePopover", [_, _]) | ("hidePopover", [_]) => {
             return Ok(target_command("popoverCommand"));
@@ -563,7 +636,7 @@ pub(crate) fn lower(
         _ => {}
     }
     let Some((_, tag)) = ROWS.iter().find(|(command, _)| *command == name) else {
-        return Err(format!("browser Command {name} needs its declared web lowering; use a supported browser command"));
+        return Err(unlowered(name));
     };
     let [argument] = args else {
         return Err(format!("browser Command {name} needs one target id"));
@@ -634,6 +707,7 @@ impl Selection {
             || self.game_message
             || self.module_command
             || self.root_font
+            || self.locale
             || self.haptic
             || self.close_dialog
             || self.dialog && self.defer_dialog
@@ -847,8 +921,11 @@ pub(crate) fn wire(
         if data_module {
             runtime = module_turn(&runtime)?;
         }
-        let turn =
+        let mut turn =
             crate::routes::select_template(include_str!("focus-turn.js"), "module", data_module);
+        if selection.locale {
+            crate::texts::publish(plan, &mut turn)?;
+        }
         script.push_str(&crate::routes::select_template(
             &turn,
             "commit-blur",

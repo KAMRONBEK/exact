@@ -84,7 +84,6 @@ class GestureController(
                 val now = nowSeconds()
                 syncTarget(id, binding, now)
                 sampleAllNow(now)
-                ensureAnimating()
             }
         }
         settlements.put(id, settle)?.let { hostView.removeCallbacks(it) }
@@ -163,7 +162,7 @@ class GestureController(
             val nowS = nowSeconds()
             val dt = if (lastFrameS > 0.0) (nowS - lastFrameS).coerceIn(0.0, 0.05) else 0.0
             lastFrameS = nowS
-            Native.gestureAdvance(handle, nowS)
+            Native.gestureAdvance(handle, nowS, reducedMotion())
             deliverGestures()
             var anyActive = stepReorderAutoScroll(nowS, dt)
             if (sampleReorderNow(nowS)) anyActive = true
@@ -401,6 +400,8 @@ class GestureController(
     // Style-only samples never enter the hit chain or occupy a real scene node id.
     private fun styleKey(id: Int) = (1L shl 32) + id.toLong()
 
+    private fun reducedMotion() = !android.animation.ValueAnimator.areAnimatorsEnabled()
+
     private fun setStyle(
         key: Long, prop: Int, timing: CanvasTiming?, now: Double,
         x: Float, y: Float = 0f, z: Float = 0f, w: Float = 0f, box: SceneNode? = null,
@@ -448,7 +449,7 @@ class GestureController(
             sample.readSample(tmp8)
         }
         if (styles.isEmpty()) return active
-        val animate = android.animation.ValueAnimator.areAnimatorsEnabled()
+        val animate = !reducedMotion()
         for ((id, slot) in styles) {
             if (!slot.pending && !slot.active) continue
             val node = scene.nodes[id] ?: continue
@@ -836,7 +837,6 @@ class GestureController(
                 gestureRecognized = recognizedNow
                 if (gestureRecognized) {
                     sampleAllNow(nowS)
-                    ensureAnimating()
                     return TouchDecision.CLAIMED
                 }
                 return TouchDecision.PASS_THROUGH
@@ -848,9 +848,8 @@ class GestureController(
                 val pid = event.getPointerId(idx)
                 activePointerIds.remove(pid)
                 val nowS = nowSeconds()
-                stepPointer(pid, PHASE_UP, touchX(event, idx), touchY(event, idx), nowS, EMPTY_LONGS)
+                stepLift(pid, event, idx, nowS)
                 sampleAllNow(nowS)
-                ensureAnimating()
                 return if (gestureRecognized) TouchDecision.CLAIMED else TouchDecision.PASS_THROUGH
             }
 
@@ -860,9 +859,8 @@ class GestureController(
                 val wasRecognized = gestureRecognized
                 val idx = event.actionIndex
                 val pid = event.getPointerId(idx)
-                stepPointer(pid, PHASE_UP, touchX(event, idx), touchY(event, idx), nowS, EMPTY_LONGS)
+                stepLift(pid, event, idx, nowS)
                 sampleAllNow(nowS)
-                ensureAnimating()
                 resetTouchState()
                 return if (wasRecognized) TouchDecision.CLAIMED else TouchDecision.PASS_THROUGH
             }
@@ -874,7 +872,6 @@ class GestureController(
                     stepPointer(pid, PHASE_CANCEL, touchX(event), touchY(event), nowS, EMPTY_LONGS)
                 }
                 sampleAllNow(nowS)
-                ensureAnimating()
                 resetTouchState()
                 return TouchDecision.PASS_THROUGH
             }
@@ -1009,9 +1006,9 @@ class GestureController(
             if (!scrolling) {
                 val lift = handoffMode == HandoffMode.SHEET && index >= 0 &&
                     action != MotionEvent.ACTION_CANCEL && !cancelled
-                stepPointer(pid, if (lift) PHASE_UP else PHASE_CANCEL, x, y, nowS, EMPTY_LONGS)
+                if (lift) stepLift(pid, event, index, nowS)
+                else stepPointer(pid, PHASE_CANCEL, x, y, nowS, EMPTY_LONGS)
                 sampleAllNow(nowS)
-                ensureAnimating()
             }
             resetTouchState()
             // A remaining finger never inherits the original sheet or scroll contact.
@@ -1044,7 +1041,6 @@ class GestureController(
                     gestureRecognized = true
                     stepPointer(pid, PHASE_MOVE, x, y, nowS, EMPTY_LONGS)
                     sampleAllNow(nowS)
-                    ensureAnimating()
                     return TouchDecision.CLAIMED
                 }
             }
@@ -1058,7 +1054,6 @@ class GestureController(
                     stepPointer(pid, PHASE_DOWN, x, y, nowS, activeHitChain)
                     stepPointer(pid, PHASE_MOVE, x, y + touchSlopDp * density, nowS, EMPTY_LONGS)
                     sampleAllNow(nowS)
-                    ensureAnimating()
                     return TouchDecision.CLAIMED
                 }
                 return TouchDecision.HANDOFF_SCROLL
@@ -1070,7 +1065,6 @@ class GestureController(
                     gestureRecognized = true
                 }
                 sampleAllNow(nowS)
-                ensureAnimating()
                 return if (gestureRecognized) TouchDecision.CLAIMED else TouchDecision.PASS_THROUGH
             }
 
@@ -1119,6 +1113,11 @@ class GestureController(
         anchorCenterYDp = ay
     }
 
+    private fun stepLift(pid: Int, event: MotionEvent, index: Int, now: Double) {
+        val rows = liftPositions(event, index, activeHitChain) ?: EMPTY_LONGS
+        stepPointer(pid, PHASE_UP, touchX(event, index), touchY(event, index), now, rows)
+    }
+
     private fun stepPointer(
         pointerId: Int,
         phase: Int,
@@ -1140,7 +1139,7 @@ class GestureController(
         val leading = if (isRtl) right else left
         val trailing = if (isRtl) left else right
         val state = Native.gestureStepPointer(
-            h, pointerId, phase, relX, relY, timeS, leading, trailing, hitNodes,
+            h, pointerId, phase, relX, relY, timeS, leading, trailing, hitNodes, reducedMotion(),
         )
         deliverGestures()
         if (phase == PHASE_CANCEL || phase == PHASE_UP) {
@@ -1161,10 +1160,9 @@ class GestureController(
         if (h == 0L || target < 0.0) return@Runnable
         val advanceS = maxOf(nowSeconds(), target)
         lastNowS = advanceS
-        val st = Native.gestureAdvance(h, advanceS)
+        val st = Native.gestureAdvance(h, advanceS, reducedMotion())
         if (st == STATE_BEGAN || st == STATE_CHANGED) {
             gestureRecognized = true
-            ensureAnimating()
         }
         deliverGestures()
         sampleAllNow(advanceS)
@@ -1186,8 +1184,8 @@ class GestureController(
     private fun sampleAllNow(nowS: Double) {
         val h = handle
         if (h == 0L) return
-        if (sampleReorderNow(nowS)) ensureAnimating()
-        sampleVisuals(nowS)
+        val reorder = sampleReorderNow(nowS)
+        if (sampleVisuals(nowS) || reorder) ensureAnimating() else stopAnimation()
         hostView.invalidate()
         onTransformsChanged()
         notifyTransformUpdated()
@@ -1243,6 +1241,7 @@ class GestureController(
     private fun stopAnimation() {
         if (animating) {
             animating = false
+            lastFrameS = 0.0
             Choreographer.getInstance().removeFrameCallback(frameCallback)
         }
     }

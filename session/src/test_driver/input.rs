@@ -1,9 +1,5 @@
 use super::*;
 
-pub fn burst_refusal(host: &str) -> String {
-    format!("{host} tests do not support `burst`. Remove any `on` list and run `exact test` without a host to hold replies between inputs.")
-}
-
 fn key_refusal(target: &str, key: &str, verdict: Verdict) -> String {
     use exact_engine_api::MAX_NATIVE_KEY_BYTES;
     if key == "Enter" {

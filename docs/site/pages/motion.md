@@ -258,8 +258,8 @@ component Welcome:
       text "Welcome"
 ```
 
-- **Web** reports the preference. Transitions and animations keep their timing, so switch them with the resource. Gesture springs ignore it. `when env.reducedMotion:` in a `style` block also works on the web, and the other hosts refuse it with `resources.transient`.
-- **iOS** reports Reduce Motion. With it on, transitions jump to their end, keyframes and exit animations are skipped, and press feedback is instant. Gesture springs still play.
+- **Web** reports the preference. Transitions and animations keep their timing, so switch them with the resource. `when env.reducedMotion:` in a `style` block also works on the web, and the other hosts refuse it with `resources.transient`.
+- **iOS** reports Reduce Motion. With it on, transitions jump to their end, keyframes and exit animations are skipped, and press feedback is instant.
 - **macOS** always reports `false` from `exactViewport()`. With Reduce motion on, transitions jump to their end and the host skips keyframe and exit playback. A finite animation with `forwards` or `both` fill keeps its final value.
 - **Android** reports `true` when system animators are disabled. It checks at launch and on resume. On Android 13 and later, it also reports changes while the app is active. With Remove animations on, `opacity`, `scale`, `translate` and layout transitions jump to their end.
 - **Windows** always reports `false`, and refuses this example for its `keyframes`.
@@ -267,7 +267,7 @@ component Welcome:
 
 ## Gestures
 
-`gesture="..."` declares how a finger moves an element. The value is a literal string of clauses separated by `;`, and a combinator joins two clauses by their index, counting from 0. On an element with children, write `gesture` and its handlers as indented lines inside its block, as the [sheet](#resize-a-sheet) does. Every value a gesture action receives is a `number`. A parameter of another type is refused with `analyze-handler-type`.
+`gesture="..."` declares how a finger moves an element. The value is a literal string of clauses separated by `;`, and a combinator joins two clauses by their index, counting from 0. On an element with children, write `gesture` and its handlers as indented lines inside its block, as the [sheet](#resize-a-sheet) does. Release actions take numbers. A `dblclick` action can take a `TapEvent` or omit it.
 
 ```contract
 component Photo:
@@ -278,17 +278,28 @@ component Photo:
     x = nx
     y = ny
     zoom = scale
-  action reset:
-    zoom = 1
+  action toggleZoom(e: TapEvent):
+    if zoom == 1:
+      x = x + (100 - e.offsetX) * 1.6
+      y = y + (60 - e.offsetY) * 1.6
+      zoom = 2.6
+    else:
+      x = 0
+      y = 0
+      zoom = 1
   view:
     column padding=16 overflow="hidden":
       box width=200 height=120 background-color="AccentColor"
         gesture="photo-transform(min-scale=1, max-scale=4); tap(taps=2); simultaneous(0, 1)"
         transformrelease=place
-        dblclick=reset
+        dblclick=toggleZoom
         translate=`${x}px ${y}px`
         scale=zoom
 ```
+
+`e.offsetX` and `e.offsetY` give the final lift in logical pixels from the top left of the element with `dblclick`, even when the finger lands on a child. On iOS, Android and the web, the offsets account for scrolling and undo translation, rotation and scale. On Linux, the photo uses its current GTK widget coordinates. A lift just outside the box can give a negative offset. Use a literal `gesture` that includes `tap(taps=2)` so the compiler can check the pairing.
+
+To keep the tapped point under the finger when zooming from 1× to 2.6×, add 1.6 times the distance from the tap to the centre to the current translation on each axis. On a 400-pixel-wide photo, `(200 - e.offsetX) * 1.6` moves the photo right by 160 at x = 100 and left by 160 at x = 300.
 
 | Clause, with its defaults (times in seconds) | Handler | The action receives |
 | --- | --- | --- |
@@ -296,14 +307,14 @@ component Photo:
 | `detents(translate, d0, d1, ..., resistance=0.2, scroll=directional)` | `detentrelease` | Target, velocity |
 | `detents(height, d0, d1, ...)`, `height-drag(min=0, max=600, detents=a b c, scroll=block)` | `heightrelease` | Height, velocity |
 | `photo-transform(min-scale=1, max-scale=4, cx=0, cy=0, scroll=block)` | `transformrelease` | x, y, scale, and their three velocities |
-| `tap(taps=1, slop=4, max-duration=0.35, gap=0.30)` | `dblclick`, with `taps` of 2 to 5 | Nothing |
+| `tap(taps=1, slop=4, max-duration=0.35, gap=0.30)` | `dblclick`, with `taps` of 2 to 5 | An optional `TapEvent` |
 | `long-press(duration=0.4, slop=10, scroll=block)` | `longpress` | Nothing |
 | `pan(x\|y\|any, slop=4, pointers=1)` | `panrelease` | Horizontal and vertical velocity |
 | `pinch(min-delta=0.05)`, `rotate(min-deg=5)` | None yet | |
 
 With `swipe(both, knee=64)`, the matching handler runs if you release the element at least 64 logical pixels to either side of its original position. On iOS, Android and the web, add `commit=110` to leave the element 110 logical pixels from that position in the direction of the swipe.
 
-On iOS and Android, omit `commit` to let the element spring back. On the web, use `commit=0` for the same result. Without it, the element can jump to where you released it when the spring finishes. Linux restores the starting position on release regardless of `commit`.
+Omit `commit` to return to the starting position. On iOS, Android and the web, the element follows your finger. With reduced motion on, it jumps directly to its target on release or cancellation. Turning on reduced motion during a return finishes it immediately. The threshold stays the same. A 40-point swipe calls neither handler and a 90-point swipe calls one. Linux restores the starting position on release regardless of `commit`.
 
 On the web, iOS and Android, `swipe(...)` yields to system Back if the drag starts 20 logical pixels or less from the viewport's leading edge (left in left-to-right layouts, right in right-to-left layouts). Even on a left-to-right web page with no navigation stack, a drag from `x = 20` yields and one from `x = 21` can trigger the handler. Extend narrow swipe targets beyond that strip.
 
@@ -313,7 +324,7 @@ On the web, iOS and Android, `swipe(...)` yields to system Back if the drag star
 
 The web runs gestures in a WebAssembly runtime, `motion.wasm`. A release can supply the `web-motion` part. In a checkout, `exact check web` and web builds reuse a compatible runtime or build it offline with Cargo for `wasm32-unknown-unknown`. You can also set `EXACT_WEB_MOTION_WASM` to a matching `exact_web_motion.wasm`. See [Publish gestures](../../@main/web/AUTHORING.md#publish-gestures).
 
-On iOS, gestures require a standalone app build. The shared Simulator host omits them. Android runs every clause with the system's touch slop. macOS accepts gestures but does not deliver them yet.
+On iOS, gestures require a standalone app build. The shared Simulator host omits them. Android runs every clause with the system's touch slop. macOS does not deliver `gesture=` actions, but workspace rows receive `dblclick` without a position. macOS refuses `dblclick` handlers that take a `TapEvent`. For other controls, check `MouseEvent.detail` in a `press` action for a double click.
 
 Linux accepts five literal shapes on a container, and refuses others with "Linux needs a supported literal gesture on each target": `photo-transform(...); tap(taps=2); simultaneous(0, 1)`, `long-press(...); pan; sequence(0, 1)`, a single `swipe(...)`, `height-drag(...)` with block scrolling, and `detents(translate, ..., scroll=handoff)`.
 

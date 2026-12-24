@@ -585,28 +585,8 @@ fn changing_modes_publish_engine_readings() {
     let compact_source = original.replacen(PIN, "-exact-mode=\"density=compact\"", 1);
     fixture(&app, &compact_source);
     std::fs::write(app.join("app.forma"), &design).unwrap();
-    let compact_out = out.join("compact-refusal");
-    let compact = exact_static_web::build(&exact_static_web::Build {
-        app: app.clone(),
-        out: compact_out.clone(),
-        development: false,
-        fragment: None,
-    });
-    assert_ne!(compact.exit_code, 0);
-    assert!(!compact_out.exists());
-    assert!(
-        compact.findings.iter().any(|finding| {
-            finding.id == "web.static-required"
-                && finding.message.starts_with("active binding beyond text")
-                && finding.range.as_ref().is_some_and(|range| {
-                    compact_source
-                        .get(range.start..range.end)
-                        .is_some_and(|site| site.contains("disabled=on"))
-                })
-        }),
-        "{:?}",
-        compact.findings
-    );
+    let compact = build(&app, &out.join("compact"), false);
+    paints(&compact, "mode", "4px").unwrap();
     for on in [false, true] {
         let declaration = "state on = false";
         assert_eq!(original.matches(declaration).count(), 1);
@@ -625,7 +605,7 @@ fn changing_modes_publish_engine_readings() {
     }
 
     let source = format!(
-        "component App\n  state on = false\n  action flip\n    on = not on\n  view\n    column\n{FLIP}      column {PIN} gap=\"space\" testId=\"boundary\"\n        column\n          column\n            column gap=\"held\" testId=\"deep\"\n        column -exact-mode=\"density=compact\" gap=\"space\" testId=\"nearer\"\n        column -exact-mode=\"tone=strong\" gap=\"mix\" testId=\"inner\"\n          column gap=\"mix\" testId=\"below\"\n        for item in [\"one\", \"two\"] key=item\n          column -exact-mode=(item == \"one\" ? \"tone=strong\" : \"tone=soft\") gap=\"mix\" testId=item\n        if on\n          column -exact-mode=\"tone=strong\" gap=\"mix\" testId=\"late\"\n      text \"const stamp=JSON.stringify(prepared);\" testId=\"authored\"\n"
+        "component App\n  state on = false\n  action flip\n    on = !on\n  view\n    column\n{FLIP}      column {PIN} gap=\"space\" testId=\"boundary\"\n        column\n          column\n            column gap=\"held\" testId=\"deep\"\n        column -exact-mode=\"density=compact\" gap=\"space\" testId=\"nearer\"\n        column -exact-mode=\"tone=strong\" gap=\"mix\" testId=\"inner\"\n          column gap=\"mix\" testId=\"below\"\n        for item in [\"one\", \"two\"] key=item\n          column -exact-mode=(item == \"one\" ? \"tone=strong\" : \"tone=soft\") gap=\"mix\" testId=item\n        if on\n          column -exact-mode=\"tone=strong\" gap=\"mix\" testId=\"late\"\n      text \"const stamp=JSON.stringify(prepared);\" testId=\"authored\"\n"
     );
     let design = design.replace(
         "  density = compact | roomy\n",
@@ -652,7 +632,7 @@ fn changing_modes_publish_engine_readings() {
         }
     }
 
-    let source = format!("component App\n  state on = false\n  state amount = 1\n  state zero = 0\n  action flip\n    on = not on\n  action refuse\n    on = not on\n    amount = amount / zero\n  view\n    column color=\"ink\"\n{FLIP}      button \"Refuse\" press=refuse testId=\"refuse\"\n      text `${{amount}}` testId=\"amount\"\n      column {PIN} gap=\"space\" testId=\"boundary\"\n        text \"Leaf\"\n");
+    let source = format!("component App\n  state on = false\n  state amount = 1\n  state zero = 0\n  action flip\n    on = !on\n  action refuse\n    on = !on\n    amount = amount / zero\n  view\n    column color=\"ink\"\n{FLIP}      button \"Refuse\" press=refuse testId=\"refuse\"\n      text `${{amount}}` testId=\"amount\"\n      column {PIN} gap=\"space\" testId=\"boundary\"\n        text \"Leaf\"\n");
     fixture(&app, &source);
     std::fs::write(
         app.join("app.forma"),
@@ -668,7 +648,7 @@ fn changing_modes_publish_engine_readings() {
     }
 
     let source = format!(
-        "component App\n  state on = false\n  state quiet = false\n  action flip\n    on = not on\n  action edit(v: bool)\n    quiet = v\n  view\n    column\n{FLIP}      input type=\"checkbox\" checked=quiet input=edit aria-label=\"Quiet\"\n      column {PIN} gap=\"space\" testId=\"boundary\"\n        text \"Leaf\"\n"
+        "component App\n  state on = false\n  state quiet = false\n  action flip\n    on = !on\n  action edit(v: bool)\n    quiet = v\n  view\n    column\n{FLIP}      input type=\"checkbox\" checked=quiet input=edit aria-label=\"Quiet\"\n      column {PIN} gap=\"space\" testId=\"boundary\"\n        text \"Leaf\"\n"
     );
     assert_eq!(source.matches(PIN).count(), 1);
     for development in [false, true] {

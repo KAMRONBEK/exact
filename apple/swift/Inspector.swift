@@ -14,9 +14,7 @@ private final class DetailSplit: UISplitViewController, UISplitViewControllerDel
   init(_ host: SessionView, _ detail: UINavigationController) {
     self.host = host
     super.init(style: .doubleColumn)
-    preferredDisplayMode = .secondaryOnly
-    displayModeButtonVisibility = .never
-    presentsWithGesture = false
+    allowSidebar(false)
     setViewController(detail, for: .secondary)
     // The outer split already moves the stack. Letting UIKit merge it
     // again can report a pop while the viewport is still expanded.
@@ -27,6 +25,12 @@ private final class DetailSplit: UISplitViewController, UISplitViewControllerDel
   required init?(coder: NSCoder) { nil }
 
   private weak var sidebar: UINavigationController?
+
+  private func allowSidebar(_ enabled: Bool) {
+    preferredDisplayMode = enabled ? .automatic : .secondaryOnly
+    displayModeButtonVisibility = enabled ? .automatic : .never
+    presentsWithGesture = enabled
+  }
 
   func share(_ primary: UINavigationController, frames: [CGRect]) -> Bool {
     guard adjacentSplitColumns(frames), let parent, let host,
@@ -44,24 +48,18 @@ private final class DetailSplit: UISplitViewController, UISplitViewControllerDel
       releaseSidebar()
       return false
     }
-    if sidebar === primary, view.frame == frame, preferredPrimaryColumnWidth == frames[0].width {
-      return true
-    }
-    if view.frame != frame { view.frame = frame }
-    if preferredPrimaryColumnWidth != frames[0].width {
-      preferredPrimaryColumnWidth = frames[0].width
-    }
+    let resize = view.frame != frame
+    let width = frames[0].width
+    if sidebar === primary, !resize, preferredPrimaryColumnWidth == width { return true }
+    if resize { view.frame = frame }
+    if preferredPrimaryColumnWidth != width { preferredPrimaryColumnWidth = width }
     if sidebar !== primary {
       releaseSidebar()
       preserveSidebarEdit(primary)
       // Ending an edit can reenter layout while the primary still has its old parent.
       sidebar = primary
-      primary.willMove(toParent: nil)
-      primary.view.removeFromSuperview()
-      primary.removeFromParent()
-      preferredDisplayMode = .automatic
-      displayModeButtonVisibility = .automatic
-      presentsWithGesture = true
+      detachStack(primary)
+      allowSidebar(true)
       setViewController(primary, for: .primary)
     }
     view.layoutIfNeeded()
@@ -74,9 +72,7 @@ private final class DetailSplit: UISplitViewController, UISplitViewControllerDel
     refreshSidebar(host, primary, nil, force: false)
     sidebar = nil
     setViewController(nil, for: .primary)
-    preferredDisplayMode = .secondaryOnly
-    displayModeButtonVisibility = .never
-    presentsWithGesture = false
+    allowSidebar(false)
     parent.addChild(primary)
     host.addSubview(primary.view)
     primary.didMove(toParent: parent)
@@ -189,21 +185,25 @@ private final class DetailSplit: UISplitViewController, UISplitViewControllerDel
     return attached
   }
 
+  // A queued transition must still refer to this visit and this mount.
+  private func currentHost(_ page: ExactSceneEntry, _ stamp: UInt32) -> SessionView? {
+    guard view.window != nil, let host, host.entryByNode[page.node]?.visit == page.visit,
+      host.snapshot?.node(page.node)?.generation == stamp
+    else { return nil }
+    return host
+  }
+
+  private func ownsPanel(_ visit: UInt64, showing: Bool) -> Bool {
+    entry?.visit == visit && !isCollapsed && isShowing(.inspector) == showing
+      && host?.controllers[visit]?.navigationController === panel
+  }
+
   private func settle(_ next: ExactSceneEntry, _ stamp: UInt32, attached: Bool) {
     DispatchQueue.main.async { [weak self] in
-      guard let self, let host = self.host, let session = host.session,
-        self.view.window != nil, self.parent != nil,
-        host.entryByNode[next.node]?.visit == next.visit,
-        host.snapshot?.node(next.node)?.generation == stamp
+      guard let self, parent != nil, let host = currentHost(next, stamp),
+        let session = host.session,
+        attached ? generation == stamp && ownsPanel(next.visit, showing: true) : entry == nil
       else { return }
-      if attached {
-        guard self.entry?.visit == next.visit, self.generation == stamp,
-          self.isShowing(.inspector), !self.isCollapsed,
-          host.controllers[next.visit]?.navigationController === self.panel
-        else { return }
-      } else if self.entry != nil {
-        return
-      }
       let id = ExactContentOwnerId(node: next.node, generation: stamp)
       let result = exact_session_attach_inspector(session, next.visit, id, attached)
       if result > 0 { host.take() }
@@ -265,11 +265,7 @@ private final class DetailSplit: UISplitViewController, UISplitViewControllerDel
     guard column == .inspector, let entry else { return }
     let stamp = generation
     let finish = { [weak self] in
-      guard let self, let host = self.host, self.view.window != nil, !self.isCollapsed,
-        !self.isShowing(.inspector), self.entry?.visit == entry.visit,
-        host.entryByNode[entry.node]?.visit == entry.visit,
-        host.snapshot?.node(entry.node)?.generation == stamp,
-        host.controllers[entry.visit]?.navigationController === self.panel
+      guard let self, let host = currentHost(entry, stamp), ownsPanel(entry.visit, showing: false)
       else { return }
       if host.entryByNode[entry.node]?.backGuarded == true {
         self.show(.inspector)
@@ -278,24 +274,16 @@ private final class DetailSplit: UISplitViewController, UISplitViewControllerDel
         host.postBack(entry.outlet, dismissModal: (entry.visit, 1))
       }
     }
-    if let transitionCoordinator,
-      transitionCoordinator.animate(
-        alongsideTransition: nil,
-        completion: { context in
-          if !context.isCancelled { DispatchQueue.main.async { finish() } }
-        })
-    {
-      return
+    let queued = transitionCoordinator?.animate(alongsideTransition: nil) { context in
+      if !context.isCancelled { DispatchQueue.main.async { finish() } }
     }
-    DispatchQueue.main.async { finish() }
+    if queued != true { DispatchQueue.main.async { finish() } }
   }
 }
 
 private func adjacentSplitColumns(_ frames: [CGRect]) -> Bool {
-  guard frames.count == 2,
-    !frames[0].isEmpty, !frames[1].isEmpty
-  else { return false }
-  return frames[0].maxX == frames[1].minX || frames[1].maxX == frames[0].minX
+  frames.count == 2 && !frames[0].isEmpty && !frames[1].isEmpty
+    && (frames[0].maxX == frames[1].minX || frames[1].maxX == frames[0].minX)
 }
 
 @MainActor func emptyDetailFrames(
@@ -362,11 +350,10 @@ private func refreshSidebar(
 }
 
 @MainActor func inspectorChrome(_ host: SessionView) -> (UINavigationController, ExactSceneEntry)? {
-  if #available(iOS 26.0, *) {
-    for nav in host.splitColumnNavs() {
-      if let split = nav.splitViewController as? DetailSplit, let entry = split.entry {
-        return (split.panel, entry)
-      }
+  guard #available(iOS 26.0, *) else { return nil }
+  for nav in host.splitColumnNavs() {
+    if let split = nav.splitViewController as? DetailSplit, let entry = split.entry {
+      return (split.panel, entry)
     }
   }
   return nil
@@ -385,13 +372,11 @@ private func refreshSidebar(
       ($0 as? NSObject).flatMap(container)?.isDescendant(of: panel) == true
     })
   else { return content }
-  var ancestor: UIView? = panel
-  while let view = ancestor, view !== host {
-    if view.isHidden || view.accessibilityElementsHidden || view.alpha <= 0.01 { return content }
-    ancestor = view.superview
+  for view in sequence(first: panel, next: \.superview) {
+    if view === host { return [panel] + content }
+    if view.isHidden || view.accessibilityElementsHidden || view.alpha <= 0.01 { break }
   }
-  guard ancestor === host else { return content }
-  return [panel] + content
+  return content
 }
 
 @MainActor func syncInspector(_ host: SessionView, _ entries: [ExactSceneEntry]) -> UInt64? {

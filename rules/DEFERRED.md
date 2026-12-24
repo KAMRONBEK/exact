@@ -13,7 +13,8 @@ Notes app with TypeScript logic (on `ibex3`), a declared collection (on Exact's 
 packages (D1, D3, D4). Two in-tree games on the same three platforms are held to the same bar, while
 continuing game capability work in parallel (D9).
 
-Anything those apps and games do not need is deferred, whether or not it is listed below.
+Those apps and games set the bar for the release. They do not limit what may be built: a feature
+that people ask for is built when they ask (see [Adding scope](#adding-scope)).
 
 ## Adding scope
 
@@ -22,8 +23,14 @@ which of these it is:
 
 - **A trade.** It names the line of work that moves behind it.
 - **A waiver.** The owner of the project waives the trade, and the message says so.
+- **A request.** Somebody asked for it, and it is something Exact should have eventually. The owner's
+  standing waiver of 2026-12-23 admits it now, whatever phase this list or an LLP names for it. The
+  message says that it answers a request, and the pull request links it. The change updates the entry
+  below that deferred it.
 
-Without one of the two, a reviewer refuses the change.
+Without one of the three, a reviewer refuses the change. The standing waiver settles only the timing:
+the design, its checks and P9 apply as to any other change, and an entry that gives a reason other
+than the beta still needs that reason answered.
 
 ## Platforms
 
@@ -35,12 +42,12 @@ Without one of the two, a reviewer refuses the change.
   watchOS counter and tvOS scorekeeper to use the shared runtime without a shipping app,
   plus their focused checks. Other work and checks specific to these hosts remain deferred.
   The macOS and Windows waivers below cover staged app-host work.
-  - **Pending watchOS request, 2026-12-23.** The watch host lane requests an owner
-    waiver under LLP 1207 D8 for the companion app and its focused checks in
+  - **watchOS companion app.** The owner waiver of 2026-12-23 covers the
+    companion app and its focused checks in
     [LLP 1126.002 §4](../llp/1126.002-the-watch-app-and-its-live-driver.rfc.md#4-stages).
-    The proposed consumers are the watch entries of `apps/caltrain` and an
-    authenticator app. The target for iOS `apps/hello` is +0 B (P9). The request
-    grants no new scope and leaves tvOS and the beta release criteria unchanged.
+    Its consumers are the watch entries of `apps/caltrain` and an
+    authenticator app. The target for iOS `apps/hello` is +0 B (P9). The waiver
+    leaves tvOS and the beta release criteria unchanged.
 - **Linux desktop alpha.** An owner waiver on 2026-12-14 admits staged Linux desktop
   work and its focused checks. The first target is Ubuntu x86-64 with `apps/notes`
   ([LLP 1231 §5](../llp/1231-linux-host-on-the-flipper-one-panel.rfc.md)).
@@ -108,12 +115,11 @@ Without one of the two, a reviewer refuses the change.
 ## Authoring and verification
 
 - **Kept secrets from stateless TypeScript** (LLP 1172.009.000 D1–D6,
-  LLP 1209.001 D1). The beta waiver requested on 2026-12-23 is pending.
-  The watch host team proposes `exact:secrets` for the phone and watch
-  entries of an authenticator app. Stateless calls could read declared
-  `secret.keep` names. Only a one-shot `send` could write or remove them.
-  Sign-in and header credentials stay with the account door. The proposal
-  allows only reads on watchOS and excludes the web.
+  LLP 1209.001 D1). The owner waiver of 2026-12-23 covers `exact:secrets`
+  for the phone and watch entries of an authenticator app. Stateless calls
+  may read declared `secret.keep` names. Only a one-shot `send` may write or
+  remove them. Sign-in and header credentials stay with the account door.
+  watchOS allows only reads, and the web is excluded.
 - **Refusing unnamed dialogs on non-web hosts** (LLP 1172.024 V11).
   Web admission checks `dialog` elements and literal `dialog` and `alertdialog`
   roles (LLP 1172.011 E6). Extend the check to each other host once its
@@ -145,6 +151,8 @@ Without one of the two, a reviewer refuses the change.
   the food log's source links. Last commit holding the 49 retired schema-only stub package directories: `700ac3ab9`.
 
 ## Recorded beta waivers (2026-12-04, amended 2026-12-23)
+
+- **`@exact/translation`** (LLP 1172.008.000 §3.7, owner waiver 2026-12-23). Sentence cards can read language availability, request a download on a press and translate with installed languages on iOS and macOS 26 or later.
 
 - **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the MapKit camera and read settled bounds on iOS and macOS.
 
@@ -178,6 +186,10 @@ Without one of the two, a reviewer refuses the change.
   profile. Shop’s native modules are the beta consumer. Physical iPhone
   verification is pending. Account access, automatic provisioning, device
   registration and installation remain outside this waiver.
+
+- **Settings row reordering** (LLP 1215.004 D3). The owner waiver of
+  2026-12-23 covers moving a string-keyed row within one grouped section
+  on iOS and the web. Other sections stay fixed.
 
 - **HTTP from a stateless TypeScript mutation** (LLP 1209.001 D1).
   The owner waiver of 2026-12-23 covers text, headers and binary bodies
@@ -277,11 +289,9 @@ Without one of the two, a reviewer refuses the change.
   setting before its first launch to reproduce a value the app can no
   longer write. The waiver covers only the test driver and its syntax.
 
-- **Press click counts on web and AppKit** (LLP 1190 C10, LLP 1252 D3).
-  Granted on 2026-12-18 under the owner’s delegation for the backlog run,
-  pending the owner’s ratification. Expose numeric `MouseEvent.detail` on
-  `press`. Refuse reads on UIKit and Android until they can distinguish
-  pointer clicks from keyboard and assistive activation.
+- **Press click counts** (LLP 1190 C10, LLP 1252 D3). The owner waiver
+  of 2026-12-23 covers `MouseEvent.detail` on web, AppKit, UIKit and
+  Android. A press without a pointer sequence has a click count of zero.
 
 - **Beta Notes voice notes on iOS and the web** (LLP 1209.003 D1, LLP 1172.008.000 §3.5).
   Granted on 2026-12-18 under the owner's delegation for the backlog run,
@@ -292,6 +302,9 @@ Without one of the two, a reviewer refuses the change.
 
 - **App-owned native modules** (owner waiver 2026-12-14, LLP 1172.008.003).
   Shop item lookup may use app-local packages on web, iOS and Android.
+  The owner waiver of 2026-12-23 covers simulator development with
+  local Swift providers and executable reuse across compatible Contract
+  edits (LLP 1199 D3).
   Qualify macOS independently. Keep the standard package roster locked
   and require separate service and view evidence on each app host.
 

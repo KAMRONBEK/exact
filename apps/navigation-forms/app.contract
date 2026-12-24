@@ -44,7 +44,8 @@ component Inventory:
   derive quantityInvalid = amount < 0 || round(amount) != amount
   derive dirty = editing && (!loaded || title != originalTitle || amount != originalQuantity)
   derive saving = saveOf == visit && pending(saved)
-  derive canSave = loaded && !titleInvalid && !quantityInvalid && !saving
+  derive valid = loaded && !titleInvalid && !quantityInvalid
+  derive canSave = valid && !saving
   derive alternate = list.slice(0, 2).filter(row => `${row.id}` != itemId).slice(0, 1)
   resource list = allItems() as shape Item[] else empty()
   resource item = oneItem(itemId) when itemId != "" as shape Item?
@@ -122,29 +123,30 @@ component Inventory:
                     else:
                       if !loaded:
                         text "Loading item…" role="status" testId="loading-item"
-                      text "Title"
-                      input value=title
-                        input=editTitle
-                        readonly=(!loaded)
-                        aria-label="Title"
-                        aria-invalid=(loaded && editing && titleInvalid)
-                        testId="title"
-                      if loaded && editing && titleInvalid:
-                        text "Enter a title." testId="title-error"
-                      text "Quantity"
-                      input inputmode="numeric"
-                        enterkeyhint="done"
-                        value=quantity
-                        input=editQuantity
-                        submit=save
-                        readonly=(!loaded)
-                        aria-label="Quantity"
-                        aria-invalid=(loaded && editing && quantityInvalid)
-                        testId="quantity"
-                      if loaded && editing && quantityInvalid:
-                        text "Enter a whole quantity of zero or more." testId="quantity-error"
-                      button press=save disabled=(!canSave) testId="save":
-                        text "Save"
+                      fieldset disabled=saving display="flex" flex-direction="column":
+                        text "Title"
+                        input value=title
+                          input=editTitle
+                          readonly=(!loaded)
+                          aria-label="Title"
+                          aria-invalid=(loaded && editing && titleInvalid)
+                          testId="title"
+                        if loaded && editing && titleInvalid:
+                          text "Enter a title." testId="title-error"
+                        text "Quantity"
+                        input inputmode="numeric"
+                          enterkeyhint="done"
+                          value=quantity
+                          input=editQuantity
+                          submit=save
+                          readonly=(!loaded)
+                          aria-label="Quantity"
+                          aria-invalid=(loaded && editing && quantityInvalid)
+                          testId="quantity"
+                        if loaded && editing && quantityInvalid:
+                          text "Enter a whole quantity of zero or more." testId="quantity-error"
+                        button press=save disabled=(!valid) testId="save":
+                          text "Save"
                       if saveOf == visit && failed(saved):
                         text "Could not save. Try again." role="status" testId="save-error"
                       button press=leave testId="cancel":

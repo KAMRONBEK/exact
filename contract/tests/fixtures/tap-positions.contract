@@ -1,0 +1,15 @@
+component App:
+  state result = 0
+  action zoom(e: TapEvent):
+    result = e.offsetX
+  action shift(n: number, e: TapEvent):
+    result = n + e.offsetX
+  view:
+    column:
+      Photo(onZoom=zoom)
+      Photo(onZoom=shift(7))
+      text result.toString() testId="result"
+component Photo(onZoom: action(TapEvent)):
+  view:
+    column width="100%" height=80 gesture="tap(taps=2)" dblclick=onZoom:
+      text "Photo"

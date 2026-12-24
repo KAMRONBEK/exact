@@ -2,6 +2,9 @@
 use super::*;
 use std::process::Command;
 
+#[path = "watch_state.rs"]
+mod watch_state;
+
 /// A product with a session archive of its own: Hello on the incremental core, the same
 /// build with the current engine in the core's place, or the stampable `dev-device` host
 /// linked against `exact_core_link::dynamic(StyleColumn::Web)` (LLP 1242 D2.2).
@@ -47,6 +50,8 @@ pub(super) struct Selected {
     /// The manifest declares `background_tasks`: the app links `ExactBackgroundAdapter` and
     /// `apple/background/BackgroundHost.swift` (`LLP 1266.003`).
     pub(super) background_tasks: bool,
+    /// The app's id and the states that the watch trial's phone build sends.
+    pub(super) watch_state: Option<(String, Vec<String>)>,
     pub(super) links: Option<String>,
     pub(super) delivery: Option<delivery::LinkedValues>,
 }
@@ -211,7 +216,8 @@ impl Selected {
         self.config.button_hints = selection::control_hints(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
         self.config.button_metrics = per_app && super::button_metrics::sized(plan);
-        self.config.audio = crate::admit::audio(plan, manifest, per_app)?;
+        self.config.playback =
+            crate::admit::playback(plan, manifest, per_app).map_err(|(_, message)| message)?;
         let local = (!self.account_files && super::native_views::local::has_calls(plan))
             || super::native_views::local::has_views(plan);
         reject_if!(local && !standalone =>
@@ -236,7 +242,8 @@ impl Selected {
         reject_if!(hatches && !per_app =>
             "UIKit element hatches require a per-app standalone UIKit archive".into());
         let screen = self.config.wakelock || self.config.orientationlock;
-        if !self.config.audio
+        if !self.config.playback.audio
+            && !self.config.playback.video_policy
             && self.config.data_actor.is_none()
             && !local
             && !hatches
@@ -338,6 +345,13 @@ impl Selected {
         }
     }
 
+    pub(super) fn apply_plist(&self, opts: &mut exact_apple_stamp::plist::PlistOptions) {
+        self.packages.apply_plist(opts);
+        if self.config.playback.background {
+            opts.add_background_modes(["audio".into()]);
+        }
+    }
+
     /// The property list, which names an observed link's product to the mark it reports: a
     /// signed bundle keeps that name under any identifier.
     pub(super) fn named(&self, plist: String) -> String {
@@ -383,12 +397,16 @@ impl Selected {
         self.module_host || self.is_dynamic_core()
     }
 
-    pub(super) fn base_session(&mut self, plan: &exact_plan::Plan) -> &'static str {
-        self.text_root = !self.development
+    fn fixed_text_root(&self, plan: &exact_plan::Plan) -> bool {
+        !self.development
             && !self.packages.selected()
             && !self.config.delivery_check
             && exact_core_plan::plain_text_root(plan)
-            && plan.populated_tables_mask() & !exact_plan::input::TEXT_ROOT_TABLES == 0;
+            && plan.populated_tables_mask() & !exact_plan::input::TEXT_ROOT_TABLES == 0
+    }
+
+    pub(super) fn base_session(&mut self, plan: &exact_plan::Plan) -> &'static str {
+        self.text_root = self.fixed_text_root(plan);
         if self.text_root {
             "session"
         } else {
@@ -441,6 +459,7 @@ impl Selected {
     ) -> Result<()> {
         self.config.switch_control = exact_core_plan::needs_switch(plan);
         self.config.grouped_rows = exact_core_plan::presentation::has_grouped_rows(plan);
+        self.config.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);
         if !self.text_root && !matches!(self.own, Some(Own::Core | Own::Tier2 | Own::DynamicCore)) {
             return Ok(());
         }
@@ -486,6 +505,18 @@ impl Selected {
         };
         let image_shims = if images { CORE_IMAGE_SHIMS } else { "" };
         *registry = format!("import UIKit\n{OPENS}\n{entries}{image_shims}");
+        // A fixed label has no commands, callbacks or changing links.
+        if self.text_root || self.own == Some(Own::Core) && self.fixed_text_root(plan) {
+            registry.push_str(
+                r"struct FixedTextPublication {
+  var sequence: UInt64 { get { 0 } set {} }
+  var unapplied: Bool { get { false } set {} }
+  var failure: String? { get { nil } set {} }
+}
+func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
+",
+            );
+        }
         if self.text_root {
             registry.push_str(
                 "@inline(__always) func fixedTextRoot(_: SessionView) -> Bool { true }\n",
@@ -629,7 +660,7 @@ pub fn select_code(links: &mut String, updates: bool, ibc: Option<&[u8]>) {
     if updates {
         exact_core_link::enable_plan_updates(links);
     } else if let Some(ibc) = ibc {
-        links.push_str(exact_js_ibex::links::for_module(ibc));
+        links.push_str(&exact_js_ibex::links::for_module(ibc));
     }
 }
 
@@ -734,9 +765,12 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.select_control, "exact_select_control"),
         (plan.live_options, "exact_live_options"),
         (plan.grouped_rows, "exact_grouped_rows"),
+        (plan.section_reorder, "exact_section_reorder"),
         (plan.button_hints, "exact_advisory"),
+        (plan.press_detail, "exact_press_detail"),
         (plan.root_settings, "exact_root_settings"),
         (plan.localized, "exact_localized"),
+        (plan.watch_state, "exact_watch_state"),
         (plan.wall_clock, "exact_wall_clock"),
         (plan.bundle_version, "exact_bundle_version"),
     ]));
@@ -765,6 +799,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.modal_blur, "exact_modal_blur"),
             (plan.key_routes, "exact_key_routes"),
             (plan.bar_menus, "exact_bar_menus"),
+            (plan.leading_titles, "exact_leading_titles"),
             (plan.shortcut_rows, "exact_shortcuts"),
             (plan.invokers, "exact_invokers"),
             (plan.arrangement, "exact_arrangement"),
@@ -776,7 +811,8 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.date_picker, "exact_date_input"),
             (plan.field_length, "exact_field_length"),
             (plan.orientationlock, "exact_orientationlock"),
-            (plan.audio, "exact_audio"),
+            (plan.playback.audio, "exact_audio"),
+            (plan.playback.video_policy, "exact_video_policy"),
             (plan.wakelock, "exact_wakelock"),
             (plan.uses_no_std(), NO_STD),
         ]));
@@ -810,6 +846,7 @@ fn dynamic_recipe(
         (true, DYNAMIC),
         (true, "exact_selection_events"),
         (true, "exact_bar_menus"),
+        (ios, "exact_leading_titles"),
         (true, "exact_arrangement"),
         (true, "exact_date_input"),
         (true, "exact_field_length"),
@@ -818,12 +855,14 @@ fn dynamic_recipe(
         (ios, IOS_DEVELOPMENT),
         (ios, "exact_modal_blur"),
         (ios, "exact_key_routes"),
+        (ios, "exact_press_detail"),
         (ios, "exact_advisory"),
         (ios, "exact_file_input"),
         (ios, "exact_file_cancel"),
         (ios, "exact_composition"),
         (ios, "exact_switch_control"),
         (ios, "exact_grouped_rows"),
+        (ios, "exact_section_reorder"),
         (true, "exact_select_control"),
         (ios, "exact_live_options"),
     ]));
@@ -910,11 +949,13 @@ pub struct CoreArchivePlan {
     pub reader_links: bool,
     pub mac_table: bool,
     pub mac_type_select: bool,
+    pub list_selection: bool,
     pub selection_events: bool,
     pub mac_paste: bool,
     pub composition: bool,
     pub field_length: bool,
     pub mac_replacements: bool,
+    pub mac_focus: bool,
     pub mac_text_export: bool,
     pub mac_export_check: bool,
     pub markdown_runs: bool,
@@ -936,10 +977,12 @@ pub struct CoreArchivePlan {
     /// the app links `Wakelock.swift`.
     pub wakelock: bool,
     pub orientationlock: bool,
-    pub audio: bool,
+    pub playback: crate::admit::Playback,
     pub bar_menus: bool,
+    pub leading_titles: bool,
     pub shortcut_rows: bool,
     pub button_hints: bool,
+    pub press_detail: bool,
     pub invokers: bool,
     pub interest: bool,
     pub arrangement: bool,
@@ -954,6 +997,7 @@ pub struct CoreArchivePlan {
     pub live_options: bool,
     pub switch_control: bool,
     pub grouped_rows: bool,
+    pub section_reorder: bool,
     pub localized: bool,
     pub wall_clock: bool,
     pub bundle_version: bool,
@@ -961,6 +1005,7 @@ pub struct CoreArchivePlan {
     pub sheet_return: bool,
     pub modal_blur: bool,
     pub root_settings: bool,
+    pub watch_state: bool,
     /// An AppKit plan that opens a second window and persists root state: its
     /// windows tell each other about a save (`exact_shared_settings`, LLP 1172.009 E7).
     pub shared_settings: bool,
@@ -1054,8 +1099,8 @@ pub fn core_archive_recipe(
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
     let screen = plan.wakelock || plan.orientationlock;
-    reject_if!(links_path.is_none() && (plan.audio || plan.hatches || screen || plan.shortcut_rows) =>
-        "Generate per-app links for audio, hatches, shortcuts, wakelock or orientationlock.".into());
+    reject_if!(links_path.is_none() && (plan.playback.audio || plan.playback.video_policy || plan.hatches || screen || plan.shortcut_rows) =>
+        "Generate per-app links for media playback, hatches, shortcuts, wakelock or orientationlock.".into());
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
         args.extend(strings(&[
@@ -1090,6 +1135,7 @@ fn host_cfgs(
         (plan.composition, "exact_composition"),
         (mac && plan.selection_events, "exact_mac_selection"),
         (mac && plan.mac_paste, "exact_mac_paste"),
+        (mac && plan.mac_focus, "exact_mac_focus"),
         (mac && plan.mac_replacements, "exact_mac_replacements"),
         (mac && plan.mac_text_export, "exact_mac_text_export"),
         (mac && plan.mac_export_check, "exact_mac_export_check"),
@@ -1097,6 +1143,7 @@ fn host_cfgs(
         (mac && plan.reader_links, "exact_reader_links"),
         (mac && plan.mac_table, "exact_mac_table"),
         (mac && plan.mac_type_select, "exact_mac_type_select"),
+        (mac && plan.list_selection, "exact_list_selection"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
         (mac && calls && plan.data_actor.is_none(), "exact_mac_calls"),
     ])
@@ -1120,6 +1167,7 @@ pub fn build_target_dynamic_core_archive(
             "exact_host_appkit",
             "exact_mac_selection",
             "exact_interest",
+            "exact_mac_focus",
             "exact_geometry_observers",
         ]);
     }

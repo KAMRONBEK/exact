@@ -541,15 +541,17 @@ impl Form {
         };
         let texts = |label: paint::Label<'_>| {
             let node = label.id;
-            let size = snap.row::<Font>(node).map_or(16., |(f, _)| f.size);
+            let size = snap.row::<Font>(label.face).map_or(16., |(f, _)| f.size);
             let palette = self.host.palette_at(node);
+            let hidden = label.ink & 255 == 0 && label.runs.iter().all(|r| r.ink & 255 == 0);
             let color = palette
                 .text_ink(snap, node)
                 .unwrap_or_else(|| palette.pick([0x000000ff, 0xffffffff]));
+            let color = if hidden { 0 } else { color };
             // Only pre-wrap opts into paragraphs. Live summaries keep one line.
             let wrap = label.white_space == WhiteSpace::PreWrap;
             let weight = if wrap {
-                let meta = self.host.companion().node(node);
+                let meta = self.host.companion().node(label.face);
                 meta.and_then(|m| m.paragraph)
                     .map(|p| p.weight)
                     .filter(|w| *w != 0)

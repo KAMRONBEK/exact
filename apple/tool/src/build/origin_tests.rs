@@ -201,6 +201,55 @@ fn another_origin_declaration_names_the_account_partition() {
 }
 
 #[test]
+fn origin_qualification_refuses_dialogs_and_back_guards_at_the_collection() {
+    let child = |node: &str| ORIGIN.replace("    column:", &format!("    column:\n      {node}"));
+    let command = child(r#"button "Show" press=show"#).replace(
+        "  view:",
+        "  action show:\n    showModal(\"review\")\n  view:",
+    );
+    let guard = ORIGIN
+        .replace(
+            "component App:",
+            "routes nav:\n  home \"/\"\n  detail \"/detail\"\ncomponent App:",
+        )
+        .replace("    column:", "    column navigationBack=\"back\":");
+    let mut admitted = Vec::new();
+    for (name, text) in [
+        ("dialog", child(r#"dialog id="review" aria-label="Review""#)),
+        (
+            "alert",
+            child(r#"view role="alertdialog" aria-label="Confirm""#),
+        ),
+        ("command", command),
+        ("guard", guard),
+    ] {
+        let app = App::new(name, &text);
+        let source = app.source();
+        refuse_publication(&source, &source, (5, 1), ACCOUNT_REQUIRED);
+        match origin::compile_for_build(
+            None,
+            &source,
+            origin::Target::Standalone(&app.0, false),
+            true,
+            |errors| contract::format_compile_errors(&errors).into(),
+        ) {
+            Ok(_) => admitted.push(name),
+            Err(error) => refuse(
+                error,
+                &source,
+                (5, 1),
+                "The iOS origin qualification archive does not support alerts, dialogs or Back guards. \
+                 Remove them from the qualification app.",
+            ),
+        }
+    }
+    assert!(
+        admitted.is_empty(),
+        "origin qualification admitted {admitted:?}"
+    );
+}
+
+#[test]
 fn the_origin_registry_selects_geometry_used_only_by_a_write_argument() -> Result<()> {
     let app = App::new(
         "write-geometry",
@@ -923,6 +972,65 @@ fn arrangement_controllers_only_link_for_the_routed_panes_hatch() {
             links.contains("func arrangementCapability("),
             name == "duo-lab",
             "{name}"
+        );
+    }
+}
+
+#[test]
+fn search_controls_link_only_with_their_header() {
+    let search = r#"routes nav:
+  home "/"
+component App:
+  state scope = "all"
+  action choose(value: string):
+    scope = value
+  view:
+    main:
+      header:
+        input id="q" type="search" aria-label="Find"
+        select value=scope change=choose aria-controls="q" aria-label="Scope" toolbarPlacement="search":
+          option "All" value="all"
+"#;
+    let plain = search.replace(" toolbarPlacement=\"search\"", "");
+    let button = search.split("        select").next().unwrap().to_owned()
+        + "        button \"All\" aria-pressed=true aria-controls=\"q\" toolbarPlacement=\"search\" press=choose(\"all\")\n";
+    for (source, placed, select) in [
+        (search, true, true),
+        (&plain, false, true),
+        (&button, true, false),
+    ] {
+        let plan = contract::compile(source).unwrap();
+        let mut hooks = super::swift_hooks::SwiftHooks {
+            owner: super::swift_hooks::owner_policy(&plan),
+            select_control: select,
+            field: true,
+            window_host: true,
+            ..Default::default()
+        };
+        let mut sources = vec![];
+        hooks.select_editors(crate::selection::header_search(&plan), true, &mut sources);
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("SearchControls.swift")),
+            placed
+        );
+        assert_eq!(links.contains("func syncSearchControls("), !placed);
+        for file in [
+            "SearchOptions.swift",
+            "SearchSegments.swift",
+            "HeaderScopes.swift",
+        ] {
+            assert_eq!(
+                sources.iter().any(|p| p.ends_with(file)),
+                placed && select,
+                "{file}"
+            );
+        }
+        assert_eq!(links.contains("func deliverSelectValue("), select);
+        assert_eq!(
+            links.contains("SearchSegments)?.removeOptions()"),
+            placed && select
         );
     }
 }

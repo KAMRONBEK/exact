@@ -302,18 +302,15 @@ fn spent(
     );
     // Replaying the failure through the ordinary turn also releases the
     // queued writes and timers it makes ready. A read never needs a scan.
-    let release = if !recovery || reuse {
-        format!("{scan}{clock}release();{jobs}verdict='Accepted';")
-    } else {
-        format!("if(!retry){{{scan}{clock}release();{jobs}}}verdict='Accepted';")
-    };
-    let preserve_refresh =
-        recovery && reuse && plan.mutations.iter().any(|m| !m.refreshes.is_empty());
-    if recovery && !reuse {
+    let retry = recovery && !reuse;
+    let (begin, end) = pick(retry, ("if(!retry){", "}"));
+    let release = format!("{begin}{scan}{clock}release();{jobs}{end}verdict='Accepted';");
+    let clears_refresh = reuse && plan.mutations.iter().any(|m| !m.refreshes.is_empty());
+    if retry {
         runtime.patch("function turn(body){", "function turn(body,retry){")?;
     }
     // A spent mutation can owe a refresh across several refused views.
-    let restore = if preserve_refresh {
+    let restore = if recovery && clears_refresh {
         runtime.patch(
             "forced=new Set();",
             "const owed=forced;forced=new Set(owed);",
@@ -329,38 +326,36 @@ fn spent(
     let on_refusal = format!("{restore}{reschedule}verdict=");
     let lists = crate::viewport_list::enabled(plan);
     // A drawing turn closes the journal in its finally block.
-    let end = if lists && !plan.facts.drawings.enabled() {
-        "}viewportEnd();return verdict;"
-    } else {
-        "}return verdict;"
-    };
+    let end = choose(
+        lists && !plan.facts.drawings.enabled(),
+        "}viewportEnd();return verdict;",
+        "}return verdict;",
+    );
     let normal_release = format!("{clock}release();scan(true);verdict='Accepted';");
+    let family = keyed(plan);
+    let (call, mark) = if family {
+        (
+            "failedTurn(apply,resources[entry.resource])",
+            "function failedTurn(apply,row){",
+        )
+    } else if reuse {
+        ("failedTurn(apply)", "function failedTurn(apply){")
+    } else {
+        ("failedTurn(entry,turn.error)", MARK_FAILURE)
+    };
     runtime.patch_all(&[
         (normal_release.as_str(), release.as_str()),
         ("forced.clear();scan(false);verdict=", on_refusal.as_str()),
         ("}schedule();return verdict;", end),
         (
             "turn(apply({failure:['error',turn.error.message,'']}))",
-            if keyed(plan) {
-                "failedTurn(apply,resources[entry.resource])"
-            } else if reuse {
-                "failedTurn(apply)"
-            } else {
-                "failedTurn(entry,turn.error)"
-            },
+            call,
         ),
     ])?;
     // The failed mark is the starting state for the recovery turn.
-    if keyed(plan) {
-        runtime.push_str("function failedTurn(apply,row){");
-        runtime.push_str(APPLY_FAILURE);
-        runtime.push_str("familyRows(resources[row?.family]);");
-    } else if reuse {
-        runtime.push_str("function failedTurn(apply){");
-        runtime.push_str(APPLY_FAILURE);
-    } else {
-        runtime.push_str(MARK_FAILURE);
-    }
+    runtime.push_str(mark);
+    runtime.push_if(reuse || family, APPLY_FAILURE);
+    runtime.push_if(family, "familyRows(resources[row?.family]);");
     let viewport = lists && !recovery && !plan.fetches.is_empty();
     runtime.push_if(viewport, "viewportBegin();try{");
     let sync = pick(reuse && !plan.mutations.is_empty(), "sync();");
@@ -380,8 +375,7 @@ fn spent(
     } else if reuse || instances.ordinary || instances.keeps() || late {
         // Keyed gates speculatively gather refreshed families after the spent
         // mutation has settled.
-        let (before, after) = if keyed(plan) { (sync, "") } else { ("", sync) };
-        let clears_refresh = reuse && plan.mutations.iter().any(|m| !m.refreshes.is_empty());
+        let (before, after) = if family { (sync, "") } else { ("", sync) };
         let (gates, release, verdict) = if reuse {
             ("gates();", ";release()", "saved?'CommitRefused':'Accepted'")
         } else {
@@ -433,7 +427,7 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
             .any(|row| !bypasses_request(plan, row));
     let admission = pick(requests, "if(!r.isConnected)return 'OwnerGone';");
     let mut runtime = replace_once(template, "/*resource.mount*/", admission)?;
-    if plan.fetches.is_empty() || !reads_failure(plan) {
+    if plan.fetches.is_empty() || !failures(plan).payload {
         return Ok(runtime);
     }
 
@@ -473,17 +467,38 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
     Ok(runtime)
 }
 
-fn reads_failure(plan: &Plan) -> bool {
-    use exact_plan::Opcode::{FailureMoreResource, FailureMutation, FailureResource};
-    let readers = [FailureResource, FailureMutation, FailureMoreResource];
-    let mut reads = !plan.mutation_failures.is_empty();
-    plan.each_code(&mut |body| {
-        reads = reads
-            || exact_plan::bytecode::instructions(&plan.code_at(body))
-                .flatten()
-                .any(|i| readers.contains(&i.op));
-    });
-    reads
+#[derive(Default)]
+pub(crate) struct Failures {
+    payload: bool,
+    head: std::collections::BTreeSet<usize>,
+    tail: std::collections::BTreeSet<usize>,
+}
+
+// A status check observes a failure without requesting its payload.
+// Initial requests and later pages have independent observers.
+fn failures<'a>(plan: &'a Plan) -> &'a Failures {
+    use exact_plan::Opcode::*;
+    plan.facts.failures.get_or_init(|| {
+        let mut readers = Failures {
+            payload: !plan.mutation_failures.is_empty(),
+            ..Default::default()
+        };
+        plan.each_code(&mut |body| {
+            for op in exact_plan::bytecode::instructions(&plan.code_at(body)).flatten() {
+                readers.payload |= matches!(
+                    op.op,
+                    FailureResource | FailureMoreResource | FailureMutation
+                );
+                let set = match op.op {
+                    FailedResource | FailureResource => &mut readers.head,
+                    FailedMoreResource | FailureMoreResource => &mut readers.tail,
+                    _ => continue,
+                };
+                set.insert(op.args[0] as usize);
+            }
+        });
+        readers
+    })
 }
 
 fn replace_section(runtime: &mut String, from: &str, to: &str, body: &str) -> Checked<()> {
@@ -706,34 +721,15 @@ pub(crate) fn attach_pointers(plan: &Plan, runtime: &mut String) {
     }
 }
 
-/// Head and tail failures have independent observers.
-fn failure_readers(plan: &Plan, tail: bool) -> std::collections::BTreeSet<usize> {
-    use exact_plan::Opcode;
-    let reads = if tail {
-        [Opcode::FailedMoreResource, Opcode::FailureMoreResource]
-    } else {
-        [Opcode::FailedResource, Opcode::FailureResource]
-    };
-    let mut observed = std::collections::BTreeSet::new();
-    plan.each_code(&mut |body| {
-        for ins in exact_plan::bytecode::instructions(&plan.code_at(body)).flatten() {
-            if reads.contains(&ins.op) {
-                observed.insert(ins.args[0] as usize);
-            }
-        }
-    });
-    observed
-}
-
 // A routed reply keeps its refusal verdict even when a failure arm recovers.
 // Acknowledge the error itself before the guard's microtask runs.
 pub(crate) fn handle_length(plan: &Plan, index: &str, paged: bool) -> String {
     if !crate::expr::Helper::InvalidLength.needed(plan) {
         return String::new();
     }
-    let head = crate::resource::comma(failure_readers(plan, false));
+    let head = crate::resource::comma(&failures(plan).head);
     let readers = if paged && !plan.resource_pages.is_empty() {
-        let tail = crate::resource::comma(failure_readers(plan, true));
+        let tail = crate::resource::comma(&failures(plan).tail);
         format!("(entry.page?[{tail}]:[{head}])")
     } else if head.is_empty() {
         return String::new();
@@ -743,36 +739,34 @@ pub(crate) fn handle_length(plan: &Plan, index: &str, paged: bool) -> String {
     format!("if({readers}.includes({index}))turn.error?.handleLength?.();")
 }
 
-fn unobserved_failure_resources(plan: &Plan, tail: bool) -> Vec<usize> {
-    let observed = failure_readers(plan, tail);
-    (0..plan.resources.len())
-        .filter(|&i| {
-            !observed.contains(&i)
-                && !platform(plan, &plan.resources[i])
-                && !crate::world::resource(plan, &plan.resources[i])
-                && (plan.pagination(exact_plan::ResourcesId(i as u32)).is_some()
-                    || !tail && !crate::app_data::esm::resource(plan, &plan.resources[i]))
-        })
-        .collect()
-}
-
 /// In development builds, log unhandled resource failures (decode/shape/HTTP/network) to
 /// `console.error` so `else empty()` never hides schema mismatches silently (`P9`: 0 B in release).
 fn wire_unhandled_failure_log(plan: &Plan, mut runtime: String) -> Checked<String> {
-    let mut silent = unobserved_failure_resources(plan, false);
-    if !plan.resource_pages.is_empty() {
-        let (heads, ordinary): (Vec<_>, _) = silent
-            .into_iter()
-            .partition(|&i| plan.pagination(exact_plan::ResourcesId(i as u32)).is_some());
-        silent = ordinary;
-        let tails = unobserved_failure_resources(plan, true);
-        if !heads.is_empty() || !tails.is_empty() {
-            let anchor = "if(tail){\n    row.failedMore=true;";
-            let logging = format!(
+    let observed = failures(plan);
+    let mut silent = Vec::new();
+    let mut heads = Vec::new();
+    let mut tails = Vec::new();
+    for (i, row) in plan.resources.iter().enumerate() {
+        if platform(plan, row) || crate::world::resource(plan, row) {
+            continue;
+        }
+        if plan.pagination(exact_plan::ResourcesId(i as u32)).is_some() {
+            if !observed.head.contains(&i) {
+                heads.push(i);
+            }
+            if !observed.tail.contains(&i) {
+                tails.push(i);
+            }
+        } else if !observed.head.contains(&i) && !crate::app_data::esm::resource(plan, row) {
+            silent.push(i);
+        }
+    }
+    if !heads.is_empty() || !tails.is_empty() {
+        let anchor = "if(tail){\n    row.failedMore=true;";
+        let logging = format!(
                 "if((tail?{tails:?}:{heads:?}).includes(entry.resource))console.error('exact: unhandled resource failure ['+failure[0]+'] '+failure[1]);{anchor}"
             );
-            runtime.patch(anchor, &logging)?;
-        }
+        runtime.patch(anchor, &logging)?;
     }
     if silent.is_empty() {
         return Ok(runtime);
@@ -875,13 +869,14 @@ fn template(text: &str, names: &[&str], url: bool) -> Checked<String> {
 
 /// Sort names for the wire and keep each value's declared index.
 /// Writing JSON text keeps integer-like keys in that order in JavaScript.
+/// `fields` pair each name with its position in `value`.
 fn encode_object<'a>(
     plan: &Plan,
-    fields: impl Iterator<Item = (&'a str, TypesId)>,
+    fields: impl Iterator<Item = (usize, (&'a str, TypesId))>,
     value: &str,
     depth: usize,
 ) -> Checked<String> {
-    let mut fields: Vec<_> = fields.enumerate().collect();
+    let mut fields: Vec<_> = fields.collect();
     fields.sort_by_key(|(_, (name, _))| *name);
     let mut members = Vec::with_capacity(fields.len());
     for (index, (name, ty)) in fields {
@@ -919,7 +914,7 @@ fn encode(plan: &Plan, ty: TypesId, v: &str, depth: usize) -> Checked<String> {
                 let field = plan.field(id);
                 (plan.str(field.name), field.ty)
             });
-            encode_object(plan, fields, v, depth + 1)?
+            encode_object(plan, fields.enumerate(), v, depth + 1)?
         }
         Form::Refused(why) => return Err(why.into()),
     })
@@ -966,7 +961,8 @@ pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String
         let fields = names
             .iter()
             .enumerate()
-            .map(|(i, &name)| (name, plan.source_params[start + i].ty));
+            .filter(|(_, name)| plan.fetch_body_carries(f, name))
+            .map(|(i, &name)| (i, (name, plan.source_params[start + i].ty)));
         encode_object(plan, fields, "args", 0)?
     };
     let body = if matches!(body_kind, Carrier::GraphqlBody) {
@@ -1043,8 +1039,8 @@ fn state<'a>(plan: &'a Plan, index: u32) -> Checked<&'a exact_plan::SlotsRow> {
             }
             LoadResource => slot.owner.is_some() || slot.late,
             LoadItem | LoadBound | LoadIndex => slot.owner.is_some(),
-            StoreSlot | Refresh | Send | Command | NativeProps | PendingMutation
-            | FailedMutation | FailureMutation => false,
+            // A validated arithmetic body can read only the arguments checked here.
+            CallFn => true,
             Call => exact_plan::Stdlib::from_wire(i.args[0] as u8).is_some_and(|f| {
                 matches!(
                     crate::expr::function(f),
@@ -1180,7 +1176,7 @@ pub(crate) fn resource(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<S
     )
 }
 pub(crate) fn value(v: &exact_plan::Value) -> Checked<String> {
-    super::script_value::<true>(v)
+    super::js_value::script_value::<true>(v)
 }
 
 /// A standalone read with a state-dependent argument has one stable member.

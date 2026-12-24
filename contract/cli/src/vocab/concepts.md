@@ -499,13 +499,12 @@ More: docs/recipes/persisted-setting.md
 ## swipe: a list row's swipe actions
 names: delete, swipe-actions, swipeActions, swipe-to-delete, swipeleft, swipeContent, swipeLeading, swipeTrailing, swipe actions
 
-`delete=action` on a list row is its swipe to delete: a red Delete beside the row, which a
-full swipe performs. On iOS it is UIKit's own swipe action; on the web and the Mac the row
-scrolls to show it. `disabled` beside it keeps that row from deleting, and the row still
-opens. The swipe deletes without asking, as iOS does where a deletion is routine or
-recoverable (Mail, Notes, Reminders); an irreversible loss confirms, as a detail screen's
-Delete or a bulk clear does, its action opening an alert (`contract vocab confirm`). In tests, `tap "item-Milk-delete"` presses it (the row's `testId` and
-`-delete`).
+`delete=action` adds a red Delete button beside a list row. On iOS a full
+swipe on a grouped row runs the action. Set `disabled=true` beside `delete=`
+to disable deletion while keeping the row available. If the action needs
+confirmation, open an alert in the handler (`contract vocab confirm`).
+In tests, `tap "item-Milk-delete"` presses the generated button. Its test
+identifier is the row's `testId` followed by `-delete`.
 
 ```contract
 component App
@@ -528,44 +527,35 @@ component App
   finger and the one action runs when it lifts past 64 points, with no button revealed
   (a message's swipe to reply; `contract vocab swipeleft`). A row that shows Delete is
   `delete=`.
-- Other actions than Delete (Pin, Flag, a leading action, several) are the long form: a
-  horizontal snap `scroll` laid out as a row (`display="flex"`), naming its content
-  (`swipeContent`) and its actions (`swipeTrailing`, `swipeLeading`: buttons' `id`s, inside
-  the scroll after the content), each button with a `press` and a name. Or put them in the
-  long-press menu (`contract vocab menu`). A Delete that the platform draws is `delete=`,
-  not the long form; the long form is for a Delete you paint (below) or word otherwise, a
-  handler that reads the press's event (`delete=` passes none), or a scroll you drive.
+
+On iOS and macOS, name the actions on each edge of a horizontal snap
+scroll. Give the content and each button a distinct literal `id` inside
+the row. You can reuse those names in the next row. Each group lists
+the outermost button first. The edges follow the row's writing direction.
 
 ```contract
-component App
-  state items = ["Milk", "Eggs"]
-  state pinned = ""
-  action pin(item: string)
-    pinned = item
-  view
-    list listStyle="inset-grouped" flex=1
-      section
-        for i in items key=i
-          scroll swipeContent="row" swipeTrailing="pin" display="flex" padding-right=0
-            overflow-x="scroll" overflow-y="hidden" scrollbar-width="none" scroll-snap-type="x mandatory"
-            row id="row" width="100%" flex-shrink=0 scroll-snap-align="start" padding-right=16
-              box-sizing="border-box"
-              text i
-            button id="pin" press=pin(i) aria-label="Pin" flex-shrink=0
-              scroll-snap-align="start"
-              image "symbol:pin"
+component App:
+  state result = "Word"
+  action choose(name: string):
+    result = name
+  view:
+    list listStyle="inset-grouped" flex=1:
+      section:
+        scroll swipeContent="row"
+          swipeLeading=SwipeActions(ids=["pin"], allowsFullSwipe=true)
+          swipeTrailing=SwipeActions(ids=["reset", "delete"], allowsFullSwipe=false)
+          row id="row" width="100%" flex-shrink=0 scroll-snap-align="start":
+            text result
+          button "Pin" id="pin" press=choose("Pinned") flex-shrink=0
+          button "Reset" id="reset" press=choose("Reset") flex-shrink=0
+          button "Delete" id="delete" press=choose("Deleted") flex-shrink=0
 ```
 
-- An action is UIKit's grey unless you colour it: `accent-color` on its button (Flag's
-  `-exact-system-orange`, Archive's `-exact-system-indigo`; `destructive=true` is red). Its
-  visible text is the label UIKit draws under the glyph: `image` then `text "Flag"` shows
-  both, as Mail does; an image with only `aria-label` shows no label.
-- UIKit draws its swipe actions itself (rounded on iOS 26 and later), whatever you paint.
-  To keep painted actions (flush 76-point rectangles of your own colours), write
-  `appearance="none"` on every control the row names: on iOS the row then swipes by its own
-  scroll, as on the web, and keeps the swipe's behaviours: one row open at a time, a full
-  swipe (past half the row) presses the outermost action, and VoiceOver reads each action as
-  a custom action of the row's content.
+A full swipe on the leading edge presses Pin. A swipe on the trailing
+edge reveals both buttons and waits for a choice. Omitting `allowsFullSwipe`
+also waits for a choice. A string such as `swipeTrailing="reset delete"`
+keeps its reveal-only behavior. VoiceOver offers each enabled button as a
+custom action on the content.
 
 More: docs/recipes/list-rows.md (search, filter, the long-press menu)
 
@@ -573,8 +563,8 @@ More: docs/recipes/list-rows.md (search, filter, the long-press menu)
 names: every, after, timer, interval, setInterval, setTimeout, debounce
 
 `every(ms, action)` repeats, `after(ms, action)` fires once and `every(frame, action)`
-ticks each display frame. The action takes no parameters. Use literal milliseconds
-except for a gated or keyed `after`. `mount` starts at launch, `when cond` runs while
+ticks each frame. The action takes no parameters. Use literal milliseconds except
+for a gated or keyed `after`. `mount` starts at launch, `when cond` runs while
 `cond` holds and `key=x` restarts the task when `x` changes.
 
 ```contract
@@ -590,10 +580,10 @@ component App
 
 - Store `performanceNow()` in state. A derive does not update as time passes.
   Missed ticks fire once on resume. In tests, advance time with `clock +N`.
-- Each child use gets its own timer. Changing the key in `Card(id=selected) key=selected`
-  restarts the child's state and timers together. An `if` or view `match` arm stops
-  an unkeyed child's timer while hidden and keeps its state. In a `for` row, an optional
-  `match` arm, a tab panel or a route screen, keep the task in the root.
+- Each child use gets its own timer. A new key in `Card() key=x` restarts the child's
+  state and timers. An `if` or view `match` arm stops an unkeyed child's timer while
+  hidden and keeps its state. In a `for` row, an optional `match` arm, a tab panel or
+  a route screen, keep the task in the root.
 
 More: docs/recipes/timers.md, docs/recipes/timer-in-a-component.md
 
@@ -838,22 +828,16 @@ component App
 - A settled record has every field. Use `T?` for a field whose value can be absent.
 
 ## props: a component's inputs, and its children
-names: prop, children, slot, inject, provide, component
+names: prop, children, slot, component
 
 A child `component` declares `props` as indented `name: type` lines (a type `action` takes a
-handler) and is used with named arguments, `Tag(label="Tea", pick=choose("Tea"))`. The root is
-the file's first component. A `slot` line in a child (after its `props`) and `children` in its view place the nodes
-the caller indents under the use, as `Card` does. Props are read-only.
+handler) and is used with named arguments, as `Tag` is. The root is the file's first component.
+A `slot` line after a child's `props`, with `children` in its view, places the nodes the caller
+indents under the use. Props are read-only.
 
-A `slot:` block can list bindings such as `groupValue = current` and `groupSelect = select`
-for matching `inject:` declarations in the default fill. Write the action parameter types
-in the group. A plain `slot` keeps only the caller's providers. A slot cannot replace a
-provider or a different component's slot binding. Nested uses of the same group read the
-nearest group.
-
-In `Card(id=selected) key=selected`, the suffix gives the child a string, finite number or
-Boolean key. Changing the key starts the child and its descendants with fresh state.
-Changing only a prop keeps their state. A `key` inside the parentheses is a prop.
+`inject` shares values with those nodes. In `Card(id=x) key=x`, the suffix is the child's key,
+a string, finite number or Boolean. A new key starts the child and its descendants with fresh
+state; a new prop does not.
 
 ```contract
 component App
@@ -861,18 +845,18 @@ component App
   action choose(t: string)
     chosen = t
   view
-    column gap=8
+    column
       Card(title="Drinks")
         Tag(label="Tea", pick=choose("Tea"))
-      text chosen testId="chosen"
+      text chosen
 
 component Card
   props
     title: string
   slot
   view
-    column gap=4
-      text title font-weight=600
+    column
+      text title
       children
 
 component Tag
@@ -880,11 +864,50 @@ component Tag
     label: string
     pick: action
   view
-    button press=pick testId=`tag-${label}`
+    button press=pick
       text label
 ```
 
-- Pass results of root tasks, mutations and resources to children as props.
+- Pass results of root tasks, mutations and resources as props.
+
+## inject: values and actions a component shares with the components inside it
+names: provide
+
+A component's `provide:` answers the `inject:` of every component its own view uses. To reach
+the items its caller writes in the default slot, it lists the bindings in a `slot:` block. Give
+an action its parameter types in the group and in the `inject:`.
+
+```contract
+component App
+  view
+    Group()
+      Item(label="Tea")
+      Item(label="Milk")
+
+component Group
+  state current = "Tea"
+  action select(t: string)
+    current = t
+  slot
+    groupValue = current
+    groupSelect = select
+  view
+    row
+      children
+
+component Item
+  props
+    label: string
+  inject
+    groupValue: string
+    groupSelect: action(string)
+  view
+    button aria-pressed=(groupValue == label) press=groupSelect(label)
+      text label
+```
+
+- A plain `slot` keeps only the caller's providers. A slot cannot replace a provider or a
+  different component's slot binding. Nested uses of the same group read the nearest group.
 
 ## derive: a value computed from state
 names: computed, memo, useMemo, selector, getter
@@ -1187,10 +1210,11 @@ component App
 
 More: docs/recipes/tabs.md
 
-## menubar: adding commands to the Mac menu bar
+## menubar: adding commands to the Mac and iPad menu bars
 names: -exact-menu, -exact-menu-remove, -exact-menu-keys
 
-Use `-exact-menu` on a button to place a command in the key window's Mac menu bar.
+Use `-exact-menu` on a button to place a command in the menu bar on macOS and
+iPadOS 26 or later. The front window supplies the button and its state.
 Choose `app`, `about`, `file`, `edit`, `view`, `go`, `window` or `help`. Use
 `none` to keep a shortcut without a menu item. A custom menu takes its literal
 title from `-exact-menu="menu(Move To…)"`. Custom menus appear before Window
@@ -1199,13 +1223,35 @@ in order of first use. Items follow document order. A button with
 The first item never gets a leading separator. Use standard ids for standard
 menus and keep parentheses and surrounding whitespace out of custom titles.
 
+For one command shared by two panes, give each pane a stable ID. On macOS
+and web, `column focusin=enter(paneId) focusout=leave(paneId):` observes
+focus on its rows with `tabindex=0` and on its controls. Set `active` on
+entry and clear it on exit only if it still names that pane. A move between
+children sends both events. In the window, declare one
+`button "Duplicate" -exact-menu="edit" aria-keyshortcuts="Meta+D" disabled=(!canDuplicate) press=duplicate(active)`.
+Derive `canDuplicate` from the active selection alone. A read-only note
+disables Duplicate even when a writable folder remains selected. On hosts
+without row focus events, select the pane explicitly with `press`. On iOS,
+Android and Linux a listener on a group that contains both fields and
+buttons receives events from its fields only. Put a listener on each
+pane for a separate check of its targets. Windows rejects both events.
+
 The button's accessible label or text names its item. A shortcut is optional.
-The first valid `aria-keyshortcuts` chord appears beside the item. A text editor
-keeps ordinary typing and undo or redo. A disabled or inert button cannot run.
+The first available `aria-keyshortcuts` chord appears beside the item. On Mac,
+a text editor keeps ordinary typing and undo or redo. A disabled or inert button
+cannot run.
 A true `aria-selected`, `aria-pressed` or `aria-checked` checks the item.
-The placement also accepts `dock` beside a menu id or alone. A `status` hint
-must stand alone (`lower-menu-status`, LLP 1133.025). Other hosts keep the ordinary button
-and ignore the hint. The agent taps the button. A root
+On iPad, `button "Grade" -exact-menu="menu(Study)" disabled=(!revealed) press=grade`
+keeps Grade dimmed in Study until Reveal enables it. Add
+`aria-keyshortcuts="Meta+Shift+K"` for ⇧⌘K. Additional available chords work from the
+keyboard without adding menu items. The system keeps its shortcuts.
+When Find Next owns ⌘G, Grade with `aria-keyshortcuts="Meta+G"` has no key
+equivalent. Earlier UIKit, iPhone and web keep the ordinary button and any
+supported shortcut.
+
+On Mac, the placement also accepts `dock` beside a menu id or alone. A `status` hint
+must stand alone (`lower-menu-status`, LLP 1133.025). iPad ignores these hints.
+The agent taps the button. On Mac a root
 `-exact-menu-remove="show-tab-bar autofill close-all"` removes selected
 standard items and their menu equivalents. The fixed ids are `close-all`, `autofill`, `show-tab-bar`, `show-all-tabs`, `enter-full-screen`,
 `minimize`, `zoom`, `bring-all-to-front`, `show-previous-tab`, `show-next-tab`,

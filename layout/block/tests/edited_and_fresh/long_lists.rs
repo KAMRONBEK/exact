@@ -475,3 +475,19 @@ fn an_item_overflows_a_long_list_that_ends_earlier_after_an_edit() {
     ];
     assert_fresh(root, &edits);
 }
+
+/// Items of a column that share their last baseline share its start edge too, also one added later.
+/// Chromium and Firefox place the added item at 280.
+#[test]
+fn an_item_added_to_a_column_shares_the_last_baseline() {
+    let last = |s| BoxStyle {
+        align_self: AlignSelf::LastBaseline,
+        ..s
+    };
+    let item = node(last(sized(px(40.), px(16.))), vec![]);
+    let root = node(
+        style(Display::Block),
+        vec![node(flex(FlexDirection::Column), vec![item])],
+    );
+    assert_fresh(root, &[Edit::Add(1, last(style(Display::Block)))]);
+}

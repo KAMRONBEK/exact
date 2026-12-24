@@ -89,6 +89,12 @@ fn top_function(text: &str) -> Option<String> {
     }
 }
 
+/// The CSS math function at the start of a length or template prefix.
+pub fn math_function(text: &str) -> Option<&'static str> {
+    let name = top_function(text)?;
+    FUNCTIONS.into_iter().find(|f| *f == name)
+}
+
 /// Whether a length text is a math function or `env()` at its top, so a
 /// refusal of it says why.
 pub(crate) fn names_math(text: &str) -> bool {
@@ -145,6 +151,15 @@ pub(crate) fn font_length(text: &str, id: crate::StyleId) -> Option<super::Compa
     font_tree(text, id, None).map(super::Comparison::intern)
 }
 
+/// Parse the complete box calculation so the live pixel token participates in
+/// dimensional checks and keeps its position through simplification.
+pub fn box_template(prefix: &str, suffix: &str) -> Option<Node> {
+    let text = format!("{prefix}0{suffix}");
+    let tree = parse_tree(&text, true, Mode::Owner, Some(prefix.len())).ok()?;
+    tree.any(&|n| matches!(n, Node::Env(EnvTerm::InputPx)))
+        .then(|| super::simplify::simplify(tree))
+}
+
 /// Parse a font size around one interpolated CSS number. Only a complete
 /// pixel token at the join can supply the input. Keep it live through folding.
 pub fn font_size_template(prefix: &str, suffix: &str) -> Option<Node> {
@@ -155,10 +170,8 @@ pub fn font_size_template(prefix: &str, suffix: &str) -> Option<Node> {
 }
 
 fn font_tree(text: &str, id: crate::StyleId, input: Option<usize>) -> Option<Node> {
-    if !top_function(text).is_some_and(|name| FUNCTIONS.contains(&name.as_str())) {
-        return None;
-    }
-    let tree = calculation(text, true, Mode::Font(input)).ok()?;
+    math_function(text)?;
+    let tree = parse_tree(text, true, Mode::Font, input).ok()?;
     tree.font_operands(id)
         .then(|| super::simplify::simplify(tree))
 }
@@ -189,7 +202,7 @@ pub(super) fn tree(text: &str) -> Option<Node> {
 enum Mode {
     Length,
     Grid,
-    Font(Option<usize>),
+    Font,
     Owner,
     WithoutKeyboard,
 }
@@ -207,9 +220,14 @@ pub(super) fn owner_tree(text: &str, bind_keyboard: bool) -> Option<Node> {
 
 /// One math function or `env()`, the whole of `text`, as a length's tree.
 fn calculation(text: &str, limited: bool, mode: Mode) -> Result<Node, Fail> {
+    parse_tree(text, limited, mode, None)
+}
+
+fn parse_tree(text: &str, limited: bool, mode: Mode, pixel: Option<usize>) -> Result<Node, Fail> {
     let mut input = ParserInput::new(text);
     let mut p = Parser::new(&mut input);
     let mut calc = Calc {
+        pixel,
         values: 0,
         limited,
         mode,
@@ -225,7 +243,7 @@ fn calculation(text: &str, limited: bool, mode: Mode) -> Result<Node, Fail> {
     if ty != Ty::Length {
         return Err(Fail::Why(refusal::UNITLESS));
     }
-    if matches!(mode, Mode::Owner | Mode::WithoutKeyboard) && !calc.owner_read {
+    if matches!(mode, Mode::Owner | Mode::WithoutKeyboard) && !calc.owner_read && pixel.is_none() {
         return Err(Fail::Why(refusal::VAR));
     }
     Ok(node)
@@ -255,6 +273,7 @@ struct Calc {
     values: usize,
     limited: bool,
     mode: Mode,
+    pixel: Option<usize>,
     owner_read: bool,
     /// The comparisons open around the token being read: a wrong `env()`
     /// inside one says why as the comparison's refusal.
@@ -370,7 +389,7 @@ impl Calc {
         {
             return why(p, "grid calculations take only px, rem and %");
         }
-        if matches!(self.mode, Mode::Font(_))
+        if matches!(self.mode, Mode::Font)
             && matches!(&token, Token::Dimension { unit, .. }
             if unit.eq_ignore_ascii_case("ch") || unit.eq_ignore_ascii_case("lh"))
         {
@@ -416,9 +435,7 @@ impl Calc {
             }
             Token::Dimension { unit, .. } => {
                 self.count(p)?;
-                if self.mode == Mode::Font(Some(start.byte_index()))
-                    && text.eq_ignore_ascii_case("0px")
-                {
+                if self.pixel == Some(start.byte_index()) && text.eq_ignore_ascii_case("0px") {
                     return Ok((Node::Env(EnvTerm::InputPx), Ty::Length));
                 }
                 let n = number_of(text);

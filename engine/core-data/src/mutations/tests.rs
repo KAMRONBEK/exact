@@ -103,7 +103,7 @@ fn check_release_and_retirement<const CALLS: bool>() {
     )]
     .into();
     let book: &mut dyn Book = &mut data;
-    let effects: MutationEffects = changes.into();
+    let effects = MutationEffects::from_changes::<0, 0>(changes);
     assert_eq!(effects.refresh, [0; 5]);
     let prepared = core
         .turn(|t| book.prepare(plan, t, questions, Some(effects), &|_| unreachable!()))

@@ -792,15 +792,9 @@ impl CoreLayoutDriver {
                 // Only padding gained from this extension has already
                 // reduced the original border-box shrink weight.
                 if main && border && credit > 0 && by[i] > 0 {
-                    if let exact_core::style_ir::StyleValue::Math(id) = authored.padding[i] {
+                    if let Some(input) = authored.padding[i].math_input() {
                         let original = self
-                            .resolve_before_extension(
-                                (id, 0.),
-                                false,
-                                LengthValue::Px(0.),
-                                None,
-                                by,
-                            )?
+                            .resolve_before_extension(input, false, LengthValue::Px(0.), None, by)?
                             .0;
                         let previous = raw_px(original, self.job.tree().calc_table())?;
                         fixed -= (credit - previous).clamp(0, by[i]);

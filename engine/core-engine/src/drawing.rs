@@ -671,7 +671,7 @@ where
             {
                 let accent = match accent {
                     ScopeColor::Pair(pair) => Some(pair[usize::from(dark)]),
-                    ScopeColor::Auto => system_accent,
+                    ScopeColor::Auto | ScopeColor::Role(_) => system_accent,
                     ScopeColor::Inherit => None,
                 };
                 TerminalCompanion::neutral_role(

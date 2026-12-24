@@ -177,6 +177,11 @@ impl Snapshot {
         Some(self.sides.tier(node, host, Kind::of(n.kind)?.tier(host, n.flags)))
     }
 
+    /// Whether the node is `display: none`: it and its subtree draw nothing.
+    pub fn display_none(&self, node: u32) -> bool {
+        self.row::<Authored>(node).is_some_and(|(r, _)| r.state & state::DISPLAYNONE != 0)
+    }
+
     /// The accessible name: the authored label, else, for a role named by its content, its
     /// text in reading order. Paragraphs are separated by spaces, inline runs carry their own.
     pub fn name(&self, node: u32) -> Option<String> {
@@ -200,9 +205,9 @@ impl Snapshot {
         let mut in_paragraph = false;
         self.walk_preorder(node, live, &mut |_| {}, &mut |item| {
             let id = item.node.node;
-            if id != node
-                && self.row::<Authored>(id).is_some_and(|(r, _)| r.state & state::HIDDEN != 0)
-            {
+            let hidden =
+                |(r, _): &(Authored, _)| r.state & (state::HIDDEN | state::DISPLAYNONE) != 0;
+            if id != node && self.row::<Authored>(id).is_some_and(hidden) {
                 return false;
             }
             let text = item.node.kind == Kind::Text as u32;

@@ -663,15 +663,36 @@ pub fn grouped_row(b: &BindingsRow) -> bool {
     !b.written && b.is_prop(PropId::GroupedRowSeparator)
 }
 
-// Only delete= generates a trailing action. An authored swipe can use the same id.
-fn generated_delete(b: &BindingsRow) -> bool {
-    !b.written && b.is_prop(PropId::SwipeTrailing)
+pub fn swipe_group(plan: &Plan, b: &BindingsRow) -> Option<u32> {
+    if b.written || !(b.is_prop(PropId::SwipeLeading) || b.is_prop(PropId::SwipeTrailing)) {
+        return None;
+    }
+    // Lowering orders the buttons around the content. A generated Delete
+    // has a single id without a policy and keeps its own release rule.
+    let (policy, ids) = b.direct_text(plan)?.split_once(' ')?;
+    let full = policy == "full";
+    let edge = if b.is_prop(PropId::SwipeLeading) {
+        ((ids.split_whitespace().count() as u32) << 11) | (u32::from(full) << 9)
+    } else {
+        u32::from(full) << 10
+    };
+    Some(256 | edge)
+}
+
+pub fn has_swipe_groups(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| swipe_group(plan, &b).is_some())
+}
+
+fn generated_delete(plan: &Plan, b: &BindingsRow) -> bool {
+    !b.written && b.is_prop(PropId::SwipeTrailing) && swipe_group(plan, b).is_none()
 }
 
 pub fn has_grouped_delete(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {
         let bindings = || node_bindings(plan, &node);
-        bindings().any(|b| generated_delete(&b)) && bindings().any(|b| grouped_row(&b))
+        bindings().any(|b| generated_delete(plan, &b)) && bindings().any(|b| grouped_row(&b))
     })
 }
 
@@ -697,7 +718,7 @@ fn grouped_edges(plan: &Plan, node: &NodesRow, uikit: bool) -> u32 {
     use exact_schema::StyleId::*;
     let mut edges = 1;
     for b in node_bindings(plan, node) {
-        if uikit && generated_delete(&b) {
+        if uikit && generated_delete(plan, &b) {
             edges |= 16;
         } else if b.written {
             edges |= match b.style_id() {
@@ -729,7 +750,9 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
             row.grouped_edges = 8;
         }
         for b in node_bindings(plan, &node) {
-            if grouped_row(&b) {
+            if let Some(edges) = swipe_group(plan, &b) {
+                row.grouped_edges |= edges;
+            } else if grouped_row(&b) {
                 row.grouped_edges |= grouped_edges(plan, &node, uikit);
             } else if host == AdmissionHost::UIKit
                 && !b.written
@@ -1001,6 +1024,8 @@ fn dataset_expression<const PRESENCE: bool>(
             Op::Call => Stdlib::from_wire(id as u8)?.arity(),
             Op::List => id,
             Op::Record => plan.type_(TypesId(id as u32)).fields.len as usize,
+            #[cfg(exact_functions)]
+            Op::CallFn => usize::from(plan.functions.get(id)?.arity),
             op => exact_core_eval::fixed_inputs(op)?,
         };
         let start = stack.len().checked_sub(pop)?;

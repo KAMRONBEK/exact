@@ -6,6 +6,10 @@ version.workspace = true
 license.workspace = true
 publish = false
 
+[lib]
+# The crate has no doc tests; its checks are its unit and integration tests.
+doctest = false
+
 [dependencies]
 exact-op = { path = "../../cli/op" }
 contract = { path = "../../contract/cli" }

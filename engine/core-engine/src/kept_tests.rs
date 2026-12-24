@@ -1156,3 +1156,7 @@ component App:
         );
     }
 }
+
+#[cfg(exact_native)]
+#[path = "../tests/support/archive_tests.rs"]
+mod archive;

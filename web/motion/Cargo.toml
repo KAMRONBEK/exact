@@ -14,5 +14,8 @@ publish = false
 name = "exact_web_motion"
 crate-type = ["rlib"]
 
+[features]
+tap-position = []
+
 [dependencies]
 exact-motion = { path = "../../motion" }

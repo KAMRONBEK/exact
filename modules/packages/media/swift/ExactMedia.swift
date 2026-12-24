@@ -1,9 +1,5 @@
-// Native Apple (iOS/macOS) audio-slice session adapter for `@exact/media`
-// (LLP 1209.003 D1 row 9, LLP 1172.008 E2/E3/E7/E12, LLP 1172.008.000 §3.5).
-// Conforms directly to generated `ExactMediaAudioSlice` with zero camera types linked (P9),
-// zero `@MainActor` on `ExecutionAffinity::Pool` methods, `AVAudioSession` holders counted by
-// the process's `ExactMediaAudioSessions` and serialized with activation, bounded duration, rollback on
-// start failure, and guaranteed audio-session teardown + temp-file unlink in `destroy(sessionId:)` and `deinit`.
+// Voice notes and movies share audio-session ownership and temporary file leases.
+// The voice adapter can compile without any camera or movie types (LLP 1172.008 E11).
 
 import ExactModules
 import Foundation
@@ -75,8 +71,7 @@ public final class ExactMediaAudioSessions: Sendable {
   }
 }
 
-/// Session-scoped Apple voice-note audio capture adapter conforming to `ExactMediaAudioSlice`.
-public final class ExactMediaSession: ExactMediaAudioSlice, Sendable {
+public final class ExactMediaSession: Sendable {
   public let packageId: String = "@exact/media"
   public let sliceName: String = "audio"
   public static let maxRecordingDurationMs: Int64 = 10 * 60 * 1000
@@ -222,11 +217,7 @@ public final class ExactMediaSession: ExactMediaAudioSlice, Sendable {
     teardownInternal()
   }
 
-  public func startAudioRecording(
-    context _: CallContext,
-    args: ExactMedia_StartAudioRecordingArgs
-  ) async throws {
-    try args.validate()
+  func startAudioRecording() async throws {
     #if os(tvOS)
       try lock.withLock { try $0.ensureAlive() }
       throw ModuleCallError.declaredRefusal(
@@ -280,12 +271,8 @@ public final class ExactMediaSession: ExactMediaAudioSlice, Sendable {
     #endif
   }
 
-  public func stopAudioRecording(
-    context _: CallContext,
-    args: ExactMedia_StopAudioRecordingArgs
-  ) async throws -> RecordingOutput {
+  func stopAudioRecording() async throws -> RecordingOutput {
     try lock.withLock { try $0.ensureAlive() }
-    try args.validate()
     #if canImport(AVFoundation) && !os(tvOS)
       let recording = try lock.withLock { st -> Take in
         if st.starting != nil {
@@ -315,6 +302,8 @@ public final class ExactMediaSession: ExactMediaAudioSlice, Sendable {
   }
 
   #if canImport(AVFoundation) && !os(tvOS)
+    var recording: Bool { lock.withLock { $0.starting != nil || $0.recording != nil } }
+
     func withRecorder<T: Sendable>(_ read: @Sendable (AVAudioRecorder) -> T) -> T? {
       lock.withLock { $0.recording }?.read(read)
     }
@@ -335,10 +324,7 @@ public final class ExactMediaSession: ExactMediaAudioSlice, Sendable {
           let lease: String? = nil
         #endif
         let result = Self.recordedOutput(durationMs: duration, file: file, path: lease)
-        try lock.withLock { st in
-          guard !st.destroyed, !Task.isCancelled else { throw CancellationError() }
-          st.tempFiles[path] = file
-        }
+        try publish(file, as: path)
         return result
       } catch {
         try? FileManager.default.removeItem(at: file)
@@ -394,6 +380,13 @@ public final class ExactMediaSession: ExactMediaAudioSlice, Sendable {
       offset += Int(size)
     }
     return types
+  }
+
+  func publish(_ file: URL, as path: String) throws {
+    try lock.withLock { st in
+      guard !st.destroyed, !Task.isCancelled else { throw CancellationError() }
+      st.tempFiles[path] = file
+    }
   }
 
   private func file(_ path: String) throws -> URL {

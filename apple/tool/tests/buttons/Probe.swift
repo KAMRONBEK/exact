@@ -85,6 +85,11 @@ struct Probe {
       ("שלום", false), ("á", false), ("a\u{0301}", false), ("Save العربية", true),
       ("Save العربية", false), ("こんにちは世界のみなさん今日は", false), ("Add a little", false),
     ]
+    let bordered =
+      captions + [
+        ("Reveal character", false), ("Hide", false),
+        ("Afficher le caractère", false), ("Masquer", false),
+      ]
     let container = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 900))
     container.isHidden = false
     var checks = 0
@@ -101,7 +106,7 @@ struct Probe {
       ])
       let symbol = UIImage(systemName: "star.fill", compatibleWith: traits)!
       let before = captures.value
-      let parts = captions.flatMap { $0.0.components(separatedBy: " ") }.filter { !$0.isEmpty }
+      let parts = bordered.flatMap { $0.0.components(separatedBy: " ") }.filter { !$0.isEmpty }
       let titles = Dictionary(uniqueKeysWithValues: faces.map { ($0, parts) })
       let snapshot = ButtonSnapshot(faces: titles, traits: traits, symbols: ["star": symbol])!
       precondition(captures.value == before + faces.count)
@@ -113,7 +118,8 @@ struct Probe {
         snapshot.measure(ButtonFace(style: 1, size: 1), title: "Unknown", symbol: .zero, width: -1)
           == nil)
       for face in faces {
-        for (text, image) in captions {
+        let samples = face.style == 6 ? bordered : captions
+        for (text, image) in samples {
           let dimensions = image ? symbol.size : .zero
           let natural = await worker(snapshot, face, text, dimensions, -1)
           let minimum = await worker(snapshot, face, text, dimensions, 0)

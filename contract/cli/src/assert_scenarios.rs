@@ -879,6 +879,7 @@ fn build_wrapper_file(
     let mut host = wrapper.components[target_idx].clone();
     host.name = format!("__AssertHost_{}", target_ref.name);
     let orig_props = std::mem::take(&mut host.props);
+    host.binding = None;
     host.slot = false;
     host.unnamed_slot = false;
     host.persist.clear();

@@ -20,10 +20,10 @@ internal object VideoPlaybackTest {
     private const val CONTROLS = 1 shl 5
 
     private class Clip(beforeShown: Clip.() -> Unit = { row(PAUSED) }) {
-        private val scene = SceneState()
+        val scene = SceneState()
         val context = Context().apply { resources.displayMetrics.density = 1f }
         val layout = FrameLayout(context)
-        private val canvas = ExactCanvasView(context).apply { setSizeForTest(200, 200) }
+        val canvas = ExactCanvasView(context).apply { setSizeForTest(200, 200) }
         val host = ExactVideoHost(context, layout, scene, canvas) { it }
         lateinit var player: MediaPlayer
             private set
@@ -83,11 +83,22 @@ internal object VideoPlaybackTest {
         replayFromTheEnd()
         beforePreparation()
         fromTheAppsFolders()
+        insideAList()
         if (ExactVideoControls.ENABLED) {
             fromTheControls()
             levelsFromTheControls()
         }
         println("VideoPlaybackTest passed")
+    }
+
+    /** A picture behind the canvas cannot stretch, so its list stays still while it shows one. */
+    private fun insideAList() {
+        val clip = Clip()
+        clip.scene.nodes.getValue(1).parentId = 2
+        clip.scene.nodes[2] = SceneNode(2).apply { children = intArrayOf(1) }
+        val still = clip.canvas.edges.behind.single()
+        check(still(2) && !still(3)) { "the list that shows the video, and no other, stays still" }
+        clip.leaveAndReturn { check(!still(2)) { "a list whose video is off screen stretches" } }
     }
 
     private fun whilePaused() {

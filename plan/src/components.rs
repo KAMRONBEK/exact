@@ -157,9 +157,32 @@ impl Plan {
         self.takes_event_record(super::EventKind::Press, 0)
     }
 
+    /// Whether the host needs to project recognized taps into local coordinates.
+    pub fn uses_tap_positions(&self) -> bool {
+        self.takes_event_record(super::EventKind::Dblclick, 0)
+    }
+
+    /// Whether this handler needs the position after its callers bind their arguments.
+    pub fn takes_tap_position(&self, handler: &super::HandlersRow) -> bool {
+        handler.event == super::EventKind::Dblclick
+            && self.takes_record(core::iter::once(handler), 0, |_| true)
+    }
+
     /// Follow action props through component uses, counting the event's scalar arguments.
     /// Only the shortest bound prefix for each action can expose a trailing parameter.
     pub fn takes_event_record(&self, event: super::EventKind, scalars: u32) -> bool {
+        let handlers = self.handlers.iter().filter(|h| h.event == event);
+        self.takes_record(handlers, scalars, |_| true)
+    }
+
+    /// Whether one of these handlers supplies a trailing record to a selected action.
+    pub fn takes_record<'a>(
+        &self,
+        mut handlers: impl Iterator<Item = &'a super::HandlersRow>,
+        scalars: u32,
+        selected: impl Fn(super::ActionsId) -> bool,
+    ) -> bool {
+        let takes = |action, bound| self.action(action).params.len > bound && selected(action);
         let mut min_prop = u32::MAX;
         let mut max_prop = 0u32;
         for df in self.component_def_frames.iter() {
@@ -169,10 +192,7 @@ impl Plan {
             }
         }
         if min_prop >= max_prop {
-            return self.handlers.iter().any(|h| {
-                h.event == event
-                    && self.action(h.action).params.len > h.args.len.saturating_add(scalars)
-            });
+            return handlers.any(|h| takes(h.action, h.args.len.saturating_add(scalars)));
         }
         const INLINE: usize = 32;
         let mut pending: SmallStack<(u32, u32, u32, u32), INLINE> = SmallStack::default();
@@ -181,14 +201,11 @@ impl Plan {
                 .then(|| self.component_action_prop(a))
                 .flatten()
         };
-        for h in self.handlers.iter() {
-            if h.event != event {
-                continue;
-            }
+        for h in handlers {
             let bound = h.args.len.saturating_add(scalars);
             if let Some((def, slot)) = prop_of(h.action) {
                 pending.push((h.action.0, def.0, slot, bound));
-            } else if self.action(h.action).params.len > bound {
+            } else if takes(h.action, bound) {
                 return true;
             }
         }
@@ -226,7 +243,7 @@ impl Plan {
                         let next_bound = bound.saturating_add(arg.curried.len);
                         if let Some((next_def, next_slot)) = prop_of(arg.target) {
                             pending.push((arg.target.0, next_def.0, next_slot, next_bound));
-                        } else if self.action(arg.target).params.len > next_bound {
+                        } else if takes(arg.target, next_bound) {
                             return true;
                         }
                     }

@@ -10,7 +10,7 @@ pub(super) fn bundle(
     views: &mut BTreeMap<String, (String, String)>,
     assets: &mut BTreeMap<String, Vec<u8>>,
     grants: &mut BTreeSet<String>,
-) -> Result<(String, bool), String> {
+) -> Result<(String, bool), Refused> {
     let slug = local::slug(pkg)?;
     let schema = local::load(app, pkg, Target::Web)?;
     for grant in &schema.slices[0].grants {
@@ -23,7 +23,8 @@ pub(super) fn bundle(
         .ok_or("missing web provider")?[0];
     let app = app.canonicalize().map_err(|e| e.to_string())?;
     let file = format!("modules/{slug}/{entry}");
-    let tools = crate::app_data::types::required(&app).map_err(|e| format!("{pkg}: {e}"))?;
+    let in_package = |e| Refused::build(e, |e| format!("{pkg}: {e}"));
+    let tools = crate::app_data::types::required(&app).map_err(in_package)?;
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let meta = dir.path().join("graph.json");
     let output = dir.path().join("index.mjs");
@@ -43,12 +44,9 @@ pub(super) fn bundle(
         .arg(format!("--metafile={}", meta.display()))
         .arg(format!("--outfile={}", output.display()))
         .output()
-        .map_err(|e| format!("{pkg}: {e}"))?;
+        .map_err(|e| exact_js_ts_build::cannot_start(tools.bundler(), e))?;
     if !result.status.success() {
-        return Err(format!(
-            "{file}: {}",
-            String::from_utf8_lossy(&result.stderr)
-        ));
+        return Err(format!("{file}: {}", String::from_utf8_lossy(&result.stderr)).into());
     }
     let meta: Value = serde_json::from_slice(&fs::read(meta).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
@@ -59,14 +57,14 @@ pub(super) fn bundle(
     {
         let path = app.join(name).canonicalize().map_err(|e| e.to_string())?;
         if !path.starts_with(&app) {
-            return Err(format!("{file}: dependency {name} is outside the app"));
+            return Err(format!("{file}: dependency {name} is outside the app").into());
         }
     }
     let outputs = meta["outputs"]
         .as_object()
         .ok_or("missing provider output")?;
     if outputs.len() != 1 {
-        return Err(format!("{file}: package styles and assets separately"));
+        return Err(format!("{file}: package styles and assets separately").into());
     }
     let out = outputs.values().next().unwrap();
     let exports = out["exports"]
@@ -82,15 +80,14 @@ pub(super) fn bundle(
             .chain(schema.published_values.iter().map(|op| &op.name))
         {
             if !has(name) {
-                return Err(format!(
-                    "{file}: missing export {} or implementation(context)",
-                    name
-                ));
+                return Err(
+                    format!("{file}: missing export {} or implementation(context)", name).into(),
+                );
             }
         }
     }
     if !schema.views.is_empty() && !has("roster") {
-        return Err(format!("{file}: export a roster for the declared views"));
+        return Err(format!("{file}: export a roster for the declared views").into());
     }
     for view in &schema.views {
         if let Some(row) = views.get_mut(&local::view_tag(pkg, &view.name)) {
@@ -103,14 +100,10 @@ pub(super) fn bundle(
     if !parsed.module_record.requested_modules.is_empty()
         || !parsed.module_record.dynamic_imports.is_empty()
     {
-        return Err(format!(
-            "{file}: use static paths to bundle every imported dependency"
-        ));
+        return Err(format!("{file}: use static paths to bundle every imported dependency").into());
     }
     if has("__exact") {
-        return Err(format!(
-            "{file}: __exact is reserved for generated bindings"
-        ));
+        return Err(format!("{file}: __exact is reserved for generated bindings").into());
     }
     let api = provider_api(&schema);
     let bytes = format!("{bytes}\nexport const __exact = {api};\n");

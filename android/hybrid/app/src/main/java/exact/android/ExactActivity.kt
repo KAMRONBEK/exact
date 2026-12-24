@@ -567,8 +567,8 @@ open class ExactActivity : HapticActivity() {
 
     private fun dispatchPressOnOwner(rev: Long, node: Int, gen: Int) {
         checkInputFrame()
-        if (DATE_PICKERS) {
-            val handled = scene.showPicker(this, node, gen, darkMode) { value ->
+        if (DATE_PICKERS || SELECT_MENUS) {
+            val commit = { value: String ->
                 checkInputFrame()
                 owner.execute {
                     val h = sessionHandle
@@ -577,7 +577,11 @@ open class ExactActivity : HapticActivity() {
                     drainOwner()
                 }
             }
-            if (handled) return
+            if (DATE_PICKERS && scene.showPicker(this, node, gen, darkMode, commit)) return
+            if (SELECT_MENUS) {
+                val canvas = scene.nodes[node]?.let(dialogHost::sheetCanvasFor) ?: canvasView
+                if (scene.showMenu(this, node, gen, darkMode, canvas, commit)) return
+            }
         }
         owner.execute {
             val h = sessionHandle; if (h == 0L) return@execute
@@ -622,6 +626,11 @@ open class ExactActivity : HapticActivity() {
         owner.execute {
             val h = sessionHandle
             if (h != 0L) {
+                if (PRESS_DETAIL && pointerPress(wireKind, payload)) {
+                    externalLink.dispatchPress(this, appHandle, h, rev, node, gen, nowMs(), payload)
+                    drainOwner()
+                    return@execute
+                }
                 val ok = Native.nativeEvent(h, rev, node, gen, wireKind, payload, nowMs())
                 if (wireKind == 17 && !ok) postOwnerResult { targetCanvas.rejectReorderHold() }
                 if (settled != null && (ok || wireKind == HEIGHT_HANDLE)) {
@@ -932,6 +941,8 @@ open class ExactActivity : HapticActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        // Its button moves.
+        if (SELECT_MENUS) scene.dismissMenu()
         updateRefreshRate(displayChanged = true)
         windowInsets.resample()
         requestTheme(isNightMode(newConfig), themeState.updateFrom(this))
@@ -1386,6 +1397,7 @@ open class ExactActivity : HapticActivity() {
         }
         presentations.removeCallbacks(restOwner)
         if (DATE_PICKERS) scene.dismissPicker()
+        if (SELECT_MENUS) scene.dismissMenu()
         scene.layoutMotion.clear()
         deadlineWake.onDestroy()
         if (EXACT_WALL_CLOCK) wallClock?.onDestroy()

@@ -69,18 +69,16 @@ pub(crate) fn no_delivery_routed(plan: &Plan, development: bool, cold: bool) -> 
         && plan.timers.is_empty()
         && !crate::commands::enabled(plan)
         && !plan.facts.drawings.enabled()
-        && !crate::resource::sources::platforms(plan)
         && !crate::window_mode::enabled(plan)
 }
 
 /// True when the cold view of `plan` (under `plan.facts.route_arms`) carries at least one
 /// non-navigation interactive handler (press, input, change, submit, etc.).
 pub(crate) fn has_cold_interactive_handlers(plan: &Plan) -> bool {
-    plan.view_nodes().any(|(_, node)| {
-        crate::regions::included(plan, node.parent, node.arm)
-            && plan
-                .events(&node)
-                .any(|event| event != exact_plan::EventKind::Navigate)
+    plan.nodes.iter().any(|node| {
+        plan.events(&node)
+            .any(|event| event != exact_plan::EventKind::Navigate)
+            && crate::regions::included(plan, node.parent, node.arm)
     })
 }
 
@@ -477,7 +475,7 @@ fn needs_boot_url_parse(plan: &Plan) -> bool {
     }
     let mut codes = crate::regions::codes(plan);
     codes.extend(plan.derives.iter().map(|d| d.body));
-    active::walk(plan, codes).iter().any(|i| {
+    plan.any_instruction(codes, |i| {
         i.op == Opcode::Call
             && matches!(
                 Stdlib::from_wire(i.args[0] as u8),

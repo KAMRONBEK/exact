@@ -66,6 +66,7 @@ session_jni!(Java_exact_android_Native_gestureStepPointer(
     leading_edge: JDouble,
     trailing_edge: JDouble,
     hit_nodes: JLongArray,
+    still: JBoolean,
 ) -> JInt, fallback(0) {
     let mut hit_u64 = Vec::new();
     if !hit_nodes.is_null() {
@@ -80,6 +81,7 @@ session_jni!(Java_exact_android_Native_gestureStepPointer(
             hit_u64 = raw.into_iter().map(|n| n as u64).collect();
         }
     }
+    session.set_still(still != 0);
     session.step_pointer(
         pointer_id as u32,
         phase as u32,
@@ -95,7 +97,9 @@ session_jni!(Java_exact_android_Native_gestureStepPointer(
 session_jni!(Java_exact_android_Native_gestureAdvance(
     _env, session: &mut HybridGestureSession,
     now_s: JDouble,
+    still: JBoolean,
 ) -> JInt, fallback(0) {
+    session.set_still(still != 0);
     session.advance(now_s) as JInt
 });
 
@@ -394,3 +398,37 @@ session_jni!(Java_exact_android_Native_gestureSetBoxStyle(
         now,
     ) as JBoolean
 });
+
+#[test]
+fn reduced_motion_reaches_the_session_at_release_and_on_the_next_frame() {
+    for reduce_at_lift in [false, true] {
+        let mut session = HybridGestureSession::new(8.);
+        assert_ne!(session.register_dsl(1, "swipe(both, knee=64)"), 0);
+        for (phase, x, t) in [(0, 0., 0.), (1, 12., 0.01), (1, 52., 0.02)] {
+            session.step_pointer(1, phase, x, 0., t, 100., 100., &[1]);
+        }
+        assert_eq!(session.sample_transform(1, 0.02).0[0], 40.);
+        let handle = (&raw mut session) as JLong;
+        // Neither a lift without a hit chain nor a frame calls back into Java.
+        unsafe {
+            Java_exact_android_Native_gestureStepPointer(
+                ptr::null(),
+                ptr::null_mut(),
+                handle,
+                1,
+                2,
+                52.,
+                0.,
+                0.03,
+                100.,
+                100.,
+                ptr::null_mut(),
+                reduce_at_lift.into(),
+            );
+            assert_eq!(session.sample_transform(1, 0.03).1, !reduce_at_lift);
+            Java_exact_android_Native_gestureAdvance(ptr::null(), ptr::null_mut(), handle, 0.04, 1);
+        }
+        let (pose, active) = session.sample_transform(1, 0.04);
+        assert_eq!((pose[0], active), (0., false));
+    }
+}

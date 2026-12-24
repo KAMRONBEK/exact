@@ -28,6 +28,7 @@ pub(crate) struct Mounted {
         &'static crate::StyleUnit,
         Option<exact_core::keyed::schedule::Interval<exact_plan::NodesId>>,
         bool,
+        Option<crate::StyleColumn>,
     )>,
 }
 pub(crate) trait Operands {
@@ -86,7 +87,7 @@ impl Mounted {
         written: bool,
         value: Literal<'_>,
     ) -> Option<Declaration> {
-        let &(unit, span, check_product) = self.dynamic.as_ref()?;
+        let &(unit, span, check_product, column) = self.dynamic.as_ref()?;
         let row = self.plan.nodes.get(node? as usize)?;
         if !crate::computed::open_style_supported(prop)
             || !crate::regions::in_forest(&self.plan, span, row)
@@ -95,7 +96,11 @@ impl Mounted {
         }
         let (_, binding) = style_binding(&self.plan, row.bindings, prop, written)?;
         if crate::code::Scan::scalar(&self.plan.code_at(binding.expr)).is_some()
-            || (check_product && unit.prepare(&self.plan, &binding, false, None).is_none())
+            || (check_product
+                && prop != StylePropId::LINE_HEIGHT
+                && unit
+                    .prepare(&self.plan, &binding, false, None, column)
+                    .is_none())
         {
             return None;
         }
@@ -104,7 +109,7 @@ impl Mounted {
             Literal::Str(s) => Value::str(s),
             Literal::Bool(b) => Value::Bool(b),
         };
-        (unit.parse)(&self.plan, &binding, &val).or_else(|| {
+        unit.reader(column)(&self.plan, &binding, &val).or_else(|| {
             (prop == StylePropId::LINE_HEIGHT).then_some(())?;
             match (unit.line_height?.open?)(&self.plan, &binding, &val)? {
                 Declaration::Set(v) if unit.missing_environment(prop, v).is_some() => None,
@@ -170,7 +175,7 @@ pub(crate) fn mount_operands(
     let dynamic = stateful
         .then(|| links.regions.and_then(|r| (r.interval)(p)))
         .filter(|span| !p.arms.is_empty() || span.is_some())
-        .map(|span| (unit, span, links.product.is_some()));
+        .map(|span| (unit, span, links.product.is_some(), links.style_column));
     let sheet_headers = links.sheet_headers(p, links.admission_host());
     (paint.is_some() || values.is_some() || dynamic.is_some() || sheet_headers.is_some()).then(
         || {
@@ -306,11 +311,11 @@ pub(crate) fn region_value(
     v: &Value,
     styles: Option<crate::regions::RegionStyles<'_>>,
 ) -> Option<()> {
-    let (unit, read) = styles?;
+    let (unit, read, column) = styles?;
     if read(prop, v, unit.named).is_some() {
         return Some(());
     }
-    match (unit.parse)(p, b, v)? {
+    match unit.reader(column)(p, b, v)? {
         Declaration::Set(value) if unit.missing_environment(prop, value).is_some() => None,
         Declaration::Clear if table_clear(v).is_none() => Some(()),
         Declaration::Clear | Declaration::Set(_) => unit.baked.map(drop),
@@ -400,7 +405,9 @@ pub fn prepare_with<const SELECT: u32>(p: &Plan, links: Links) -> Option<Box<dyn
                 {
                     continue;
                 }
-                if let Some(forms) = crate::guarded_forms::<SELECT>(p, &b, unit.parse) {
+                if let Some(forms) =
+                    crate::guarded_forms::<SELECT>(p, &b, unit.reader(links.style_column))
+                {
                     for (v, d) in forms {
                         let value = match d {
                             Declaration::Clear if table_clear(&v).is_some() => None,
@@ -411,7 +418,10 @@ pub fn prepare_with<const SELECT: u32>(p: &Plan, links: Links) -> Option<Box<dyn
                         };
                         table.store((prop, b.written), &v, value)?;
                     }
-                } else if (links.product.is_some() && unit.prepare(p, &b, false, None).is_none())
+                } else if (links.product.is_some()
+                    && unit
+                        .prepare(p, &b, false, None, links.style_column)
+                        .is_none())
                     || !crate::computed::open_style_supported(prop)
                     || crate::code::guarded_values::<SELECT>(p, &b, |_| Some(())).is_some()
                 {

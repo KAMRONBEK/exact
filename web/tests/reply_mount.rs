@@ -124,3 +124,38 @@ fn publish(root: &Path, name: &str, source: &str, entry: Option<&str>, modes: &[
         .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn conditional_saves_need_a_session_mutation_on_static_web() {
+    let root = tempfile::tempdir().unwrap();
+    let app = SEND.replace(
+        "component App:",
+        r#"component App:
+  state editing = true
+  view:
+    column:
+      if editing:
+        Editor()
+component Editor:"#,
+    );
+    let result = differential::publish(root.path(), "conditional", &app, [], &["release"]);
+    let refusal = result[0]
+        .as_deref()
+        .expect("a save could outlive its editor");
+    assert!(
+        refusal.contains("mutation `saved`") && refusal.contains("session root"),
+        "{refusal}"
+    );
+    let mounted = app.replace("if editing:\n        ", "");
+    publish(root.path(), "mounted", &mounted, None, &["release"]);
+    let explicit = SEND
+        .replace(
+            "  action save:",
+            "  state observing = false\n  action save:\n    observing = true",
+        )
+        .replace(
+            "button press=save",
+            "button disabled=(observing && pending(saved)) press=save",
+        );
+    publish(root.path(), "explicit", &explicit, None, &["release"]);
+}

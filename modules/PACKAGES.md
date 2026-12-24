@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 15 standard packages, named `@exact/<name>`. Their
+Exact includes 16 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -19,11 +19,12 @@ On **iOS, Android, macOS and Linux**, Contract can call
   audio and read the level with [`@exact/media`](#exactmedia).
   On iOS this requires an app without Canvas drawers or `worlds`.
 - Standalone iOS apps without collections, Canvas drawers or `worlds`
-  can also call `scheduleLocal`, `subscribePush` and `unsubscribePush`
+  can also record video with sound through [`@exact/media`](#exactmedia)
+  and call `scheduleLocal`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
 - Standalone macOS apps without collections can also call `scheduleLocal`.
 
-Standalone macOS apps and standalone iOS apps without collections, Canvas drawers or `worlds` can display a [map](#exactmaps) with MapKit.
+Standalone macOS apps and standalone iOS apps without collections, Canvas drawers or `worlds` can display a [map](#exactmaps) with MapKit or [translate text](#exacttranslation) on the device.
 
 For other device features, check the [built-ins](BUILTINS.md) or supply
 an [app-owned module](AUTHORING.md) for each target.
@@ -49,15 +50,17 @@ Check each package's entry for browser requirements.
 | [`@exact/local-auth`](#exactlocal-auth) | Biometric or passcode check | Refused |
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/maps`](#exactmaps) | Pan and zoom a map and read its bounds | Refused |
-| [`@exact/media`](#exactmedia) | Record audio and take photos | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto` |
-| [`@exact/notifications`](#exactnotifications) | Local reminders and iOS push registration | `scheduleLocal` |
+| [`@exact/media`](#exactmedia) | Record audio or video and take photos | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto` |
+| [`@exact/notifications`](#exactnotifications) | Local reminders and push notifications | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
+| [`@exact/translation`](#exacttranslation) | Check and prepare language pairs and translate offline | Refused |
 | [`@exact/webview`](#exactwebview) | Web view storage partitions | Refused |
 
 Contract imports operations, result shapes, the `Map` view from
-`@exact/maps` and the `audioLevel` stream from `@exact/media`.
+`@exact/maps`, the `audioLevel` stream from `@exact/media` and, on the web,
+the `pushEvents` stream from `@exact/notifications`.
 For other standard streams and views, such as `networkChanges` or
 `Viewfinder`, `exact check` reports
 `contract-module-stream-unsupported` or
@@ -227,17 +230,27 @@ isInternetReachable: bool?, saveData: bool }`, where `connection` is
 
 Add `"@exact/in-app-browser"` to `packages` in `app.json`. Call
 `openBrowser` directly from a press with an absolute `http` or `https`
-URL of up to 4096 UTF-8 bytes.
+URL of up to 4096 UTF-8 bytes. Use `send` to receive the result.
+
+On iOS, macOS and Android, use a standalone app without collections.
+On iOS and macOS, omit `worlds` and use a toolchain that includes the
+package's Swift provider. On iOS, omit app-defined Canvas drawers.
+On Android, build without `--host-pack` so the build can include the
+Custom Tabs provider.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `openBrowser` | `url: string` | `BrowserResult` | none |
 
 `BrowserResult` is `{ dismissed: bool }`. On iOS, a Safari sheet opens
-over the calling screen. Android uses the default browser if it supports
-Custom Tabs, or another installed Custom Tabs provider. Closing the sheet
-or tab returns `dismissed: true`.
-Cancelling the call closes the presentation without a reply.
+over the calling screen. Android prefers the default browser if it supports
+Custom Tabs. Otherwise it looks for another browser that handles the URL
+scheme and supports Custom Tabs. Closing the sheet or tab returns
+`dismissed: true`.
+
+Cancelling the call retires the reply. iOS closes the sheet. Android asks
+the system to finish only the activity started for that call. A browser
+that runs the tab in a separate task may keep it open.
 
 On the web, the call opens a new tab and returns `dismissed: true` when
 the tab closes. A site's opener policy can cut the connection earlier.
@@ -341,16 +354,37 @@ them from each settled region, then set them to the starting values.
 
 ### `@exact/media`
 
-Records audio from the microphone and takes photos with the camera. The
-web runs all three operations. Standalone iOS, Android and macOS apps
-can use the two audio operations [where packages run](#where-packages-run).
-All four hosts support the [`audioLevel` stream](#show-a-live-recording-level).
+Records audio from the microphone, takes photos with the camera and
+records video with sound. The web records audio and takes photos.
+Standalone iOS, Android and macOS apps can use the two audio operations
+[where packages run](#where-packages-run). The same iOS apps can use the
+three video operations. All four hosts support the
+[`audioLevel` stream](#show-a-live-recording-level).
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `startAudioRecording` | none | none | `media.microphone` |
 | `stopAudioRecording` | none | `RecordingOutput` | `media.microphone` |
+| `startVideoRecording` | none | none | `media.camera`, `media.microphone` |
+| `setVideoRecordingMuted` | `muted: bool` | none | `media.camera`, `media.microphone` |
+| `stopVideoRecording` | none | `RecordingOutput` | `media.camera`, `media.microphone` |
 | `takePhoto` | none | `string` | `media.camera` |
+
+On iOS, add both `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`
+under `apple.permissions` for video. Call `startVideoRecording()` from a button
+press to record the front camera at 640 × 480 and the microphone together.
+The first video frame starts the file. On iOS 16, video follows the app
+window’s orientation at the start of the take and defaults to portrait
+when the orientation is unknown.
+Use `setVideoRecordingMuted(muted=true)` for silence and `muted=false` to
+restore sound. Finish with `send stopped = stopVideoRecording()`, where
+`stopped` is a mutation of shape `RecordingOutput`. The result points to one
+MP4 with H.264 video and AAC audio.
+
+Stop before ten minutes and keep the app in the foreground. An interruption,
+a clock failure or reaching the limit discards the take. You can start
+again immediately. Muting or stopping a discarded take reports
+`NotRecording`. Only one recording can run at a time.
 
 `RecordingOutput` is `{ durationMs: number, fragmentedMp4: bool, path: string? }`.
 On iOS and the web, match `result.path` and pass the string in `some(path)` to a
@@ -388,7 +422,8 @@ on Android. Start recording from a foreground button press.
 
 `audioLevel()` reads the recorder's linear peak amplitude every 60 ms.
 Silence is 0 and full scale is 1. A slow view gets the latest peak.
-Subscribing never opens the microphone. Stopping returns the level to 0.
+Subscribing never opens the microphone. Stopping returns the level to 0,
+and it stays 0 while a video records.
 Cancelling the resource stops observation and leaves the recording alone.
 If the browser blocks Web Audio, the level resource fails and the recorder
 can still finish the clip.
@@ -427,8 +462,8 @@ component App:
 
 ### `@exact/notifications`
 
-The web supports `scheduleLocal`, as do standalone macOS apps without
-collections. Standalone iOS apps without collections, Canvas drawers or
+The web supports local reminders and Web Push. Standalone macOS apps
+without collections support `scheduleLocal`. Standalone iOS apps without collections, Canvas drawers or
 `worlds` support both `scheduleLocal` and registration with Apple Push
 Notification service (APNs).
 
@@ -469,9 +504,11 @@ also supply a reply with `answer call "scheduleLocal" with null` or
 `fail call "scheduleLocal" as unavailable times 1`. Without a preference
 or a reply, the test fails when the app calls `scheduleLocal`.
 
-For remote notifications on iOS, enable push on the app identifier,
-use a matching provisioning profile and add `notifications.push` to
-`grants`. Request registration from a button press.
+#### Register for push
+
+Add `notifications.push` to `grants`. On iOS, enable push on the app identifier
+and use a matching provisioning profile. On the web, set the public key as
+described below. Request registration from a button press.
 
 ```contract
 use PushSubscription, subscribePush, unsubscribePush from "@exact/notifications"
@@ -487,13 +524,58 @@ component Alerts:
       button "Stop alerts" press=disable
 ```
 
-Send the returned hex token and `apnsEnvironment` to your service
+On iOS, send the returned hex token and `apnsEnvironment` to your service
 over HTTPS. The development build uses `sandbox` and a distribution
 build uses `production`. Refresh registration on subsequent launches.
 Unregistering applies to the app on this device. Remove the token
 from your server when the user opts out. The OS delivers visible alerts.
 Silent background wakes and notification actions are outside this API.
 See [Registering your app with APNs](https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns).
+
+#### Web Push
+
+Set `config["@exact/notifications"]["web.vapidPublicKey"]` in `app.json`
+to your sender's public VAPID key, an uncompressed 65-byte P-256 point
+encoded as base64url without padding. Keep the private key on the server.
+
+Serve the app over HTTPS. If you set a Content Security Policy, allow
+`worker-src 'self'`. Only a build that uses push registration ships
+`exact-pkg/notifications/push-worker.js`. The worker's scope is that
+directory, leaving the page's own worker in place.
+
+`subscribePush()` requests permission if needed. A refusal gives
+`PermissionDenied` and a browser without Web Push gives `Unavailable`.
+Send `token` to your server over HTTPS. It holds the browser's
+[subscription](https://developer.mozilla.org/en-US/docs/Web/API/PushManager/subscribe)
+as JSON with an endpoint and keys. The web leaves `apnsEnvironment` empty.
+When the user opts out, call `unsubscribePush()` and remove the subscription
+on your server.
+
+Send a [declarative payload](https://webkit.org/blog/16535/meet-declarative-web-push/)
+such as this one.
+
+```json
+{
+  "web_push": 8030,
+  "notification": {
+    "title": "Review", "body": "Chapter 3", "tag": "note",
+    "navigate": "https://example.org/notes/3", "data": {"id": 3}
+  }
+}
+```
+
+The worker shows the notification even with the page closed. A click
+focuses or opens the destination under the app's base URL. If the destination
+is missing or outside the app, the worker uses the app root and leaves
+`navigate` empty on both receipt and click.
+
+In an open web page, import `PushEvent, pushEvents` and declare
+`resource alert = pushEvents() as shape PushEvent` as in
+[Alerts](packages/notifications/tests/alerts/app.contract).
+`alert.kind` is `push` on display and `notificationclick` on a click.
+The other fields are strings. Read `title`, `body`, `tag`, `action`,
+`navigate` and the JSON text in `data`. The stream needs only the
+`notifications.push` grant and never prompts for permission.
 
 ### `@exact/oauth`
 
@@ -558,6 +640,72 @@ call fails with `Unavailable` if its SDK is missing, and with `Cancelled`
 when the person closes the provider's prompt.
 `getAppleCredentialState` reports `"authorized"` for a user who signed in
 with Apple in this session and `"not-found"` for an unknown user.
+
+### `@exact/translation`
+
+Translate a sentence inline on iOS 26 and macOS 26 or later. Use a
+standalone app without collections. On iOS, leave out Canvas drawers and
+`worlds` too. Add `"packages": ["@exact/translation"]` in `app.json`.
+Pass both languages as BCP 47 tags.
+
+| Operation | Options | Result | Grants |
+|---|---|---|---|
+| `translationStatus` | `source: string`, `target: string` | `string` | none |
+| `prepareTranslation` | `source: string`, `target: string` | `string` | none |
+| `translate` | `source: string`, `target: string`, `text: string`, `id: string` | `TranslatedText` | none |
+
+```contract
+use translationStatus, prepareTranslation, translate, TranslatedText from "@exact/translation"
+
+component App:
+  state status = ""
+  state translation = ""
+  mutation pair as shape string then checked
+  mutation setup as shape string then checkPair
+  mutation result as shape TranslatedText then translated
+  action checkPair:
+    send pair = translationStatus(source="ja", target="en")
+  action checked:
+    match pair:
+      some(value):
+        status = value
+        if value == "installed":
+          send result = translate(source="ja", target="en", text="お茶を飲む", id="tea")
+      none:
+        status = ""
+  action prepare:
+    send setup = prepareTranslation(source="ja", target="en")
+  action translated:
+    match result:
+      some(value):
+        if value.id == "tea":
+          translation = value.text
+      none:
+        translation = ""
+  view:
+    column:
+      text "お茶を飲む"
+      button "Open card" press=checkPair
+      if status == "supported":
+        button "Set up" press=prepare
+      text translation
+```
+
+`translationStatus` reads the pair without displaying anything.
+`installed` means the pair is ready. `supported` means the languages
+still need to finish installing. `unsupported` means inline translation
+is unavailable for the pair or the OS is too old.
+
+Call `prepareTranslation` from a press. Only this operation can request
+a download. It returns the current status, which can still be `supported`
+during a download. If setup fails or the reader declines, keep Set up
+available. Check again when the card opens.
+
+`translate` uses only installed languages. If a language disappears,
+the mutation fails without a prompt. `TranslatedText` contains the
+supplied `id` and the translated `text`. For a list of cards, use a
+fresh ID per visit, clear the previous translation when switching cards
+and display a reply only if its ID matches the current visit.
 
 ### `@exact/webview`
 

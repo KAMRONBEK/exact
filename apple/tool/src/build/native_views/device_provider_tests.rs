@@ -5,6 +5,7 @@ use listFiles from "local/storage"
 use addReminder from "local/reminders"
 use { requestCamera, camera-preview } from "local/camera"
 use { startListening, stopListening } from "local/speech"
+use speak, cancelSpeech, speechSynthesisState, SpeechUtteranceInfo, SpeechSynthesisState from "local/speech-synthesis"
 
 component App:
   mutation names as shape string[]
@@ -13,6 +14,8 @@ component App:
   mutation allowed as shape bool
   mutation listening as shape bool
   mutation words as shape string
+  mutation reading as shape SpeechUtteranceInfo
+  resource word = speechSynthesisState() as shape SpeechSynthesisState
   state message = ""
   action search:
     send names = listFiles(cache=false)
@@ -25,6 +28,10 @@ component App:
     send listening = startListening(locale="en-US")
   action finish:
     send words = stopListening()
+  action read:
+    send reading = speak(text="🍵を飲む", lang="ja-JP")
+  action stop:
+    cancelSpeech()
   action unavailable(reason: string):
     message = reason
   view:
@@ -34,6 +41,9 @@ component App:
       button "Allow camera" press=enable
       button "Listen" press=listen
       button "Finish" press=finish
+      button "Read" press=read
+      button "Stop" press=stop
+      text word.utterance
       camera-preview(width="100%", height=160, unavailable=unavailable)
       text message
 "#;
@@ -41,7 +51,14 @@ component App:
 fn installed(check: impl Fn(&str, &Packages)) {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
-    for name in ["contacts", "reminders", "camera", "speech", "storage"] {
+    for name in [
+        "contacts",
+        "reminders",
+        "camera",
+        "speech",
+        "speech-synthesis",
+        "storage",
+    ] {
         let root = app.join("modules").join(name);
         for (file, content) in local::install::files(name).unwrap() {
             let path = root.join(file);
@@ -51,7 +68,7 @@ fn installed(check: impl Fn(&str, &Packages)) {
     }
     let manifest = serde_json::json!({
         "app":{"name":"Device","id":"dev.exact.device"},
-        "packages":["local/contacts", "local/reminders", "local/camera", "local/speech","local/storage"],
+        "packages":["local/contacts", "local/reminders", "local/camera", "local/speech","local/speech-synthesis","local/storage"],
         "grants":["contacts.read","reminders.write","media.camera","speech.recognize","media.microphone","storage.files"],
         "apple":{"permissions":{
             "NSContactsUsageDescription":"Find a delivery contact.",
@@ -76,7 +93,7 @@ fn installed(check: impl Fn(&str, &Packages)) {
             macos(&plan, app)
         }
         .unwrap();
-        assert_eq!(selected.providers.len(), 5);
+        assert_eq!(selected.providers.len(), 6);
         assert_eq!(selected.purposes.len(), 5);
         assert!(selected.calls && selected.views);
         check(host, &selected);
@@ -184,5 +201,33 @@ precondition(!again)
             "{}",
             String::from_utf8_lossy(&result.stderr)
         );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn speech_reader_retires_voice_lookups_and_rejects_stale_ranges() {
+    let source = local::install::files("speech-synthesis")
+        .unwrap()
+        .into_iter()
+        .find(|(name, _)| name == "apple/Provider.swift")
+        .unwrap()
+        .1;
+    // Compile the reader with a controllable voice service in place of AVFoundation.
+    let reader = &source[source.find("@MainActor").unwrap()..];
+    let fixture = include_str!("../../../tests/SpeechReaderTest.swift");
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("Reader.swift");
+    fs::write(&main, format!("{fixture}\n{reader}")).unwrap();
+    let program = dir.path().join("reader");
+    let mut compile = std::process::Command::new("xcrun");
+    compile
+        .args(["swiftc", "-swift-version", "6", "-parse-as-library"])
+        .arg(main)
+        .arg("-o")
+        .arg(&program);
+    for mut command in [compile, std::process::Command::new(&program)] {
+        let result = command.output().unwrap();
+        assert!(result.status.success(), "{result:?}");
     }
 }

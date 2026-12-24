@@ -11,7 +11,7 @@ pub(super) fn prepare_style(
     links
         .styles
         .ok_or("link the computed style")?
-        .prepare(plan, binding, paint, Some(at))
+        .prepare(plan, binding, paint, Some(at), links.style_column)
         .ok_or_else(|| {
             format!(
                 "unrepresented style alternative for {}",
@@ -796,6 +796,8 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         }
         fields.push(bindings);
     }
+    #[cfg(any(not(exact_core_product), exact_list_selection))]
+    let mut initial_selection = None;
     let mut boot_trap = None;
     let publish = |turn: &mut Turn<'_>| {
         for &cell in &alias_cells {
@@ -961,6 +963,16 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         } else {
             None
         };
+        // A restored selection may name deleted rows. Keep the boot questions
+        // pending until their arguments reflect the mounted collection.
+        #[cfg(any(not(exact_core_product), exact_list_selection))]
+        if const { SELECT & crate::WINDOWS != 0 } {
+            if let Some(mut intents) = state.initial_selection(p) {
+                intents.boot_questions = questions;
+                initial_selection = Some(intents);
+                return Ok((None, live_times));
+            }
+        }
         let work = if DATA {
             state
                 .data
@@ -1013,6 +1025,12 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     };
     session.mounted = mounted;
     session.journal = once(journal);
+    #[cfg(any(not(exact_core_product), exact_list_selection))]
+    if let Some(intents) = initial_selection {
+        session
+            .settle_intents(intents)
+            .map_err(|e| format!("{e:?}"))?;
+    }
     Ok(session)
 }
 

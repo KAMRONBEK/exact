@@ -314,8 +314,7 @@ extension SessionView {
         removedEntries, replacing: whole ? oldEntries : [], with: snapshot,
         animated: prevAnim && !whole)
     #endif
-    // UIKit validates visibility and order when the menu opens. Only its bindings need rebuilding.
-    updateShortcutMenu(revision, whole, generations)
+    updateShortcutMenu(revision, whole, generations, rootsChanged, reordered)
     retainDepartingDialogLayers(self, replaced: generations, animated: prevAnim && !whole)
     defer { clearDepartingLayers() }
     var touched = Set(revision.presented)
@@ -389,7 +388,7 @@ extension SessionView {
           if paragraphOwner(self, aid) { touched.insert(aid) }
           let role = snapshot.role(aid)
           #if BUTTON || SELECT_CONTROL
-            if v is UIButton { touched.insert(aid) }
+            if v is UIButton || isSearchSegments(v) { touched.insert(aid) }
           #endif
           if role != .none && role != .list && role != .listitem,
             v.accessibilityLabel != snapshot.name(aid)
@@ -428,6 +427,7 @@ extension SessionView {
         if stableTree && !gated && translated.contains(id) { continue }
       #endif
       let prev = trackViews ? views[id] : nil
+      let border = retainedBorder(id, whole: whole)
       update(id, skipAccess: gated) { view in
         #if APPEARANCE
           guard !view.subviews.isEmpty else { return false }
@@ -441,6 +441,10 @@ extension SessionView {
         gates.insert(id)
         geometry.append(id)
         replaced.append(id)
+      }
+      if border != retainedBorder(id, whole: whole) {
+        geometry.append(id)
+        geometry += snapshot.children(id)
       }
       guard trackViews, views[id] !== prev else { continue }
       finishFieldSwap(self, prev, id, &gates, &geometry, &replaced)
@@ -656,8 +660,6 @@ extension SessionView {
       let (inertNodes, effectiveInert, inputInert) = ([UInt32](), snapshot.inert, snapshot.inert)
     #endif
     if whole { gates = Set(snapshot.all) }
-    failure?.removeFromSuperview()
-    failure = nil
     #if NAVIGATION
       if !navigation.isEmpty {
         let navContainer =
@@ -1042,7 +1044,7 @@ extension SessionView {
       } else {
         view = makeControlView(self, type) ?? type.init()
         if n.flags & SceneFlag.pressable != 0 && !isSystemPicker(self, view) {
-          (view as? UIControl)?.addTarget(self, action: #selector(press(_:)), for: .touchUpInside)
+          (view as? UIControl)?.addTarget(self, action: #selector(press), for: .touchUpInside)
         }
         installEditor(self, view)
         #if APPEARANCE
@@ -1146,8 +1148,11 @@ extension SessionView {
     // Keep the paragraph offer intact. Rounding a label's width or height
     // down can wrap a word or hide a line that fit during measurement.
     if n.kind == SceneKind.text.rawValue { drawn.size = frame.size }
+    let border = scrollBorder(parent)
+    if border != 0 { drawn = drawn.offsetBy(dx: -border, dy: -border) }
     return (resolved, drawn)
   }
+  private func retainedBorder<T>(_: T, whole: Bool) -> CGFloat { 0 }
   private func childPositions<T: AnyObject>(_ children: [T]) -> [ObjectIdentifier: Int] {
     var index = [ObjectIdentifier: Int]()
     for (i, child) in children.enumerated() { index[ObjectIdentifier(child)] = i }
@@ -1302,7 +1307,7 @@ extension SessionView {
           // when the label's origin is on a pixel. Never lose a final line.
           backing.size.height = ceil(backing.height * scale) / scale
         }
-        var resolved = stripBacking(object, backing)
+        var resolved = stripBacking(object, scrollBacking(object, backing))
         #if APPEARANCE && SCROLL && VIEWPORT && NAV_CHROME
           if object is SceneScroll
             || (object is SceneBox && target is SceneContent && target.tag == object.tag)
@@ -1454,6 +1459,7 @@ private func applyForegroundBlur(_: some UIView, _: UInt32) {}
 private func applyTextSelection(_: some UIView, _: UInt32, _: UIView, _: Bool) {}
 private func retireTextSelection(_: some UIView, _: UIView) {}
 private func refreshTextSelection(_: some UIView) {}
+private func isSearchSegments(_: some UIView) -> Bool { false }
 private func isSystemPicker(_: some UIView, _: UIView) -> Bool { false }
 private func tracksFieldSwaps(_: some UIView) -> Bool { false }
 private func replacesBlurLabel(_: some UIView, _: UIView, _: UIView.Type) -> Bool { false }
@@ -1464,6 +1470,8 @@ private func finishFieldSwap(
 private func setSceneTraits<T: UIView>(_: T, _ view: UIView, _ traits: UIAccessibilityTraits) {
   view.accessibilityTraits = traits
 }
+private func scrollBorder<T>(_: T?) -> CGFloat { 0 }
+private func scrollBacking(_: some UIView, _ frame: CGRect) -> CGRect { frame }
 private func stripBacking(_: some UIView, _ frame: CGRect) -> CGRect { frame }
 private func syncRouteBarSettings(_: some UIView, _: Revision, _: Bool) {}
 private func syncScrollEdgeBars(_: some UIView, _: Revision, _: Bool) {}

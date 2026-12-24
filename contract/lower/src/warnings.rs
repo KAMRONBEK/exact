@@ -168,7 +168,7 @@ pub(crate) fn with_text_styles(
     // @ref LLP 1116.021 D7 — a summary card in a grouped list's card.
     out.extend(parts::summary_card_in_list(checked));
     // @ref LLP 1121 D8 — a node's own state part it never meets.
-    states::dead(&root.view, &mut out);
+    states::dead(checked, &mut out);
     performance_now(root, checked.file, &mut out);
     sounds::undeclared(checked, &mut out);
     geometry::unnamed(checked, &mut out);

@@ -53,6 +53,7 @@ routes nav:
   builtins "/docs/builtins" render=build
   modules "/docs/modules" render=build
   docsModulesInstallADeviceModule "/docs/modules/install-a-device-module" render=build
+  docsModulesHighlightTheSpokenText "/docs/modules/highlight-the-spoken-text" render=build
   docsModulesPortALabelScanner "/docs/modules/port-a-label-scanner" render=build
   docsModulesKeepFilesBetweenLaunches "/docs/modules/keep-files-between-launches" render=build
   docsModulesSendABatchToSupabaseOnAndroid "/docs/modules/send-a-batch-to-supabase-on-android" render=build

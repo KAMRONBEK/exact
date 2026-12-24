@@ -40,26 +40,28 @@ fn only_progress_apps_ship_the_canvas_indicator() {
 }
 
 #[test]
-fn only_date_apps_ship_the_native_picker() {
-    for (control, required) in [
-        ("text \"Hello\"", false),
-        ("input type=\"text\" aria-label=\"Name\"", false),
-        ("input type=\"date\" aria-label=\"Date\"", true),
-        ("input type=\"time\" aria-label=\"Time\"", false),
+fn only_apps_with_a_date_or_a_select_ship_its_picker() {
+    let select = "select aria-label=\"Size\":\n      option \"Small\" value=\"s\"";
+    let (date, menu) = (Some("ExactPickerHost"), Some("SelectHost"));
+    for (control, picker) in [
+        ("text \"Hello\"", None),
+        ("input type=\"text\" aria-label=\"Name\"", None),
+        ("input type=\"date\" aria-label=\"Date\"", date),
+        ("input type=\"time\" aria-label=\"Time\"", None),
+        (select, menu),
     ] {
         let plan = contract::compile(&format!("component App:\n  view:\n    {control}\n")).unwrap();
-        let stub = ["exact.android.ExactPickerHostStubKt".to_owned()].into();
-        assert!(verify(&plan, false, &stub, "").is_err());
-        for present in [false, true] {
-            let classes = present
-                .then(|| "exact.android.ExactPickerHost".to_owned())
-                .into_iter()
-                .collect();
-            assert_eq!(
-                verify(&plan, false, &classes, "").is_ok(),
-                required == present,
-                "{control}, present={present}"
-            );
+        let ships = |classes: &[&str]| {
+            let dex = classes.iter().map(|c| format!("exact.android.{c}"));
+            verify(&plan, false, &dex.collect(), "").is_ok()
+        };
+        for present in [None, date, menu] {
+            let classes = present.as_slice();
+            assert_eq!(ships(classes), picker == present, "{control}, {present:?}");
+        }
+        for stub in ["ExactPickerHostStubKt", "SelectMenuStubKt"] {
+            let classes: Vec<_> = picker.into_iter().chain([stub]).collect();
+            assert!(!ships(&classes), "{control}, {stub}");
         }
     }
 }

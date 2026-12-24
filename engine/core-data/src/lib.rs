@@ -176,16 +176,16 @@ pub type DataLink = fn(
     Option<terminal_surface::Project>,
     Option<host_facts::Project>,
 ) -> Result<Box<dyn Book>, String>;
-pub const SOURCES: DataLink = lower::<true, true, false, false, 0, 0>;
-pub const READS: DataLink = lower::<false, false, false, false, 0, 0>;
-pub const HTTP_SENDS: DataLink = lower::<true, false, false, false, 0, 0>;
+pub const SOURCES: DataLink = lower::<true, true, false, false, 0, 0, 0>;
+pub const READS: DataLink = lower::<false, false, false, false, 0, 0, 0>;
+pub const HTTP_SENDS: DataLink = lower::<true, false, false, false, 0, 0, 0>;
 
 /// Dynamic hosts choose once at mount. Generated products link a single book.
 pub const DYNAMIC: DataLink = |plan, code, fetch, readers, joins, viewport, terminal, host| {
     let link: DataLink = if plan.mutation_failures.is_empty() {
-        lower::<true, true, true, true, 0, 1>
+        lower::<true, true, true, true, 0, 1, 1>
     } else {
-        lower::<true, true, true, true, 1, 1>
+        lower::<true, true, true, true, 1, 1, 1>
     };
     link(plan, code, fetch, readers, joins, viewport, terminal, host)
 };
@@ -202,19 +202,27 @@ pub const fn data_link<const P: bool, const F: usize>(
     calls: bool,
     members: Members,
 ) -> DataLink {
-    const fn select<const S: bool, const C: bool, const P: bool, const F: usize>(
+    selected_link::<P, F, 0>(sends, calls, members)
+}
+
+pub const fn selected_link<const P: bool, const F: usize, const OWNERS: usize>(
+    sends: bool,
+    calls: bool,
+    members: Members,
+) -> DataLink {
+    const fn select<const S: bool, const C: bool, const P: bool, const F: usize, const O: usize>(
         members: Members,
     ) -> DataLink {
         match members {
-            Members::None => lower::<S, C, false, P, F, 0>,
-            Members::Http => lower::<S, C, true, P, F, 0>,
-            Members::Calls => lower::<S, C, true, P, F, 1>,
+            Members::None => lower::<S, C, false, P, F, 0, O>,
+            Members::Http => lower::<S, C, true, P, F, 0, O>,
+            Members::Calls => lower::<S, C, true, P, F, 1, O>,
         }
     }
     match (sends, calls) {
-        (false, _) => select::<false, false, P, F>(members),
-        (true, false) => select::<true, false, P, F>(members),
-        (true, true) => select::<true, true, P, F>(members),
+        (false, _) => select::<false, false, P, F, OWNERS>(members),
+        (true, false) => select::<true, false, P, F, OWNERS>(members),
+        (true, true) => select::<true, true, P, F, OWNERS>(members),
     }
 }
 
@@ -694,8 +702,10 @@ struct Data<
     const PAGINATED: bool = false,
     const F: usize = 0,
     const W: usize = 0,
+    const OWNERS: usize = 0,
 > {
     writes: members::Writes<W>,
+    observers: book::Observers<OWNERS>,
     pub resources: Vec<Resource>,
     viewport: Option<Box<Samples<viewport::Sample, viewport::Project>>>,
     terminal_surface: Option<Box<Samples<terminal_surface::Sample, terminal_surface::Project>>>,
@@ -810,7 +820,8 @@ impl<
         const PAGINATED: bool,
         const F: usize,
         const W: usize,
-    > Data<SENDS, CALLS, MEMBERS, PAGINATED, F, W>
+        const OWNERS: usize,
+    > Data<SENDS, CALLS, MEMBERS, PAGINATED, F, W, OWNERS>
 {
     /// The target of a live capability, from its issuing record.
     pub fn target(&self, cap: Capability) -> Option<Target> {
@@ -1033,6 +1044,9 @@ impl<
         }
         if SENDS {
             for (index, mutation) in prepared.mutations {
+                if OWNERS != 0 && !mutation.needs_observer() {
+                    self.observers.remove(index);
+                }
                 self.install_row(index, mutation, now);
             }
         }
@@ -1063,6 +1077,7 @@ fn lower<
     const PAGINATED: bool,
     const F: usize,
     const W: usize,
+    const OWNERS: usize,
 >(
     plan: &Plan,
     lower: Lower,
@@ -1265,7 +1280,16 @@ fn lower<
         });
     }
     let sends = if SENDS { &plan.mutations[..] } else { &[] };
-    Ok(Box::new(Data::<SENDS, CALLS, MEMBERS, PAGINATED, F, W> {
+    Ok(Box::new(Data::<
+        SENDS,
+        CALLS,
+        MEMBERS,
+        PAGINATED,
+        F,
+        W,
+        OWNERS,
+    > {
+        observers: book::Observers::new(sends.iter().filter(|m| plan.slot(m.slot).owner.is_some())),
         viewport: samples,
         terminal_surface: term_samples,
         host_facts: host_samples,

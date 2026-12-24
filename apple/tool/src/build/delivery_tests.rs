@@ -104,9 +104,7 @@ fn signed_local_updates_check_the_linked_provider_and_restore_the_last_good_plan
 
 #[test]
 fn signed_map_update_requires_the_linked_mapkit_view() {
-    use super::signed::{Fixture, SCHEMA};
-    use exact_delivery::{DeliveryBootstrap, Error};
-    use exact_module_schema::{local, Target};
+    use exact_module_schema::local;
 
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
@@ -114,20 +112,79 @@ fn signed_map_update_requires_the_linked_mapkit_view() {
     for file in ["app.contract", "app.json"] {
         fs::copy(source.join(file), app.join(file)).unwrap();
     }
+    let map = contract::compile_path(&app.join("app.contract")).unwrap();
+    let plain = contract::compile("component App:\n  view:\n    text \"Places\"\n").unwrap();
+    let candidate = check_signed_update(app, &plain, &map);
+    let view = candidate.surface.entries.first().unwrap();
+    assert_eq!(view.package_id, local::MAPS);
+    assert_eq!(view.symbol_name, "Map");
+    assert!(candidate.implementations.contains_key(local::MAPS));
+}
+
+#[test]
+fn signed_translation_update_requires_more_than_status() {
+    use exact_module_schema::local::translation::PACKAGE_ID;
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let reader = root().join("modules/packages/translation/tests/reader");
+    fs::copy(reader.join("app.json"), app.join("app.json")).unwrap();
+    let compile = |source: &str| {
+        let path = app.join("app.contract");
+        fs::write(&path, source).unwrap();
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&path, "ios").unwrap()
+        else {
+            panic!("expected an ordinary reader")
+        };
+        plan
+    };
+    let status = compile(&format!(
+        r#"use translationStatus from "{PACKAGE_ID}"
+component App:
+  mutation pair as shape string
+  action check:
+    send pair = translationStatus(source="ja", target="en")
+  view:
+    button "Check" press=check
+"#,
+    ));
+    let full = compile(&fs::read_to_string(reader.join("app.contract")).unwrap());
+    let candidate = check_signed_update(app, &status, &full);
+    let subset =
+        native_views::local::inspect(app, &status, exact_module_schema::Target::Ios).unwrap();
+    let entries = &subset.surface.entries;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries.first().unwrap().symbol_name, "translationStatus");
+    assert_eq!(candidate.surface.entries.len(), 3);
+    assert!(subset.check(&candidate).unwrap_err().contains(PACKAGE_ID));
+    candidate.check(&subset).unwrap();
+    assert!(subset
+        .delivery_capabilities()
+        .is_subset(&candidate.delivery_capabilities()));
+}
+
+fn check_signed_update(
+    app: &Path,
+    unlinked: &exact_plan::Plan,
+    linked: &exact_plan::Plan,
+) -> exact_module_schema::local::Release {
+    use super::signed::{Fixture, SCHEMA};
+    use exact_delivery::{DeliveryBootstrap, Error};
+    use exact_module_schema::Target;
+
     fs::write(
         app.join("delivery.json"),
         bootstrap(&signed_root()).to_string(),
     )
     .unwrap();
-    let map = contract::compile_path(&app.join("app.contract")).unwrap();
-    let plain = contract::compile("component App:\n  view:\n    text \"Places\"\n").unwrap();
-    let candidate = local::inspect(app, &map, Target::Ios).unwrap();
+    let candidate = native_views::local::inspect(app, linked, Target::Ios).unwrap();
     let mut fixture = Fixture::new();
     fixture.envelope.plan_format = exact_plan::FORMAT_VERSION;
-    let mut manifest = fixture.manifest(&[("hello.plan", &map.encode())]);
+    let mut manifest = fixture.manifest(&[("hello.plan", &linked.encode())]);
     manifest.linked_capabilities = candidate.delivery_capabilities();
     let update = fixture.signed(1, &manifest);
-    for (plan, linked) in [(&plain, false), (&map, true)] {
+    for (plan, linked) in [(unlinked, false), (linked, true)] {
         let packages = native_views::local::ios(plan, app).unwrap();
         let bytes = prepare(app, &mut String::new(), &mut vec![], &packages)
             .unwrap()
@@ -145,10 +202,7 @@ fn signed_map_update_requires_the_linked_mapkit_view() {
             assert!(matches!(result, Err(Error::Envelope(_))), "{result:?}");
         }
     }
-    let view = candidate.surface.entries.first().unwrap();
-    assert_eq!(view.package_id, local::MAPS);
-    assert_eq!(view.symbol_name, "Map");
-    assert!(candidate.implementations.contains_key(local::MAPS));
+    candidate
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -521,6 +575,7 @@ component App:
     column:
       text "Value" padding-top="calc(10vw + 1px)"
       text "Other" padding-bottom="calc(20vw + 1px)"
+      text "Live" padding-top=`calc(env(safe-area-inset-top) + ${n}px)`
       view display="grid" grid-template-columns=(active ? "1fr" : "2fr")
       text "Open" line-height=`${n}px` color=(active ? ink : "AccentColor")
       text "Closed" padding-left=(active ? "env(safe-area-inset-left)" : "env(safe-area-inset-right)")
@@ -560,6 +615,7 @@ component App:
         ("cardInset=8", "cardInset=4"),
         ("2fr", "3fr"),
         ("20vw", "30vw"),
+        (" + ${n}px)", " + ${n}px + 8px)"),
         ("AccentColor", "CanvasText"),
         ("inset-right", "inset-bottom"),
         ("line-height=`${n}px`", "line-height=1"),

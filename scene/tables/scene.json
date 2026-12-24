@@ -1794,8 +1794,8 @@
         [
           "grouped_edges",
           "u32",
-          [0, 255],
-          "LLP 1263.004. Bit 0 requests a grouped row separator. Bits 1 and 2 reserve the top and bottom edges for the author. Bit 3 requests the native list size on an image. Bit 4 marks a generated swipe to delete. Bits 5 and 6 select the UIKit grouped ground and card fill. Bit 7 selects the system separator at the card edges."
+          [0, 4294967295],
+          "LLP 1263.004. Bit 0 requests a grouped row separator. Bits 1 and 2 reserve the top and bottom edges for the author. Bit 3 requests the native list size on an image. Bit 4 marks a generated swipe to delete. Bits 5 and 6 select the UIKit grouped ground and card fill. Bit 7 selects the system separator at the card edges. Bit 8 selects authored swipe groups. Bits 9 and 10 permit a full swipe on the leading and trailing edges. Bits 11 through 31 count the leading buttons."
         ]
       ],
       "key": [
@@ -2954,12 +2954,10 @@
           ]
         ],
         [
-          "large",
+          "title_mode",
           "u32",
-          [
-            0,
-            1
-          ]
+          [0, 2],
+          "Navigation title placement. 0 inline, 1 large, 2 leading inline."
         ],
         [
           "scroll",
@@ -3052,7 +3050,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 authored inputmode, bit 4 authored autocorrect, bit 5 passive readout, bit 6 bottom toolbar (header names the toolbar), bit 7 flexible space, bit 8 search field sticky at the top edge; results is the controlled direct child of the route or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
+        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 authored inputmode, bit 4 authored autocorrect, bit 5 passive readout, bit 6 bottom toolbar (header names the toolbar), bit 7 flexible space, bit 8 search field sticky at the top edge, bit 9 pressed search button, bit 10 scope selector, bit 11 search control; results is the controlled direct child of the route or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
       }
     },
     {
@@ -3539,7 +3537,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date and Time use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01. Time counts whole minutes from midnight. File uses bit 5 for multiple selection, bit 6 for a cancel handler and the node text for its accept list. Switch uses bit 7 for a press handler."
+        "flags": "bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date and Time use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01. Time counts whole minutes from midnight. File uses bit 5 for multiple selection, bit 6 for a cancel handler and the node text for its accept list. Switch uses bit 7 for a press handler. Select uses bit 8 for search scopes."
       }
     },
     {
@@ -3641,7 +3639,7 @@
           "u32",
           [
             0,
-            2
+            3
           ]
         ],
         [
@@ -4390,7 +4388,7 @@
           "u32",
           [
             0,
-            27
+            59
           ]
         ],
         [
@@ -4406,7 +4404,7 @@
       ],
       "rules": {
         "type_select": "The macOS workspace table uses this string for keyboard selection independently of cell text and accessible names.",
-        "flags": "Bit 0 marks an explicit Tab rank, including zero. Bit 1 retains focus on a click. Bits 2 and 3 govern Return on descendants, with 0 for inheritance, 1 for platform handling and 2 for activation as with Space. Bit 4 marks a field with a `paste` handler."
+        "flags": "Bit 0 marks an explicit Tab rank, including zero. Bit 1 retains focus on a click. Bits 2 and 3 govern Return on descendants, with 0 for inheritance, 1 for platform handling and 2 for activation as with Space. Bit 4 marks a field with a `paste` handler. Bit 5 marks a control owned by its sibling search field."
       }
     },
     {
@@ -5591,14 +5589,6 @@
     },
     {
       "name": "MeasureParagraph",
-      "native_fields": [
-        [
-          "single_line_field",
-          "u32",
-          [0, 1],
-          "Measure a single-line editor. Text and text areas leave this clear."
-        ]
-      ],
       "fields": [
         [
           "strut",
@@ -5651,6 +5641,12 @@
         [
           "edge",
           "u32"
+        ],
+        [
+          "field",
+          "u32",
+          [0, 2],
+          "0 measures text, 1 a single-line editor and 2 a text area."
         ]
       ]
     },
@@ -5744,8 +5740,8 @@
   "shortcuts_version_bit": 262144,
   "advisory_version_bit": 524288,
   "markdown_labels_version_bit": 1048576,
-  "native_version": 313,
-  "admission_version": 314,
+  "native_version": 317,
+  "admission_version": 318,
   "field_traits": {
     "content": [
       [
@@ -6271,6 +6267,12 @@
     "auto",
     "rgba"
   ],
+  "scope_carets": [
+    "inherit",
+    "auto",
+    "rgba",
+    "role"
+  ],
   "native_style_groups": {
     "accent_color": "colour_scope",
     "caret_color": "colour_scope",
@@ -6420,8 +6422,8 @@
   },
   "vector_version": 307,
   "typography_vector_version": 308,
-  "native_vector_version": 315,
-  "admission_vector_version": 316,
+  "native_vector_version": 319,
+  "admission_vector_version": 320,
   "vector_kinds": [
     {
       "name": "Svg",

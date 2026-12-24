@@ -65,6 +65,7 @@ def encode(value):
 def inventory(root, source=False):
     check(root.is_dir() and not root.is_symlink(), "expected a directory without links")
     result = {}
+    feedback = root / ".exact3/feedback"
 
     def walk(folder):
         for path in sorted(folder.iterdir()):
@@ -72,6 +73,8 @@ def inventory(root, source=False):
                 continue
             check(not path.is_symlink(), f"links are not allowed in inputs ({path.name})")
             if path.is_dir():
+                if source and path == feedback:
+                    continue
                 walk(path)
             else:
                 check(path.is_file(), "expected regular files")

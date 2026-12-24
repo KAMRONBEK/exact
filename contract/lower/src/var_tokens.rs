@@ -202,6 +202,8 @@ pub(crate) struct FileTokens<'a> {
     tokens: std::cell::OnceCell<Tokens>,
     own: std::cell::OnceCell<std::collections::BTreeSet<Span>>,
     carried_rows: Vec<Attr>,
+    #[cfg(test)]
+    checked_clones: usize,
 }
 
 impl<'a> FileTokens<'a> {
@@ -211,6 +213,8 @@ impl<'a> FileTokens<'a> {
             tokens: std::cell::OnceCell::new(),
             own: std::cell::OnceCell::new(),
             carried_rows: Vec::new(),
+            #[cfg(test)]
+            checked_clones: 0,
         }
     }
 
@@ -297,23 +301,24 @@ fn is_carried_candidate(a: &Attr, file: &FileTokens<'_>) -> bool {
             .any(|e| matches!(e, Expr::Let { value, .. } if mentions(value, &foreign)))
 }
 
+/// A fallback is dropped only when a declared token replaces its call.
+/// Refused rows keep their authored text for the diagnostic in `carried`.
+fn carried_value(a: &Attr, file: &FileTokens<'_>) -> Option<(Expr, Rewritten)> {
+    if !is_carried_candidate(a, file) {
+        return None;
+    }
+    let mut written = a.value.clone();
+    let (mut out, mut refused) = (Rewritten::default(), None);
+    value(&mut written, file.get(), Mode::Row, &mut out, &mut refused);
+    (refused.is_none() && written != a.value).then_some((written, out))
+}
+
 /// Rewrite carried `var(--token)` calls on an already-expanded view in place
 /// (used for selective expansion after `components::prepare_with_expanded_tier`).
 pub(crate) fn carry_view(view: &mut [Node], file: &FileTokens<'_>) {
-    let has_candidate = Node::walk(view).any(|node| match node {
-        Node::Element { attrs, .. } => attrs.iter().any(|a| is_carried_candidate(a, file)),
-        _ => false,
-    });
-    if !has_candidate {
-        return;
-    }
-    let tokens = file.get();
     rewrite_element_attrs(view, &mut |attrs| {
-        for a in attrs.iter_mut().filter(|a| is_carried_candidate(a, file)) {
-            let mut written = a.value.clone();
-            let (mut out, mut refused) = (Rewritten::default(), None);
-            value(&mut written, tokens, Mode::Row, &mut out, &mut refused);
-            if refused.is_none() && written != a.value {
+        for a in attrs {
+            if let Some((written, _)) = carried_value(a, file) {
                 a.value = written;
             }
         }
@@ -329,12 +334,16 @@ pub(crate) fn carry<'a>(
     checked: &Checked<'a>,
     file: &mut FileTokens<'_>,
 ) -> (Option<Checked<'a>>, Vec<(Span, String)>) {
-    let has_candidate = Node::walk(&checked.expanded.root.view).any(|node| match node {
-        Node::Element { attrs, .. } => attrs.iter().any(|a| is_carried_candidate(a, file)),
+    let will_change = Node::walk(&checked.expanded.root.view).any(|node| match node {
+        Node::Element { attrs, .. } => attrs.iter().any(|a| carried_value(a, file).is_some()),
         _ => false,
     });
-    if !has_candidate {
+    if !will_change {
         return (None, Vec::new());
+    }
+    #[cfg(test)]
+    {
+        file.checked_clones += 1;
     }
     let mut next = Checked {
         file: checked.file,
@@ -342,32 +351,28 @@ pub(crate) fn carry<'a>(
         expanded: checked.expanded.clone(),
     };
     let (mut carried_rows, mut fallbacks) = (Vec::new(), Vec::new());
-    let mut said: Vec<Span> = Vec::new();
-    let (tokens, own) = (file.get(), file.own_literals());
+    let mut said = std::collections::BTreeSet::new();
+    let own = file.own_literals();
     rewrite_element_attrs(&mut next.expanded.root.view, &mut |attrs| {
-        for a in attrs.iter_mut().filter(|a| is_carried_candidate(a, file)) {
-            let mut written = a.value.clone();
-            let (mut out, mut refused) = (Rewritten::default(), None);
-            value(&mut written, tokens, Mode::Row, &mut out, &mut refused);
-            if refused.is_some() {
+        for a in attrs {
+            let Some((written, out)) = carried_value(a, file) else {
                 continue;
-            }
-            if written != a.value {
-                a.value = written;
-                carried_rows.push(a.clone());
-            }
-            let fresh: Vec<_> = out
-                .fallbacks
-                .into_iter()
-                .filter(|(span, _)| !own.contains(span) && !said.contains(span))
-                .collect();
-            said.extend(fresh.iter().map(|(span, _)| *span));
-            fallbacks.extend(fresh);
+            };
+            a.value = written;
+            carried_rows.push(a.clone());
+            // Keep distinct calls in one literal, but count that literal only once
+            // when expansion carries it into several rows.
+            let start = fallbacks.len();
+            fallbacks.extend(
+                out.fallbacks
+                    .into_iter()
+                    .filter(|(span, _)| !own.contains(span) && !said.contains(span)),
+            );
+            said.extend(fallbacks[start..].iter().map(|(span, _)| *span));
         }
     });
-    let changed = !carried_rows.is_empty();
     file.carried_rows = carried_rows;
-    (changed.then_some(next), fallbacks)
+    (Some(next), fallbacks)
 }
 
 /// Rewrite each declared `var(--token)` inside `e` as its token name, leaving
@@ -1023,5 +1028,49 @@ mod tests {
         );
         assert_eq!(whole_var("color: var(--ink);"), None);
         assert_eq!(whole_var("var(--ink, #000) var(--paper)"), None);
+    }
+
+    #[test]
+    fn carry_skips_cloning_checked_when_candidates_do_not_rewrite() {
+        for (pad, expected) in [
+            ("8px", None),
+            ("var(--exact-safe-area-inset-top, 0px)", None),
+            ("var(--missing, 0px)", None),
+            ("var(--gap, 4px) var(--gap, 6px)", Some("gap gap")),
+        ] {
+            let src = format!(
+                r#"theme
+  gap = "8px"
+component App
+  view
+    Box(pad="{pad}")
+component Box
+  props
+    pad: string
+  view
+    column padding=pad
+      text "hi" margin=pad
+"#
+            );
+            let file = contract_syntax::parse(&src).unwrap();
+            let checked = contract_types::check(&file, crate::tags::style).unwrap();
+            let mut ft = FileTokens::new(&file);
+            let (carried, fallbacks) = carry(&checked, &mut ft);
+            if !pad.contains("var(") {
+                assert!(ft.own.get().is_none() && ft.tokens.get().is_none());
+            }
+            assert_eq!(ft.checked_clones, usize::from(expected.is_some()), "{pad}");
+            assert_eq!(carried.is_some(), expected.is_some(), "{pad}");
+            let Some(expected) = expected else {
+                assert!(ft.carried_rows().is_empty() && fallbacks.is_empty());
+                continue;
+            };
+            assert_eq!(ft.carried_rows().len(), 2);
+            for row in ft.carried_rows() {
+                assert!(matches!(&row.value, Expr::Str(s, _) if s == expected));
+            }
+            let calls: Vec<_> = fallbacks.iter().map(|(_, call)| call.as_str()).collect();
+            assert_eq!(calls, ["var(--gap, 4px)", "var(--gap, 6px)"]);
+        }
     }
 }

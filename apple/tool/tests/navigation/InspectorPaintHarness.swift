@@ -15,6 +15,8 @@ struct InspectorPaintProbe {
 }
 
 extension SessionView {
+  func independentPaint(_ id: UInt32) -> CALayer? { layers[id] }
+
   func chrome(_ id: UInt32) -> InspectorPaintProbe? { paintProbe }
 
   func style(_ id: UInt32) {

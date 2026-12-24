@@ -311,6 +311,31 @@ fn seeded_an_action_can_leave_the_field() {
 }
 
 #[test]
+fn seeded_an_action_can_leave_a_button() {
+    let mut window = Window::open(
+        r##"component App:
+  action leave:
+    blur()
+  action pass:
+    focus("leave")
+    blur()
+  view:
+    column:
+      button press=leave id="leave" testId="leave":
+        text "Leave"
+      button press=pass testId="pass":
+        text "Pass"
+"##,
+    );
+    for name in ["leave", "pass"] {
+        let button = window.node(name);
+        window.display.host.set_focus(Some(button));
+        window.display.host.press(button).unwrap();
+        assert_eq!(window.display.host.focus(), None, "{name}");
+    }
+}
+
+#[test]
 fn seeded_enter_survives_an_app_that_rewrites_the_text() {
     let mut window = Window::open(
         r##"component App:

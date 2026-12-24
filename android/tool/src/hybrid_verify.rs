@@ -10,6 +10,7 @@
 //! `apksigner verify`, and `ExactWorldSurface` DEX P9 zero-world isolation.
 
 mod jni;
+mod version;
 use crate::build::linked_symbols;
 use crate::game::{self, check_platform_needed};
 use crate::native_views::{self, protocol};
@@ -25,6 +26,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
+pub use version::hybrid_settings;
 
 pub(crate) const HYBRID_LIB: &str = "lib/arm64-v8a/libexact_android.so";
 const SURFACE_LIB: &str = "lib/arm64-v8a/libexact_surface.so";
@@ -94,6 +96,8 @@ pub struct HybridVerifyOptions {
     pub precompiled_host: bool,
     pub app_dir: Option<PathBuf>,
     pub package_override: Option<String>,
+    pub version_override: Option<String>,
+    pub build_number_override: Option<String>,
     pub world_override: Option<Option<String>>,
     pub unstripped_android: Option<PathBuf>,
     pub unstripped_surface: Option<PathBuf>,
@@ -130,8 +134,9 @@ pub struct HybridSizes {
 }
 
 /// Resolved package and world expectations derived independently from `app.json` and overrides.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) struct HybridExpectation {
+    pub manifest: Option<contract::Manifest>,
     pub package: String,
     pub world: Option<WorldPackage>,
     pub min_sdk: u32,
@@ -261,23 +266,31 @@ pub(crate) fn normalize_package(raw: &str) -> Result<String> {
     Ok(folded)
 }
 
-fn valid_package(id: &str) -> bool {
-    id.contains('.')
-        && id.split('.').all(|part| {
-            let mut bytes = part.bytes();
-            bytes.next().is_some_and(|b| b.is_ascii_alphabetic())
-                && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        })
+pub(crate) fn build_package() -> Result<String> {
+    let raw = std::env::var("EXACT_ANDROID_PACKAGE").map_err(|_| "missing Android package")?;
+    normalize_package(&raw)
 }
 
-pub(crate) fn app_config(app: &Path) -> Result<serde_json::Value> {
+fn app_json(app: &Path) -> Result<Option<PathBuf>> {
     reject_if!(!app.is_dir() => "--app-dir {} does not exist or is not a directory", app.display());
     let path = app.join("app.json");
     if matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
-        return Ok(serde_json::Value::Null);
+        return Ok(None);
     }
     reject_if!(!path.is_file() => "read {}: expected a regular file", path.display());
-    crate::world_table::read_app_json(&path)
+    Ok(Some(path))
+}
+
+pub(crate) fn app_config(app: &Path) -> Result<serde_json::Value> {
+    match app_json(app)? {
+        Some(path) => crate::world_table::read_app_json(&path),
+        None => Ok(serde_json::Value::Null),
+    }
+}
+
+fn app_manifest(app: &Path) -> Result<contract::Manifest> {
+    app_json(app)?;
+    contract::Manifest::read(app)
 }
 
 pub fn minimum_sdk(config: &serde_json::Value, world: bool) -> Result<u32> {
@@ -300,30 +313,24 @@ pub(crate) fn hybrid_manifest(min_sdk: u32) -> String {
     )
 }
 
-/// Derive expected package ID and expected world non-circularly from `<app-dir>/app.json`,
-/// applying explicit `--package` override to package only without altering world detection.
-/// Uses the canonical fail-closed single-`"world"` parser (`LLP 1225.001` D2).
-pub(crate) fn resolve_expectations(options: &HybridVerifyOptions) -> Result<HybridExpectation> {
-    let value = options
-        .app_dir
-        .as_deref()
-        .map(app_config)
-        .transpose()?
-        .unwrap_or_default();
-    let android = &value["host"]["android"];
-    reject_if!(android.get("id").is_some() =>
-        "use host.android.applicationId instead of host.android.id");
-    let mut package = if let Some(id) = android.get("applicationId") {
-        id.as_str()
-            .filter(|s| valid_package(s))
-            .ok_or("invalid host.android.applicationId")?
-            .to_owned()
+pub(crate) fn hybrid_package(value: &serde_json::Value) -> Result<String> {
+    if let Some(id) = value["host"]["android"]["applicationId"].as_str() {
+        Ok(id.to_owned())
     } else if let Some(id) = value["app"]["id"].as_str().or(value["id"].as_str()) {
-        normalize_package(id)?
+        normalize_package(id)
     } else {
-        "org.exact.app".to_owned()
-    };
-    let app_world = parse_worlds_value(&value)?;
+        Ok("org.exact.app".to_owned())
+    }
+}
+
+/// A package override changes only the package, leaving the declared world intact.
+pub(crate) fn resolve_expectations(options: &HybridVerifyOptions) -> Result<HybridExpectation> {
+    let manifest = options.app_dir.as_deref().map(app_manifest).transpose()?;
+    let value = manifest
+        .as_ref()
+        .map_or(&serde_json::Value::Null, |m| &m.json);
+    let mut package = hybrid_package(value)?;
+    let app_world = parse_worlds_value(value)?;
     if let Some(raw) = &options.package_override {
         package = normalize_package(raw)?;
     }
@@ -345,7 +352,8 @@ pub(crate) fn resolve_expectations(options: &HybridVerifyOptions) -> Result<Hybr
     .transpose()?;
     Ok(HybridExpectation {
         package,
-        min_sdk: minimum_sdk(&value, world.is_some())?,
+        min_sdk: minimum_sdk(value, world.is_some())?,
+        manifest,
         world,
         allow_cleartext: options.allow_cleartext,
     })
@@ -477,6 +485,76 @@ pub(crate) fn check_cleartext(tree: &str, allow_cleartext: bool) -> Result<()> {
     Ok(())
 }
 
+/// Separate the library subtrees from the launcher protocol audit. Hash the same
+/// AAPT2 output at preview and verification, including nested filters and metadata.
+pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String) {
+    let mut host = String::new();
+    let mut components = Sha256::new();
+    let mut required = false;
+    let mut application = false;
+    let mut lines = tree.split_inclusive('\n').peekable();
+    while let Some(line) = lines.next() {
+        if line.starts_with("    A: package=") {
+            components.update(line);
+        }
+        let tag = line.split_whitespace().nth(1);
+        if line.starts_with("      E: ") {
+            application = tag == Some("application");
+        }
+        let app_child = application && line.starts_with("          E: ");
+        let rtl = application
+            && line
+                .starts_with("        A: http://schemas.android.com/apk/res/android:supportsRtl(");
+        let queries = line.starts_with("      E: queries ");
+        let root = queries || line.starts_with("      E: uses-permission ");
+        if !(app_child || rtl || root) {
+            host.push_str(line);
+            continue;
+        }
+        let mut block = line.to_owned();
+        let indent = if root { "       " } else { "           " };
+        while let Some(row) = lines.next_if(|r| r.starts_with(indent)) {
+            block.push_str(row);
+        }
+        if queries {
+            host.push_str(&block);
+        }
+        if tag == Some("activity") {
+            let attr = |key| verify::attribute(&block, "          E: activity ", key);
+            let name = attr("name(0x01010003)");
+            if matches!(name.as_deref(), Some([v]) if matches!(verify::quoted(v), Some(HYBRID_ACTIVITY | protocol::DOCUMENT)))
+            {
+                host.push_str(&block);
+                continue;
+            }
+            required |= attr("exported(0x01010010)") != Some(vec!["false"])
+                || block.contains("E: intent-filter ");
+        } else {
+            required |= rtl
+                || matches!(
+                    tag,
+                    Some("provider" | "receiver" | "activity-alias" | "service")
+                );
+        }
+        // Packaging can insert a feature before the application, shifting source lines.
+        for row in block.lines() {
+            let value = if row.trim_start().starts_with("E: ") {
+                row.split_once(" (line=")
+                    .map_or(row, |(element, _)| element)
+            } else {
+                row
+            };
+            components.update(value);
+            components.update(b"\n");
+        }
+    }
+    if required {
+        (Some(components.finalize().into()), host)
+    } else {
+        (None, tree.into())
+    }
+}
+
 pub(crate) fn dex_entry_index(name: &str) -> Option<usize> {
     if name == "classes.dex" {
         return Some(1);
@@ -532,6 +610,9 @@ pub fn parse_verify_hybrid_args(
             "--expect-dynamic-colours" => opts.expect_dynamic_colours = true,
             other => bail!("unknown verify-hybrid flag {other:?}; {usage}"),
         }
+    }
+    if opts.app_dir.is_some() {
+        opts = opts.with_version_env()?;
     }
     Ok(opts)
 }
@@ -851,7 +932,6 @@ pub(crate) fn verify_hybrid_with(
     } else {
         None
     };
-    native_views::check_release_class(&dex_classes, modules, resource_inventory, notice_digest)?;
 
     // Fail-closed app.plan / app.ibc / IbexNative DEX & ELF P9 parity.
     let android_exports_raw = tools.exported(HYBRID_LIB, android_lib)?;
@@ -1129,10 +1209,21 @@ pub(crate) fn verify_hybrid_with(
         TARGET_SDK,
         HYBRID_ACTIVITY,
     )?;
+    if let Some(manifest) = &expected.manifest {
+        options.apk_version(manifest)?.verify(&tree)?;
+    }
     native_extraction(&tree)?;
     check_cleartext(&tree, expected.allow_cleartext)?;
     crate::activity::verify_orientation(&tree, HYBRID_ACTIVITY, options.app_dir.as_deref())?;
-    protocol::verify(&tree, HYBRID_ACTIVITY, routes, document)?;
+    let (components, host) = component_tree(&tree);
+    native_views::check_release_class(
+        &dex_classes,
+        modules,
+        resource_inventory,
+        notice_digest,
+        components,
+    )?;
+    protocol::verify(&host, HYBRID_ACTIVITY, routes, document)?;
 
     let accounted = sizes.android_library
         + sizes.surface_library

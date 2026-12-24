@@ -217,7 +217,7 @@ fn seeded_range_functions_skip_headings_and_blanks_but_keep_zero_and_errors() {
 }
 
 #[test]
-fn seeded_fill_right_shifts_columns_then_fills_down_from_the_applied_formula() {
+fn hourly_seeded_fill_right_shifts_columns_then_fills_down_from_the_applied_formula() {
     let original = "5\t10\t20\t30\n7\t=SUM($A$1:a$1)+$A2\t\t\n8\tA1\t\t\n9\t=Z1\t\t";
     let (mut app, rx) = open_with_wake(original);
     let shift = Held {
@@ -267,7 +267,7 @@ fn seeded_fill_right_shifts_columns_then_fills_down_from_the_applied_formula() {
 }
 
 #[test]
-fn seeded_fill_right_checks_reference_growth_before_changing_a_whole_row() {
+fn hourly_seeded_fill_right_checks_reference_growth_before_changing_a_whole_row() {
     let data = format!(
         "{}\n=A1*$A$1\t",
         (1..=26)
@@ -292,7 +292,7 @@ fn seeded_fill_right_checks_reference_growth_before_changing_a_whole_row() {
 }
 
 #[test]
-fn seeded_fill_down_moves_only_relative_rows_and_undoes_the_rectangle() {
+fn hourly_seeded_fill_down_moves_only_relative_rows_and_undoes_the_rectangle() {
     let original = "5\t\t\t\n2\t=SUM($A$2:a2)\t=$A2*A$1\tA2\n7\t99\t\told\n3\t\t\t";
     let (mut app, rx) = open_with_wake(original);
     let (face, frame) = app.input_face().unwrap();
@@ -338,7 +338,7 @@ fn seeded_fill_down_moves_only_relative_rows_and_undoes_the_rectangle() {
 }
 
 #[test]
-fn seeded_fill_down_uses_applied_sources_and_freezes_dependent_fills() {
+fn hourly_seeded_fill_down_uses_applied_sources_and_freezes_dependent_fills() {
     let (mut app, rx) = open_with_wake("1\t=A1\n2\t\n3\t\n4\t\n5\t");
     let shift = Held {
         shift: true,
@@ -361,7 +361,7 @@ fn seeded_fill_down_uses_applied_sources_and_freezes_dependent_fills() {
 }
 
 #[test]
-fn seeded_delete_clears_the_selected_range_once_and_keeps_the_draft() {
+fn hourly_seeded_delete_clears_the_selected_range_once_and_keeps_the_draft() {
     let original = "6\t=A1*2\t=SUM(A1:B2)\n4\t3\t=COUNT(A1:B2)";
     let (mut app, rx) = open_with_wake(original);
     let (face, shown) = app.input_face().unwrap();
@@ -400,7 +400,7 @@ fn seeded_delete_clears_the_selected_range_once_and_keeps_the_draft() {
 }
 
 #[test]
-fn seeded_full_grid_fill_keeps_cells_intact_past_the_export_limit() {
+fn hourly_seeded_full_grid_fill_keeps_cells_intact_past_the_export_limit() {
     let field = "茶".repeat(256);
     let data = format!("{}\n{}", [field.as_str(); 12].join("\t"), "1\n".repeat(511));
     let (mut app, rx) = open_with_wake(&data);
@@ -427,7 +427,7 @@ fn seeded_full_grid_fill_keeps_cells_intact_past_the_export_limit() {
 }
 
 #[test]
-fn seeded_fill_down_reaches_unmounted_cells_and_checks_growth_before_editing() {
+fn hourly_seeded_fill_down_reaches_unmounted_cells_and_checks_growth_before_editing() {
     let mut data = String::from("1\t=SUM(A$1:A1)\n");
     for i in 2..=512 {
         data.push_str(&format!("{i}\n"));
@@ -458,7 +458,7 @@ fn seeded_fill_down_reaches_unmounted_cells_and_checks_growth_before_editing() {
 }
 
 #[test]
-fn seeded_running_totals_reach_the_last_row_after_edit_and_undo() {
+fn hourly_seeded_running_totals_reach_the_last_row_after_edit_and_undo() {
     let ledger = (1..=512)
         .map(|i| format!("{i}\t=SUM(A1:A{i})\t=AVERAGE(A1:A{i})\n"))
         .collect::<String>();
@@ -518,7 +518,7 @@ fn seeded_running_totals_only_extend_complete_matching_ranges() {
 }
 
 #[test]
-fn seeded_running_totals_still_bound_unshared_reads_and_deep_references() {
+fn hourly_seeded_running_totals_still_bound_unshared_reads_and_deep_references() {
     let ledger = (1..=512)
         .map(|i| format!("1\t=SUM(A{i}:A512)\n"))
         .collect::<String>();
@@ -540,7 +540,7 @@ fn seeded_running_totals_still_bound_unshared_reads_and_deep_references() {
 }
 
 #[test]
-fn seeded_sheet_retains_error_cells_and_rejects_invalid_tables() {
+fn hourly_seeded_sheet_retains_error_cells_and_rejects_invalid_tables() {
     let display = open("\u{feff}=B1\t=A1\t=1/0\t=2+3*4\t=(2+3)*4\t=0.1+0.2\r\n=ZZ9\t=2+\t=F2*3\t=SUM(D1:E1)\t  \t茶\r\n");
     for (address, expected) in [
         ("A1", "#CYCLE!"),
@@ -575,7 +575,7 @@ fn seeded_sheet_retains_error_cells_and_rejects_invalid_tables() {
 }
 
 #[test]
-fn seeded_wider_cells_hold_the_selection_draft_and_undo_history() {
+fn hourly_seeded_wider_cells_hold_the_selection_draft_and_undo_history() {
     let (mut app, rx) = open_with_wake("1\t2\t3\t4\t5\t6\t7\t8\n2\t3\t4\t5\t6\t7\t8\t=SUM(A$1:G2)");
     let (face, frame) = app.input_face().unwrap();
     let mut draft = exact_windows_editor::Document::new(face.field, frame, "").unwrap();
@@ -616,7 +616,7 @@ fn seeded_wider_cells_hold_the_selection_draft_and_undo_history() {
 }
 
 #[test]
-fn seeded_wide_sheet_keeps_global_addresses_and_ranges_while_browsing() {
+fn hourly_seeded_wide_sheet_keeps_global_addresses_and_ranges_while_browsing() {
     let row = format!("1\t2\t3\t4\t5\t6\t=SUM(A1:F1){}=G1*2", "\t".repeat(19));
     let (mut app, rx) = open_with_wake(&vec![row; 118].join("\n"));
     let (copy, out) = mpsc::channel();
@@ -696,7 +696,7 @@ fn seeded_wide_sheet_keeps_global_addresses_and_ranges_while_browsing() {
 }
 
 #[test]
-fn seeded_paste_across_visible_columns_preserves_hidden_sources() {
+fn hourly_seeded_paste_across_visible_columns_preserves_hidden_sources() {
     let (mut app, rx) = open_with_wake("=SUM(F1:G1)\t2\t3\t4\t5\t6\t7");
     click(&mut app, "F1");
     let (face, frame) = app.input_face().unwrap();
@@ -735,7 +735,7 @@ fn export(app: &mut Display<Table>) -> String {
 }
 
 #[test]
-fn seeded_csv_preserves_decoded_sources_when_saved_as_tsv() {
+fn hourly_seeded_csv_preserves_decoded_sources_when_saved_as_tsv() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("Sales.CsV");
     let csv = "\u{feff}\"Doe, Jane\",\"a\"\"b\",,\"=1+2\",\r\n茶,  two ,+7,,end\r\n";
@@ -767,7 +767,7 @@ fn seeded_csv_preserves_decoded_sources_when_saved_as_tsv() {
 }
 
 #[test]
-fn seeded_csv_rejects_ambiguous_records_before_showing_a_grid() {
+fn hourly_seeded_csv_rejects_ambiguous_records_before_showing_a_grid() {
     for (text, detail) in [
         ("a,b\r1,\"a\tb\"".to_owned(), "B2"),
         ("a,\"first\r\nsecond\"".to_owned(), "B1"),
@@ -815,7 +815,7 @@ fn seeded_sheet_rejects_large_or_malformed_files() {
 }
 
 #[test]
-fn seeded_control_arrows_follow_data_and_extend_across_empty_cells() {
+fn hourly_seeded_control_arrows_follow_data_and_extend_across_empty_cells() {
     let first = "0\tlabel\t=1/0\t\t\t\t\t7\t8\t9";
     let mut app = open(&format!("{first}\n1\n2\n{}\n3\n4\n", "\n".repeat(250)));
     let jump = |app: &mut Display<Table>, key, shift| {
@@ -857,7 +857,7 @@ fn seeded_control_arrows_follow_data_and_extend_across_empty_cells() {
 }
 
 #[test]
-fn seeded_arrow_keys_keep_the_active_row_visible() {
+fn hourly_seeded_arrow_keys_keep_the_active_row_visible() {
     let mut display = open(&"Tea\t3\t2\n".repeat(512));
     let count = display.host.presented().unwrap().controls.len();
     assert!(count < 128);
@@ -959,7 +959,7 @@ fn seeded_edit_a_formula_from_the_grid() {
 }
 
 #[test]
-fn seeded_enter_after_moving_keeps_the_new_cell() {
+fn hourly_seeded_enter_after_moving_keeps_the_new_cell() {
     let mut display = open("Tea\t2\nBread\t3\nTotal\t5");
     click(&mut display, "B2");
     assert_eq!(display.host.text("address").as_deref(), Some("B2"));
@@ -1089,7 +1089,7 @@ fn seeded_sheet_copies_rectangles_in_reading_order() {
 }
 
 #[test]
-fn seeded_copy_reopens_applied_sources_with_the_same_grid() {
+fn hourly_seeded_copy_reopens_applied_sources_with_the_same_grid() {
     let (mut app, rx) = open_with_wake("茶\t2\t=B1*3\t\n🦊\t\t\t");
     click(&mut app, "B1");
     let (face, frame) = app.input_face().unwrap();
@@ -1126,7 +1126,7 @@ fn seeded_copy_reopens_applied_sources_with_the_same_grid() {
 }
 
 #[test]
-fn seeded_sheet_never_truncates_a_range_at_the_clipboard_boundary() {
+fn hourly_seeded_sheet_never_truncates_a_range_at_the_clipboard_boundary() {
     let input = format!(
         "{}{}\n=1/3",
         format!("{}x\n", "茶".repeat(85)).repeat(254),
@@ -1158,7 +1158,7 @@ fn seeded_sheet_never_truncates_a_range_at_the_clipboard_boundary() {
 }
 
 #[test]
-fn seeded_select_all_copies_unmounted_rows_without_mounting_them() {
+fn hourly_seeded_select_all_copies_unmounted_rows_without_mounting_them() {
     let row = "茶\t2\t\t4\t\t🦊\t8\t9\t11\t\t\t12";
     let input = vec![row; 512].join("\n");
     let mut app = open(&input);
@@ -1270,7 +1270,7 @@ fn seeded_edits_apply_once_recalculate_dependents_and_undo_without_reopening() {
 }
 
 #[test]
-fn seeded_edit_at_end_keeps_the_cell_mounted_and_draft_independent() {
+fn hourly_seeded_edit_at_end_keeps_the_cell_mounted_and_draft_independent() {
     let input = vec!["1\t2\t3\t4\t5\t6\t7\t8\t9\t10\t11\t12"; 512].join("\n");
     let (mut app, rx) = open_with_wake(&input);
     assert!(
@@ -1298,7 +1298,7 @@ fn seeded_edit_at_end_keeps_the_cell_mounted_and_draft_independent() {
 }
 
 #[test]
-fn seeded_selected_paste_requires_the_exact_shape_in_either_direction() {
+fn hourly_seeded_selected_paste_requires_the_exact_shape_in_either_direction() {
     let (mut app, rx) =
         open_with_wake("Item\tQ\tPrice\tTotal\nTea\t2\t4\t=B2*C2\nJam\t3\t5\t=B3*C3");
     let (face, frame) = app.input_face().unwrap();
@@ -1393,7 +1393,7 @@ fn seeded_paste_keeps_a_rectangle_together_through_undo_and_redo() {
 }
 
 #[test]
-fn seeded_expand_paste_replays_fills_and_reverses_the_size_change() {
+fn hourly_seeded_expand_paste_replays_fills_and_reverses_the_size_change() {
     let (mut app, rx) = open_with_wake("=B1*2\t2\t=D3+1\n\t3");
     click(&mut app, "column-A");
     click(&mut app, "fill-down");
@@ -1430,7 +1430,7 @@ fn seeded_expand_paste_replays_fills_and_reverses_the_size_change() {
 }
 
 #[test]
-fn seeded_expand_paste_respects_the_full_table_limits() {
+fn hourly_seeded_expand_paste_respects_the_full_table_limits() {
     let eleven = "1\t2\t3\t4\t5\t6\t7\t8\t9\t10\t11\n".repeat(512);
     for (source, paste, fits) in [
         ("1\n".repeat(4096), "1\n2", false),

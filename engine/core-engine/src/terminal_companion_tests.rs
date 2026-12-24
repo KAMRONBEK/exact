@@ -255,6 +255,41 @@ component App
 }
 
 #[test]
+fn seeded_only_runs_of_a_paragraph_keep_the_facts_of_an_empty_text() {
+    let source = r#"component App:
+  view:
+    column:
+      text "" testId="alone"
+      text testId="paragraph":
+        text "" testId="first"
+        text:
+          text "" testId="nested"
+          text "a"
+        text "" testId="last"
+      text "" testId="after"
+"#;
+    let mut engine = open_terminal(source);
+    let (_, display) = engine.take_revision_with_display(None).unwrap().unwrap();
+    let mut facts: Vec<_> = display
+        .nodes
+        .values()
+        .filter_map(|m| Some((m.test_id.as_deref()?, m.paragraph.is_some())))
+        .collect();
+    facts.sort_unstable();
+    assert_eq!(
+        facts,
+        [
+            ("after", false),
+            ("alone", false),
+            ("first", true),
+            ("last", true),
+            ("nested", true),
+            ("paragraph", true),
+        ]
+    );
+}
+
+#[test]
 #[cfg(all(target_pointer_width = "64", not(feature = "desktop-audio")))]
 fn unsplit_companion_size() {
     let bytes = core::mem::size_of::<TerminalCompanion>();

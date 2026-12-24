@@ -107,8 +107,7 @@ impl Session {
                 k if k == Kind::Text as u32 => 1,
                 k if k == Kind::Pressable as u32 => 2,
                 k if k == Kind::Button as u32 => 3,
-                #[cfg(all(exact_native, exact_date_input))]
-                k if k == Kind::Date as u32 => 3,
+                k if crate::fields::picker(k) => 3,
                 k if k == Kind::Field as u32 => 4,
                 k if k == Kind::Scroll as u32 => 5,
                 #[cfg(exact_dynamic_colours)]
@@ -224,7 +223,7 @@ impl Session {
             return false;
         }
         #[cfg(exact_android_open_url)]
-        if !self.open_urls.1.is_empty() {
+        if !self.engine.android_launches().is_empty() {
             return false;
         }
         #[cfg(exact_native)]

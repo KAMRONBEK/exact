@@ -286,11 +286,40 @@ component Shell
   // The finite target binds its observed presses before the first focus action.
   // There are no mutation writes to schedule in this fixture.
   const finiteDialogDigests = {
-    release: '60ccb12e8909f9a513b440cdbf92a00d9ea55211214d82a35c90fbb52d714d4c',
-    development: 'f8f22be34b588bb033481870ed45d2f341c48d1d3801e88a6aa477efd461bf72',
+    release: '40c196bec40dafb6d92052b4e738565d4a132585f301420d2f462a3a6f4942f3',
+    development: 'a9890a39c5d47675c27f30dde4bae4b9588d3e706810197fb058b0a0fce1ce61',
   };
 
   for (const mode of modes) {
+    test(`${mode} opening a dialog leaves a scrolled page where it is`, async () => {
+      const blur = 'backgroundMaterial="progressive-blur"';
+      const dialogs = {modal:'', choices:'popover="auto"', aside:'', blurred:blur, written:'position="absolute"'};
+      const source = `component App
+  view
+    column
+      box height=2000
+${Object.entries(dialogs).map(([id, written]) => `      dialog id="${id}" aria-label="${id}" ${written}
+        button "Ok"
+`).join('')}      box height=2000
+`;
+      await page(mode, source, async ({evaluate}) => {
+        const open = (id, call) => evaluate(`(() => {
+          const dialog = document.getElementById('${id}');
+          scrollTo(0, 1800);
+          dialog.${call}();
+          const {x, y, width, height} = dialog.getBoundingClientRect();
+          const read = {position:getComputedStyle(dialog).position, scrolled:scrollY, box:[x, y, width, height]};
+          dialog.${call === 'showPopover' ? 'hidePopover' : 'close'}();
+          return read;
+        })()`);
+        for (const [id, call] of [['modal', 'showModal'], ['blurred', 'showModal'], ['choices', 'showPopover']])
+          expect(await open(id, call), id).toMatchObject({position:'fixed', scrolled:1800});
+        const written = await open('written', 'show');
+        expect(written.position).toBe('absolute');
+        for (const id of ['aside', 'blurred']) expect(await open(id, 'show'), id).toEqual(written);
+      });
+    });
+
     test(`${mode} nested modal and popover read viewport edges while open`, async () => {
       const edges = 'padding-top="var(--exact-safe-area-inset-top)" padding-right="var(--exact-safe-area-inset-right)" padding-bottom="var(--exact-safe-area-inset-bottom)" padding-left="var(--exact-safe-area-inset-left)"';
       const source = `component App

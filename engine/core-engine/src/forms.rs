@@ -186,9 +186,13 @@ mod desktop {
                     .map_err(|e| format!("option value: {e:?}"))
             };
             let value = prop(StringProperty::Label)?.or(prop(StringProperty::Value)?);
-            if row.text != choice.title.as_str()
-                || value.as_deref().unwrap_or(&choice.title) != choice.value
-            {
+            let transform = (self.session.as_ref().unwrap().core())
+                .computed_style(slot)
+                .map_or(0, |style| style.text_transform());
+            let shown = row.text.with_str(|text| {
+                exact_core::style_ir::apply_text_transform(text, transform) == choice.title
+            });
+            if !shown || value.as_deref().unwrap_or(&choice.title) != choice.value {
                 return Ok(None);
             }
             Ok(Some(Target::new(
@@ -264,6 +268,13 @@ mod desktop {
                     .unwrap()
                     .dispatch_at_args(id, kind, &[payload, record], sample)
                     .map_err(|e| format!("control dispatch failed: {e:?}"))?;
+                // Nothing on Android commits window requests and resets after this.
+                #[cfg(exact_native)]
+                {
+                    let windows = self.project_changes(&changed, false);
+                    self.apply_changes(windows);
+                }
+                #[cfg(not(exact_native))]
                 self.after_companion_event(&changed);
                 delivered = true;
             }

@@ -854,6 +854,12 @@ internal class CanvasAccessibility(
         }
     }
 
+    /** What is drawn of a node, on the screen. */
+    internal fun shownBounds(id: Int): Rect? {
+        refresh()
+        return absRects[id]?.bounds
+    }
+
     private fun rawVirtualViewAt(xPx: Float, yPx: Float, includeSentinels: Boolean): Int {
         refresh()
         return hitVirtualAt(

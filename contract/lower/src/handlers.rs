@@ -124,7 +124,11 @@ impl Lowerer<'_> {
                 a.span,
             );
         }
-        let codes = self.handler_args(args, scope, locals)?;
+        let codes = if Ty::list_action(action_param_tys) {
+            self.list_event(tag, ai, a.span, scope, locals)?
+        } else {
+            self.handler_args(args, scope, locals)?
+        };
         let kind = EventKind::from_name(event).expect("tag table admitted an unknown handler");
         handlers.push((kind, self.actions[ai], codes));
         Ok(())

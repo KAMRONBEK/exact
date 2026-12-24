@@ -97,7 +97,7 @@ def examine_pack(pack):
                  "examples/hello/app.json", "examples/notes/app.contract",
                  "examples/notes/app.json", "examples/notes/app.forma"},
         "managed-rust": {"rust/bin/rustc"},
-        "web-motion": {"motion.wasm"},
+        "web-motion": {"motion.wasm", "motion-tap.wasm"},
         "web-bake": {"libexec/exact-web-bake", "lib/wasm32-unknown-unknown/libexact_plan.rlib"},
         "javascript": {"bin/bun"},
         "typescript": {"bin/esbuild", "lib/tsc", "lib/lib.es2020.d.ts", "lib/lib.dom.d.ts"},
@@ -883,8 +883,8 @@ def check_packed_typescript(root, release, record, origin, env):
     (cache / tools["hash"] / "lib/tsc").unlink()
     damaged = run(*check)
     error, = json.loads(damaged.stdout)["findings"]
-    assert damaged.returncode == 3 and error["id"] == "web.environment", damaged
-    assert "lib/tsc" in error["message"], error
+    assert damaged.returncode == 3 and error["id"] == "toolchain.manifest-mismatch", damaged
+    assert "lib/tsc" in error["message"] and "exact check web" in error["message"], error
 
 
 class Prebuilt(unittest.TestCase):

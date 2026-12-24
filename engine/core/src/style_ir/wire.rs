@@ -467,25 +467,24 @@ fn style_preflight_and_decode_agree_on_each_changed_bit() {
 }
 
 #[test]
-fn linked_lengths_round_trip_only_on_sizes_and_positions_with_a_finite_term() {
+fn linked_lengths_round_trip_only_on_sizes_positions_and_padding_with_a_finite_term() {
     let size = |id, px: f64| StyleValue::MathPx(id, px.to_le_bytes());
     let value = size(7, -17.375);
     let mut encoded = Vec::new();
     write_value(&mut encoded, value);
     assert_eq!(read_value(encoded[0], &mut &encoded[1..]), Ok(value));
     assert!(read_value(encoded[0], &mut &encoded[1..10]).is_err());
-    for property in [
-        StylePropId::HEIGHT,
-        StylePropId::WIDTH,
-        StylePropId::TOP,
-        StylePropId::RIGHT,
-        StylePropId::BOTTOM,
-        StylePropId::LEFT,
-        StylePropId::FONT_SIZE,
-    ] {
+    use StylePropId as P;
+    let offsets = P::TOP.0..=P::LEFT.0;
+    let limits = P::MIN_WIDTH.0..=P::MAX_HEIGHT.0;
+    let padding = P::PAD_TOP.0..=P::PAD_LEFT.0;
+    for property in [P::HEIGHT, P::WIDTH, P::FONT_SIZE]
+        .into_iter()
+        .chain(offsets.chain(limits).chain(padding).map(P))
+    {
         assert!(property.accepts(value));
     }
-    assert!(!StylePropId::PAD_TOP.accepts(value));
+    assert!(!StylePropId::MARGIN_TOP.accepts(value));
     assert!(!StylePropId::WIDTH.accepts(size(0, 1.)));
     assert!(!StylePropId::WIDTH.accepts(size(1, f64::INFINITY)));
     assert!(core::mem::size_of::<StyleValue>() <= 12);

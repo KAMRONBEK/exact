@@ -28,7 +28,8 @@ private fun glyphBackgrounds(
         advances.toFloatArray(), starts.toIntArray(), ends.toIntArray(),
     )
     val line = ExglWire.DecodedLine(10f, 5.2f, 13f, used, 20f, listOf(glyphs))
-    val doc = ExglWire.DecodedDocument(3, listOf(line), runs.joinToString("") { it.first }, false)
+    val source = runs.filterIndexed { i, _ -> i + 2 != covered }.joinToString("") { it.first }
+    val doc = ExglWire.DecodedDocument(3, listOf(line), source, false)
     val bitmap = Bitmap.createBitmap(80, 30, Bitmap.Config.ARGB_8888)
     val canvas = object : Canvas(bitmap) {
         override fun drawRect(left: Float, top: Float, right: Float, bottom: Float, paint: Paint) {
@@ -49,6 +50,24 @@ internal fun testGlyphBackgrounds() {
     val jvm = sdk.getInt(null)
     @Suppress("DEPRECATION")
     fun report(level: Int) = unsafe.putInt(unsafe.staticFieldBase(sdk), unsafe.staticFieldOffset(sdk), level)
+    val scene = SceneState()
+    val paragraph = SceneNode(1).apply { kind = KIND_TEXT; children = intArrayOf(2, 3) }
+    scene.nodes[1] = paragraph
+    for (i in paragraph.children) {
+        scene.nodes[i] = SceneNode(i).apply {
+            kind = KIND_TEXT
+            parentId = paragraph.id
+            text = if (i == 2) "é" else "B"
+            flags = FLAG_PRESSABLE or (if (i == 2) FLAG_COVERED else 0)
+        }
+    }
+    for (utf8 in listOf(false, true)) {
+        val ranges = mutableListOf<Triple<Int, Int, Int>>()
+        scene.inlineRanges(paragraph, utf8) { link, start, end -> ranges.add(Triple(link.id, start, end)) }
+        val start = if (utf8) 2 else 0
+        requireHybridEquals(listOf(Triple(3, start, start + 1)), ranges, "covered run before link, UTF-8=$utf8")
+    }
+
     report(31)
     try {
         // One collapsed space covers bytes 1 to 3, every letter is followed by 5 of letter spacing
@@ -63,12 +82,25 @@ internal fun testGlyphBackgrounds() {
         }
         check((spaced(4) + spaced(26)).all { it == 0 }) { "nothing above or below the line" }
 
-        val covered = glyphBackgrounds(
-            listOf("H" to 0, "B" to BLUE), listOf(10f, 20f), listOf(10f, 10f), listOf(0, 1), listOf(1, 2),
-            used = 20f, covered = 2,
+        val glyphs = ExglWire.GlyphRun(
+            0, 18f.toBits(), 0, 0, intArrayOf(1, 2, 3), floatArrayOf(10f, 0f, 25f, 0f, 40f, 0f),
+            FloatArray(3) { 10f }, intArrayOf(0, 1, 3), intArrayOf(1, 3, 4),
         )
-        requireHybridEquals(0, covered[15], "a covered run keeps its place in the glyphs' source")
-        requireHybridEquals(BLUE, covered[25], "the run after a covered run")
+        val line = ExglWire.DecodedLine(10f, 5.2f, 13f, 40f, 20f, listOf(glyphs))
+        val doc = ExglWire.DecodedDocument(3, listOf(line), "A  B", false)
+        val second = GlyphTextRenderer.selectionRects(doc, 2, 4)
+        requireHybridEquals(40f, second.first().left, "second link cannot claim the red space")
+
+        val overlap = glyphBackgrounds(
+            listOf("i" to RED, "W" to 0), listOf(10f, 8f), listOf(3f, 18f),
+            listOf(0, 1), listOf(1, 2), used = 11f,
+        )
+        requireHybridEquals(RED, overlap[11], "spacing wider than the narrow glyph")
+
+        val covered = glyphBackgrounds(
+            listOf("H" to RED, "B" to BLUE), listOf(10f), listOf(10f), listOf(0), listOf(1), used = 10f, covered = 2,
+        )
+        requireHybridEquals(BLUE, covered[15], "a covered run has no place in the glyphs' source")
 
         // Letter spacing of -2 leaves each letter 8 of its 10, and a mark precedes the blue letter it marks.
         val tight = glyphBackgrounds(

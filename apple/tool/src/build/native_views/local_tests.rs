@@ -1201,6 +1201,7 @@ fn macos_recording_level_rejects_a_late_start() {
         [
             out.join("ExactMediaBindings.swift"),
             media.join("swift/ExactMedia.swift"),
+            media.join("swift/Voice.swift"),
             media.join("swift/RecordingLevel.swift"),
             media.join("tests/ios/AudioInput.swift"),
             media.join("tests/macos/RecordingTest.swift"),

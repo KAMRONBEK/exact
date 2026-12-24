@@ -3,8 +3,12 @@
 //! These lists name what is accepted. A new style, property, event or command
 //! is therefore refused until a change adds it here with its behaviour.
 use crate::App;
-use exact_core_plan::{AdmissionSite, StyleColumn};
-use exact_plan::{BindingKind, BindingsRow, EventKind, FetchesRow, NodesId, NodesRow, Plan, Value};
+use exact_core_plan::{result_literals, AdmissionSite, StyleColumn};
+use exact_kernel_style::{style::theme::typeface, StyleValue};
+use exact_plan::{
+    launch_set::is_readonly_graphql_document, BindingKind, BindingsRow, EventKind, FetchesRow,
+    NodesId, NodesRow, Plan, StackMemberKind, Value,
+};
 use exact_schema::{NodeType, PropId, StyleId};
 use sha2::{Digest, Sha256};
 
@@ -320,7 +324,7 @@ const GRANTS: &[(&str, &str)] = &[
 /// The engine compares the plan's own schema digest when it admits the plan.
 pub(crate) fn digest() -> String {
     let lists =
-        format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}");
+        format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}");
     Sha256::digest(lists)[..8]
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -332,6 +336,7 @@ struct Report<'a> {
     refusals: Vec<Refusal>,
     /// The page has a control that the plain program does not draw.
     controls: bool,
+    head: bool,
 }
 
 impl Report<'_> {
@@ -358,6 +363,12 @@ impl Report<'_> {
         if !NODES.contains(&kind) {
             let name = kind.name();
             return self.refuse(format!("Windows does not show `{name}` yet."), Some(site));
+        }
+        if kind == NodeType::Head {
+            let first = !std::mem::replace(&mut self.head, true);
+            if !first || !exact_core_plan::permanent_title(self.plan, node) {
+                self.refuse(HEAD.into(), Some(site));
+            }
         }
         let accepted = match kind {
             NodeType::Control => CONTROLS,
@@ -412,6 +423,13 @@ impl Report<'_> {
                 None => self.refuse("Windows does not know this style.".into(), Some(site)),
             },
             BindingKind::Prop => match PropId::from_wire(b.id) {
+                Some(_) if exact_core_plan::presentation::swipe_group(self.plan, b).is_some() => {
+                    self.refuse(
+                        "Windows does not support SwipeActions. Use explicit action buttons."
+                            .into(),
+                        Some(site),
+                    )
+                }
                 Some(prop) if PROPS.contains(&prop) => (),
                 Some(prop) if on == NodeType::TextInput && FIELD.contains(&prop) => (),
                 Some(prop) if on == NodeType::Image && IMAGE.contains(&prop) => (),
@@ -443,6 +461,13 @@ impl Report<'_> {
                 return self.refuse(message, Some(site));
             }
             _ => (),
+        }
+        if style == StyleId::FontFamily {
+            // A name the page computes can be any installed font.
+            let values = result_literals(self.plan, b.expr);
+            if !values.is_some_and(|all| all.iter().all(|v| draws_family(self.plan, v))) {
+                self.refuse(FONT.into(), Some(site));
+            }
         }
         // Only a scroll view or a list moves its content.
         let scrolls = matches!(on, NodeType::ScrollView | NodeType::List);
@@ -481,6 +506,47 @@ fn css(style: StyleId) -> String {
     out
 }
 
+/// Whether a `font-family` value is drawn in the font it asks for. A literal is a stack of the
+/// plan (LLP 1019 D1). One read through a derive is still the text that was written.
+fn draws_family(plan: &Plan, value: &Value) -> bool {
+    use StackMemberKind::{SansSerif, SystemUi, UiRounded, UiSansSerif};
+    // The plan starts with one stack for each generic family. The painter draws every other
+    // stack in the system font.
+    let system = |kind| matches!(kind, SystemUi | UiSansSerif | SansSerif | UiRounded);
+    let drawn = |id: usize| {
+        let stack = plan.stacks.get(id);
+        let first = stack.and_then(|stack| stack.members.iter().next());
+        id < 8 || first.is_some_and(|id| system(plan.stack_member(id).kind))
+    };
+    if let Value::Number(n) = value {
+        return drawn(*n as usize);
+    }
+    // No value and a CSS-wide word both leave the default font.
+    let Some(text) = value.as_str().map(str::trim) else {
+        return true;
+    };
+    // A design's token of kind 6 is a family. One of kind 5 is a `font` that can name one.
+    let mut theme = plan.theme.iter();
+    let token = theme.find(|row| matches!(row.kind, 5 | 6) && plan.str(row.name) == text);
+    let family = match token {
+        Some(row) if row.kind == 5 => typeface::parts(plan.str(row.value)).and_then(|p| p.family),
+        Some(row) => Some(plan.str(row.value)),
+        None => Some(text),
+    };
+    let word = |word: &&str| text.eq_ignore_ascii_case(word);
+    StyleValue::text_unsets(text, StyleId::FontFamily)
+        || ["initial", "revert", "revert-layer"].iter().any(word)
+        || family
+            .and_then(|family| exact_core_link::font_stack(plan, family.trim()))
+            .is_some_and(|id| drawn(id.into()))
+}
+
+const FONT: &str =
+    "Windows draws the generic font families, such as `sans-serif`, `serif` and `monospace`. Write one of them, or a list in `font-family` itself that starts with `system-ui` or `sans-serif`.";
+
+const HEAD: &str =
+    "Windows shows the title of one `head`, directly under the root view and outside any `if`.";
+
 const OVERFLOW: &str =
     "Windows scrolls only a `scroll` or a list. Use one in place of `overflow` on this element.";
 
@@ -497,6 +563,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         plan,
         refusals: Vec::new(),
         controls: false,
+        head: false,
     };
     for (index, node) in plan.nodes.iter().enumerate() {
         report.node(NodesId(index as u32), &node);
@@ -530,7 +597,10 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         href && !exact_core_plan::literal_values(plan, &b).is_some_and(all)
     });
     exact_core_plan::any_command(plan, |name, arity| {
-        outside |= matches!(name, "copyText" | "openURL" | "saveFile" | "setScheme");
+        outside |= matches!(
+            name,
+            "blur" | "copyText" | "openURL" | "saveFile" | "setScheme"
+        );
         let grant = GRANTS.iter().find(|(command, _)| *command == name);
         if let Some((_, grant)) = grant.filter(|(_, g)| !app.grants.iter().any(|a| a == g)) {
             report.refuse(
@@ -542,7 +612,9 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             let known = COMMANDS.iter().any(|(command, _)| *command == name);
             let message = match known {
                 true => format!("Windows does not run `{name}` with these arguments yet."),
-                false => format!("Windows does not run the command `{name}` yet."),
+                false => exact_core_plan::locale_repair(&format!("command.{name}"))
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("Windows does not run the command `{name}` yet.")),
             };
             report.refuse(message, None);
         }
@@ -583,12 +655,21 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             .fetches
             .iter()
             .filter(|r| plan.sources[r.source.0 as usize].name == resource.source);
-        // A `query` that only reads is the one POST the carrier sends for a page.
-        let query = |r: &FetchesRow| plan.fetch_parts(r.params).any(|(name, _)| name == "query");
-        if named.any(|r| plan.str(r.method) == "POST" && !query(r)) {
+        // The one other request the carrier sends for a page is a GraphQL document
+        // that only reads. The build has to see each document that can be sent.
+        let reads = |r: &FetchesRow| {
+            let mut names = plan.fetch_parts(r.params).map(|(name, _)| name);
+            let at = names.position(|name| name == "query");
+            let argument = at.and_then(|at| resource.args.iter().nth(at));
+            let documents = argument.and_then(|a| result_literals(plan, plan.arg(a).expr));
+            let read = |v: &Value| v.as_str().is_some_and(is_readonly_graphql_document);
+            (plan.str(r.method), plan.str(r.body)) == ("POST", "json")
+                && documents.is_some_and(|all| all.iter().all(read))
+        };
+        if named.any(|r| plan.str(r.method) != "GET" && !reads(r)) {
             let name = plan.str(resource.source);
             report.refuse(
-                format!("Windows cannot load a page's data with POST. Use GET in `{name}`, or send it from an action."),
+                format!("Windows loads a page's data with GET, or with POST and a literal GraphQL query. Change `{name}`, or send it from an action."),
                 None,
             );
         }

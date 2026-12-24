@@ -31,19 +31,30 @@ pub(super) fn modal_target(
         .then_some(inv.target)
 }
 
+pub(super) fn search_control(columns: Option<&dyn exact_core::scene_delta::columns::Set>) -> bool {
+    columns.is_some_and(
+        |c| matches!(c.get(PropId::ToolbarPlacement as u16), Some(Value::Str(s)) if *s == "search"),
+    )
+}
+
 pub(super) fn content_scroll_bar(bar: &Chrome) -> Option<bool> {
     (bar.bar != Bar::Hidden as u32 && bar.scroll != 0).then_some(bar.mode == 2)
 }
+
+const LEADING_TITLES: bool = cfg!(any(not(exact_core_product), exact_leading_titles))
+    && !cfg!(any(exact_host_appkit, exact_android_canvas));
 
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct NavProps {
     pub(super) facts: u32,
     pub(super) name: Option<String>,
     pub(super) bottom_toolbar: bool,
+    search_control: bool,
     scrolls: bool,
     implicit_background: bool,
     disabled: bool,
     readout_kind: bool,
+    leading_title: bool,
     symbol: Option<String>,
 }
 
@@ -196,6 +207,7 @@ impl Navigation {
         } else {
             NodeType::from_wire(site.node_type).expect("admitted node kind")
         };
+        let search_control = search_control(props_read.carried().as_deref());
         let facts = fact::from_attrs(fact::BarAttrs {
             node_type: Some(node_type),
             role: role.as_deref(),
@@ -210,9 +222,14 @@ impl Navigation {
             authored_appearance_none: row.layout.is_some_and(|l| l.appearance & 0x0b == 10),
             disabled,
             press: site.press,
-            opens,
+            opens: opens || search_control,
             back: None,
         });
+        let leading_title = LEADING_TITLES
+            && facts & fact::HEADING != 0
+            && row
+                .layout
+                .is_some_and(|l| l.text.own_alignment() && matches!(l.text.alignment, 1 | 5));
         let name = owned(StringProperty::Id)?;
         let key = owned(StringProperty::NavigationKey)?;
         let scroll_selector = owned(StringProperty::NavigationScroll)?;
@@ -239,11 +256,13 @@ impl Navigation {
             props: NavProps {
                 facts,
                 name,
+                search_control,
                 bottom_toolbar: cfg!(target_os = "ios") && role.as_deref() == Some("toolbar")
                     && props_read.carried().is_some_and(|c| {
                         matches!(c.get(PropId::ToolbarPlacement as u16), Some(Value::Str(s)) if s.with_str(|word| word == "bottom"))
                     }),
                 scrolls,
+                leading_title,
                 implicit_background,
                 disabled,
                 readout_kind: matches!(node_type, NodeType::Text | NodeType::Image)
@@ -390,6 +409,14 @@ impl Navigation {
             let large = shape.as_ref().is_some_and(|s| s.level == 1);
             let heading = shape.as_ref().and_then(|s| s.heading);
             let subtitle = shape.as_ref().and_then(|s| s.subtitle).unwrap_or(0);
+            let title_mode = if large {
+                1
+            } else if LEADING_TITLES && heading.is_some_and(|h| self.nodes[&h].props.leading_title)
+            {
+                2
+            } else {
+                0
+            };
             let title_weight = heading
                 .and_then(|h| numbers.resolve(reader, h))
                 .and_then(|slot| reader.get(slot)?.layout)
@@ -501,7 +528,7 @@ impl Navigation {
                     r.node,
                     bar,
                     r.mode,
-                    large.into(),
+                    title_mode,
                     scroll,
                     header,
                     back,
@@ -662,7 +689,8 @@ use menus::POPOVER_ERR;
 
 // These hosts present the authored subtree and need an invocation even for a hide-only button.
 const HOST_POPOVERS: bool = cfg!(any(exact_host_appkit, exact_android_canvas));
-const UIKIT_BAR_MENUS: bool = !HOST_POPOVERS && cfg!(any(not(exact_core_product), exact_bar_menus));
+pub(super) const UIKIT_BAR_MENUS: bool =
+    !HOST_POPOVERS && cfg!(any(not(exact_core_product), exact_bar_menus));
 
 fn popover_default_closedby(popover: Option<&Value>) -> u32 {
     let light =
@@ -830,8 +858,19 @@ impl Dialogs {
         Some(ContextMenu::new(node, target))
     }
 
-    /// A dialog's title and parts read its entire subtree. Outside it, a changed
-    /// id can retarget a command or menu on a node absent from the delta.
+    // An alert's direct checkbox publishes its state on the control alone.
+    fn suppression_checkbox(&self, scene: &Snapshot, node: u32) -> bool {
+        scene
+            .item(node)
+            .is_some_and(|i| i.node.kind == Kind::Checkbox as u32)
+            && scene
+                .parent(node)
+                .and_then(|p| self.roots.get(&p))
+                .is_some_and(|r| r.kind == 0)
+    }
+
+    /// A dialog's title and actions can depend on any other descendant.
+    /// A changed id can retarget a command or menu outside the delta.
     pub fn independent(&self, scene: &Snapshot, node: u32, next: Option<&DialogEntry>) -> bool {
         if UIKIT_BAR_MENUS
             && next
@@ -849,6 +888,7 @@ impl Dialogs {
         if self.ids.get(&node) != next.and_then(|e| e.id.as_ref())
             || next.is_some_and(|e| e.root.is_some())
             || self.in_dialog(scene, node)
+                && (next.is_none() || !self.suppression_checkbox(scene, node))
         {
             return false;
         }
@@ -1151,166 +1191,8 @@ fn close_id(props: &Properties) -> Option<Text> {
     }
 }
 
-pub(super) fn field(
-    sides: &mut Sides,
-    node: u32,
-    margins: [f32; 2],
-    site: Site,
-    control: Option<&str>,
-    source: &TextNode,
-    linked: Option<NativeTables>,
-) -> Result<(), String> {
-    use exact_scene::{field_capitalization, field_content, field_keyboard, field_returnkey};
-    let raw_ty = control.unwrap_or("text").to_ascii_lowercase();
-    let is_textarea = source
-        .properties
-        .string(StringProperty::SemanticTag)
-        .is_some_and(|tag| tag == "textarea");
-    let ty = if is_textarea { "text" } else { raw_ty.as_str() };
-    let special = matches!(ty, "email" | "url" | "password");
-    let (keyboard, content, returnkey) = match ty {
-        _ if is_textarea => ("text", "on", "enter"),
-        "email" => ("email", "email", "done"),
-        "password" => ("text", "current-password", "done"),
-        "search" => ("search", "on", "search"),
-        _ => (ty, "on", "done"),
-    };
-    let keyboard = field_keyboard(keyboard).or_else(|_| field_keyboard("text"))?;
-    let [light, dark] = site.placeholder_colour.unwrap_or_default();
-    let mut row = FieldHints {
-        node,
-        capitalization: field_capitalization(if special { "none" } else { "sentences" })?,
-        keyboard,
-        returnkey: field_returnkey(returnkey)?,
-        content: field_content(content)?,
-        correction_off: special.into(),
-        search: u32::from(ty == "search"),
-        secure: u32::from(ty == "password"),
-        editor_events: u32::from((is_textarea || Site::SELECTION) && site.selection_change)
-            | (u32::from(site.composition_end) << 1),
-        content_sizing: u32::from(is_textarea && site.content_sizing),
-        coloured: site.placeholder_colour.is_some().into(),
-        light,
-        dark,
-        scroll_margin_top: margins[0],
-        scroll_margin_bottom: margins[1],
-        ..FieldHints::default()
-    };
-    if let Some(read) = linked.and_then(|rows| rows.field) {
-        read(&source.properties, ty, &mut row)?;
-    }
-    let placeholder = source
-        .properties
-        .owned(StringProperty::Placeholder)
-        .map_err(|e| format!("{e:?}"))?
-        .unwrap_or_default();
-    insert(sides, row, placeholder);
-    Ok(())
-}
-
-pub(super) fn press_feedback(
-    sides: &mut Sides,
-    node: u32,
-    flags: u32,
-    paint: Option<&PaintInputs<'_>>,
-) {
-    if flags & (exact_scene::flag::PRESSABLE | exact_scene::flag::EDITABLE) != 0 {
-        if let Some(cue) = paint.map(|p| p.press_haptic).filter(|&cue| cue != 0) {
-            side(sides, exact_scene::PressCue::new(node, cue));
-        }
-    }
-}
-
-pub(super) fn present<const SELECT: u32>(
-    core: &exact_core_plan::paint::Reader<'_>,
-    sides: &mut Sides,
-    [w, h]: [f32; 2],
-    node: u32,
-    kind: Kind,
-    row: &TextNode,
-    style: Option<&ComputedStyle>,
-    paint: Option<&PaintInputs<'_>>,
-    presentation: Presentation,
-) -> Result<(), String> {
-    if kind == Kind::Scroll {
-        use exact_core_plan::lists::scroll_offset;
-        let left = scroll_offset(&row.properties, PropId::ScrollLeft);
-        let top = scroll_offset(&row.properties, PropId::ScrollTop);
-        let axes = u32::from(left.is_some()) | (u32::from(top.is_some()) << 1);
-        // Leave the first request pending until a window has rows to position.
-        if axes != 0 && (!cfg!(exact_host_appkit) || core.list_total_count(row.id) != Some(0)) {
-            let (x, y) = (left.unwrap_or_default(), top.unwrap_or_default());
-            let request = axes + 3 * u32::from(presentation.smooth_scroll);
-            side(sides, exact_scene::ScrollPosition::new(node, request, x, y));
-        }
-    }
-    // A symbol-only button has no text run to carry its own foreground.
-    if kind == Kind::Button {
-        if let Some(l) = row.layout.filter(|l| l.text.colour()) {
-            let [light, dark] = l.text.ink(l.color, l.dark);
-            side(sides, exact_scene::TextColour::new(node, light, dark));
-        }
-    }
-    if presentation.slop != [0.; 4] {
-        let [top, right, bottom, left] = presentation.slop;
-        side(
-            sides,
-            exact_scene::Slop::new(node, top, right, bottom, left),
-        );
-    }
-    if let Some(enabled) = presentation.selection {
-        side(sides, exact_scene::TextSelection::new(node, enabled.into()));
-    }
-    // AppKit has no gesture presenter. Its box keeps the authored transform.
-    if !cfg!(exact_host_appkit)
-        && (SELECT & exact_core_plan::CARRIED != 0 || presentation.depth != 0)
-    {
-        record_gesture(sides, node, row, style, paint, presentation);
-    }
-    if SELECT & exact_core_plan::STYLE_MASK != 0 && kind.flags() & exact_scene::flag::SCROLLS != 0 {
-        if let Some(edge) = crate::carried::scroll_edge_row(node, paint) {
-            side(sides, edge);
-        }
-    }
-    if let Some(radius) = paint.and_then(|p| p.foreground_blur) {
-        side(sides, exact_scene::ForegroundBlur::new(node, radius));
-    }
-    if let Some(fill) = paint.and_then(|p| p.gradient.as_ref()) {
-        if w > 0. && h > 0. {
-            let [(x, y), (u, v)] =
-                exact_schema::gradient::line([w, h], fill.axis.map(f32::from_bits), fill.corner);
-            let [light, dark] = fill.ramps.each_ref().map(|stops| {
-                let mut ramp = exact_scene::GradientRamp {
-                    count: stops.len() as u32,
-                    ..Default::default()
-                };
-                for (dest, [pos, c]) in ramp.stops.iter_mut().zip(stops.iter().copied()) {
-                    *dest = exact_scene::GradientStop::new(f32::from_bits(pos), c);
-                }
-                ramp
-            });
-            side(
-                sides,
-                exact_scene::LinearGradient::new(node, x / w, y / h, u / w, v / h, light, dark),
-            );
-        }
-    }
-    if let Some((shadow, wire)) = crate::carried::box_shadow_row(node, paint) {
-        insert(sides, shadow, wire);
-    }
-    if presentation.depth != 0 || !sides.gestures.contains_key(&u64::from(node)) {
-        if let Some(tr) = crate::carried::transform_row(node, paint, presentation) {
-            side(sides, tr);
-        }
-    }
-    if let Some(press) = crate::carried::press_feedback_row(node, paint) {
-        side(sides, press);
-    }
-    if let Some((animation, wire)) = crate::carried::keyframe_anim_row(node, paint)? {
-        insert(sides, animation, wire);
-    }
-    Ok(())
-}
+mod present;
+pub(super) use present::{field, present, press_feedback};
 
 fn record_gesture(
     sides: &mut Sides,
@@ -1403,7 +1285,7 @@ fn record_gesture(
 #[cfg(exact_scene_admission)]
 pub(super) fn record_colour_scope(sides: &mut Sides, node: u32, paint: Option<&PaintInputs<'_>>) {
     use exact_core_plan::paint::ScopeColor;
-    use exact_scene::{ColourScope, ScopeAccent, ScopeScheme};
+    use exact_scene::{ColourScope, ScopeAccent, ScopeCaret, ScopeScheme};
     let Some(scope) = paint.and_then(PaintInputs::colour_scope) else {
         return;
     };
@@ -1413,9 +1295,10 @@ pub(super) fn record_colour_scope(sides: &mut Sides, node: u32, paint: Option<&P
         None => ScopeScheme::Inherit,
     };
     let resolve = |color| match color {
-        ScopeColor::Auto => (ScopeAccent::Auto, 0, 0),
-        ScopeColor::Pair([l, d]) => (ScopeAccent::Rgba, l, d),
-        ScopeColor::Inherit => (ScopeAccent::Inherit, 0, 0),
+        ScopeColor::Role(id) => (ScopeCaret::Role as u32, id.into(), 0),
+        ScopeColor::Auto => (ScopeAccent::Auto as u32, 0, 0),
+        ScopeColor::Pair([l, d]) => (ScopeAccent::Rgba as u32, l, d),
+        ScopeColor::Inherit => (ScopeAccent::Inherit as u32, 0, 0),
     };
     let (accent, light, dark) = resolve(scope.accent);
     let (caret, caret_light, caret_dark) = resolve(scope.caret);
@@ -1424,10 +1307,10 @@ pub(super) fn record_colour_scope(sides: &mut Sides, node: u32, paint: Option<&P
         ColourScope::new(
             node,
             scheme as u32,
-            accent as u32,
+            accent,
             light,
             dark,
-            caret as u32,
+            caret,
             caret_light,
             caret_dark,
         ),

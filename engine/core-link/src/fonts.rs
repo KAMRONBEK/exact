@@ -122,18 +122,14 @@ pub fn serialize_custom_font_stacks(plan: &Plan) -> Option<Vec<u8>> {
 }
 
 /// Whether `p` declares any `<select>` control (`NodeType::Control` with `PropId::Type == "select"`).
-pub fn plan_uses_select(p: &exact_plan::Plan) -> bool {
-    let control_type = exact_kernel_style::generated::NodeType::Control as u8;
-    let type_prop = exact_kernel_style::generated::PropId::Type as u16;
+pub fn plan_uses_select(p: &Plan) -> bool {
+    use exact_core_plan::{node_bindings, BindingKey};
+    use exact_kernel_style::generated::{NodeType, PropId};
+
     p.nodes.iter().any(|n| {
-        n.node_type == control_type
-            && n.bindings.iter().any(|id| {
-                let b = p.binding(id);
-                b.kind == exact_plan::BindingKind::Prop
-                    && b.id == type_prop
-                    && exact_core_plan::direct(&p.code_at(b.expr), exact_plan::Opcode::Str)
-                        .is_some_and(|s| p.str(exact_plan::StrId(s)) == "select")
-            })
+        n.node_type == NodeType::Control as u8
+            && node_bindings(p, &n)
+                .any(|b| b.is_prop(PropId::Type) && b.direct_text(p) == Some("select"))
     })
 }
 
