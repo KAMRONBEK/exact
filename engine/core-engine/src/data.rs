@@ -1005,20 +1005,21 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let ty = session
                     .call_type(cap.record)
                     .expect("live source signature");
-                let bounded = session
-                    .call_page_budget(cap.record)
-                    .map(|room| exact_plan::Value::from_bytes_bounded(&bytes, room).transpose());
-                let full = matches!(bounded, Some(None));
-                // A wrong type is refused as such, also when the page has no room for it.
-                let decoded = bounded
-                    .flatten()
-                    .unwrap_or_else(|| exact_plan::Value::from_bytes(&bytes));
-                match decoded {
-                    Ok(value) if value.conforms(&self.plan, ty) => match full {
-                        true => Err(WorkFailure::page_limit()),
-                        false => Ok(value),
+                let bounded = |room| exact_plan::Value::from_bytes_bounded(&bytes, room);
+                let decoded = match session.call_page_budget(cap.record) {
+                    Some(room) => match bounded(room) {
+                        // A carrier explains a wrong type in a short string, bare or as a
+                        // present option. That reason needs no room on the page.
+                        Ok(None) => bounded((2, 512))
+                            .map(|v| v.filter(|value| !value.conforms(&self.plan, ty))),
+                        decoded => decoded,
                     },
-                    other => {
+                    None => exact_plan::Value::from_bytes(&bytes).map(Some),
+                };
+                match decoded.transpose() {
+                    None => Err(WorkFailure::page_limit()),
+                    Some(Ok(value)) if value.conforms(&self.plan, ty) => Ok(value),
+                    Some(other) => {
                         let seen = other.map_or_else(
                             |e| e.to_string(),
                             |v| {
