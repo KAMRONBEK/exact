@@ -250,6 +250,25 @@ fn seeded_resource_delivery_keeps_replies_without_a_mutation_queue() {
 }
 
 #[test]
+fn seeded_failure_handlers_need_unique_delivery_and_landing_hooks() {
+    let source = request_template(include_str!("mutation.js"), true, true);
+    assert!(!source.contains("recordReply("));
+    for hook in [
+        "if(success&&mutation.then)mutation.due=sample();",
+        "result=turn(m.then);",
+        "if(hidden)return verdict='Accepted';",
+        "if(mutation.mode==='queue'",
+        "mutation.active.length>=64",
+        "head.request=requestFor(source,args);",
+    ] {
+        for replacement in [String::new(), hook.repeat(2)] {
+            let mut seeded = source.replace(hook, &replacement);
+            assert!(failure_actions(&mut seeded, true, true).is_err(), "{hook}");
+        }
+    }
+}
+
+#[test]
 fn seeded_local_control_selection_requires_the_declared_delivery_alternatives() {
     let source = include_str!("mutation.js");
     let local = transaction_template(source, true).unwrap();

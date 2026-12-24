@@ -446,12 +446,6 @@ fn prepare_inner(
         .into());
     }
     let manifest = &admitted.json;
-    if !compiled.mutation_failures.is_empty() {
-        return Err(invalid(
-            "Static web cannot run a mutation's `on failed(e)` handler",
-            "For a web build, use `failed(m)` to display the latest failure and offer a retry button",
-        ));
-    }
     admission::authored_account(manifest)?;
     census.edit_scheme = match manifest["userInterfaceStyle"].as_str() {
         Some("light") => "light",

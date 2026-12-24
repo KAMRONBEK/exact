@@ -1296,12 +1296,7 @@ pub(crate) fn extend_async_inputs(plan: &Plan, codes: &mut Vec<Code>) {
     for r in &plan.resources {
         codes.extend(resource_inputs(plan, r));
     }
-    codes.extend(
-        plan.mutations
-            .iter()
-            .filter_map(|m| m.then)
-            .map(|id| plan.action(id).body),
-    );
+    codes.extend(plan.mutation_actions().map(|id| plan.action(id).body));
     codes.extend(plan.all_timer_codes());
 }
 
@@ -1338,6 +1333,9 @@ pub(crate) fn writable<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
     plan.facts.writable.get_or_init(|| {
         let mut bodies = handler_roots(plan, |_| true);
         bodies.extend(plan.facts.replies.actions().map(|id| plan.action(id).body));
+        if !plan.mutation_failures.is_empty() {
+            bodies.extend(plan.mutation_actions().map(|id| plan.action(id).body));
+        }
         stores(plan, bodies, false)
     })
 }
@@ -1351,7 +1349,10 @@ pub(crate) fn stores(plan: &Plan, bodies: Vec<Code>, mutations: bool) -> BTreeSe
             } else if mutations && i.op == Opcode::Send {
                 let row = &plan.mutations[i.args[0] as usize];
                 slots.insert(row.slot.0);
-                pending.extend(row.then.map(|id| plan.action(id).body));
+                pending.extend(
+                    plan.mutation_arms(i.args[0] as usize)
+                        .map(|id| plan.action(id).body),
+                );
             }
         }
     });

@@ -121,6 +121,7 @@ object AndroidHybridRegressionTest {
         testFieldReveal()
         testKeyboardMotion()
         testFieldPlacement()
+        testSlidingField()
         testFieldBackgroundAndAutofocus()
         testWholeDeltaPreservesScrollAcrossSameGenAndDropsOnRenewal()
         testKeptSnapshotReplacement()

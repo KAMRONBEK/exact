@@ -826,8 +826,8 @@ fn register(
             &mut registry,
         )
         .unwrap();
-    if let Some(keys) = &product.bodies {
-        launch_link_tests::check_expression_record(product.links.as_ref().unwrap(), keys);
+    if let Some(keys) = &product.delivery {
+        launch_link_tests::check_expression_record(product.links.as_ref().unwrap(), &keys.bodies);
     }
     (header, registry)
 }

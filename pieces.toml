@@ -413,7 +413,10 @@ grow = [
   [137, "A site split by routes loads the reader for a page's data with the first page that needs it, and pages that only show text publish without it, so a person who opens such a page downloads about a fifth of the script."],
   [26, "Static sites close account files and clear private replies when the first OAuth token expires and explain missing or mismatched UserInfo subjects without exposing their values."],
   [7, "Web forms receive autofilled values without running key actions or starting a deferred session on a browser event that carries no key."],
-  [17, "Publish toFixed, case mapping, replaceAll and encodeURIComponent over changing web state. A small release page refused these five calls when their value could change, although pages with a route or a text field already publish them."],
+  [156, "Web lists keep typed text and local state with each row when a shared component displays its caller's children."],
+  [30, "Split web pages remember the focused control while the router loads so Back restores the right link even when static rows share a key or another link interrupts navigation."],
+  [28, "Draw live routes and areas below tappable prices on the web. Install a local MapLibre view with an app-supplied style."],
+  [169, "Run `on failed` handlers of mutations on the web once for each accepted failure, and keep the error with its send so that a retry cannot replace it."],
 ]
 
 [[piece]]
@@ -558,6 +561,8 @@ grow = [
   [39, "Hostless tests catch a lost key when focus moves before a reply arrives."],
   [14, "The command that creates or installs a local module checks the app's manifest through the handle that locks it and replaces it by a rename, which is what lets app authors use it on Windows."],
   [7, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
+  [49, "The iOS builder records generated style cases and selected readers so delivery can refuse incompatible updates before publication."],
+  [7, "A standalone iOS app can receive plain text through the share sheet, keep it in a shared App Group and open its declared route on foreground entry."],
 ]
 
 [[piece]]
@@ -689,6 +694,7 @@ grow = [
   [30, "The iOS development hosts load an app’s gestures, images, SVG and fonts without relinking, and the stamper identifies plans that need a source build."],
   [1, "A full-screen iOS app can count late UIKit updates without drawing over its content and copy the report on demand."],
   [1, "An app can choose its layout from whether a split pane is collapsed, with the same window sample that places the panes."],
+  [32, "A standalone iOS app can receive plain text through the share sheet, keep it in a shared App Group and open its declared route on foreground entry."],
 ]
 
 [[piece]]
@@ -1528,6 +1534,8 @@ grow = [
   [41, "Shows the text after a page's heading as the subtitle of the Mac window or sheet, where the title bar covers the header, and links that code only for an app that may have such a text."],
   [6, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
   [38, "An iOS editor can pull the keyboard down from inside a short or scrolling textarea and reverse the drag without losing the caret."],
+  [46, "The iOS builder records generated style cases and selected readers so delivery can refuse incompatible updates before publication."],
+  [353, "A standalone iOS app can receive plain text through the share sheet, keep it in a shared App Group and open its declared route on foreground entry."],
 ]
 
 [[piece]]
@@ -1606,6 +1614,7 @@ grow = [
   [162, "Apple: these lines run an app on the simulator's own clock from its first frame, so its timers and time readings are real while a tool drives it. session: these lines keep each iOS host on the clock it was opened with, check waits while the app runs by itself, and refuse the commands that need a replay."],
   [158, "Hostless tests catch a lost key when focus moves before a reply arrives."],
   [1, "Let `exact why` explain test ids that look like another session's ticket. Look up the whole subject as a mounted test id before refusing a ticket from another session."],
+  [24, "Authored tests for apps with origin collections share one compilation across cases and reloads while each case opens its own store."],
 ]
 
 [[piece]]
@@ -2399,6 +2408,9 @@ grow = [
   [253, "A product links every length its source writes, whatever condition chooses it, and a check refuses a computed length that the product cannot read, at the property that computes it."],
   [46, "Android apps include the localized link label only when a control can be a link, even when its role and destination depend on the same state."],
   [38, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
+  [17, "Web lists keep typed text and local state with each row when a shared component displays its caller's children."],
+  [130, "The iOS builder records generated style cases and selected readers so delivery can refuse incompatible updates before publication."],
+  [26, "Android checks transition lists, gesture ownership, scale pivots and the packaged controller so apps can tell before launch which fades and slides will play."],
 ]
 
 [[piece]]
@@ -2959,6 +2971,7 @@ grow = [
     [19, "Distinguish intact incompatible saves from damaged ones in the Linux provider (LLP 1231.000 D14)."],
     [192, "Freeze a standalone game, verify its baked shaders and package a signed Metal app on macOS (LLP 1183.009 O4)."],
   [7, "A standalone game can be packaged as a signed Mac app whose shaders and first picture were checked, and its development page shows the picture above its canvas and recovers from a failed start."],
+  [14, "When a game refuses an old save, the engine compares the shape in the save with the shape in the build to name the type and the field, so that a developer adds the field in the place that keeps players' saved values."],
   [124, "Games can query static level boxes in array order without creating entities or storing overlapping pairs."],
 ]
 
@@ -3757,6 +3770,7 @@ grow = [
   [67, "Android apps can use a library’s raw resources and ship each license text once, with APK verification that catches missing or changed notices."],
   [369, "Android apps share one locked library runtime and package only the features, queries, metadata and private activities they approve."],
   [6, "An app's haptic(kind) actions play touch feedback on Android, through a class, a JNI call and a package check that only an app with such an action carries."],
+  [1, "Android checks transition lists, gesture ownership, scale pivots and the packaged controller so apps can tell before launch which fades and slides will play."],
 ]
 
 [[piece]]

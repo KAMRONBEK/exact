@@ -48,7 +48,7 @@ pub(super) struct Selected {
     /// `apple/background/BackgroundHost.swift` (`LLP 1266.003`).
     pub(super) background_tasks: bool,
     pub(super) links: Option<String>,
-    pub(super) bodies: Option<Vec<Vec<u8>>>,
+    pub(super) delivery: Option<delivery::LinkedValues>,
 }
 
 impl Options {
@@ -468,7 +468,7 @@ impl Selected {
                 failure.unwrap_or_else(|| Failure::finding(message, &build_fix("device")))
             })?);
             if !self.development && !self.config.worlds {
-                self.bodies = Some(delivery::linked_bodies(plan, images)?);
+                self.delivery = Some(delivery::LinkedValues::collect(plan, images)?);
             }
         }
         header.clear();
@@ -566,12 +566,12 @@ impl Selected {
                 );
                 let archive = build_target_core_archive(out, &plan, self.links.as_deref())?;
                 #[cfg(unix)]
-                if self.bodies.is_some() {
+                if self.delivery.is_some() {
                     let deps = fs::read_to_string(archive.with_extension("d"))?;
                     let source = out.join("core-links.rs");
                     reject_if!(!catalogue::dependencies(&deps)?.any(|p| p == source)
                         || fs::read_to_string(source).ok() != self.links =>
-                        "The archive did not compile the selected evaluator. Rebuild without Cargo overrides.".into());
+                        "The archive did not compile the selected evaluator and styles. Rebuild without Cargo overrides.".into());
                 }
                 Ok(archive)
             }

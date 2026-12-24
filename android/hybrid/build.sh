@@ -251,37 +251,56 @@ strip_bin="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-strip"
 ar_bin="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-ar"
 
 kotlinc="${KOTLINC:-/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc/bin/kotlinc}"
-if [ ! -x "$kotlinc" ] && [ -x "$HOME/.local/kotlinc/bin/kotlinc" ]; then
+if [ ! -x "$kotlinc" ]; then
     kotlinc="$HOME/.local/kotlinc/bin/kotlinc"
-fi
-if [ ! -x "$kotlinc" ] && command -v kotlinc >/dev/null 2>&1; then
-    kotlinc=$(command -v kotlinc)
+    [ -x "$kotlinc" ] || kotlinc=$(command -v kotlinc || true)
 fi
 kotlin_compiler_jar=""
-if [ ! -x "$kotlinc" ] && [ -d "$HOME/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-compiler-embeddable" ]; then
-    kotlin_compiler_jar=$(ls -1 "$HOME"/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-compiler-embeddable/*/*/kotlin-compiler-embeddable-*.jar 2>/dev/null | sort -V | tail -1)
-fi
-kotlin_stdlib="${KOTLIN_STDLIB:-/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc/lib/kotlin-stdlib.jar}"
+kotlin_stdlib="${KOTLIN_STDLIB:-}"
 if [ ! -f "$kotlin_stdlib" ] && [ -x "$kotlinc" ]; then
-    real_kotlinc=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$kotlinc" 2>/dev/null || printf '%s' "$kotlinc")
-    kdir=$(CDPATH= cd -P -- "$(dirname -- "$real_kotlinc")/.." && pwd)
-    if [ -f "$kdir/lib/kotlin-stdlib.jar" ]; then
-        kotlin_stdlib="$kdir/lib/kotlin-stdlib.jar"
-    elif [ -f "$kdir/libexec/lib/kotlin-stdlib.jar" ]; then
-        kotlin_stdlib="$kdir/libexec/lib/kotlin-stdlib.jar"
+    real_kotlinc=$kotlinc
+    if [ -L "$kotlinc" ]; then
+        real_kotlinc=$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$kotlinc")
     fi
+    kdir=$(CDPATH= cd -P -- "$(dirname -- "$real_kotlinc")/.." && pwd)
+    kotlin_stdlib="$kdir/lib/kotlin-stdlib.jar"
+    [ -f "$kotlin_stdlib" ] || kotlin_stdlib="$kdir/libexec/lib/kotlin-stdlib.jar"
 fi
-if [ ! -f "$kotlin_stdlib" ] && [ -d "$HOME/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib" ]; then
-    kotlin_stdlib=$(ls -1 "$HOME"/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/*/*/kotlin-stdlib-*.jar 2>/dev/null | grep -v -- "-sources\|-javadoc" | sort -V | tail -1)
+gradle_cache="$HOME/.gradle/caches/modules-2/files-2.1"
+if [ ! -x "$kotlinc" ] || [ ! -f "$kotlin_stdlib" ]; then
+    kotlin_cache="$gradle_cache/org.jetbrains.kotlin"
+    kotlin_jars() {
+        for file in "$kotlin_cache/$1"/*/*/"$1"-*.jar; do
+            dir=${file%/*/*}
+            [ -f "$file" ] && [ "${file##*/}" = "$1-${dir##*/}.jar" ] && printf '%s\n' "$file"
+        done | sort -Vr
+    }
+    # Another project may have cached a library too new for this compiler to read.
+    while IFS= read -r jar && [ -n "$jar" ]; do
+        release_dir=${jar%/*/*}
+        version=${release_dir##*/}
+        for lib in "$kotlin_stdlib" "$kotlin_cache/kotlin-stdlib/$version"/*/"kotlin-stdlib-$version.jar"; do
+            [ -f "$lib" ] || continue
+            kotlin_compiler_jar="$jar"
+            kotlin_stdlib="$lib"
+            break 2
+        done
+    done <<EOF
+$(kotlin_jars kotlin-compiler-embeddable)
+EOF
 fi
 kotlin_compiler_cp=""
 if [ -n "$kotlin_compiler_jar" ]; then
-    gradle_cache="$HOME/.gradle/caches/modules-2/files-2.1"
     kotlin_compiler_cp="$kotlin_compiler_jar:$kotlin_stdlib"
+    # Some compilers depend on an older release of kotlin-reflect.
+    for reflect in "$kotlin_cache/kotlin-reflect/$version"/*/"kotlin-reflect-$version.jar"; do
+        [ -f "$reflect" ] && break
+    done
+    [ -f "$reflect" ] || reflect=$(kotlin_jars kotlin-reflect | head -1)
     for extra in \
         "$gradle_cache"/org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm/*/*/kotlinx-coroutines-core-jvm-*.jar \
-        "$gradle_cache"/org.jetbrains.kotlin/kotlin-script-runtime/*/*/kotlin-script-runtime-*.jar \
-        "$gradle_cache"/org.jetbrains.kotlin/kotlin-reflect/*/*/kotlin-reflect-*.jar \
+        "$kotlin_cache/kotlin-script-runtime/$version"/*/"kotlin-script-runtime-$version.jar" \
+        "$reflect" \
         "$gradle_cache"/org.jetbrains/annotations/*/*/annotations-*.jar; do
         [ -f "$extra" ] || continue
         case "$extra" in *-sources.jar|*-javadoc.jar) continue ;; esac
@@ -1098,28 +1117,25 @@ host_dex() {
     host_product dex "$1"
 }
 
+compile_kotlin() {
+    jvm=$1
+    shift
+    # Both launchers must use only the standard library passed on the classpath.
+    set -- -jvm-target 17 -no-stdlib -no-reflect "$@"
+    if [ -n "$kotlin_compiler_jar" ]; then
+        "$jvm" -cp "$kotlin_compiler_cp" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler "$@"
+    else
+        "$kotlinc" "$@"
+    fi
+}
+
 compile_host() {
     require_kotlin
     if [ -n "$world_game" ]; then
         xargs -0 javac -source 17 -target 17 -cp "$android_jar" -d "$stage/classes" < "$stage/java-sources.list"
     fi
-    compile_cp="$android_jar:$kotlin_stdlib:$stage/classes"
-    if [ -n "$kotlin_compiler_jar" ]; then
-        java -cp "$kotlin_compiler_cp" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
-            -jvm-target 17 \
-            -no-stdlib \
-            -no-reflect \
-            -classpath "$compile_cp" \
-            -d "$stage/classes" \
-            "$@"
-    else
-        "$kotlinc" \
-            -jvm-target 17 \
-            -no-reflect \
-            -classpath "$compile_cp" \
-            -d "$stage/classes" \
-            "$@"
-    fi
+    compile_kotlin java -classpath "$android_jar:$kotlin_stdlib:$stage/classes" \
+        -d "$stage/classes" "$@"
 
     if [ "$has_native_views$has_local_calls" != "00" ]; then
         mkdir -p "$nv_stage/api/exact/android" "$nv_stage/api/META-INF"
@@ -1215,24 +1231,8 @@ else
             [ -f "$nvf" ] || continue
             set -- "$@" "$nvf"
         done
-        if [ -n "$kotlin_compiler_jar" ]; then
-            app_java -cp "$kotlin_compiler_cp" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
-                -module-name exact-app-modules \
-                -jvm-target 17 \
-                -no-stdlib \
-                -no-reflect \
-                -classpath "$app_module_cp" \
-                -d "$stage/app-module-classes" \
-                "$@"
-        else
-            "$kotlinc" \
-                -module-name exact-app-modules \
-                -jvm-target 17 \
-                -no-reflect \
-                -classpath "$app_module_cp" \
-                -d "$stage/app-module-classes" \
-                "$@"
-        fi
+        compile_kotlin app_java -module-name exact-app-modules \
+            -classpath "$app_module_cp" -d "$stage/app-module-classes" "$@"
     fi
 
     has_app_modules_jar=0

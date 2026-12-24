@@ -372,7 +372,8 @@ fn build_wrap_payload(
     let mut first_link = String::from("wake().nav?.(e);");
     let ret_tail = if boot.nav.is_some() {
         let scroll = crate::route_scroll::link_scroll(plan, "u");
-        first_link = format!("const b=wake();e.intercept({{focusReset:'manual',scroll:{scroll},handler:()=>b.rl(e,u,a)}});");
+        let leave = crate::tx_opt::leave("e");
+        first_link = format!("{leave}const b=wake();e.intercept({{focusReset:'manual',scroll:{scroll},handler:()=>b.rl(e,u,a)}});");
         "return {rl:regionRunLink,ec:regionEntryChange};"
     } else if boot.links != 0 {
         let mut links = boot_body.split_off(boot_body.len() - boot.links);

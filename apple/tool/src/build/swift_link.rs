@@ -960,7 +960,7 @@ fn link_and_finalize(
         development,
         reference,
     } = ctx.options;
-    let mut bodies = None;
+    let mut delivery_links = None;
     if let Some(canvas) = ctx.canvas_product {
         args.push(canvas.archive.display().to_string());
     } else if ctx.resident.is_some() {
@@ -994,7 +994,7 @@ fn link_and_finalize(
             origin_product::link(&mut args, ctx.bundle, origin)?;
             archive
         } else {
-            bodies = ctx.own.bodies.as_deref();
+            delivery_links = ctx.own.delivery.as_ref();
             ctx.own.archive(
                 ctx.out,
                 ctx.options,
@@ -1140,6 +1140,7 @@ fn link_and_finalize(
         };
     }
     check_hosts! {
+        ctx.manifest.json.get("share_target").is_some(), "share_target", "Inbox.swift and Receive.swift" => ["ShareInbox", "receiveSharedText"];
         ctx.manifest.frame_health_core(), "frame_health", "FrameHealth.swift" => ["FrameHealthTap", "UIUpdateLink"];
         hooks.select_control, "<select>", "Select.swift" => ["SceneSelect"];
         hooks.slider, "a range control", "Slider.swift" => ["SceneSlider"];
@@ -1208,6 +1209,9 @@ fn link_and_finalize(
     let plist = ctx
         .own
         .named(exact_apple_stamp::plist::render_info_plist(&opts));
+    if !entitlements.application_groups.is_empty() {
+        share_target::package(ctx, &opts, &entitlements)?;
+    }
     let product = publication::finalize_bundle(
         ctx.out,
         ctx.bundle.to_path_buf(),
@@ -1217,7 +1221,7 @@ fn link_and_finalize(
         (!simulator).then_some(entitlements),
         exported_hooks,
     )?;
-    delivery::record_expressions(&product, ctx.delivery_json, bodies)?;
+    delivery::record_links(&product, ctx.delivery_json, delivery_links)?;
     Ok(Some(product))
 }
 
@@ -1261,7 +1265,8 @@ pub(super) fn entitle_simulator(
 ) -> Result<SimulatorEntitlements> {
     if simulator
         && (!entitlements.keychain_access_groups.is_empty()
-            || !entitlements.associated_domains.is_empty())
+            || !entitlements.associated_domains.is_empty()
+            || !entitlements.application_groups.is_empty())
     {
         account_origin::entitle(args, bundle, entitlements)?;
         let dir = bundle

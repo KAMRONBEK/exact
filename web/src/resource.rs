@@ -204,28 +204,32 @@ pub(crate) fn adopts_by_key(plan: &Plan, development: bool) -> bool {
     !(development || crate::routes::enabled(plan) || transactional(plan))
 }
 
-/// The patcher looks up keys among siblings. A loop can start a new key only
-/// when its rows have a different parent from the enclosing loop's rows.
+/// The patcher matches siblings by key. Only an intervening element gives a list its own scope.
 pub(crate) fn row_suffix<'a>(
     plan: &Plan,
-    steps: impl Iterator<Item = SsrOccurrence<'a>>,
+    mut k: String,
+    steps: impl IntoIterator<Item = SsrOccurrence<'a>>,
 ) -> String {
     use std::fmt::Write;
-    let mut suffix = String::new();
     for step in steps {
         match step {
-            SsrOccurrence::Component(id) => write!(suffix, ":u{}", id.0),
+            SsrOccurrence::Component(id) => write!(k, ":u{}", id.0).unwrap(),
             SsrOccurrence::Row(region, key, ordinal) => {
                 if !crate::viewport_list::nested_each(plan, region.0 as usize) {
-                    suffix.clear();
-                    write!(suffix, "r{}", region.0).unwrap();
+                    k.clear();
+                    write!(k, "r{}", region.0).unwrap();
                 }
-                write!(suffix, ":{}:{ordinal}", row_key(key))
+                write!(k, ":{}:{ordinal}", row_key(key)).unwrap();
+            }
+            SsrOccurrence::Fill(slot, shown) => {
+                if plan.keyed_fills().contains(&plan.component_slot(slot).def) {
+                    k = row_suffix(plan, k, shown);
+                    write!(k, ":s{}", slot.0).unwrap();
+                }
             }
         }
-        .unwrap();
     }
-    suffix
+    k
 }
 
 pub(crate) fn key_expr(plan: &Plan, code: Code, scope: &Scope) -> Checked<String> {
@@ -1273,8 +1277,9 @@ fn finish(
         )?;
         rows.push((u.order, call));
     }
-    for (_, sl) in plan.slots_at(parent, arm) {
-        rows.push((sl.order, "...($s?$s():[])".into()));
+    for (id, sl) in plan.slots_at(parent, arm) {
+        let key = crate::component_factories::fill_key(plan, census, scope, id);
+        rows.push((sl.order, format!("...($s?$s({key}):[])")));
     }
     rows.sort_by_key(|r| r.0);
     let root = parent.is_none() && arm.is_none();

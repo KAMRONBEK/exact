@@ -178,6 +178,10 @@ fn build_tx_split_browser_fixtures() {
                 "        text `Bag (${{badgeQty}})` testId=\"cart-badge\"\n",
                 "      for note in [\"ships\", \"returns\"] key=note:\n",
                 "        text \"*Free* for members\" markup=\"markdown\"\n",
+                "      Listed(names=[\"gift\", \"rush\"]):\n",
+                "        text \"*Ask* us\" markup=\"markdown\"\n",
+                "      Listed(names=[\"other\"]):\n",
+                "        text \"Nothing\"\n",
                 "      if top(nav).name == \"home\":\n",
                 "        column:\n",
                 "          h1 \"Storefront Home\" testId=\"home-heading\"\n",
@@ -215,6 +219,14 @@ fn build_tx_split_browser_fixtures() {
                 "            text \"Missing Product\"\n",
                 "      else:\n",
                 "        text \"404\"\n",
+                "component Listed(names: string[]):\n",
+                "  slot\n",
+                "  view:\n",
+                "    column:\n",
+                "      for name in names key=name:\n",
+                "        text name\n",
+                "        children\n",
+                "        children\n",
             ),
             items = shop_items,
         ),
@@ -467,7 +479,7 @@ component App:
 "#;
     let pages: String = ["home", "a", "b"]
         .map(|name| {
-            format!("      if top(nav).name == \"{name}\":\n        text#{name} \"{name}\"\n{pad}")
+            format!("      if top(nav).name == \"{name}\":\n        h1#{name} \"{name}\"\n{pad}")
         })
         .concat();
     std::fs::write(visits.join("app.contract"), source.to_owned() + &pages).unwrap();
@@ -491,19 +503,30 @@ component App:
   home "/"
   second "/second"
 component App:
+  state added = false
+  action add():
+    added = true
   action follow(url: string):
     nav = go(nav, url)
   view:
     column navigationKey=`${top(nav).id}` navigate=follow:
-      link "Second" href="/second"
-      link "End" href="/second#end"
+      if added:
+        link "Cart" href="/second#cart"
+      column:
+        column:
+          link "Second" href="/second"
+          link "End" href="/second#end"
       column testId="shared":
         text "One"
         text "Two"
 "#;
     let views = format!(
         "      if top(nav).name == \"home\":\n        text#home \"Home\"\n{pad}      \
-         if top(nav).name == \"second\":\n        text#second \"Second\"\n{pad}        \
+         if top(nav).name == \"second\":\n        text#second \"Second\"\n        \
+         button \"Add\" press=add testId=\"add\"\n        \
+         for item in (added ? [\"In cart\"] : []) key=item:\n          text item\n        \
+         column:\n          for label in [\"Home\", \"Start over\"] key=label:\n            \
+         link label href=\"/\"\n{pad}        \
          text#end \"End\"\n{pad}"
     );
     std::fs::write(pages.join("app.contract"), source.to_owned() + &views).unwrap();

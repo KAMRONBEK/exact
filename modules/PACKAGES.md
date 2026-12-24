@@ -307,6 +307,8 @@ Add `"packages": ["@exact/maps"]` to `app.json`. On iOS and macOS,
 For the iOS simulator, build a standalone app with `exact build ios --sdk simulator`.
 The prebuilt host used by `exact dev ios` cannot load the map provider.
 Other targets refuse any import from `@exact/maps`, including a type alone.
+To draw routes and areas under tappable markers on the web,
+[install the app-owned maps view](AUTHORING.md#draw-routes-and-areas-on-the-web).
 
 ```contract
 use Map, MapCenter, MapRegion from "@exact/maps"

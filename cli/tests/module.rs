@@ -626,3 +626,45 @@ fn scan_labels_from_bytes_without_camera_access() {
     }
     assert!(local::load(app, "local/scanner", Target::Android).is_err());
 }
+
+#[test]
+fn install_metro_map_with_a_live_route_only_on_web() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.metro","name":"Metro"}}"#,
+    )
+    .unwrap();
+    let out = exact_cli::run(&["module".into(), "install".into(), "maps".into()], app);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    let sdk = app.join("modules/maps/node_modules/maplibre-gl");
+    fs::create_dir_all(sdk.join("dist")).unwrap();
+    fs::write(sdk.join("index.js"), "export default {}").unwrap();
+    fs::write(sdk.join("dist/maplibre-gl.css"), "").unwrap();
+    let source = include_str!("../../modules/schema/src/local/install/maps/metro.contract");
+    let entry = app.join("app.contract");
+    fs::write(&entry, source).unwrap();
+    let check = |host: &str| exact_cli::run(&["check".into(), host.into()], app);
+    let out = check("web");
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    for host in ["ios", "macos", "android", "linux", "windows"] {
+        let out = check(host);
+        let remedy = format!("modules/maps/{host}/");
+        assert!(
+            out.findings
+                .iter()
+                .any(|d| d.message.contains("contract-module-target-unsupported")
+                    && d.message.contains(&remedy)),
+            "{host}: {:?}",
+            out.findings
+        );
+    }
+    fs::write(&entry, source.replace("styleUrl=\"/style.json\"", "")).unwrap();
+    let out = check("web");
+    assert!(
+        out.findings.iter().any(|d| d.message.contains("styleUrl")),
+        "{:?}",
+        out.findings
+    );
+}
