@@ -247,7 +247,11 @@ fn app_scheme_bridge_must_match_the_set_scheme_command() {
     for (body, required, own) in [
         ("setScheme(\"dark\")", true, None),
         ("focus(\"note\")", false, None),
-        ("openURL(\"https://example.com\")", false, Some("OpenUrlNative")),
+        (
+            "openURL(\"https://example.com\")",
+            false,
+            Some("OpenUrlNative"),
+        ),
     ] {
         let plan = contract::compile(&format!(
             "component App:\n  action go:\n    {body}\n  view:\n    button press=go:\n      text \"Go\"\n"
