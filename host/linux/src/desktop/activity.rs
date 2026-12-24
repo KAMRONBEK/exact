@@ -540,6 +540,7 @@ fn show(
     calls: impl crate::Calls + Send + 'static,
 ) -> Result<(), String> {
     let (display, service) = connect(placements);
+    let settings = crate::settings::open(&plan, super::app_dir(&plan.app_id, dev));
     let options = super::Options {
         entry,
         dev,
@@ -550,7 +551,7 @@ fn show(
         super::worker::work_session::<false, _>(
             plan,
             false,
-            (calls, ()),
+            (calls, (), settings),
             Default::default(),
             images,
             font,

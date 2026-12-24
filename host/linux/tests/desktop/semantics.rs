@@ -383,7 +383,7 @@ fn seeded_links_dispatch_only_current_web_activations_to_the_window() {
 fn seeded_worker_waits_to_open_services_and_propagates_refusal() {
     let plan = contract::compile("component App:\n  view:\n    text \"Welcome\"\n").unwrap();
     let (opened, calls) = mpsc::channel();
-    let start = work::<false, (), ()>(plan, false, HashMap::new(), move |_| {
+    let start = work::<false, (), ()>(plan, None, false, HashMap::new(), move |_| {
         opened.send(()).unwrap();
         Err("service refused".into())
     });
@@ -404,7 +404,7 @@ fn seeded_worker_waits_to_open_services_and_propagates_refusal() {
 fn seeded_opening_size_stops_at_the_first_non_resize() {
     let open = |actions: Vec<Action>| {
         let plan = contract::compile("component App:\n  view:\n    text \"Welcome\"\n").unwrap();
-        let start = work::<false, _, _>(plan, false, HashMap::new(), |_| {
+        let start = work::<false, _, _>(plan, None, false, HashMap::new(), |_| {
             Ok((api::Images::default(), (), ()))
         });
         worker_frames(Options::default(), actions, |channels| {

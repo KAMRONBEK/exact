@@ -21,10 +21,12 @@ pub(super) fn resource_window(
     catalogue: vector::Catalogue,
     calls: impl crate::Calls + Send + 'static,
 ) -> Result<(), String> {
+    let settings = settings::open(&plan, data_dir(&app));
     let installed = api::delivery::installed(&app).map(|v| v.facts());
     show(
         app,
         plan,
+        settings,
         catalogue,
         calls,
         installed,
@@ -39,6 +41,7 @@ pub(super) fn resource_window(
 pub(super) fn show(
     app: api::App,
     plan: exact_plan::Plan,
+    settings: Option<settings::Store>,
     catalogue: vector::Catalogue,
     calls: impl crate::Calls + Send + 'static,
     installed: Option<exact_core_plan::host_facts::DeliveryFacts>,
@@ -48,7 +51,7 @@ pub(super) fn show(
         worker::work_session::<false, _>(
             plan,
             false,
-            (calls, ()),
+            (calls, (), settings),
             catalogue,
             app.images,
             font,

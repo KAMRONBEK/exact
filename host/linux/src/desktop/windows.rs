@@ -21,14 +21,20 @@ enum Event {
 // handoffs against reset. GTK only samples the epoch and never takes this lock.
 struct Group {
     app: Arc<crate::host::ExactApp>,
-    lane: Mutex<()>,
+    lane: Option<Mutex<()>>,
 }
 
 impl Group {
+    /// Windows act together on a sign-out and on a saved setting. The engine
+    /// orders the saves, so only a sign-out needs the lane.
+    fn of(plan: &Plan) -> Option<Arc<Self>> {
+        (!plan.route_guards.is_empty() || plan.root_settings_required()).then(|| Self::new(plan))
+    }
+
     fn new(plan: &Plan) -> Arc<Self> {
         Arc::new(Self {
             app: crate::host::ExactApp::new(plan.clone()),
-            lane: Mutex::new(()),
+            lane: (!plan.route_guards.is_empty()).then(Mutex::default),
         })
     }
 
@@ -86,14 +92,14 @@ impl Ticket {
     }
 
     pub fn enter(&self) -> Result<Option<Turn<'_>>, String> {
-        let Some(w) = &self.0 else {
+        let Some((w, lane)) = self
+            .0
+            .as_ref()
+            .and_then(|w| Some((w, w.group.lane.as_ref()?)))
+        else {
             return Ok(Some(Turn(None)));
         };
-        let lane = w
-            .group
-            .lane
-            .lock()
-            .map_err(|_| "Restart the guarded application")?;
+        let lane = lane.lock().map_err(|_| "Restart the guarded application")?;
         Ok((!self.retired()).then(|| Turn(Some((w, lane)))))
     }
 }
@@ -287,7 +293,8 @@ where
         None
     };
     let files = Arc::new(forms::files::Budget::default());
-    let group = (routes.is_some() && !plan.route_guards.is_empty()).then(|| Group::new(&plan));
+    let settings = settings::open(&plan, data_dir(&app));
+    let group = routes.as_ref().and_then(|_| Group::of(&plan));
     let current = |epoch| group.as_ref().is_none_or(|g| g.app.auth_epoch() == epoch);
     // The declared policy and an explicit reuse request can name different keys.
     let owns = |url: &str, target: &str| {
@@ -355,6 +362,7 @@ where
                 let images = app.images.clone();
                 let start = worker::work::<MOTION, _, _>(
                     plan.clone(),
+                    settings.clone(),
                     reorder,
                     catalogue.clone(),
                     move |plan| {

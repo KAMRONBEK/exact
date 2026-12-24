@@ -20,7 +20,8 @@ pub fn present<H: crate::Http + Send + 'static>(
         sample_failure: Some(failure),
         ..Default::default()
     };
-    let start = super::worker::work::<false, _, H>(plan, false, catalogue, move |_| {
+    let settings = crate::settings::open(&plan, super::data_dir(&app));
+    let start = super::worker::work::<false, _, H>(plan, settings, false, catalogue, move |_| {
         Ok((app.images, (), provider))
     });
     super::window(app.name, options, start)

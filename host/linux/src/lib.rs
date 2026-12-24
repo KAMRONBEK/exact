@@ -76,6 +76,8 @@ pub mod record;
 pub mod remote;
 #[cfg(any(feature = "web-writes", all(target_os = "linux", feature = "sends")))]
 pub mod sends;
+#[cfg(all(target_os = "linux", any(test, feature = "desktop")))]
+mod settings;
 #[cfg(target_os = "linux")]
 pub mod wayland;
 #[cfg(feature = "script-worker")]

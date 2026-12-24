@@ -181,6 +181,20 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
 }
 
 #[test]
+fn seeded_dev_closes_a_window_that_saves_before_it_opens_the_next() {
+    use crate::ops::stage::Product as _;
+    for keeps in [false, true] {
+        let product = super::Product {
+            dir: tempfile::tempdir().unwrap(),
+            package: None,
+            provider: exact_linux_api::Provider::Script,
+            keeps,
+        };
+        assert_eq!(product.overlaps(), !keeps);
+    }
+}
+
+#[test]
 fn seeded_local_notebook_uses_checked_typescript_imports() {
     notebook_script("fixtures/local", "exact-linux-origin-script");
 }

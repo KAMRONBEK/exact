@@ -221,3 +221,146 @@ fn seeded_guarded_windows_only_one_old_turn_can_commit_a_reset() {
     assert!(tickets[id as usize - 1].accepts(1));
     assert!(tickets[2 - id as usize].retired());
 }
+
+#[test]
+fn seeded_a_setting_saved_in_one_window_reaches_the_others() {
+    let source = include_str!("../../tests/desktop/windows.contract");
+    assert!(Group::of(&contract::compile(source).unwrap()).is_none());
+    let source = source.replace("state edits = 0", "state edits = 0 persist");
+    let plan = contract::compile(&source).unwrap();
+    let group = Group::of(&plan).unwrap();
+    // Waiting for a sibling's whole turn is the price of a sign-out only.
+    assert!(group.lane.is_none());
+    let data = tempfile::tempdir().unwrap();
+    let store = settings::open(&plan, Ok(data.path().into())).unwrap();
+    let (updates, _events) = unbounded();
+    let (input, woken) = mpsc::channel();
+    let open = |id, url: &str| {
+        let port = Port {
+            files: Arc::default(),
+            ticket: group.ticket(id, 0, updates.clone()),
+            reported: 0,
+            id,
+            url: url.into(),
+            page: false,
+            workspace: None,
+            updates: updates.clone(),
+        };
+        let (id, url, attach) = start(Some(&port), false, "/", &input);
+        let store = store.clone();
+        let mut host: crate::Host = crate::Host::start_measured(
+            plan.clone(),
+            (id, url, |engine| {
+                engine.set_root_settings(store);
+                attach(engine);
+            }),
+            (),
+            (),
+            (540, 480),
+            api::desktop_links(),
+            Box::new(crate::font::Measurer),
+        )
+        .unwrap();
+        host.settle().unwrap();
+        host.frame().unwrap();
+        host
+    };
+    let mut home = open(1, "/");
+    let mut note = open(2, "/note");
+    home.press(home.find("edit").unwrap()).unwrap();
+    home.frame().unwrap();
+    assert!(matches!(woken.try_recv(), Ok(Action::Wake)));
+    note.settle().unwrap();
+    note.frame().unwrap();
+    assert_eq!(note.text("count").as_deref(), Some("Edits 1"));
+    note.press(note.find("edit").unwrap()).unwrap();
+    note.frame().unwrap();
+    home.settle().unwrap();
+    home.frame().unwrap();
+    assert_eq!(home.text("count").as_deref(), Some("Edits 2"));
+    drop((home, note));
+    assert_eq!(open(1, "/").text("count").as_deref(), Some("Edits 2"));
+}
+
+/// One launch in a process of its own: press the button, close once it is saved.
+fn press_and_close(file: std::path::PathBuf, count: &str, windows: bool) {
+    use std::time::{Duration, Instant};
+    let source = "component App:
+  state n = 0 persist
+  action add:
+    n = n + 1
+  view:
+    button \"Add\" press=add
+";
+    let plan = contract::compile(source).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let id = r#"{"app": {"id": "dev.exact.kept", "name": "Kept"}}"#;
+    std::fs::write(root.path().join("app.json"), id).unwrap();
+    let app = api::describe(root.path(), &plan, file.iter().any(|s| s == "dev")).unwrap();
+    let count = count.to_owned();
+    let mut pressed = false;
+    let start = Instant::now();
+    glib::timeout_add_local(Duration::from_millis(20), move || {
+        assert!(start.elapsed() < Duration::from_secs(30), "nothing saved");
+        let Some(window) = Window::list_toplevels().pop().and_downcast::<Window>() else {
+            return glib::ControlFlow::Continue;
+        };
+        // The title bar has buttons of its own.
+        let mut widgets = Vec::from_iter(window.child());
+        while let (false, Some(widget)) = (pressed, widgets.pop()) {
+            if let Some(button) = widget.downcast_ref::<Button>().filter(|b| b.is_mapped()) {
+                button.emit_clicked();
+                pressed = true;
+            }
+            widgets.extend(std::iter::successors(widget.first_child(), |w| {
+                w.next_sibling()
+            }));
+        }
+        if std::fs::read_to_string(&file).is_ok_and(|saved| saved == count) {
+            window.close();
+            return glib::ControlFlow::Break;
+        }
+        glib::ControlFlow::Continue
+    });
+    match windows {
+        true => run::<false, _>(app, plan, LaunchUrl::default(), false, |_| Ok(())),
+        false => show::<false, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(())),
+    }
+    .unwrap();
+}
+
+#[test]
+#[ignore = "requires a GTK display"]
+fn seeded_each_presenter_opens_the_app_with_its_own_saved_state() {
+    if let Ok(launch) = std::env::var("EXACT_TEST_LAUNCH") {
+        let mut launch = launch.split(' ');
+        let mut next = || launch.next().unwrap();
+        return press_and_close(next().into(), next(), next() == "windows");
+    }
+    let name =
+        "desktop::windows::tests::seeded_each_presenter_opens_the_app_with_its_own_saved_state";
+    let home = tempfile::tempdir().unwrap();
+    // The two presenters read what the other one saved. A dev app has its own.
+    for (space, count, presenter) in [
+        ("apps", 1, "single"),
+        ("apps", 2, "windows"),
+        ("apps", 3, "single"),
+        ("dev", 1, "windows"),
+        ("dev", 2, "single"),
+    ] {
+        let file = home.path().join("exact").join(space);
+        let file = file.join("dev.exact.kept/settings/n.json");
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--ignored", "--nocapture"])
+            .env("XDG_DATA_HOME", home.path())
+            .env(
+                "EXACT_TEST_LAUNCH",
+                format!("{} {count} {presenter}", file.display()),
+            )
+            .status()
+            .unwrap();
+        assert!(status.success(), "{space} {count} {presenter}");
+        let saved = std::fs::read_to_string(file).unwrap_or_default();
+        assert_eq!(saved, count.to_string(), "{space} {presenter}");
+    }
+}

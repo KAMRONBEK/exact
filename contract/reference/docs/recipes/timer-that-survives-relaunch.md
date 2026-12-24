@@ -4,7 +4,7 @@
 
 Keep a stopwatch running across a quit and relaunch by saving its start as a date.
 
-**Targets** Web, iOS, Android, macOS, Linux. Linux resets the timer on relaunch because it does not save `persist` values.
+**Targets** Web, iOS, Android, macOS, Linux
 
 `performanceNow()` restarts at 0 on every launch, so a start mark that outlives it is a date,
 `time.epochAtZero + performanceNow()`. It is a small number: a root `state … persist` keeps it, with

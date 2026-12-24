@@ -2,6 +2,7 @@ use super::*;
 
 pub(in crate::desktop) fn work<const MOTION: bool, C: crate::Calls + 'static, H: Http + 'static>(
     plan: exact_plan::Plan,
+    settings: Option<settings::Store>,
     reorder: bool,
     catalogue: vector::Catalogue,
     open: impl FnOnce(&exact_plan::Plan) -> Result<(api::Images, C, H), String> + Send + 'static,
@@ -11,7 +12,7 @@ pub(in crate::desktop) fn work<const MOTION: bool, C: crate::Calls + 'static, H:
         work_session::<MOTION, H>(
             plan,
             reorder,
-            (calls, http),
+            (calls, http, settings),
             catalogue,
             images,
             font,
@@ -27,7 +28,7 @@ pub(in crate::desktop) fn work<const MOTION: bool, C: crate::Calls + 'static, H:
 pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
     plan: exact_plan::Plan,
     reorder: bool,
-    (calls, http): (impl crate::Calls, H),
+    (calls, http, settings): (impl crate::Calls, H, Option<settings::Store>),
     catalogue: vector::Catalogue,
     images: api::Images,
     font: text::Font,
@@ -70,6 +71,14 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
         channels.entry.url(),
         |_: &mut exact_core_engine::CoreEngine| {},
     );
+    let (id, url, attach) = start;
+    let start = (id, url, |engine: &mut exact_core_engine::CoreEngine| {
+        // Attaching to the app shares the store that is already installed.
+        if let Some(store) = settings {
+            engine.set_root_settings(store);
+        }
+        attach(engine);
+    });
     #[cfg(feature = "wall-clock")]
     let wall = wall::Clock::new(&plan)?;
     #[cfg(feature = "facts")]

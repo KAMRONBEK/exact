@@ -16,7 +16,7 @@ Read https://exact.expo.dev/docs/agents/contract-card.md before writing Contract
 Write the views, state and actions in `app.contract`:
 - Write an element as `button "Add" press=add testId="add"`. Indent its children by two spaces under a line that ends with `:`.
 - Build a record by its type's name, as in `Item(id=1, name="Milk", done=false)`. Copy one with changes as `item with { done: true }`.
-- Use `persist` only for a number, string or bool, or an option or list of them, in the root component. Linux resets these settings at launch. To keep records across launches, see https://exact.expo.dev/docs/learn/data.md. Collections run on macOS and Linux. On iOS they require a signed-in account. The web and Android refuse them.
+- Use `persist` only for a number, string or bool, or an option or list of them, in the root component. To keep records across launches, see https://exact.expo.dev/docs/learn/data.md. Collections run on macOS and Linux. On iOS they require a signed-in account. The web and Android refuse them.
 - Give every control, and every value a test reads, a `testId`.
 
 Build one feature at a time. After each one:

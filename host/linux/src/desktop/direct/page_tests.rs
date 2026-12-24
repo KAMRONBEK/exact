@@ -15,7 +15,12 @@ const PAGES: usize = 3;
 
 impl Window {
     fn open(source: &str, scale: u32) -> Self {
+        Self::launch(source, scale, None)
+    }
+
+    fn launch(source: &str, scale: u32, data: Option<&std::path::Path>) -> Self {
         let plan = contract::compile(source).unwrap();
+        let settings = data.and_then(|dir| settings::open(&plan, Ok(dir.into())));
         assert!(supports(&plan));
         let (wake, woken) = UnixStream::pair().unwrap();
         let waker = Arc::new(Signal(wake)).into();
@@ -42,9 +47,10 @@ impl Window {
             input: input.clone(),
             events,
         };
-        let start = worker::work::<false, (), ()>(plan, false, Default::default(), |_| {
-            Ok(Default::default())
-        });
+        let start =
+            worker::work::<false, (), ()>(plan, settings, false, Default::default(), |_| {
+                Ok(Default::default())
+            });
         let mut host = Model::new("Test", desk, pages, input, (woken, waker));
         host.resize(SIZE.0, SIZE.1, scale).unwrap();
         let mut window = Self {
@@ -325,4 +331,19 @@ fn seeded_input_belongs_to_the_page_on_display() {
     assert!(!liked(&window.host));
     window.host.turn().unwrap();
     assert!(liked(&window.host));
+}
+
+#[test]
+fn seeded_a_relaunched_window_paints_the_saved_state_first() {
+    let source = CARDS.replace("liked = false", "liked = false persist");
+    assert_ne!(source, CARDS);
+    let data = tempfile::tempdir().unwrap();
+    let mut window = Window::launch(&source, ONE, Some(data.path()));
+    let plain = window.pixel(38, 10);
+    window.click(38., 20.);
+    let liked = window.pixel(38, 10);
+    assert_ne!(plain, liked);
+    drop(window);
+    let window = Window::launch(&source, ONE, Some(data.path()));
+    assert_eq!(window.pixel(38, 10), liked);
 }

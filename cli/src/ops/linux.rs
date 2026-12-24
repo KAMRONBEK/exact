@@ -45,6 +45,7 @@ struct Product {
     dir: tempfile::TempDir,
     package: Option<PathBuf>,
     provider: api::Provider,
+    keeps: bool,
 }
 impl Product {
     fn executable(&self) -> PathBuf {
@@ -360,6 +361,7 @@ fn stamp(
         dir,
         package,
         provider,
+        keeps: plan.root_settings_required(),
     })
 }
 
@@ -772,7 +774,7 @@ impl stage::Product for Product {
     }
 
     fn overlaps(&self) -> bool {
-        can_prelaunch(self.provider)
+        can_prelaunch(self.provider) && !self.keeps
     }
 
     fn held(&self) -> Option<&'static str> {

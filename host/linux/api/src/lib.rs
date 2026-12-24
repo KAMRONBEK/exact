@@ -280,8 +280,8 @@ fn describe_inner(
         payload,
         dev,
     };
-    if app.provider(plan).submits() && declared.is_none() {
-        return Err("set app.id for a Linux submission history".into());
+    if declared.is_none() && (app.provider(plan).submits() || plan.root_settings_required()) {
+        return Err("set app.id in app.json so that what this Linux app saves is its own".into());
     }
     if let Some(profile) = app.regions {
         profile.validate(&app, plan)?;

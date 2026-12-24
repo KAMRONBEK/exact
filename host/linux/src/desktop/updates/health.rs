@@ -208,6 +208,8 @@ impl Installation {
             facts::show(
                 content.app,
                 content.plan,
+                // A release that rolls back cannot undo what it saved.
+                None,
                 content.catalogue,
                 (),
                 Some(content.facts),

@@ -70,7 +70,7 @@ mod workspace;
 #[cfg(feature = "world-trial")]
 #[path = "../trials/gtk/world_backend.rs"]
 pub mod world;
-use crate::Http;
+use crate::{settings, Http};
 use exact_linux_api as api;
 use exact_scene::Kind;
 use futures_channel::mpsc::{unbounded, UnboundedSender};
@@ -616,7 +616,8 @@ fn with_sends(
     options.drain_on_close = true;
     options.notices = Some(notices);
     let name = app.name.clone();
-    let start = worker::work::<false, _, _>(plan, false, catalogue, move |plan| {
+    let settings = settings::open(&plan, data_dir(&app));
+    let start = worker::work::<false, _, _>(plan, settings, false, catalogue, move |plan| {
         let path = data_dir(&app)?.join("submissions");
         let http = crate::sends::Service::open(&path, plan)?.window(
             1,
@@ -691,6 +692,7 @@ pub fn run_providers(
         return Ok(());
     }
     use api::providers::Transport;
+    let settings = settings::open(&plan, data_dir(&app));
     let options = Options {
         views,
         editors,
@@ -700,14 +702,14 @@ pub fn run_providers(
     };
     match api::providers::transport(&app, &plan) {
         Transport::Offline => {
-            let start = worker::work::<false, _, _>(plan, false, catalogue, move |_| {
+            let start = worker::work::<false, _, _>(plan, settings, false, catalogue, move |_| {
                 Ok((app.images, calls, ()))
             });
             window(app.name, options, start)
         }
         #[cfg(feature = "reads")]
         Transport::Reads => {
-            let start = worker::work::<false, _, _>(plan, false, catalogue, move |_| {
+            let start = worker::work::<false, _, _>(plan, settings, false, catalogue, move |_| {
                 let reads = crate::reads::Reads::open()?;
                 Ok((app.images, calls, reads))
             });
@@ -756,6 +758,7 @@ fn show<const MOTION: bool, H: Http + 'static>(
     let catalogue = vector::decode(&app)?;
     let mut options = Options::single(&app, &plan, entry, dev);
     options.motion::<MOTION>(&plan);
+    let settings = settings::open(&plan, data_dir(&app));
     #[cfg(feature = "wayland-desktop")]
     if direct::try_root::<MOTION>(&options.entry, dev) {
         options.prepare_direct(&plan, &app.id);
@@ -763,7 +766,8 @@ fn show<const MOTION: bool, H: Http + 'static>(
         options.first = id.and_then(|_| direct::First::lower(&plan));
     }
     let name = app.name.clone();
-    let start = worker::work::<MOTION, _, H>(plan, options.reorder, catalogue, move |_| {
+    let reorder = options.reorder;
+    let start = worker::work::<MOTION, _, H>(plan, settings, reorder, catalogue, move |_| {
         let http = open(&app)?;
         Ok((app.images, (), http))
     });
@@ -1326,25 +1330,15 @@ async fn session(
     result
 }
 
-#[cfg(any(
-    feature = "local",
-    feature = "sends",
-    feature = "origin",
-    feature = "providers"
-))]
 pub(crate) fn data_dir(app: &api::App) -> Result<std::path::PathBuf, String> {
-    let space = if app.dev { "dev" } else { "apps" };
-    Ok(data_root()?.join(space).join(&app.id))
+    app_dir(&app.id, app.dev)
 }
 
-#[cfg(any(
-    feature = "local",
-    feature = "sends",
-    feature = "origin",
-    feature = "world-trial",
-    feature = "providers",
-    feature = "documents"
-))]
+fn app_dir(id: &str, dev: bool) -> Result<std::path::PathBuf, String> {
+    let space = if dev { "dev" } else { "apps" };
+    Ok(data_root()?.join(space).join(id))
+}
+
 fn data_root() -> Result<std::path::PathBuf, String> {
     use std::path::PathBuf;
     let base = std::env::var_os("XDG_DATA_HOME")

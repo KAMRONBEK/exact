@@ -73,12 +73,14 @@ What to know:
   A missing value keeps the declared one, and so does a value of another shape
   (the state's type changed since it was kept); `logs` names that one.
 - **Where.** The page's `localStorage` on the web, app preferences (`UserDefaults`, keyed
-  by `app.id`) on Apple, and private `SharedPreferences` (`exact.state`) on Android.
-  Linux runs the app without saving persisted state across launches. Renaming a state
-  forgets its saved value.
+  by `app.id`) on Apple, private `SharedPreferences` (`exact.state`) on Android, and
+  one file per state in `$XDG_DATA_HOME/exact/apps/<app.id>/settings` on Linux
+  (`exact/dev` under `exact dev linux`). Linux requires an `app.id`, and only the first open
+  copy of an app saves. A Linux app with a `collection`, a `canvas` or signed updates does
+  not save it. Renaming a state forgets its saved value.
 - **Only small settings.** A number, string, bool, string enum (`enum<"low", "high">`),
-  or an option or list of one. Keep each encoded value within 256 KiB on iOS, Android
-  and macOS, 65,536 UTF-16 code units on the web by default, or 16 KiB of UTF-8 JSON
+  or an option or list of one. Keep each encoded value within 256 KiB on iOS, Android,
+  macOS and Linux, 65,536 UTF-16 code units on the web by default, or 16 KiB of UTF-8 JSON
   when declared in `web_settings.slots`. `persist` on a declared `enum` type, a record
   or a list of records is refused (`type-persist-type`): keep app data in a source. A
   child component's state cannot persist (`type-persist-child`): keep the setting in the
