@@ -430,6 +430,7 @@ grow = [
   [231, "Web sign-in fields share a form for saved logins and preserve each field’s Enter action through page activation, navigation, repeated rows and embedded views."],
   [140, "Routed pages keep the first button press through script loading, including browser commands and presses on icons drawn by shared components."],
   [636, "Deliver early image, frame and player events in order with presses and edits while preserving the user's playback choices."],
+  [17, "Publish toFixed, case mapping, replaceAll and encodeURIComponent over changing web state. A small release page refused these five calls when their value could change, although pages with a route or a text field already publish them."],
 ]
 
 [[piece]]
