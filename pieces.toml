@@ -417,6 +417,7 @@ grow = [
   [30, "Split web pages remember the focused control while the router loads so Back restores the right link even when static rows share a key or another link interrupts navigation."],
   [28, "Draw live routes and areas below tappable prices on the web. Install a local MapLibre view with an app-supplied style."],
   [169, "Run `on failed` handlers of mutations on the web once for each accepted failure, and keep the error with its send so that a retry cannot replace it."],
+  [17, "Publish toFixed, case mapping, replaceAll and encodeURIComponent over changing web state. A small release page refused these five calls when their value could change, although pages with a route or a text field already publish them."],
 ]
 
 [[piece]]
