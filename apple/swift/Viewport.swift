@@ -243,8 +243,10 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
       let height, frameY: CGFloat
       let atBottom, sameCardsAtEnd: Bool
       var top, bottom, left, right: Bool
-      @MainActor init(_ scroll: UIScrollView, sameChildren: Bool = false) {
-        offset = scroll.contentOffset
+      @MainActor init(
+        _ scroll: UIScrollView, sameChildren: Bool = false, destination: CGPoint? = nil
+      ) {
+        offset = destination ?? scroll.contentOffset
         let inset = scroll.adjustedContentInset
         leading = CGPoint(x: inset.left, y: inset.top)
         size = scroll.contentSize
@@ -402,9 +404,12 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
       if axes != 0 { acceptScrollPosition(scroll, id: id, axes: axes) }
     }
 
-    func acceptScrollPosition(_ scroll: UIScrollView, id: UInt32, axes: UInt32) {
+    // During a smooth write UIKit still reports the starting offset.
+    func acceptScrollPosition(
+      _ scroll: UIScrollView, id: UInt32, axes: UInt32, destination: CGPoint? = nil
+    ) {
       if let prior = scrollInsets.beforeWindowChange[id] {
-        let current = ViewportScrollInsets.Position(scroll)
+        let current = ViewportScrollInsets.Position(scroll, destination: destination)
         scrollInsets.beforeWindowChange[id] = .init(
           horizontal: axes & 1 != 0 ? current : prior,
           vertical: axes & 2 != 0 ? current : prior)
@@ -412,7 +417,7 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
       // At an exact fit UIKit can follow either edge when the sidebar
       // returns. Keep the accepted position even if the offset did not move.
       if axes & 1 != 0, let strip = scroll as? ViewportScroll, strip.stripReader != nil {
-        strip.rememberStripReader(.init(strip))
+        strip.rememberStripReader(.init(strip, destination: destination))
       }
       if axes & 2 != 0 {
         if scrollInsets.inspectorReader?.id == id { scrollInsets.inspectorReader = nil }
@@ -1050,6 +1055,7 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
 }
 
 private func flushResizedPages(_: some UIView) {}
+private func reportKeyboardPages(_: some UIView) -> Bool { false }
 @MainActor func resizingColumns(_ view: SessionView) -> Bool { view.resizingWindow }
 
 extension SessionView {
@@ -1099,14 +1105,31 @@ extension SessionView {
     DispatchQueue.main.async { [weak self] in self?.publishPendingViewport() }
   }
 
+  // Layout in the keyboard's animation has sized the view and its pages. Publish them inside it.
+  func publishKeyboardResize() {
+    // Only a height change belongs to the keyboard. Let rotation and new safe areas settle.
+    guard !applyingFieldRevision, contentRect.width == viewport.width, settleWaitingRevision(),
+      reportKeyboardPages(self) || contentRect.height != viewport.height
+    else { return }
+    publishPendingViewport(forKeyboard: true)
+    if acknowledgement == nil { take() }
+    // The window's revision can place a navigation root. Measure its page again.
+    layoutIfNeeded()
+    if reportKeyboardPages(self), settleWaitingRevision() { take() }
+  }
+
+  // The field's focus can have published a revision that still waits for its frame. An invalid
+  // observer means that its acknowledgement is running. Do not enter it again.
+  private func settleWaitingRevision() -> Bool {
+    if let held = acknowledgement, CFRunLoopObserverIsValid(held) {
+      UIView.performWithoutAnimation { acknowledgeViewport?(held, .beforeWaiting) }
+    }
+    return acknowledgement == nil
+  }
+
   func publishPendingViewport(forKeyboard: Bool = false) {
-    guard viewportUpdatePending else { return }
-    if forKeyboard {
-      // Only a height change belongs to the keyboard. Let rotation and new safe areas settle.
-      let size = contentRect.size
-      guard !applyingFieldRevision, size.width == viewport.width, size.height != viewport.height
-      else { return }
-    } else {
+    guard viewportUpdatePending || forKeyboard else { return }
+    if !forKeyboard {
       window?.layoutIfNeeded()
       layoutIfNeeded()
     }

@@ -47,6 +47,9 @@ pub fn run(request: &Request) -> Outcome {
     if host == Some("linux") {
         return super::linux::dev(request);
     }
+    if host == Some("windows") {
+        return super::windows::dev(request);
+    }
     let pick = request.flag("pick");
     let once = request.flag("once");
     let port = request.integer("port").map(|p| p as u16);
@@ -672,7 +675,7 @@ fn launch_refusal(app: &Path, error: exact_apple_tool::Failure) -> Diagnostic {
             plan["module_link"] == true || plan["state"] == "prepared"
         });
     let mut guidance =
-        String::from("The prebuilt iOS development host cannot load app-owned Swift.");
+        String::from("The prebuilt iOS development host cannot load this Swift provider.");
     let diagnostic = |message| {
         Diagnostic::new(ids::DEV_REFUSED, message)
             .actual(provider)
@@ -830,8 +833,13 @@ fn pid_alive(pid: u32) -> bool {
     }
     #[cfg(not(unix))]
     {
-        let _ = pid;
-        false
+        let listed = Command::new("tasklist")
+            .args(["/NH", "/FO", "CSV", "/FI", &format!("PID eq {pid}")])
+            .output();
+        // Keep the folder when nobody can say.
+        listed.map_or(true, |o| {
+            String::from_utf8_lossy(&o.stdout).contains(&format!("\"{pid}\""))
+        })
     }
 }
 

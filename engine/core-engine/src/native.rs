@@ -1,5 +1,5 @@
 //! Native scene readers consume the same published properties as the other hosts.
-use super::publication::{hidden_label, insert, side};
+use super::publication::{insert, side};
 use exact_core::{
     scene_delta::{columns::Value, Properties, ReaderProjection, StringProperty, Text, TextNode},
     scene_names::{HostRow, NodeNumbers, PublishedRows},
@@ -65,6 +65,8 @@ pub(super) struct Navigation {
     pub(super) last_pushed: BTreeSet<u64>,
     pub(super) watched_names: BTreeSet<String>,
     drawn_bars: bool,
+    /// The plan has the two or more tab routes that a native tab bar needs.
+    pub(super) tabbed: bool,
 }
 
 type NamedNodes = BTreeMap<String, BTreeSet<u32>>;
@@ -100,6 +102,7 @@ impl Navigation {
     pub fn new(plan: &Plan, drawn_bars: bool) -> Self {
         Self {
             drawn_bars,
+            tabbed: plan.routes.iter().filter(|r| r.tab).nth(1).is_some(),
             column_routes: plan
                 .route_splits
                 .iter()
@@ -113,7 +116,7 @@ impl Navigation {
     pub fn extract(
         node: u32,
         row: &TextNode,
-        (kind, site): (Kind, Site),
+        site: Site,
         plan: &Plan,
         children: Option<Vec<u32>>,
     ) -> Result<NavUpdate, String> {
@@ -139,7 +142,7 @@ impl Navigation {
             matches!(c.get(PropId::Popovertarget as u16), Some(Value::Str(s)) if !s.with_str(str::is_empty))
                 || matches!(c.get(PropId::Commandfor as u16), Some(Value::Str(s)) if !s.with_str(str::is_empty))
         });
-        let node_type = if hidden_label(kind, site) {
+        let node_type = if site.hidden {
             NodeType::View
         } else {
             NodeType::from_wire(site.node_type).expect("admitted node kind")
@@ -207,7 +210,7 @@ impl Navigation {
         let update = Self::extract(
             host.node,
             &host.row,
-            site,
+            site.1,
             plan,
             Some(host.children.clone()),
         )?;
@@ -1254,7 +1257,8 @@ pub(super) fn present<const SELECT: u32>(
         // Leave the first request pending until a window has rows to position.
         if axes != 0 && (!cfg!(exact_host_appkit) || core.list_total_count(row.id) != Some(0)) {
             let (x, y) = (left.unwrap_or_default(), top.unwrap_or_default());
-            side(sides, exact_scene::ScrollPosition::new(node, axes, x, y));
+            let request = axes + 3 * u32::from(presentation.smooth_scroll);
+            side(sides, exact_scene::ScrollPosition::new(node, request, x, y));
         }
     }
     // A symbol-only button has no text run to carry its own foreground.

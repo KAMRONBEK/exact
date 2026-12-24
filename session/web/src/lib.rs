@@ -4,7 +4,7 @@ use exact_session::authored::{Shift, Sources};
 use exact_session_host::selection::Candidate as SelectionCandidate;
 use exact_session_host::{
     About, Answer, Answered, Diagnostic, Host, InPlaceStyle, JournalDisposition, JournalReceipt,
-    Record, Revisions,
+    Record, Revisions, SiteRead,
 };
 use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -584,9 +584,13 @@ impl Web {
         if let Record::MountedAt { .. } = record {
             wire["mounted_at"]["live_revision"] = serde_json::json!(self.sources.revision());
         }
-        if let Record::PublishedSite(id) = record {
-            wire["published_site"] =
-                serde_json::json!({"id": id, "source_revision": self.sources.revision()});
+        if let Record::PublishedSite(query) = record {
+            let site = &mut wire["published_site"];
+            match query {
+                SiteRead::Id(id) => *site = serde_json::json!({"id": id}),
+                SiteRead::TextLines { .. } => site["text_lines"] = true.into(),
+            }
+            site["source_revision"] = self.sources.revision().into();
         }
         if matches!(record, Record::Selected { .. }) {
             wire["selected"]["source_revision"] = serde_json::json!(self.sources.revision());
@@ -981,6 +985,13 @@ impl Web {
             return self.refused(
                 exact_diag::ids::CLI_INTERNAL,
                 "The web host is closed; launch a new host".into(),
+            );
+        }
+        if matches!(record, Record::OpenLive(_)) {
+            return self.refused_for(
+                exact_diag::ids::SESSION_REFUSED,
+                "Use `exact open ios / --live` for device time.".into(),
+                "open",
             );
         }
         if record != Record::Close {

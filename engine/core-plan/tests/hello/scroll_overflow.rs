@@ -885,7 +885,7 @@ fn bound_scroll_overflow_keeps_invalid_literals_out_of_the_computed_path() {
 }
 
 #[test]
-fn only_uikit_presents_authored_snap_stops() {
+fn uikit_and_android_present_authored_snap_stops() {
     use exact_core_plan::AdmissionHost::*;
     let plan = compile(
         r#"component App:
@@ -894,16 +894,44 @@ fn only_uikit_presents_authored_snap_stops() {
       view scroll-snap-align="start" scroll-snap-stop="always"
 "#,
     );
-    for host in [UIKit, AppKit, AndroidCanvas, Gtk, Portable] {
+    for host in [UIKit, AppKit, AndroidCanvas, AndroidHybrid, Gtk, Portable] {
         let report = exact_core_link::DYNAMIC
             .admit_on(host, &plan, |_, _| {})
             .unwrap();
-        let expected = (host != UIKit).then_some(&1);
+        let expected = (!matches!(host, UIKit | AndroidCanvas | AndroidHybrid)).then_some(&1);
         assert_eq!(
             report.missing.get("style.scroll_snap_stop"),
             expected,
             "{:?}",
             report.missing
         );
+    }
+}
+
+#[test]
+fn only_uikit_animates_literal_scroll_positions() {
+    use exact_core_plan::AdmissionHost::*;
+    for value in ["smooth", "auto"] {
+        let source = format!(
+            r#"component App:
+  state left = 0
+  view:
+    scroll height=100 scrollLeft=left scroll-behavior="{value}":
+      text "Today"
+"#
+        );
+        let plan = compile(&source);
+        exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
+        for host in [AppKit, AndroidCanvas, Gtk, Portable] {
+            let report = exact_core_link::DYNAMIC
+                .admit_on(host, &plan, |_, _| {})
+                .unwrap();
+            assert_eq!(report.missing.get("style.scroll_behavior"), Some(&1));
+        }
+        let dynamic = compile(&source.replace(
+            &format!("\"{value}\""),
+            r#"(left == 0 ? "auto" : "smooth")"#,
+        ));
+        assert!(exact_core_link::admit_ios(&dynamic, false).is_err());
     }
 }

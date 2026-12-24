@@ -16,7 +16,7 @@ use exact_session_host::{
     About, Answer, Answered, CandidateStyle, CapabilityInfo, Diagnostic, Host, JournalDisposition,
     JournalReceipt, Record, Revisions, StagedStyle, StyleAccepted, Verdict, Work,
 };
-use exact_session_host::{Applied, Through, ENGINE};
+use exact_session_host::{Applied, SiteRead, Through, ENGINE};
 use std::path::{Path, PathBuf};
 
 /// The one answer of `$kind` that `$op` should give, or a refusal.
@@ -226,6 +226,12 @@ impl Interim {
                 }
             }
             Record::Open(url) => Answered::Opened(said!(self, Op::Open(url), Said::Opened)),
+            Record::OpenLive(_) => {
+                return Err(explained(
+                    ids::SESSION_REFUSED,
+                    "Use `exact open ios / --live` for device time.",
+                ))
+            }
             Record::State(read) => Answered::State(said!(self, Op::State(read), Said::State)),
             Record::Texts(id) if id.is_empty() => Answered::Texts(
                 said!(self, Op::Screen, Said::Screen)
@@ -271,7 +277,13 @@ impl Interim {
                 let file = file.ok_or_else(other)?;
                 Answered::Inspected { file, site }
             }
-            Record::PublishedSite(id) => {
+            Record::PublishedSite(SiteRead::TextLines { .. }) => {
+                return Err(explained(
+                    ids::SESSION_REFUSED,
+                    "The engine has no line geometry. Inspect the web host.",
+                ));
+            }
+            Record::PublishedSite(SiteRead::Id(id)) => {
                 let result = said!(self, Op::PublishedSite(id), Said::PublishedSite);
                 let (file, site, source_revision) =
                     result.map_err(|error| explained(ids::SESSION_NO_TARGET, error))?;
@@ -279,6 +291,7 @@ impl Interim {
                     file,
                     site,
                     source_revision,
+                    geometry: None,
                 }
             }
             Record::MountedAt {

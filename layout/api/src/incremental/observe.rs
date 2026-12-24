@@ -248,9 +248,7 @@ pub(crate) struct ObservedNode {
     pub(crate) standing: u8,
     pub(crate) missed: Missed,
     pub(crate) held: Held,
-    /// The layouts among the answers are not all of the run `run_serial`, so the records
-    /// of the children do not cover them.
-    pub(crate) mixed: bool,
+    flags: u8,
 }
 
 const _: () = assert!(core::mem::size_of::<ObservedNode>() <= 72);
@@ -268,12 +266,43 @@ impl Default for ObservedNode {
             standing: 0,
             missed: Missed::Nothing,
             held: Held::Nothing,
-            mixed: false,
+            flags: 0,
         }
     }
 }
 
+const MIXED: u8 = 1;
+const GAPS: u8 = 2;
+const NAMELESS: u8 = 4;
+
 impl ObservedNode {
+    /// Whether the layouts among the answers are not all of the run `run_serial`, so that
+    /// the records of the children do not cover them.
+    #[inline(always)]
+    pub(crate) fn mixed(&self) -> bool {
+        self.flags & (MIXED | NAMELESS) != 0
+    }
+    /// Sets the serial of the run that made the accepted layout. Where that run is not known
+    /// the serial is a new one, which no child's record has until another run answers.
+    pub(super) fn set_run(&mut self, serial: u64, known: bool) {
+        if serial != self.run_serial {
+            self.run_serial = serial;
+            self.flags = self.flags & !NAMELESS | if known { 0 } else { NAMELESS };
+        }
+    }
+    #[inline(always)]
+    pub(crate) fn set_mixed(&mut self, mixed: bool) {
+        self.flags = self.flags & !MIXED | u8::from(mixed);
+    }
+    /// Whether a fast run of the box recorded less of a child than it read. It stays set.
+    #[inline(always)]
+    pub(crate) fn gaps(&self) -> bool {
+        self.flags & GAPS != 0
+    }
+    #[inline(always)]
+    pub(crate) fn set_gaps(&mut self) {
+        self.flags |= GAPS;
+    }
     #[inline(always)]
     pub(crate) fn parent(&self) -> Option<NodeKey> {
         (self.parent_raw != NO_NODE).then_some(self.parent_raw)
@@ -354,7 +383,7 @@ impl ObservedNode {
     }
     /// Whether `run_serial` made `layout`.
     fn made(&self, layout: FragmentId) -> bool {
-        self.accepted() == Some(layout) || !self.mixed && self.layouts().any(|id| id == layout)
+        self.accepted() == Some(layout) || !self.mixed() && self.layouts().any(|id| id == layout)
     }
     pub(crate) fn layouts(&self) -> impl Iterator<Item = FragmentId> + '_ {
         self.questions.iter().filter_map(ObservedEntry::layout)
@@ -414,7 +443,7 @@ impl crate::job::JobState {
         let obs = self.caches.observation(&node)?;
         let pending = self.txn.pending_obs.get(&node).copied();
         let kept = obs.kept_for(caller, pending).questions;
-        (!obs.mixed
+        (!obs.mixed()
             && obs.run_serial != 0
             && obs.missed == Missed::Nothing
             && obs
@@ -732,7 +761,7 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
         let left = kept.as_ref().map_or(0, |kept| kept.questions);
         let had =
             left > 0 && (obs.questions.as_slice()[..left].iter()).any(|e| e.layout().is_some());
-        let mut mixed = had && obs.mixed;
+        let mut mixed = had && obs.mixed();
         if let Some((id, placed)) = layout {
             let made = made.or_else(|| obs.made(id).then_some(obs.run_serial));
             if node_run.is_some() && obs.held == Held::Below {
@@ -740,13 +769,14 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
             }
             mixed |= made.is_none_or(|run| run != obs.run_serial && (had || !placed));
             if placed {
-                obs.run_serial = made.unwrap_or_else(|| {
+                let serial = made.unwrap_or_else(|| {
                     self.state.pass_serial = self.state.pass_serial.wrapping_add(1).max(1);
                     self.state.pass_serial
                 });
+                obs.set_run(serial, made.is_some());
             }
         }
-        obs.mixed = mixed;
+        obs.set_mixed(mixed);
         match caller {
             None => {
                 obs.set_parent(None);

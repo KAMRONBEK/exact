@@ -6,6 +6,7 @@ use crate::simple_inline::support::{check_auto_min_col, publish_childless, solve
 use crate::simple_inline::{plain_item, ItemSolvers};
 use crate::sizing::finalize_simple_tracks;
 use core::cmp::Ordering;
+use core::ops::Range;
 
 pub(super) const MAX_FAST_LANES: usize = 64;
 const MAX_FAST_ITEMS: usize = 16_384;
@@ -462,9 +463,10 @@ fn changed_range(
     if let Some((first, end)) = cold.bookmark_dirty(p.node, pf) {
         return (first, end, true);
     }
+    let laid_out = ctx.arena.with(pf, |f| f.key.1);
     let mut range = (usize::MAX, 0, false);
     for (i, (&ch, placed)) in p.info.children.iter().zip(list.iter()).enumerate() {
-        if !cold.stands(ctx, ch, placed.fragment) {
+        if !cold.stands(ctx, ch, placed.fragment, laid_out) {
             range = (range.0.min(i), i + 1, false);
         }
     }
@@ -472,29 +474,27 @@ fn changed_range(
 }
 
 /// Splice any short-circuited overlay fragments in `0..limit` whose indices are outside
-/// `skip_lo..skip_hi`. Returns `false` if any overlay does not match expected geometry.
+/// `skip`. Returns `false` if any overlay does not match expected geometry.
 fn splice_overlays(
-    node: NodeKey,
+    p: &LanesParams<'_>,
     pf: FragmentId,
-    kids: &[NodeKey],
     limit: usize,
-    skip_lo: usize,
-    skip_hi: usize,
+    skip: Range<usize>,
     list: &mut ChildList,
     ctx: &StepContext<'_>,
     cold: &ColdContext<'_>,
 ) -> bool {
-    let Some(overlays) = cold.bookmark_overlays(node, pf) else {
+    let Some(overlays) = cold.bookmark_overlays(p.node, pf) else {
         return true;
     };
     for &idx in overlays {
-        if idx >= limit || (idx >= skip_lo && idx < skip_hi) {
+        if idx >= limit || skip.contains(&idx) {
             continue;
         }
         let Some(&old_placed) = list.get(idx) else {
             return false;
         };
-        let ch = kids[idx];
+        let ch = p.info.children[idx];
         let Some(new_fid) = cold.patched_fragment(ch) else {
             return false;
         };
@@ -539,17 +539,7 @@ fn try_append_grid_lanes(
         return None;
     }
     run.list = run.list.prefix(ctx.arena, prev_len);
-    if !splice_overlays(
-        p.node,
-        pf,
-        kids,
-        prev_len,
-        prev_len,
-        prev_len,
-        &mut run.list,
-        ctx,
-        cold,
-    ) {
+    if !splice_overlays(p, pf, prev_len, 0..0, &mut run.list, ctx, cold) {
         return None;
     }
     run.extend(p, prev_len, ctx, cold, budget)?;
@@ -581,9 +571,10 @@ fn try_patch_grid_lanes(
     }
     let mut run = LanesRun::resume(p, pf, rec, ctx, cold).filter(|run| run.contained)?;
     let (first_dirty, end_dirty, all_dirty) = changed_range(p, pf, &run.list, ctx, cold);
+    let laid_out = ctx.arena.with(pf, |f| f.key.1);
     // Pure overlay-only turn (no item changed outer geometry): splice overlays in O(|overlays|).
     if first_dirty >= n {
-        if !splice_overlays(p.node, pf, kids, n, n, n, &mut run.list, ctx, cold) {
+        if !splice_overlays(p, pf, n, 0..0, &mut run.list, ctx, cold) {
             return None;
         }
         budget.charge(2);
@@ -599,17 +590,8 @@ fn try_patch_grid_lanes(
         return None;
     }
 
-    if !splice_overlays(
-        p.node,
-        pf,
-        kids,
-        n,
-        first_dirty,
-        end_dirty,
-        &mut run.list,
-        ctx,
-        cold,
-    ) {
+    let dirty = first_dirty..end_dirty;
+    if !splice_overlays(p, pf, n, dirty, &mut run.list, ctx, cold) {
         return None;
     }
 
@@ -649,7 +631,8 @@ fn try_patch_grid_lanes(
         let at = p.pick(&run.state, cs)?;
         let old_rec = rec.items.get(i)?;
         let old_placed = *run.list.get(i)?;
-        let in_dirty = i < end_dirty && (all_dirty || !cold.stands(ctx, ch, old_placed.fragment));
+        let in_dirty =
+            i < end_dirty && (all_dirty || !cold.stands(ctx, ch, old_placed.fragment, laid_out));
         let old_lane = old_rec.start_lane as usize;
         let old_span = old_rec.span as usize;
         let same_width = at.span == old_span

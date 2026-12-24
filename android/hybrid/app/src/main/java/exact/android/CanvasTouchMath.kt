@@ -359,7 +359,7 @@ internal inline fun isNodeOccludedByOpaqueChild(
     for (cid in node.children) {
         if (pbOutId != 0 && cid == pbOutId) continue
         val child = scene.nodeById(cid) ?: continue
-        if (child.isCovered || child.isDialogRoot || child.opacity < 0.999f || scene.transforms.hasTransform(child.id)) continue
+        if ((NATIVE_CONTROLS && child.nativeControl) || child.isCovered || child.isDialogRoot || child.opacity < 0.999f || scene.transforms.hasTransform(child.id)) continue
         if (nativeViewsEnabled && child.kind == KIND_NATIVE_VIEW) continue
         if (EXACT_NATIVE_VIEWS_ENABLED) {
             val cgt = transformFor(child.id)
@@ -529,10 +529,23 @@ internal fun shouldFirePressOnUp(
     return live.isPressable
 }
 
+internal fun VelocityTracker?.scrollVelocity(owner: Int, index: Int, across: Boolean, maxFlingVel: Int): Float =
+    if (index < 0) 0f else this?.let {
+        it.computeCurrentVelocity(1000, maxFlingVel.toFloat())
+        when {
+            owner < 0 -> if (across) -it.xVelocity else -it.yVelocity
+            across -> -it.getXVelocity(owner)
+            else -> -it.getYVelocity(owner)
+        }
+    } ?: 0f
+
+internal fun SceneState.scrollLimit(node: SceneNode, across: Boolean): Float =
+    if (across) node.maxScrollX else if (LIST_PLACEMENT) placements.gestureMaxY(node) else node.maxScrollY
+
 internal fun OverScroller.releaseScroll(
     scene: SceneState, node: SceneNode, across: Boolean, velocity: Float, minVelocity: Int, density: Float,
 ): Boolean {
-    val maximum = if (across) node.maxScrollX else if (LIST_PLACEMENT) scene.placements.gestureMaxY(node) else node.maxScrollY
+    val maximum = scene.scrollLimit(node, across)
     val coast = abs(velocity) >= minVelocity
     if (maximum <= 0f || (!coast && !SCROLL_SNAP)) return false
     val x = (node.scrollX * density).roundToInt()
@@ -553,7 +566,7 @@ internal fun OverScroller.releaseScroll(
         across -> finalX / density
         else -> finalY / density
     }
-    val target = scene.snapTarget(node, across, projected)
+    val target = scene.keyboardMotion.settled { scene.snapTarget(node, across, projected) }
     if (target == projected) return coast
     val delta = (target * density).roundToInt() - (if (across) x else y)
     if (delta == 0) {
@@ -676,6 +689,11 @@ internal class CanvasScrollReports(private val scene: SceneState, private val on
         }?.reportDue = false
         scrollReportInFlight = true
         onScrollReport(node.id, lastReportedOffset)
+    }
+
+    // A reply during a wheel handoff can make the old offset quiet before a reveal replaces it.
+    fun finishWheel(root: Int) {
+        if (!scrollReportInFlight) flush(root)
     }
 
     fun flush(renderRootOverride: Int, settled: Boolean = true, captured: Int = 0) {

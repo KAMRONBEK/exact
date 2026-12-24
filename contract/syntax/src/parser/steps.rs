@@ -162,6 +162,28 @@ impl Parser<'_> {
         })
     }
 
+    fn burst(&mut self, span: Span) -> R<Step> {
+        self.eat_block_colon_newline()?;
+        let steps = self.required_block(span, "burst", |p| {
+            let at = p.peek().span;
+            let error = || SyntaxError {
+                id: "syntax-expected-step",
+                message: "`burst` takes only plain `tap`, `type` or `type … key` steps. Put waits and checks after the block.".into(),
+                span: at,
+            };
+            if !p.at_ident("tap") && !p.at_ident("type") {
+                return Err(error());
+            }
+            let step = p.step()?;
+            match &step {
+                Step::Tap { form: TapForm::Press, modifiers, .. } if modifiers.is_empty() => Ok(step),
+                Step::Type { .. } | Step::Key { phase: None, duration: None, .. } => Ok(step),
+                _ => Err(error()),
+            }
+        })?;
+        Ok(Step::Burst { steps, span })
+    }
+
     /// `perf` and its indented steps (LLP 1146 D3). The counts repeat only on
     /// the agent's clock, so a step that waits on the wall clock is refused.
     fn perf_block(&mut self, span: Span) -> R<Step> {
@@ -596,7 +618,7 @@ impl Parser<'_> {
                 return self.err(
                     "syntax-expected-step",
                     format!(
-                    "expected `tap`, `scroll`, `type`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `answer fetch`, `fail fetch`, `fail call`, `pass fetch`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`, `fail fetch`), found {}",
+                    "expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `answer fetch`, `fail fetch`, `fail call`, `pass fetch`, `defer send`, `release send`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`, `fail fetch`), found {}",
                     describe(&other)
                 ),
                 )
@@ -1033,6 +1055,15 @@ impl Parser<'_> {
                 Step::AnswerCall { source, body, span }
             }
             "answer" => self.answer_fetch(span)?,
+            "defer" | "release" => {
+                self.expect_word("send")?;
+                let (slot, _) = self.ident()?;
+                if word == "defer" {
+                    Step::DeferSend { slot, span }
+                } else {
+                    Step::ReleaseSend { slot, span }
+                }
+            }
             "fail" | "pass" => self.fault_step(&word, span)?,
             // @ref LLP 1116.006 D8 — `request POST "/items" {"title": "Bread"} as grace`.
             "request" => self.request_step(span)?,
@@ -1048,6 +1079,7 @@ impl Parser<'_> {
                 }
                 Step::Back { span }
             }
+            "burst" => return self.burst(span),
             "perf" => return self.perf_block(span),
             "screenshot" => Step::Screenshot {
                 path: self.str_lit("a file name")?,
@@ -1301,7 +1333,7 @@ impl Parser<'_> {
                 return Err(SyntaxError {
                     id: "syntax-expected-step",
                     message: format!(
-                    "expected `tap`, `scroll`, `type`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `{other}`"
+                    "expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `defer send`, `release send`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `{other}`"
                 ),
                     span,
                 })

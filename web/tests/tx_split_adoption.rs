@@ -396,6 +396,48 @@ fn build_tx_split_browser_fixtures() {
     });
     assert_eq!(r4.exit_code, 0, "boxes build failed: {:?}", r4.findings);
 
+    let lists = base.join("_src_lists");
+    std::fs::create_dir_all(&lists).unwrap();
+    std::fs::write(
+        lists.join("app.json"),
+        r#"{"app":{"id":"test.lists","name":"Lists"}}"#,
+    )
+    .unwrap();
+    let source = format!(
+        r#"routes nav:
+  tab home "/"
+  tab second "/second"
+component App:
+  state reverse = false
+  action swap:
+    reverse = !reverse
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=`${{top(nav).id}}` navigate=follow:
+      if top(nav).name == "home":
+        button "Reverse" press=swap
+        for n in (reverse ? [2, 1, 1] : [1, 1, 2]) key=n:
+          column:
+            text `Item ${{n}}`
+            input aria-label=`Entry ${{n}}`
+{pad}      if top(nav).name == "second":
+        link "Home" href="/"
+        column:
+          for i in range(5) key=i:
+            text `row ${{i}}`
+{pad}"#
+    );
+    std::fs::write(lists.join("app.contract"), source).unwrap();
+    let built = build(&Build {
+        app: lists,
+        out: base.join("lists"),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    assert_eq!(built.result["regions"]["single_session"], true);
+
     let visits = base.join("_src_visits");
     std::fs::create_dir_all(&visits).unwrap();
     std::fs::write(

@@ -1,13 +1,9 @@
-//! CSS colours, parsed once for every reader (LLP 1056 D3): CSS Color 4's
-//! sRGB forms — hex, `rgb()`, `rgba()`, `hsl()`, `hsla()`, `hwb()`, the
-//! named colours, `transparent` and `currentColor` — and the canvas
-//! serialisation (`#rrggbb` when opaque, `rgba(r, g, b, a)` otherwise).
-//! The kernel's colour rows, a keyframe's colours and a canvas's styles all
-//! read with this parser. Canvas styles also compute `color-mix()`, relative
-//! colours and the math functions `calc()`, `min()`, `max()` and `clamp()`.
-//! Wide colours keep their own serialisation for getters and Display P3
-//! drawing alongside the clipped sRGB pixels. Parsing and arithmetic are
-//! `exact-color`'s (LLP 1100).
+//! Canvas colours and their serialisation (LLP 1056 D3).
+//!
+//! `exact-color` parses the colour and evaluates `calc()`, `min()`, `max()`
+//! and `clamp()` (LLP 1100). Canvas styles also compute `color-mix()` and
+//! relative colours. A wide colour keeps its original space alongside its
+//! clipped sRGB bytes for style getters and Display P3 drawing.
 
 use crate::property::Value;
 
@@ -109,7 +105,7 @@ pub fn parse_with_current(input: &str, current: Rgba) -> Option<Parsed> {
     })
 }
 
-/// Motion interpolates with the original hue precision and unquantized alpha.
+/// Parse a colour with its original hue precision and unquantized alpha.
 pub fn parse_exact(input: &str) -> Option<Parsed> {
     parsed(exact_color::parse(input)?)
 }
@@ -131,9 +127,9 @@ fn rgba(c: exact_color::Rgba8) -> Rgba {
     }
 }
 
-/// Link the wide forms (`lab()`, `lch()`, `oklab()`, `oklch()`, `color()`) as
-/// motion values, which [`crate::color::parse`] refuses until the compiler
-/// calls this. Only a canvas calls [`parse`], so its styles need no link.
+/// Enable `lab()`, `lch()`, `oklab()`, `oklch()` and `color()` in the
+/// compiler's [motion values](crate::color::parse). Canvas [`parse`] and
+/// [`parse_exact`] accept these forms without this call.
 pub fn link_wide() {
     let _ = WIDE_VALUE.set(wide_value);
 }

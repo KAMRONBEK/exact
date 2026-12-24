@@ -81,7 +81,7 @@ impl LayoutJob {
                 o.missed,
                 o.held,
                 o.standing,
-                o.mixed,
+                o.mixed(),
                 o.accepted(),
             );
             if let Some(id) = o.accepted() {
@@ -210,6 +210,7 @@ fn txn_text(txn: &TxnState, out: &mut String) {
         isolated: _, // Discarded before revalidation returns.
         scratch_heap,
         scratch_queued,
+        walked: _, // Read by the next step of the revalidation that sets it.
         pending_obs: _,
         run_before: _,
     } = txn;

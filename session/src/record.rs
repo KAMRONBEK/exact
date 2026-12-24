@@ -245,6 +245,10 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             Cause::Event(Event::Reveal { node }) => Input::Reveal {
                 target: label(*node),
             },
+            Cause::Event(Event::Key { node, key }) => Input::Key {
+                target: label(*node),
+                key: key.clone(),
+            },
             Cause::Event(Event::Enter { node }) => Input::Enter {
                 target: label(*node),
             },

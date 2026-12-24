@@ -2,7 +2,7 @@
 
 A style value is the target, and motion says how the view reaches it. `transition` animates a change from one value to the next, `keyframes` play a sequence of values, and `gesture` lets a finger move a view directly.
 
-In the host tables (covering the five hosts `exact check` runs on, leaving out Windows), "Yes" means the host plays it, "Refused" means `exact check` refuses it, and "Not yet" means that `exact check` accepts it but the host does not play it yet. [Contract elements and styles on the web](../../@main/web/ELEMENTS-AND-STYLES.md) lists what the web prints for each style.
+In the host tables (which leave out Windows, where `exact check` refuses all motion), "Yes" means the host plays it, "Refused" means `exact check` refuses it, and "Not yet" means that `exact check` accepts it but the host does not play it yet. [Contract elements and styles on the web](../../@main/web/ELEMENTS-AND-STYLES.md) lists what the web prints for each style.
 
 ## Animate a change with `transition`
 
@@ -71,17 +71,11 @@ component Save:
       text "Saving" animation=(saving ? "breathe 1.6s ease-in-out infinite" : "none")
 ```
 
-- A node takes at most 8 animations, and a rule at most 32 keyframes. A computed value, such as a delay worked out from a row's index, is refused on the web, iOS, macOS and Linux.
+- A node takes at most 8 animations, and a rule at most 32 keyframes. A computed value, such as a delay worked out from a row's index, is refused on every host.
 - Android accepts keyframes, exit animations and press feedback (`:active` or `-exact-press-opacity`) in checks and builds. It shows the resting styles and runs the press action without playing those effects.
 - The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate` and `background-color` tracks. macOS plays `opacity`, `translate`, `scale` and planar `rotate` tracks. Scale keyframes on macOS use the layer center. A view with a static scale of zero stays hidden. On macOS, do not run a `scale` transition or a layout transition on a view while its `scale` keyframes play: both move the layer, and the view can leave its center. Linux refuses an app that declares any `keyframes`.
 
-### Computed animations on Android
-
-A computed `animation` can return only strings the app also spells out as literal `animation` values or as arms of a closed choice, like the two strings in the Save example. To fix an interpolated delay on one line, write `animation="wiggle 5000ms ease-in-out 1200ms infinite"`.
-
-The check and build can both pass. If Android cannot load the binding, the app crashes at launch even when the view is hidden. If Android can load the binding but cannot read its value, the app crashes when the view mounts at launch. A later press that produces an unreadable value is refused and the screen stays unchanged.
-
-In a development build, `adb logcat -s Exact:W` shows one warning per refusal. It names `launch` or the action, identifies `animation` and suggests the literal or closed choice.
+Android check and build point to `animation` or `-exact-exit-animation` if the product cannot read every possible value. For a fixed delay, write `animation="wiggle 5000ms ease-in-out 1200ms infinite"`. To vary the delay, choose between complete strings as in the Save example.
 
 ### Animation clocks
 
@@ -106,7 +100,52 @@ component App:
 
 Write a duration, such as `1s`, even though the scroll position sets the pace. Without one the animation has no length, so the text shows its final position and never moves.
 
-No host plays a custom clock yet. Contract has two ways to name one, and `contract build` accepts both:
+### Follow one scroller or one element
+
+`scroll()` follows the nearest scroller around the animated element. To follow another one, give that scroller a name with `scroll-timeline` and use the name as the `animation-timeline`. This bar fills as the article scrolls:
+
+```contract
+keyframes fill:
+  from translate="-100% 0"
+  to translate="0 0"
+
+style Progress:
+  animation="fill 1s linear both"
+  animation-timeline="--article"
+  @media (prefers-reduced-motion: reduce):
+    animation="none"
+
+component App:
+  view:
+    column height=400 timeline-scope="--article":
+      view height=4 overflow="hidden":
+        view class=Progress height=4 background-color="AccentColor"
+      scroll flex=1 min-height=0 scroll-timeline="--article block":
+        for n in range(40) key=n.toString():
+          text `Paragraph ${n}` padding=12
+```
+
+| Attribute | Goes on | Meaning |
+| --- | --- | --- |
+| `scroll-timeline="--name block"` | A scroller | Names its scroll position. `block` is the direction that text flows down the page, and `inline` the other one. |
+| `view-timeline="--name block 20px"` | An element inside a scroller | Names its trip through the visible area. The optional inset shrinks that area at both ends. |
+| `timeline-scope="--name"` | A parent of both | Lets an element outside the scroller use the name |
+| `animation-timeline` | The animated element | `scroll()`, `view()`, a `--name`, or `auto` for the document's clock |
+| `animation-range` | The animated element | The part of the trip to play over, such as `entry` or `0% 50%` |
+
+`animation-timeline="view()"` follows the element itself as it crosses the visible area, with no name.
+
+- These are for the web only. iOS, macOS, Android and Linux refuse all of them.
+- A name that nothing declares passes the check, and the animation never moves.
+- Keyframes on a timeline can change `opacity`, `translate`, `scale`, `rotate`, colours and `box-shadow`, but not a size (`lower-timeline-row`). That is why the bar slides into view rather than growing wider.
+- An `infinite` animation cannot follow a timeline (`lower-timeline-endless`).
+- The browser does not stop the motion for a person who asks for less. Turn it off as `Progress` does.
+
+On a device, store the offset from a [`scroll` event](interactions.md#scrolling) in state and style from it, or keep a header in view with `position="sticky"`. Both work on every host. The web needs a choice between fixed values there, such as `opacity=(stuck ? 1 : 0)`.
+
+### Clocks that no host plays yet
+
+Contract has two ways to name a clock of your own. `contract build` accepts both, and no host plays them:
 
 - `use Activity from "exact:motion"` brings in a shared clock for loading indicators, so that they keep the same beat.
 - `timeline Beat` at the top of a file declares your own.
@@ -191,6 +230,7 @@ component Welcome:
 - **iOS** reports Reduce Motion. With it on, transitions jump to their end, keyframes and exit animations are skipped, and press feedback is instant. Gesture springs still play.
 - **macOS** always reports `false` from `exactViewport()`. With Reduce motion on, transitions jump to their end and the host skips keyframe and exit playback. A finite animation with `forwards` or `both` fill keeps its final value.
 - **Android** reports `true` when system animators are disabled. It checks at launch and on resume. On Android 13 and later, it also reports changes while the app is active. With Remove animations on, `scale` and layout transitions jump to their end.
+- **Windows** always reports `false`, and refuses this example for its `keyframes`.
 - **Linux** always reports `false`, and refuses this example for its `keyframes`. With GTK animations off, a sheet skips its settle.
 
 ## Gestures
@@ -289,13 +329,13 @@ component PhotoZoom:
       column id="photo" width="100%" height="100%" box-sizing="border-box" padding=0 border-width=0:
         translate=`${x}px ${y}px`
         scale=zoom
-        column transformDragFor="photo" transformgeometry=measure transformrelease=place touch-action="none" aria-label="Drag photo":
+        column transformDragFor="photo" transformgeometry=measure transformrelease=place touch-action="none" width="100%" height="100%" aria-label="Drag photo":
           box width="100%" height="100%" background-color="AccentColor"
 ```
 
 For the release alone, put `gesture="photo-transform(...)"` on the moving element, as in [Gestures](#gestures). The web, iOS and Android deliver the drag, macOS does not deliver it yet, and Linux refuses it.
 
-`touch-action` differs by host. The web prints every CSS value, and sets its own value on a gesture element or a drag handle. iOS takes `auto`, `none`, `pan-x` and `pan-y`, which choose the pans an enclosing scroll view can take, and refuses `manipulation` and `pinch-zoom` with `host.ios.node.N.style.touch_action`. On Android, `none`, `pan-x` and `pan-y` narrow the axes an enclosing scroll view can take. macOS uses it to pick the axis of a `pan=` mouse drag. Linux takes only `none`, and only on a `heightDragFor` or `reorderFor` handle.
+`touch-action` differs by host. The web prints every CSS value, and sets its own value on a gesture element or a drag handle. iOS takes `auto`, `none`, `pan-x` and `pan-y`, which choose the pans an enclosing scroll view can take, and refuses `manipulation` and `pinch-zoom` with `host.ios.node.N.style.touch_action`. On Android, `none`, `pan-x` and `pan-y` narrow the axes an enclosing scroll view can take from a finger, but not from a mouse wheel. macOS uses it to pick the axis of a `pan=` mouse drag. Linux takes only `none`, and only on a `heightDragFor` or `reorderFor` handle.
 
 ## Haptic patterns on iOS
 
@@ -326,6 +366,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `style.animation_timeline` | iOS, macOS, Android, Linux | `animation-timeline` with any value. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |
 | `value.style.layout_transition` | Android | A layout transition on an element with children. |
+| `host.android.animation` | Android | An animation needs a literal or a choice between complete literal strings. |
 | `host.android.transition.<property>` | Android | A transition would animate `translate`, `opacity` or `rotate`. |
 | `value.style.press_haptic` | macOS, Android, Linux | `-exact-press-haptic`. |
 | `style-binding.computed` | iOS, Android, Linux | A computed `animation` value on iOS, or a bound `transition` on Android and Linux. |

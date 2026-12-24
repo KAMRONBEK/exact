@@ -1,8 +1,8 @@
 # Interactions across hosts
 
-Text fields, buttons, dialogs and long lists work on the web, iOS, Android, macOS and Linux. Run `exact check <host> app.contract` to check your controls and events. Some hosts accept an event without sending it yet. This guide points out those cases.
+Text fields, buttons, dialogs and long lists work on the web, iOS, Android, macOS, Linux and Windows. Run `exact check <host> app.contract` to check your controls and events. Some hosts accept an event without sending it yet. This guide points out those cases.
 
-[Browser interactions](../../@main/web/INTERACTIONS.md) covers what only the web does, such as input made before the page's script runs, keyboard shortcuts on buttons and tooltips.
+[Browser interactions](../../@main/web/INTERACTIONS.md) covers what only the web does, such as input made before the page's script runs, keyboard shortcuts on buttons and tooltips. [Accessibility and screen readers](accessibility.md) covers what each host reads out.
 
 ## Forms and controlled inputs
 
@@ -68,8 +68,8 @@ component Search:
       text (typing ? "Typing" : "Not typing")
 ```
 
-- Every host sends `focus` and `blur`. The web, iOS, macOS and Linux carry out `focus("id")` and `blur()`. Android accepts them, but does not move focus yet.
-- `selectText("id")` selects a field's text on the web and macOS. `setSelectionRange` and `setRangeText`, and the `select` and `selectionchange` events, are web only.
+- Every host sends `focus` and `blur`, and carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches only a text field.
+- The web, iOS, macOS and Linux accept [commands to select or replace text](contract-grammar.md#focus-and-selection). A field can report `selectionchange` on the web, iOS and macOS. The `select` event is web only.
 
 ## Keyboard
 
@@ -157,7 +157,61 @@ component App:
 - A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS and Android draw it on elements, and iOS draws it on routed `link` elements.
 - A route with `navigationPresentation="modal"` is a sheet. The web, iOS, macOS and Android present it, and Linux refuses it. `contract vocab modal` shows one.
 
+### Popovers
+
+A popover is a small panel that opens over the page and closes when the person presses outside it. Any element can be one: give it an `id` and `popover="auto"`, and name it in a button's `popovertarget`.
+
+```contract
+type Mail = { id: string, from: string, subject: string, sent: string }
+
+component App:
+  state inbox: Mail[50] = [
+    Mail(id="1", from="Garden club", subject="Lunch", sent="09:12"),
+    Mail(id="2", from="Travel desk", subject="Tickets", sent="08:40"),
+  ]
+  state openId = ""
+  derive openMail = inbox.filter(m => m.id == openId)
+  action inspect(id: string):
+    openId = id
+  action archive:
+    inbox = inbox.filter(m => m.id != openId)
+  view:
+    column padding=16 gap=8:
+      for m in inbox key=m.id:
+        row gap=8 align-items="center":
+          text m.subject flex=1
+          button "Details" press=inspect(m.id) popovertarget="details" testId=`details-${m.id}`
+      column id="details" popover="auto" position-area="bottom span-left" padding=16 gap=8 testId="details":
+        for m in openMail key=m.id:
+          text `From ${m.from}, ${m.sent}` testId="from"
+        button "Archive" press=archive popovertarget="details" popovertargetaction="hide" testId="archive"
+```
+
+This app passes `exact check` on the web, iOS, macOS and Android. Linux refuses every popover that is not a `role="menu"`.
+
+The rows share one panel, which sits outside the loop. The button's `press` action runs as the panel opens, so it can choose what the panel shows. iOS needs this shape: it refuses a panel inside a `for` or an `if`, one with a computed `id`, and `popover="hint"`.
+
+| `popover` | A press outside | Use it for |
+| --- | --- | --- |
+| `auto` | Closes it | Details, pickers and menus |
+| `manual` | Leaves it open | A message that stays until you close it |
+
+An action opens and closes one too. `showPopover("details", source="details-button")` opens it beside the element with that `id`, and `hidePopover("details")` closes it. They work on the web, iOS and macOS. On iOS, the `source` also needs a constant `id` outside any `for` or `if`. `togglePopover` works only on the web.
+
+**Appearance.** Without a `background`, `border` or `box-shadow` of its own, the panel gets the platform's look: the browser's default, a bubble with an arrow on iOS, an `NSPopover` on macOS, and a rounded panel on Android. Set your own to replace it. On iOS, a `manual` popover with a background stays where the layout puts it, which suits a banner.
+
+**Position.** `position-area` says which side of its button the panel opens on, and [Popover position-area](contract-grammar.md#popover-position-area) lists the values. Only the web follows it. iOS and macOS choose a side with room, and Android opens every popover in the middle of the screen. The three accept `position-area` and ignore it, so you can leave it in an app that also ships there. To place a panel at an exact point, [read the button's position](geometry.md) and set the panel's own.
+
+If there is no room on the web, `position-try-fallbacks="flip-block"` opens the panel on the opposite side, and `flip-inline` flips it left to right. Every native host refuses `position-try-fallbacks`, so use it only in an app for the web.
+
+`exact test` keeps a popover's content in the page while it is closed, so a test cannot check that one closed.
+
 ## Scrolling
+
+On iOS, `scroll-behavior="smooth"` on a `scroll` animates changes to
+`scrollLeft` and `scrollTop`. The initial position, `"auto"` and Reduce
+Motion apply the offset immediately. To reveal a mounted date by its id,
+call `scrollIntoView("week-2", block="nearest", inline="start", behavior="smooth")`.
 
 A `scroll` element scrolls its content. Its `scroll` event calls an action with the horizontal and vertical offsets, and `scrollend` fires when scrolling stops. `scrollIntoView("id")` scrolls an element into view.
 
@@ -235,6 +289,19 @@ component Groceries:
 - The web keeps every row mounted if the list snaps or the row starts with a field, a video or an absolutely positioned element. A negative or computed `margin-block` also keeps every row mounted.
 - To window rows with `min-height` or `max-height`, use literal pixel values. For a height cap, set `overflow="hidden"` if clipping is acceptable. Images can use a cap on their own. If you set `height`, use literal pixels too. A plain view or text row can also vary in height when it has no vertical margins or height limits and the list has no vertical border. Avoid percentage heights because a windowed row cannot size itself against the list.
 
+To keep a title and a source line above the card, put a column of text
+labels in the section header. Each label can have its own font and colour.
+
+```contract
+section:
+  header:
+    column:
+      text "Title"
+      text "Source" font-weight=400 font-size="0.875rem"
+  row:
+    text "Amount"
+```
+
 ### Confirm before removing a row
 
 On the web, put one `dialog` beside the `column` of repeated rows because a dialog inside a row disappears without firing `close` when that row is removed. Save the order ID before calling `showModal` so the title and the action still refer to that order if the selection changes.
@@ -299,6 +366,30 @@ On Linux the drop target needs a source in the same app. Give both the same lite
 To reorder rows in a virtualized list, use a stable string key for each row. Give each row a grip with `reorderFor` naming the list, `touch-action="none"` and an accessible name. In the list’s `reorderdrop` action, move the first key before the second key, or to the end if the second key is `none`.
 
 The web, iOS, Android, Linux and macOS support reordering within a list. On macOS, leave `reorderGroup` unset. Drag a grip toward either edge to scroll. Escape cancels the drag. With the grip focused, press Command+Option+Up or Command+Option+Down to move one row. VoiceOver offers Move up and Move down where those moves are available.
+
+### Reorder a grid of tiles on the web
+
+For a small grid, leave all the tiles mounted. Give the `list` one direct `for` with a unique string key per tile. Each iteration draws one element in normal flow. Give the tiles the same numeric width and height, inline or in a shared style. Put any padding or borders that vary by tile on a child. Leave `virtualized` and `reorderGroup` unset.
+
+```contract
+component App:
+  state tiles = ["a", "b", "c", "d", "e", "f"]
+  action move(item: string, before: string?):
+    let rest = tiles.filter(k => k != item)
+    let i = match before { case some(b) => rest.indexOf(b), case none => rest.length }
+    tiles = rest.slice(0, i).concat([item]).concat(rest.slice(i, rest.length))
+
+  view:
+    list id="tiles" width=316 display="flex" flex-wrap="wrap" gap=8 reorderdrop=move:
+      for tile in tiles key=tile:
+        column width=100 height=100:
+          button reorderFor="tiles" touch-action="none" aria-label=`Move ${tile}`:
+            text tile
+```
+
+For three fixed columns, replace `display="flex" flex-wrap="wrap"` with `display="grid" grid-template-columns="100px 100px 100px"`. Drag **b** to the first position in the second row. **c** moves left and **d** moves up to the end of the first row. Releasing calls `move("b", some("e"))` once.
+
+With a handle focused, press Space to lift, use the arrows to move, then press Enter to drop or Escape to cancel.
 
 ## Gestures and pointer events
 

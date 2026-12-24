@@ -52,6 +52,9 @@ pub(super) fn run(
                 // The browser may have selected a secure field.
                 Action::Input(edit, format!("type {target}"))
             }
+            Step::Burst { span, .. } => {
+                return Err((*span, crate::test_driver::burst_refusal("web")))
+            }
             Step::Back { .. } => Action::Input(Record::Back, "back".into()),
             Step::ExpectText { target, value, .. } => Action::Text(target, value),
             _ => {
@@ -60,7 +63,11 @@ pub(super) fn run(
                     .lines()
                     .nth(span.line as usize - 1)
                     .unwrap_or(step.kind());
-                return Err((span, format!("web tests do not support `{}`", line.trim())));
+                let mut why = format!("web tests do not support `{}`", line.trim());
+                if matches!(step, Step::DeferSend { .. } | Step::ReleaseSend { .. }) {
+                    why.push_str(". Run this case with `exact test` without a host.");
+                }
+                return Err((span, why));
             }
         };
         steps.push((step.span(), action));

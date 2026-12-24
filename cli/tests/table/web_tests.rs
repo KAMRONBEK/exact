@@ -1,6 +1,52 @@
 use super::{examples, run, Scratch};
 
 #[test]
+fn fullscreen_commands_and_changes_name_their_supported_hosts() {
+    let app = br#"component App:
+  state full = false
+  action changed(active: bool):
+    full = active
+  action toggle:
+    if full:
+      exitFullscreen()
+    else:
+      requestFullscreen("player")
+  view:
+    column id="player" fullscreenchange=changed:
+      button "Toggle" press=toggle
+"#;
+    let files: super::Files = &[
+        ("app.contract", app),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.example.player","name":"Player"}}"#,
+        ),
+    ];
+    for host in ["ios", "android", "linux", "macos", "web"] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        assert_eq!(
+            out.exit_code == 0,
+            host == "web",
+            "{host}: {:?}",
+            out.findings
+        );
+        for name in ["requestFullscreen", "exitFullscreen", "fullscreenchange"] {
+            let supported = host == "web" || host == "macos" && name == "exitFullscreen";
+            let refusal = out.findings.iter().find(|f| f.message.contains(name));
+            assert_eq!(
+                refusal.is_none(),
+                supported,
+                "{host}: {name} {:?}",
+                out.findings
+            );
+            if let Some(f) = refusal {
+                assert!(f.message.contains("Remove"), "{host}: {f:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn web_tests_preflight_the_whole_case_before_launch() {
     let suite = br#"test "point" on web
   tap "go"
@@ -35,6 +81,54 @@ test "device" on ios
         assert!(finding.message.contains(why));
         assert_eq!(row["inputs"], serde_json::json!([]));
         assert!(row["checkpoint"].is_null());
+    }
+}
+
+#[test]
+fn burst_needs_the_hostless_reply_schedule() {
+    let suite = br#"test "edit"
+  burst
+    tap "go"
+    type "go" "next"
+"#;
+    let files: super::Files = &[("app.contract", b"broken"), ("app.test.contract", suite)];
+    for command in [
+        "exact test web",
+        "exact check web app.test.contract",
+        "exact check ios app.test.contract",
+    ] {
+        let (out, _) = run(command, files);
+        let refusal = out
+            .findings
+            .iter()
+            .find(|f| f.message.contains("`burst`"))
+            .unwrap_or_else(|| panic!("{command}: {out:?}"));
+        assert!(refusal.message.contains("exact test"), "{refusal:?}");
+        assert_eq!(refusal.range.as_ref().unwrap().line, 2);
+    }
+}
+
+#[test]
+fn host_checks_report_a_burst_beside_an_unrelated_syntax_error() {
+    let suite = br#"test "edit"
+  burst
+    tap "go"
+test "invalid"
+  notACommand "go"
+"#;
+    for host in ["web", "ios"] {
+        let (out, _) = run(
+            &format!("exact check {host} app.test.contract"),
+            &[("app.test.contract", suite)],
+        );
+        assert_eq!(out.result["errors"], 2, "{out:?}");
+        for (line, reason) in [(2, "do not support `burst`"), (5, "notACommand")] {
+            assert!(
+                out.findings.iter().any(|f| f.message.contains(reason)
+                    && f.range.as_ref().is_some_and(|r| r.line == line)),
+                "{out:?}"
+            );
+        }
     }
 }
 
@@ -137,6 +231,8 @@ answer fetch "/a" with 200 {}
 fail fetch "/a"
 answer call "op" with 1
 fail call "op" as unavailable times 1
+defer send saved
+release send saved
 pass fetch "/a"
 request POST "/a" {}
 fresh
@@ -168,6 +264,8 @@ expect mediasession has "play"
 expect sound has "note"
 expect wakelock held
 tap midi "keys" 90 00 08
+burst
+    tap "id"
 perf
     tap "id"
   expect perf built "id" <= 1
@@ -211,6 +309,13 @@ tap "id" mediasession "play"
     assert_eq!(out.findings.len(), tests.len());
     for (case, finding) in tests.iter().zip(out.findings) {
         assert_eq!(finding.id, "verify.incomplete");
+        if matches!(
+            case.steps[0],
+            Step::DeferSend { .. } | Step::ReleaseSend { .. }
+        ) {
+            assert!(finding.message.contains("send saved"));
+            assert!(finding.message.contains("`exact test` without a host"));
+        }
         assert_eq!(
             finding.range.unwrap().line,
             case.steps[0].span().line as usize

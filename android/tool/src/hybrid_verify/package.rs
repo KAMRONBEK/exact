@@ -239,12 +239,13 @@ fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
     let commands =
         src.join("FieldCommandsStub.kt").is_file() && src.join("ListRevealsStub.kt").is_file();
     "ImageEventsStubKt images/ImageResultsStubKt images/ImageSizesStubKt images/ImageSizesStub
-        InlineControlsStubKt RoundedClipsStubKt VirtualHitTestStubKt
+        InlineControlsStubKt ExactControlsStubKt RoundedClipsStubKt VirtualHitTestStubKt
         StatusBarStubKt BoxShadowStubKt
-        SettingsStubKt ScrollSnapStubKt LayoutPanStubKt PopoverStubKt TextBoxStubKt TextDecorationStubKt TextDecorationKt
+        SettingsStubKt WheelScrollStubKt ScrollSnapStubKt LayoutPanStubKt PopoverStubKt TextBoxStubKt TextDecorationStubKt TextDecorationKt
         orientation/ScreenActivityStubKt power/WakeActivityStubKt OpenUrlStubKt ExactGradientsStubKt
-         ExactPickerHostStubKt CaretStubKt FieldCommandsStubKt ChildOrderStubKt MaterialBackdropStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
-         ExactLocalCallsStubKt ExactWallClockStubKt OffsetWakeStubKt ExactPageStubKt MotionPreferenceStubKt
+         ExactBackdropBlurStubKt CanvasEffectsKt
+         ExactPickerHostStubKt CaretStubKt FieldLengthStubKt FieldCommandsStubKt ProgressStubKt ChildOrderStubKt MaterialBackdropStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
+         ExactLocalCallsStubKt ExactWallClockStubKt OffsetWakeStubKt ExactPageStubKt MotionPreferenceStubKt KeyboardMotionStubKt
          ExactNativeViewHostStubKt GrowingFieldStubKt InputEditTextStubKt"
         .split_whitespace()
         .chain(placement.then_some("PlacementStub"))

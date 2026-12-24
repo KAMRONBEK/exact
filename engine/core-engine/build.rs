@@ -30,7 +30,9 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_slider_text)");
     println!("cargo:rustc-check-cfg=cfg(exact_dynamic_slider_text)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
+    println!("cargo:rustc-check-cfg=cfg(exact_reader_links)");
     println!("cargo:rustc-check-cfg=cfg(exact_literal_timers)");
     println!("cargo:rustc-check-cfg=cfg(exact_markdown_labels)");
     println!("cargo:rustc-check-cfg=cfg(exact_sdui)");
@@ -66,6 +68,9 @@ fn main() {
     }
     if general {
         println!("cargo:rustc-cfg=exact_dynamic_host");
+        if enabled("HOST_APPKIT") && enabled("NATIVE") {
+            println!("cargo:rustc-cfg=exact_reader_links");
+        }
         if development {
             println!("cargo:rustc-cfg=exact_engine_development");
         }

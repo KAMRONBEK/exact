@@ -313,7 +313,6 @@ impl Built {
         &mut self,
         last: &Projection,
         pushed: &BTreeSet<u64>,
-        plan: &exact_plan::Plan,
         scene: &exact_scene::Snapshot,
     ) -> bool {
         let Some(nav) = &last.nav else { return false };
@@ -323,14 +322,12 @@ impl Built {
         {
             return false;
         }
-        let has_tab_routes = plan.routes.iter().filter(|r| r.tab).nth(1).is_some();
         let rebuilt: Vec<u32> = self.rebuilt.iter().map(|&(_, n, ..)| n).collect();
         self.nav_unchanged = nav.unchanged(
             &self.removed,
             &rebuilt,
             &self.nav_updates,
             pushed,
-            has_tab_routes,
             &last.tables.sides,
             scene,
         );
@@ -967,39 +964,38 @@ impl<const SELECT: u32> Sites<SELECT> {
             return Ok(None);
         }
         built.removed.sort_unstable();
-        let mut rows = last.rows.changes(change.updated).map_err(fault)?;
-        rows.sort_unstable_by_key(|(_, row)| row.id);
+        let mut rows = change.updated;
+        let by_id = |row: &TextNode| row.id;
+        rows.sort_unstable_by_key(by_id);
         let updated = rows.len();
         for &(x, _) in &parents {
-            if rows[..updated]
-                .binary_search_by_key(&x, |(_, row)| row.id)
-                .is_err()
-            {
-                let row = reader.get(x).ok_or("a changed parent is not mounted")?;
-                rows.push((at(x)?, row));
+            if rows[..updated].binary_search_by_key(&x, by_id).is_err() {
+                rows.push(reader.get(x).ok_or("a changed parent is not mounted")?);
             }
         }
+        // A paragraph owns the glyphs of its runs, including runs added or removed below it.
+        #[cfg(exact_tier2_text)]
+        self.add_text_ancestors(core, &mut rows);
         #[cfg(test)]
         if self.rebuild_siblings {
             for &(x, _) in &parents {
                 let order = reader.child_order(x);
                 for c in (0..order.len()).filter_map(|i| order.get(i)) {
-                    if let (false, Some(row), Ok(i)) = (is_created(&c), reader.get(c), at(c)) {
-                        if !rows.iter().any(|(_, r)| r.id == c) {
-                            rows.push((i, row));
-                        }
+                    if !is_created(&c) && !rows.iter().any(|row| row.id == c) {
+                        rows.extend(reader.get(c));
                     }
                 }
             }
         }
         if rows.len() != updated {
-            rows.sort_unstable_by_key(|(_, row)| row.id);
+            rows.sort_unstable_by_key(by_id);
         }
         parents.sort_unstable_by_key(|(id, _)| *id);
         let mut parents = parents.into_iter().peekable();
         let mut scratch_sides = Sides::default();
-        for (i, row) in rows {
+        for row in rows {
             let id = row.id;
+            let i = at(id)?;
             let node = numbers.stage(&reader, &mut staged, id).map_err(fault)?;
             // A back action added to or removed from a node that stays moves the outlet of
             // every keyed node below it: only a walk finds them.
@@ -1051,7 +1047,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             let update = crate::native::Navigation::extract(
                 node,
                 &host.row,
-                site,
+                site.1,
                 &self.plan,
                 nav_children.map(<[u32]>::to_vec),
             )?;
@@ -1261,6 +1257,9 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
             }
             (row.node, row.outlet) = first.map_or((0, 0), |(_, n, o)| (n, o));
+            if lookup_key == exact_route::PLACEHOLDER_VISIT_BIT {
+                unstack_if_absent(row);
+            }
         }
         built.entries = entries;
         if self.back_guards && !built.entries.is_empty() {
@@ -1363,6 +1362,14 @@ fn entry_back_guarded(
         stack.extend((0..order.len()).filter_map(|i| order.get(i)));
     }
     false
+}
+
+/// An app can remove the empty pane of a split without a route change. The pane is then no
+/// visit that waits for its outlet, and on the selected stack it would hold back the root.
+pub(super) fn unstack_if_absent(pane: &mut Entry) {
+    if pane.node == 0 {
+        pane.presented_stack = 0;
+    }
 }
 
 /// Update `Entry::back_guarded` on every entry when `back_guards` is enabled.

@@ -155,6 +155,11 @@ impl<'a> Builder<'a> {
         let items = self.index.children(parent, arm);
         out.reserve(items.len());
         for &item in items {
+            let scope = self
+                .eval
+                .failure_reads
+                .as_ref()
+                .map(|r| (r, r.begin(), out.len()));
             match item.unpack() {
                 Site::Node(id) => out.push(self.emit_node(NodesId(id), tuple, use_id)),
                 Site::Branch(id) => self.emit_region(RegionsId(id), tuple, use_id, out),
@@ -201,6 +206,9 @@ impl<'a> Builder<'a> {
                     self.frames_cached = saved_cached;
                     self.slot_links.extend(tail);
                 }
+            }
+            if let Some((reads, start, first)) = scope {
+                reads.finish(start, &out[first..]);
             }
         }
     }

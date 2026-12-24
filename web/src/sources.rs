@@ -76,7 +76,7 @@ pub(crate) fn extended(plan: &Plan) -> bool {
                     && plan.type_(r.ty).kind == TypeKind::Record)
         })
         || plan.mutations.iter().any(|m| rich(plan, m.ty))
-        || plan.fetches.iter().any(|f| !plan.str(f.pointer).is_empty())
+        || has_pointers(plan)
 }
 pub(crate) fn has_record(plan: &Plan) -> bool {
     let record = |mut ty| {
@@ -178,6 +178,10 @@ fn decode_reply(
                         format!("record({value},[])")
                     });
                 }
+                let input = value;
+                let has_defaults = row.fields.iter().any(|id| plan.default_for(id).is_some());
+                let value = if has_defaults { "v" } else { input };
+                let mut defaults = String::new();
                 let fields = row
                     .fields
                     .iter()
@@ -186,18 +190,25 @@ fn decode_reply(
                         let field = path.map(|path| format!("{path}.{}", plan.str(f.name)));
                         let name = quote(plan.str(f.name));
                         let decode = child(f.ty, "v", field.as_deref())?;
+                        let param = if let Some(row) = plan.default_for(id) {
+                            let literal = plan.default_value(row).ok_or("invalid field default")?;
+                            defaults.push_str(&format!("[{name}]:undefined,"));
+                            format!("(v={})", self::value(&literal)?)
+                        } else {
+                            "v".into()
+                        };
                         Ok(if strict {
                             let optional = plan.type_(f.ty).kind == TypeKind::Option;
-                            format!("[{name},v=>{decode},{optional}]")
+                            format!("[{name},{param}=>{decode},{optional}]")
                         } else if structured {
-                            format!("field({value},{name},v=>{decode})")
+                            format!("field({value},{name},{param}=>{decode})")
                         } else {
-                            format!("[{name},v=>{decode}]")
+                            format!("[{name},{param}=>{decode}]")
                         })
                     })
                     .collect::<Checked<Vec<_>>>()?
                     .join(",");
-                if page {
+                let record = if page {
                     format!("(charge({}),$record({value},[{fields}]))", row.fields.len)
                 } else if strict {
                     format!("$record({value},[{fields}])")
@@ -205,6 +216,18 @@ fn decode_reply(
                     format!("[{fields}]")
                 } else {
                     format!("record({value},[{fields}])")
+                };
+                if !has_defaults {
+                    record
+                } else {
+                    // Forward reads to the reply as each field is decoded. An omitted
+                    // field passes undefined to the default parameter above.
+                    let names = crate::resource::comma(
+                        row.fields
+                            .iter()
+                            .map(|id| quote(plan.str(plan.field(id).name))),
+                    );
+                    format!("((o,v)=>{{if(o&&typeof o==='object'&&!Array.isArray(o)){{for(const n of [{names}])if(Object.hasOwn(o,n))Object.defineProperty(v,n,{{get:()=>o[n]}})}}else v=o;return {record}}})({input},{{{defaults}}})")
                 }
             }
             Form::Refused(why) => return Err(why.into()),
@@ -306,7 +329,7 @@ fn spent(
         "}return verdict;"
     };
     let normal_release = format!("{clock}release();scan(true);verdict='Accepted';");
-    for (from, to) in [
+    runtime.patch_all(&[
         (normal_release.as_str(), release.as_str()),
         ("forced.clear();scan(false);verdict=", on_refusal.as_str()),
         ("}schedule();return verdict;", end),
@@ -320,9 +343,7 @@ fn spent(
                 "failedTurn(entry,turn.error)"
             },
         ),
-    ] {
-        runtime.patch(from, to)?;
-    }
+    ])?;
     // The failed mark is the starting state for the recovery turn.
     if keyed(plan) {
         runtime.push_str("function failedTurn(apply,row){");
@@ -392,36 +413,39 @@ fn spent(
 
 pub(crate) const GATES_END: &str = "/*resource.gates.end*/";
 
+pub(crate) fn bypasses_request(plan: &Plan, row: &exact_plan::ResourcesRow) -> bool {
+    platform(plan, row)
+        || crate::world::resource(plan, row)
+        || crate::app_data::esm::resource(plan, row)
+}
+
 pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
     let requests = !plan.mutations.is_empty()
-        || plan.resources.iter().any(|row| {
-            !platform(plan, row)
-                && !crate::world::resource(plan, row)
-                && !crate::app_data::esm::resource(plan, row)
-        });
+        || plan
+            .resources
+            .iter()
+            .any(|row| !bypasses_request(plan, row));
     let admission = pick(requests, "if(!r.isConnected)return 'OwnerGone';");
-    let mounted = replace_once(template, "/*resource.mount*/", admission)?;
+    let mut runtime = replace_once(template, "/*resource.mount*/", admission)?;
     if plan.fetches.is_empty() || !reads_failure(plan) {
-        return Ok(mounted);
+        return Ok(runtime);
     }
 
     let fallback = !plan.refusals.is_empty();
-    let mut runtime = if template.contains("/*request.decode*/") {
+    if template.contains("/*request.decode*/") {
         let arg = if fallback { ",source" } else { "" };
         let message = "source+': HTTP '+reply.status+' from '+origin";
-        replace_once(
-            &mounted,
+        runtime.patch(
             &format!("['error',{message},'']"),
             &format!("httpFailure(reply.body,{message}{arg})"),
-        )?
+        )?;
     } else {
         let arg = if fallback { ",resource.source" } else { "" };
-        replace_once(
-            &mounted,
+        runtime.patch(
             "resource.failure=kind?",
             &format!("resource.failure=kind==='Status'&&!reply.kind?httpFailure(reply.body,''{arg}):kind?"),
-        )?
-    };
+        )?;
+    }
     if fallback {
         use std::fmt::Write;
         runtime.push_str("const refusalFields={__proto__:null");
@@ -458,11 +482,9 @@ fn reads_failure(plan: &Plan) -> bool {
 
 fn replace_section(runtime: &mut String, from: &str, to: &str, body: &str) -> Checked<()> {
     let once = |hook: &str| {
-        let mut found = runtime.match_indices(hook);
-        match (found.next(), found.next()) {
-            (Some((at, _)), None) => Ok(at),
-            _ => Err(format!("source hook must match exactly once: {hook}")),
-        }
+        crate::events::unique_hook(runtime, hook)
+            .map(|range| range.start)
+            .map_err(|_| format!("source hook must match exactly once: {hook}"))
     };
     let (start, end) = (once(from)?, once(to)?);
     if start >= end {
@@ -472,7 +494,7 @@ fn replace_section(runtime: &mut String, from: &str, to: &str, body: &str) -> Ch
     Ok(())
 }
 
-fn scalar_gate_rows(plan: &Plan, runtime: &str) -> Checked<String> {
+fn scalar_gate_rows(plan: &Plan, runtime: impl Into<String>) -> Checked<String> {
     let mut transition = String::new();
     let mut request = String::new();
     if platforms(plan) {
@@ -490,8 +512,10 @@ fn scalar_gate_rows(plan: &Plan, runtime: &str) -> Checked<String> {
         );
         request.push_str("if(r.appEsm)return;");
     }
-    let runtime = replace_once(runtime, "/*gates.transition*/", &transition)?;
-    replace_once(&runtime, "/*gates.request*/", &request)
+    let mut runtime = runtime.into();
+    runtime.patch("/*gates.transition*/", &transition)?;
+    runtime.patch("/*gates.request*/", &request)?;
+    Ok(runtime)
 }
 
 pub(crate) fn read_only(plan: &Plan) -> bool {
@@ -571,7 +595,7 @@ pub(crate) fn wire(
         }
         replace_section(&mut runtime, head, GATES_END, &gates)?;
     } else {
-        runtime = scalar_gate_rows(plan, &runtime)?;
+        runtime = scalar_gate_rows(plan, runtime)?;
     }
     runtime = platform_wire(plan, runtime)?;
     if routed_reads {
@@ -593,7 +617,7 @@ pub(crate) fn wire(
     let operations = graphql(plan).map(quote).collect::<Vec<_>>();
     if !operations.is_empty() {
         // GraphQL can report errors with status 200. The runner uses the first one.
-        let decode = "try{return {value:row.decode(";
+        let decode = "try{return {value:";
         let codes = exact_data_seam::fetch_template::GRAPHQL_REASON_KEYS
             .map(|key| format!("own(ext,{})", quote(key)))
             .join(",");

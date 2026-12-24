@@ -248,6 +248,7 @@ pub(crate) struct Lowerer<'a> {
     pub b: PlanBuilder,
     window_margin_themes: std::cell::OnceCell<Vec<exact_kernel_style::style::theme::Table>>,
     margin_values: &'a BTreeMap<Span, (Span, Box<str>)>,
+    field_defaults: Option<&'a contract_syntax::FieldDefaults>,
     pub theme: Vec<theme::ThemeEntry>,
     inherited_dials: Vec<(String, exact_forma::Kind)>,
     sites: Option<Sites>,
@@ -439,6 +440,7 @@ fn lower_with_sites(
         b: PlanBuilder::new(exact_kernel_style::SCHEMA_DIGEST, compiler_identity()),
         window_margin_themes: std::cell::OnceCell::new(),
         margin_values: &file.names.margin_values,
+        field_defaults: file.names.vnext().map(|vn| &vn.field_defaults),
         theme: Vec::new(),
         inherited_dials: Vec::new(),
         sites: capture.is_mapped().then(|| Sites::declared(file, ex, capture, cx.android_target)),
@@ -871,6 +873,9 @@ fn lower_body<'a>(
             }
         }
     }
+    for &(resource, slot, initial_only) in &ex.visit_inputs {
+        l.b.visit_input(l.resources[resource], l.slots[slot], initial_only);
+    }
     l.lower_component_bodies()?;
     l.bake_texts()?;
     // A refusal said after the elements' (none yet): never a plan beside it.
@@ -911,12 +916,26 @@ impl<'a> Lowerer<'a> {
                 }
                 let fields = self.types.shapes.map.get(name).cloned().unwrap_or_default();
                 let mut resolved = Vec::new();
-                for (fname, fty) in &fields {
-                    resolved.push((fname.clone(), self.ty_id(fty)?));
+                for (field, ty) in &fields {
+                    resolved.push((field.as_str(), self.ty_id(ty)?));
                 }
-                let refs: Vec<(&str, TypesId)> =
-                    resolved.iter().map(|(n, t)| (n.as_str(), *t)).collect();
-                let id = self.b.record(name, &refs);
+                let id = self.b.record(name, &resolved);
+                if let Some(defaults) = self.field_defaults.filter(|defaults| !defaults.is_empty())
+                {
+                    let ids = self.b.plan().type_(id).fields;
+                    for (field, (key, _)) in ids.iter().zip(fields) {
+                        if let Some(default) = defaults.get(&(name.clone(), key)) {
+                            use contract_syntax::FieldLiteral;
+                            let (kind, text) = match &default.literal {
+                                FieldLiteral::Bool(true) => (TypeKind::Bool, "true"),
+                                FieldLiteral::Bool(false) => (TypeKind::Bool, "false"),
+                                FieldLiteral::Number(_, text) => (TypeKind::Number, text.as_str()),
+                                FieldLiteral::String(text) => (TypeKind::String, text.as_str()),
+                            };
+                            self.b.field_default(field, kind, text);
+                        }
+                    }
+                }
                 self.ty_ids.insert(name.clone(), id);
                 id
             }

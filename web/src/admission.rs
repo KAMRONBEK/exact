@@ -243,9 +243,8 @@ pub(crate) fn images(
         let (_, finding) = images
             .entry((map.node(site), issue.message.clone()))
             .or_insert((site, issue));
-        for (file, span) in map.node_calls(plan, site) {
-            let at = [span.line, span.col, span.line, span.end_col];
-            let Ok(range) = provenance::location(map, file, at, app) else {
+        for call in map.node_calls(plan, site) {
+            let Ok(range) = provenance::span(map, call, app) else {
                 continue;
             };
             if !finding.related.iter().any(|r| r.range == range) {
@@ -330,6 +329,22 @@ pub(crate) fn admit(
     style_candidate: bool,
     census: &mut crate::census::Census,
 ) -> Result<(), Box<Diagnostic>> {
+    if let Some(input) = plan
+        .visit_inputs
+        .iter()
+        .find(|input| !input.initial_only)
+        .or_else(|| plan.visit_inputs.first())
+    {
+        let name = plan.str(plan.resource(input.resource).name);
+        let shown = |n: &str| n.split('#').next().unwrap().to_owned();
+        let mut d = unsupported(
+            format!("The web cannot read visit state `{}` in route resource `{}`.", shown(plan.str(plan.slot(input.slot).name)), shown(name)),
+            "For server-side search, pass a query parameter on submit. For loaded rows, use a local `filter`.",
+        );
+        d.range = provenance::declared(map, name, app)
+            .map_err(input_error("Check the resource declaration"))?;
+        return Err(d);
+    }
     authored_nodes(plan, manifest, map, app, census);
     crate::projection::styles::control_paint(plan, census)
         .map_err(|(site, why)| reject(&why, Some(Source::Node(site)), map, app))?;
@@ -356,10 +371,8 @@ pub(crate) fn admit(
     if live {
         for row in &plan.resources {
             let source = plan.str(row.source);
-            if crate::resource::sources::platform(plan, row)
-                || crate::world::resource(plan, row)
+            if crate::resource::sources::bypasses_request(plan, row)
                 || crate::modules::resource(plan, row)
-                || crate::app_data::esm::resource(plan, row)
                 || plan.fetch_named(source).is_some()
             {
                 continue;
@@ -514,7 +527,7 @@ pub(crate) fn admit_static(
         }
         let active = !node.handlers.is_empty()
             || crate::plan::bindings(plan, &node).any(|b| {
-                !crate::projection::props::fixed_markup(plan, &b)
+                !crate::projection::props::fixed_markup(plan, &node, &b)
                     && crate::active::reads_state(plan, b.expr)
             });
         if active && plan.repeated(node.arm) && !crate::bindings::dead_length_site(plan, &node) {

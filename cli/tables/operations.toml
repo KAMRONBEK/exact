@@ -595,11 +595,14 @@ output = '''
 verb = "open"
 summary = "Open a URL in the app's session, starting the session if none runs."
 description = """
-Opens this directory's app.contract at the URL. Later opens navigate.
-Web starts from the development publication. The session starts its
-hostless engine when an operation first needs it."""
+Later opens navigate on the same clock.
+Web opens the development publication. The engine starts on demand.
+With --live, checkpoints read "live". Run exact close ios to switch clocks."""
 handler = "exact_session::cli::open"
-flags = [{ name = "handle", help = "Return a session handle immediately; wait for its verdict with exact wait." }]
+flags = [
+  { name = "handle", help = "Return a handle. Read the verdict with exact wait." },
+  { name = "live", help = "Use device time for iOS Simulator timers and performanceNow(). Disables clock, edits and replay." },
+]
 hosts = ["web", "ios"]
 engine = true
 target = { name = "url", required = true, help = "A URL the app's routes declare, such as /notes/2." }
@@ -616,7 +619,7 @@ output = '''
   "anyOf": [{"required":["checkpoint","url","released","cancelled"]},{"required":["handle"]}],
   "properties": {
     "handle": { "type": "object" },
-    "checkpoint": { "type": "string", "description": "`<turns>.<digest>`: what `exact reopen` takes." },
+    "checkpoint": { "type": "string", "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host." },
     "url": { "type": "string" },
     "released": { "type": "array", "items": { "$ref": "#/$defs/released_request" } },
     "cancelled": { "type": "array", "items": { "type": "integer" }, "description": "Tickets the app let go." }
@@ -661,7 +664,7 @@ output = '''
   "additionalProperties": false,
   "required": ["checkpoint", "url", "released", "cancelled"],
   "properties": {
-    "checkpoint": { "type": "string", "description": "`<turns>.<digest>`: what `exact reopen` takes." },
+    "checkpoint": { "type": "string", "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host." },
     "url": { "type": "string" },
     "released": { "type": "array", "items": { "$ref": "#/$defs/released_request" } },
     "cancelled": { "type": "array", "items": { "type": "integer" }, "description": "Tickets the app let go." },
@@ -707,7 +710,7 @@ output = '''
   "additionalProperties": false,
   "required": ["checkpoint", "url", "released", "cancelled"],
   "properties": {
-    "checkpoint": { "type": "string", "description": "`<turns>.<digest>`: what `exact reopen` takes." },
+    "checkpoint": { "type": "string", "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host." },
     "url": { "type": "string" },
     "released": { "type": "array", "items": { "$ref": "#/$defs/released_request" } },
     "cancelled": { "type": "array", "items": { "type": "integer" }, "description": "Tickets the app let go." },
@@ -751,7 +754,7 @@ output = '''
   "additionalProperties": false,
   "required": ["checkpoint", "url", "released", "cancelled"],
   "properties": {
-    "checkpoint": { "type": "string", "description": "`<turns>.<digest>`: what `exact reopen` takes." },
+    "checkpoint": { "type": "string", "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host." },
     "url": { "type": "string" },
     "released": { "type": "array", "items": { "$ref": "#/$defs/released_request" } },
     "cancelled": { "type": "array", "items": { "type": "integer" }, "description": "Tickets the app let go." },
@@ -794,7 +797,7 @@ output = '''
   "additionalProperties": false,
   "required": ["checkpoint", "target", "texts"],
   "properties": {
-    "checkpoint": { "type": "string", "description": "`<turns>.<digest>`: what `exact reopen` takes." },
+    "checkpoint": { "type": "string", "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host." },
     "target": { "type": "string" },
     "texts": { "type": "array", "items": { "type": "string" } },
     "selection": { "type": "object" }
@@ -872,7 +875,7 @@ output = '''
   "additionalProperties": false,
   "required": ["checkpoint", "outstanding", "calls"],
   "properties": {
-    "checkpoint": { "type": "string", "description": "`<turns>.<digest>`: what `exact reopen` takes." },
+    "checkpoint": { "type": "string", "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host." },
     "outstanding": { "type": "array", "items": { "$ref": "#/$defs/released_request" } },
     "calls": { "type": "array", "items": { "$ref": "#/$defs/app_call" } }
   },
@@ -933,7 +936,7 @@ output = '''
   "additionalProperties": false,
   "required": ["checkpoint", "url", "released", "cancelled"],
   "properties": {
-    "checkpoint": { "type": "string", "description": "`<turns>.<digest>`: what `exact reopen` takes." },
+    "checkpoint": { "type": "string", "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host." },
     "url": { "type": "string" },
     "released": { "type": "array", "items": { "$ref": "#/$defs/released_request" } },
     "cancelled": { "type": "array", "items": { "type": "integer" }, "description": "Tickets the app let go." },
@@ -970,8 +973,8 @@ output = '''
 verb = "wait"
 summary = "Wait for a condition or handle."
 description = """
-Check after each turn. A miss gives the last value or the running stage
-and elapsed time. Handles return open results or verify receipts."""
+Check after each turn and poll on live iOS. A miss gives the last value
+or stage and elapsed time. Handles return open results or verify receipts."""
 handler = "crate::ops::verify::wait"
 hosts = ["web", "ios"]
 engine = true
@@ -1154,15 +1157,16 @@ output = '''
 
 [[operation]]
 verb = "inspect"
-summary = "Print where a node was declared and the tokens its style read."
+summary = "Inspect a node's source, styles and layout."
 description = """
-The declaring component, its inlined calls from inner to outer, the use site
-of a shared instance, and the style tokens the node reads. The text_color and row_gap observations include the
-presented value and origin. Omit the target to inspect the held selection."""
+Show the declaring component, inlined calls (inner first), shared use site,
+style tokens, and the value and origin of text_color and row_gap.
+Without an id, use the held selection; iOS needs an id."""
 handler = "exact_session::cli::inspect"
 hosts = ["web", "ios"]
 engine = true
 target = { name = "test-id", required = false, help = "The node's test id." }
+flags = [{ name = "text-lines", help = "Add subtree boxes and line advances in CSS px (web)." }]
 side_effects = []
 progress = "none"
 cancellation = "instant"
@@ -1184,6 +1188,79 @@ output = '''
     "styles"
   ],
   "properties": {
+    "geometry": {
+      "description": "With --text-lines only. Physical viewport CSS pixels after scrolling, before clipping. Pending means the presentation or fonts are unsettled. Inspecting a target on the engine or iOS reports unsupported.",
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["status", "reason"],
+          "properties": {
+            "status": {"enum": ["pending", "unsupported"]},
+            "reason": {"type": "string"}
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["status", "presented", "nodes"],
+          "properties": {
+            "status": {"const": "ready"},
+            "presented": {"type": "integer"},
+            "nodes": {
+              "type": "array",
+              "items": {
+                "type": "object", "additionalProperties": false,
+                "required": ["node", "test_id"],
+                "properties": {
+                  "node": {"type": "integer", "description": "Mounted node number in this presentation."},
+                  "test_id": {"type": ["string", "null"]},
+                  "box": {
+                    "type": "object", "additionalProperties": false,
+                    "required": ["left", "top", "right", "bottom"],
+                    "properties": {
+                      "left": {"type": "number"}, "top": {"type": "number"},
+                      "right": {"type": "number"}, "bottom": {"type": "number"}
+                    }
+                  },
+                  "text": {
+                    "description": "Direct text only. Advances include preserved spaces and exclude ink overhangs. Equal edges mark a blank line.",
+                    "oneOf": [
+                      {
+                        "type": "object", "additionalProperties": false,
+                        "required": ["kind", "lines"],
+                        "properties": {
+                          "kind": {"const": "advance"},
+                          "lines": {
+                            "type": "array",
+                            "items": {
+                              "type": "object", "additionalProperties": false,
+                              "required": ["left", "right", "baseline", "ascent", "descent"],
+                              "properties": {
+                                "left": {"type": "number"}, "right": {"type": "number"},
+                                "baseline": {"type": "number", "description": "Alphabetic baseline y."},
+                                "ascent": {"type": "number"}, "descent": {"type": "number"}
+                              }
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "type": "object", "additionalProperties": false,
+                        "required": ["kind"], "properties": {"kind": {"const": "protected"}}
+                      },
+                      {
+                        "type": "object", "additionalProperties": false,
+                        "required": ["kind", "reason"],
+                        "properties": {"kind": {"const": "unsupported"}, "reason": {"type": "string"}}
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
     "component": {"type": "string", "description": "The component that declares the node."},
     "chain": {
       "type": "array",
@@ -1318,7 +1395,7 @@ output = '''
     },
     "checkpoint": {
       "type": "string",
-      "description": "`<turns>.<digest>`: what `exact reopen` takes."
+      "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host."
     },
     "target": {
       "type": "string"
@@ -1491,7 +1568,7 @@ session then continues from there."""
 handler = "exact_session::cli::reopen"
 hosts = ["web", "ios"]
 engine = true
-target = { name = "checkpoint", required = true, help = "A checkpoint id, from any session verb's result." }
+target = { name = "checkpoint", required = true, help = "A replayable checkpoint id." }
 side_effects = []
 progress = "none"
 cancellation = "instant"
@@ -1530,7 +1607,7 @@ output = '''
   "additionalProperties": false,
   "required": ["checkpoint", "target", "property", "value"],
   "properties": {
-    "checkpoint": { "type": "string", "description": "`<turns>.<digest>`: what `exact reopen` takes." },
+    "checkpoint": { "type": "string", "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host." },
     "target": { "type": "string" },
     "property": { "type": "string" },
     "value": { "type": "string" },
@@ -1622,7 +1699,7 @@ output = '''
   "additionalProperties": false,
   "required": ["subject", "text", "why"],
   "properties": {
-    "checkpoint": { "type": "string", "description": "`<turns>.<digest>`: what `exact reopen` takes." },
+    "checkpoint": { "type": "string", "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host." },
     "session": { "type": "string" },
     "subject": { "type": "string" },
     "text": { "type": "string", "description": "The answer as lines, as printed." },
@@ -1664,7 +1741,7 @@ output = '''
 [[operation]]
 verb = "scroll"
 summary = "Scroll a container to an edge or by pixels."
-description = """Move the container and deliver its edge observations. Refuse a target that does not scroll. The checkpoint replays the movement."""
+description = """Set the scroll offset and report edge observations. On iOS this moves the scroll view without a touch gesture."""
 handler = "exact_session::cli::scroll"
 hosts = ["web", "ios"]
 engine = true
@@ -1684,7 +1761,7 @@ output = '''
   "properties": {
     "position": { "type": "object", "additionalProperties": false, "required": ["offset", "maximum"], "properties": { "offset": {"type":"number"}, "maximum": {"type":"number"} } },
     "now_ms": {"type":"number"},
-    "checkpoint": { "type": "string", "description": "`<turns>.<digest>`: what `exact reopen` takes." },
+    "checkpoint": { "type": "string", "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host." },
     "url": { "type": "string" },
     "released": { "type": "array", "items": { "$ref": "#/$defs/released_request" } },
     "cancelled": { "type": "array", "items": { "type": "integer" }, "description": "Tickets the app let go." },
@@ -1712,7 +1789,7 @@ output = '''
 [[operation]]
 verb = "clock"
 summary = "Advance the session clock."
-description = """Advance virtual time by +<ms>, firing deadlines in order, or settle to the next deadline. iOS moves its development clock."""
+description = """Advance virtual time by +<ms> or settle to the next deadline. Unavailable with open ios --live."""
 handler = "exact_session::cli::clock"
 hosts = ["web", "ios"]
 engine = true
@@ -1956,6 +2033,8 @@ output = """
     "properties":{"name":{"type":"string"},"failures":{"type":"array","items":{"type":"string"}},
       "unknown":{"type":"string","description":"Why the test could not run."},
       "injected":{"type":"array","items":{"type":"object"}},"carrier_asks":{"type":"integer"},
+      "held_sends":{"type":"object","description":"Pending reply counts by clock settle line and mutation slot.",
+        "additionalProperties":{"type":"object","additionalProperties":{"type":"integer"}}},
       "inputs":{"type":"array","items":{"type":"string"}},"checkpoint":{"type":["string","null"]}}
   }}
 }}"""
@@ -2167,10 +2246,10 @@ Watches the app in the current directory and reloads it on edits. The web
 preview uses loopback HTTP by default. In a terminal, press w for web, i
 for iOS Simulator, Shift+I to pick a simulator, m for macOS, r to rebuild,
 l for logs or q to quit. The macOS host starts the web server only when
-you press w. Linux restarts the native window on valid edits and keeps
-development data separate."""
+you press w. Linux and Windows restart the native window on valid edits
+and keep development data separate."""
 handler = "crate::ops::dev::run"
-hosts = ["web", "ios", "macos", "linux"]
+hosts = ["web", "ios", "macos", "linux", "windows"]
 without_host = "serves the app interactively"
 flags = [
   { name = "pick", help = "Open an interactive iOS Simulator picker before launching iOS." },
@@ -2193,8 +2272,8 @@ output = '''
   "required": ["url", "host", "rebuilds", "simulator", "interactive"],
   "properties": {
     "url": { "type": ["string", "null"], "description": "Loopback URL served by `exact dev`, or null under `--once`." },
-    "host": { "enum": ["web", "ios", "macos", "linux", null], "description": "Requested immediate launch host, or null." },
-    "product_path": { "type": ["string", "null"], "description": "Movable Linux executable under --once." },
+    "host": { "enum": ["web", "ios", "macos", "linux", "windows", null], "description": "Requested immediate launch host, or null." },
+    "product_path": { "type": ["string", "null"], "description": "Movable Linux or Windows executable under --once." },
     "rebuilds": { "type": "integer", "minimum": 0, "description": "Number of builds completed." },
     "simulator": {
       "anyOf": [
@@ -2256,7 +2335,7 @@ description = """
 Checks the entry and imports. Omit the host to check configured hosts and
 add --strict for preview. Use --stdin with --stdin-as for editor buffers."""
 handler = "crate::ops::check::run"
-hosts = ["web", "ios", "macos", "android", "linux"]
+hosts = ["web", "ios", "macos", "android", "linux", "windows"]
 without_host = "checks Contract and configured hosts"
 target = { name = "path", required = false, help = "Contract file to check (default app.contract)." }
 flags = [
@@ -2296,7 +2375,7 @@ output = '''
 verb = "setup"
 summary = "Check host prerequisites."
 description = """
-Checks SDKs and installed hosts, including Linux presenters. Signing is unprobed."""
+Checks SDKs and installed hosts, including Linux and Windows presenters. Signing is unprobed."""
 handler = "crate::ops::release::setup"
 hosts = []
 flags = [{ name = "check", help = "Verify readiness without installing packs." }]
@@ -2364,12 +2443,13 @@ output = '''
 
 [[operation]]
 verb = "build"
-summary = "Build Web, Mac or Linux, stamp iOS, or export mobile packages."
+summary = "Build Web, Mac, Linux or Windows, stamp iOS, or export mobile packages."
 description = """
 For play or app-store use --release, --store-input, --expect and a fresh --out.
 --plan checks offline without signing and exits zero even if blocked.
 Linux emits a portable GTK 4 app. --release adds an unsigned x86-64 .deb
-with --version. Xcode links Swift modules. For IPA or APK use --profile app-drop."""
+with --version. Windows emits an x64 folder. --release adds a zip of it.
+Xcode links Swift modules. For IPA or APK use --profile app-drop."""
 handler = "crate::ops::release::build"
 hosts = ["web", "ios", "android", "macos", "windows", "linux"]
 without_host = "builds for the web"
@@ -2451,6 +2531,7 @@ output = '''
     "bundle": { "type": ["string", "null"] },
     "entitlements_path": { "type": ["string", "null"] },
     "cohort_path": { "type": ["string", "null"] },
+    "archive": { "type": "string" },
     "debian_package": { "type": ["string", "null"] },
     "product_path": { "type": ["string", "null"] },
     "build_record_path": { "type": ["string", "null"] },

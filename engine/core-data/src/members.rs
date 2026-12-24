@@ -62,8 +62,11 @@ impl Positions {
     }
 }
 
+const WRITE_BLOCK: usize = 16;
+
 pub(super) struct Family {
     pub dependent_join: bool,
+    pub visit_inputs: bool,
     pub list: Vec<Step>,
     pub key: Vec<Step>,
     pub initial: Value,
@@ -301,6 +304,75 @@ impl Live {
     }
 }
 
+/// Only books with keyed app calls keep encodings, indexed by resource.
+pub(super) struct Writes<const W: usize>([BTreeMap<usize, Box<[String]>>; W]);
+
+impl<const W: usize> Default for Writes<W> {
+    fn default() -> Self {
+        Self(core::array::from_fn(|_| BTreeMap::new()))
+    }
+}
+
+impl<const W: usize> Writes<W> {
+    pub(super) fn install(
+        &mut self,
+        index: usize,
+        live: &mut Live,
+        payload: Box<dyn core::any::Any>,
+    ) {
+        if let Some(writes) = self.0.first_mut() {
+            match payload.downcast_ref::<Land>() {
+                Some(reply) if reply.failed == 0 => {
+                    if let Some(blocks) = writes.get_mut(&index) {
+                        reply.invalidate(live, blocks);
+                    }
+                }
+                _ => {
+                    writes.remove(&index);
+                }
+            }
+        }
+        install(live, payload);
+    }
+
+    /// A small list or a lone answer uses the VM aggregate. Between answers
+    /// the blocks let the log reuse unchanged positions without building it.
+    pub(super) fn call_write(&mut self, index: usize, live: &Live, out: &mut String) -> bool {
+        if live.failed() {
+            return false;
+        }
+        let writes = &mut self.0[0];
+        let order = &live.order;
+        if order.len() <= WRITE_BLOCK || live.pending == 0 && !writes.contains_key(&index) {
+            out.clear();
+            exact_core_eval::untyped(live.aggregate(), out);
+            return true;
+        }
+        let blocks = writes
+            .entry(index)
+            .or_insert_with(|| vec![String::new(); order.len().div_ceil(WRITE_BLOCK)].into());
+        for (i, block) in blocks.iter_mut().enumerate() {
+            if !block.is_empty() {
+                continue;
+            }
+            let start = i * WRITE_BLOCK;
+            let end = (start + WRITE_BLOCK).min(order.len());
+            for pos in start..end {
+                block.push(if pos == 0 { '[' } else { ',' });
+                exact_core_eval::untyped(live.value(order[pos]), block);
+            }
+            if end == order.len() {
+                block.push(']');
+            }
+        }
+        *out = blocks.concat();
+        if live.pending == 0 {
+            writes.remove(&index);
+        }
+        true
+    }
+}
+
 impl Family {
     fn join_reads<'a>(&self, scope: &'a mut dyn Scope) -> Option<&'a mut BTreeSet<usize>> {
         self.dependent_join.then(|| scope.reads()).flatten()
@@ -418,6 +490,9 @@ impl Family {
                 unique_seen += 1;
                 id
             };
+            if self.visit_inputs && !scope.enter_visit(item)? {
+                continue;
+            }
             // Keep the list and keys' reads apart until every element has its key.
             if let Some(reads) = self.join_reads(scope) {
                 core::mem::swap(reads, &mut argument_reads);
@@ -565,8 +640,9 @@ impl Edit {
         const MEMBERS: bool,
         const PAGINATED: bool,
         const F: usize,
+        const W: usize,
     >(
-        data: &Data<SENDS, CALLS, MEMBERS, PAGINATED, F>,
+        data: &Data<SENDS, CALLS, MEMBERS, PAGINATED, F, W>,
         plan: &Plan,
         changes: Vec<(usize, Box<dyn core::any::Any>)>,
         turn: &mut Turn<'_>,
@@ -638,6 +714,16 @@ pub(super) fn indexed_family(plan: &Plan, region: u32) -> Option<usize> {
 }
 
 impl Land {
+    fn invalidate(&self, live: &Live, blocks: &mut [String]) {
+        for (&id, update) in &self.updates {
+            if update.value.is_some() {
+                for &pos in live.positions[id].as_slice() {
+                    blocks[pos / WRITE_BLOCK].clear();
+                }
+            }
+        }
+    }
+
     pub(super) fn positions(&self, live: &Live) -> BTreeMap<usize, Value> {
         let mut items = BTreeMap::new();
         for (&id, update) in &self.updates {

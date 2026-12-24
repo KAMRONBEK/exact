@@ -147,6 +147,26 @@ component Label:
 4:7 [syntax-missing-provide] `Label` injects `accent`, and no component above this use provides it: in this component or one that uses it, write a `provide` section with `accent = …` indented under it
 ```
 
+### `syntax-slot-name-taken`
+
+```contract
+component App:
+  provide:
+    tone = "light"
+  view:
+    Group():
+      text "Item"
+component Group:
+  slot:
+    tone = "dark"
+  view:
+    children
+```
+
+```text
+5:5 [syntax-slot-name-taken] `Group` exposes `tone` already supplied here. Rename the slot bindings and their matching injects.
+```
+
 ### `syntax-provide-in-view`
 
 ```contract
@@ -207,7 +227,7 @@ component A:
 ```
 
 ```text
-2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
+2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `defer send`, `release send`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
 ```
 
 ### `syntax-empty-block`
@@ -1439,7 +1459,7 @@ component A:
 ```
 
 ```text
-6:14 [type-record-missing] `Fields(…)` names every field, and `pinned` is missing: a field is never defaulted; `base with { field: value }` copies the rest from `base`
+6:14 [type-record-missing] `pinned` is missing from `Fields(…)`. Supply fields with no declared default or use `base with { field: value }` to copy the rest from `base`
 ```
 
 ### `type-record-unknown-field`
@@ -2497,7 +2517,7 @@ component A:
 ```
 
 ```text
-7:22 [lower-reorder-collection] `reorderdrop` reorders a virtualized list's rows, and every host drags only those: write `list virtualized=true` with one `for`, and give each row a handle with `reorderFor` naming the list's `id`; on a list that is not virtualized it would never fire
+7:22 [lower-reorder-collection] Use `reorderdrop` on a vertical `list virtualized=true` or a web `list` with a wrapping flex row or grid columns. Give the list an `id` and one direct `for` keyed by a string. Wrap each tile in one visible in-flow element with a fixed numeric width and height. Keep its sizing and padding fixed. Put borders with varying widths or styles on a child. Set each handle's `reorderFor` to the list's `id`.
 ```
 
 ### `lower-media-session`

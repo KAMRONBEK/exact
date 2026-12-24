@@ -17,6 +17,8 @@ impl Drop for Dir {
     }
 }
 
+#[path = "test_driver_tests/burst_tests.rs"]
+mod burst_tests;
 #[path = "test_driver_tests/clock_budget_tests.rs"]
 mod clock_budget_tests;
 #[path = "test_driver_tests/clock_real_tests.rs"]
@@ -25,6 +27,8 @@ mod clock_real_tests;
 mod clock_until_tests;
 #[path = "test_driver_tests/controls_tests.rs"]
 mod controls_tests;
+#[path = "test_driver_tests/defer_send_tests.rs"]
+mod defer_send_tests;
 #[path = "test_driver_tests/expect_no_failures_tests.rs"]
 mod expect_no_failures_tests;
 #[path = "test_driver_tests/menu_tests.rs"]
@@ -429,7 +433,7 @@ fn a_foreign_capability_leaves_the_session_and_the_armed_failure_unchanged() {
             let faults = Faults::default();
             let mut table = faults.lock();
             assert!(table.arm(&Failure::Fetch(FailureKind::Timeout).step(work.url.clone())));
-            assert!(table.deliver(Release::Fetch(&work), |reply| {
+            assert!(table.deliver(Release::Fetch(&work), |reply, _| {
                 let mut foreign = work.capability.clone();
                 foreign.session += 1;
                 let verdict = call(

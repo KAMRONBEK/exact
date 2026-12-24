@@ -1,13 +1,21 @@
 // Send UTF-8 text to the shared Markdown engine. Its ranges are UTF-16.
-function editorFacts(node,command='',arg=''){
-  if(!liveReader?.edit)return;
+function editorFacts(node,command='',arg=''/*atoms{*/,tokens/*}else{*//*}atoms*/){
+/*atoms{*/  if(node._atoms&&!tokens){
+    if(command&&node._atoms.plain)return;
+    if(!command){
+      const token=node._atoms.tokens?.find(([a,b])=>a===node.selectionStart&&b===node.selectionEnd);
+      if(node._atoms.plain||token)return tokenSelection(node,token);
+    }
+  }
+/*}else{*//*}atoms*/  if(!liveReader?.edit/*atoms{*/&&!tokens/*}else{*//*}atoms*/)return;
   const encode=new TextEncoder(),source=encode.encode(node.value),name=encode.encode(command),value=encode.encode(arg);
   const split=source.length+name.length,total=split+value.length;
   const at=liveReader.prepare(total);
   if(!at)return;
   const bytes=new Uint8Array(liveReader.memory.buffer,at,total);
   bytes.set(source);bytes.set(name,source.length);bytes.set(value,split);
-  const result=liveReader.edit(node.selectionStart,node.selectionEnd,source.length,split);
+  const result=/*atoms{*/tokens?liveReader.tokens(source.length,split,!node._atoms.plain):
+    /*}else{*//*}atoms*/liveReader.edit(node.selectionStart,node.selectionEnd,source.length,split);
   if(result)return JSON.parse(new TextDecoder().decode(new Uint8Array(liveReader.memory.buffer,result,liveReader.size())));
 }
 function formatEditor(node,name,arg){

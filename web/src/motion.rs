@@ -107,6 +107,8 @@ impl Motion {
             "photo",
             motion.photo_geometry,
         );
+        let tiles = motion.reorder && contract::has_mounted_reorder(plan);
+        let module = crate::routes::select_template(&module, "tiles", tiles);
         let module = crate::routes::select_template(&module, "order", motion.reorder);
         let module = crate::routes::select_template(&module, "release", motion.photo_release);
         assets.insert("exact-motion.mjs".into(), module.into_bytes());
@@ -283,7 +285,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     }
     "let $motion,$motionClosed=false;function retireMotion(){$motionClosed=true;$motion?.close();$motion=null;r.removeEventListener('exact-retire',retireMotion);removeEventListener('pagehide',motionHide);}function motionHide(e){if(!e.persisted)retireMotion();}\
     r.addEventListener('exact-retire',retireMotion);addEventListener('pagehide',motionHide);\
-    import('/exact-motion.mjs').then(m=>m.mountMotion(r)).then(h=>{if($motionClosed||hidden||!r.isConnected)h.close();else $motion=h;}).catch(e=>{if(!$motionClosed)console.error('Exact motion startup failed',e);});"
+    (()=>import('/exact-motion.mjs'))().then(m=>m.mountMotion(r)).then(h=>{if($motionClosed||hidden||!r.isConnected)h.close();else $motion=h;}).catch(e=>{if(!$motionClosed)console.error('Exact motion startup failed',e);});"
         .into()
 }
 
@@ -386,7 +388,10 @@ mod tests {
     #[test]
     fn apple_gestures_builds_on_static_web_with_motion_runtime() {
         let html = publish("apple-gestures", true);
-        assert!(html.contains("/exact-motion.mjs"), "{html}");
+        assert!(
+            html.contains("(()=>import('/exact-motion.mjs'))()"),
+            "{html}"
+        );
         for gesture in [
             "swipe(both, knee=64, commit=110, resistance=0.2)",
             "detents(translate, -220, -110, 0, resistance=0.2, scroll=handoff)",

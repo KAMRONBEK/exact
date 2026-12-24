@@ -29,8 +29,21 @@ pub(super) fn inspect<const SELECT: u32>(
             record(key, 1);
         };
         let signature = p.sources.iter().find(|s| s.name == r.source);
-        if r.each.len != 0 && !links.data.is_some_and(|link| link.members) {
+        if r.each.len != 0
+            && !links.data.is_some_and(|link| match link.members {
+                exact_core_data::Members::None => false,
+                exact_core_data::Members::Http => p.fetch_named(p.str(r.source)).is_some(),
+                exact_core_data::Members::Calls => true,
+            })
+        {
             missing_resource("resources.members-unlinked");
+        }
+        if !links.data.is_some_and(|link| link.visit_inputs.is_some())
+            && p.visit_inputs
+                .binary_search_by_key(&res_id.0, |v| v.resource.0)
+                .is_ok()
+        {
+            missing_resource("resources.visit-inputs-unlinked");
         }
         let src = p.str(r.source);
         let page = SELECT & PAGINATED != 0 && p.pagination(res_id).is_some();

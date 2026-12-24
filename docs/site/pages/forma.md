@@ -48,7 +48,7 @@ component App:
         text "Always dark"
 ```
 
-With an `app.json` that sets `app.id` and `app.name`, this app passes `exact check` on the web, iOS, Android, macOS and Linux. Host tables on this page cover those five hosts (Windows is not a target of `exact check` yet).
+With an `app.json` that sets `app.id` and `app.name`, this app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. Host tables on this page cover the first five. [Windows](platforms/windows.md#what-windows-shows) takes the same colours, fonts and lengths, and refuses shadows and motion.
 
 ## Tokens
 
@@ -202,6 +202,22 @@ If you change the dark value of `text.muted` to `#333333`, the checker prints a 
 ```
 
 A refusal has the same form and exits with status 1. Run `exact check <host>` as well to catch styles the host refuses.
+
+## Bring in a CSS theme
+
+For a stylesheet with `:root` and `.dark`, run `contract forma import shadcn theme.css --app .`. The JSON proposes `light-dark()` pairs in `ops` and lists optional role overrides in `offers`. Review the pairs before adding them to the `theme` block in `app.forma`. The command leaves the file alone. Use `contract forma import css` for `:root` with an optional `@media (prefers-color-scheme: dark)` instead.
+
+| CSS variables | What to keep in the app |
+| --- | --- |
+| `--primary`, `--primary-foreground` | Keep a brand fill and its label together. Set `pair=shadcn.primary` on `shadcn.primary-foreground` to check contrast in both schemes. A tint override can leave a platform button with a white label on a light fill. |
+| `--radius`, chart colours | Use tokens where the brand specifies a corner or a chart palette. |
+| `--background`, `--foreground`, `--card`, `--popover`, `--input`, `--ring` | Leave system surfaces, labels, fields and focus rings to the host. |
+| `--secondary`, `--muted` | Keep a custom fill with its matching foreground for branded controls. |
+| `--muted-foreground`, `--border` | For system text and separators, write `color="-exact-secondary-label"` and `background-color="-exact-separator"` directly on the elements. Only the web accepts these roles as token values in `app.forma`. |
+| `--destructive` | Keep the host's destructive action styling. Check a custom warning fill against its own label colour. |
+| `--accent` | Use it for a hover background. Keep the platform tint separate. |
+
+Run `contract forma check .` after merging. The host chooses the light or dark value. Reserve axes for extra modes the web app selects itself.
 
 ## Commands
 

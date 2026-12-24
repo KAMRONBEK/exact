@@ -122,6 +122,13 @@ steps! {
 /// One step of a `test`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
+    /// Inputs committed in order before the test lets replies land.
+    Burst {
+        /// Plain taps, edits and key presses.
+        steps: Vec<Step>,
+        /// The block's opening line.
+        span: Span,
+    },
     /// `tap "testId"`, or one of the driver's other forms of it
     /// (`modifiers "Shift"` for a press with keys held).
     Tap {
@@ -292,6 +299,20 @@ pub enum Step {
         kind: CallFailure,
         /// How many matching calls fail.
         times: u32,
+        /// Where.
+        span: Span,
+    },
+    /// Keep a mutation's replies pending until `release send`.
+    DeferSend {
+        /// The mutation name in the app.
+        slot: String,
+        /// Where.
+        span: Span,
+    },
+    /// Resume delivery and land the slot's live replies in readiness order.
+    ReleaseSend {
+        /// The mutation name in the app.
+        slot: String,
         /// Where.
         span: Span,
     },

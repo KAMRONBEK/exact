@@ -41,6 +41,13 @@ impl CacheEntry {
         }
     }
     #[inline(always)]
+    fn space(&self, arena: &FragmentArena) -> SpaceId {
+        match self.space_and_solver.get() & Self::WIDE {
+            Self::WIDE => arena.with(self.fragment, |f| f.key.0),
+            id => SpaceId(id),
+        }
+    }
+    #[inline(always)]
     fn matches_packed(
         &self,
         packed: core::num::NonZeroU32,
@@ -466,12 +473,11 @@ impl NodeCache {
         info: &NodeInfo<'_>,
         space: &ConstraintSpace,
     ) -> Option<FragmentId> {
+        let store = self.arena.store.borrow();
         let same = |e: &&CacheEntry| {
             e.epoch == info.epoch
                 && e.space_and_solver.get() >> 28 == solver as u32 + 1
-                && self
-                    .arena
-                    .with_space(e.fragment, |_, kept| kept.answers(space, info))
+                && store.space(e.space(&self.arena)).answers(space, info)
         };
         let find = |entries: &[Option<CacheEntry>]| {
             let found = entries.iter().flatten().find(same);
@@ -485,6 +491,13 @@ impl NodeCache {
     pub(crate) fn latest_layout(&self, epoch: Epoch) -> Option<FragmentId> {
         let last = self.layouts[0].as_ref()?;
         (last.epoch == epoch).then_some(last.fragment)
+    }
+    /// Whether a layout or measure of this epoch can be here, without reading them all.
+    #[inline]
+    pub(crate) fn may_answer(&self, epoch: Epoch) -> bool {
+        self.latest_layout(epoch).is_some()
+            || self.layouts[1].is_some_and(|e| e.epoch == epoch)
+            || self.overflow.is_some()
     }
     pub fn lookup(
         &self,

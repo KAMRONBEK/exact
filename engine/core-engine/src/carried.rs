@@ -447,6 +447,21 @@ pub(super) fn material_row_in(
             (2, (value as f32).clamp(0.0, 10000.0))
         };
     }
+    // `progressive-blur` (37) reads the authored radius; unset uses 16 pt, and zero or less draws no blur.
+    if row.material == 37 {
+        row.blur_radius = match set.get(PropId::ProgressiveBlurRadius as u16) {
+            Some(Value::Float(bits)) => {
+                let v = f64::from_bits(*bits);
+                if v.is_finite() {
+                    (v as f32).clamp(0.0, 100.0)
+                } else {
+                    16.0
+                }
+            }
+            Some(Value::Int(v)) => (*v as f32).clamp(0.0, 100.0),
+            _ => 16.0,
+        };
+    }
     // Only glass (21) and glass-clear (22) honor tint and interaction.
     if matches!(row.material, 21 | 22) {
         if let Some(Value::Bool(enabled)) = set.get(PropId::GlassInteractive as u16) {
@@ -985,7 +1000,7 @@ pub(super) fn keyboard_hints(
     paste: bool,
     node: u32,
     sides: &mut exact_scene::Sides,
-) {
+) -> Result<(), exact_core::CoreFault> {
     let get = |id: PropId| carried?.get(id as u16);
     let (rank, explicit) = match get(PropId::TabIndex) {
         Some(Value::Int(rank)) => (*rank, 1),
@@ -1001,9 +1016,19 @@ pub(super) fn keyboard_hints(
         _ => 0,
     };
     let flags = explicit | (u32::from(retain) << 1) | (activation << 2) | (u32::from(paste) << 4);
-    if flags != 0 {
-        crate::publication::side(sides, exact_scene::KeyboardHints::new(node, flags, rank));
+    let hints = exact_scene::KeyboardHints::new(node, flags, rank);
+    #[cfg(exact_mac_type_select)]
+    if let Some(reading) = carried
+        .and_then(|set| column_text(set, PropId::TypeSelect))
+        .filter(|s| !s.with_str(str::is_empty))
+    {
+        crate::publication::insert(sides, hints, reading.try_string()?);
+        return Ok(());
     }
+    if flags != 0 {
+        crate::publication::side(sides, hints);
+    }
+    Ok(())
 }
 
 #[cfg(all(exact_native, exact_host_appkit))]

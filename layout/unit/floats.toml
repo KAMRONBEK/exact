@@ -341,7 +341,7 @@ reason = "The flex factors are copied from computed style into the item that dis
 ["layout/flex/src/layout.rs"]
 class = "distribution"
 reason = "An item's flex factors are tested against zero and one before measuring."
-"measure_base" = "comparison 2, constant 2, field 2"
+"measure_base" = "comparison 4, constant 4, field 4"
 "step" = "comparison 4, constant 4, field 4"
 
 ["layout/flex/src/simple_inline.rs"]
@@ -370,6 +370,11 @@ reason = "The flex factors are tested against zero and one to find the one growi
 "adds_up" = "comparison 1, constant 1, field 1"
 "content_height" = "comparison 2, constant 2, field 2"
 "lays_out_once" = "comparison 1, constant 1, field 1"
+
+["layout/flex/src/simple_inline/patch.rs"]
+class = "distribution"
+reason = "An edited column of given height keeps its earlier layout only if no item grows and none shrinks, so the flex factors are tested against zero; no share is computed from a float."
+"lines_overflow" = "comparison 2, constant 2, field 2"
 
 ["layout/flex/src/simple_inline/record.rs"]
 class = "distribution"

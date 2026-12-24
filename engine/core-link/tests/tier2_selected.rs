@@ -768,6 +768,28 @@ fn inline_paragraphs_select_android_spans_without_promoting_plain_text() {
 }
 
 #[test]
+fn only_regions_in_paragraphs_select_inline_admission() {
+    use exact_core_plan::{regions_with, Links};
+    let source = include_str!("fixtures/products/branch.contract");
+    let ordinary = contract::compile(source).unwrap();
+    let inline = contract::compile(&source.replace("    view:", "    text:")).unwrap();
+    for (plan, selected) in [(&ordinary, false), (&inline, true)] {
+        let emitted = exact_core_link::emit(plan).unwrap();
+        assert_eq!(emitted.contains(".with_paragraphs"), selected);
+        let links = Links {
+            regions: Some(regions_with::<0>()),
+            ..exact_core_link::DYNAMIC
+        };
+        let missing = links.admit(plan).unwrap().missing;
+        assert_eq!(
+            missing.contains_key("regions.container"),
+            selected,
+            "{missing:?}"
+        );
+    }
+}
+
+#[test]
 fn local_region_variables_keep_their_edge_and_owner() {
     let source = r#"
 component App
@@ -860,7 +882,7 @@ component App:
 }
 
 #[test]
-fn a_partial_position_calculation_does_not_select_a_reader() {
+fn a_partial_position_calculation_cannot_supply_the_returned_length() {
     let source = r#"
 component App:
   state gap = 12
@@ -868,9 +890,8 @@ component App:
   view:
     view position="absolute" top=`calc(env(safe-area-inset-top) + ${gap}px)${suffix}`
 "#;
-    let links = exact_core_link::emit_tier2(&contract::compile(source).unwrap()).unwrap();
-    assert!(!links.contains("Op::InputPx"));
-    assert!(!links.contains("enable_insets"));
+    let error = exact_core_link::emit_tier2(&contract::compile(source).unwrap()).unwrap_err();
+    assert!(error.contains("top") && error.contains("pixel"), "{error}");
 }
 
 #[test]

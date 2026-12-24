@@ -135,12 +135,9 @@ pub(super) fn viewport_geometry_from_fold(
     preferences: u32,
 ) -> ViewportGeometry {
     let width_px = u32::try_from((viewport.width / 64).max(0)).unwrap_or(0);
-    let dual_screen = fold.cols >= 2;
-    if !dual_screen {
-        return ViewportGeometry {
-            compact_split: preferences & (1 << 30) != 0,
-            ..ViewportGeometry::new(width_px, false)
-        };
+    let geometry = ViewportGeometry::for_split(width_px, fold.cols, preferences);
+    if !geometry.dual_screen {
+        return geometry;
     }
     let vp_width = viewport.width as f32 / 64.0;
     if let Some((left_w, right_x, _right_w)) = fold.vertical_split_bounds(vp_width) {
@@ -155,7 +152,7 @@ pub(super) fn viewport_geometry_from_fold(
             hinge_w,
         )
     } else {
-        ViewportGeometry::new(width_px, true)
+        geometry
     }
 }
 
@@ -285,7 +282,6 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
         let modal_group = item.modal_group.map_or(0, |g| {
             u32::try_from(g.saturating_add(1)).unwrap_or(u32::MAX)
         });
-        #[allow(unused_mut)]
         let mut row = Entry::new(
             item.visit_id,
             0,
@@ -296,10 +292,10 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
             modal_group,
             u32::from(item.column),
         );
+        row.presented_stack = item.presented_stack;
         #[cfg(exact_native)]
         {
             if selected.is_some() {
-                row.presented_stack = item.presented_stack;
                 row.order = if item.presented_stack != 0 {
                     item.order
                 } else {
@@ -351,7 +347,6 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
             }
             if let Some((ph_route, ph_col)) = active.placeholder {
                 let placeholder_visit = exact_route::PLACEHOLDER_VISIT_BIT | u64::from(ph_route);
-                #[allow(unused_mut)]
                 let mut row = Entry::new(
                     placeholder_visit,
                     0,
@@ -362,9 +357,9 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
                     0,
                     u32::from(ph_col),
                 );
+                row.presented_stack = projected[active.active_start].presented_stack;
                 #[cfg(exact_native)]
-                if let Some(tab_idx) = selected {
-                    row.presented_stack = tab_idx as u32 + 1;
+                if selected.is_some() {
                     row.order = 0;
                 }
                 entries.rows.insert(placeholder_visit, (row, String::new()));
@@ -958,7 +953,8 @@ where
     }
 
     /// Keep each route's header and tablist drawn where they are authored, for a host that
-    /// puts no native bar over them.
+    /// puts no native bar over them. Set it before the first revision: a change that leaves
+    /// the bars alone keeps them as published.
     pub fn set_drawn_bars(&mut self, enabled: bool) {
         self.view.sites.drawn_bars = enabled;
     }

@@ -14,6 +14,7 @@ type ActionSite = (exact_plan::ActionsId, Option<usize>);
 
 #[derive(Default)]
 pub(crate) struct Census {
+    pub(crate) prepare_requests: bool,
     /// Optional session-owned compiler context (for overlays & Layer 1 incremental cache, `LLP 1243.003`).
     pub(crate) compile_session: Option<contract::CompileSession>,
     pub(crate) additional_refusals: Vec<exact_diag::Diagnostic>,
@@ -28,6 +29,7 @@ pub(crate) struct Census {
     pub(crate) media: crate::media::Media,
     pub(crate) length_stops: crate::bindings::stops::Stops,
     pub(crate) authored_tab_keys: BTreeSet<u32>,
+    pub(crate) frame_sizing: crate::preview::FrameSizing,
     pub control_paint: BTreeMap<usize, String>,
     pub layout_defaults: crate::projection::styles::LayoutDefaults,
     pub editable_button_layout: bool,
@@ -182,6 +184,7 @@ impl Census {
             row_markup: self.row_markup.clone(),
             scheme_cookie: self.scheme_cookie.clone(),
             control_paint: self.control_paint.clone(),
+            frame_sizing: self.frame_sizing.clone(),
             pointer: self.pointer.clone(),
             sdui_document: self.sdui_document,
             #[cfg(test)]
@@ -241,6 +244,7 @@ impl Census {
             motion,
             media,
             length_stops,
+            frame_sizing,
             control_paint,
             literal_regions,
             split_regions,

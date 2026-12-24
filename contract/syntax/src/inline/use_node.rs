@@ -33,6 +33,46 @@ fn constant(cond: &Expr) -> Option<bool> {
     }
 }
 
+#[derive(Clone)]
+pub(super) struct Provided {
+    name: String,
+    value: Expr,
+    origin: Origin,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Origin {
+    View,
+    Slot(usize),
+    Fallback,
+}
+
+impl Provided {
+    fn new(b: &Binding, subst: &mut Subst<'_, Expr>, origin: Origin) -> Self {
+        Self {
+            name: b.name.clone(),
+            value: subst_expr(&b.expr, subst),
+            origin,
+        }
+    }
+}
+
+pub(super) fn root_providers(ctx: &mut Ctx<'_>, subst: &mut Subst<'_, Expr>, app_root: bool) {
+    let fallbacks = ctx
+        .file
+        .vnext()
+        .filter(|_| app_root)
+        .map(|v| &v.preview_fallbacks);
+    for (i, b) in ctx.file.components[0].provides.iter().enumerate() {
+        let origin = if fallbacks.is_some_and(|r| r.contains(&i)) {
+            Origin::Fallback
+        } else {
+            Origin::View
+        };
+        ctx.provides.push(Provided::new(b, subst, origin));
+    }
+}
+
 /// Inline uses substitute these values. Shared uses pass them as arguments.
 pub(super) fn bind_injects<'a>(
     c: &'a Component,
@@ -43,11 +83,12 @@ pub(super) fn bind_injects<'a>(
 ) {
     let mut missing = Vec::new();
     for (index, p) in c.injects.iter().enumerate() {
-        let Some((_, e)) = ctx.provides.iter().rev().find(|(n, _)| n == &p.name) else {
+        let Some(provider) = ctx.provides.iter().rev().find(|b| b.name == p.name) else {
             missing.push(index);
             bind(p.name.clone(), absent(span));
             continue;
         };
+        let e = &provider.value;
         let e = match &p.ty {
             Some(ty) if typed && !is_action(ty) => {
                 Expr::Typed(Box::new(e.clone()), ty.clone(), e.span())
@@ -163,7 +204,7 @@ struct Prepared<'a> {
     fill: Option<Rc<Fill>>,
     instance: u32,
     /// The callee's `provide` bindings, in this use's scope.
-    provides: Vec<(String, Expr)>,
+    provides: Vec<Provided>,
 }
 
 /// Inline a component use. The stack holds this frame once for each use
@@ -324,15 +365,35 @@ fn prepare_use<'a>(
         );
         return None;
     }
-    let Some(c) = ctx
-        .component_index
-        .get(name.as_str())
-        .map(|&idx| &ctx.file.components[idx])
-    else {
+    let Some(&index) = ctx.component_index.get(name.as_str()) else {
         let message = ctx.file.unknown_component_message(name);
         ctx.refuse("syntax-unknown-component", message, *span);
         return None;
     };
+    let c = &ctx.file.components[index];
+    if !c.exposes.is_empty() {
+        let taken: Vec<_> = c
+            .exposes
+            .iter()
+            .filter(|b| {
+                ctx.provides
+                    .iter()
+                    .rev()
+                    .find(|p| p.name == b.name)
+                    .is_some_and(|p| {
+                        p.origin != Origin::Slot(index) && p.origin != Origin::Fallback
+                    })
+            })
+            .map(|b| format!("`{}`", b.name))
+            .collect();
+        if !taken.is_empty() {
+            ctx.refuse(
+                "syntax-slot-name-taken",
+                format!("`{}` exposes {} already supplied here. Rename the slot bindings and their matching injects.", c.declared_name(), taken.join(", ")),
+                *span,
+            );
+        }
+    }
     // A use of a component already being inlined above it never ends; with
     // two such uses, expansion doubled for 32 levels before the depth bound.
     if let Some(at) = ctx.path.iter().position(|c| c == name) {
@@ -628,12 +689,6 @@ fn prepare_use<'a>(
             ),
             String::new(),
         ));
-        let local: BTreeSet<_> = c
-            .states
-            .iter()
-            .map(|s| lifted(&s.name, n))
-            .chain(data_resources.iter().map(|r| lifted(&r.name, n)))
-            .collect();
         for r in &data_resources {
             if r.pages.is_some() {
                 ctx.refuse(
@@ -653,25 +708,8 @@ fn prepare_use<'a>(
                 ), r.span);
                 continue;
             }
-            let mut reads = BTreeSet::new();
-            for e in r_args.iter().chain(&r_gate) {
-                subst::SubstitutionValue::free_names(e, &mut reads);
-            }
-            if let Some(name) = reads.iter().find(|name| {
-                local.contains(*name)
-                    || (name.contains('#')
-                        && ctx.extra_states.iter().any(|(s, owner, _)| {
-                            matches!(owner, Owner::Arm { .. }) && &s.name == *name
-                        }))
-            }) {
-                let authored = name.split('#').next().unwrap_or(name);
-                ctx.refuse(
-                    "syntax-child-request-state",
-                    format!("route resource `{}` reads visit-local `{authored}`: pass a route parameter or a value available at the root", r.name),
-                    r.span,
-                );
-                continue;
-            }
+            ctx.visits
+                .insert(lifted_name.clone(), (owner, entry_var.clone()));
             ctx.extra_resources.push(ResourceDecl {
                 name: lifted_name.clone(),
                 source: r.source.clone(),
@@ -902,6 +940,11 @@ fn prepare_use<'a>(
             subst: subst.map().clone(),
             value_only: subst.value_only.clone(),
             provider_depth: ctx.provides.len(),
+            exposes: c
+                .exposes
+                .iter()
+                .map(|b| Provided::new(b, &mut child, Origin::Slot(index)))
+                .collect(),
             outer: ctx.fill.clone(),
             instance: ctx.instance,
             path: ctx.path.clone(),
@@ -926,7 +969,7 @@ fn prepare_use<'a>(
     let provides = c
         .provides
         .iter()
-        .map(|b| (b.name.clone(), subst_expr(&b.expr, &mut child)))
+        .map(|b| Provided::new(b, &mut child, Origin::View))
         .collect();
     Some(Prepared {
         view,

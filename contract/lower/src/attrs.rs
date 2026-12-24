@@ -231,6 +231,13 @@ impl Lowerer<'_> {
     ) -> Result<(), LowerError> {
         match a.name.as_str() {
             "decorations" => return self.bind_decorations(tag, a, scope, locals, bindings),
+            "markup"
+                if tag == "textarea"
+                    && siblings.iter().any(|a| a.name == "atoms")
+                    && matches!(&a.value, Expr::Str(m, _) if m == "none") =>
+            {
+                return Ok(())
+            }
             "atoms" => return self.bind_atoms(a, scope, locals, bindings),
             "atomFaces" => return self.bind_atom_faces(a, scope, locals, bindings),
             "keep-mounted" => return self.bind_keep_mounted(a, scope, locals, bindings),

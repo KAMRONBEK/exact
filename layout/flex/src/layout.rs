@@ -6,13 +6,18 @@ use crate::item::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
-use crate::FlexMode;
+use crate::{FlexMode, Links};
 use alloc::collections::{BTreeMap, VecDeque};
 use exact_layout::*;
 use exact_layout_block::positioned::{PositionedBox, PositionedStep};
 
+mod balance;
+#[cfg(test)]
+mod balance_tests;
 mod cold;
 mod lines;
+pub(crate) use balance::balance;
+pub(crate) use lines::Balancing;
 
 #[derive(Default)]
 struct Line {
@@ -34,66 +39,62 @@ impl Line {
     }
 }
 
+const INITIAL_LINE_CAPACITY: usize = 9;
+/// The most lines whose buffer a frame leaves in the pool.
+const MAX_SCRATCH_LINES: usize = 17;
+
+/// Both flex paths keep a single line inline. A second line moves
+/// the first into the buffer so all lines form one slice.
 #[derive(Default)]
-struct SmallLines {
-    first: Option<Line>,
-    rest: Vec<Line>,
+pub(crate) struct SmallLines<T> {
+    single: Option<T>,
+    buffer: Vec<T>,
 }
 
-impl SmallLines {
+impl<T> SmallLines<T> {
+    pub(crate) fn one(line: T) -> Self {
+        Self {
+            single: Some(line),
+            buffer: Vec::new(),
+        }
+    }
+
     fn clear(&mut self) {
-        self.first = None;
-        self.rest.clear();
+        self.single = None;
+        self.buffer.clear();
     }
-    #[inline]
-    fn len(&self) -> usize {
-        usize::from(self.first.is_some()) + self.rest.len()
-    }
-    #[inline]
-    fn is_empty(&self) -> bool {
-        self.first.is_none()
-    }
-    #[inline]
-    fn push(&mut self, line: Line) {
-        if self.first.is_none() {
-            self.first = Some(line);
-        } else {
-            self.rest.push(line);
+
+    pub(crate) fn push(&mut self, line: T) {
+        if let Some(first) = self.single.take() {
+            self.buffer.reserve_exact(INITIAL_LINE_CAPACITY);
+            self.buffer.push(first);
+        } else if self.buffer.is_empty() {
+            self.single = Some(line);
+            return;
+        } else if self.buffer.len() == INITIAL_LINE_CAPACITY {
+            self.buffer
+                .reserve_exact(MAX_SCRATCH_LINES - INITIAL_LINE_CAPACITY);
         }
+        self.buffer.push(line);
     }
-    #[inline]
-    fn last(&self) -> Option<&Line> {
-        self.rest.last().or(self.first.as_ref())
-    }
-    #[inline]
-    fn last_mut(&mut self) -> Option<&mut Line> {
-        if !self.rest.is_empty() {
-            self.rest.last_mut()
-        } else {
-            self.first.as_mut()
+}
+
+impl<T> core::ops::Deref for SmallLines<T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        match &self.single {
+            Some(line) => core::slice::from_ref(line),
+            None => &self.buffer,
         }
     }
 }
 
-impl core::ops::Index<usize> for SmallLines {
-    type Output = Line;
-    #[inline]
-    fn index(&self, idx: usize) -> &Line {
-        if idx == 0 {
-            self.first.as_ref().expect("line 0")
-        } else {
-            &self.rest[idx - 1]
-        }
-    }
-}
-
-impl core::ops::IndexMut<usize> for SmallLines {
-    #[inline]
-    fn index_mut(&mut self, idx: usize) -> &mut Line {
-        if idx == 0 {
-            self.first.as_mut().expect("line 0")
-        } else {
-            &mut self.rest[idx - 1]
+impl<T> core::ops::DerefMut for SmallLines<T> {
+    fn deref_mut(&mut self) -> &mut [T] {
+        match &mut self.single {
+            Some(line) => core::slice::from_mut(line),
+            None => &mut self.buffer,
         }
     }
 }
@@ -113,7 +114,7 @@ enum Phase {
     /// asked for max-content alone.
     BaseFitAnswer(U, bool, bool),
     BaseAnswer(bool),
-    /// Collecting the lines again, at the height the column was given.
+    /// Balanced breaks or a second pass at the height the column was given.
     Rebreak,
     Line,
     Minimum,
@@ -157,10 +158,12 @@ pub(crate) struct Layout {
     in_source_order: SourceOrder,
     admission: Admission,
     fast: bool,
-    mode: FlexMode,
+    links: &'static Links,
     items: Vec<Item>,
     targets: Vec<Target>,
-    lines: SmallLines,
+    lines: SmallLines<Line>,
+    breaks: lines::Breaks,
+    balance: Option<Box<dyn Balancing>>,
     line: usize,
     i: usize,
     natural_main: U,
@@ -194,7 +197,8 @@ pub(crate) struct FlexScratch {
     pub items: Vec<Item>,
     pub targets: Vec<Target>,
     pub source_order: Vec<NodeKey>,
-    lines_rest: Vec<Line>,
+    lines: Vec<Line>,
+    balance: Option<Box<dyn Balancing>>,
 }
 
 /// A frame holds a fragment for each unplaced item it laid out: if the frame is
@@ -223,27 +227,20 @@ impl Layout {
         if self.held_count != 0 {
             return FlexScratch::default();
         }
-        let mut items = core::mem::take(&mut self.items);
-        let mut targets = core::mem::take(&mut self.targets);
-        let mut lines_rest = core::mem::take(&mut self.lines.rest);
-        items.clear();
-        targets.clear();
-        lines_rest.clear();
-        if items.capacity() > MAX_SCRATCH_CAP {
-            items = Vec::new();
+        fn recycle<T>(buf: &mut Vec<T>, cap: usize) -> Vec<T> {
+            let mut v = core::mem::take(buf);
+            if v.capacity() > cap {
+                return Vec::new();
+            }
+            v.clear();
+            v
         }
-        if targets.capacity() > MAX_SCRATCH_CAP {
-            targets = Vec::new();
-        }
-        if lines_rest.capacity() > 16 {
-            lines_rest = Vec::new();
-        }
-        let source_order = self.in_source_order.take_scratch(MAX_SCRATCH_CAP);
         FlexScratch {
-            items,
-            targets,
-            source_order,
-            lines_rest,
+            items: recycle(&mut self.items, MAX_SCRATCH_CAP),
+            targets: recycle(&mut self.targets, MAX_SCRATCH_CAP),
+            lines: recycle(&mut self.lines.buffer, MAX_SCRATCH_LINES),
+            balance: self.balance.take().filter(|b| b.fits_scratch()),
+            source_order: self.in_source_order.take_scratch(MAX_SCRATCH_CAP),
         }
     }
 
@@ -271,7 +268,7 @@ impl Layout {
         s: &BoxStyle,
         space: ConstraintSpace,
         ctx: &StepContext<'_>,
-        mode: FlexMode,
+        links: &'static Links,
         resume: Option<Box<dyn crate::resume::Resuming>>,
         children: BoxChildren,
         scratch: FlexScratch,
@@ -303,7 +300,7 @@ impl Layout {
             && !s.gap[0].reads_basis(ctx.tree.calc_table())
             && Self::can_skip_row_inline(node, ctx);
         let independent =
-            mode == FlexMode::Fast && ctx.prior.is_some() && crate::resume::column(&c, s);
+            links.mode == FlexMode::Fast && ctx.prior.is_some() && crate::resume::column(&c, s);
         let check_text =
             (empty || independent || resume.is_some()) && children.has_raw_text(ctx.tree, node);
         let inline_size = intrinsic_inline
@@ -327,14 +324,16 @@ impl Layout {
             children,
             in_source_order: SourceOrder::from_scratch(scratch.source_order),
             admission,
-            fast: mode == FlexMode::Fast,
-            mode,
+            fast: links.mode == FlexMode::Fast,
+            links,
             items: scratch.items,
             targets: scratch.targets,
             lines: SmallLines {
-                first: None,
-                rest: scratch.lines_rest,
+                single: None,
+                buffer: scratch.lines,
             },
+            breaks: lines::Breaks::Single,
+            balance: scratch.balance,
             line: 0,
             i: 0,
             natural_main: ZERO,
@@ -440,6 +439,10 @@ impl Layout {
                     !fitted_cross && ctx.prior.is_none(),
                     walk_budget,
                 );
+            // A percentage minimum can hold here, and the base of an item that flexes is its
+            // height without it.
+            let raised = (style.flex_grow > 0. || style.flex_shrink > 0.)
+                && item.metrics.min[1] > item.metrics.edges[1];
             let single_pass_row = self.c.main == 0
                 && matches!(parent.flex_wrap, FlexWrap::Nowrap | FlexWrap::Wrap)
                 && self.space.fragmentainer.is_none()
@@ -485,7 +488,7 @@ impl Layout {
                         unreachable!("a block-axis flex basis needs a block measurement")
                     };
                     space.ignore_own_size[1] = false;
-                    space.ignore_own_bounds[1] &= fitted_cross;
+                    space.ignore_own_bounds[1] &= fitted_cross || raised;
                     q.kind = QuestionKind::Layout(space);
                 }
                 q
@@ -493,7 +496,7 @@ impl Layout {
             self.phase = Phase::BaseAnswer(natural_col || natural_row);
             return Some(q);
         }
-        self.add_to_line(parent, style);
+        self.collect_target(parent, style);
         self.phase = Phase::Base;
         None
     }
@@ -569,6 +572,16 @@ impl Layout {
         self.i += 1;
         self.phase = Phase::Cross;
     }
+    fn next_line(&mut self) {
+        self.i = 0;
+        self.phase = match self.extras.as_deref() {
+            _ if self.line < self.lines.len() => Phase::Pack,
+            Some(e) if !e.positioned.is_empty() => Phase::Positioned,
+            Some(e) if !e.pending_oof.is_empty() => Phase::ResolvePositioned,
+            _ => Phase::Finish,
+        };
+    }
+
     fn pack(&mut self, s: &BoxStyle) {
         let c = &self.c;
         let b = 1 - c.main;
@@ -888,9 +901,10 @@ impl Layout {
                 steps += 1;
             };
         }
-        macro_rules! step_cold {
-            () => {
-                if let Some(step) = self.step_cold_loop(
+
+        macro_rules! cold {
+            ($method:ident) => {
+                if let Some(step) = self.$method(
                     ctx,
                     parent,
                     budget,
@@ -931,7 +945,7 @@ impl Layout {
                     self.proved &= a != 1 || ctx.child_proof != Some(HeightProof::Unproved);
                     self.items[last].read_content(ctx, self.space.available[a], &self.c);
                 }
-                self.add_to_line(parent, style);
+                self.collect_target(parent, style);
                 self.phase = Phase::Base;
             }
             Phase::CrossAnswer(measure) => {
@@ -956,7 +970,7 @@ impl Layout {
                     finish_return!(error.into());
                 }
                 if !matches!(self.phase, Phase::Place) {
-                    step_cold!();
+                    cold!(step_cold_loop);
                 }
             }
             Phase::Collect
@@ -968,11 +982,10 @@ impl Layout {
             | Phase::Place
             | Phase::Finish => {}
             _ => {
-                step_cold!();
+                cold!(step_cold_loop);
             }
         }
 
-        // 1. Collect items -> falls straight into Base.
         if matches!(self.phase, Phase::Collect) {
             loop {
                 charge!();
@@ -1028,7 +1041,6 @@ impl Layout {
             }
         }
 
-        // 2. Base -> falls straight into Line.
         if matches!(self.phase, Phase::Base) {
             loop {
                 charge!();
@@ -1087,10 +1099,12 @@ impl Layout {
                         item.base = item.minimum;
                     }
                     let fit = item.fit_inline_question(s, &self.c, ctx, self.space.env, false);
-                    let max_first = item.fit_reads_max_content_first(s);
+                    let max_first = fit.as_ref().is_some_and(|(_, _, fitted_minimum)| {
+                        !fitted_minimum
+                            && item.fit_reads_max_content_first(s, &self.c, ctx.tree.calc_table())
+                    });
                     self.items.push(item);
                     if let Some((offer, mut question, fitted_minimum)) = fit {
-                        let max_first = max_first && !fitted_minimum;
                         if let (true, QuestionKind::Intrinsic(input)) =
                             (max_first, &mut question.kind)
                         {
@@ -1112,26 +1126,15 @@ impl Layout {
                         finish_return!(FrameStep::Ask(q));
                     }
                 } else {
-                    if let Some(l) = self.lines.last() {
-                        self.natural_main =
-                            self.natural_main.max(l.hypothetical.saturate_to_unit());
+                    self.finish_base(parent);
+                    if matches!(self.phase, Phase::Rebreak) {
+                        cold!(step_cold_loop);
                     }
-                    if self.breaks_again(parent) {
-                        self.phase = Phase::Rebreak;
-                        break;
-                    }
-                    let mut content = self.natural_main;
-                    if let (0, Available::Definite(v)) = (a, self.space.available[a]) {
-                        content = content.min((v - self.c.metrics.edges[a]).max(ZERO));
-                    }
-                    self.main = self.used_inner(a, content);
-                    self.phase = Phase::Line;
                     break;
                 }
             }
         }
 
-        // 3. Line -> Resolve -> Cross.
         while matches!(self.phase, Phase::Line | Phase::Resolve | Phase::Cross) {
             if matches!(self.phase, Phase::Line) {
                 charge!();
@@ -1149,12 +1152,7 @@ impl Layout {
                         }
                     }
                     self.line = 0;
-                    self.i = 0;
-                    self.phase = if self.lines.is_empty() {
-                        self.after_lines()
-                    } else {
-                        Phase::Pack
-                    };
+                    self.next_line();
                     break;
                 }
                 let l = &self.lines[self.line];
@@ -1187,7 +1185,7 @@ impl Layout {
                     && l.hypothetical.raw() > i64::from(self.main.raw())
                 {
                     self.phase = Phase::Minimum;
-                    step_cold!();
+                    cold!(step_cold_loop);
                     continue;
                 }
                 self.phase = Phase::Resolve;
@@ -1278,7 +1276,6 @@ impl Layout {
             }
         }
 
-        // 4. Pack -> Place.
         while matches!(self.phase, Phase::Pack | Phase::Place) {
             if matches!(self.phase, Phase::Pack) {
                 charge!();
@@ -1293,14 +1290,7 @@ impl Layout {
                     };
                     if self.i == end {
                         self.line += 1;
-                        if self.line == self.lines.len() {
-                            self.phase = self.after_lines();
-                            if matches!(self.phase, Phase::Positioned) {
-                                self.i = 0;
-                            }
-                        } else {
-                            self.phase = Phase::Pack;
-                        }
+                        self.next_line();
                         break;
                     }
                     if self.items[self.i].natural_cross {
@@ -1320,7 +1310,7 @@ impl Layout {
                             finish_return!(error.into());
                         }
                         if !matches!(self.phase, Phase::Place) {
-                            step_cold!();
+                            cold!(step_cold_loop);
                         }
                     } else {
                         finish_return!(self.ask_place(ctx, parent, line_cross));
@@ -1329,28 +1319,16 @@ impl Layout {
             }
         }
 
-        // 5. Trailing positioned / out-of-flow phases before Finish.
         if matches!(
             self.phase,
             Phase::Positioned | Phase::ResolvePositioned | Phase::PositionedDescendants
         ) {
-            step_cold!();
+            cold!(step_cold_loop);
         }
 
-        // 6. Finish.
         if matches!(self.phase, Phase::Finish) {
             if self.resume.is_some() {
-                if let Some(step) = self.finish_resume(
-                    ctx,
-                    parent,
-                    budget,
-                    &mut steps,
-                    limit,
-                    #[cfg(debug_assertions)]
-                    &mut before_scroll,
-                ) {
-                    finish_return!(step);
-                }
+                cold!(finish_resume);
                 #[cfg(debug_assertions)]
                 {
                     budget.layout_work.scroll_rectangles +=
@@ -1370,15 +1348,6 @@ impl Layout {
         finish_return!(FrameStep::Continue);
     }
 
-    /// The phase once every line is placed.
-    fn after_lines(&self) -> Phase {
-        match self.extras.as_deref() {
-            Some(e) if !e.positioned.is_empty() => Phase::Positioned,
-            Some(e) if !e.pending_oof.is_empty() => Phase::ResolvePositioned,
-            _ => Phase::Finish,
-        }
-    }
-
     #[inline(never)]
     fn ask_cross(&mut self, ctx: &StepContext<'_>, parent: &BoxStyle) -> FrameStep {
         let growing_cross = self.cross_grows();
@@ -1393,7 +1362,7 @@ impl Layout {
         };
         let definite = c.stretches_definitely(b);
         let stretch = known.filter(|_| item.stretch).map(|v| (v, definite));
-        item.quirks_bound = self.mode == FlexMode::Quirks
+        item.quirks_bound = self.links.mode == FlexMode::Quirks
             && b == 1
             && item.axis == 0
             && c.writing.mode == WritingMode::HorizontalTb

@@ -2,8 +2,10 @@
 use contract_syntax::{
     CallFailure as CallWord, FetchAssertion, FetchCheck, FetchFailure as FetchWord, Span, Step,
 };
-use exact_engine_api::{CallFailure, CallFailureKind, CapabilityInfo, FailureKind, Reply, Work};
-use std::collections::{BTreeMap, HashMap};
+use exact_engine_api::{
+    CallFailure, CallFailureKind, CapabilityInfo, FailureKind, Reply, Ticket, Work,
+};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy)]
@@ -200,6 +202,55 @@ pub(super) fn module_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = Stri
 
 #[derive(Clone, Default)]
 pub(crate) struct Faults(Arc<Mutex<Table>>);
+
+/// Unlike source fixtures, these replies belong to one engine launch. Only the
+/// session thread can hold or release an answer against its live capabilities.
+#[derive(Default)]
+pub(crate) struct DeferredSends(BTreeMap<String, Vec<(CapabilityInfo, Reply)>>);
+
+impl DeferredSends {
+    pub fn defer(&mut self, slot: String) -> Result<(), String> {
+        if self.0.contains_key(&slot) {
+            return Err(format!(
+                "Already deferring `{slot}`. Use `release send {slot}` first."
+            ));
+        }
+        self.0.insert(slot, Vec::new());
+        Ok(())
+    }
+
+    pub fn release(&mut self, slot: &str) -> Result<Vec<(CapabilityInfo, Reply)>, String> {
+        self.0.remove(slot).ok_or_else(|| {
+            format!("No deferral for `{slot}`. Use `defer send {slot}` before the send.")
+        })
+    }
+
+    pub fn replies(&mut self, slot: &str) -> Option<&mut Vec<(CapabilityInfo, Reply)>> {
+        self.0.get_mut(slot)
+    }
+
+    pub fn holds(&self, work: &Work<CapabilityInfo>) -> bool {
+        self.0
+            .get(&work.target)
+            .is_some_and(|ready| ready.iter().any(|(cap, _)| cap == &work.capability))
+    }
+
+    pub fn retain_live(&mut self, live: &BTreeSet<Ticket>, mut retire: impl FnMut(Ticket, Reply)) {
+        for ready in self.0.values_mut() {
+            for (cap, reply) in ready.extract_if(.., |(cap, _)| !live.contains(&cap.ticket)) {
+                retire(cap.ticket, reply);
+            }
+        }
+    }
+
+    pub fn counts(&self) -> BTreeMap<String, usize> {
+        self.0
+            .iter()
+            .filter(|(_, ready)| !ready.is_empty())
+            .map(|(slot, ready)| (slot.clone(), ready.len()))
+            .collect()
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Table {
@@ -440,11 +491,11 @@ impl Table {
         self.fetch.release(work);
     }
 
-    /// A held response records its hit on delivery. A refused fault stays armed.
+    /// `before data` records a held response on delivery. A refused fault stays armed.
     pub fn deliver(
         &mut self,
         release: Release<'_>,
-        door: impl FnOnce(Reply) -> Result<Option<Work<CapabilityInfo>>, String>,
+        door: impl FnOnce(Reply, bool) -> Result<Option<Work<CapabilityInfo>>, String>,
     ) -> bool {
         #[cfg(test)]
         if self.counts.seed {
@@ -462,24 +513,24 @@ impl Table {
                                 permission.denial,
                             ))
                         };
-                        if let Err(why) = door(Reply::Called(answer)) {
+                        if let Err(why) = door(Reply::Called(answer), false) {
                             self.error(why);
                         }
                         return true;
                     }
                 }
                 if let Some(reply) = self.accounts.get(source) {
-                    if let Err(why) = door(reply.clone()) {
+                    if let Err(why) = door(reply.clone(), false) {
                         self.error(why);
                     }
                     return true;
                 }
                 if self.modules.iter().any(|n| n == source) {
                     let why = self.missing_module(source);
-                    let _ = door(Reply::Called(Err(CallFailure::new(
-                        CallFailureKind::Unavailable,
-                        why,
-                    ))));
+                    let _ = door(
+                        Reply::Called(Err(CallFailure::new(CallFailureKind::Unavailable, why))),
+                        false,
+                    );
                     return true;
                 }
             }
@@ -492,11 +543,13 @@ impl Table {
             return false;
         };
         let reply = armed.reply(name);
-        match door(reply.clone()) {
-            Ok(None) => {}
-            Ok(Some(work)) => {
+        match door(reply.clone(), true) {
+            Ok(work) => {
+                // Reserve a counted fault once, even if delivery waits for the last input.
                 armed.accept();
-                self.hits.push(Hit { work, reply });
+                if let Some(work) = work {
+                    self.hits.push(Hit { work, reply });
+                }
             }
             Err(why) => {
                 let refusal = format!("{}: {why}", armed.word);

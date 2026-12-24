@@ -10,6 +10,7 @@ use exact_core::{
     scene_delta::Field,
     CoreFault, SlotId, Turn,
 };
+use exact_core_data::Members;
 use exact_core_eval::{routes::Routes, Scope, Step, Trap};
 use exact_core_regions::template;
 use exact_plan::{Plan, Value};
@@ -26,7 +27,8 @@ pub struct SourceLinks {
     page: bool,
     pub(crate) accounts: bool,
     pub(crate) public_account: bool,
-    pub(crate) members: bool,
+    pub(crate) members: Members,
+    pub(crate) visit_inputs: Option<state::visits::Reader>,
     pub(crate) paginated: bool,
     pub(crate) failures: bool,
     pub(crate) lower: exact_core_data::DataLink,
@@ -48,6 +50,13 @@ impl SourceLinks {
     pub const fn with_viewport(&self) -> Self {
         Self {
             viewport: Some(exact_core_data::viewport::project),
+            ..*self
+        }
+    }
+
+    pub const fn with_split_reads(&self) -> Self {
+        Self {
+            viewport: Some(exact_core_data::viewport::project_splits),
             ..*self
         }
     }
@@ -112,21 +121,30 @@ impl SourceLinks {
     }
 
     const fn select(mut self) -> Self {
-        use exact_core_data::{paginated, sends_link, MEMBER_READS, READS};
+        use exact_core_data::data_link;
         self.lower = match (self.failures, self.paginated) {
-            (true, true) => sends_link::<true, 1>(self.calls, self.members),
-            (true, false) => sends_link::<false, 1>(self.calls, self.members),
-            (false, true) => paginated(self.sends, self.calls, self.members),
-            _ if self.sends => sends_link::<false, 0>(self.calls, self.members),
-            _ if self.members => MEMBER_READS,
-            _ => READS,
+            (true, true) => data_link::<true, 1>(true, self.calls, self.members),
+            (true, false) => data_link::<false, 1>(true, self.calls, self.members),
+            (false, true) => data_link::<true, 0>(self.sends, self.calls, self.members),
+            (false, false) => data_link::<false, 0>(self.sends, self.calls, self.members),
         };
         self
     }
 
-    pub const fn with_members(mut self) -> Self {
-        self.members = true;
+    pub const fn with_http_members(mut self) -> Self {
+        self.members = Members::Http;
         self.select()
+    }
+
+    pub const fn with_members(mut self) -> Self {
+        self.members = Members::Calls;
+        self.select()
+    }
+
+    /// Resolve a keyed route request in the owning visit's frame.
+    pub const fn with_visit_inputs(mut self) -> Self {
+        self.visit_inputs = Some(state::visits::frame);
+        self
     }
 
     pub const fn with_pages(mut self) -> Self {
@@ -152,7 +170,8 @@ pub const READS: &SourceLinks = &SourceLinks {
     page: false,
     accounts: false,
     public_account: false,
-    members: false,
+    members: Members::None,
+    visit_inputs: None,
     paginated: false,
     failures: false,
     lower: exact_core_data::READS,
@@ -176,7 +195,8 @@ pub const SOURCES: &SourceLinks = &SourceLinks {
     ..*CALL_SENDS
 };
 pub const DYNAMIC_SOURCES: &SourceLinks = &SourceLinks {
-    members: true,
+    members: Members::Calls,
+    visit_inputs: Some(state::visits::frame),
     paginated: true,
     failures: true,
     lower: exact_core_data::DYNAMIC,
@@ -337,26 +357,37 @@ pub(crate) fn held(a: &Value, b: &Value) -> bool {
 
 pub(crate) const REGION_ROWS: u32 = UNREAD_ROWS | GUARD_CALLS | COMPONENTS | HIDDEN_TEXT;
 
+pub(super) const fn tree<const INLINE: bool, const ROWS: u32>() -> &'static regions::RegionTree {
+    const {
+        &regions::RegionTree {
+            paragraphs: if INLINE {
+                Some(regions::paragraphs::<ROWS>)
+            } else {
+                None
+            },
+            attach: exact_core::keyed::tree::attach,
+            reconcile: |turn, parent, rows, old, live, siblings, publish, literals| {
+                exact_core::keyed::tree::reconcile_siblings(
+                    siblings,
+                    turn,
+                    parent,
+                    rows,
+                    old,
+                    live,
+                    Value::text,
+                    held,
+                    publish,
+                    literals,
+                )
+            },
+        }
+    }
+}
+
 pub const REGIONS: regions::RegionLinks = regions::RegionLinks {
     #[cfg(not(exact_core_product))]
     hostless_lists: false,
-    tree: &regions::RegionTree {
-        attach: exact_core::keyed::tree::attach,
-        reconcile: |turn, parent, rows, old, live, siblings, publish, literals| {
-            exact_core::keyed::tree::reconcile_siblings(
-                siblings,
-                turn,
-                parent,
-                rows,
-                old,
-                live,
-                Value::text,
-                held,
-                publish,
-                literals,
-            )
-        },
-    },
+    tree: tree::<true, REGION_ROWS>(),
     shape: regions::check::<false, REGION_ROWS>,
     interval: template::interval,
     lower: regions::lower::<REGION_ROWS>,

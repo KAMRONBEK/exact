@@ -9,6 +9,46 @@ use exact_scene::{ColourScope, Revision, ScopeScheme, Table};
 #[cfg(all(exact_native, exact_scene_admission))]
 use std::collections::{BTreeSet, HashMap};
 
+/// Mark the projected bars again when the room that a page leaves for one can differ.
+#[cfg(feature = "material-tabs")]
+pub(crate) fn tab_changes(
+    rev: &exact_scene::Revision,
+    snapshot: &Snapshot,
+    mut mark: impl FnMut(u32, u8),
+) {
+    // A removed page uncovers another one, and padding can change only the scroll extent.
+    let same = rev.nodes.is_empty() && rev.tab_bars.is_empty() && rev.entries.is_empty();
+    if same && rev.scroll_extents.is_empty() && rev.removals.is_empty() {
+        return;
+    }
+    for (bar, _) in snapshot.rows::<exact_scene::TabBar>().values() {
+        mark(bar.node, crate::delta::MASK_GEOM);
+    }
+}
+
+#[cfg(feature = "material-tabs")]
+pub(crate) fn tab_flags(
+    engine: &crate::core_engine::CoreEngine,
+    snapshot: &Snapshot,
+    id: u32,
+    flags: u32,
+) -> u32 {
+    if !crate::core_engine::TABS {
+        return flags;
+    }
+    let Some((bar, _)) = snapshot.row::<exact_scene::TabBar>(id) else {
+        return flags;
+    };
+    if bar.hidden != 0 || bar.accessory != 0 {
+        return flags;
+    }
+    match engine.tab_bar_slot(bar) {
+        Some(true) => flags | crate::FLAG_TAB_BAR | crate::FLAG_TAB_SLOT,
+        Some(false) => flags | crate::FLAG_TAB_BAR,
+        None => flags,
+    }
+}
+
 #[cfg(exact_scene_admission)]
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) struct ScopeKey {
@@ -308,6 +348,10 @@ pub(crate) fn apply_paint_fallbacks(
             }
         }
     }
+    #[cfg(exact_dynamic_colours)]
+    if face.is_some_and(|f| f.style == 6) && *borders == [0.; 4] {
+        *borders = [1.; 4];
+    }
     if let Some(face) = face.filter(|_| *radii == [0.; 4]) {
         let r = if (face.flags & (1 << 5)) != 0 {
             face.corner_radius
@@ -317,6 +361,8 @@ pub(crate) fn apply_paint_fallbacks(
                 3 => 8.0,
                 4 => 12.0,
                 5 => node.width.min(node.height) * 0.5,
+                #[cfg(exact_dynamic_colours)]
+                _ if matches!(face.style, 2..=4 | 6..=8) => node.width.min(node.height) * 0.5,
                 _ if matches!(face.style, 9..=12) => 8.0,
                 _ => 0.0,
             }

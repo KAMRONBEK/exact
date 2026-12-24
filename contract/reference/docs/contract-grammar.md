@@ -86,7 +86,7 @@ others are called as functions.
 | `t("key", name=value, …)` | Looks up text using the launch locale on iOS, Android, macOS and Linux, and the browser's language on the web. | `t("greeting", name=user.name)` is the `greeting` string of the app's locale with `{name}` filled |
 | `frame(id)` | `Geometry`, actions only; last layout where the viewer sees it, as `getBoundingClientRect`: in the viewport, every scroll offset and transform applied | `frame("card").height`, in an action, is the card's height as drawn |
 | `rangeFrame(id, start, end)` | `Geometry` (actions only). The web host reads `start` and `end` as UTF-16 offsets in a text control such as a `textarea` and returns the range's bounding rectangle. Equal offsets give the caret's rectangle. A missing control or a range past the text sets `unavailable`. Browsers without `createValueRange` measure a temporary text node and set `provisional`. | `rangeFrame("composer", caret, caret)`, in an action, is where a mention popover goes |
-| `measure("id")` | `Geometry`, actions only; literal id, the border box as if `height` were `auto`, other styles kept (padding, border, `min-height`, `max-height`, insets): 0 for a bare box whose children are all absolutely positioned (a navigation root); `frame` is the laid-out box | `measure("note").height`, in an action, is the note's natural height |
+| `measure("id")` | `Geometry`, actions only; literal id, the border box as if `height` were `auto`, other styles kept (padding, border, `min-height`, `max-height`, insets): 0 for a bare box whose children are all absolutely positioned (a navigation root). The web measures this natural height. The other hosts and `exact test` give the height the element has now, as `frame` does | `measure("note").height`, in an action, is the note's natural height on the web |
 | `elementFromPoint(x, y)` | `option<string>`, actions only; the `id` of the front-most of `frame`'s boxes at the viewport point, or of its nearest ancestor with one (DOM's `elementFromPoint(x, y)?.closest("[id]")?.id`): a box reaches as far as its `-exact-hit-slop`, ancestors' overflow clips apply, `pointer-events: none` and hidden boxes are passed over. The front modal's host-reported backdrop also hits where it accepts input, beneath later top-layer content | `elementFromPoint(x, y)`, in a pointer action, is `some("card-3")` over that card |
 | `elementsFromPoint(x, y)` | `string[]`, actions only; own ids of every hit box, including hit ancestors, front to back; id-less boxes skipped, with `elementFromPoint`'s clips, transforms and skips. The front modal's host-reported backdrop includes its own id once where it accepts input, beneath later top-layer content | `elementsFromPoint(e.clientX, e.clientY)` sees through an Inspect overlay |
 | `querySelectorAll(selector)` | `string[]`, actions only; only `[data-word~="value"]` for a declared `data-*` word; own ids of mounted, displayed, non-inert matches in tree order, excluding covered routes and unselected tabs; any other dynamic selector gives `[]` | `querySelectorAll("[data-paint~=\"accent\"]")` lists the accent nodes |
@@ -155,7 +155,7 @@ Compiler intrinsics and special forms additionally include:
 | `path("route", args…)` | Checked encoded route location | `path("item", "7")` is `"/item/7"` |
 | `empty(field=value, …)` | Resource placeholder's zero record with overrides | `resource days = loadDays() as shape Days else empty()` shows `Days`' zero until the answer |
 | `some(expr)` | Construct an option | `some(3)` is an `option<number>` holding 3 |
-| `DeclaredShape(field=value, …)` | Construct a record | `Day(key="mon", ml=0)` is a `Day` |
+| `DeclaredShape(field=value, …)` | Construct a record. Omitted fields take their declared defaults, such as `ml: number = 0`. | `Day(key="mon", ml=0)` is a `Day` |
 | `base with { field: value, … }` | Update a record | `d with { ml: d.ml + 250 }` is `d` with `ml` changed |
 | `pendingMore(feed)` | Boolean. A resource with `pages` is loading a page after the first. `pending` covers the first page. | `pendingMore(feed)` is `true` from `more feed` until its reply |
 | `failedMore(feed)` | Boolean. The request for a page after the first failed. Earlier pages stay. `retry` asks for the page again. | `failedMore(feed)` is `true` once the second page fails |
@@ -177,7 +177,15 @@ On a status outside 200–299, Exact reads only the JSON object's own top-level
 members. A nonempty string in `reason` wins. Otherwise Exact tries the named
 field. A nonempty string supplies both `code` and `reason`. If neither qualifies,
 `code` is `"error"` and `reason` is `""`. Only successful replies use the
-`pointer` and result shape. Without a domain code, `failure(x).code` uses one of the six
+`pointer` and result shape.
+
+For a `graphql` source, a nonempty `errors` list in a 2xx reply is a failure
+even if the reply includes `data`. Exact reads the first error's
+`extensions.code`, then `extensions.errorCode`. The first nonempty string
+supplies both `code` and `reason`. If neither qualifies, `code` is `"error"`
+and `reason` is `""`.
+
+Without a domain code, `failure(x).code` uses one of the six
 [infrastructure codes](../../../data/seam/src/failure.rs) below.
 
 | Code | When |
@@ -234,8 +242,16 @@ indent one member per line. The first member on a line may take a leading `|`.
 `Router`, `Tab`, `Entry`, `Params`, and `SharedFiles` are introduced by routes. The compiler
 also declares `Geometry` (geometry reads), `Failure` (`failure(x)`'s
 `{ code: string, message: string, reason: string }`), `MarkdownSelection` (the `select`
-payload) and `Picked` (a file input's `change` payload). None of these is
-constructible. The actual sources are [`format.json`](../../../plan/tables/format.json),
+payload). Apps cannot construct these records.
+
+The `change` action of a file input receives a `Picked[]`. To pass a photo to
+an action that takes one `Picked`, supply all seven fields, as in
+`Picked(path="app:/tmp/a.jpg", name="a.jpg", type="image/jpeg", size=10, width=none, height=none, duration=none)`.
+Use `none` for unknown measurements. Building or updating a `Picked` record
+does not read the file or grant access to it. An action can share the name
+`Picked` and take positional arguments. A `fn` must have a different name.
+
+The actual sources are [`format.json`](../../../plan/tables/format.json),
 [`engine/stdlib`](../../../engine/stdlib/src/lib.rs),
 [`engine/core-eval`](../../../engine/core-eval/src/calls.rs), and the compiler's type/lowering
 modules. A function available in JavaScript, CSS, Swift, or a data module does
@@ -247,10 +263,12 @@ The Contract compiler accepts every function in the table above, while individua
 Exact 3 runtimes do not yet execute all of them:
 
 - **Native core evaluator (`engine/core-eval/` and `engine/core-plan/`):**
-  `rangeFrame`, `elementFromPoint`, `elementsFromPoint`, `querySelectorAll`,
-  and `sharedFiles` are not yet wired into the core evaluator; geometry hooks
-  currently implement `frame` and `measure` only, and `formatTime`, `formatDate`,
-  `formatNumber`, and `formatDay` currently accept the default `en-US` locale only.
+  `elementFromPoint`, `elementsFromPoint`, `querySelectorAll` and `sharedFiles`
+  are not yet wired into the core evaluator. `rangeFrame` answers on macOS only,
+  for the current selection. `frame` and `measure` answer on every host.
+  `formatTime`, `formatDate`, `formatNumber` and `formatDay` use the selected
+  table on macOS. Other native targets accept only the default `en-US` format
+  locale.
 - **Static web compiler (`web/`)** — For expressions that run in the browser,
   the compiler refuses `sin`, `cos`, `depth`, `params`,
   `formatDecimal`, `calendarDiff`, `elementFromPoint`,
@@ -261,8 +279,11 @@ Exact 3 runtimes do not yet execute all of them:
 
 ### Formatting by locale
 
-`exactTime().resolvedLocale` names the strings table that `t` reads. All five
-`exact check` targets reject `setLocale` for switching languages at runtime.
+`exactTime().resolvedLocale` names the strings table that `t` reads. On macOS,
+`setLocale("de-AT")` chooses the first available table among `de-AT`, `de` and
+the base table for the current session. The switch takes effect when the
+action commits. Use `setLocale("")` to resume following the system language.
+Other targets reject `setLocale`.
 
 The compiler prepares locale data for `formatTime`, `formatDate`, `formatDay` and
 `formatNumber` (ICU 78.1, CLDR 48). The runtime limits above still apply.
@@ -297,8 +318,8 @@ plan; a host carries none.
 | `collection name: Shape key field origin` | Declares rows of one shape with a `string` key field. The declaration can also put `key field` on an indented line after `collection name: Shape`. |
 | Row fields | Each field of the shape is a `string`, `number` or `bool`, or a string `enum` or `Id` carried as one; any other field is refused where it is declared (`type-collection-field`). |
 | `order (field)`, `order (field asc)`, `order (field desc)` | Orders an origin by one required `string` or `number` field. Omitting the direction means ascending. Ties use the primary key ascending. Omitting the clause uses the primary key ascending. |
-| `write name.add(Shape(…))` | In an action, give every field except the generated key. |
-| `write name.put(Shape(…))` | In an action, give every field, including the key. |
+| `write name.add(Shape(…))` | In an action, omit the generated key and supply each field that has no default. |
+| `write name.put(Shape(…))` | In an action, supply the key and each field that has no default. |
 | `write name.set(key, field=value, …)` | In an action, give the row's string key, then one or more of its other fields. The named fields change and the others stay; an absent row is refused, *missing*. A key does not change: remove the row and write it again. The key and values are evaluated in the shape's field order, as a record literal's are, whatever order they are written in. |
 | `write name.remove(key)` | In an action, give one string key. |
 | `write result = name.put(Shape(…))` | Bind a distinct name to this write. Read it with `pending(result)`, `failed(result)` or `failure(result)`. The same prefix names an `add`, `set` or `remove` result. |
@@ -371,6 +392,24 @@ prefix and method. You can change `answer`, `fail` and `prefer` between steps.
 
 ### Input, time and device steps
 
+Use `burst` when the next input must reach the app before a reply. Indent one or
+more plain taps, edits or key presses. Each runs in its own turn and sees the
+previous turn’s writes and focus changes. The test holds replies, including
+fixture failures, until the last input commits. It then waits for data once.
+A request assertion after the block sees requests from the whole block.
+
+```contract-test
+test "The first key after leaving search moves the selection"
+  type "search" "abc"
+  burst
+    type "search" key "Escape"
+    type "list" key "j"
+  expect state selected == 1
+```
+
+Here the search field starts with focus. Its Escape handler moves focus to the
+list. If the list still lacks focus when `j` arrives, the key step fails.
+
 | Form | Rule | Example |
 | --- | --- | --- |
 | `tap "<id>" [contextmenu] [expect refusal]` | Presses the control, or opens its context menu. With no such `testId`, a press takes the one control with that accessible name. A disabled control or a refused action fails the step, or passes it with `expect refusal`. | `tap "save" expect refusal` |
@@ -378,11 +417,14 @@ prefix and method. You can change `answer`, `fail` and `prefer` between steps.
 | `tap "@browser" dismissed` | Answers the one `openBrowser` call that is waiting with the action `"dismissed"`. In a test with this step, such a call waits if the source takes one string and returns `type BrowserResult = { action: string }`. | `tap "@browser" dismissed` |
 | `scroll "<id>"` | Scrolls the views around the node until it shows, without pressing it. A missing or hidden node fails the step. | `scroll "older"` |
 | `type "<id>" "<text>" [append] [expect refusal]` | Replaces the control's value, or adds to its end. | `type "draft" " and bread" append expect refusal` |
+| `type "<id>" key "<key>"` | Runs the focused control’s own `keydown` handler once. Use a key of 1 to 256 UTF-8 bytes. Password fields require a keyboard host. Enter has the separate submission rule below. | `type "list" key "j"` |
 | `type "<id>" key "Enter"` | Submits the field. | `type "draft" key "Enter"` |
 | `type "<id>" paste "<text>"` | Pastes the text into the field. | `type "draft" paste "Soup"` |
 | `pick "<id>" "<path>"…`, `pick "<id>" cancel` | Chooses JPEG or PNG files under the test file's directory for a file input, or cancels its picker. | `pick "photo" "photo.jpg"` |
 | `back` | Closes the top dialog or sheet, or returns from a pushed route. | `back` |
 | `reload` | Restarts the app at the URL the test launched with, on the same storage, date, viewport and preferences. | `reload` |
+| `defer send SLOT` | Keeps replies to the named mutation pending. The source still runs. Other slots can use the same source. Advancing the clock leaves the replies pending. | `defer send saved` |
+| `release send SLOT` | Ends the deferral and delivers live replies in the order they became ready. A reload drops both the deferral and its replies. | `release send saved` |
 | `clock data` | Lands the replies that are ready. | `clock data` |
 | `clock settle` | Lands replies and runs the work due within a millisecond, up to 16 rounds. | `clock settle` |
 | `clock +MS` | Moves the clock forward, firing the timers on the way. | `clock +5000` |
@@ -429,8 +471,8 @@ field is present, and cannot compare or print the value.
 ### Steps that need a host
 
 These forms parse, but none of the three commands runs them. `exact test` reports a
-test as `unknown` before launch if it has an `on` list, a gesture listed below or a key
-step other than a single `key "Enter"`. The other forms below fail when the test reaches
+test as `unknown` before launch if it has an `on` list, a gesture listed below or a
+held key or key phase. The other forms below fail when the test reaches
 them. Both `exact verify` and `exact test web` report unsupported steps as `unknown`.
 
 Each `tap` below except `drag`, `dragenter`, `drop` and `midi` can end with `expect refusal`.
@@ -451,7 +493,7 @@ Each `tap` below except `drag`, `dragenter`, `drop` and `midi` can end with `exp
 | `tap "<id>" dragenter OFFER…`, `tap "<id>" drop OFFER… [refused]` | Holds an offer over the node, or drops it there. An offer is `text "<text>"`, `url "<url>"`, `file "<path>"` or `item "<type>" "<data>"`. | `tap "inbox" drop file "note.txt" text "Soup"` |
 | `tap "<id>" drag DX DY [OPTION]… [then DX DY [OPTION]…]…` | A drag of two to eight moves, or one with `mouse`, `into keyboard` or `during`. | `tap "card" drag 0 120 press 500 over 300 then 40 0 hold 100` |
 | `tap "<id>" drag to "<id>" [at X Y] [OPTION]…` | Drags to the middle of another node, or to a point from its top left. | `tap "card" drag to "bin" at 10 10 mouse` |
-| `type "<id>" key "<key>" [down]`, `type "<id>" key "<key>" up`, `type "<id>" key "<key>" for MS` | Presses a key by its web name, only one half of the press, or holds it. | `type "game" key "ArrowLeft" for 200` |
+| `type "<id>" key "<key>" down`, `type "<id>" key "<key>" up`, `type "<id>" key "<key>" for MS` | Sends one half of a key press or holds the key. | `type "game" key "ArrowLeft" for 200` |
 | `type "<id>" copy`, `type "<id>" cut` | Copies or cuts at the node. | `type "draft" copy` |
 | `clock MS` | Moves the clock to this reading. | `clock 5000` |
 | `clock held [RESOURCE]… [BOUND]` | Waits in real time for the replies to held requests, 20 s unless a bound in `s` or `ms` follows. | `clock held meals 5s` |

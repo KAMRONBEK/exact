@@ -240,7 +240,6 @@ struct DateKey {
     locale: String,
     date_style: Option<StyleLength>,
     time_style: Option<StyleLength>,
-    has_tz: bool,
     components: DateComponents,
 }
 
@@ -626,27 +625,21 @@ impl IntlCatalogue {
         locale_tag: &str,
         options: &DateTimeOptions,
     ) -> Result<&CachedDateTimeFmt, String> {
-        let has_tz = options.time_zone.is_some() && options.time_style.is_some();
-        let raw_hash = hash_date_key(locale_tag, options, has_tz);
-        if let Some(idx) = self.datetimes.find(raw_hash, |k| {
-            k.locale == locale_tag
-                && k.date_style == options.date_style
-                && k.time_style == options.time_style
-                && k.has_tz == has_tz
-                && k.components == options.components
-        }) {
+        let lookup = |hash, tag: &str| {
+            self.datetimes.find(hash, |k| {
+                k.locale == tag
+                    && k.date_style == options.date_style
+                    && k.time_style == options.time_style
+                    && k.components == options.components
+            })
+        };
+        if let Some(idx) = lookup(hash_date_key(locale_tag, options), locale_tag) {
             return Ok(&self.datetimes.entries[idx].1);
         }
         let (canonical_locale, locale) = canonicalize_locale_for_cache(locale_tag, true)?;
         let canonical_str = canonical_locale.as_str();
-        let hash = hash_date_key(canonical_str, options, has_tz);
-        if let Some(idx) = self.datetimes.find(hash, |k| {
-            k.locale == canonical_str
-                && k.date_style == options.date_style
-                && k.time_style == options.time_style
-                && k.has_tz == has_tz
-                && k.components == options.components
-        }) {
+        let hash = hash_date_key(canonical_str, options);
+        if let Some(idx) = lookup(hash, canonical_str) {
             return Ok(&self.datetimes.entries[idx].1);
         }
         let source = FormatterData {
@@ -681,7 +674,6 @@ impl IntlCatalogue {
             date_style: options.date_style,
             time_style: options.time_style,
             components: options.components,
-            has_tz,
         };
         let idx = self
             .datetimes

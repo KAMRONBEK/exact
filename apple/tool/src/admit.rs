@@ -63,6 +63,8 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("value.style.background_image", r#"Use a literal linear gradient on a view, as in background-image="linear-gradient(white, black)"."#),
         ("value.style.field_sizing", "use literal `field-sizing=\"content\"` on a textarea with `value` and an `input` handler that updates it, or use fixed sizing"),
         ("value.style.resize", "use literal `resize=\"none\"` on a textarea or omit `resize` to leave sizing to layout"),
+        ("value.style.scroll_behavior", r#"On iOS, set `scroll-behavior` to the literal "auto" or "smooth" on a `scroll`."#),
+        ("style.scroll_behavior", "Omit `scroll-behavior` on this host. Use `scrollLeft` or `scrollTop` for an immediate update."),
         ("style.backdrop_filter", "use `backgroundMaterial=\"thin\"` (or `\"regular\"` / `\"thick\"` / `\"ultra-thin\"`) for a system material or its translucent fallback"),
         ("list.window-insets", "put padding and gap on the row wrapper inside the virtualized `<list>` rather than `padding`/`gap` directly on `<list>`"),
         ("handlers.event.intersect", "For paging, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. The action receives no visibility record. To read offsets, put `scroll=` on the scroller."),
@@ -352,6 +354,19 @@ pub fn check_ios_plan(
     if !standalone {
         check(exact_apple_stamp::classify::unlinked_wakelock(plan));
         check(exact_apple_stamp::classify::unlinked_orientationlock(plan));
+        if plan.modules.iter().any(|m| {
+            exact_module_schema::local::provider_interface(plan.str(m.package))
+                == exact_pkg_in_app_browser::PACKAGE_ID
+        }) {
+            refusals.push(app_error(
+                Some("modules.send".into()),
+                format!(
+                    "openBrowser from {} requires a standalone UIKit app",
+                    exact_pkg_in_app_browser::PACKAGE_ID
+                ),
+                Some("Use openBrowser without collections, Canvas drawers or worlds.".into()),
+            ));
+        }
     }
     if let Err(message) = audio(plan, &manifest.json, standalone) {
         refusals.push(app_error(
@@ -500,6 +515,20 @@ struct SceneAdmission {
     bar_menus: bool,
 }
 
+/// Whether the reader can scroll the box. A bound overflow can change to one that scrolls.
+fn scrolls(plan: &Plan, node: &NodesRow) -> bool {
+    use exact_core_plan::BindingKey as _;
+    use exact_schema::StyleId::{OverflowX, OverflowY};
+
+    NodeType::from_wire(node.node_type).is_some_and(NodeType::scrolls_by_default)
+        || exact_core_plan::node_bindings(plan, node).any(|b| {
+            (b.is_style(OverflowX) || b.is_style(OverflowY))
+                && !all_closed_words(plan, &b, |word| {
+                    matches!(word, "visible" | "hidden" | "clip")
+                })
+        })
+}
+
 fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
     use exact_plan::EventKind::{Pan, Pancancel, Panrelease};
 
@@ -532,6 +561,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
             ..Default::default()
         });
     }
+    let faded: Vec<_> = link::progressive_blur_bindings(plan).collect();
     for (idx, node) in plan.nodes.iter().enumerate() {
         let node_id = NodesId(idx as u32);
         let role_binding = last_prop(plan, &node, PropId::AccessibilityRole);
@@ -554,6 +584,17 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                 });
             }
         };
+        if faded
+            .iter()
+            .any(|&id| node.bindings.iter().any(|b| b == id))
+            && scrolls(plan, &node)
+        {
+            refuse(
+                "host.ios.progressive-blur".into(),
+                "UIKit would scroll a box's own `progressive-blur` away with its content".into(),
+                "Put the material on a box around the one that scrolls, or on one over it.",
+            );
+        }
         if !bridge && !node.handlers.is_empty() {
             let events = || node.handlers.iter().map(|id| plan.handler(id).event);
             let layout_pan = events().any(|event| event == Pan);

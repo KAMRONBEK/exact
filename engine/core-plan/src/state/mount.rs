@@ -81,9 +81,13 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32, const CARRY: bo
         shaper_hook,
     )?;
     core.set_layout_driver(driver);
-    let (order, marker) = translate::schedule(p, links.regions);
+    let (order, marker) = if links.mounts_scene() {
+        translate::schedule(p, links.regions)
+    } else {
+        Default::default()
+    };
     let stateful_flag = needs_session(p, used, links.opcodes);
-    if SELECT & crate::MOUNTED_STYLE != 0 {
+    if SELECT & crate::MOUNTED_STYLE != 0 && links.mounts_scene() {
         session.styles = crate::baked::mount_operands(&session.plan, links, stateful_flag);
         if let Some(paint) = session.styles.as_ref().and_then(|s| s.paint()) {
             if !p.theme.is_empty() && links.theme.is_some_and(|t| t.batch.is_some()) {
@@ -192,7 +196,9 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     let mutations = delivered::mutations::<DATA, SELECT>(p);
     let (root_order, dependent_joins) = crate::code::derive_order::<DATA, SELECT>(
         p,
-        DATA && links.data.is_some_and(|d| d.members)
+        DATA && links
+            .data
+            .is_some_and(|d| d.members != exact_core_data::Members::None)
             && used.get("resources.each").is_some_and(|&n| n > 1),
     )?;
     // Owned slots live in their instances. A settled derive defines one cell
@@ -245,6 +251,10 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         graph: Bindings::new(p.slots.len() + settled + resource_slots + mutations * 2),
         bodies: Bodies::new(lower),
         order_members: !dependent_joins.is_empty(),
+        visit_inputs: links
+            .data
+            .and_then(|d| d.visit_inputs)
+            .filter(|_| !p.visit_inputs.is_empty()),
         schedule: DATA && SELECT & crate::SCHEDULED != 0 && links.data.is_some_and(|d| d.schedule),
         geometry,
         data,
@@ -265,8 +275,16 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     // A slot initializer can read the locale before its row exists. The launch
     // sample is available here even when the plan has no host resources.
     let mut changes = BTreeMap::new();
+    #[cfg(exact_localized)]
+    {
+        state.locale = locale::Device::sample(p, host_facts.as_ref(), None);
+    }
     let (locale, _) = state.stage_host_facts::<DATA>(p, host_facts);
     if let Some((slot, table)) = locale {
+        #[cfg(exact_localized)]
+        if let Some((id, value)) = state.locale.as_ref().and_then(|d| d.format(p, table)) {
+            changes.insert(id.0 as usize, value);
+        }
         changes.insert(slot.0 as usize, Value::str(table));
     }
     if CARRY {

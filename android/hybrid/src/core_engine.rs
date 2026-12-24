@@ -44,9 +44,9 @@ pub fn check_colour_boot_admission(
     has_dynamic_colours: bool,
     has_colour_scopes: bool,
 ) -> Result<(), String> {
-    if !has_dynamic_colours && exact_core_link::plan_uses_colour_roles(plan) {
+    if !has_dynamic_colours && exact_core_link::plan_uses_android_palette(plan) {
         return Err(
-            "plan uses semantic colour roles or accent-color, which requires --cfg exact_dynamic_colours on android/hybrid"
+            "Android colour roles, accent-color, button faces and progress require --cfg exact_dynamic_colours on android/hybrid"
                 .into(),
         );
     }
@@ -130,6 +130,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android transforms require --cfg exact_native --cfg exact_transforms"
     } else if !(native && cfg!(exact_gradients)) && link::plan_uses_gradient(plan) {
         "Android linear backgrounds require --cfg exact_native --cfg exact_gradients"
+    } else if !(native && cfg!(exact_backdrop_blur)) && link::plan_uses_progressive_blur(plan) {
+        "Android progressive-blur requires --cfg exact_native --cfg exact_backdrop_blur"
     } else if !(native && cfg!(exact_hrefs)) && link::plan_uses_hrefs(plan) {
         "Android external links require --cfg exact_native --cfg exact_hrefs"
     } else if !(native && cfg!(exact_field_sizing)) && link::plan_uses_growing_textarea(plan) {

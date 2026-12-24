@@ -5,7 +5,10 @@ import kotlin.math.sin
 
 internal typealias ListLanding = () -> Pair<Float, Float>?
 
-internal class CanvasHitResult(private val rootOverride: Int = 0) : CanvasHitState() {
+internal class CanvasHitResult(
+    private val rootOverride: Int = 0,
+    private val wheel: Boolean = false,
+) : CanvasHitState() {
     var pressableId = 0
     var pressableGen = 0
     var pressableX = 0f
@@ -54,7 +57,7 @@ internal class CanvasHitResult(private val rootOverride: Int = 0) : CanvasHitSta
 
     // The hit unwinds from child to parent. An outer policy cannot revoke an inner pan.
     fun include(node: SceneNode) {
-        val touch = node.motion?.touch ?: 0
+        val touch = if (CANVAS_SCROLL && wheel) 0 else node.motion?.touch ?: 0
         axes = axes and when (touch) {
             1 -> 0
             2 -> ExactCanvasView.SCROLL_AXIS_X
@@ -110,7 +113,7 @@ internal class CanvasHitResult(private val rootOverride: Int = 0) : CanvasHitSta
         val valid = candidates.filterIndexed { i, _ -> scrollerAt(i, scene, axis) != null }
         if (valid.isEmpty()) return ExactCanvasView.ScrollAxisLock(0, ExactCanvasView.SCROLL_AXIS_NONE)
         val ids = IntArray(valid.size) { valid[it].id }
-        return ExactCanvasView.pickScrollAxisLock(scene, ids, ids[0], dx, dy)
+        return pickCanvasScrollAxisLock(scene, ids, ids[0], dx, dy)
     }
 
     fun gestureChain(): IntArray =
@@ -129,11 +132,12 @@ internal fun hitTestScene(
     nativeViewsEnabled: Boolean = EXACT_NATIVE_VIEWS_ENABLED && scene.trackNativeViews,
     hiddenReorderRowId: Int = 0,
     editorId: Int = 0,
+    wheel: Boolean = false,
 ): CanvasHitResult {
     // Android already tested the editor and its viewport clip in pixels.
     // Rounding or a layout transition can put that point outside the scene boxes.
     val fieldPath = if (editorId == 0) null else hashSetOf(editorId).also { scene.markAncestors(editorId, it) }
-    val result = CanvasHitResult(rootOverride = renderRootOverride)
+    val result = CanvasHitResult(rootOverride = renderRootOverride, wheel = wheel)
     val hasActiveModal = scene.hasActiveModalEntry()
     if (renderRootOverride != 0) {
         val root = scene.nodes[renderRootOverride]
@@ -200,7 +204,7 @@ private fun hitTestNode(
     hiddenReorderRowId: Int = 0,
     fieldPath: Set<Int>? = null,
 ): Boolean {
-    if (node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.opacity <= 0f ||
+    if ((NATIVE_CONTROLS && node.nativeControl) || node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.opacity <= 0f ||
         (EXACT_NATIVE_VIEWS_ENABLED && hiddenReorderRowId != 0 && node.id == hiddenReorderRowId)
     ) {
         return false

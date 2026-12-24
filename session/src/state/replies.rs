@@ -2,6 +2,18 @@
 use super::*;
 use crate::test_faults::{Faults, Hit, Release, Table};
 
+#[derive(Default)]
+pub(super) struct Deferred {
+    pub(super) burst: bool,
+    pub(super) collected: bool,
+    replies: Vec<Pending>,
+}
+
+enum Pending {
+    Carrier(CapabilityInfo, Reply),
+    Fixture(CapabilityInfo, Reply),
+}
+
 impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     pub(super) fn answer_report(
         &mut self,
@@ -37,6 +49,16 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     }
 
     pub(super) fn land(&mut self, ticket: Ticket, held: E::Capability, reply: Reply) -> Verdict {
+        if self.test_work.is_some() && self.test_live(ticket) {
+            let work = &self.books.held[&ticket].1;
+            if let Some(ready) = self.sends.replies(&work.target) {
+                if ready.iter().any(|(cap, _)| cap.ticket == ticket) {
+                    return Verdict::Consumed;
+                }
+                ready.push((work.capability.clone(), reply));
+                return Verdict::Delayed;
+            }
+        }
         let mut saved = None;
         let landed = self
             .engine
@@ -61,7 +83,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     }
 
     pub fn enable_test_work(&mut self, table: &Table) {
-        self.deferred = table.before_data.then(Vec::new);
+        self.deferred = table.before_data.then(Deferred::default);
         self.pending_failures = table.watch_failures.then(|| Ok(Vec::new()));
         self.test_work = Some(std::mem::take(&mut self.work));
     }
@@ -73,8 +95,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             let mut table = faults.lock();
             let ticket = work.capability.ticket;
             if self.test_live(ticket) {
-                served |= table.deliver(Release::Fetch(&work), |reply| {
-                    self.test_delivery(ticket, reply)
+                served |= table.deliver(Release::Fetch(&work), |reply, fixture| {
+                    self.test_delivery(ticket, reply, fixture)
                 });
             } else {
                 table.cancelled(&work);
@@ -117,6 +139,36 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         plan.mutations.iter().any(|m| plan.str(m.name) == target) && self.browsers.insert(ticket)
     }
 
+    pub(super) fn test_schedule(&self) -> Result<api::TestSchedule, String> {
+        self.require_test()?;
+        Ok(api::TestSchedule {
+            next: self.engine.read_engine().deadline(),
+            held_sends: self.sends.counts(),
+        })
+    }
+
+    pub(super) fn test_send(&mut self, slot: String, defer: bool) -> Result<(), String> {
+        let plan = self.engine.read_engine().plan();
+        if !plan.mutations.iter().any(|m| plan.str(m.name) == slot) {
+            return Err(format!(
+                "Unknown mutation `{slot}`. Use the slot named by `send`."
+            ));
+        }
+        if defer {
+            return self.sends.defer(slot);
+        }
+        // A continuation can cancel another reply or start a queued send.
+        for (capability, reply) in self.sends.release(&slot)? {
+            if self.test_live(capability.ticket) {
+                let verdict = self.answer(capability, reply);
+                if !verdict.delivered() {
+                    return Err(format!("Could not release send {slot} ({verdict:?})"));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn dismiss_browser(&mut self) -> Verdict {
         let mut live = self.browsers.intersection(&self.books.outstanding);
         let Some(&ticket) = live.next() else {
@@ -135,11 +187,11 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
 
     pub fn waiting_for_calls(&self) -> bool {
         self.deferred.is_none()
-            && self
-                .books
-                .outstanding
-                .iter()
-                .any(|t| self.books.is_call(t) && !self.browsers.contains(t))
+            && self.books.outstanding.iter().any(|t| {
+                self.books.is_call(t)
+                    && !self.browsers.contains(t)
+                    && !self.sends.holds(&self.books.held[t].1)
+            })
     }
 
     /// Deliver only to the verified release the carrier was asked for.
@@ -165,11 +217,12 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             return false;
         }
         if let Some(pending) = &mut self.deferred {
-            pending.push((seen.capability.clone(), reply));
+            pending
+                .replies
+                .push(Pending::Carrier(seen.capability.clone(), reply));
             return false;
         }
-        self.land(ticket, capability.clone(), reply);
-        true
+        self.land(ticket, capability.clone(), reply) != Verdict::Delayed
     }
 
     pub fn release_data(&mut self, until: &Until, faults: &Faults) {
@@ -178,25 +231,47 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Until::TestState { .. } if self.deferred.is_some() && self.holds(until).is_err() => {}
             _ => return,
         }
-        for (capability, reply) in self.deferred.take().unwrap_or_default() {
-            let ticket = capability.ticket;
-            if self.books.is_call(&ticket) {
-                self.called(capability.generation, ticket, reply);
-            } else if self.test_live(ticket) {
-                let mut table = faults.lock();
-                match self.inject(capability, reply.clone()) {
-                    Ok(work) => table.hits.push(Hit { work, reply }),
-                    Err(why) => table.error(why),
+        let Some(held) = self.deferred.take() else {
+            return;
+        };
+        for pending in held.replies {
+            match pending {
+                Pending::Carrier(cap, reply) => {
+                    self.called(cap.generation, cap.ticket, reply);
                 }
+                Pending::Fixture(cap, reply) if self.test_live(cap.ticket) => {
+                    let mut table = faults.lock();
+                    match self.inject(cap, reply.clone()) {
+                        Ok(work) => table.hits.push(Hit { work, reply }),
+                        Err(why) => table.error(why),
+                    }
+                }
+                Pending::Fixture(..) => {}
             }
+        }
+        if held.collected {
+            self.collected();
         }
     }
 
-    pub fn test_delivery(&mut self, ticket: Ticket, reply: Reply) -> Result<Option<Seen>, String> {
+    pub fn test_delivery(
+        &mut self,
+        ticket: Ticket,
+        reply: Reply,
+        fixture: bool,
+    ) -> Result<Option<Seen>, String> {
         let capability = self.books.held[&ticket].1.capability.clone();
-        // Explicit faults apply at release, even when the test holds ordinary replies.
-        if let (Some(pending), Reply::Response { .. }) = (&mut self.deferred, &reply) {
-            pending.push((capability, reply));
+        // Only a burst holds explicit faults and synchronous module replies.
+        if let Some(held) = self
+            .deferred
+            .as_mut()
+            .filter(|d| d.burst || matches!(reply, Reply::Response { .. }))
+        {
+            held.replies.push(if fixture {
+                Pending::Fixture(capability, reply)
+            } else {
+                Pending::Carrier(capability, reply)
+            });
             return Ok(None);
         }
         self.inject(capability, reply).map(Some)
@@ -205,7 +280,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     fn inject(&mut self, capability: CapabilityInfo, reply: Reply) -> Result<Seen, String> {
         let ticket = capability.ticket;
         let verdict = self.answer(capability, reply);
-        if verdict.delivered() {
+        if verdict.delivered() || verdict == Verdict::Delayed {
             Ok(self.books.held[&ticket].1.clone())
         } else {
             Err(format!("the door refused the test reply: {verdict:?}"))

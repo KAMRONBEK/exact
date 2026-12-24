@@ -124,6 +124,23 @@ pub fn plan_uses_material(p: &Plan) -> bool {
     })
 }
 
+/// The bindings that can set `backgroundMaterial="progressive-blur"`. A binding whose words cannot be
+/// listed counts only in a plan that holds this one.
+pub fn progressive_blur_bindings(p: &Plan) -> impl Iterator<Item = exact_plan::BindingsId> + '_ {
+    let named = p.strings.iter().any(|s| s == "progressive-blur");
+    (0..).zip(p.bindings.iter()).filter_map(move |(id, b)| {
+        let blurs = named
+            && b.is_prop(PropId::BackgroundMaterial)
+            && word_binding_active(p, &b, |w| w == "progressive-blur");
+        blurs.then_some(exact_plan::BindingsId(id))
+    })
+}
+
+/// Only an app that names the material links the code that draws it (P9).
+pub fn plan_uses_progressive_blur(p: &Plan) -> bool {
+    progressive_blur_bindings(p).next().is_some()
+}
+
 /// Whether `p` declares any glass `buttonStyle` (`glass`, `prominent-glass`, `clear-glass`,
 /// `prominent-clear-glass`), used by hosts that back glass buttons with a backdrop view.
 pub fn plan_uses_glass_button(p: &Plan) -> bool {
@@ -146,6 +163,27 @@ pub fn plan_uses_button_face(p: &Plan) -> bool {
             exact_kernel_style::generated::button_style(name).is_some()
         })
     })
+}
+
+pub fn plan_uses_android_progress(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| {
+        n.node_type == NodeType::Control as u8
+            && node_bindings(p, &n)
+                .any(|b| b.is_prop(PropId::Type) && b.direct_text(p) == Some("progress"))
+    })
+}
+
+/// Native control defaults read the same palette as authored colour roles.
+pub fn plan_uses_android_palette(p: &Plan) -> bool {
+    plan_uses_colour_roles(p)
+        || plan_uses_android_progress(p)
+        || p.bindings.iter().any(|b| {
+            b.is_prop(PropId::ButtonStyle)
+                && word_binding_active(p, &b, |name| {
+                    exact_kernel_style::generated::button_style(name)
+                        .is_some_and(|style| matches!(style.look, "fill" | "soft" | "ua"))
+                })
+        })
 }
 
 /// A clip and its corners must belong to the same node. A bound overflow can change at runtime.

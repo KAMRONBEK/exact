@@ -1,5 +1,86 @@
 use super::{finding, finding_sites, run};
 
+fn diagnostic_sites<'a>(out: &'a super::Envelope, name: &str) -> Vec<(&'a str, usize)> {
+    let error = out
+        .findings
+        .iter()
+        .find(|f| f.message.contains(name))
+        .unwrap_or_else(|| panic!("missing {name}: {:?}", out.findings));
+    error
+        .range
+        .iter()
+        .chain(error.related.iter().map(|r| &r.range))
+        .map(|r| (r.file.as_str(), r.line))
+        .collect()
+}
+
+#[test]
+fn ios_reports_repeated_filter_elements_alongside_other_host_limits() {
+    let source = br#"component App:
+  state clicks = 0
+  action count(event: MouseEvent):
+    clicks = event.detail
+  view:
+    column:
+      button "Count" press=count
+      dialog:
+        ::backdrop:
+          background-color="red"
+        svg:
+          filter id="shadow":
+            feOffset dy=clicks
+            feOffset dy=2
+"#;
+    let (out, _) = run("exact check ios", &[("app.contract", source)]);
+    assert_eq!(
+        diagnostic_sites(&out, "`feOffset`"),
+        [("app.contract", 13), ("app.contract", 14)]
+    );
+    assert_eq!(diagnostic_sites(&out, "::backdrop"), [("app.contract", 10)]);
+    assert_eq!(
+        diagnostic_sites(&out, "MouseEvent.detail"),
+        [("app.contract", 4)]
+    );
+}
+
+#[test]
+fn native_checks_locate_filter_elements_across_imports() {
+    let entry = br#"use Panel from "./Panel.contract"
+component App:
+  view:
+    column:
+      svg:
+        filter id="shape":
+          feOffset dy=1
+      Panel()
+"#;
+    let panel = r#"component Panel:
+  view:
+    svg:
+      filter id="shade":
+        feOffset dy=2
+"#;
+    for (prefix, sites) in [
+        ("", [("Panel.contract", 4), ("app.contract", 6)]),
+        ("\n\n\n", [("app.contract", 6), ("Panel.contract", 7)]),
+    ] {
+        let imported = format!("{prefix}{panel}");
+        let files: super::Files = &[
+            ("app.contract", entry),
+            ("Panel.contract", imported.as_bytes()),
+        ];
+        for host in ["ios", "android", "macos", "linux"] {
+            let (out, _) = run(&format!("exact check {host}"), files);
+            assert_eq!(diagnostic_sites(&out, "`filter`"), sites, "{host}");
+            assert_eq!(
+                diagnostic_sites(&out, "`feOffset`"),
+                sites.map(|(file, line)| (file, line + 1)),
+                "{host}"
+            );
+        }
+    }
+}
+
 const ACCOUNT_MANIFEST: &[u8] = include_bytes!("../../../contract/tests/fixtures/account/app.json");
 
 fn account_filter() -> String {
@@ -198,6 +279,48 @@ fn ios_distinguishes_an_invalid_filter_from_an_unsupported_surface() {
         assert!(error.message.contains(cause), "{error:?}");
         let advice = error.expected.as_deref().unwrap();
         assert!(advice.contains(hint) && !advice.contains(wrong), "{advice}");
+    }
+}
+
+#[test]
+fn ios_explains_where_to_put_a_blurred_box_margin() {
+    let source = "component App:\n  view:\n    column margin-top=5 filter=\"blur(3px)\"\n";
+    let out = run("exact check ios", &[("app.contract", source.as_bytes())]).0;
+    let error = finding(&out, "value.style.filter").unwrap();
+    assert!(error.message.contains("parent"), "{error:?}");
+}
+
+#[test]
+fn native_targets_report_each_unlinked_gap_at_its_authored_span() {
+    let source = r#"component App:
+  state n = 0
+  view:
+    column gap=(n == 0 ? "24px" : `calc(10vw + ${n}px)`):
+      row row-gap=`calc(10vw + ${n}px)`
+"#;
+    let repaired = source.replace("`calc(10vw + ${n}px)`", "`${n}px`");
+    for command in [
+        "exact check ios",
+        "exact check android",
+        "exact check macos",
+        "exact build ios --release --plan",
+        "exact build android --release --plan",
+    ] {
+        let errors = run(command, &[("app.contract", source.as_bytes())])
+            .0
+            .findings;
+        assert_eq!(errors.len(), 2, "{command}: {errors:?}");
+        for (error, name) in errors.iter().zip(["gap", "row-gap"]) {
+            assert!(error.message.contains(" for column-gap, row-gap.") || name == "row-gap");
+            let range = error.range.as_ref().unwrap();
+            assert_eq!(&source[range.start..range.end], name);
+            assert_eq!(error.actual.as_deref(), Some("style-binding.computed"));
+            assert!(error.expected.as_ref().unwrap().contains("pixel"));
+        }
+        if command.starts_with("exact check") {
+            let (outcome, ..) = run(command, &[("app.contract", repaired.as_bytes())]);
+            assert_eq!(outcome.exit_code, 0, "{command}");
+        }
     }
 }
 
@@ -1080,6 +1203,80 @@ test "absent":
 }
 
 #[test]
+fn scroll_behavior_refusals_name_the_declaration_and_repair() {
+    let source = r#"component App:
+  view:
+    scroll height=100 scroll-behavior="smooth":
+      text "Today"
+"#;
+    for host in ["macos", "android"] {
+        let (report, _) = run(
+            &format!("exact check {host}"),
+            &[("app.contract", source.as_bytes())],
+        );
+        let error = finding(&report, "style.scroll_behavior").unwrap();
+        let range = error.range.as_ref().unwrap();
+        assert_eq!(&source[range.start..range.end], "scroll-behavior");
+        assert!(error
+            .expected
+            .as_deref()
+            .unwrap()
+            .contains("Omit `scroll-behavior`"));
+    }
+}
+
+#[test]
+fn source_link_returns_a_browser_result_on_supported_hosts() {
+    let entry =
+        include_bytes!("../../../modules/packages/in-app-browser/tests/reader/app.contract");
+    let manifest = include_bytes!("../../../modules/packages/in-app-browser/tests/reader/app.json");
+    let files = [("app.json", &manifest[..]), ("app.contract", &entry[..])];
+    for op in [
+        "exact check ios",
+        "exact check android",
+        "exact check macos",
+        "exact check web",
+    ] {
+        let (out, _) = run(op, &files);
+        assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
+    }
+    let tests =
+        include_bytes!("../../../modules/packages/in-app-browser/tests/reader/app.test.contract");
+    let (out, _) = run(
+        "exact test",
+        &[files[0], files[1], ("app.test.contract", tests)],
+    );
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let (out, _) = run("exact check linux", &files);
+    assert!(
+        finding(&out, "[contract-module-target-unsupported]").is_some(),
+        "{:?}",
+        out.findings
+    );
+    let collection = String::from_utf8_lossy(entry).replace(
+        "component App:",
+        "type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (title desc)
+component App:",
+    ) + "      list virtualized=true height=384 estimated-item-height=48:
+        for n in notes:
+          text n.title
+";
+    let (out, _) = run(
+        "exact check macos",
+        &[files[0], ("app.contract", collection.as_bytes())],
+    );
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.message.contains("openBrowser") && f.message.contains("collections")),
+        "{:?}",
+        out.findings
+    );
+}
+
+#[test]
 fn compositionend_requires_an_editor_with_a_commit_signal() {
     let app = include_bytes!("../../../apple/tool/tests/fields/composition.contract");
     for host in ["ios", "macos", "android", "linux", "web"] {
@@ -1105,4 +1302,75 @@ fn compositionend_requires_an_editor_with_a_commit_signal() {
             );
         }
     }
+}
+
+#[test]
+fn markdown_block_moves_need_a_web_entry() {
+    let source = br#"component App:
+  state body = "top\n\nbottom"
+  action up:
+    format("draft", "moveBlockUp")
+  action down:
+    format("draft", "moveBlockDown")
+  view:
+    column:
+      textarea id="draft" aria-label="Draft" markup="markdown" bind=body
+      button "Up" press=up
+      button "Down" press=down
+"#;
+    let files = [("app.contract", &source[..])];
+    for host in ["ios", "macos", "android", "linux"] {
+        let (out, _) = run(&format!("exact check {host}"), &files);
+        let key = "command.format";
+        assert_eq!(out.findings.len(), 1, "{host} {:?}", out.findings);
+        assert_eq!(
+            finding_sites(&out, key),
+            [("app.contract", 4), ("app.contract", 6)],
+            "{host} {:?}",
+            out.findings
+        );
+        let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
+        assert!(hint.contains("web") && hint.contains("Remove"));
+    }
+}
+
+#[test]
+fn markdown_format_keeps_other_linux_refusals() {
+    let source = r#"component App:
+  action apply:
+    format("draft", "bold")
+  view:
+    column wakelock="screen":
+      textarea id="draft" aria-label="Draft" markup="markdown"
+      button "Bold" press=apply
+"#;
+    let manifest = br#"{"app":{"id":"dev.exact.editor","name":"Editor"}}"#;
+    let check = |app: &str| {
+        let files = [
+            ("app.contract", app.as_bytes()),
+            ("app.json", &manifest[..]),
+        ];
+        run("exact check linux", &files).0
+    };
+    let out = check(source);
+    let key = "command.format";
+    assert_eq!(finding_sites(&out, key), [("app.contract", 3)]);
+    let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
+    assert!(
+        hint.contains("web") && !hint.contains("moveBlock"),
+        "{hint}"
+    );
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.message.contains("prop.wakelock")),
+        "{out:?}"
+    );
+
+    let origin = include_str!("../../../contract/corpus/origin-collection.contract")
+        .replace("    draft = v", r#"    format("draft", "moveBlockUp")"#);
+    let out = check(&origin);
+    let range = finding(&out, key).unwrap().range.as_ref().unwrap();
+    assert_eq!(&origin[range.start..range.end], "format");
+    assert_eq!(out.findings.len(), 1);
 }
