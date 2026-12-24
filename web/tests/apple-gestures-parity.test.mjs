@@ -17,8 +17,8 @@ test('mounted grips cancel, reorder by key, and drag across lists into an empty 
     await page.route('http://localhost/**', route => {
       const path = new URL(route.request().url()).pathname;
       if (path === '/') return route.fulfill({body: html, contentType: 'text/html'});
-      if (path === '/motion.wasm') return route.fulfill({body: wasmBytes});
-      if (path === '/exact-motion.mjs') return route.fulfill({body: moduleText, contentType: 'text/javascript'});
+      if (/^\/motion\.\w+\.wasm$/.test(path)) return route.fulfill({body: wasmBytes});
+      if (/^\/exact-motion\.\w+\.mjs$/.test(path)) return route.fulfill({body: moduleText, contentType: 'text/javascript'});
       return route.abort();
     });
     await page.goto('http://localhost/');

@@ -75,6 +75,7 @@ impl MeasureLeaf for Words {
     }
 }
 
+#[derive(Clone)]
 struct Node(BoxStyle, i32, Vec<Node>);
 
 fn text(mut s: BoxStyle, words: i32) -> Node {

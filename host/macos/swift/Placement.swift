@@ -103,14 +103,15 @@ extension SessionView {
     }
     var reordered = 0
     // Reorder via `sortSubviews` so AppKit never resigns `firstResponder` during sibling reorder.
-    // Keep backdrop views behind scene children and sort siblings stably by `(zPosition, order)`.
+    // Keep backdrop views and a paragraph's reader behind scene children and sort siblings stably
+    // by `(zPosition, order)`.
     for (_, (parent, rawDesired)) in byParent {
       var orderedNodes = rawDesired
       if rawDesired.count > 1 && rawDesired.contains(where: { ($0.1.layer?.zPosition ?? 0) != 0 }) {
         orderedNodes.sort { ($0.1.layer?.zPosition ?? 0) < ($1.1.layer?.zPosition ?? 0) }
       }
       let current = parent.subviews
-      var fullDesired = current.filter { isAppBackdropSubview($0) }
+      var fullDesired = current.filter { isAppBackdropSubview($0) || MacParagraph.isReader($0) }
       fullDesired.reserveCapacity(orderedNodes.count)
       for (nid, v) in orderedNodes {
         for carrier in appOuterShadowCarriers(self, nid) where carrier.superview === parent {

@@ -691,13 +691,27 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   }
 }
 
+// AppKit chains a popover's window to the one it was shown from, which for a status item
+// belongs to the menu bar. Take the keys that this popover's own chain declined.
+private final class MacPopoverKeys: NSResponder {
+  weak var host: SessionView?
+
+  // A game behind the popover does not have the focus.
+  override func keyDown(with event: NSEvent) {
+    guard let host, !host.retired, host.dispatchMacKeyEvent(event, toWorld: false) else {
+      return super.keyDown(with: event)
+    }
+  }
+}
+
 /// Only the current native popover may report a transient dismissal.
 final class MacPopoverHost: NSObject, NSPopoverDelegate {
   private var active: [UInt32: (popover: NSPopover, onClose: (UInt32) -> Void)] = [:]
 
   typealias Anchor = (view: NSView, rect: NSRect)
   func show(
-    _ id: UInt32, content: NSView, anchor: Anchor, edge: NSRectEdge, transient: Bool,
+    _ id: UInt32, host: SessionView, content: NSView, anchor: Anchor, edge: NSRectEdge,
+    transient: Bool,
     onClose: @escaping (UInt32) -> Void
   )
     -> Bool
@@ -712,6 +726,12 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
     pop.contentViewController = vc
     pop.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: edge)
     guard pop.isShown else { return false }
+    let keys = MacPopoverKeys()
+    keys.host = host
+    keys.nextResponder = content.window?.nextResponder
+    content.window?.nextResponder = keys
+    // The window does not retain its next responder.
+    vc.representedObject = keys
     active[id] = (pop, onClose)
     return true
   }

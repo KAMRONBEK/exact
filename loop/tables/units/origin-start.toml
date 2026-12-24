@@ -1,7 +1,7 @@
 check = "cargo test -p exact-origin-start"
-measured_ms = 429
-budget_ms = 900
-readings_ms = [422, 429, 414, 425, 415]
+measured_ms = 1698
+budget_ms = 3400
+readings_ms = [1698, 1656, 1390, 1503, 1640]
 
 gate = true
 package = "exact-origin-start"

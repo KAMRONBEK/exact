@@ -76,6 +76,19 @@ final class MacImageSessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
   }
 }
 
+private func fittedSize(_ natural: CGSize, in box: CGSize, fit: UInt32) -> CGSize {
+  let (x, y) = (box.width / natural.width, box.height / natural.height)
+  let factor: CGFloat
+  switch fit {
+  case 2: factor = min(x, y)
+  case 3: factor = max(x, y)
+  case 4: factor = 1
+  case 5: factor = min(1, x, y)
+  default: return box
+  }
+  return CGSize(width: natural.width * factor, height: natural.height * factor)
+}
+
 final class MacLoadedImage {
   let cgImage: CGImage
   let natural: CGSize
@@ -435,15 +448,18 @@ final class MacImageLoader {
       raw, expectedURL: url.absoluteString, nowWallMs: Int64(Date().timeIntervalSince1970 * 1000))
   }
 
-  // A vector has no source pixel limit. Give the shared fit calculation a
-  // bounded canvas with the same aspect ratio. At its natural size a drawing
-  // takes two pixels a point, enough for a Retina display.
-  static func vectorEdge(_ natural: CGSize, pixels: CGSize, fit: UInt32) -> CGFloat {
-    let longest = max(natural.width, natural.height)
-    let limit = fit == 4 || fit == 5 ? min(longest * 2, 4096) : 4096
-    let canvas = CGSize(
-      width: natural.width / longest * limit, height: natural.height / longest * limit)
-    return ImagePixels.longestEdge(canvas, pixels: pixels, fit: fit)
+  // At its natural size a drawing takes two pixels a point, enough for a Retina display.
+  // A bitmap of 40 MiB at most stays in the decoded cache.
+  static func vectorSize(_ natural: CGSize, pixels: CGSize, fit: UInt32) -> CGSize {
+    let fits = natural.width <= pixels.width && natural.height <= pixels.height
+    let size =
+      fit == 4 || (fit == 5 && fits)
+      ? CGSize(width: natural.width * 2, height: natural.height * 2)
+      : fittedSize(natural, in: pixels, fit: fit)
+    let area = size.width * size.height
+    let scale = min(1, 4096 / max(size.width, size.height), (10 * 1024 * 1024 / area).squareRoot())
+    return CGSize(
+      width: max(1, ceil(size.width * scale)), height: max(1, ceil(size.height * scale)))
   }
 
   private static func decodeRemote(_ data: Data, pixels: CGSize, fit: UInt32) throws
@@ -460,14 +476,9 @@ final class MacImageLoader {
         throw CocoaError(.fileReadCorruptFile)
       }
       let natural = image.size
-      let longest = max(natural.width, natural.height)
-      guard natural.width > 0, natural.height > 0, longest.isFinite else {
-        throw CocoaError(.fileReadCorruptFile)
-      }
-      let edge = vectorEdge(natural, pixels: pixels, fit: fit)
-      let size = CGSize(
-        width: max(1, ceil(natural.width / longest * edge)),
-        height: max(1, ceil(natural.height / longest * edge)))
+      guard natural.width > 0, natural.height > 0, max(natural.width, natural.height).isFinite
+      else { throw CocoaError(.fileReadCorruptFile) }
+      let size = vectorSize(natural, pixels: pixels, fit: fit)
       guard let space = CGColorSpace(name: CGColorSpace.sRGB),
         let bitmap = macDrawBitmap(
           size, 1, space,
@@ -697,7 +708,8 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   private var source = "", axLabel = ""
   private var kind: UInt32 = 0, fit: UInt32 = 0, imageGeneration: UInt32 = 0
   private var natural = CGSize.zero
-  private var vector = false
+  /// The fit that the displayed bitmap of an SVG was drawn for.
+  private var vectorFit: UInt32?
   private(set) var currentImage: CGImage? {
     didSet { if currentImage !== oldValue { renderedTint = nil } }
   }
@@ -785,7 +797,8 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     incarnation &+= 1
     if let (url, ticket) = interest { loader?.cancel(url, ticket, kind: kind) }
     (interest, rasterTarget, symbolDrawing, currentImage) = (nil, nil, nil, nil)
-    (loadingRaster, needsMeasurement, natural, imageLayer.contents) = (false, false, .zero, nil)
+    (loadingRaster, needsMeasurement, vectorFit) = (false, false, nil)
+    (natural, imageLayer.contents) = (.zero, nil)
   }
 
   func resetForRecycle(newId: UInt32, bundledSource: @autoclosure () -> String? = nil) {
@@ -875,12 +888,17 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   private func loadRaster() {
     guard !loadingRaster, let target = rasterTarget, let loader else { return }
     if let currentImage {
-      let edge =
-        vector
-        ? MacImageLoader.vectorEdge(natural, pixels: target.pixels, fit: target.fit)
-        : ImagePixels.longestEdge(natural, pixels: target.pixels, fit: target.fit)
-      let current = max(currentImage.width, currentImage.height)
-      guard !inLiveResize, CGFloat(current) < edge else { return }
+      let (width, height) = (CGFloat(currentImage.width), CGFloat(currentImage.height))
+      let small: Bool
+      if let vectorFit {
+        let size = MacImageLoader.vectorSize(natural, pixels: target.pixels, fit: target.fit)
+        // A filled bitmap has the shape of its box, which is wrong for any other fit.
+        small = width < size.width || height < size.height || (vectorFit < 2 && target.fit > 1)
+      } else {
+        let edge = ImagePixels.longestEdge(natural, pixels: target.pixels, fit: target.fit)
+        small = max(width, height) < edge
+      }
+      guard !inLiveResize, small else { return }
     }
     let expected = incarnation
     loadingRaster = true
@@ -889,7 +907,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       (self.interest, self.loadingRaster) = (nil, false)
       switch result {
       case .success(let loaded):
-        self.vector = loaded.vector
+        self.vectorFit = loaded.vector ? target.fit : nil
         self.currentImage = loaded.cgImage
         self.displayImage(loaded.natural)
         // Collapse intervening resizes into at most one follow-up request.
@@ -990,17 +1008,9 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   // rasterizing, so a crop only allocates pixels for the visible box.
   private func symbolRect(_ natural: CGSize, in box: CGRect) -> CGRect {
     guard natural.width > 0, natural.height > 0 else { return box }
-    let (x, y) = (box.width / natural.width, box.height / natural.height)
-    let factor: CGFloat
-    switch fit {
-    case 2: factor = min(x, y)
-    case 3: factor = max(x, y)
-    case 4: factor = 1
-    case 5: factor = min(1, x, y)
-    default: return box
-    }
-    let (w, h) = (natural.width * factor, natural.height * factor)
-    return CGRect(x: box.midX - w / 2, y: box.midY - h / 2, width: w, height: h)
+    let size = fittedSize(natural, in: box.size, fit: fit)
+    return CGRect(
+      origin: CGPoint(x: box.midX - size.width / 2, y: box.midY - size.height / 2), size: size)
   }
 
   // AppKit can choose a single-resolution bitmap when drawing without a context.
@@ -1077,7 +1087,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       || (fit == 5 && natural.width <= bounds.width && natural.height <= bounds.height)
     // At natural size each raster pixel occupies one point, including on Retina.
     var nextScale = usesCenter && kind != 2 ? 1.0 : displayScale
-    if usesCenter, vector, let cg = currentImage {
+    if usesCenter, vectorFit != nil, let cg = currentImage {
       nextScale = CGFloat(max(cg.width, cg.height)) / max(natural.width, natural.height)
     }
     if layerScale != nextScale {

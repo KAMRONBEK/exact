@@ -1,7 +1,7 @@
 check = "cargo test -p exact-governs --test pieces every_fresh_piece_is_under_its_ceiling"
-measured_ms = 1859
-budget_ms = 3800
-readings_ms = [1812, 1779, 1799, 1859, 1812]
+measured_ms = 493
+budget_ms = 1000
+readings_ms = [425, 399, 396, 493, 427]
 
 gate = true
 

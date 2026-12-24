@@ -1095,11 +1095,13 @@ Both forms pass `exact check` without a host. The host checks differ.
 
 Declare a timer with `task`. Each use of a child component gets its own timer. In an `if` or view `match` arm, hiding an unkeyed child stops the timer and preserves the child's state. The task and state initializers can only use values available at the root.
 
-A keyed child owns its state and timers until its key changes or it leaves the view. A child with local state can use `after`, `every` or `every(frame)` without scheduling options. If the compiler refuses the component frame, keep the task in the parent with `key=selected` and put the display inside `for id in [selected] key=id:`.
+A keyed child owns its state and timers until its key changes or it leaves the view. A child with local state can use `after`, `every`, `every(frame)` or `change`, without scheduling options. If the compiler refuses the component frame, keep the task in the parent with `key=selected` and put the display inside `for id in [selected] key=id:`.
 
 A keyed `for` row can call a timed child directly in a `column` or a virtualized list. For a non-virtualized list, set `listStyle="none"` and wrap the call in a `column`, `row` or `view` so the child can keep its own frame. Windows refuses that list style. Use a `column` or a virtualized list when targeting all six hosts.
 
 Moving a row or editing a prop preserves a `mount` deadline. Removing the row cancels its timer. In a virtualized list, native hosts discard the timer with the row's state when it leaves the mounted window. Scrolling back starts a fresh timer. On the web, stateful rows keep their state and timers offscreen.
+
+A row can follow a value from its parent. In `task follow key=selected:` with the body `change(sync)`, each row runs `sync` when it mounts and after `selected` changes. Moving a row does not run it.
 
 For an optional `match` arm, a tab panel or a route screen, declare the task in the root and pass values and actions as props.
 

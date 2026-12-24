@@ -8,10 +8,73 @@ fn tab_stop_publications() {
         std::env::var_os("EXACT_TAB_STOPS").expect("Set EXACT_TAB_STOPS to the output directory");
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path();
+    let history = include_str!("history.contract");
+    let dialog = history.replace(r#" role="menu""#, "").replace(
+        r#"dialog aria-label="Suggestions":"#,
+        r#"button "Show" commandfor="suggestions" command="show-modal" press=load(rows + 1) testId="sort"
+      text rows.toString() testId="presses"
+      dialog id="suggestions" aria-label="Suggestions":"#,
+    );
+    // With fewer documents the lazy script stays inline.
+    let inline = dialog.replace("  tab search \"/search\"\n  tab cart \"/cart\"\n", "");
+    let menu = history.replace(
+        "      row height=56:",
+        r#"      button "Sort" press=load(rows + 1) popovertarget="sort" testId="sort"
+      column role="menu" id="sort" popover="auto":
+        button "Name" testId="name"
+        button "Date" testId="date"
+      text rows.toString() testId="presses"
+      row height=56:"#,
+    );
     for (kind, source) in [
         ("routed", ROUTED.into()),
-        ("routed-history", include_str!("history.contract").into()),
+        (
+            "routed-roving",
+            ROUTED.replace("role=\"tab\"", "role=\"tab\" tabindex=0"),
+        ),
+        ("routed-history", history.into()),
+        (
+            "inline-mounted",
+            inline.replace(
+                r#"column popover="manual":"#,
+                r#"button "Info" popovertarget="info" press=load(rows + 1) testId="info"
+      column id="info" popover="manual":"#,
+            ),
+        ),
+        ("inline-dialog", inline),
+        ("routed-dialog", dialog),
+        (
+            "routed-mouse",
+            menu.replace("press=load(rows + 1)", "press=record")
+                .replace(
+                    "  view:",
+                    r#"  action record(e: MouseEvent):
+    rows = rows + e.detail
+  view:"#,
+                ),
+        ),
+        (
+            "routed-command",
+            menu.replace(
+                r#"popovertarget="sort""#,
+                r#"commandfor="sort" command="show-popover""#,
+            ),
+        ),
+        (
+            "routed-split",
+            menu.replace(
+                "  notfound",
+                r#"  tab sale "/sale"
+  tab offers "/offers"
+  tab saved "/saved"
+  notfound"#,
+            ),
+        ),
+        ("routed-menu", menu),
+        ("routed-wake", wake_popover()),
         ("local-live", LIVE.into()),
+        ("routed-toolbar", MENU.into()),
+        ("routed-mounted-toolbar", MENU.into()),
         ("local-panels", PANELS.into()),
         ("local-mounted-panels", MOUNTED_PANELS.into()),
         (
@@ -36,7 +99,10 @@ fn tab_stop_publications() {
         ("local-fragment-recovery", REMOVABLE.into()),
         ("local-fragment-second", standalone(8)),
     ] {
-        let manifest = if kind == "local-mounted-panels" {
+        let manifest = if matches!(
+            kind,
+            "inline-mounted" | "local-mounted-panels" | "routed-mounted-toolbar"
+        ) {
             r#"{"app":{"id":"dev.exact.tabs","name":"Tabs"},"web_mounted_references":true}"#
         } else {
             include_str!("history-app.json")
@@ -65,6 +131,9 @@ fn tab_stop_publications() {
                 cold_entries,
             );
             assert_eq!(result.exit_code, 0, "{kind}/{mode}: {:?}", result.findings);
+            if kind == "routed-split" && !development {
+                assert_eq!(result.result["regions"]["data"], true);
+            }
             println!("{kind}/{mode}: {}", result.result["files"]);
         }
     }
@@ -155,15 +224,96 @@ const LIVE: &str = r#"component App
       text lastKey testId="last-key"
 "#;
 
+fn wake_popover() -> String {
+    // Enough handlers to put the home page above the deferred activation threshold.
+    let mut source = String::from(
+        r#"routes nav:
+  home "/" render=build
+  info "/info" render=build
+  notfound render=build
+component App:
+  state clicks = ""
+  action record(e: MouseEvent):
+    clicks = clicks + e.detail.toString()
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      link "Info" href="/info"
+      button "Show" press=record popovertarget="info" testId="sort"
+      column id="info" popover="auto":
+        text "Details"
+      text clicks testId="presses"
+      if top(nav).name == "info":
+        text "Info"
+      if top(nav).name == "home":
+        column:
+"#,
+    );
+    for i in 0..24 {
+        writeln!(
+            source,
+            r#"          button "Choice {i}" press=record testId="choice-{i}""#
+        )
+        .unwrap();
+    }
+    source
+}
+
+const MENU: &str = r#"routes nav:
+  home "/"
+component Sort:
+  state draft = ""
+  state key = ""
+  action edit(value: string):
+    draft = value
+  action save:
+    key = draft
+  action search:
+    focus("field")
+  action record(value: string):
+    key = value
+    if value == "ArrowUp":
+      preventDefault()
+  view:
+    column:
+      button "Sort" popovertarget="sort" testId="sort"
+      column id="sort" popover="auto" role="menu" aria-label="Sort":
+        button "Name" popovertarget="sort" popovertargetaction="hide" testId="name"
+      button "Sort options" popovertarget="sort" keydown=record testId="options"
+      row role="toolbar" aria-label="Tools" keyup=record:
+        button "Sort by" popovertarget="sort" testId="tool"
+        button "Hide" popovertarget="sort" popovertargetaction="hide" testId="hide"
+        button "Show" commandfor="sort" command="SHOW-POPOVER" popovertargetaction="hide" testId="show"
+        button "Toggle" commandfor="sort" command="toggle-popover" popovertarget="info" popovertargetaction="hide" testId="toggle"
+        button "Dismiss" commandfor="sort" command="hide-popover" popovertarget="sort" testId="dismiss"
+        button "Modal" commandfor="sort" command="show-modal" testId="modal"
+        button "No command" commandfor="sort" popovertarget="sort" testId="none"
+        button "Info" commandfor="info" command="show-popover" popovertarget="sort" testId="info"
+        row role="tablist" aria-label="Views":
+          button "Views" role="tab" popovertarget="sort" testId="nested"
+          button "More" role="tab" testId="more"
+      column id="info" popover="auto":
+        text "Details"
+      input id="field" value=draft input=edit aria-label="Query" testId="field"
+      button "Save" press=save
+      button "Search" popovertarget="sort" press=search testId="search"
+      text key testId="key"
+"#;
+
 const REMOVABLE: &str = r#"component App:
   state visible = true
   action remove:
     visible = false
   view:
-    row role="tablist":
-      if visible:
-        button "First" role="tab" press=remove testId="first"
-      button "Last" role="tab" testId="last"
+    main:
+      row role="tablist":
+        if visible:
+          button "First" role="tab" press=remove testId="first"
+        button "Last" role="tab" testId="last"
+      column role="menu" popover="auto" aria-label="File":
+        button "Open" role="menuitem" testId="open"
+        button "Save" role="menuitem" testId="save"
 "#;
 
 const MENUS: &str = r#"component App:
@@ -174,6 +324,20 @@ const MENUS: &str = r#"component App:
     seen = seen + 1
   view:
     main:
+      Tool(name="outside")
+      row role="toolbar" aria-label="Tools" keyup=remember:
+        Tool(name="inside")
+      column role="menu" id="shared" popover="auto":
+        Item(name="First")
+        Item(name="Last")
+      button "Custom" popovertarget="custom" testId="custom-button"
+      column role="menu" id="custom" popover="auto":
+        Custom(name="A", hears=remember)
+        Custom(name="B", hears=remember)
+      text seen.toString() testId="keys"
+      row role="tablist" aria-label="Keys":
+        Keyed(name="one", hears=remember)
+        Keyed(name="two", hears=remember)
       button "Menu" popovertarget="menu" testId="menu-button"
       column id="menu" popover="auto" role="menu" position="absolute":
         button "Cut" testId="cut"
@@ -197,6 +361,35 @@ const MENUS: &str = r#"component App:
       column id="own" popover="auto" role="menu" position="absolute" keyup=remember:
         button "Held" testId="held"
       button "After" testId="after"
+component Tool:
+  props:
+    name: string
+  view:
+    button name popovertarget="shared" testId=name
+component Item:
+  props:
+    name: string
+  view:
+    button name testId=name
+component Custom:
+  props:
+    name: string
+    hears: action(value: string)
+  view:
+    button name keyup=hears popovertarget="find" testId=name
+component Keyed:
+  props:
+    name: string
+    hears: action(value: string)
+  view:
+    column:
+      KeyedTab(name=name, hears=hears)
+component KeyedTab:
+  props:
+    name: string
+    hears: action(value: string)
+  view:
+    button name role="tab" keyup=hears testId=name
 "#;
 
 const PLAIN: &str = r#"component App

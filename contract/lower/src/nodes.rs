@@ -605,6 +605,15 @@ impl Lowerer<'_> {
         for (prop, value) in t.fixed_props {
             bindings.push(prop_row(*prop, self.fixed(false, value), IMPLIED));
         }
+        if tag == "text" && parent_tag == Some("button") {
+            if let Some(titles) = self.sizing_titles(scope, locals)? {
+                bindings.push(prop_row(
+                    exact_kernel_style::PropId::TextReservation,
+                    titles,
+                    IMPLIED,
+                ));
+            }
+        }
         if cells {
             let rows = self.b.constant(&Value::Bool(true));
             bindings.push(prop_row(

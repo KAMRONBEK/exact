@@ -770,6 +770,17 @@ fn exercise_headers(worker: bool) {
 }
 
 #[test]
+#[ignore = "measures Latin and Hangul labels in an AppKit window"]
+fn explicit_line_height_across_fallback_fonts() {
+    exercise_list_fixture(
+        false,
+        "Fallback",
+        include_str!("fallback.contract"),
+        include_str!("FallbackWindow.swift"),
+    );
+}
+
+#[test]
 #[ignore = "compares shaped text pixels on the AppKit worker and direct session"]
 fn list_shaped_text_on_appkit() {
     let render = |worker| {

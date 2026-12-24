@@ -527,8 +527,6 @@ pub struct BoxStyle {
     pub block: Option<Box<BlockStyle>>,
     pub order: i32,
     pub aspect_ratio: Option<AspectRatio>,
-    /// The authored ratio with `auto` relates content-box dimensions.
-    pub aspect_ratio_content_box: bool,
     pub grid: GridStyle,
     pub grid_container: GridContainerStyle,
     pub grid_item: GridItemStyle,
@@ -581,7 +579,6 @@ impl Default for BoxStyle {
             block: None,
             order: 0,
             aspect_ratio: None,
-            aspect_ratio_content_box: false,
             grid: GridStyle::default(),
             grid_container: GridContainerStyle::default(),
             grid_item: GridItemStyle::default(),
@@ -687,7 +684,7 @@ impl BoxStyle {
             && !self.min_size[1].reads_basis(calc)
     }
     pub fn ratio_box_sizing(&self) -> BoxSizing {
-        if self.aspect_ratio_content_box {
+        if self.aspect_ratio.is_some_and(|ratio| ratio.content_box) {
             BoxSizing::ContentBox
         } else {
             self.box_sizing

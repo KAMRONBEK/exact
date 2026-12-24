@@ -1,0 +1,10 @@
+check = "cargo test -p exact-plan --lib code_pool::tests::"
+measured_ms = 1238
+budget_ms = 2500
+readings_ms = [1132, 1134, 1238, 1190, 1177]
+
+gate = true
+
+paths = ["plan"]
+
+reason = "Random reads and sizes hold the code pool to the pages it may decompress. It stores bytes and knows no opcode or style, so a change of the kernel schema does not select it."

@@ -738,6 +738,9 @@ fn prop_type(p: PropId) -> String {
     if p == PropId::Decorations {
         return "TextDecorations(value, spans): the text the spans were computed for, and TextDecorationSpan(name, start, end) in UTF-16 offsets".into();
     }
+    if p == PropId::TextReservation {
+        return "list<string>".into();
+    }
     format!("{:?}", tags::prop_ty(p)).to_lowercase()
 }
 

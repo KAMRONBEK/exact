@@ -4,9 +4,11 @@ import android.text.TextPaint
 import android.view.Display
 import android.view.Window
 
+import com.sun.management.ThreadMXBean
 import exact.android.images.ImageCacheKey
 import exact.android.images.ImageStore
 import java.io.IOException
+import java.lang.management.ManagementFactory
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
@@ -22,6 +24,28 @@ internal fun requireHybridEquals(expected: Any?, actual: Any?, label: String) {
     if (expected != actual) {
         throw AssertionError("$label: expected <$expected>, got <$actual>")
     }
+}
+
+/** Bytes that [calls] warm calls allocate: the least of three rounds, after one that warms up. */
+internal inline fun warmBytes(calls: Int, call: (Int) -> Unit): Long {
+    val heap = ManagementFactory.getPlatformMXBean(ThreadMXBean::class.java)
+    check(heap.isThreadAllocatedMemoryEnabled)
+    var least = Long.MAX_VALUE
+    repeat(4) { round ->
+        val before = heap.currentThreadAllocatedBytes
+        repeat(calls, call)
+        if (round > 0) least = minOf(least, heap.currentThreadAllocatedBytes - before)
+    }
+    return least
+}
+
+/**
+ * Requires that no call allocates. One object in each call takes at least 16 bytes a call, and the
+ * runtime's own work on this thread now and then adds a few bytes to a round.
+ */
+internal inline fun requireNoAllocation(label: String, call: (Int) -> Unit) {
+    val bytes = warmBytes(1000, call)
+    requireHybridTrue(bytes < 1000) { "$label: 1000 calls allocated $bytes bytes" }
 }
 
 internal fun requireThrows(label: String, block: () -> Unit) {

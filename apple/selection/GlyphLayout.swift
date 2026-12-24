@@ -3,13 +3,13 @@ import Foundation
 
 // Visual order can differ from source order. Keep the original UTF-8 cluster
 // bounds even when the advance is negative.
-private struct GlyphSpan {
+struct GlyphSpan {
   let left, right: CGFloat
   let start, end: Int
 }
 
 extension ExglWire.DecodedLine {
-  fileprivate func visitSpans(_ visit: (GlyphSpan) -> Void) {
+  func visitSpans(_ visit: (GlyphSpan) -> Void) {
     for run in runs {
       let count = min(
         run.positions.count, run.advances.count, run.sourceStarts.count, run.sourceEnds.count)

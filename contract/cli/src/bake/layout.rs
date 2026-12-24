@@ -151,14 +151,21 @@ fn lower_dim(
             percent: Default::default(),
         })),
         Dimension::Viewport(unit, n) => LengthValue::Px(n * unit.basis(env) / 100.0),
-        other => {
-            let v = other.at_basis(env, 0.0);
-            if v.is_finite() {
-                LengthValue::Px(v)
-            } else {
-                auto_default
+        Dimension::Env(..)
+        | Dimension::Region(..)
+        | Dimension::Segment(..)
+        | Dimension::Compare(_) => match d.resolve(env) {
+            // A percentage inside a comparison finds no basis here.
+            resolved @ Dimension::Compare(_) => {
+                let v = resolved.at_basis(env, 0.0);
+                if v.is_finite() {
+                    LengthValue::Px(v)
+                } else {
+                    auto_default
+                }
             }
-        }
+            resolved => lower_dim(&resolved, env, calc, auto_default),
+        },
     }
 }
 

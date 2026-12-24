@@ -54,3 +54,28 @@ fn a_variable_face_takes_each_weight_on_its_wght_axis() {
         shaper.reset_session_caches();
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn system_text_uses_the_css_weight_on_the_variable_axis() {
+    let mut fonts = Fonts::new();
+    let width = |font: &CtFont| {
+        let attrs = CfDictionary::text_attributes(font, None);
+        CtLine::from_attributed(&CfAttributedString::new(
+            &CfString::of("Scroll to end"),
+            &attrs,
+        ))
+        .width()
+    };
+    for size in [11., 12., 13., 14., 16.] {
+        for weight in [400, 401, 425, 500, 501, 502, 525, 550, 600, 650, 699, 700] {
+            let id = fonts.resolve_font(FontId(0), size, weight);
+            let expected = CtFont::system(size.into()).with_weight(FontWeight::Axis(weight));
+            assert!(
+                (width(fonts.font(id)) - width(&expected)).abs() < 0.01,
+                "{size}pt {weight}"
+            );
+        }
+        fonts.clear_environment_caches();
+    }
+}

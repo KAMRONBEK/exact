@@ -898,7 +898,7 @@ fn macos_wave4_dogfood_regressions_hold() {
     assert!(applier.contains("cn.width > 0.5 && cn.height > 0.5"));
 
     // The AppKit window checks the order after a sibling loses its paint rank.
-    assert!(placement.contains("current.filter { isAppBackdropSubview($0) }"));
+    assert!(placement.contains("current.filter { isAppBackdropSubview($0)"));
     assert!(placement.contains("($0.1.layer?.zPosition ?? 0) < ($1.1.layer?.zPosition ?? 0)"));
     assert!(materials.contains("override func hitTest(_ point: NSPoint) -> NSView?"));
 

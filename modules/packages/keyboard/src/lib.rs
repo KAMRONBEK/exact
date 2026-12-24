@@ -229,6 +229,7 @@ pub fn schema() -> ModuleSchema {
         streams: vec![StreamDecl {
             name: "metrics".into(),
             slice: "core".into(),
+            args: vec![],
             item: TypeRef::Named {
                 name: "KeyboardMetrics".into(),
             },

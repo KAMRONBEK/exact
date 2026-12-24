@@ -43,9 +43,15 @@ pub(super) fn result(host: &str, op: &OperationDecl) -> Result<String, String> {
             | TypeRef::Unit
             | TypeRef::Named { .. }
     );
-    if !op.grants.is_empty() || !supported {
+    if !supported {
         return Err(format!(
-            "unsupported {host} operation {}. Return a scalar or a record of required scalar fields and reserve grants for present",
+            "unsupported {host} operation {}. Return a scalar or a record of required scalar fields",
+            op.name
+        ));
+    }
+    if !op.grants.is_empty() {
+        return Err(format!(
+            "unsupported {host} operation {}. Require its grants for the whole module",
             op.name
         ));
     }

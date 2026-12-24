@@ -7,7 +7,10 @@
 //! leaving only a single-entry `<script type="importmap">` in `<head>` and a ~1.1 KB inline
 //! Wake-Up Door that loads and adopts the live single session on first interaction or SPA
 //! navigation while preserving typed drafts and replaying the triggering gesture in order.
-use crate::{events::unique_hook, plan::Plan, region_tx::TxDoc, regions, routes::external_guard};
+use crate::{
+    control_emission::pick, events::unique_hook, plan::Plan, region_tx::TxDoc, regions,
+    routes::external_guard,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 const ADOPT_ROW: &str = "fresh=false;node._k=row.key;";
@@ -116,7 +119,7 @@ return verifiedRegion(path,i);}};"
 fn eligible(plan: &Plan, boot: &crate::tx_lazy::Boot, doc: &TxDoc) -> bool {
     boot.nav.is_some()
         && boot.cold
-        && !doc.has_inline_tabs
+        && !doc.moves_focus
         && !doc.has_reactive_each
         && plan.timers.is_empty()
         && plan.resources.is_empty()
@@ -172,7 +175,8 @@ pub(crate) fn replay(plan: &Plan, held_clicks: bool) -> String {
     let delivery = if held_clicks {
         let dispatch = plan.takes_mouse_record() || pressed(plan).target;
         let click = crate::active::events::replay_click(dispatch);
-        format!("if(k)ev(t,'submit');else t.{click};")
+        let arrow = plan.facts.tab_keys.replay_arrow();
+        format!("if(k)ev(t,'submit');else {arrow}t.{click};")
     } else {
         "ev(t,'submit');".into()
     };
@@ -188,7 +192,7 @@ const u=URL.createObjectURL(new Blob([await q.arrayBuffer()],{type:'text/javascr
 try{return await import(u);}finally{URL.revokeObjectURL(u);}}\
 let mp,api,aw=0;const dirty=new Map(),q=[],ac=new AbortController(),sig={capture:1,signal:ac.signal},\
 on=(t,e,f)=>t.addEventListener(e,f,sig),\
-inp='input,textarea,select',btn='button,[role=\"button\"],[role=\"tab\"]',\
+inp='input,textarea,select',btn='button,[role=\"button\"],[role=\"tab\"]/*widgets*/',\
 ev=(n,t)=>n.dispatchEvent(new Event(t,{bubbles:1,cancelable:1})),\
 go=()=>{wake().catch(()=>{});};\
 const load=()=>mp??=(async()=>{const m=document.querySelector('script[type=\"importmap\"]'),\
@@ -216,6 +220,10 @@ on(nv,'currententrychange',e=>{if(!aw&&e.navigationType==='traverse')wake().then
 })();";
     let script = script
         .replace("/*held*/", HELD_EDITS)
+        .replace(
+            "/*widgets*/",
+            pick(crate::press_keys::selected(plan), ",[data-exact-press]"),
+        )
         .replace("/*replay*/", &replay(plan, true))
         .replace("/*note*/", NOTE_EDIT)
         .replace("/*native-link*/", crate::routes::NATIVE_LINK)

@@ -343,7 +343,10 @@ fn the_image_gains_its_natural_dimensions_and_preferred_ratio_together() {
     assert!(loaded.has_natural_size);
     assert_eq!(loaded.ratio, Some(2.));
     let style = job.tree().style(key);
-    assert_eq!(style.aspect_ratio, Some(AspectRatio::new(60., 30.)));
+    assert_eq!(
+        style.aspect_ratio,
+        Some(AspectRatio::new(60., 30.).with_auto(true))
+    );
     assert_eq!(
         style.leaf_sizing,
         LeafSizing::Replaced {

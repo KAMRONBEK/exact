@@ -638,6 +638,7 @@ pub fn schema() -> ModuleSchema {
         streams: vec![StreamDecl {
             name: "transferProgress".into(),
             slice: "transfer".into(),
+            args: vec![],
             item: TypeRef::Float {
                 min: Some(0.0),
                 max: Some(1.0),

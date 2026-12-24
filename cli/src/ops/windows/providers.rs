@@ -15,6 +15,9 @@ pub(super) const PROGRAM: &str = "exact-windows-provider";
 /// Names the C compiler that the interpreter of app.ts needs.
 const CLANG: &str = "CC_x86_64_pc_windows_msvc";
 
+/// Where the C++ compiler and the linker come from.
+pub(in crate::ops) const CPP: &str = "\"Desktop development with C++\" from https://visualstudio.microsoft.com/visual-cpp-build-tools/";
+
 const PACKAGE: &str = r#"
 pub mod api;
 mod implementation;
@@ -83,7 +86,7 @@ pub(super) fn cargo(runner: api::Runner) -> Result<PathBuf, String> {
         missing.push("Rust from https://rustup.rs");
     }
     if !linker() {
-        missing.push("\"Desktop development with C++\" from https://visualstudio.microsoft.com/visual-cpp-build-tools/");
+        missing.push(CPP);
     }
     let clang = || {
         let compiler = std::env::var_os(CLANG)?;
@@ -104,8 +107,10 @@ pub(super) fn cargo(runner: api::Runner) -> Result<PathBuf, String> {
 }
 
 /// Whether Visual Studio or its build tools have the C++ compiler and linker.
-fn linker() -> bool {
-    if !cfg!(windows) || std::env::var_os("VCINSTALLDIR").is_some() {
+pub(in crate::ops) fn linker() -> bool {
+    // A developer prompt or a toolchain without an installer sets these.
+    let set = |name| std::env::var_os(name).is_some();
+    if !cfg!(windows) || set("VCINSTALLDIR") || set("LIB") {
         return true;
     }
     // Visual Studio's installer keeps this program at one address.

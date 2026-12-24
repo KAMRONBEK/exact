@@ -938,6 +938,16 @@ fn set_scheme_selects_its_bridge_in_kotlin_and_rust() {
 }
 
 #[test]
+fn a_button_that_names_its_titles_selects_their_layout() {
+    let dir = tempfile::tempdir().unwrap();
+    for (titles, selected) in [("", false), (r#" -exact-sizing-titles=["Hide"]"#, true)] {
+        let plan = hello_plan(dir.path(), &format!(r#"button "Show"{titles}"#));
+        let flags = Features::for_plan(&plan).link_flags;
+        assert_eq!(flags.contains(&"--cfg=exact_sizing_titles"), selected);
+    }
+}
+
+#[test]
 fn caret_selects_the_scope_and_cursor_but_only_a_role_needs_the_palette() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);

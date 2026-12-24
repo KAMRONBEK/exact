@@ -1343,7 +1343,7 @@ fn seeded_web_local_auth_reports_declared_refusal_and_impl_mutation_changes_dige
     ));
 }
 
-#[cfg(target_os = "macos")]
+/// Only a host with `xcrun` checks anything here.
 #[test]
 fn swift6_slice3_adapters_typecheck_against_live_generated_protocols_with_warnings_as_errors() {
     use std::process::Command;

@@ -333,6 +333,11 @@ pub fn paragraph_menu_veto(p: &Plan, node: &NodesRow) -> Option<bool> {
     crate::wheel_consumption(p, handler.action)
 }
 
+/// Whether the text of this paragraph comes from its runs alone.
+pub fn reads_runs(p: &Plan, id: NodesId) -> bool {
+    !node_bindings(p, &p.node(id)).any(|b| b.is_prop(PropId::Text) || b.is_prop(PropId::Datetime))
+}
+
 fn literal_none(p: &Plan, b: &BindingsRow) -> bool {
     b.direct_text(p) == Some("none")
 }

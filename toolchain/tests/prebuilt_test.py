@@ -878,7 +878,7 @@ def check_packed_typescript(root, release, record, origin, env):
     assert snapshot(root / "first") == snapshot(root / "again")
     write(app / "app.json", dict(config, modules=["app-sources"]))
     passed(run(*build, "../trusted"))
-    assert (root / "trusted/exact-app-modules/index.mjs").is_file()
+    assert next((root / "trusted/exact-app-modules").glob("*/index.mjs")).is_file()
     write(app / "app.json", config)
     (cache / tools["hash"] / "lib/tsc").unlink()
     damaged = run(*check)
@@ -929,16 +929,16 @@ class Prebuilt(unittest.TestCase):
                 assert_execs(trace, release, installed_cli)
                 if name == "preflight":
                     packages = site / "exact-pkg"
-                    files = {p.relative_to(packages).as_posix() for p in packages.rglob("*.mjs")}
+                    files = {f"{p.parts[-3]}/{p.name}" for p in packages.rglob("*.mjs")}
                     assert files == {"keyboard/keyboard.mjs", "media/audio.mjs", "sign-in/apple.mjs"}, files
                 selected = {part for part, row in record["parts"].items()
                             if (motion_cache / row["hash"]).exists()}
                 assert selected == ({"web-motion"} if name == "apple-gestures" else set())
                 if selected:
                     module = motion_cache / record["parts"]["web-motion"]["hash"] / "motion.wasm"
-                    assert (site / "motion.wasm").read_bytes() == module.read_bytes()
+                    assert next(site.glob("motion.*.wasm")).read_bytes() == module.read_bytes()
                 else:
-                    assert not (site / "motion.wasm").exists()
+                    assert not list(site.glob("motion.*.wasm"))
 
             if "typescript" in record["parts"]:
                 check_packed_typescript(root, release, record, s.origin, env)

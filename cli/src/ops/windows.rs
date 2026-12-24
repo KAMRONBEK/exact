@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-mod providers;
+pub(super) mod providers;
 
 const PACKAGE: &str = "app.exact";
 const UNSIGNED: &str = "Windows can warn about it because it is unsigned.";

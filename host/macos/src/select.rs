@@ -232,6 +232,7 @@ selection_flags! {
         slider_text: false,
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
+        sizing_titles: true from exact_core_plan::sizing_titles(plan),
         date_picker: true derived(base.day_picker || base.time_picker),
         control_label: true [shown] from selection::control_label(plan),
         select_control: true from exact_core_link::plan_uses_select(plan),

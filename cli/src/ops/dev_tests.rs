@@ -287,7 +287,15 @@ component Example:
         let routes: Vec<Value> = serde_json::from_str(&body).unwrap();
         assert!(routes.iter().any(|row| row["pattern"] == "/:id"), "{path}");
     }
-    for path in ["/exact-modules.mjs", "/exact-pkg/keyboard/keyboard.mjs"] {
+    let page = get("/", "text/html");
+    let scripts: Vec<_> = page
+        .split("import(\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .filter(|path| path.starts_with("/exact-"))
+        .collect();
+    assert_eq!(scripts.len(), 2, "{scripts:?}");
+    for path in scripts {
         assert!(!get(path, "text/javascript").is_empty(), "{path}");
     }
     for path in [

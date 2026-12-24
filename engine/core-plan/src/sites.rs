@@ -124,6 +124,57 @@ pub(super) fn native_paragraph<const SELECT: u32>(
     true
 }
 
+/// The paragraphs with nested text that a native reader cannot show and copy as one text. An
+/// element with text beside its runs is one of them. Once a plan needs the glyph renderer, it draws
+/// every paragraph with runs.
+pub(super) fn split_paragraphs<const SELECT: u32>(
+    mounts: &crate::Mounts<'_, SELECT>,
+) -> alloc::collections::BTreeSet<NodesId> {
+    let p = mounts.plan;
+    let nodes = || p.nodes.iter().enumerate();
+    if nodes().any(|(_, n)| crate::tier2::promotions(p, &n).next().is_some()) {
+        return nodes().map(|(i, _)| NodesId(i as u32)).collect();
+    }
+    let text = |id| p.node(id).node_type == NodeType::Text as u8;
+    let mut split = alloc::collections::BTreeSet::new();
+    for (_, n) in nodes() {
+        let above: Vec<_> = mounts
+            .ancestors_until(n.parent, n.arm, Some(&text), |id, _, _| !text(id))
+            .into_iter()
+            .collect();
+        let beside = |&id: &NodesId| text(id) && !crate::reads_runs(p, id);
+        if !reader_run(p, &n) || above.iter().any(beside) {
+            split.extend(above);
+        }
+    }
+    split
+}
+
+/// AppKit's reader knows the text, font, colour and link of a run. It cannot show a background,
+/// hide a run or take its press.
+fn reader_run(p: &Plan, n: &NodesRow) -> bool {
+    use PropId::{AccessibilityRole, FontShorthand, Href, SemanticTag, TestId, Text};
+    use StyleId::*;
+    n.node_type == NodeType::Text as u8
+        && n.handlers.is_empty()
+        && node_bindings(p, n).all(|b| match b.style_id() {
+            None => {
+                b.is_prop(Text)
+                    || b.is_prop(Href)
+                    || b.is_prop(TestId)
+                    || b.is_prop(FontShorthand)
+                    || b.is_prop(AccessibilityRole) && !b.written
+                    || b.is_prop(SemanticTag) && matches!(b.direct_text(p), Some("strong" | "em"))
+            }
+            Some(UserSelect) => crate::selection_binding(p, &b),
+            Some(
+                FontSize | FontWeight | FontStyle | FontFamily | FontVariantNumeric | LetterSpacing
+                | TextColor | TextDecorationLine | TextTransform | WhiteSpace,
+            ) => true,
+            _ => false,
+        })
+}
+
 /// UIKit paints these fills directly on one box. A border or unequal
 /// radii would put part of the paint in a separate layer.
 fn foreground_box(p: &Plan, n: &NodesRow) -> bool {
@@ -580,45 +631,52 @@ pub fn needs_button_face(p: &Plan, active_style: impl Fn(&BindingsRow) -> bool) 
 
 /// Which native buttons qualify for pre-captured `ButtonMetrics` (LLP 1258.004).
 pub fn button_metrics_eligible_nodes(p: &Plan) -> Vec<bool> {
-    crate::Mounts::new(p, &mut Default::default()).button_metrics_eligible_nodes()
+    crate::Mounts::new(p, &mut Default::default()).button_metrics_eligible_nodes(true)
+}
+
+/// A button with a size and style known in advance and no custom face.
+fn sized_face(p: &Plan, node: &NodesRow) -> bool {
+    let mut sized = false;
+    button(p, node)
+        && node_bindings(p, node).all(|b| {
+            if button_size_binding(&b) {
+                sized = true;
+                return button_sizes(p, &b, |_| {});
+            }
+            !button_custom_face_binding(p, &b) && measurable_style(p, &b)
+        })
+        && sized
+}
+
+/// A title or symbol known in advance. `titles` includes the titles a caption names for its button.
+fn known_face_child(p: &Plan, child: &NodesRow, titles: bool) -> bool {
+    let text = child.node_type == NodeType::Text as u8;
+    node_bindings(p, child).all(|b| {
+        if text && b.is_prop(PropId::TextReservation) {
+            // A blank first title keeps the button on the shared measurement.
+            let literal = b.direct_text(p);
+            return !titles || literal.is_some_and(|titles| !titles.starts_with('\n'));
+        }
+        if text && b.is_prop(PropId::Text) {
+            return crate::closed_string_words(p, &b, |_| {});
+        }
+        if !text && b.is_prop(PropId::ImageSource) {
+            return crate::binding_closed_values(p, &b, |v| button_symbol(v.as_str()?).map(|_| ()))
+                .is_some();
+        }
+        !button_custom_face_binding(p, &b)
+    })
 }
 
 impl crate::Mounts<'_> {
-    pub fn button_metrics_eligible_nodes(&self) -> Vec<bool> {
+    /// Without `titles`, a button counts as if it named no other titles.
+    pub fn button_metrics_eligible_nodes(&self, titles: bool) -> Vec<bool> {
         let p = self.plan;
-        let mut eligible: Vec<_> = p
-            .nodes
-            .iter()
-            .map(|node| {
-                let mut sized = false;
-                button(p, &node)
-                    && node_bindings(p, &node).all(|b| {
-                        if button_size_binding(&b) {
-                            sized = true;
-                            return button_sizes(p, &b, |_| {});
-                        }
-                        !button_custom_face_binding(p, &b) && measurable_style(p, &b)
-                    })
-                    && sized
-            })
-            .collect();
+        let mut eligible: Vec<_> = p.nodes.iter().map(|node| sized_face(p, &node)).collect();
         if eligible.contains(&true) {
             any_button_child(self, |owner, child, trailing| {
                 if eligible[owner] {
-                    let text = child.node_type == NodeType::Text as u8;
-                    eligible[owner] = !trailing
-                        && node_bindings(p, child).all(|b| {
-                            if text && b.is_prop(PropId::Text) {
-                                return crate::closed_string_words(p, &b, |_| {});
-                            }
-                            if !text && b.is_prop(PropId::ImageSource) {
-                                return crate::binding_closed_values(p, &b, |v| {
-                                    button_symbol(v.as_str()?).map(|_| ())
-                                })
-                                .is_some();
-                            }
-                            !button_custom_face_binding(p, &b)
-                        });
+                    eligible[owner] = !trailing && known_face_child(p, child, titles);
                 }
                 false
             });
@@ -833,6 +891,13 @@ pub fn range_inputs(p: &Plan) -> impl Iterator<Item = NodesId> + '_ {
 pub fn needs_slider_text(p: &Plan) -> bool {
     range_inputs(p)
         .any(|id| node_bindings(p, &p.node(id)).any(|b| b.is_prop(PropId::AccessibilityValueText)))
+}
+
+/// Whether a button names other titles that its width holds (`-exact-sizing-titles`).
+pub fn sizing_titles(p: &Plan) -> bool {
+    p.bindings
+        .iter()
+        .any(|b| b.is_prop(PropId::TextReservation))
 }
 
 pub fn range_input(p: &Plan, node: &NodesRow) -> bool {

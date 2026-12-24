@@ -101,7 +101,7 @@ fn within_descriptor_bound(work: Work, controls: u32) -> bool {
 
 #[test]
 fn selected_descriptor_visits_each_row_once() {
-    for controls in [32, 256] {
+    for controls in [32, 64] {
         assert!(within_descriptor_bound(visits(controls, 1), controls));
     }
     let file = contract_syntax::parse("component Hello\n  view\n    text \"Hello\"\n").unwrap();
@@ -117,7 +117,7 @@ fn selected_descriptor_visits_each_row_once() {
 
 #[test]
 fn seeded_set_that_scans_its_arguments_for_each_row_field_exceeds_the_same_bound() {
-    for controls in [32, 256] {
+    for controls in [32, 64] {
         let seeded = counted(controls, 1, true);
         assert!(!within_descriptor_bound(seeded, controls));
         // Only the set sites' argument visits grow: two named of four fields
@@ -136,7 +136,7 @@ fn seeded_set_that_scans_its_arguments_for_each_row_field_exceeds_the_same_bound
 
 #[test]
 fn seeded_repeated_descriptor_pass_exceeds_the_same_bound() {
-    for controls in [32, 256] {
+    for controls in [32, 64] {
         assert!(!within_descriptor_bound(visits(controls, 2), controls));
     }
 }

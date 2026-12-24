@@ -449,6 +449,12 @@ fn bake_refuses_a_pressable_with_zero_area() {
     }
 }
 
+#[test]
+fn a_pressable_as_tall_as_a_percentage_fallback_has_an_area() {
+    let src = "component A\n  state n = 0\n  action go\n    n = 1\n  view\n    row height=44\n      button press=go width=44 height=\"env(viewport-segment-height 1 0, 50%)\" padding=0 border-width=0 aria-label=\"Go\"\n";
+    contract::bake(contract::compile(src).unwrap(), NoData).unwrap();
+}
+
 fn empty_controls_sized_by_flex(attrs: &str, width: f32) {
     for control in ["button press=go", "link href=\"/close\""] {
         for applied in [attrs, "class=Size"] {

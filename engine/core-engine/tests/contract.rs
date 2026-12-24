@@ -47,7 +47,7 @@ fn host(viewport: Viewport) -> exact_core_engine::HostInputs {
 #[path = "contract/button_metrics.rs"]
 mod button_metrics;
 
-#[path = "contract/text.rs"]
+mod sizing_titles;
 mod text;
 
 #[cfg(exact_native)]

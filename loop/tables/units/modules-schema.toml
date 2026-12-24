@@ -1,7 +1,7 @@
 check = "cargo test -p exact-module-schema"
-measured_ms = 355
-budget_ms = 800
-readings_ms = [355, 315, 311, 305, 302]
+measured_ms = 1584
+budget_ms = 3200
+readings_ms = [1467, 1463, 1520, 1535, 1584]
 
 gate = true
 

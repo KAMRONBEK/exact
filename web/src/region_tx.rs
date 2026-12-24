@@ -4,7 +4,13 @@ use crate::control_emission::{optional, pick};
 use crate::projection::nodes::LiveRows;
 use crate::resource::js_value;
 use crate::{
-    active, census::Census, chunk_api, native_route::SplitOutcome, plan::Plan, regions, resource,
+    active,
+    census::Census,
+    chunk_api,
+    native_route::SplitOutcome,
+    plan::Plan,
+    regions, resource,
+    route_loading::{holding, PANES, READER, ROUTE_TESTS, SURFACE, WEIGHT, WINDOW_MODE},
     routes, tab_keys,
 };
 use exact_core_engine::DevStyleSnapshot;
@@ -58,7 +64,10 @@ pub(crate) struct TxDoc {
     pub url: String,
     pub file: String,
     pub route_name: String,
+    /// A key script stands beside the session.
     pub has_inline_tabs: bool,
+    /// The key script moves focus or closes menus, which a sleeping page cannot do.
+    pub moves_focus: bool,
     pub has_reactive_each: bool,
     pub has_cold_handlers: bool,
 }
@@ -135,10 +144,8 @@ pub(crate) fn check_eligible(
     literal_regions: bool,
     request_regions: bool,
 ) -> bool {
-    let Some(router) = plan.router else {
-        return false;
-    };
-    if plan.facts.replies.enabled()
+    !(plan.router.is_none()
+        || plan.routes.len() < 2
         || options.development
         || options.fragment.is_some()
         || census.embed.is_some()
@@ -146,41 +153,92 @@ pub(crate) fn check_eligible(
         || census.edit_only
         || literal_regions
         || request_regions
-        || plan.routes.len() < 2
-        || routes::split::selected(plan)
-        || plan.facts.drawings.enabled()
-        || crate::window_mode::enabled(plan)
-        || !plan.route_guards.is_empty()
-        || !plan.redirects.is_empty()
-        || plan.slots.iter().any(|s| s.owner.is_some())
-        || plan.strings.iter().any(|s| {
-            s.contains(TX_BOOT_MARK)
-                || s.contains(TX_VAL_MARK)
-                || s.contains(crate::tx_opt::TX_COLD_NAV_MARK)
-        })
-        || !routes::stateful(plan)
-        || !routes::input(plan)
-        || regions::guarded_frames(plan)
-        || !regions::has_multi_route_guards(plan)
-        || !worth_splitting(plan)
-    {
-        return false;
+        || holds_mark(plan))
+        && blockers(plan).is_empty()
+}
+
+/// An app's own text can hold a marker the split replaces.
+fn holds_mark(plan: &Plan) -> bool {
+    let marks = [TX_BOOT_MARK, TX_VAL_MARK, crate::tx_opt::TX_COLD_NAV_MARK];
+    plan.strings
+        .iter()
+        .any(|s| marks.iter().any(|mark| s.contains(mark)))
+}
+
+/// Whether the split's weight is all that keeps an unsplit app off it. The split opens a route
+/// without a parent as a tab, and the router opens it on the first root, so an app with such a
+/// route gets no waiver. Neither does one whose visit the split cannot see.
+pub(crate) fn only_weight(plan: &Plan) -> bool {
+    !(holds_mark(plan) || routes::loose_root(plan) || relays_move(plan))
+        && blockers(plan) == [WEIGHT]
+}
+
+/// Every rule of the plan's own that keeps it off this splitter. The weight is measured only
+/// when nothing else blocks.
+pub(crate) fn blockers(plan: &Plan) -> Vec<&'static str> {
+    let Some(router) = plan.router.filter(|_| plan.routes.len() >= 2) else {
+        return vec![ROUTE_TESTS];
+    };
+    let mut rules = holding([
+        (plan.facts.replies.enabled(), READER),
+        (routes::split::selected(plan), PANES),
+        (plan.facts.drawings.enabled(), SURFACE),
+        (crate::window_mode::enabled(plan), WINDOW_MODE),
+        (!plan.route_guards.is_empty(), "The routes table has guards"),
+        (!plan.redirects.is_empty(), "The routes table has redirects"),
+        (
+            plan.slots.iter().any(|s| s.owner.is_some()),
+            "A route keeps state of its own",
+        ),
+        (
+            !routes::stateful(plan) || !routes::input(plan),
+            "No link or navigate handler moves between the routes",
+        ),
+        (
+            regions::guarded_frames(plan),
+            "A route's container is inside a conditional",
+        ),
+        (!regions::has_multi_route_guards(plan), ROUTE_TESTS),
+        (
+            moves_without_a_link(plan, router),
+            "An action other than a link changes the route",
+        ),
+    ]);
+    if rules.is_empty() && !worth_splitting(plan) {
+        rules.push(WEIGHT);
     }
+    rules
+}
+
+/// Whether a component's own action calls one that its caller passes, in an app whose actions
+/// change the route. `action_targets` does not follow that call, so the split would take a press
+/// that fetches no module.
+pub(crate) fn relays_move(plan: &Plan) -> bool {
+    let bodies = || plan.actions.iter().map(|action| action.body).collect();
+    plan.any_instruction(bodies(), |op| op.op == Opcode::CallActionProp)
+        && (plan.any_instruction(bodies(), |op| regions::changes_router(plan, op))
+            || plan.actions.iter().any(|action| {
+                let mut writes = action.writes.iter();
+                writes.any(|w| Some(plan.write(w).slot) == plan.router)
+            }))
+}
+
+fn moves_without_a_link(plan: &Plan, router: exact_plan::SlotsId) -> bool {
     let mut actions = Vec::new();
     for h in &plan.handlers {
         if h.event != EventKind::Navigate {
             actions.push(h.action);
         } else if !regions::forwards_link(plan, h) {
-            return false;
+            return true;
         }
     }
     actions.extend(plan.timers.iter().map(|t| t.action));
     actions.extend(plan.mutation_actions());
     actions.extend(plan.external_actions());
-    plan.action_targets(actions).into_iter().all(|id| {
+    plan.action_targets(actions).into_iter().any(|id| {
         let action = plan.action(id);
-        !action.writes.iter().any(|w| plan.write(w).slot == router)
-            && !plan.any_instruction(vec![action.body], |op| regions::changes_router(plan, op))
+        action.writes.iter().any(|w| plan.write(w).slot == router)
+            || plan.any_instruction(vec![action.body], |op| regions::changes_router(plan, op))
     })
 }
 
@@ -382,7 +440,7 @@ fn split_tx(
         selected_plan.facts.route_arms = Some(arms);
         selected_plan.facts.tx_split = true;
         selected_plan.facts.release_single_session = true;
-        selected_plan.facts.authored_tab_keys = tabs.marks(all_tabs.script);
+        selected_plan.facts.tab_keys = tabs.for_script(all_tabs.script);
         crate::bindings::share_graph(plan, &selected_plan);
         selected_plan.facts.flat_view.set(flat);
         selected_plan.facts.tx_constant_derives = constant_derives(&selected_plan, &runner);
@@ -636,9 +694,14 @@ function regionEnsureCss(rows){{let a='';for(const[k,v]of rows)if(!regionCss.has
         )
         .ok_or("Missing transaction loader")?;
         let (mut boot_module, mut deferred_map) = (None, None);
-        if let Some(deferred) =
+        // A page the author did not list keeps its script inline, as it was before the
+        // weight was waived (LLP 1177.022.000 D4).
+        let deferred = if census.weight_waived {
+            None
+        } else {
             crate::tx_wake::maybe_defer_boot(plan, boot, doc, &patched, base_integrity, files)?
-        {
+        };
+        if let Some(deferred) = deferred {
             boot.cold = false;
             patched = deferred.html;
             deferred_map = regions::Map::for_integrity(&deferred.integrity);

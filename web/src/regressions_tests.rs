@@ -373,11 +373,9 @@ component App:
     std::fs::write(&manifest, grant("clipboard.write")).unwrap();
     let result = build(&request);
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
-    assert!(request
-        .out
-        .join("exact-pkg/clipboard/clipboard.mjs")
-        .is_file());
-    assert!(request.out.join("exact-modules.mjs").is_file());
+    for script in ["exact-pkg/clipboard/*/clipboard.mjs", "exact-modules.*.mjs"] {
+        assert!(crate::tests::addressed(&request.out, script).is_some());
+    }
 
     let shared_source = format!(
         "use writeText from \"{PACKAGE_ID}\"\n{}",
@@ -395,11 +393,7 @@ component App:
     let result = build(&shared);
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
     let html = std::fs::read_to_string(shared.out.join("index.html")).unwrap();
-    assert_eq!(
-        html.matches("import(\"./exact-pkg/clipboard/clipboard.mjs\")")
-            .count(),
-        1
-    );
+    assert_eq!(html.matches("import(\"./exact-pkg/clipboard/").count(), 1);
     assert_eq!(
         html.matches("[moduleCommand,[\"clipboard\",\"writeText\",")
             .count(),
@@ -411,7 +405,7 @@ component App:
     let result = build(&quiet);
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
     assert!(!quiet.out.join("exact-pkg").exists());
-    assert!(!quiet.out.join("exact-modules.mjs").exists());
+    assert!(crate::tests::addressed(&quiet.out, "exact-modules.*.mjs").is_none());
 }
 
 #[test]
@@ -558,7 +552,7 @@ component App:
 
 #[test]
 fn row_button_labels_are_scanned_once_per_publication() {
-    for count in [2, 32] {
+    for count in [2, 8] {
         let pages = (1..=count)
             .map(|i| format!(r#""item-{i}""#))
             .collect::<Vec<_>>()

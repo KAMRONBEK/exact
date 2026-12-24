@@ -172,6 +172,33 @@ extension ExactMacAppDelegate {
     reader.setSelectedRange(wave)
     until("read above the clip") { text("reading") == "🌊" }
     precondition(text("fragments") == "1:3:0")
+    // One reader holds every run of a paragraph, and a link among them keeps its press.
+    let mixed = host.views[find("mixed")!] as! SceneTextView
+    guard let runs = MacParagraph.reader(mixed), runs.string == "Read the docs today"
+    else { fatalError("missing reader for nested runs") }
+    func hit(_ word: String) -> NSView? {
+      let range = (runs.string as NSString).range(of: word)
+      let glyphs = window.convertFromScreen(
+        runs.firstRect(forCharacterRange: range, actualRange: nil))
+      let center = NSPoint(x: glyphs.midX, y: glyphs.midY)
+      return mixed.hitTest(mixed.superview!.convert(center, from: nil))
+    }
+    func isBold(_ word: String) -> Bool {
+      let at = (runs.string as NSString).range(of: word).location
+      let font = runs.textStorage?.attribute(.font, at: at, effectiveRange: nil) as? NSFont
+      return font?.fontDescriptor.symbolicTraits.contains(.bold) == true
+    }
+    guard hit("Read") === runs, hit("docs") is SceneLinkTextView, hit("today") === runs
+    else { fatalError("a press reached the wrong run") }
+    precondition(isBold("today") && !isBold("Read"))
+    runs.selectAll(nil)
+    until("read the runs") { text("reading") == "Read the docs today" }
+    precondition(serves(runs, "Read the docs today", replaces: false))
+    press("extend")
+    until("another run") { runs.string == "Read the docs today or later" }
+    guard MacParagraph.reader(mixed) === runs, hit("docs") is SceneLinkTextView,
+      hit("later") is SceneLinkTextView, hit("today") === runs
+    else { fatalError("the new run changed the reader") }
     let caret = area.selectedRange()
     press("clear")
     until("clear") { reader.selectedRange().length == 0 && text("reading") == "" }

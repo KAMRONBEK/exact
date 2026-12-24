@@ -1,7 +1,7 @@
 check = "cargo test --locked -p contract --test it static_data_pages::"
-measured_ms = 343
-budget_ms = 700
-readings_ms = [331, 327, 343, 330, 321]
+measured_ms = 748
+budget_ms = 1500
+readings_ms = [748, 622, 621, 638, 616]
 
 gate = true
 

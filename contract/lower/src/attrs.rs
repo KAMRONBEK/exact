@@ -248,6 +248,10 @@ impl Lowerer<'_> {
                 return Ok(());
             }
             "keep-mounted" => return self.bind_keep_mounted(a, scope, locals, bindings),
+            "-exact-sizing-titles" => {
+                self.sizing_titles = Some((a.clone(), false));
+                return Ok(());
+            }
             "navigationTabAccessory" => {
                 // Bind `navigationTabAccessory=true` (or dynamic bool expression) onto the carried
                 // `ToolbarPlacement` string prop (`"tab-accessory"` vs `""`) without altering the

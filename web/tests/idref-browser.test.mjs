@@ -143,9 +143,10 @@ async function firstPressPage(target, {shared = false, record = false, svg = fal
   const box = target === 'dialog' ? 'dialog id="box" aria-label="Sort"'
     : 'column id="box" popover="auto"' + (target === 'menu' ? ' role="menu"' : '');
   const star = 'svg role="button" aria-label="Star" width=44 height=44 testId="star"';
+  // Only the mark of a pressed widget lets the page hold a press on a link role.
   const drawing = svg === 'nested' ? `column role="button" aria-label="Card" press=hear:
         ${star}:
-          circle cx=22 cy=22 r=20` : `${star} press=hear:
+          circle cx=22 cy=22 r=20` : `${star.replace('button', 'link')} press=hear:
         circle cx=22 cy=22 r=20`;
   const controls = `      ${svg ? drawing : ''}
       button "Sort" ${command} press=hear testId="open"

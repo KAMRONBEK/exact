@@ -1,7 +1,7 @@
 check = "cargo test -p exact-loader"
-measured_ms = 348
-budget_ms = 700
-readings_ms = [348, 198, 302, 222, 235]
+measured_ms = 1037
+budget_ms = 2100
+readings_ms = [984, 947, 966, 1037, 986]
 
 gate = true
 

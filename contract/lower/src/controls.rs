@@ -4,10 +4,8 @@
 //! carries.
 
 mod native_rows;
-pub(crate) use native_rows::native_row;
-use native_rows::{
-    always_empty, button_line_clamp_ok, literals, may_be_empty, native_motion, NATIVE_ROWS,
-};
+use native_rows::{always_empty, button_line_clamp_ok, may_be_empty, native_motion, NATIVE_ROWS};
+pub(crate) use native_rows::{literals, native_row};
 
 use crate::tags::Tag;
 use crate::{err, LowerError, Lowerer};
@@ -339,7 +337,7 @@ pub(crate) fn control(
         a.written
             && matches!(
                 a.name.as_str(),
-                "-exact-control-size" | "-exact-corner-style"
+                "-exact-control-size" | "-exact-corner-style" | "-exact-sizing-titles"
             )
     }) {
         return err(
@@ -1046,6 +1044,18 @@ impl Lowerer<'_> {
                 "a native button shows at most two `text`s and one `image` at a time; write a custom `button` (without `appearance=\"auto\"`) for more",
                 span,
             );
+        }
+        if let Some(a) = attrs.iter().find(|a| a.name == "-exact-sizing-titles") {
+            let mut children = children.iter();
+            if faces.iter().any(|face| *face != (1, 0))
+                || !children.all(crate::buttons::plain_caption)
+            {
+                return err(
+                    "lower-button-style-attr",
+                    "`-exact-sizing-titles` names the other titles of a button that shows one `text`, itself or in an `if`, and no `image`",
+                    a.span,
+                );
+            }
         }
         if !labelled && faces.contains(&(0, 1)) {
             return err(

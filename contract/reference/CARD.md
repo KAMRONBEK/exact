@@ -102,7 +102,8 @@ AnswerTile(label="Paris", status="idle", press=pick("Paris"), testId="answer-par
 test steps (app.test.contract; contract/reference/docs/contract-grammar.md)
 expect refusal "saved"
 tap "id" (… contextmenu)
-type "id" "text", type "id" key "Enter"
+type "id" "text"
+type "id" key "Enter"
 expect text "id" == "…"
 expect name "id" == "…"
 expect tree has "id" (missing) · expect disabled "id" (enabled) · expect focused "id" · expect state draft == ""

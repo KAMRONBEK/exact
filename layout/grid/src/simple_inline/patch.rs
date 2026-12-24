@@ -708,7 +708,8 @@ fn patch_single_sparse_row(
         }
         row_y_opt = Some(ry);
     }
-    if row_y_opt.is_none() {
+    let packed = env.rows_are_packed();
+    if row_y_opt.is_none() && packed {
         if target_row == 0 {
             row_y_opt = Some(i64::from(env.geom.start[1].raw()));
         } else if row_lo > 0 && usize::from(cells[row_lo - 1].row_start) + 1 == target_row {
@@ -722,7 +723,7 @@ fn patch_single_sparse_row(
     }
     let row_y = row_y_opt?;
     if old_row_h_opt.is_none() {
-        if row_hi < kids.len() && usize::from(cells[row_hi].row_start) == target_row + 1 {
+        if packed && row_hi < kids.len() && usize::from(cells[row_hi].row_start) == target_row + 1 {
             let ni = row_hi;
             let np = *list.get(ni)?;
             if let Some((_, Some(n_ry))) = env.recover_cell_row(np, kids[ni], cells[ni]) {
@@ -925,7 +926,7 @@ fn patch_in_place_multi<F: Fn(usize) -> Option<Track>>(
                 break;
             }
         }
-        if area_y_opt.is_none() && cell.row_start == 0 {
+        if area_y_opt.is_none() && cell.row_start == 0 && env.rows_are_packed() {
             area_y_opt = Some(i64::from(env.geom.start[1].raw()));
         }
         let old_row_h = old_row_h_opt?;

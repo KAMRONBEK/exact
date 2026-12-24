@@ -2,7 +2,11 @@
 use super::*;
 use display::{frame::Grid, paint::Control, Rect};
 #[cfg(feature = "global-shortcuts")]
-use exact_core_plan::{node_bindings, vocab::PropId, BindingKey, Mounts};
+use exact_core_plan::{
+    node_bindings,
+    vocab::{PropId, StyleId},
+    BindingKey, Mounts,
+};
 #[cfg(feature = "global-shortcuts")]
 use exact_plan::{NodesId, NodesRow};
 use exact_scene::{flag, state, Authored, Role};
@@ -157,6 +161,15 @@ fn prop(plan: &Plan, node: &NodesRow, id: PropId) -> Option<exact_plan::Bindings
 fn can_answer(plan: &Plan, node: &NodesRow, key: &str) -> bool {
     use exact_core_plan::{closed_words, handles, literal_value};
     let get = |id| prop(plan, node, id);
+    // Only what the button says of itself is final. A modal route ends the inertness of
+    // its container, and a wide split view shows the placeholder that it hides.
+    let is = |b: Option<exact_plan::BindingsRow>, value: exact_plan::Value| {
+        b.and_then(|b| literal_value(plan, &b)) == Some(value)
+    };
+    let display = node_bindings(plan, node).filter(|b| b.is_style(StyleId::Display));
+    if is(get(PropId::Inert), exact_plan::Value::Bool(true)) || is(display.last(), "none".into()) {
+        return false;
+    }
     let Some(shortcuts) = get(PropId::AccessibilityKeyShortcuts) else {
         return false;
     };

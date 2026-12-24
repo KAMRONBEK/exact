@@ -1,0 +1,11 @@
+component App:
+  view:
+    row gap=16 align-items="start":
+      column:
+        text "ABC" font-size=12 line-height="18px" text-wrap="balance" testId="latin"
+        text "ABC" font-size=12 line-height="18px" text-wrap="balance"
+        text "Marker" testId="latin-end"
+      column:
+        text "A한B" font-size=12 line-height="18px" text-wrap="balance" testId="mixed"
+        text "한글" font-size=12 line-height="18px" text-wrap="balance" testId="fallback"
+        text "Marker" testId="fallback-end"

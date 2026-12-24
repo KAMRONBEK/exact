@@ -170,6 +170,34 @@ fn seeded_enter_splits_or_continues_only_the_current_item() {
         item.select(at..at).unwrap();
         assert_eq!(item.list_break(), None, "{line}");
     }
+    // Only 1 can interrupt a paragraph. A list goes on with any number.
+    for (text, insert) in [
+        ("Released in\n2024. A year", None),
+        ("Released in\n1. A year", Some("\n2. ")),
+        ("1. a\n   foo\n2024. b", Some("\n2025. ")),
+        ("Released in\n\n2024. A year", Some("\n2025. ")),
+    ] {
+        let doc = at_end(text);
+        let at = doc.units();
+        let expected = insert.map(|insert| (at..at, insert.into()));
+        assert_eq!(doc.list_break(), expected, "{text}");
+    }
+    // Only part of a long block is parsed. It starts at no table row and at a quote.
+    let list = "5. tea\n".repeat(2000);
+    let table = "a | b\n--- | ---\n".to_owned() + &"tea | 1\n".repeat(1000);
+    let prose = "tea and more tea ".repeat(300);
+    for (text, insert) in [
+        (format!("{list}7. last"), Some("\n8. ")),
+        (format!("{list}    > note\n2024. next"), Some("\n2025. ")),
+        (format!("{table}# tag | 2\ntea | 3\n2. next"), Some("\n3. ")),
+        (format!("{table}- tag | 2\n~~~ | 3\n- next"), Some("\n- ")),
+        (format!("{table}Released in\n2024. A year"), None),
+        (format!("{prose}\n> Released in\n> 2024."), Some("\n> ")),
+    ] {
+        let doc = at_end(&text);
+        let inserted = doc.list_break().map(|(_, text)| text);
+        assert_eq!(inserted.as_deref(), insert, "{}", &text[text.len() - 40..]);
+    }
     let mut task = at_end("- [ ] tea");
     task.set_limit(task.units() + 6);
     assert_eq!(task.list_break(), None);

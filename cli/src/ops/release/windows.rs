@@ -1,5 +1,6 @@
 //! Source-only Windows development package (LLP 1197 D6).
 use super::*;
+use crate::ops::windows::providers;
 use std::{fs, process::Command};
 
 pub(super) const DEFAULT_OUT: &str = ".exact/build/windows";
@@ -72,6 +73,13 @@ pub(super) fn build(request: &Request, profile: DistributionProfile) -> Outcome 
     let cargo = plan.as_ref().and_then(|_| cargo_path());
     if plan.is_some() && cargo.is_none() {
         blockers.push("Cargo is missing. Install Rust and add Cargo to PATH.".into());
+    }
+    // The build itself lets Cargo try, whose configuration can name a linker elsewhere.
+    if request.flag("plan") && plan.is_some() && !providers::linker() {
+        blockers.push(format!(
+            "The linker is missing. Install {}.",
+            providers::CPP
+        ));
     }
     // This build compiles its program. Every other app copies an installed one.
     let mode = plan_host(ReleasePlatform::Windows, None, None)

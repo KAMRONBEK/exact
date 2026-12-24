@@ -97,6 +97,18 @@ fn shop_splits_into_authenticated_modules_and_stays_compact() {
         .map(String::from)
         .collect();
     assert_eq!(reading.views, expected, "apps/shop route views");
+    let app: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../apps/shop/app.json")).unwrap();
+    assert_eq!(
+        app["web_routes"]["separate"],
+        serde_json::json!(["product"])
+    );
+    let loading = &result.result["route_loading"];
+    assert_eq!(
+        loading["separate"].as_array().unwrap().len(),
+        5,
+        "{loading}"
+    );
     let regions = &result.result["regions"];
     let runtime = out.join(
         regions["continuation"]

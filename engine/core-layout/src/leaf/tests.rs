@@ -562,6 +562,34 @@ fn webview_leaf_accepts_intrinsic_size_and_updates_auto_height() {
 }
 
 #[test]
+fn buttons_look_for_titles_only_after_a_caption_names_some() {
+    let mut driver = crate::inspectable_driver();
+    driver.set_native_button_sizing(true);
+    let [root, label, button, caption] = [0, 1, 2, 3].map(SlotId::initial);
+    let style = ComputedStyle::default();
+    let source = TextSource::default();
+    driver.begin();
+    for (id, parent, kind, space) in [
+        (
+            root,
+            None,
+            LayoutKind::Container,
+            Some(Constraints::new(6400, 6400)),
+        ),
+        (label, Some(root), LayoutKind::Text, None),
+        (button, Some(root), LayoutKind::Button, None),
+        (caption, Some(button), LayoutKind::Text, None),
+    ] {
+        driver.mount(id, parent, kind, &style, "A", space).unwrap();
+    }
+    driver.set_text_reservation(label, Some("ABC")).unwrap();
+    driver.flush_sync(&source, &mut |_| Ok(())).unwrap();
+    assert!(!driver.looks_for_titles());
+    driver.set_text_reservation(caption, Some("ABC")).unwrap();
+    assert!(driver.looks_for_titles());
+}
+
+#[test]
 fn leaf_edits_leave_other_slots_alone_and_roll_back_across_flushes() {
     let mut driver = crate::inspectable_driver();
     driver.set_native_button_sizing(true);

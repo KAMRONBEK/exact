@@ -61,3 +61,22 @@ fn seeded_a_windows_plan_names_its_program_and_what_blocks_it() {
     let message = refusal["findings"][0]["message"].as_str().unwrap();
     assert!(message.contains("text-transform"), "{refusal}");
 }
+
+/// Hello compiles its program, so its plan needs the linker as well.
+#[cfg(windows)]
+#[test]
+fn seeded_the_plan_of_hello_names_a_missing_linker() {
+    let empty = tempfile::tempdir().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .args(["build", "windows", "--plan", "--json"])
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../apps/hello"))
+        .env_remove("VCINSTALLDIR")
+        .env_remove("LIB")
+        .env("ProgramFiles(x86)", empty.path())
+        .output()
+        .unwrap();
+    let plan: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(plan["result"]["state"], "blocked", "{plan}");
+    let blockers = plan["result"]["blockers"].to_string();
+    assert!(blockers.contains("Desktop development with C++"), "{plan}");
+}
