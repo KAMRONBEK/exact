@@ -41,13 +41,20 @@ fn literal(kind: N) -> &'static str {
     }
 }
 
+// These belong to a cell, so their literal reference is a whole table.
+fn cell(id: P) -> bool {
+    matches!(id, P::Scope | P::ColSpan | P::RowSpan)
+}
+
 fn projection(kind: N, property: Option<(P, &str)>, tag_name: &str) -> (String, String) {
-    if let Some((id @ (P::Scope | P::Datetime | P::TimeFormat), value)) = property {
+    if let Some((id, value)) =
+        property.filter(|(id, _)| cell(*id) || matches!(id, P::Datetime | P::TimeFormat))
+    {
         let app = root().join("apps/web-fixture/nodes");
         let source = match id {
             P::Datetime => format!("component Case\n  view\n    view id=\"target\"\n      time datetime={value}\n"),
             P::TimeFormat => format!("component Case\n  view\n    view id=\"target\"\n      time datetime=0 format={value}\n"),
-            _ => format!("component Scope\n  view\n    table id=\"target\"\n      tbody\n        tr\n          th scope={value}\n"),
+            _ => format!("component Scope\n  view\n    table id=\"target\"\n      tbody\n        tr\n          th {}={value}\n", id.name().to_lowercase()),
         };
         let (plan, map) =
             contract::compile_path_source_mapped(&app.join("app.contract"), &source).unwrap();
@@ -160,7 +167,11 @@ fn prop_values(printer: props::Printer, id: P) -> Vec<(String, String)> {
             .map(|v| (serde_json::to_string(v).unwrap(), v.to_string()))
             .collect();
     }
-    prop_literal_values(printer, id)
+    let values = match id {
+        P::ColSpan => vec![("2", "2"), ("1000", "1000")],
+        _ => prop_literal_values(printer, id),
+    };
+    values
         .into_iter()
         .map(|(a, b)| (a.into(), b.into()))
         .collect()
@@ -325,7 +336,7 @@ fn cases() -> Value {
                     format!("</{tag}>")
                 };
                 let outer = if svg { "svg" } else { "div" };
-                let reference = if id == P::Scope {
+                let reference = if cell(id) {
                     format!("<table id=\"target\"><tbody><tr><th{attribute} style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>")
                 } else {
                     format!("<{outer} id=\"target\"><{tag}{attribute}{fixed}>{end}</{outer}>")
@@ -394,6 +405,8 @@ fn nodes_cases_for_browser() {
     )
     .into();
     data["live_offset"] = live("height=80", "").into();
+    data["descriptions"] = filter_page(DESCRIPTIONS).into();
+    data["description_frames"] = description_frames();
     let temp = std::env::temp_dir().join(format!(
         "exact-node-export-{}-{}",
         std::process::id(),
@@ -844,6 +857,61 @@ fn grouped_separator_uses_its_site_presentation() {
 #[path = "../tests/support/author.rs"]
 mod author;
 
+#[allow(dead_code)]
+#[path = "../tests/support/core_engine.rs"]
+mod core_engine;
+
+const DESCRIPTIONS: &str = include_str!("../tests/descriptions.contract");
+
+/// The runner's boxes for the named elements before `rows`, first and after each of two presses.
+/// It has no margins for a description that a `for` makes, so the browser test states those boxes.
+fn description_frames() -> Value {
+    let viewport = exact_plan_analysis::viewport::Viewport {
+        width: 800.into(),
+        height: 800.into(),
+        ..Default::default()
+    };
+    let (source, _) = DESCRIPTIONS.split_once("      dl testId=\"rows\"").unwrap();
+    let plan = contract::compile(source).unwrap();
+    let mut runner = core_engine::TestRunner::boot(plan, (), viewport, "/").unwrap();
+    let mut read = |change: bool| {
+        if change {
+            runner.act("change", vec![]).unwrap();
+        }
+        // A scene node is placed in its parent.
+        let scene = runner.scene();
+        let mut places = std::collections::HashMap::new();
+        let mut nodes: Vec<_> = scene.tables().roots.iter().map(|&n| (n, 0., 0.)).collect();
+        while let Some((id, x, y)) = nodes.pop() {
+            let item = scene.item(id).unwrap();
+            let (x, y) = (x + item.node.x, y + item.node.y);
+            places.insert(id, [x, y, item.node.width, item.node.height]);
+            nodes.extend(item.children.iter().map(|&n| (n, x, y)));
+        }
+        let place = |name: &str| {
+            let key = runner.kernel().find_first_by_test_id(name)?;
+            let view = runner.kernel().node_by_key(key).unwrap().id;
+            Some(places[&runner.core_node(view)])
+        };
+        let page = place("page").unwrap();
+        let mut frames = serde_json::Map::new();
+        for line in source.lines() {
+            let Some((_, name)) = line.split_once("testId=") else {
+                continue;
+            };
+            let name = &name[1..name[1..].find(['"', '`']).unwrap() + 1];
+            for day in ["Mon", "Tue", "Wed"] {
+                let name = name.replace("${day}", day);
+                if let Some([x, y, width, height]) = place(&name) {
+                    frames.insert(name, json!([x - page[0], y - page[1], width, height]));
+                }
+            }
+        }
+        Value::Object(frames)
+    };
+    json!([read(false), read(true), read(true)])
+}
+
 const FILTERS: &str = include_str!("../tests/svg-filters.contract");
 
 fn filter_page(source: &str) -> String {
@@ -851,6 +919,35 @@ fn filter_page(source: &str) -> String {
     request.development = false;
     let mut site = crate::prepare(&request).unwrap();
     String::from_utf8(site.files.remove("index.html").unwrap()).unwrap()
+}
+
+#[test]
+fn description_lists_and_spanning_cells_publish_without_script() {
+    let html = filter_page(
+        r#"component App:
+  view:
+    main:
+      dl margin-top="unset":
+        dt:
+          text "Name"
+        dd margin-left="unset" margin-right=4:
+          text "Ada"
+      table:
+        tbody:
+          tr:
+            th colspan=2 rowspan=0:
+              text "All"
+"#,
+    );
+    assert!(!html.contains("<script"));
+    for expected in [
+        ":where([data-exact-layout=d]){margin-block:1em}",
+        r#"<dl data-exact-layout="d" style="margin-top:revert-layer;"><dt>"#,
+        r#"<dd style="margin-right:4px;margin-left:revert-layer;">"#,
+        r#"<th colspan="2" rowspan="0""#,
+    ] {
+        assert!(html.contains(expected), "{expected}: {html}");
+    }
 }
 
 #[test]

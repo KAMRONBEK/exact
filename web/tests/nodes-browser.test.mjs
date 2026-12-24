@@ -29,7 +29,7 @@ beforeAll(async () => {
   recorded.$runtime=data.runtime;recorded.$refused=data.refused;
   server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request => {
     const path = new URL(request.url).pathname;
-    if (['/filters', '/live_filter', '/live_offset'].includes(path)) {
+    if (['/filters', '/live_filter', '/live_offset', '/descriptions'].includes(path)) {
       return new Response(data[path.slice(1)], {headers: {'Content-Type': 'text/html'}});
     }
     if(path==='/rows')return Response.json([{id:1},{id:2}]);
@@ -54,7 +54,7 @@ async function mount(cases, seed = '') {
         const host=document.createElement('div');host.style.cssText='position:relative;width:320px;height:180px;';
         document.body.append(host);const shadow=host.attachShadow({mode:'open'});
         if(mode==='live'){const k='';patch(shadow,eval(c.live));}else shadow.innerHTML=c[mode];
-        const e=c.attribute==='scope'?shadow.querySelector('th'):shadow.firstElementChild.firstElementChild;
+        const cell=['scope','colspan','rowspan'].includes(c.attribute),e=cell?shadow.querySelector('th'):shadow.firstElementChild.firstElementChild;
         if(mode!=='reference'){
           if(seed==='namespace'&&e.localName==='path'){const wrong=document.createElement('path');for(const a of e.attributes)wrong.setAttribute(a.name,a.value);e.replaceWith(wrong);}
           if(seed==='reference'&&c.attribute==='aria-controls')e.setAttribute('aria-controls','absent');
@@ -62,7 +62,7 @@ async function mount(cases, seed = '') {
           if(seed==='scope'&&c.attribute==='scope')e.setAttribute('scope',e.scope==='row'?'col':'row');
           if(seed==='element'&&c.attribute==='placeholder'){e.removeAttribute('placeholder');shadow.firstElementChild.setAttribute('placeholder','sample');}
         }
-        samples.push(c.attribute==='scope'?shadow.querySelector('th'):shadow.firstElementChild.firstElementChild);
+        samples.push(cell?shadow.querySelector('th'):shadow.firstElementChild.firstElementChild);
       }
       window.samples.push(samples);
     }
@@ -76,7 +76,7 @@ function readings(cases) {
     const box = e.getBoundingClientRect(), host = e.getRootNode().host.getBoundingClientRect();
     const attributes = Object.fromEntries([...e.attributes].filter(a => !['data-k','data-exact-layout'].includes(a.name)).sort((a,b)=>a.name.localeCompare(b.name)).map(a => [a.name,a.value]));
     const property = c.attribute?.startsWith('aria-') ? 'aria' + c.attribute.slice(5).split('-').map(s=>s[0].toUpperCase()+s.slice(1)).join('')
-      : ({'tabindex':'tabIndex','maxlength':'maxLength','inputmode':'inputMode','enterkeyhint':'enterKeyHint','viewBox':'viewBox'}[c.attribute] ?? c.attribute);
+      : ({'tabindex':'tabIndex','colspan':'colSpan','rowspan':'rowSpan','maxlength':'maxLength','inputmode':'inputMode','enterkeyhint':'enterKeyHint','viewBox':'viewBox'}[c.attribute] ?? c.attribute);
     let value = property && e[property];
     if(value?.baseVal !== undefined)value=typeof value.baseVal==='object' ? value.baseVal.valueAsString ?? value.baseVal.toString() : value.baseVal;
     if(typeof value==='object'&&value!==null)value=String(value);
@@ -156,6 +156,39 @@ test('static vectors, browser-loaded image and live list elements match the plat
   expect(await evaluate(`(()=>{const e=document.querySelector('[data-testid="progress"]');return [e.localName,e.value,e.max]})()`)).toEqual(['progress',25,100]);
   expect(await evaluate(`(()=>{const e=document.querySelector('[data-testid="scroll"]');return [getComputedStyle(e).overflow,e.scrollWidth>e.clientWidth,e.scrollHeight>e.clientHeight]})()`)).toEqual(['auto',true,true]);
 },120000);
+
+test('description lists and spanning cells keep the runner’s boxes', async () => {
+  await navigate(`http://127.0.0.1:${server.port}/descriptions`);
+  const read = () => evaluate(`(() => {
+    const page = document.querySelector('[data-testid=page]').getBoundingClientRect();
+    return Object.fromEntries([...document.querySelectorAll('[data-testid]')].map(e => {
+      const box = e.getBoundingClientRect();
+      return [e.dataset.testid, [box.x - page.x, box.y - page.y, box.width, box.height]];
+    }));
+  })()`);
+  for (const [presses, expected] of data.description_frames.entries()) {
+    if (presses) await evaluate("document.querySelector('button').click()");
+    const boxes = await read(), {rows: [, top], groups: [, start]} = boxes;
+    const days = presses ? ['Mon', 'Tue', 'Wed'] : ['Mon', 'Tue'];
+    Object.assign(expected, {
+      page: boxes.page,
+      rows: [0, top, 400, 32 * days.length],
+      groups: [0, start, 400, 16 * days.length],
+    });
+    days.forEach((day, i) => Object.assign(expected, {
+      [`term-${day}`]: [0, top + 32 * i, 400, 16],
+      [`description-${day}`]: [40, top + 32 * i + 16, 360, 16],
+      [`group-${day}`]: [0, start + 16 * i, 400, 16],
+      [`grouped-${day}`]: [90, start + 16 * i, 50, 16],
+    }));
+    expect(start - top, 'the lists’ margins collapse').toBe(32 * days.length + 16);
+    expect(boxes, `after ${presses} presses`).toEqual(expected);
+  }
+  await evaluate("samples=[['list','term','description'].map(id=>document.querySelector('[data-testid='+id+']'))];true");
+  const roles = [];
+  for (const mode of [0, 1, 2]) roles.push((await ax(0, mode))[0].role);
+  expect(roles).toEqual(['DescriptionList', 'term', 'definition']);
+});
 
 test('a changing offset alone updates the filter', async () => {
   await navigate(`http://127.0.0.1:${server.port}/live_offset`);

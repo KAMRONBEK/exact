@@ -119,7 +119,7 @@ impl Target {
             Target::Button => matches!(tag, "button" | "input"),
             Target::HtmlButton => tag == "button" && namespace == HTML,
             Target::Dialog => tag == "dialog",
-            Target::Html(name) => tag == name && namespace == HTML,
+            Target::Html(tags) => namespace == HTML && tags.split(' ').any(|t| t == tag),
             Target::Image => tag == "img",
             Target::Media => matches!(tag, "video" | "audio") && namespace == HTML,
             Target::Video => tag == "video" && namespace == HTML,
@@ -203,6 +203,13 @@ pub(crate) fn inline_run(tag: &str, href: bool) -> &str {
     }
 }
 
+/// The semantic tags that name their own HTML element.
+const SEMANTIC: &[&str] = &[
+    "a", "option", "time", "hr", "main", "section", "article", "aside", "nav", "header", "footer",
+    "dialog", "progress", "ul", "ol", "li", "span", "strong", "em", "table", "caption", "form",
+    "fieldset", "legend", "thead", "tbody", "tfoot", "tr", "th", "td", "dl", "dt", "dd",
+];
+
 pub(crate) fn element(kind: NodeType, props: &PropList) -> Result<(&str, &'static str), String> {
     super::props::editor_scope(
         kind == NodeType::Control
@@ -252,40 +259,7 @@ pub(crate) fn element(kind: NodeType, props: &PropList) -> Result<(&str, &'stati
         if semantic == "widget-surface" {
             return Ok(("div", HTML));
         }
-        if ns != HTML
-            || !matches!(
-                semantic,
-                "a" | "option"
-                    | "time"
-                    | "hr"
-                    | "main"
-                    | "section"
-                    | "article"
-                    | "aside"
-                    | "nav"
-                    | "header"
-                    | "footer"
-                    | "dialog"
-                    | "progress"
-                    | "ul"
-                    | "ol"
-                    | "li"
-                    | "span"
-                    | "strong"
-                    | "em"
-                    | "table"
-                    | "caption"
-                    | "form"
-                    | "fieldset"
-                    | "legend"
-                    | "thead"
-                    | "tbody"
-                    | "tfoot"
-                    | "tr"
-                    | "th"
-                    | "td"
-            )
-        {
+        if ns != HTML || !SEMANTIC.contains(&semantic) {
             return Err(format!("semantic element {semantic} needs its web cases"));
         }
         return Ok((semantic, ns));

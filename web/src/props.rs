@@ -208,13 +208,13 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::DisabledStyled => Inert("authored CSS owns disabled paint; the web adds no native dimming overlay"),
         P::Hatch => Inert("a hatch for other hosts keeps the authored element"),
         P::Scope => Attribute("scope", Printer::String, Target::Html("th")),
+        P::ColSpan => Attribute("colspan", Printer::Number, Target::Html("th td")),
+        P::RowSpan => Attribute("rowspan", Printer::Number, Target::Html("th td")),
         P::Editable => Attribute("readonly", Printer::InversePresence, Target::Input),
         P::Datetime => Attribute("data-exact-epoch", Printer::Number, Target::Html("time")),
         P::TimeFormat => Attribute("data-exact-time", Printer::String, Target::Html("time")),
         P::Dataset => Elsewhere("declared data words project to individual HTML attributes"),
-        P::ColSpan | P::NativeId | P::RowSpan | P::Sandbox => {
-            NotYet("this element or compound value needs its browser cases")
-        }
+        P::NativeId | P::Sandbox => NotYet("this element or compound value needs its browser cases"),
         P::Src => Attribute("src", Printer::Media, Target::Media),
         P::Poster => Attribute("poster", Printer::Image, Target::Video),
         P::Autoplay => Attribute("autoplay", Printer::Presence, Target::Media),

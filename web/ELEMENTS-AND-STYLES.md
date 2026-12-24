@@ -120,14 +120,11 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `form` | Contract spelling — there is no `form`: a field's Enter is its `submit` (`input … submit=save`), and a `button`'s `press` acts. |
 | `head` | Document metadata |
 | `canvas` | Drawing only. Otherwise refused because a drawing surface needs its renderer and lifecycle. |
-| `article`, `aside`, `audio`, `button`, `caption`, `dialog`, `em`, `fieldset`, `footer`, `h1`, `h2`, `h3` | HTML element of the same name |
-| `h4`, `h5`, `h6`, `header`, `hr`, `iframe`, `input`, `legend`, `li`, `main`, `nav`, `ol` | HTML element of the same name |
-| `option`, `progress`, `section`, `select`, `strong`, `table`, `tbody`, `td`, `textarea`, `tfoot`, `th`, `thead` | HTML element of the same name |
-| `time`, `tr`, `ul`, `video` | HTML element of the same name |
+| `article`, `aside`, `audio`, `button`, `caption`, `dd`, `dialog`, `dl`, `dt`, `em`, `fieldset`, `footer` | HTML element of the same name |
+| `h1`, `h2`, `h3`, `h4`, `h5`, `h6`, `header`, `hr`, `iframe`, `input`, `legend`, `li` | HTML element of the same name |
+| `main`, `nav`, `ol`, `option`, `progress`, `section`, `select`, `strong`, `table`, `tbody`, `td`, `textarea` | HTML element of the same name |
+| `tfoot`, `th`, `thead`, `time`, `tr`, `ul`, `video` | HTML element of the same name |
 | `input type="radio"` | Refused. control Radio projection: radio needs controlled group selection; use a select. |
-| `dd` | Refused. semantic element dd needs its web cases. |
-| `dl` | Refused. semantic element dl needs its web cases. |
-| `dt` | Refused. semantic element dt needs its web cases. |
 | `circle`, `clipPath`, `defs`, `ellipse`, `feBlend`, `feColorMatrix`, `feComponentTransfer`, `feComposite`, `feConvolveMatrix`, `feDiffuseLighting`, `feDisplacementMap`, `feDistantLight` | SVG element of the same name |
 | `feDropShadow`, `feFlood`, `feFuncA`, `feFuncB`, `feFuncG`, `feFuncR`, `feGaussianBlur`, `feMergeNode`, `feMerge`, `feMorphology`, `feOffset`, `fePointLight` | SVG element of the same name |
 | `feSpecularLighting`, `feSpotLight`, `feTile`, `feTurbulence`, `filter`, `foreignObject`, `g`, `line`, `linearGradient`, `marker`, `mask`, `path` | SVG element of the same name |

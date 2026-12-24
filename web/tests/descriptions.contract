@@ -1,0 +1,82 @@
+type Window = { pointer: string }
+component App:
+  resource viewport = exactViewport() as shape Window
+  state days = ["Mon", "Tue"]
+  state shown = true
+  state clear = false
+  action change:
+    shown = !shown
+    clear = !clear
+    days = ["Mon", "Tue", "Wed"]
+  view:
+    view width=400 font-size=16 testId="page":
+      dl testId="list":
+        dt testId="term":
+          view height=16
+        dd testId="description":
+          view height=16
+        if shown:
+          dd testId="second":
+            view height=16
+      dl testId="outer":
+        dt:
+          view height=16
+        dd:
+          dl testId="nested":
+            dt:
+              view height=16
+            dd testId="nested-description":
+              view height=16
+      dl testId="cleared" margin-top="unset" margin-bottom="":
+        dt:
+          view height=16
+        dd testId="cleared-description" margin-left="unset":
+          view height=16
+      dl testId="bound" font-size=20 margin-top=(clear ? "unset" : "4px"):
+        dt:
+          view height=16
+        dd testId="bound-description" margin-left=(clear ? "unset" : "12px"):
+          view height=16
+      view direction="rtl":
+        dl testId="rtl":
+          dt:
+            view height=16
+          dd testId="rtl-description":
+            view height=16
+      table testId="table":
+        tbody:
+          tr:
+            th testId="wide" colspan=(clear ? 1 : 2):
+              view width=60 height=16
+            th testId="last":
+              view width=30 height=16
+          tr:
+            td testId="tall" rowspan=0:
+              view width=20 height=16
+            td testId="middle":
+              view width=20 height=16
+            td testId="end":
+              view width=20 height=16
+          for day in days key=day:
+            tr:
+              td testId=`cell-${day}` colspan=(day == "Mon" ? 2 : 1):
+                view width=20 height=16
+      dl testId="pointer" margin-top=(viewport.pointer == "coarse" ? "4px" : "unset"):
+        dt:
+          view height=16
+        dd testId="pointer-description" margin-left=(viewport.pointer == "coarse" ? "12px" : "unset"):
+          view height=16
+      dl testId="rows":
+        for day in days key=day:
+          dt testId=`term-${day}`:
+            view height=16
+          dd testId=`description-${day}`:
+            view height=16
+      dl testId="groups":
+        for day in days key=day:
+          row testId=`group-${day}`:
+            dt:
+              view width=50 height=16
+            dd testId=`grouped-${day}`:
+              view width=50 height=16
+      button "Change" press=change

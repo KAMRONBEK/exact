@@ -594,14 +594,6 @@
    "reason": "this property needs host behaviour beyond an HTML attribute"
   },
   {
-   "property": "colSpan",
-   "reason": "this element or compound value needs its browser cases"
-  },
-  {
-   "property": "rowSpan",
-   "reason": "this element or compound value needs its browser cases"
-  },
-  {
    "property": "navigationHistory",
    "reason": "this property needs host behaviour beyond an HTML attribute"
   },
@@ -2902,6 +2894,30 @@
   "generated": "<div id=\"target\"><div aria-sort=\"a &amp; &lt; b\"></div></div>",
   "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-sort':\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-sort=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
+ "colSpan=2": {
+  "generated": "<table id=\"target\"><tbody><tr><th colspan=\"2\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "live": "[{tag:'table',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'tbody',key:'n1'+k,attrs:{},children:[{tag:'tr',key:'n2'+k,attrs:{},children:[{tag:'th',key:'n3'+k,attrs:{colspan:2,style:\"font-weight:700;text-align:center;\"},children:[]}]}]}]}]",
+  "reference": "<table id=\"target\"><tbody><tr><th colspan=\"2\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "same": true
+ },
+ "colSpan=1000": {
+  "generated": "<table id=\"target\"><tbody><tr><th colspan=\"1000\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "live": "[{tag:'table',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'tbody',key:'n1'+k,attrs:{},children:[{tag:'tr',key:'n2'+k,attrs:{},children:[{tag:'th',key:'n3'+k,attrs:{colspan:1000,style:\"font-weight:700;text-align:center;\"},children:[]}]}]}]}]",
+  "reference": "<table id=\"target\"><tbody><tr><th colspan=\"1000\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "same": true
+ },
+ "rowSpan=2": {
+  "generated": "<table id=\"target\"><tbody><tr><th rowspan=\"2\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "live": "[{tag:'table',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'tbody',key:'n1'+k,attrs:{},children:[{tag:'tr',key:'n2'+k,attrs:{},children:[{tag:'th',key:'n3'+k,attrs:{rowspan:2,style:\"font-weight:700;text-align:center;\"},children:[]}]}]}]}]",
+  "reference": "<table id=\"target\"><tbody><tr><th rowspan=\"2\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "same": true
+ },
+ "rowSpan=0": {
+  "generated": "<table id=\"target\"><tbody><tr><th rowspan=\"0\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "live": "[{tag:'table',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'tbody',key:'n1'+k,attrs:{},children:[{tag:'tr',key:'n2'+k,attrs:{},children:[{tag:'th',key:'n3'+k,attrs:{rowspan:0,style:\"font-weight:700;text-align:center;\"},children:[]}]}]}]}]",
+  "reference": "<table id=\"target\"><tbody><tr><th rowspan=\"0\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
   "same": true
  },
  "scope=\"row\"": {

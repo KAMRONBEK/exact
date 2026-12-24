@@ -386,7 +386,7 @@ impl Site<'_> {
             } else if style == StyleId::TextColor {
                 demand.color(plan, ink, css.text, themed.then_some((b, value)))?
             } else {
-                css.text
+                crate::projection::styles::implied_margin(tag, style, css.text)
             };
             Ok(quote(&css))
         };

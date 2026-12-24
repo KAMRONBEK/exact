@@ -481,17 +481,13 @@ pub(crate) fn node_styles(
     let mut css = String::new();
     let mut dyn_css = String::new();
     let mut gaps = [String::new(), String::new()];
+    let tag = node.props.str(exact_kernel_style::PropId::SemanticTag);
+    let tag = tag.unwrap_or("");
     for id in node.style.mask.union(node.style.written).iter() {
         if id == StyleId::Mode || native_display && id == StyleId::Display {
             continue;
         }
-        if !super::nodes::keep_style(
-            node.props
-                .str(exact_kernel_style::PropId::SemanticTag)
-                .unwrap_or(""),
-            id as u16,
-            node.style.written.has(id),
-        ) {
+        if !super::nodes::keep_style(tag, id as u16, node.style.written.has(id)) {
             continue;
         }
         let key = format!("style {site}:{}", id.name());
@@ -519,7 +515,7 @@ pub(crate) fn node_styles(
         };
         let mut declaration = match declaration {
             Ok(css) if id == StyleId::Display => census.frame_sizing.display(site as usize, css),
-            Ok(css) => css,
+            Ok(css) => implied_margin(tag, id, css),
             Err(reason) => {
                 let owner =
                     crate::mode::style_binding(plan, &plan.node(exact_plan::NodesId(site)), id)
@@ -577,6 +573,16 @@ impl super::Page {
     }
 }
 
+/// An unset margin gives a description list and its descriptions back their own.
+pub(crate) fn implied_margin(tag: &str, id: StyleId, css: String) -> String {
+    match css.strip_suffix(":unset;") {
+        Some(name) if matches!(tag, "dl" | "dd") && crate::bindings::styles::margin(id) => {
+            format!("{name}:revert-layer;")
+        }
+        _ => css,
+    }
+}
+
 /// Collected from cold elements and live templates for one publication.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct LayoutDefaults {
@@ -584,6 +590,7 @@ pub(crate) struct LayoutDefaults {
     heading: bool,
     button: bool,
     rule: bool,
+    description: bool,
 }
 
 impl LayoutDefaults {
@@ -617,6 +624,9 @@ impl LayoutDefaults {
         } else if tag == "hr" && !declared.has(Width) {
             self.rule = true;
             Some("r")
+        } else if tag == "dl" {
+            self.description = true;
+            Some("d")
         } else {
             None
         }
@@ -633,6 +643,11 @@ impl LayoutDefaults {
             ":where([data-exact-layout=b]){box-sizing:content-box}",
         );
         css.push_if(self.rule, ":where([data-exact-layout=r]){width:100%}");
+        // A browser takes the margins off a list inside another list.
+        css.push_if(
+            self.description,
+            ":where([data-exact-layout=d]){margin-block:1em}",
+        );
         css.push_if(self.markdown.outside, "[data-exact-layout=m]>li::marker{font-variant-numeric:inherit;color:color-mix(in srgb,currentColor 62%,transparent)}");
         // An outside marker stays at the margin when the line is centred.
         // Hang one marker on the line, sharing the item's existing counter.
