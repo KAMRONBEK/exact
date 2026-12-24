@@ -931,8 +931,8 @@ impl<'a> NodeContext<'a> {
             {
                 let (prefix, early) =
                     events::parameters(plan, &h, event, window.is_some(), read.as_deref())?;
-                capture = early;
-                body = prefix + &body;
+                capture = props::idref::field::read_authored(plan, &early);
+                body = props::idref::field::read_authored(plan, &prefix) + &body;
             }
             let mode_arg = crate::window_mode::argument(plan);
             press = if let Some((shapes, _)) = shape {

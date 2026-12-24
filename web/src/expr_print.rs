@@ -578,7 +578,11 @@ pub(super) fn call(
         }
         Disposition::Elsewhere(_) if f == Stdlib::QuerySelectorAll => {
             Helper::SelectIds.require(plan);
-            Ok(entry(print("$selectIds(r,{0})", &args), false))
+            let mut ids = print("$selectIds(r,{0})", &args);
+            if let Some(authored) = crate::projection::props::idref::field::authored(plan) {
+                ids = format!("{ids}.map(id=>id{authored})");
+            }
+            Ok(entry(ids, false))
         }
         Disposition::Elsewhere(_) if f == Stdlib::Params => {
             let names = crate::routes::codec::CodecSpec::from_plan(plan).param_names();

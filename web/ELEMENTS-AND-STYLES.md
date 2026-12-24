@@ -63,6 +63,8 @@ Put each `legend` directly inside its `fieldset`. If the fieldset has a `disable
 
 For saved logins, put a single-line input with `autocomplete="username"` or `autocomplete="email"` before an `input type="password" autocomplete="current-password" submit=signIn`. Keep both fields in the same branch and autofill section. They can be in separate columns or reusable components. An ordinary text field such as a company name can sit between them. Each login gets its own form, and Enter runs only the focused field’s `submit` action.
 
+A field with `submit` can have any `id`. If the id is a name that the page’s scripts use on a form, such as `children`, `remove` or `style`, the page publishes it with an ending, as `children@field`. Other names, such as `name` and `title`, stay as written. Commands and references in Contract keep using `children`, and outside repeated rows focus events and `querySelectorAll` do too. A link to the field’s fragment needs `#children@field`. The ending `@field` is reserved: do not give one field the id `children` and another `children@field`.
+
 Bind a string to `input type="date"` or `input type="time"`. Use `YYYY-MM-DD` for a date and `HH:mm` for a time in minutes. The browser’s native picker sends its local value through `input` and `change`.
 
 To fill a compact cell with a native color well, set `appearance="none" padding=0 border-width=0` on the color input, give it the cell’s width and height, and set `border-width=0` inside its `::color-swatch` block.

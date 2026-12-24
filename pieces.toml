@@ -491,6 +491,7 @@ grow = [
   [4, "A new publication of a web app keeps the values that people saved in it."],
   [7, "params(nav, name) lists a path parameter over the navigation stack on the web, as on the native hosts."],
   [65, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
+  [181, "A form keeps its own properties beside a field whose id is one of them: the publisher follows each field's id through the source, publishes a clashing one with an ending, and gives the app the authored id."],
 ]
 
 [[piece]]
@@ -1727,6 +1728,7 @@ grow = [
   [26, "UIKit apps keep the current page usable after a refused turn, honor taps outside painted dialogs and adaptive sheets, and keep focus out of hidden editors."],
   [21, "UIKit charts use the original series for accessibility and the displayed positions for scrubbing while leaving vertical drags to the scroll view."],
   [2, "The AppKit window report passes on whether a screen reader runs."],
+  [46, "A label in a list measured off the main thread wraps at the longest piece of text that cannot break, as on the main thread, with the break hints that UIKit draws in pre-wrapped text."],
 ]
 
 [[piece]]
@@ -5388,6 +5390,7 @@ grow = [
   [23, "Let a macOS text area's handler own Return and the suggestion keys. AppKit could insert a line or move the focus before a worker answered a key."],
   [168, "Follows the texts of live regions through dialogs and covered pages, asks VoiceOver to speak what changed, and reports whether VoiceOver runs."],
   [13, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
+  [9, "A label on macOS wraps between words when its column gives it the narrowest width, instead of breaking inside them."],
 ]
 
 [[piece]]

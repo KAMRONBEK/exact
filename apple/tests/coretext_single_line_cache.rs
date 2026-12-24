@@ -1,6 +1,7 @@
 #![cfg(target_os = "macos")]
 //! Compare the worker with fresh Core Text measurements across width changes.
 //! Count misses at the Mac label hook and exercise the default worker when it declines.
+//! Hold both Mac measurers and that default to one table of narrowest widths.
 
 use std::{fs, path::PathBuf, process::Command};
 
@@ -41,6 +42,13 @@ fn worker_single_line_cache_matches_uncached_coretext_bit_for_bit() {
         .find("struct MacLabelText")
         .expect("MacLabelText marker");
     fs::write(dir.join("TextMeasure.swift"), &txt[..cut3]).expect("write TextMeasure.swift");
+    for file in [
+        "swift/FittingWidth.swift",
+        "tests/swift/NarrowestWidths.swift",
+    ] {
+        let source = root.join("apple").join(file);
+        fs::copy(&source, dir.join(source.file_name().unwrap())).unwrap();
+    }
 
     fs::write(dir.join("bridge.h"), exact_scene::TYPOGRAPHY_C_HEADER).unwrap();
 
@@ -78,10 +86,12 @@ class MacTextBase: NSView {
 
 let genericPreview = String(repeating: "a", count: 257)
 let genericTitle = "日本語の見出し"
+var macHooks = true
 var macLabelCalls = 0
 var normalized = 0
 func workerTextAdvance(_: WorkerCoreTextMeasurer, _ width: CGFloat) -> CGFloat { width }
 func workerLabelText(_: WorkerCoreTextMeasurer, _ text: String, _ whitespace: UInt32) -> String? {
+  guard macHooks else { return nil }
   normalized += 1
   return text == genericPreview || text == genericTitle ? nil : normalizeMacWhitespace(text, whitespace: whitespace)
 }
@@ -89,6 +99,7 @@ func workerSingleLabel(
   _: WorkerCoreTextMeasurer, _ text: String, _ label: CFAttributedString, _ font: CTFont,
   _ spacing: Float, _ width: CGFloat, _ clamp: Int, _ lineHeight: CGFloat?, _ alphabetic: Bool
 ) -> (metrics: ExactSceneMetrics, singleLineAdvance: CGFloat?)? {
+  guard macHooks else { return nil }
   macLabelCalls += 1
   if text == genericPreview || text == genericTitle { return nil }
   return measureMacLabel(
@@ -108,6 +119,24 @@ func bitsEq(_ a: ExactSceneMetrics, _ b: ExactSceneMetrics) -> Bool {
 }
 
 let cached = WorkerCoreTextMeasurer()
+
+func narrowestFaults() -> [String] {
+  let main = narrowestWidthFaults("main thread") { runs, p, bytes, offer in
+    var (p, out) = (p, ExactSceneMetrics())
+    measureStyledTextMac(
+      runs.baseAddress, runs.count, &p, bytes.baseAddress, bytes.count, offer, &out)
+    return out
+  }
+  let mac = narrowestWidthFaults("off-main", WorkerCoreTextMeasurer().measure)
+  macHooks = false
+  defer { macHooks = true }
+  return main + mac + narrowestWidthFaults("default worker", WorkerCoreTextMeasurer().measure)
+}
+let faults = narrowestFaults()
+if !faults.isEmpty {
+  fputs(faults.joined(separator: "\n") + "\n", stderr)
+  exit(1)
+}
 
 func runOne(
   _ measurer: WorkerCoreTextMeasurer, _ text: String, size: Float, weight: UInt32, family: UInt32,
@@ -314,41 +343,68 @@ print("Verified \(checked) CoreText width-toggle parity cases + cache hit invari
 "#;
     fs::write(dir.join("main.swift"), harness).expect("write main.swift");
 
-    let bin = dir.join("parity");
-    let compile = Command::new("swiftc")
-        .args([
-            "-Onone",
-            "-import-objc-header",
-            dir.join("bridge.h").to_str().unwrap(),
-            "-framework",
-            "AppKit",
-            "-framework",
-            "CoreText",
-            "-framework",
-            "Foundation",
-            dir.join("CoreTextMeasure.swift").to_str().unwrap(),
-            dir.join("TextMeasure.swift").to_str().unwrap(),
-            dir.join("TextBox.swift").to_str().unwrap(),
-            dir.join("Scene.swift").to_str().unwrap(),
-            dir.join("main.swift").to_str().unwrap(),
-            "-o",
-            bin.to_str().unwrap(),
-        ])
-        .output()
-        .expect("spawn swiftc");
-    assert!(
-        compile.status.success(),
-        "swiftc failed:\n{}",
-        String::from_utf8_lossy(&compile.stderr)
-    );
+    let run = || {
+        let bin = dir.join("parity");
+        let compile = Command::new("swiftc")
+            .args(["-Onone", "-import-objc-header"])
+            .arg(dir.join("bridge.h"))
+            .args(["-framework", "AppKit", "-framework", "CoreText"])
+            .args(["-framework", "Foundation"])
+            .args(
+                [
+                    "CoreTextMeasure",
+                    "TextMeasure",
+                    "TextBox",
+                    "FittingWidth",
+                    "NarrowestWidths",
+                    "Scene",
+                    "main",
+                ]
+                .map(|name| dir.join(format!("{name}.swift"))),
+            )
+            .arg("-o")
+            .arg(&bin)
+            .output()
+            .expect("spawn swiftc");
+        assert!(
+            compile.status.success(),
+            "swiftc failed:\n{}",
+            String::from_utf8_lossy(&compile.stderr)
+        );
+        Command::new(&bin).output().expect("run parity binary")
+    };
+    let passed = run();
 
-    let run = Command::new(&bin).output().expect("run parity binary");
+    // Without the shared rule, no measurer passes the table.
+    let seed = |file: &str, find: &str, replace: &str| {
+        let source = fs::read_to_string(dir.join(file)).unwrap();
+        assert!(source.contains(find), "{file}: {find}");
+        fs::write(dir.join(file), source.replace(find, replace)).unwrap();
+    };
+    seed(
+        "CoreTextMeasure.swift",
+        "(offer.sign == .plus || nowrap || preserveNoWrap)",
+        "true",
+    );
+    seed(
+        "TextMeasure.swift",
+        "fittingWidth(offer, label, p.wrap, &breaks)",
+        "offer",
+    );
+    let refused = run();
     let _ = fs::remove_dir_all(&dir);
     assert!(
-        run.status.success(),
+        passed.status.success(),
         "parity test failed with {}\n{}",
-        run.status,
-        String::from_utf8_lossy(&run.stderr)
+        passed.status,
+        String::from_utf8_lossy(&passed.stderr)
     );
-    print!("{}", String::from_utf8_lossy(&run.stdout));
+    let faults = String::from_utf8_lossy(&refused.stderr);
+    for measurer in ["main thread", "off-main", "default worker"] {
+        for case in ["latin", "Japanese without spaces", "a soft hyphen"] {
+            let fault = format!("{measurer}: {case} measured");
+            assert!(faults.contains(&fault), "missed {fault}:\n{faults}");
+        }
+    }
+    print!("{}", String::from_utf8_lossy(&passed.stdout));
 }

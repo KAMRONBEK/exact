@@ -28,13 +28,14 @@ function mountedDialog([command,id],key){
 const scopedIds=new WeakMap();
 function mountedIds(){
   const root=r.getRootNode();
-  for(const [id,{nodes}] of focusTargets){
+  for(const [/*form{*/name/*}else{*/id/*}form*/,{nodes}] of focusTargets){
     const live=liveTargets(nodes);
     const target=live.size===1?live.values().next().value:null;
     for(const node of nodes){
       const scoped=scopedIds.get(node);
       if(scoped&&node!==target){node.id=scoped;scopedIds.delete(node);}
-    }
+    }/*form{*/
+    const id=target?.form?name.replace(/^(?:FIELD_NAMES)$/,'$&@field'):name;/*}else{*//*}form*/
     if(target&&focusRows.get(target)?.[0]&&target.id!==id&&!root.getElementById(id)){
       scopedIds.set(target,target.id);
       target.id=id;
