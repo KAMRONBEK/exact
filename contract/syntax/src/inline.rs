@@ -530,7 +530,8 @@ fn expand_once(
     }
     let mut ctx = Ctx {
         file,
-        facts: Default::default(),
+        clock_readers: std::cell::OnceCell::new(),
+        hidden_data: std::cell::OnceCell::new(),
         component_index,
         resolved_derives_cache: HashMap::new(),
         records: &records,
@@ -655,7 +656,8 @@ fn expand_once(
 
 /// What inlining carries down the tree besides the substitution.
 struct Ctx<'a> {
-    facts: use_node::Facts<'a>,
+    clock_readers: std::cell::OnceCell<BTreeSet<use_node::Reader<'a>>>,
+    hidden_data: std::cell::OnceCell<Vec<&'a str>>,
     file: &'a File,
     /// First-declared component index by name for O(1) lookups during inlining.
     component_index: HashMap<&'a str, usize>,

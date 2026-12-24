@@ -15,7 +15,7 @@ mod motion;
 mod styles;
 mod summary;
 pub(crate) use calls::fill_shape_field_defaults;
-pub use calls::record_call;
+pub use calls::{qualify_data, record_call};
 use motion::{literal_roles, Part};
 pub use summary::{
     component_sources, component_sources_with_commands, sources, summary, FileRefSummary,
@@ -454,6 +454,7 @@ struct Rewriter<'a> {
     callable: Vec<bool>,
     /// Every binding seen, when collecting them.
     seen: Option<&'a mut Seen>,
+    data: Option<&'a HashSet<String>>,
     defaults: Option<&'a calls::Defaults>,
     command: Option<&'a mut dyn FnMut(&str)>,
     targets: Option<local_ids::Targets<'a>>,
@@ -472,6 +473,7 @@ impl<'a> Rewriter<'a> {
             bound: HashMap::new(),
             callable: Vec::new(),
             seen,
+            data: None,
             defaults: None,
             command: None,
             targets: None,
@@ -1382,7 +1384,9 @@ impl<'a> Rewriter<'a> {
         match e {
             Expr::Ident(name, span) => {
                 if !self.local(name) {
-                    if let Some(to) = self.scope.get(Kind::Call, name) {
+                    if self.data.is_some_and(|data| data.contains(name)) {
+                        name.push('@');
+                    } else if let Some(to) = self.scope.get(Kind::Call, name) {
                         if self.scope.data_bindings.contains(to) && to != name {
                             *name = to.to_owned();
                         }

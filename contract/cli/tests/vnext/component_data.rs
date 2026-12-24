@@ -159,7 +159,7 @@ component App
 component Home
   resource shown = fetch(limit) as shape Item[] else empty()
   view
-    text `${shown.length}${top(nav).id}` testId=\"home\"
+    text `${shown.length}${top(nav).name}` testId=\"home\"
 component Leaf
   resource more = fetch(limit + 1) as shape Item[] else empty()
   view
@@ -167,8 +167,7 @@ component Leaf
 ";
     let (_, mut r) = boot(src, EmptySource);
     assert_eq!(text_of(&r, "leaf"), "0map");
-    // A route's component sees the router under that name.
-    assert_ne!(text_of(&r, "home"), "0map");
+    assert_eq!(text_of(&r, "home"), "0home");
     let asked = r.take_requests().into_iter();
     let mut asked: Vec<_> = asked.map(|p| p.request.url.to_string()).collect();
     asked.sort();
@@ -198,4 +197,58 @@ component Swipe
         message.contains("`swipeTrailing` names `delete-${gone}`,"),
         "{message}"
     );
+}
+
+#[test]
+fn a_shared_label_reads_the_same_data_as_its_text() {
+    let src = r#"data title: string = "file"
+data id: string = "shadowed"
+component App:
+  state title = "root"
+  view:
+    column:
+      text title
+      row a11y-merge=true testId="group":
+        Label(id="a")
+        Label(id="b")
+component Label(id: string):
+  derive caption = `${id} ${title}`
+  view:
+    text caption testId=id
+"#;
+    let (plan, r) = boot(src, EmptySource);
+    assert_eq!(plan.component_uses.len(), 2);
+    assert_eq!(text_of(&r, "a"), "a file");
+    let key = r.kernel().find_by_test_id("group")[0];
+    let row = r.kernel().node_by_key(key).unwrap();
+    assert_eq!(
+        row.props.str(super::PropId::AccessibilityLabel),
+        Some("a file, b file")
+    );
+}
+
+#[test]
+fn the_lean_view_reads_file_data_beside_a_root_state() {
+    let source = r#"type Item = { caption: string }
+data label: string = "file"
+data items: Item[] = [Item(caption=label)]
+data item: string = "shadowed"
+component App:
+  state items = "root"
+  view:
+    column:
+      text items
+      Leaf()
+component Leaf:
+  view:
+    column:
+      for item in items key=item.caption:
+        text item.caption
+"#;
+    for emit in [contract::lean::lean, contract::lean::lean_components] {
+        let emitted = emit(source, "Page").unwrap();
+        assert!(emitted.contains(r#"(.var "items")"#), "{emitted}");
+        assert!(emitted.contains(r#"(.str "file")"#), "{emitted}");
+        assert!(!emitted.contains("shadowed"), "{emitted}");
+    }
 }

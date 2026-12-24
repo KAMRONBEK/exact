@@ -2,7 +2,6 @@
 
 use super::*;
 use std::borrow::Cow;
-use std::cell::OnceCell;
 
 /// Only substitution can trigger another expansion. A constant written in
 /// the view keeps both arms, and an empty excluded arm saves no work.
@@ -214,42 +213,19 @@ fn refuse_recursion(ctx: &mut Ctx<'_>, name: &str, at: usize, span: crate::Span)
     );
 }
 
-/// What an expansion finds out about its file once, when first asked.
-#[derive(Default)]
-pub(super) struct Facts<'a> {
-    clock_readers: OnceCell<BTreeSet<Reader<'a>>>,
-    hidden_data: OnceCell<Vec<&'a str>>,
-}
-
-/// Whether `name` read in `c` is a declaration of its own, or the router,
-/// which the root and each route's component see.
-fn declares(file: &File, c: &Component, name: &str) -> bool {
-    c.props.iter().chain(&c.injects).any(|p| p.name == name)
-        || c.states.iter().chain(&c.derives).any(|b| b.name == name)
-        || c.resources.iter().any(|r| r.name == name)
-        || c.mutations.iter().any(|m| m.name == name)
-        || c.actions.iter().any(|a| a.name == name)
-        || file.routes.as_ref().is_some_and(|routes| {
-            routes.slot == name
-                && (c.name == file.components[0].name
-                    || (routes.rows.iter()).any(|row| row.component.as_ref() == Some(&c.name)))
-        })
-}
-
-/// What `c`'s body reads for each file `data` name that the component being
-/// expanded also declares and `c` does not. Spelled as written in the
-/// expansion, the name would read that declaration.
+/// Protect file data only where the destination would capture its name.
 fn data_reads(c: &Component, span: crate::Span, ctx: &Ctx<'_>) -> BTreeMap<String, Expr> {
     let file = ctx.file;
-    (ctx.facts.hidden_data)
-        .get_or_init(|| {
-            (file.data_decls().iter())
-                .map(|d| d.name.as_str())
-                .filter(|name| declares(file, &file.components[0], name))
-                .collect()
-        })
+    let hidden = ctx.hidden_data.get_or_init(|| {
+        file.data_decls()
+            .iter()
+            .map(|d| d.name.as_str())
+            .filter(|name| file.shadows_data(&file.components[0], name))
+            .collect()
+    });
+    hidden
         .iter()
-        .filter(|name| !declares(file, c, name))
+        .filter(|name| !file.shadows_data(c, name))
         .map(|name| (name.to_string(), Expr::Ident(format!("{name}@"), span)))
         .collect()
 }
@@ -489,10 +465,10 @@ fn prepare_use<'a>(
         );
         return None;
     };
-    let data = data_reads(c, *span, ctx);
+    let mut child_subst = data_reads(c, *span, ctx);
     let mut value_names = value_names(c);
-    value_names.extend(data.keys().cloned());
-    let mut child_subst = data.clone();
+    value_names.extend(child_subst.keys().cloned());
+    let action_data = (!c.actions.is_empty()).then(|| child_subst.clone());
     if c.props.iter().any(|p| {
         !args.iter().any(|a| a.name == p.name) && ctx.file.prop_default(&c.name, &p.name).is_none()
     }) {
@@ -859,8 +835,7 @@ fn prepare_use<'a>(
             .collect::<Vec<_>>()
     };
     let mut actions = Vec::with_capacity(c.actions.len());
-    if !c.actions.is_empty() {
-        let mut scope = data;
+    if let Some(mut scope) = action_data {
         for (p, _, source) in &captures {
             if !source.is_empty() {
                 scope.insert(source.clone(), Expr::Ident(p.name.clone(), p.span));
@@ -1123,7 +1098,7 @@ fn share_instance_props(
         .filter(|p| !p.ty.as_ref().is_some_and(is_action))
         .filter(|p| computed(&child_subst[&p.name]))
         .filter(|p| {
-            let readers = (ctx.facts.clock_readers).get_or_init(|| clock_readers(ctx.file));
+            let readers = ctx.clock_readers.get_or_init(|| clock_readers(ctx.file));
             !reads(&child_subst[&p.name]).any(|r| readers.contains(&r))
         })
         .map(|p| p.name.clone())
