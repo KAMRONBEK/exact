@@ -31,7 +31,6 @@ extension SessionView {
       // A repair can replace the rows without resolving another refusal.
       guard failure?.text == error else { return }
     }
-    failure?.removeFromSuperview()
     failure = nil
   }
   private func drainImmediateCommands() {
@@ -160,6 +159,7 @@ extension SessionView {
       let autofocus: [UInt32]
     #endif
     seedCanvasRevision(&revision)
+    let intersections = pendingIntersections(self, revision)
     let applyStops = pendingSheetStops(self, revision)
     do {
       try loadVectorsIfNeeded()
@@ -192,6 +192,7 @@ extension SessionView {
       guard hatchSessionAlive(self, session) else { return }
     } catch {
       guard hatchSessionAlive(self, session) else { return }
+      intersections.apply(self, false)
       notifyCanvasRefused(error)
       var ack = ExactSceneAcknowledgement(
         session: revision.header.session, revision: revision.header.revision,
@@ -315,6 +316,7 @@ extension SessionView {
       #endif
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }
       let takeSheetLayout = consumeSheetLayout(self)
+      intersections.apply(self, accepted)
       self.acknowledgement = nil
       setViewportAck(self, nil)
       settleSheetReturn(self, accepted)
@@ -368,7 +370,9 @@ extension SessionView {
     }
   }
 
-  @objc func press(_ control: UIControl) {
+  private func pointerPress<T>(_ target: T, detail: UInt32) -> Bool { false }
+
+  func controlPress(_ control: UIControl, detail: UInt32) {
     guard let snapshot = snapshot,
       views[UInt32(clamping: control.tag)] === control,
       let n = snapshot.node(UInt32(control.tag)), !snapshot.inert(n.node),
@@ -403,11 +407,11 @@ extension SessionView {
             else { return nil }
             return node.node
           }
-          self.dispatchPress(node, target: captured, shown: shown)
+          self.dispatchPress(node, target: captured, shown: shown, detail: detail)
         }
       }
     #endif
-    dispatchPress(n.node, generation: n.generation, snapshot: snapshot)
+    dispatchPress(n.node, generation: n.generation, snapshot: snapshot, detail: detail)
   }
 
   private func pressTarget(_ node: UInt32, _ generation: UInt32, in snapshot: Snapshot)
@@ -416,19 +420,19 @@ extension SessionView {
     ExactSceneTarget(revision: snapshot.header.revision, node: node, generation: generation)
   }
 
-  func dispatchPress(_ node: UInt32, generation: UInt32, snapshot: Snapshot) {
+  func dispatchPress(_ node: UInt32, generation: UInt32, snapshot: Snapshot, detail: UInt32 = 0) {
     let target = pressTarget(node, generation, in: snapshot)
-    dispatchPress(node, target: target, snapshot: snapshot)
+    dispatchPress(node, target: target, snapshot: snapshot, detail: detail)
   }
 
   private func dispatchPress(
     _ node: UInt32?, target: ExactSceneTarget, snapshot: Snapshot? = nil,
-    shown: CapturedPress? = nil
+    shown: CapturedPress? = nil, detail: UInt32
   ) {
     if let node {
       if followHref(node) { return }
       #if ALERTS
-        if dialogues.activate(node) { return }
+        if dialogues.activate(node, detail: detail) { return }
       #endif
     }
     #if DEVELOPMENT
@@ -438,9 +442,12 @@ extension SessionView {
       #endif
     #endif
     #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
-      if let input = shown ?? snapshot?.shown(target) { deliverPress(input) }
+      if let input = shown ?? snapshot?.shown(target), !pointerPress(input, detail: detail) {
+        deliverPress(input)
+      }
     #elseif !CAPTURED_SESSION
       guard let session = session else { return }
+      if pointerPress(target, detail: detail) { return }
       var press = target
       guard exact_session_press(session, &press) else { return refuse(sessionError()) }
       runPosted(activation: true)
@@ -543,6 +550,13 @@ private func drainHapticCommands(_: some UIView) {}
 @MainActor private func resumeImageLoadHost(_: some UIView) {}
 @MainActor private func beginRefreshPostedTurnHook(_: some UIView) -> UInt64 { 0 }
 @MainActor private func reconcileRefreshHost(_: some UIView, _: UInt64) {}
+private struct NoIntersections {
+  @inline(__always) func apply(_: SessionView, _: Bool) {}
+}
+@inline(__always) private func pendingIntersections(_: some UIView, _: Revision) -> NoIntersections
+{
+  NoIntersections()
+}
 private func sampleScrollGeometry(_: some UIView) {}
 private func renewNearbyImagesHook(_: some UIView) {}
 func applyListPlacementsHook(_: some UIView) {}

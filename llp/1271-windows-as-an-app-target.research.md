@@ -3,7 +3,7 @@
 **Type:** Research
 **Status:** Active, 2026-12-23
 **Systems:** `host/windows/`, `cli/`, `host/linux/`, Windows delivery and checks
-**Related:** LLP 1197 (Windows host, D1 to D7), LLP 1197.000, LLP 1207 (D8), LLP 1209.010 (D3), LLP 1231.000 (Linux packages), LLP 1258 (macOS surface), LLP 1269, LLP 1271.000 to LLP 1271.007
+**Related:** LLP 1197 (Windows host, D1 to D7), LLP 1197.000, LLP 1207 (D8), LLP 1209.010 (D3), LLP 1231.000 (Linux packages), LLP 1258 (macOS surface), LLP 1269, LLP 1271.000 to LLP 1271.008
 
 ## Summary
 
@@ -14,7 +14,7 @@ runner neither holds: `exact-windows` runs a loose plan, and richer behaviour
 needs a Rust executable written for one app.
 
 This document measures the gap, divides the work into LLP 1271.000 to
-LLP 1271.007 and says what each closed. LLP 1197 keeps every
+LLP 1271.008 and says what each closed. LLP 1197 keeps every
 platform decision it made. Windows stays outside the release matrix until
 the trials and delivery checks in LLP 1209.010 D3 pass.
 
@@ -79,6 +79,7 @@ names the styles and properties it accepts and refuses the rest.
 | [1271.005](1271.005-windows-desktop-behaviour.rfc.md) | Window settings, dialogs, commands and system appearance | Each accepted command has an observed effect in the real window |
 | [1271.006](1271.006-windows-accessibility-tree.rfc.md) | The UI Automation tree | An external client can read and operate every accepted control |
 | [1271.007](1271.007-windows-text-and-frames.rfc.md) | Text drawing and the frame time of the CPU painter | Text matches its measured layout, and a full redraw meets the time in its D3 |
+| [1271.008](1271.008-windows-native-modules.rfc.md) | An app's own native modules | A press reaches the app's `windows/lib.rs` and its reply shows, and the program of an app without modules does not change |
 
 ### Order
 

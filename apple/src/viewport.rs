@@ -156,7 +156,7 @@ macro_rules! appkit_inset_entry {
         $crate::appkit_window_entries!(
             $prefix,
             exact_session_resize_with_window_insets,
-            exact_session_resize_with_window_insets_and_scheme,
+            exact_session_resize_with_window_insets_and_preferences,
             resize_appkit_window
         );
 
@@ -178,11 +178,11 @@ macro_rules! appkit_window_entries {
     ($prefix:literal, $insets:ident, $sample:ident, $submit:ident) => {
         $crate::appkit_window_entries!(
             $prefix, "resize_with_window_insets", $insets, $submit,
-            () => None
+            () => (None, None)
         );
         $crate::appkit_window_entries!(
-            $prefix, "resize_with_window_insets_and_scheme", $sample, $submit,
-            (has_scheme, dark) => has_scheme.then_some(dark)
+            $prefix, "resize_with_window_insets_and_preferences", $sample, $submit,
+            (has_scheme, dark, has_reader, reader) => (has_scheme.then_some(dark), has_reader.then_some(reader))
         );
     };
     ($prefix:literal, $suffix:literal, $entry:ident, $submit:ident,
@@ -203,11 +203,13 @@ macro_rules! appkit_window_entries {
             frames: *const exact_engine_api::WindowFrames,
             $($flag: bool,)*
         ) -> i32 {
+            let (system_dark, screen_reader) = $scheme;
             let window = exact_engine_api::WindowInsets {
                 content: has_content.then_some(content),
                 screen: has_screen.then_some(screen),
                 frames: frames.as_ref().copied(),
-                system_dark: $scheme,
+                system_dark,
+                screen_reader,
             };
             let viewport = $crate::host_viewport(width, height, font);
             $submit(raw, viewport, insets, window)
@@ -419,13 +421,13 @@ pub fn route_stops(plan: &exact_plan::Plan, context: *mut c_void, emit: RouteSto
 
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
-pub type SheetSize = extern "C" fn(*mut c_void, u32, bool);
+pub type SheetSize = extern "C" fn(*mut c_void, u32, bool, f64);
 
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub type SheetOptions = extern "C" fn(*mut c_void, u32, bool, *const bool, *const bool, usize);
 
-/// The two sparse tables preserve absent preferences, including an omitted size.
+/// The sparse tables preserve absent preferences, including an omitted size.
 /// The undimmed limit uses a one-based declaration index, as in selected_detent.
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
@@ -435,8 +437,8 @@ pub fn sheet_preferences(
     size: SheetSize,
     options: SheetOptions,
 ) {
-    for row in &plan.route_sheet_sizes {
-        size(context, row.route.0 + 1, row.form);
+    for (route, form, width) in plan.sheet_sizes() {
+        size(context, route.0 + 1, form, width.unwrap_or_default());
     }
     for row in &plan.route_sheet_options {
         let limit = plan.sheet_stop(&plan.routes[row.route.0 as usize], plan.str(row.undimmed));

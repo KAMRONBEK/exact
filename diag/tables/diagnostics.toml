@@ -40,7 +40,8 @@
 # 64: An installed Android builder can refuse module inputs (LLP 1172.008.003 D3).
 # 65: Offline release key generation and signing (LLP 1172.014 E5).
 # 66: A Mac signing input needs a separate recovery step when its digest cannot be verified.
-ids = 66
+# 67: A plain text field that UIKit leaves blank gets a warning naming its fix.
+ids = 67
 
 # The reference page's sections, in order. A section lists the ids that start
 # with each of its prefixes, in prefix order then table order. Every id matches
@@ -624,14 +625,16 @@ class = "finding"
 severity = "error"
 title = "`press` on an element that is no control"
 rule = """
-`press` belongs to a control: a `button`, a `link`, a form control, or an
-element with a written widget role (`role="button"`, `"tab"`, `"menuitem"`,
-…). On a box or a text it makes something a person can press that a screen
-reader does not announce as pressable. Make it a `button`
-holding the same content, or write `role="button"` on it; either is then a
-control, and named as one.
-SVG elements and hidden inputs cannot take that widget role: move their
-`press` to a named `button` around the content.
+Use a named `button`, `link` or form control. On another element, give it a
+widget role that describes its action, such as `role="button"`, `"option"`,
+`"treeitem"` or `"row"`. Each literal arm of a computed role must name a
+widget or clear the role with `""` or `"none"`, and at least one arm must
+be able to name a widget.
+A mark with a literal `aria-hidden=true` can take `press` as a shortcut
+for an action available to keyboard and screen reader users.
+Move a press on an SVG shape or hidden input to a named button around it.
+On the web, Enter presses the focused widget. Space also presses it
+unless its role is `link`. Give a composite group one Tab stop.
 """
 
 [[diagnostic]]
@@ -689,6 +692,21 @@ class = "finding"
 severity = "error"
 title = "An inherited dial supplies no value to compute with"
 rule = "An inherited dial leaves presentation unsaid. An expression cannot compute with a platform-owned value: author the dial, or use it directly."
+
+[[diagnostic]]
+id = "lower-field-invisible"
+layer = "lower"
+class = "finding"
+severity = "warning"
+title = "A text field shows nothing on iOS"
+rule = """
+UIKit draws no border, background or label for a plain text field, so one that
+starts empty with no `placeholder` leaves a blank space on the screen. The
+other hosts draw a box for it. A check for iOS warns when the field has no
+background, border or shadow of its own and nothing around it shows one. A
+grouped list, a card or a bar counts. A page background does not. Add a
+`placeholder` or draw the field's box.
+"""
 
 [[diagnostic]]
 id = "lower-termination-bound"

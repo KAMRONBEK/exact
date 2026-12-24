@@ -84,7 +84,7 @@ refusals = [
 # Raised by the hostless verify (LLP 1172.025 A8): one verb, `verify`, its page, its two
 # bounded arguments and its line in the list, inside the help-byte budget's reserve.
 [budget]
-verbs = 56 # Inspect and prune native build products (LLP 1172.008.002).
+verbs = 57 # Serve editor sessions over LSP (LLP 1209.009 D3).
 # +1428 buys scroll and clock: two input pages, arguments, named refusals and list entries.
 # +1000 reserves the provenance page and inspection fields.
 # +36 buys `requests` saying it lists app calls (LLP 1172.005 E20).
@@ -117,7 +117,9 @@ verbs = 56 # Inspect and prune native build products (LLP 1172.008.002).
 # +1657 documents offline key generation and signing (LLP 1172.014 E5).
 # +19 lists the module inspection refusal (LLP 1172.008.003 D6).
 # Native cache management and build tracing guidance (LLP 1172.008.002).
-help_bytes = 50779
+# +51 covers the app folder that `check`, `test` and `verify` take.
+# The LSP command adds 435 bytes for its help page and list entry (LLP 1209.009 D3).
+help_bytes = 51265
 
 [[flag]]
 name = "json"
@@ -147,7 +149,7 @@ verbs = ["setup", "update", "dev", "module", "migrate"]
 
 [[section]]
 title = "Check, format and fix"
-verbs = ["check", "fmt", "fix"]
+verbs = ["check", "fmt", "fix", "lsp"]
 
 [[section]]
 title = "Drive a session"
@@ -2019,7 +2021,7 @@ verb = "test"
 summary = "Run Contract tests in fresh sessions."
 description = "Defaults to app.test.contract. Reports failures, replies, checkpoints and refusals."
 handler = "crate::ops::verify::test"
-target = { name = "file", required = false, help = "Test file or standalone component file." }
+target = { name = "file", required = false, help = "Test or component file, or app folder." }
 hosts = ["web"]
 without_host = "runs hostless"
 side_effects = ["writes-files", "spawns"]
@@ -2049,6 +2051,7 @@ Exhaustive walks keep every path. In app.test.contract use
 with `times == N` or `has header "name"`. Failures replay in fresh sessions.
 Long walks return a handle."""
 handler = "crate::ops::verify::verify"
+target = { name = "folder", required = false, help = "App folder (default: the current one)." }
 flags = [
     { name = "handle", help = "Return the walk's handle immediately; take its receipt with exact wait." },
 ]
@@ -2329,6 +2332,18 @@ output = '''
 '''
 
 [[operation]]
+verb = "lsp"
+summary = "Serve Contract editors over standard input and output."
+description = "Speaks the Language Server Protocol. Use --json for capabilities."
+handler = "crate::ops::lsp::run"
+hosts = []
+side_effects = []
+progress = "none"
+cancellation = "instant"
+refusals = []
+output = '{"type":"object","required":["capabilities"],"properties":{"capabilities":{"type":"object"}}}'
+
+[[operation]]
 verb = "check"
 summary = "Check Contract files and host admission or emit editor grammars."
 description = """
@@ -2337,7 +2352,7 @@ add --strict for preview. Use --stdin with --stdin-as for editor buffers."""
 handler = "crate::ops::check::run"
 hosts = ["web", "ios", "macos", "android", "linux", "windows"]
 without_host = "checks Contract and configured hosts"
-target = { name = "path", required = false, help = "Contract file to check (default app.contract)." }
+target = { name = "path", required = false, help = "Contract file or app folder (default app.contract)." }
 flags = [
   { name = "release", help = "Check dataActor release eligibility." },
   { name = "unsigned", help = "Check an unsigned device build." },
@@ -2759,12 +2774,12 @@ verb = "module"
 summary = "Manage app-owned native modules."
 description = """
 `exact module new barcode` adds local/barcode to app.json and writes
-module.contract and web, iOS, Android and macOS providers in modules/barcode.
-`exact module install NAME` adds camera, contacts, reminders, scanner, speech
-or storage on Apple, camera or maps on web, storage on Android, or
-speech-synthesis on all four.
-`exact module inspect ios` lists public members and grants.
-Use --receipt FILE to export a push candidate."""
+its schema and providers in modules/barcode.
+`exact module install NAME` adds camera, contacts, reminders, scanner,
+speech or storage on Apple, camera or maps on web, storage on Android,
+audio on standalone iOS, Android and web, or speech-synthesis on all four.
+`exact module inspect ios` lists members and grants.
+--receipt FILE exports a push candidate."""
 handler = "crate::ops::module::run"
 hosts = []
 target = { name = "action", required = true, help = "Use new, install or inspect." }

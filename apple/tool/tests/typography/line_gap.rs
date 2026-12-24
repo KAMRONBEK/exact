@@ -22,7 +22,9 @@ fn a_font_line_gap_reaches_every_line_but_an_editor_s() {
         .find("@inline(__always) private func workerLabelText")
         .unwrap();
     let sources = [
-        read("swift/TextMeasurement.swift"),
+        ["TextMeasurement", "FittingWidth"]
+            .map(|name| read(&format!("swift/{name}.swift")))
+            .join("\n"),
         read("swift/TextMeasureTypography.swift"),
         [
             "swift/Typography",
@@ -34,7 +36,12 @@ fn a_font_line_gap_reaches_every_line_but_an_editor_s() {
         .map(|name| read(&format!("{name}.swift")))
         .join("\n"),
         [&worker[..host], &worker[hooks..]].concat(),
-        format!("import UIKit\n{}", read("worker/NormalLine.swift")),
+        [
+            "import UIKit\n",
+            &read("worker/NormalLine.swift"),
+            &read("worker/PrewrapHints.swift"),
+        ]
+        .concat(),
         read("swift/TextStyle.swift"),
         [
             &HARNESS.replace(
@@ -43,6 +50,7 @@ fn a_font_line_gap_reaches_every_line_but_an_editor_s() {
             ),
             include_str!("NaturalLines.swift"),
             include_str!("LineGap.swift"),
+            include_str!("../../../tests/swift/NarrowestWidths.swift"),
         ]
         .concat(),
     ];
@@ -88,6 +96,30 @@ fn a_font_line_gap_reaches_every_line_but_an_editor_s() {
             "FAIL: worker line gap over",
         ),
         (HOOK, "func workerNormalLine", "func unusedLine", "FAIL: worker line gap over"),
+        (
+            WORKER,
+            "(offer.sign == .plus || nowrap || preserveNoWrap)",
+            "true",
+            "FAIL: off-main: latin",
+        ),
+        (
+            WORKER,
+            "wrap: offer == 0 ? paragraph.wrap : 0",
+            "wrap: 0",
+            "FAIL: off-main: one word",
+        ),
+        (
+            HOOK,
+            "func workerParagraph",
+            "func unusedParagraph",
+            "FAIL: off-main: a pre-wrapped path",
+        ),
+        (
+            MEASURE,
+            "minimum ? width : Float(measured.width)",
+            "Float(measured.width)",
+            "FAIL: main thread: a clamp that hides it",
+        ),
     ] {
         let seed = sources[at].replace(find, replace);
         assert_ne!(seed, sources[at], "{find}");

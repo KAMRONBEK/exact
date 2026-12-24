@@ -9,7 +9,6 @@ publish = false
 exact-pkg-in-app-browser = { path = "../../modules/packages/in-app-browser" }
 exact-toolchain-api = { path = "../../toolchain/api" }
 exact-core-link = { path = "../../engine/core-link" }
-exact-core-route = { path = "../../engine/core-route" }
 exact-core-plan = { path = "../../engine/core-plan" }
 exact-origin-state = { path = "../../engine/origin-state" }
 exact-delivery = { path = "../../delivery" }
@@ -18,6 +17,7 @@ exact-loader = { path = "../../loader" }
 exact-pkg-media = { path = "../../modules/packages/media" }
 exact-module-schema = { path = "../../modules/schema" }
 exact-plan = { path = "../../plan" }
+exact-schema = { path = "../../kernel/schema" }
 exact-vector = { path = "../../vector" }
 flate2 = "1"
 libc = "0.2"

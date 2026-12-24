@@ -86,7 +86,12 @@ func measureStyledTextMac(
     )
     let lineHeight: CGFloat? = p.strut.line_height_set == 0 ? nil : CGFloat(p.strut.line_height)
     let clamp = macWhitespaceIsNowrap(p.whitespace) ? 1 : Int(p.clamp)
-    let effectiveWidth = macWhitespaceWraps(p.whitespace) ? width : Float.infinity
+    let offer = macWhitespaceWraps(p.whitespace) ? width : Float.infinity
+    var breaks: CFStringTokenizer?
+    func answer(_ lines: ExactSceneMetrics, _ width: Float) {
+      out.pointee = lines
+      if offer == 0 && offer.sign == .minus { out.pointee.width = width }
+    }
     func runFont(_ run: ExactSceneMeasureRun) -> NSFont {
       let s = run.style
       return resolveMacCustomFont(nil, s.family, CGFloat(s.size), s.weight, s.slant, s.numeric)
@@ -108,14 +113,13 @@ func measureStyledTextMac(
         ? [kCTFontAttributeName: font] as CFDictionary
         : [kCTFontAttributeName: font, kCTKernAttributeName: CGFloat(run.style.spacing)]
           as CFDictionary
-      let label = CFAttributedStringCreate(nil, text as CFString, attrs)!
-      out.pointee =
-        measureMacLabel(
-          text, label as NSAttributedString, font: font, spacing: run.style.spacing,
-          width: CGFloat(effectiveWidth), clamp: clamp, lineHeight: lineHeight,
-          alphabetic: MacTextBox.endsAtBaseline(p)
-        ).metrics
-      return
+      let label = CFAttributedStringCreate(nil, text as CFString, attrs)! as NSAttributedString
+      let width = fittingWidth(offer, label, p.wrap, &breaks)
+      let measured = measureMacLabel(
+        text, label, font: font, spacing: run.style.spacing,
+        width: CGFloat(width), clamp: clamp, lineHeight: lineHeight,
+        alphabetic: MacTextBox.endsAtBaseline(p))
+      return answer(measured.metrics, width)
     }
     let composed = NSMutableAttributedString()
     var leadFont = NSFont.systemFont(ofSize: CGFloat(max(1, p.strut.size)))
@@ -128,8 +132,10 @@ func measureStyledTextMac(
       if let paragraphStyle { attrs[.paragraphStyle] = paragraphStyle }
       composed.append(NSAttributedString(string: runText(run), attributes: attrs))
     }
-    out.pointee = measureAttributedMac(
-      composed, font: leadFont, width: effectiveWidth, lineHeight: lineHeight, clamp: clamp)
+    let width = fittingWidth(offer, composed, p.wrap, &breaks)
+    answer(
+      measureAttributedMac(
+        composed, font: leadFont, width: width, lineHeight: lineHeight, clamp: clamp), width)
   }
 }
 
@@ -445,6 +451,13 @@ func macTruncationEnd(_ lines: [CTLine], from first: Int, width: CGFloat, text: 
   return length
 }
 
+// Core Text centers a line on a whole point when a frame gives it a height, and AppKit puts a
+// natural line on one. A line measured outside a frame reports only its fonts' fractions.
+func macLineBaseline(_ ascent: CGFloat, _ descent: CGFloat, _ lineHeight: CGFloat?) -> CGFloat {
+  let (up, down) = (ascent.rounded(), descent.rounded())
+  return up + (lineHeight.map { (($0 - up - down) / 2 - 0.5).rounded(.up) } ?? 0)
+}
+
 // Use the same half-leading for measurement, drawing and link fragments.
 func macLineMetrics(_ line: CTLine, _ lineHeight: CGFloat?)
   -> (width: CGFloat, height: CGFloat, baseline: CGFloat)
@@ -452,7 +465,7 @@ func macLineMetrics(_ line: CTLine, _ lineHeight: CGFloat?)
   var (asc, desc, lead): (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
   let width = CGFloat(CTLineGetTypographicBounds(line, &asc, &desc, &lead))
   let height = lineHeight ?? ceil(asc + desc + lead)
-  return (width, height, asc + (lineHeight.map { ($0 - asc - desc) / 2 } ?? 0))
+  return (width, height, macLineBaseline(asc, desc, lineHeight))
 }
 
 // A single clamped line may use the whole offer for AppKit tightening.
@@ -500,7 +513,8 @@ func measureMacLabel(
 private func emptyMacMetrics(_ font: CTFont, _ lineHeight: CGFloat?) -> ExactSceneMetrics {
   let asc = CTFontGetAscent(font)
   let h = Float(ceil(lineHeight ?? (asc + CTFontGetDescent(font) + CTFontGetLeading(font))))
-  return ExactSceneMetrics(width: 0, height: h, baseline: clampBaseline(asc, height: h))
+  let baseline = macLineBaseline(asc, CTFontGetDescent(font), lineHeight)
+  return ExactSceneMetrics(width: 0, height: h, baseline: clampBaseline(baseline, height: h))
 }
 
 private func measureAttributedMac(

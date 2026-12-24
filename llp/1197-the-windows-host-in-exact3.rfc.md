@@ -23,6 +23,7 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 `exact3`'s Windows UI host owns its Win32 window class, `CreateWindowExW`, `WndProc`, and message loop directly over `windows` / `windows-sys`. (`exact3`'s standalone `game/native` harness stays governed by `LLP 1183`.)
 
 - **Admission.** Derive capabilities from the selected links. Inspect the entire validated plan, including inactive routes, conditional bodies, application calls and the declared update envelope. Check at bake and again before creating a window or replacing a revision. Name the unsupported feature. Include the [shared repair advice](../engine/core-plan/src/admission_support.rs) for unsupported list layouts in a display plan. The loose-plan preview checks at load and has no update channel.
+- **Loose plans.** The runner uses the same admission for `--check` and launch.
 - **Display stills.** The optional `screen-capture` link exposes
   [the Windows provider](../modules/packages/screen-capture/src/capture.rs)
   to Rust hosts under LLP 1172.008.000. Before arming a capture action,
@@ -44,6 +45,22 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   [Check](../modules/packages/screen-capture/src/capture/tests.rs) a
   negative origin at 144 DPI beside a 96-DPI display. Verify native pixels
   with an owned window. Monitor qualification remains attended.
+
+  [Koma](../apps/koma/app.contract) links both capabilities with
+  `cargo run -p exact-windows --features koma --bin exact-koma`.
+  Its [Windows provider](../host/windows/koma/windows.rs) asks for consent after
+  reserving the shortcut and before showing the window. A shortcut conflict
+  skips the prompt. Declining releases the shortcut and closes the app.
+  The shortcut grant in `app.json` permits registration.
+  The separate native grant in `grants.json` permits one confirmed still.
+  Control+Shift+PrintScreen and the button start the same Contract resource.
+  Disable the button on the first request. A new capture needs a fresh launch
+  and consent. The capture worker holds a weak reference to that request.
+  Retiring the call or closing the window drops the capture handle and ends the request.
+  Keep the pixels in the requesting session and return only the display count,
+  pointer display, local pixel and DPI through `Answer`. No overlay opens.
+  [Test](../host/windows/tests/koma/app.rs) the presented command with simulated displays
+  and a delayed reply after close.
 - **Build diagnostics.** Name the authored input relative to the workspace.
   Preserve the compiler's location, diagnostic code and message. For a
   [missing binding](../host/windows/tests/loopback.rs), point to the name
@@ -139,10 +156,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   use. Decode them with the [static decoder](../host/linux/api/src/images.rs)
   and bound the longer side to 1,024 pixels. Give pictures workers of
   their own, since a full queue refuses a data read. Request a source
-  once while it stays mounted. Keep 32 MiB of decoded pictures for
+  once while it stays mounted. A completed picture wakes the window
+  even when the app has no data reads. Keep 32 MiB of decoded pictures for
   sources that return, and wait ten seconds before retrying a failure.
   A window's own picture provider takes precedence. [Check](../host/windows/tests/web_pictures.rs)
   the wake, a return, a broken file and a refused address.
+  [Check the window notifier](../host/windows/src/tests.rs) with no data reads or platform events.
 - **Drag and drop.** Inspect the decoded plan with the same
   [transfer check](../engine/core-plan/src/native_tables.rs) as
   LLP 1231.000 D21. Refuse drag sources, drop targets, spring loading

@@ -57,6 +57,8 @@ pub(crate) struct Out {
     pub(crate) long_list_hints: BTreeMap<String, list_hint::Hint>,
     pub(crate) tx_docs: Vec<region_tx::TxDoc>,
     pub(crate) colds: BTreeMap<String, control::ColdControls>,
+    /// Nodes selected by at least one independently scripted document.
+    pub(crate) local_sites: Vec<bool>,
 }
 
 /// What only the sequential projection reads.
@@ -141,8 +143,10 @@ pub(crate) fn sheets(
     layout_css.push_str(html_css(pointer, HtmlCss::StyleElement).as_ref());
     layout_css.push_str(html_css(&page.part_style, HtmlCss::StyleElement).as_ref());
     let whole = census.embed.is_none() && census.fragment.is_none();
-    let sheets = pick(whole, routes::split::sheet_style(plan));
-    layout_css.push_str(sheets);
+    let sheet = routes::split::sheet_selector(plan).filter(|_| whole);
+    if let Some(selector) = sheet {
+        layout_css.push_str(&routes::split::sheet_style(plan, selector));
+    }
     layout_css.push_str(html_css(&page.animation_style, HtmlCss::StyleElement).as_ref());
     layout_css.push_str(html_css(&page.grouped_style, HtmlCss::StyleElement).as_ref());
     layout_css.push_str(html_css(&page.drag_style, HtmlCss::StyleElement).as_ref());
@@ -156,7 +160,7 @@ pub(crate) fn sheets(
     layout_css.push_str(html_css(&accent.css, HtmlCss::StyleElement).as_ref());
     if insets != 0 {
         let selector = census.fragment.as_ref().map_or(":root", |_| ":scope");
-        local_insets(&mut layout_css, selector, insets, !sheets.is_empty());
+        census.css_sheet.inline_direction |= local_insets(&mut layout_css, selector, insets, sheet);
     }
     let cover = page.covered || census.embed.is_some() && routes::joined(plan);
     let route_css = if cover && page.split_style.is_empty() {
@@ -165,7 +169,11 @@ pub(crate) fn sheets(
         &page.split_style
     };
     let ground = &page.ground.css;
-    let mut root_css = format!("{root_css}{ground}{layout_css}{route_css}{}", fonts);
+    let page_css = crate::page_scroll::css(plan);
+    let mut root_css = format!(
+        "{root_css}{page_css}{ground}{layout_css}{route_css}{}",
+        fonts
+    );
     if plan.facts.route_options.slide {
         root_css.extend(include_str!("route-slide.css").lines());
     }
@@ -202,6 +210,15 @@ pub(crate) fn project(
     let mut list_hint_cache = list_hint::Cache::default();
     let can_share_url_reader =
         census.data_regions && static_pages::has_static_pages(plan) && !routes::stateful(plan);
+    // A local action can require turns on just one side of a route-name guard.
+    let local_actions = shared.base_live
+        && !shared.routed
+        && !options.development
+        && plan.router.is_some()
+        && !plan.regions.is_empty()
+        && active::needs_turns(plan)
+        && !resource::ordinary_live(plan)
+        && !bindings::lacks_direct_writer(plan);
     let mut last_reader: Option<(String, String)> = None;
     // Parameterized pages share derive values and handler facts by route shape.
     let mut split_facts = std::collections::HashMap::new();
@@ -217,11 +234,7 @@ pub(crate) fn project(
         census.defer_cover = !shared.routed
             || shared.request_regions && (!shared.baked_stack || census.pattern_cover);
         census.ink_order = "";
-        let previous = census
-            .refusals
-            .keys()
-            .cloned()
-            .collect::<std::collections::BTreeSet<_>>();
+        let previous: BTreeSet<_> = census.refusals.keys().cloned().collect();
         let starting = timed();
         // Only the booted view tells us which live styles are mounted. A style
         // in an inactive branch can still leave the page adopting rows by key.
@@ -265,6 +278,7 @@ pub(crate) fn project(
                     && (!options.development || all_tabs.script.is_some())
                     && snapshot.is_none()
                     && !window_mode::enabled(plan)
+                    && !crate::page_scroll::offset(plan)
                     && !route_draws)
                     .then(|| native_route::prove(plan, map, app, url, Some(&runner)));
                 let native = proof.as_ref().is_some_and(native_route::Proof::is_static);
@@ -293,20 +307,14 @@ pub(crate) fn project(
                     && (!shared.request_regions
                         || pattern_shell
                         || regions::continues(plan, &runner).map_err(projection::unsupported)?);
-                let mut route_arms: Option<BTreeMap<u32, usize>> = None;
-                let current;
-                let tabs = if all_tabs.script.is_some() && plan.router.is_some() {
-                    if can_change_route && !shared.tx_split {
-                        all_tabs
-                    } else {
-                        let arms =
-                            route_arms.get_or_insert_with(|| regions::selection(plan, &runner));
-                        current = tab_cache
-                            .entry(arms.clone())
-                            .or_insert_with(|| tab_keys::select_arms(plan, arms.clone()))
-                            .clone();
-                        &current
-                    }
+                let route_arms = std::cell::LazyCell::new(|| regions::selection(plan, &runner));
+                let tabs = if all_tabs.script.is_some()
+                    && plan.router.is_some()
+                    && (!can_change_route || shared.tx_split)
+                {
+                    tab_cache
+                        .entry(route_arms.clone())
+                        .or_insert_with_key(|arms| tab_keys::select_arms(plan, arms.clone()))
                 } else {
                     all_tabs
                 };
@@ -331,12 +339,8 @@ pub(crate) fn project(
                 );
                 let live_page = shared.development_view || activates && base_live;
                 let split = shared.tx_split && activates && base_live;
-                let arms = if split {
-                    Some(
-                        route_arms
-                            .get_or_insert_with(|| regions::selection(plan, &runner))
-                            .clone(),
-                    )
+                let arms = if split || local_actions {
+                    Some(route_arms.clone())
                 } else {
                     (census.shared_region_url && !out.region_scripts.is_empty())
                         .then(|| regions::own_selection(plan, &runner))
@@ -354,10 +358,14 @@ pub(crate) fn project(
                 if own_selection {
                     control::admission::hand(plan, &projection_plan);
                     projection_plan.facts.route_arms = arms;
-                    projection_plan
-                        .facts
-                        .name_guards
-                        .clone_from(&plan.facts.name_guards);
+                    projection_plan.facts.name_guards = plan.facts.name_guards.clone();
+                }
+                if local_actions {
+                    projection_plan.facts.local_actions = true;
+                    out.local_sites.resize(plan.nodes.len(), false);
+                    for (seen, node) in out.local_sites.iter_mut().zip(plan.nodes.iter()) {
+                        *seen = *seen || regions::emitted_node(&projection_plan, &node);
+                    }
                 }
                 projection_plan.facts.release_single_session =
                     shared.release_single_session || split;
@@ -366,7 +374,7 @@ pub(crate) fn project(
                     projection_plan.facts.tx_split = true;
                     projection_plan.facts.variable_address = shared.shells.contains(file)
                         || crate::url_inputs::in_view(&projection_plan);
-                    let arms = route_arms.as_ref().unwrap();
+                    let arms = &*route_arms;
                     let (derives, has_reactive_each, has_cold_handlers) =
                         split_facts.get(arms).cloned().unwrap_or_else(|| {
                             let facts = (
@@ -406,7 +414,7 @@ pub(crate) fn project(
                     shared.routes,
                     census,
                     (
-                        live_page,
+                        live_page && !local_actions,
                         shared.turn_candidate
                             && (shared.development_view || activates && snapshot.is_none()),
                     ),
@@ -431,10 +439,9 @@ pub(crate) fn project(
                     );
                 }
                 if !options.development && options.fragment.is_none() {
-                    let arms = route_arms.get_or_insert_with(|| regions::selection(plan, &runner));
                     list_hint::collect_cached(
                         plan,
-                        arms,
+                        &route_arms,
                         map,
                         app,
                         file,
@@ -555,6 +562,7 @@ pub(crate) fn project(
                 page.activation.clone_from(tag);
             }
         }
+        page.boot.widget_press = out.tabs_by_document.get(file).is_some_and(|s| s.press);
         let html = if let Some(embed) = &census.embed {
             embed_build::bundle_module(plan, &page, &root_css, embed, census.app_id.as_deref())
                 .map_err(projection::unsupported)?
@@ -620,6 +628,7 @@ pub(crate) fn project(
                         cold: page.cold,
                         rebind_controls: page.rebind_controls,
                         stamp_keys: page.stamp_keys,
+                        window_baked: page.window_baked,
                         activation: html.len() - page.activation.len()..html.len(),
                         shape_bytes: if shared.literal_regions {
                             page.shape_data.len()
@@ -813,8 +822,7 @@ pub(crate) fn project_parallel(
         let handles = shared
             .routes
             .chunks(chunk)
-            .enumerate()
-            .map(|(thread, docs)| {
+            .map(|docs| {
                 let (routing, checked_locations) = (&routing, &checked_locations);
                 let worker = std::thread::Builder::new().stack_size(stack);
                 let run = move || {
@@ -831,7 +839,7 @@ pub(crate) fn project_parallel(
                     plan.facts.snapshot_index = routing.index();
                     let locations = routes::CheckedLocations::checked(checked_locations.clone());
                     plan.locations = Some(&locations);
-                    let mut census = worker_census(thread);
+                    let mut census = worker_census();
                     #[cfg(test)]
                     {
                         census.publication_work = plan.facts.publication_work.clone();
@@ -878,5 +886,9 @@ impl Out {
         self.long_list_hints.extend(part.long_list_hints);
         self.tx_docs.extend(part.tx_docs);
         self.colds.extend(part.colds);
+        self.local_sites.resize(part.local_sites.len(), false);
+        for (seen, selected) in self.local_sites.iter_mut().zip(part.local_sites) {
+            *seen |= selected;
+        }
     }
 }

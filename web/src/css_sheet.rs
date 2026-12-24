@@ -5,7 +5,85 @@ use crate::{plan::Plan, projection::styles, viewport_pointer};
 use exact_kernel_style::StyleId;
 use exact_plan::{BindingKind, NodesId};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
+
+/// A shared body and each slot fill have their own root arm. Cross those
+/// roots at their callers, just as a region crosses at its parent.
+pub(crate) fn fixed_ancestors<'a>(plan: &'a Plan) -> &'a BTreeSet<NodesId> {
+    plan.facts.fixed_ancestors.get_or_init(|| {
+        let mut ancestors = BTreeSet::new();
+        let mut pending: Vec<_> = plan
+            .view_nodes()
+            .filter_map(|(_, n)| {
+                crate::plan::bindings(plan, &n)
+                    .any(|b| exact_core_plan::fixed_position(plan, &b))
+                    .then_some((n.parent, n.arm, false))
+            })
+            .collect();
+        if pending.is_empty() {
+            return ancestors;
+        }
+        let mut callers = BTreeMap::new();
+        for call in plan
+            .component_uses
+            .iter()
+            .filter(|c| plan.baked_path(c.arm))
+        {
+            callers
+                .entry(plan.component_def(call.def).arm)
+                .or_insert_with(Vec::new)
+                .push((call.parent, call.arm, false));
+        }
+        let mut seen = BTreeSet::new();
+        while let Some((parent, arm, outlet)) = pending.pop() {
+            if let Some(id) = parent {
+                ancestors.insert(id);
+                if seen.insert((id.0, true, outlet)) {
+                    let n = plan.node(id);
+                    pending.push((n.parent, n.arm, outlet));
+                }
+            } else if let Some(id) = arm.filter(|id| seen.insert((id.0, false, outlet))) {
+                if let Some(call) = plan.fill_call(id) {
+                    // A fill belongs only to its caller. Include the path to each outlet,
+                    // also through the bodies that hand it on, but no other call of a body.
+                    pending.push((call.parent, call.arm, outlet));
+                    let outlets = plan.component_slots.iter().filter(|s| s.def == call.def);
+                    pending.extend(outlets.map(|s| (s.parent, s.arm, true)));
+                }
+                let region = plan.region(plan.arm(id).region);
+                pending.push((region.parent, region.arm, outlet));
+                if !outlet {
+                    pending.extend(callers.remove(&id).unwrap_or_default());
+                }
+            }
+        }
+        ancestors
+    })
+}
+
+pub(crate) fn fixed_context(plan: &Plan, site: NodesId) -> &'static str {
+    if fixed_ancestors(plan).contains(&site)
+        && exact_core_plan::fixed_boundary(plan, &plan.node(site))
+    {
+        "will-change:transform;"
+    } else {
+        ""
+    }
+}
+
+/// Whether a pane around a fixed box is presented on some visits only. Those visits
+/// carry an attribute, so a rule marks the pane there and leaves the others alone.
+pub(crate) fn fixed_in_presented(plan: &Plan) -> bool {
+    let property = exact_kernel_style::PropId::NavigationPresentation;
+    fixed_ancestors(plan).iter().any(|id| {
+        let site = id.0 as usize;
+        crate::routes::split::owns_modal_presentation(plan, site)
+            && crate::projection::props::literal(plan, site, property).is_none()
+    })
+}
 
 /// Format a CSS numeric value without `f32 -> f64` widening noise or `-0`.
 pub(crate) fn fmt_css_num(n: impl Into<f64>) -> String {
@@ -90,9 +168,11 @@ pub(crate) fn class_split(
         let Some(style) = StyleId::from_bit(b.id.into()) else {
             continue;
         };
-        let separate = pointer.binding(id.0) || crate::resource::link_color(plan, &b, tag);
-        if !separate
-            && exact_plan::bytecode::is_literal(plan, plan.code(b.expr))
+        if pointer.binding(id.0) {
+            excluded.insert(style);
+            continue;
+        }
+        if exact_plan::bytecode::is_literal(plan, plan.code(b.expr))
             && !follows_animation(plan, site, style)
         {
             continue;
@@ -101,16 +181,11 @@ pub(crate) fn class_split(
         if !crate::projection::nodes::keep_style(tag, b.id, b.written) {
             continue;
         }
-        if separate {
+        if !b.written && crate::resource::link_color(plan, &b, tag) {
             hoist = Hoist::None;
         } else if hoist == Hoist::Site {
             hoist = Hoist::Prefix;
         }
-    }
-    if hoist == Hoist::Prefix
-        && (crate::mode::retained(plan) || exact_plan_kernel_helpers::bridge::tuples(plan) > 1)
-    {
-        hoist = Hoist::None;
     }
     (excluded, hoist)
 }
@@ -277,6 +352,7 @@ struct Entry {
 #[derive(Default)]
 pub(crate) struct Sheet {
     pub(crate) enabled: bool,
+    pub(crate) inline_direction: bool,
     mark: String,
     slot: String,
     finalized: bool,
@@ -285,8 +361,9 @@ pub(crate) struct Sheet {
     index: BTreeMap<Arc<str>, usize>,
     entries: Vec<Entry>,
     /// Token ids from sheets projected on other threads (`merge`).
-    base: usize,
-    aliases: BTreeMap<usize, usize>,
+    workers: Arc<AtomicUsize>,
+    base: u128,
+    aliases: BTreeMap<u128, usize>,
 }
 
 impl Sheet {
@@ -343,14 +420,16 @@ impl Sheet {
         self.current_doc += 1;
     }
 
-    /// Reserve four high bits for up to eight workers and the publication.
-    /// A vector of entries spans fewer than the remaining bits can address.
-    pub(crate) fn for_thread(&self, index: usize) -> Self {
+    /// A publication shares one counter across all levels of projection.
+    /// Leave a full word for the entry index, even on a 32-bit builder.
+    pub(crate) fn for_thread(&self) -> Self {
+        let worker = self.workers.fetch_add(1, Ordering::Relaxed) + 1;
         Self {
             enabled: self.enabled,
             mark: self.mark.clone(),
             slot: self.slot.clone(),
-            base: (index + 1) << (usize::BITS - 4),
+            workers: self.workers.clone(),
+            base: (worker as u128) << usize::BITS,
             ..Self::default()
         }
     }
@@ -358,20 +437,25 @@ impl Sheet {
     /// Adds the entries of a sheet projected on another thread, whose documents
     /// follow `doc_offset` documents, so its tokens resolve without rewriting.
     pub(crate) fn merge(&mut self, other: Self, doc_offset: usize) {
+        self.inline_direction |= other.inline_direction;
         self.enabled &= other.enabled;
         for (local, entry) in other.entries.into_iter().enumerate() {
             let docs = entry.docs.into_iter().map(|doc| doc_offset + doc);
             let id = self.record(&entry.css, entry.uses, docs);
-            self.aliases.insert(other.base + local, id);
+            self.aliases.insert(other.base + local as u128, id);
+        }
+        for (token, local_id) in other.aliases {
+            let id = self.aliases[&(other.base + local_id as u128)];
+            self.aliases.insert(token, id);
         }
         self.current_doc = self.current_doc.max(doc_offset + other.current_doc);
     }
 
-    fn entry_id(&self, token: usize) -> usize {
-        self.aliases.get(&token).copied().unwrap_or(token)
+    fn entry_id(&self, token: u128) -> usize {
+        usize::try_from(token).unwrap_or_else(|_| self.aliases[&token])
     }
 
-    fn intern(&mut self, css: &str) -> Option<usize> {
+    fn intern(&mut self, css: &str) -> Option<u128> {
         if !self.enabled
             || css.is_empty()
             || css.contains("revert-layer")
@@ -380,7 +464,7 @@ impl Sheet {
             return None;
         }
         let id = self.record(css, 1, [self.current_doc]);
-        Some(self.base + id)
+        Some(self.base + id as u128)
     }
 
     fn record(&mut self, css: &str, uses: usize, docs: impl IntoIterator<Item = usize>) -> usize {
@@ -491,7 +575,7 @@ impl Sheet {
                         .attr(kind, &normalized, census.css_sheet_used.as_mut())
                 };
                 match (share, hoist, live_styles.is_empty()) {
-                    (true, Hoist::Site, true) => {
+                    (true, Hoist::Site | Hoist::Prefix, true) => {
                         attrs.push(attr(b'J'));
                         return;
                     }
@@ -521,6 +605,10 @@ impl Sheet {
             .iter()
             .enumerate()
             .filter(|(_, e)| e.uses > e.docs.len())
+            .filter(|(_, e)| {
+                !self.inline_direction
+                    || !(e.css.starts_with("direction:") || e.css.contains(";direction:"))
+            })
             .map(|(id, e)| (id, (e.uses - e.docs.len()) * e.css.len()))
             .collect();
         candidates.sort_by(|(a_id, a_save), (b_id, b_save)| {
@@ -567,7 +655,7 @@ impl Sheet {
         self.entries.iter().map(|e| e.uses).collect()
     }
 
-    pub(crate) fn diff_uses(&self, prev: &[usize]) -> Vec<(usize, usize)> {
+    pub(crate) fn diff_uses(&self, prev: &[usize]) -> Vec<(Arc<str>, usize)> {
         if !self.enabled || self.finalized {
             return Vec::new();
         }
@@ -576,19 +664,30 @@ impl Sheet {
             .enumerate()
             .filter_map(|(id, e)| {
                 let before = prev.get(id).copied().unwrap_or(0);
-                (e.uses > before).then_some((id, e.uses - before))
+                (e.uses > before).then(|| (e.css.clone(), e.uses - before))
             })
             .collect()
     }
 
-    pub(crate) fn replay_uses(&mut self, deltas: &[(usize, usize)]) {
+    pub(crate) fn replay_uses(&mut self, deltas: &[(Arc<str>, usize)]) {
         if !self.enabled || self.finalized {
             return;
         }
-        for &(id, count) in deltas {
-            if let Some(entry) = self.entries.get_mut(id) {
-                entry.uses += count;
-                entry.docs.insert(self.current_doc);
+        for (css, count) in deltas {
+            if let Some(&id) = self.index.get(css.as_ref()) {
+                self.entries[id].uses += count;
+                self.entries[id].docs.insert(self.current_doc);
+            } else if *count > 0 {
+                let id = self.entries.len();
+                let mut docs = BTreeSet::new();
+                docs.insert(self.current_doc);
+                self.entries.push(Entry {
+                    css: css.clone(),
+                    uses: *count,
+                    docs,
+                    class_name: None,
+                });
+                self.index.insert(css.clone(), id);
             }
         }
     }
@@ -931,6 +1030,31 @@ mod tests {
         assert!(
             !live_html.contains(";\"+\""),
             "adjacent static JS style literals must be folded"
+        );
+    }
+
+    #[test]
+    fn nested_workers_preserve_tokens() {
+        let mut root = Sheet {
+            enabled: true,
+            mark: "&\x1d".into(),
+            ..Sheet::default()
+        };
+        root.intern("padding:12px;").unwrap();
+        let mut outer = root.for_thread();
+        let mut inner = outer.for_thread();
+        let inner_attr = inner.html_attr("flex-direction:column;display:flex;");
+        let outer_attr = outer.html_attr("padding:12px;");
+        outer.merge(inner, 0);
+        root.merge(outer, 0);
+        let attrs = root.resolve(
+            &(inner_attr + &outer_attr),
+            &BTreeSet::new(),
+            &mut BTreeSet::new(),
+        );
+        assert_eq!(
+            attrs,
+            r#" style="flex-direction:column;display:flex;" style="padding:12px;""#
         );
     }
 }

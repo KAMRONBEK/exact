@@ -2,11 +2,13 @@ check = '''
 set -e
 unset CARGO_ENCODED_RUSTFLAGS
 export RUSTFLAGS='--cfg exact_android_canvas --cfg exact_android_open_url --cfg exact_android_haptics'
+cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact custom_tab_selection_and_cancellation
 cargo test -p exact-core-engine --test all multi_window_1212::
 cargo build -p exact-android --lib --target-dir target
 EXACT_ANDROID_JNI="$PWD/target/debug/libexact_android.dylib" cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact open_url_and_haptics_across_jni
 cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions
 cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact speech_ranges_belong_to_the_current_utterance
+cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact audio_mixes_before_replacement_and_retires_pending_starts
 '''
 hourly_seconds = 148.0
 
@@ -19,6 +21,6 @@ platform = "macos"
 
 package = "exact-android"
 
-paths = ["android/hybrid", "android/shell/java", "scene/tables/scene.json", "modules/packages/clipboard/android/ClipboardText.kt", "modules/schema/src/local/install/speech-synthesis/Speech.kt", "engine/core-engine/tests/multi_window_1212.rs"]
+paths = ["modules/packages/in-app-browser/android", "modules/packages/in-app-browser/tests/android", "android/hybrid", "android/shell/java", "scene/tables/scene.json", "modules/packages/clipboard/android/ClipboardText.kt", "modules/schema/src/local/install/audio/Audio.kt", "modules/schema/src/local/install/speech-synthesis/Speech.kt", "engine/core-engine/tests/multi_window_1212.rs"]
 
-reason = "Check guarded resets with the URL bridge linked, exercise URL and haptic delivery through JNI and compile the full and stub Kotlin hosts against Android 36. Check speech replacement and range delivery with a controlled voice. Run each JVM probe alone so missing tools report exit 77."
+reason = "Check guarded resets with the URL bridge linked, exercise URL and haptic delivery through JNI and compile the full and stub Kotlin hosts against Android 36. Check speech ranges and scheduled audio with a controlled voice and track. Run each JVM probe alone so missing tools report exit 77."

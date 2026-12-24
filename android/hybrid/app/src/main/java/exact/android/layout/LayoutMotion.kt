@@ -4,11 +4,19 @@ import android.animation.ValueAnimator
 import android.view.Choreographer
 import java.nio.ByteBuffer
 
+internal const val LAYOUT_MOTION = true
+
 internal val SceneNode.animatingLayout get() = layoutSample != null
 internal val SceneNode.shownX get() = layoutSample?.get(0)?.toFloat() ?: x
 internal val SceneNode.shownY get() = layoutSample?.get(1)?.toFloat() ?: y
 internal val SceneNode.shownWidth get() = layoutSample?.get(2)?.toFloat()?.coerceAtLeast(0f) ?: width
 internal val SceneNode.shownHeight get() = layoutSample?.get(3)?.toFloat()?.coerceAtLeast(0f) ?: height
+
+/** A moving box clips at the inner edge of its borders, as a resting one does. */
+internal val SceneNode.shownClipW
+    get() = if (animatingLayout) (shownWidth - borderLeft - borderRight).coerceAtLeast(0f) else clipW
+internal val SceneNode.shownClipH
+    get() = if (animatingLayout) (shownHeight - borderTop - borderBottom).coerceAtLeast(0f) else clipH
 
 private object LayoutNative {
     @JvmStatic external fun create(): Long

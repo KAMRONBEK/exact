@@ -93,3 +93,156 @@ export async function appShortcuts(build, visit, engine, dev) {
     await press(['ArrowRight'], [3,9,8]);
   });
 }
+
+export async function platformShortcuts(build, visit) {
+  const source = `component App:
+  state n = 0
+  action add:
+    n = n + 1
+  view:
+    column:
+      button "Run" aria-keyshortcuts="Mod+K" press=add
+      input aria-label="Editor"
+      link "Help" href="https://example.com" aria-keyshortcuts=(n == 0 ? "Shift+Mod+H /" : "Mod+J /")
+      text n.toString() testId="count"
+`;
+  const manifest = {
+    name:'Keys', app:{id:'dev.exact.keys',name:'Keys'},
+    web_shortcuts:{in_editors:['Mod+K'],repeat:['Mod+K']},
+  };
+  const publish = key => {
+    const {result,out} = build('keys-'+key, source.replaceAll('Mod+',key+'+'), false,
+      {'app.json':JSON.stringify(manifest).replaceAll('Mod+',key+'+')});
+    expect(result.exitCode, result.stdout.toString()+result.stderr.toString()).toBe(0);
+    return readFileSync(join(out,'index.html'),'utf8');
+  };
+  expect(publish('Meta')).not.toContain('navigator.platform');
+  const html = publish('Mod');
+  expect(html).not.toMatch(/\bMod\b|<(button|a) [^>]*aria-keyshortcuts/);
+  for (const [platform, expected, hint] of [
+    ['MacIntel','Meta'], ['iPad','Meta'], ['Win32','Control'], ['Win32','Meta','macOS'],
+  ]) {
+    await visit(html, async (page,url) => {
+      await page.addInitScript(({platform,hint}) => {
+        Object.defineProperty(navigator,'platform',{value:platform});
+        Object.defineProperty(navigator,'userAgentData',{value:hint && {platform:hint}});
+      }, {platform,hint});
+      await page.goto(url.href);
+      const chord = role => page.getByRole(role).getAttribute('aria-keyshortcuts');
+      const count = () => page.getByTestId('count').textContent();
+      expect(await chord('button')).toBe(expected+'+K');
+      expect(await chord('link')).toBe('Shift+'+expected+'+H /');
+      await page.keyboard.press(expected === 'Meta' ? 'Control+k' : 'Meta+k');
+      expect(await count()).toBe('0');
+      await page.keyboard.press(expected+'+k');
+      expect(await count()).toBe('1');
+      expect(await chord('link')).toBe(expected+'+J /');
+      const link = page.getByRole('link');
+      await link.evaluate(node => node.addEventListener('click', event => {
+        event.preventDefault();
+        node.dataset.clicked = 'yes';
+      }));
+      await page.keyboard.press(expected+'+j');
+      expect(await link.getAttribute('data-clicked')).toBe('yes');
+      await page.getByRole('textbox').focus();
+      await page.keyboard.down(expected);
+      await page.keyboard.down('k');
+      await page.keyboard.down('k');
+      await page.keyboard.up('k');
+      await page.keyboard.up(expected);
+      expect(await count()).toBe('3');
+    });
+  }
+}
+
+export async function explicitLink(build, visit) {
+  const {result,out} = build('literal-link', 'component App:\n  view:\n    link "Help" href="https://example.com" aria-keyshortcuts="Meta+K /"\n',
+    false, {'app.json':'{"name":"Keys","app":{"id":"dev.exact.keys","name":"Keys"},"web_shortcuts":{}}'});
+  expect(result.exitCode, result.stdout.toString()).toBe(0);
+  await visit(readFileSync(join(out,'index.html'),'utf8'), async (page,url) => {
+    await page.goto(url.href);
+    await page.getByRole('link').evaluate(node => node.onclick = e => { e.preventDefault(); node.textContent += '!'; });
+    for (const key of ['Meta+k','/']) await page.keyboard.press(key);
+    expect(await page.getByRole('link').textContent()).toBe('Help!!');
+  });
+}
+
+export async function computedKeys(build, visit) {
+  const fixed = build('fixed-keys', `component App:
+  state keys = "Control+S"
+  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      button "Toggle" press=toggle
+      if shown:
+        button "Save" aria-keyshortcuts=keys
+`, false);
+  const published = readFileSync(join(fixed.out,'index.html'),'utf8');
+  expect(published).toContain('aria-keyshortcuts="Control+S"');
+  expect(published).not.toMatch(/\$shortcuts|navigator\.(platform|userAgentData)/);
+  const {out} = build('changing-keys', `component App:
+  state keys = "Control+S"
+  action change(value: string):
+    keys = value
+  view:
+    column:
+      input value=keys input=change aria-label="Keys"
+      button "Save" aria-keyshortcuts=keys
+`, true);
+  const html = readFileSync(join(out,'index.html'),'utf8');
+  await visit(html, async (page,url) => {
+    await page.addInitScript(() => {
+      window.probes = 0;
+      Object.defineProperty(navigator,'userAgentData',{get(){ window.probes++; return {platform:'macOS'}; }});
+    });
+    await page.goto(url.href);
+    const input = page.getByRole('textbox'), button = page.getByRole('button');
+    await input.fill('Control+S /');
+    expect(await button.getAttribute('aria-keyshortcuts')).toBe('Control+S /');
+    expect(await page.evaluate(() => window.probes)).toBe(0);
+    await input.fill('FooMod+K  Shift+Ctrl+Mod+K Mod+Meta+K Mod+ Shift+Mod  + Mod++ Mod+Plus Shift+Mod+Control Shift+Mod+Mod+K /');
+    expect(await button.getAttribute('aria-keyshortcuts')).toBe('+ Meta++ Meta+Plus Shift+Meta+Control Shift+Meta+Meta+K /');
+    expect(await page.evaluate(() => window.probes)).toBe(1);
+    expect(html).toMatch(/'aria-keyshortcuts':[^\n]*\$work\.bindings\+\+/);
+  });
+}
+
+export async function invalidCommandKey(build, visit) {
+  const {out} = build('invalid-keys', `component App:
+  state keys = "Mod Shift+Mod /"
+  state active = true
+  action toggle:
+    active = !active
+  view:
+    button "Run" aria-keyshortcuts=(active ? keys : "Control+K") press=toggle
+`, false);
+  const html = readFileSync(join(out,'index.html'),'utf8');
+  expect(html).not.toMatch(/aria-keyshortcuts="[^"]*\bMod\b/);
+  expect(html).not.toContain('navigator.platform');
+  await visit(html, async (page,url) => {
+    await page.goto(url.href);
+    const button = page.getByRole('button');
+    expect(await button.getAttribute('aria-keyshortcuts')).toBe('/');
+    for (const expected of ['Control+K','/']) {
+      await button.click();
+      expect(await button.getAttribute('aria-keyshortcuts')).toBe(expected);
+    }
+  });
+}
+
+export async function embeddedKeys(build, visit) {
+  const source = 'component App:\n  view:\n    button "Run" aria-keyshortcuts="Mod+K"\n';
+  const {out} = build('embedded-keys', source, false, {}, ['--embed']);
+  const fragment = build('fragment-keys', source, false, {}, ['--fragment','panel']);
+  const html = readFileSync(join(fragment.out,'index.html'),'utf8');
+  await visit(`<div id="panel"><template shadowrootmode="open">${html}</template></div><div id="host"></div>`, async (page,url) => {
+    await page.addInitScript(() => Object.defineProperty(navigator,'userAgentData',{value:{platform:'macOS'}}));
+    await page.goto(url.href);
+    await page.evaluate(async () => (await import('/index.js')).mount(document.querySelector('#host')));
+    expect(await page.getByRole('button').evaluateAll(nodes => nodes.map(b => b.getAttribute('aria-keyshortcuts'))))
+      .toEqual(['Meta+K','Meta+K']);
+    expect(await page.locator('[data-exact-keys]').count()).toBe(0);
+  }, path => path === '/index.js' ? new Response(Bun.file(join(out,'index.js'))) : null);
+}

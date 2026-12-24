@@ -136,6 +136,9 @@ fn record(
         let mut schema = of(ty, shapes, field_defaults, path)?;
         if optional && has_default {
             schema["type"] = json!([schema["type"], "null"]);
+            if let Some(Value::Array(members)) = schema.get_mut("enum") {
+                members.push(Value::Null);
+            }
         }
         properties.insert(f.name.clone(), schema);
         if !optional && !has_default {
@@ -289,7 +292,7 @@ fn bounded_lists_export_each_array_maximum() {
 #[test]
 fn field_defaults_allow_omission_in_input_schema() {
     let file = contract_syntax::parse(
-        r#"type Row = { id: string, pin: bool = true, seen: bool? = false }
+        r#"type Row = { id: string, pin: bool = true, seen: bool? = false, size: enum<"s", "m">? = "m", tags: string[] = [] }
 "#,
     )
     .unwrap();
@@ -305,4 +308,8 @@ fn field_defaults_allow_omission_in_input_schema() {
         json!(["boolean", "null"])
     );
     assert_eq!(schema["properties"]["pin"]["type"], "boolean");
+    assert_eq!(
+        schema["properties"]["size"],
+        json!({ "type": ["string", "null"], "enum": ["s", "m", null] })
+    );
 }

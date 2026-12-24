@@ -67,7 +67,9 @@ func inlineParagraph(
   let ownerIsLink = isLink(id)
   var stack = children.reversed().map { ($0, true, ownerIsLink, UInt32?.none) }
   while let (child, include, parentIsLink, parentControl) = stack.popLast() {
-    guard let node = snapshot.node(child), node.kind == SceneKind.text.rawValue else { continue }
+    guard let node = snapshot.node(child), node.kind == SceneKind.text.rawValue,
+      !snapshot.displayNone(child)
+    else { continue }
     let linked = parentIsLink || isLink(child)
     let control = node.flags & SceneFlag.pressable != 0 ? child : parentControl
     var speak = include

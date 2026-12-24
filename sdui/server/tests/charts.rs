@@ -81,6 +81,7 @@ fn slider_driven_amortization_chart_lowers_and_scrubs_with_zero_engine_wakes() {
 #[test]
 fn all_six_declarative_chart_marks_emit_valid_runtime_vectors() {
     let pts: Vec<SeriesPoint> = (1..=8)
+        .rev()
         .map(|i| SeriesPoint {
             x: i as f64,
             y: (i * 100) as f64,
@@ -98,6 +99,15 @@ fn all_six_declarative_chart_marks_emit_valid_runtime_vectors() {
         assert!(validate_runtime_wire(&lowered.wire).is_ok());
         assert_eq!(lowered.hit_targets.len(), 8);
         assert!(lowered.scrub_lookup(150.0).is_some());
+        assert!(lowered
+            .hit_targets
+            .windows(2)
+            .all(|pair| pair[0].x <= pair[1].x));
+        let indices = lowered
+            .hit_targets_wire
+            .lines()
+            .map(|row| row.split('|').nth(3).unwrap().parse::<usize>().unwrap());
+        assert!(indices.eq(0..pts.len()), "{mark:?} series order");
         if mark == ChartMark::Sparkline {
             assert!(lowered.x_ticks.is_empty());
             assert!(lowered.legend.is_empty());

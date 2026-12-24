@@ -32,6 +32,7 @@ fn literal<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a str> {
 pub(crate) enum Parent {
     Popover,
     Section,
+    Alert,
 }
 
 impl Parent {
@@ -44,7 +45,12 @@ impl Parent {
         button: bool,
         attrs: &[Attr],
     ) -> (Option<Self>, Option<&'static str>) {
-        let next = if has(attrs, "popover") {
+        let next = if ((tag == "dialog" || has(attrs, "popover"))
+            && literal(attrs, "role") == Some("alertdialog"))
+            || (parent == Some(Self::Alert) && literal(attrs, "alertPart") == Some("actions"))
+        {
+            Some(Self::Alert)
+        } else if has(attrs, "popover") {
             Some(Self::Popover)
         } else if parent == Some(Self::Popover)
             && !button
@@ -55,7 +61,7 @@ impl Parent {
             None
         };
         // A nested popover or section supplies its own rows; it is no row of its parent's.
-        let menu_row = parent.is_some() && next.is_none();
+        let menu_row = matches!(parent, Some(Self::Popover | Self::Section)) && next.is_none();
         (
             next,
             crate::controls::button_context(tag, control, menu_row),

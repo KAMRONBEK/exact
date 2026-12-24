@@ -20,7 +20,7 @@ pub(crate) fn emit_selection(selected: &SelectedPlan, swift: &mut String) {
             selected.range_frame, selected.document_selection)
     ] else "}\n@inline(__always) func refreshAppSelection(_ host: SessionView) {}\n");
     swift_sources!(swift; selected.field_selection => [include_str!("../swift/SelectionCommands.swift")]
-        else "struct MacFieldSelection {\n  @inline(__always) func focus(_ host: SessionView?, _ id: UInt32, _ field: NSView, _ editor: NSTextView?) {}\n  @inline(__always) func reset() {}\n  @inline(__always) func selectionChanged() {}\n  @inline(__always) func refresh() {}\n}\nstruct MacFieldCommandStub {\n  @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32, _ edits: MacTextReplacement) -> Bool { false }\n}\ntypealias MacFieldCommand = MacFieldCommandStub\n");
+        else "struct MacFieldSelection {\n  @inline(__always) func focus(_ host: SessionView?, _ id: UInt32, _ field: NSView, _ editor: NSTextView?) {}\n  @inline(__always) func reset() {}\n  @inline(__always) func selectionChanged() {}\n  @inline(__always) func edited() {}\n  @inline(__always) func refresh() {}\n}\nstruct MacFieldCommandStub {\n  @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32, _ edits: MacTextReplacement) -> Bool { false }\n}\ntypealias MacFieldCommand = MacFieldCommandStub\n");
     swift_sources!(swift; selected.document_selection => [r#"typealias MacDocumentSelection = MacSelectionWatch
 @MainActor func clearMacDocumentSelection(_ host: SessionView) {
   for case let view as SceneTextView in host.views.values {
@@ -30,6 +30,17 @@ pub(crate) fn emit_selection(selected: &SelectedPlan, swift: &mut String) {
   }
 }
 "#] else "struct MacDocumentSelection {\n  @inline(__always) func bind(_ host: SessionView, _ id: UInt32, _ view: NSView, _ editor: NSTextView) {}\n}\n@inline(__always) func clearMacDocumentSelection(_ host: SessionView) {}\n");
+}
+
+pub(crate) fn emit_live_regions(selected: &SelectedPlan, swift: &mut String) {
+    if selected.live_regions {
+        use exact_scene::state::{LIVEASSERTIVE, LIVEOFF, LIVEPOLITE};
+        writeln!(swift, "let macLivePoliteMask: UInt32 = {LIVEPOLITE}").unwrap();
+        writeln!(swift, "let macLiveAssertiveMask: UInt32 = {LIVEASSERTIVE}").unwrap();
+        writeln!(swift, "let macLiveOffMask: UInt32 = {LIVEOFF}").unwrap();
+    }
+    swift_sources!(swift; selected.live_regions => [include_str!("../swift/LiveRegions.swift")]
+        else "struct MacLiveRegions { @inline(__always) func applied(_: SessionView, _: Revision? = nil) {} }\n");
 }
 
 pub(crate) fn emit_route_owners(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
@@ -118,6 +129,11 @@ struct MacInlineRuns: Hashable {
         } else {
             include_str!("../../../apple/selection/NoParagraphLinks.swift")
         },
+        if selected.archive_plan.mac_paragraph_menus {
+            include_str!("../swift/ParagraphMenu.swift")
+        } else {
+            "typealias MacParagraphBase = NSTextView\nextension MacParagraph { @inline(__always) func bindMenu(_ host: SessionView, _ id: UInt32) {} }\n"
+        },
         include_str!("../swift/SelectableParagraph.swift")
     ] else r#"
 @MainActor enum MacParagraph {
@@ -137,9 +153,16 @@ struct NativeGradient {
 "#);
     swift_sources!(swift; selected.share => [
         include_str!("../../../apple/swift/ShareRequest.swift"),
-        include_str!("../swift/Share.swift")
+        include_str!("../swift/Share.swift"),
+        optional(selected.nav_chrome, include_str!("../swift/ShareToolbar.swift")),
+        if selected.archive_plan.share_html {
+            include_str!("../../../apple/excerpt/Excerpt.swift")
+        } else {
+            include_str!("../../../apple/excerpt/Plain.swift")
+        }
     ] else r#"
 struct MacShare {
+  @inline(__always) static var anchorsItems: Bool { false }
   @inline(__always) func apply(_: SessionView, _: UInt32, _: UInt32) {}
 }
 "#);
@@ -382,6 +405,7 @@ fn emit_video_and_world_links(selected: &SelectedPlan, swift: &mut String) {
 fn emit_form_control_links(selected: &SelectedPlan, swift: &mut String) {
     if selected.form_controls && selected.native_hints {
         swift_sources! { swift;
+            selected.archive_plan.control_label => [include_str!("../swift/ControlLabel.swift")];
             selected.archive_plan.date_picker => [PICKER_VALUE];
             selected.day_picker => [
                 include_str!("../swift/MacDatePicker.swift"),
@@ -417,9 +441,14 @@ fn emit_form_control_links(selected: &SelectedPlan, swift: &mut String) {
   switch kind {
 "#,
         );
-        swift_sources!(swift; selected.search_controls => [r#"  case SceneKind.select.rawValue where (scene.row(id, .formcontrol) as ExactSceneFormControl?)?.flags == 256:
+        swift_sources! { swift;
+            selected.archive_plan.control_label => [r#"  case SceneKind.box.rawValue where (scene.row(id, .formcontrol) as ExactSceneFormControl?) != nil:
+    return old as? MacControlLabel ?? MacControlLabel(nodeId: id, frame: .zero)
+"#];
+            selected.search_controls => [r#"  case SceneKind.select.rawValue where (scene.row(id, .formcontrol) as ExactSceneFormControl?)?.flags == 256:
     return old as? MacSearchScopes ?? MacSearchScopes()
-"#]);
+"#];
+        }
         for (_, kind, view, args) in controls {
             let case = format_args!("  case SceneKind.{kind}.rawValue");
             writeln!(swift, "{case}: return old as? {view} ?? {view}({args})").unwrap();
@@ -476,6 +505,17 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
 }"#], "false";
     }
 
+    hooks! { swift, selected.archive_plan.mac_paragraph_menus;
+        "appContextHandler(_ scene: Snapshot, _ owner: UInt32?, _ listener: UInt32?) -> UInt32?" => [r#"{
+  if let owner, let listener, listener != owner, let node = scene.node(owner),
+    node.flags & SceneFlag.nativeContextMenu == 0,
+    let text: ExactSceneText = scene.row(listener, .text), text.selectable != 0
+  {
+    return listener
+  }
+  return owner ?? listener
+}"#], "owner ?? listener";
+    }
     hooks! { swift, selected.context_menus && selected.native_hints;
         "snapshotContextMenuTarget(_ snapshot: Snapshot, _ id: UInt32) -> UInt32?" => [r#"{
   let row: ExactSceneContextMenu? = snapshot.row(id, .contextmenu)
@@ -493,8 +533,8 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
   NSApp.currentEvent?.type == .rightMouseDown
     || (box.enclosingSessionView()?.menuHostStorage as? MacMenuHost)?.locatingOwner == true
 }"#], "false";
-        "requestAppContextMenu(_ host: SessionView, _ id: UInt32, _ point: NSPoint) -> Bool" =>
-            "(host.menuHostStorage as? MacMenuHost)?.requestMenu(for: id, at: point) ?? false", "false";
+        "requestAppContextMenu(_ host: SessionView, _ id: UInt32, _ point: NSPoint, _ event: NSEvent?) -> Bool" =>
+            "(host.menuHostStorage as? MacMenuHost)?.requestMenu(for: id, at: point, event) ?? false", "false";
     }
     hooks! { swift, selected.collects_menu_rows();
         r#"collectAppContextMenuItems(
@@ -1027,6 +1067,12 @@ struct MacPointerInput {
 "#,
     );
     if selected.editor_keys {
+        let expanded = exact_scene::state::EXPANDED;
+        writeln!(
+            swift,
+            "private let macSendReturn: UInt32 = 5, macEditorExpanded: UInt32 = {expanded}"
+        )
+        .unwrap();
         hooks! { swift, selected.key_capture;
             @MainActor "macEditorHasKeyCapture(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32) -> Bool" => [r#"{
   var parent = UInt32(exactly: snapshot.parent(id))
@@ -1051,9 +1097,18 @@ struct MacPointerInput {
     node.flags & SceneFlag.fieldKey != 0 || macEditorHasKeyCapture(host, snapshot, id)
   else { return false }
   let composing = editor.hasMarkedText()
+  // A worker cannot undo an edit or focus change that AppKit already made.
+  let required = SceneFlag.fieldMultiline | SceneFlag.fieldKey
+  let ownsKeys = !composing && node.flags & required == required
+    && event.modifierFlags.isDisjoint(with: [.command, .control, .shift, .option])
+  let enter = event.keyCode == 36 || event.keyCode == 76
+  let sends = ownsKeys && enter && snapshotFieldHints(snapshot, id)?.returnKey == macSendReturn
+  let listKey = ownsKeys
+    && (enter || event.keyCode == 48 || event.keyCode == 53 || event.keyCode == 125 || event.keyCode == 126)
+    && ((snapshot.row(id, .authored) as ExactSceneAuthored?)?.state ?? 0) & macEditorExpanded != 0
   if appOpenDialogsCount(host) > 0 {
     guard isInsideOpenAppDialog(host, id, snapshot) else { return false }
-    if !composing && event.keyCode == 53 {
+    if !composing && !listKey && event.keyCode == 53 {
       requestCloseTopmostAppDialog(host)
       return true
     }
@@ -1065,7 +1120,7 @@ struct MacPointerInput {
   host.take()
   // A search handler owns Escape. Native cancellation can revert the draft before
   // the worker returns its blur. The input method still owns marked text.
-  return (!composing && event.keyCode == 53) || window.firstResponder !== editor
+  return listKey || sends || (!composing && event.keyCode == 53) || window.firstResponder !== editor
     || host.activeFocusedMacNodeId() != id
 }"#], "false";
     }

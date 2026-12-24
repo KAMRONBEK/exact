@@ -274,7 +274,9 @@ impl LayoutJob {
                             })
                         // The parent asks for it at a given height as well, now that its
                         // content can be another there.
-                        || breaks_at_content_height(&self.tree, &self.state.arena, node)
+                        || self.tree.hints(node).intrinsic_depends_on_block != 0
+                            && (breaks_at_content_height(&self.tree, &self.state.arena, node)
+                            || stretches_a_ratio(&self.tree, node))
                             && !obs.questions.iter().any(|q| {
                                 matches!(q, ObservedEntry::Box(_, _, space, _)
                                     if self.state.arena.space(*space).fixed[1].is_some_and(|f| f.1.0))

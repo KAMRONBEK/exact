@@ -1,6 +1,7 @@
 //! Compiler admission for state waits; the engine evaluates the resulting bytecode.
 use crate::api::Until;
 use contract_syntax::{BinOp, Expr, Lexer, TokenKind};
+use exact_session_host::Revisions;
 use std::path::Path;
 
 pub fn compile(app: &Path, expression: &str) -> Result<Until, String> {
@@ -178,6 +179,10 @@ pub fn presented(
     } else {
         Err(seen)
     }
+}
+
+pub fn presented_on(at: Revisions, wanted: u64) -> Result<String, String> {
+    presented(at.applied, at.applied, at.presented, wanted, false)
 }
 
 #[cfg(test)]

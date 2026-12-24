@@ -77,11 +77,11 @@ Contract has no announce command. A screen reader speaks when the text of a live
 
 | On a `text` | Web | iOS | Android | Linux | macOS |
 | --- | --- | --- | --- | --- | --- |
-| `role="status"` alone | Browser decides | Speaks | Speaks | Silent | Silent |
-| `aria-live="polite"` alone | Browser decides | Silent | Speaks | Speaks | Silent |
-| Both | Browser decides | Speaks | Speaks | Speaks | Silent |
+| `role="status"` alone | Browser decides | Speaks | Speaks | Silent | Speaks |
+| `aria-live="polite"` alone | Browser decides | Silent | Speaks | Speaks | Speaks |
+| Both | Browser decides | Speaks | Speaks | Speaks | Speaks |
 
-macOS announces no live region, so show the result on screen as well. For an error, use `role="alert" aria-live="assertive"`, which interrupts what the screen reader is saying:
+Show the result on screen as well. For an error, use `role="alert" aria-live="assertive"`, which interrupts what the screen reader is saying:
 
 ```contract
 component App:
@@ -104,10 +104,11 @@ component App:
         button "Join" press=join testId="join"
 ```
 
-- **Keep the region on the page and change its text.** On Linux, a region that an `if` adds is silent until its text changes. iOS is the opposite: it also speaks a region that already has text when the screen opens.
+- **Keep the region on the page and change its text.** On Linux and macOS, a region that an `if` adds is silent until its text changes, except that macOS speaks a new alert at once. iOS is the opposite: it also speaks a region that already has text when the screen opens.
 - **Put `role="status"` on the `text`,** not on a `column` around it. iOS reads only the element's own text. A `role="alert"` can hold several texts.
 - **End each message with a full stop.** iOS holds back quick changes until a sentence ends or the text rests for about a third of a second.
-- **`aria-live="off"`** silences a region on iOS, Android and Linux.
+- **`aria-live="off"`** silences a region on iOS, Android, Linux and macOS.
+- **In a region with only `aria-live`,** such as a chat history, Linux and macOS speak just the texts that are new or changed. Android reads the whole region.
 - **On Android, a region inside another region** is spoken by itself and left out of the outer one.
 
 ## Focus
@@ -122,6 +123,10 @@ The hosts move the screen reader themselves when a screen changes:
 - **Web:** the browser handles dialogs and popovers.
 
 `tabindex` works on the web and macOS. On iOS it can also make a separator with a `keydown` handler adjustable. `inert` hides a part of the page from input and from the screen reader on every host but Linux, which refuses both attributes.
+
+On the web, a box or text with `press` and the role `button`, `link`, `checkbox` or `switch` gets `tabindex=0` unless you write your own. For a [composite widget](controls.md#press-a-widget-on-the-web), give the group one Tab stop. Move `tabindex=0` with the active member, or keep focus on the group and set `aria-activedescendant` to that member’s ID. In the second case, handle activation on the group because the member never gets keyboard focus.
+
+A mark such as `text "▸" aria-hidden=true press=open` can give a pointer user a shortcut. You can also write `aria-hidden="true"`. A screen reader skips the mark. Make the same action available on a named control, for example through the tree item’s keys.
 
 ## Actions beyond a press
 
@@ -158,12 +163,12 @@ component App:
 ```
 
 - `accessibilityTextSize` is `true` on iOS once the reader picks one of the large accessibility sizes. Use it to stack a row that no longer fits.
-- `screenReader` is `"on"` or `"off"` on iOS and `"unknown"` everywhere else. Treat `"unknown"` as "maybe".
+- `screenReader` is `"on"` or `"off"` on iOS and macOS and `"unknown"` everywhere else. Treat `"unknown"` as "maybe".
 - [Respect reduced motion](motion.md#respect-reduced-motion) covers `prefersReducedMotion`.
 
 **Text size.** Text set in `rem` or in a named font, such as `font="-exact-body"`, follows the reader's text size on iOS, Android and the web. A plain number does not. macOS and Linux keep one size.
 
-**Touch targets.** Give a small button padding. `-exact-hit-slop=12` enlarges the target without moving anything on the web, iOS and macOS. It does nothing on Android, and Linux refuses it. Nothing warns about a small target or low contrast between text and its background.
+**Touch targets.** Give a small button padding. `-exact-hit-slop=12` enlarges the target without moving anything on the web, iOS, Android and macOS. iOS and Android take only a fixed length, such as `12` or `12px`, and Linux refuses the style. Nothing warns about a small target or low contrast between text and its background.
 
 ## Windows and the terminal
 

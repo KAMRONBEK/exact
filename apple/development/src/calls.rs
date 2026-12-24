@@ -25,6 +25,8 @@ struct AppCalls {
     last: Option<(AppCallRequestWire, String)>,
     held: BTreeMap<Ticket, Held>,
     next_turn: u64,
+    /// The first turn `released` has not examined.
+    unseen_turn: u64,
     seed_scan: bool,
 }
 
@@ -146,6 +148,18 @@ impl AppCalls {
         Ok(result)
     }
 
+    /// Whether a turn since the last look released or cancelled work that no exchange has
+    /// seen. HTTP work counts too, and costs one empty exchange.
+    fn released(&mut self, engine: &CallEngine) -> bool {
+        let from = self.next_turn.max(self.unseen_turn);
+        let mut released = false;
+        for turn in calling(engine).call_turns(from) {
+            self.unseen_turn = turn.index + 1;
+            released |= !turn.released.is_empty() || !turn.cancelled.is_empty();
+        }
+        released
+    }
+
     fn records(&self) -> Vec<AppCallRecord> {
         self.held
             .iter()
@@ -201,6 +215,17 @@ extern "C" fn exact_app_calls_create() -> *mut c_void {
 #[no_mangle]
 unsafe extern "C" fn exact_app_calls_free(raw: *mut c_void) {
     drop(Box::from_raw(raw.cast::<AppCalls>()));
+}
+
+/// # Safety
+/// The state and session are exclusive on main.
+#[no_mangle]
+unsafe extern "C" fn exact_app_calls_released(raw: *mut c_void, session: *mut c_void) -> bool {
+    let calls = &mut *raw.cast::<AppCalls>();
+    let session = &mut *session.cast::<Session>();
+    session
+        .engine()
+        .is_ok_and(|loaded| calls.released(&loaded.engine))
 }
 
 /// # Safety
@@ -269,6 +294,29 @@ impl PressTurns for exact_apple_session::SessionLoader<CallEngine> {
 #[test]
 fn resident_app_calls_use_core_engine() {
     let _: fn(&CallEngine) -> &CoreEngine = calling;
+}
+
+#[cfg(all(test, not(exact_apple_canvas)))]
+#[test]
+fn a_release_is_noticed_once_unless_an_exchange_took_it() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../session/ios/tests/call-fixture/app.contract");
+    let engine = CallEngine::from_app(&fixture, 7).unwrap();
+    let mut session = Session::prepared::<true>(engine).unwrap();
+    let noticed = |calls: &mut AppCalls, session: &mut Session| unsafe {
+        exact_app_calls_released(
+            (calls as *mut AppCalls).cast(),
+            (session as *mut Session).cast(),
+        )
+    };
+    let mut watching = AppCalls::default();
+    assert!(noticed(&mut watching, &mut session));
+    assert!(!noticed(&mut watching, &mut session));
+
+    let mut taking = AppCalls::default();
+    let taken = taking.exchange(&mut session, &AppCallRequest::Take);
+    assert_eq!(taken.unwrap().released.len(), 1);
+    assert!(!noticed(&mut taking, &mut session));
 }
 
 #[cfg(all(test, not(exact_apple_canvas)))]

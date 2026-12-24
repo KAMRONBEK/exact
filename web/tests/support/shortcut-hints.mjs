@@ -14,7 +14,7 @@ const source = `component App:
       button "Read help" aria-controls="instructions"
       text "${'Use the preview controls to zoom in or out. '.repeat(12)}" id="instructions" role="tooltip" popover="manual" max-width=160
       dialog id="settings" aria-label="Settings":
-        button "Zoom out" testId="zoom" aria-controls="visual" aria-keyshortcuts="Control+Z Meta+Z" press=zoom
+        button "Zoom out" testId="zoom" aria-controls="visual" aria-keyshortcuts="Mod+Z" press=zoom
         text "Zoom out" id="visual" role="tooltip" popover="manual"
         button "Help" testId="help" aria-describedby="detail"
         text "Changes the preview scale" id="detail" role="tooltip" popover="manual"
@@ -28,9 +28,12 @@ export async function shortcutHints(build, visit) {
   const publish = (name, manifest) => build(name, source, false, {'app.json':JSON.stringify(manifest)});
   const {result,out} = publish('shortcut-hints', app);
   expect(result.exitCode, result.stdout.toString()).toBe(0);
-  for (const [platform, chord, label] of [['MacIntel','Meta+z','⌘Z'],['Win32','Control+z','Ctrl+Z']]) {
+  for (const [platform, chord, label, hint] of [['MacIntel','Meta+z','⌘Z'],['Win32','Control+z','Ctrl+Z'],['Win32','Meta+z','⌘Z','macOS']]) {
     await visit(readFileSync(join(out,'index.html'),'utf8'), async (page, url) => {
-      await page.addInitScript(value => Object.defineProperty(navigator,'platform',{get:()=>value}), platform);
+      await page.addInitScript(({platform,hint}) => {
+        Object.defineProperty(navigator,'platform',{value:platform});
+        Object.defineProperty(navigator,'userAgentData',{value:hint && {platform:hint}});
+      }, {platform,hint});
       page.setDefaultTimeout(1200);
       await page.goto(url.href);
       await page.clock.install();

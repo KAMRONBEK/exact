@@ -168,6 +168,17 @@ impl<V> Context<V> {
         }
         right.next().is_none()
     }
+    /// Enclosing calls and branches from this occurrence out to the root.
+    pub fn mount_sites(&self) -> impl Iterator<Item = (super::schedule::Site, usize)> + '_ {
+        use super::schedule::Site;
+        core::iter::successors(self.0.as_deref(), |f| f.outer.0.as_deref()).filter_map(|f| {
+            if let Some((id, ..)) = f.component_use {
+                Some((Site::Use(id), 0))
+            } else {
+                Some((Site::Branch(f.region?), f.index.unwrap_or_default()))
+            }
+        })
+    }
     /// Look up the nearest captured value prop (LLP 1243.002 D2).
     pub fn component_prop(&self, derive: u32) -> Option<&V> {
         self.component_frames()
@@ -393,7 +404,7 @@ impl<V: Clone> Instances<V> {
     pub fn component_uses<'a>(
         &'a self,
         writes: &'a LocalWrites<V>,
-    ) -> impl Iterator<Item = (&'a str, u32, Context<V>)> + 'a {
+    ) -> impl Iterator<Item = (&'a Rc<str>, u32, Context<V>)> + 'a {
         self.frames.iter().filter_map(move |(address, frame)| {
             let (id, _, _) = frame.component_use.as_ref()?;
             let frame = if writes.get(&**address).is_some_and(|w| !w.is_empty()) {
@@ -411,7 +422,7 @@ impl<V: Clone> Instances<V> {
             } else {
                 frame.clone()
             };
-            Some((&**address, *id, Context(Some(frame))))
+            Some((address, *id, Context(Some(frame))))
         })
     }
     /// Enumerate the mounted frames that own a slot, with their enclosing row.

@@ -540,6 +540,23 @@ component A:
 6:54 [syntax-resource-for-else] a resource over a list takes no `else`: each element shows its shape's zero until its answer
 ```
 
+### `syntax-local-id`
+
+```contract
+component Entry:
+  derive fieldID = localId("field")
+  action edit:
+    focus(fieldID)
+  view:
+    column:
+      input aria-label="Title"
+      button "Edit" press=edit
+```
+
+```text
+2:20 [syntax-local-id] Bind this localId to one element in this component with `id=fieldID`.
+```
+
 ## Types
 
 ### `type-unknown-name`
@@ -604,7 +621,7 @@ component A:
 ```
 
 ```text
-4:27 [type-format-style] argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"iso"`, written as a string literal; given an expression
+4:27 [type-format-style] argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"iso"`, `"weekday"`, `"weekday-narrow"`, written as a string literal; given an expression
 ```
 
 ### `type-literal-digits`
@@ -1076,7 +1093,7 @@ component A:
 ```
 
 ```text
-3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `ToggleEvent`, `WheelEvent`
+3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `ToggleEvent`, `WheelEvent`
 ```
 
 ### `type-handler-payload`
@@ -2748,6 +2765,18 @@ component A:
 
 ```text
 8:3 [lower-resource-keep-secret] `notes` cannot say `keep`: its request names the secret `token`. This slice keeps only answers any launch of this app may see; an answer fetched with a secret needs account keying (LLP 1172.009 step 3). Remove `keep`
+```
+
+### `lower-picker-accept`
+
+```contract
+component App:
+  view:
+    input type="file" accept=".zip, zip file" aria-label="Import dictionary"
+```
+
+```text
+3:37 [lower-picker-accept] Invalid file filter `zip file`. Use a comma-separated list of extensions (.zip), MIME types (application/zip), image/*, audio/* or video/*. Omit `accept` for any file.
 ```
 
 ## Imports and blocks

@@ -6,6 +6,9 @@ use super::*;
 fn a_bound_scroll_view_without_lists_omits_cell_padding() {
     let scroll = product_in("exact-core-products", "adapter_bound_scroll", &[]);
     let list = product_in("exact-core-products", "adapter_list", &[]);
+    let index = &["exact_list_index"];
+    assert_eq!(scroll.family(index), 0);
+    assert_ne!(list.family(index), 0);
     let ports = &["exact_core_plan", "sites", "horizontal_ports"];
     let padding = &["exact_core_plan", "lists", "cells", "pads_rows"];
     assert_ne!(scroll.family(ports), 0);
@@ -212,6 +215,7 @@ fn list_code_is_absent_from_hello_and_the_styled_product() {
             .filter(|s| {
                 s.of(&["exact_core_plan", "lists"])
                     || s.of(&["exact_core_plan", "state", "list"])
+                    || s.of(&["exact_list_index"])
                     || s.of(&["exact_runner", "instance", "collection"])
                     || [
                         "15exact_core_plan5lists",

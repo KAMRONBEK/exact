@@ -269,6 +269,22 @@ fn a_rendered_page_takes_the_accent_of_its_design() {
 }
 
 #[test]
+fn a_rendered_page_measures_its_own_header() {
+    let source = edit("    main navigationKey", "    main height=\"100%\" navigationKey").replace(
+        "          text id testId=\"detail\"\n          text first.value testId=\"first\"\n          text second.value testId=\"second\"\n          text excluded.value testId=\"excluded\"\n          link href=\"/\" testId=\"list-link\":\n            text \"List\"\n",
+        "          header:\n            text id\n          scroll document flex=1 min-height=0:\n            text first.value\n",
+    );
+    let (answer, _) = serve(&server(&source), DETAIL, LIMITS, answers);
+    assert!(answer.refusal.is_none(), "{answer:?}");
+    assert_eq!(answer.html.matches("<script").count(), 1);
+    assert!(answer.html.contains("--exact-page-bar"), "{}", answer.html);
+    // The session places a bound offset, so the published shell serves that page.
+    let placed = source.replace("scroll document", "scroll document scrollTop=300");
+    let placed = render_compiled(&server(&placed), DETAIL, LIMITS, |get| answers(get.url));
+    assert!(placed.is_none());
+}
+
+#[test]
 fn a_miss_with_an_ungated_root_read_never_fetches() {
     let source = edit("when false as shape", "as shape");
     let url = "/no/such/page";

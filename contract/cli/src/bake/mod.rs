@@ -1284,6 +1284,21 @@ component App:
     }
 
     #[test]
+    fn writing_mode_sizes_the_preview_in_hostless_layout() {
+        let plan = crate::compile(r#"component App:
+  view:
+    column width=300:
+      text "ABC" writing-mode="vertical-rl" align-self="flex-start" height=130 line-height="24px" testId="book"
+"#).unwrap();
+        let mut session = BakedSession::boot(plan, NoData, BootOptions::default()).unwrap();
+        session
+            .compute_layout(session.roots()[0], 300., 600.)
+            .unwrap();
+        let frame = session.frame(session.tree().find_by_test_id("book")[0]);
+        assert_eq!((frame.width, frame.height), (24., 130.));
+    }
+
+    #[test]
     fn bake_keeps_the_authored_percentage_until_the_basis_is_known() {
         let plan = crate::compile(
             r#"component App:

@@ -137,14 +137,24 @@ extension NSTextField {
     }
   }
 
-  func alignMacEditor() {
+  func alignMacEditor(fieldNarrowed: Bool = false) {
     // AppKit retains the clip installed at selection time across padding
     // changes. Resize it in place so marked text and selection stay intact.
     guard let cell = cell as? MacInsetCell,
       let clip = currentEditor()?.superview as? NSClipView, clip.superview === self
     else { return }
     let rect = cell.drawingRect(forBounds: bounds)
+    let narrowed = fieldNarrowed || rect.width < clip.frame.width
+    clearMacEditorInset(clip)
     if clip.frame != rect { clip.frame = rect }
+    guard !isBezeled, !isBordered, let editor = clip.documentView as? NSTextView,
+      !editor.hasMarkedText(), editor.selectedRange().length == 0
+    else { return }
+    if editor.frame.width <= rect.width {
+      if editor.frame.origin != clip.bounds.origin { clip.scroll(to: editor.frame.origin) }
+    } else if narrowed && rect.width > 0 {
+      editor.scrollRangeToVisible(editor.selectedRange())
+    }
   }
 }
 
@@ -152,6 +162,7 @@ extension NSTextField {
   var edges: NSEdgeInsets { get set }
   var pendingAlignment: NSTextAlignment? { get set }
   var placeholderCache: MacPlaceholderCache? { get set }
+  var linePadding: CGFloat? { get set }
 }
 
 extension MacInsetCell {
@@ -172,6 +183,30 @@ extension MacInsetCell {
     guard let pendingAlignment else { return }
     self.pendingAlignment = nil
     if alignment != pendingAlignment { alignment = pendingAlignment }
+  }
+
+  // AppKit sizes the editor of a bare field without this padding, so the end of a long line
+  // and its caret would lie outside the editor.
+  func removeLinePadding(of editor: NSText) {
+    guard !isBezeled, !isBordered, let container = (editor as? NSTextView)?.textContainer
+    else { return }
+    if linePadding == nil { linePadding = container.lineFragmentPadding }
+    container.lineFragmentPadding = 0
+  }
+
+  func restoreLinePadding(of editor: NSText) {
+    guard let linePadding else { return }
+    (editor as? NSTextView)?.textContainer?.lineFragmentPadding = linePadding
+    self.linePadding = nil
+  }
+
+  // The still text has the same padding. Let it start where the editor's text does.
+  func stillFrame(_ rect: NSRect, in view: NSView) -> NSRect {
+    guard !isBezeled, !isBordered else { return rect }
+    let side = view.alignmentRectInsets
+    return NSRect(
+      x: rect.minX - side.left, y: rect.minY, width: rect.width + side.left + side.right,
+      height: rect.height)
   }
 
   // Bordered cells ask for drawingRect when installing the shared editor.
@@ -198,6 +233,13 @@ extension MacInsetCell {
 final class SceneTextField: NSTextField, NSTextFieldDelegate, MacBorderSurface, MacSingleLine {
   var edgeLayers: MacBorderLayers?
 
+  // AppKit can resize the clip and reset its scroll origin before layout.
+  override func setFrameSize(_ size: NSSize) {
+    let narrowed = !isBezeled && !isBordered && size.width < frame.width
+    super.setFrameSize(size)
+    if narrowed { alignMacEditor(fieldNarrowed: true) }
+  }
+
   override func layout() {
     super.layout()
     edgeLayers?.layout(self)
@@ -206,6 +248,7 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate, MacBorderSurface, 
 
   let nodeId: UInt32
   let selectionWatch = MacFieldSelection()
+  let composition = MacComposition()
   weak var host: SessionView?
   var writingValue = false
   var leavingFocus = false
@@ -257,6 +300,7 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate, MacBorderSurface, 
   }
 
   func controlTextDidBeginEditing(_ obj: Notification) {
+    composition.focus(self, activeEditor)
     host?.deliverFieldFocus(nodeId: nodeId, focused: true)
   }
   func controlTextDidChange(_ obj: Notification) { lineChanged() }
@@ -272,6 +316,7 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate, MacBorderSurface, 
 
 extension MacSingleLine {
   func lineFocused() {
+    composition.focus(self, activeEditor)
     selectionWatch.focus(host, nodeId, self, activeEditor)
     host?.deliverFieldFocus(nodeId: nodeId, focused: true)
   }
@@ -304,8 +349,6 @@ extension MacSingleLine {
 
   func lineChanged() {
     guard !writingValue, !isComposing else { return }
-    // A committed edit supersedes any app value deferred during composition.
-    pendingValue = nil
     publishDraftChange()
   }
 
@@ -316,9 +359,8 @@ extension MacSingleLine {
       writingValue = false
     }
     leavingFocus = true
-    let finalText = stringValue
+    finishDraft(stringValue)
     leavingFocus = false
-    finishDraft(finalText)
   }
 }
 
@@ -354,6 +396,7 @@ class SceneTextAreaView: NSTextView {
 
   let nodeId: UInt32
   let selectionWatch = MacFieldSelection()
+  let composition = MacComposition()
   weak var host: SessionView?
   let editorUndo = UndoManager()
   var formatting: (any SceneAreaFormatting)?
@@ -469,7 +512,9 @@ class SceneTextAreaView: NSTextView {
     let availW = max(0, max(bounds.width, hostSize.width) - padX - (contentEdges?.right ?? padX))
     let availH = max(
       0, max(bounds.height, hostSize.height) - padY - (contentEdges?.bottom ?? padY))
-    let targetFrame = NSRect(x: padX, y: padY, width: availW, height: availH)
+    // The label cell draws inside its frame. Align the text with the insertion point.
+    let content = NSRect(x: padX, y: padY, width: availW, height: availH)
+    let targetFrame = placeholderField.frame(forAlignmentRect: content)
     if placeholderField.frame != targetFrame { placeholderField.frame = targetFrame }
   }
 
@@ -536,7 +581,6 @@ class SceneTextAreaView: NSTextView {
     writingValue = false
     syncPlaceholderVisibility()
     publishEdit()
-    selectionWatch.selectionChanged()
     return true
   }
 
@@ -574,13 +618,13 @@ class SceneTextAreaView: NSTextView {
 
   private func publishEdit() {
     formatting?.refresh()
-    pendingValue = nil
     publishDraftChange()
   }
 
   override func becomeFirstResponder() -> Bool {
     guard super.becomeFirstResponder() else { return false }
     formatting?.refresh()
+    composition.focus(self, self)
     selectionWatch.focus(host, nodeId, enclosingScrollView ?? self, self)
     host?.deliverFieldFocus(nodeId: nodeId, focused: true)
     return true
@@ -763,6 +807,7 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
 
   let nodeId: UInt32
   let selectionWatch = MacFieldSelection()
+  let composition = MacComposition()
   weak var host: SessionView?
   var writingValue = false
   var leavingFocus = false
@@ -774,6 +819,7 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
     self.nodeId = nodeId
     super.init(frame: frame)
     installLineCell(SceneSecureTextFieldCell(textCell: ""))
+    keepMacSecureLine(self)
     delegate = self
   }
 
@@ -788,6 +834,7 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
   }
 
   func controlTextDidBeginEditing(_ obj: Notification) {
+    composition.focus(self, activeEditor)
     host?.deliverFieldFocus(nodeId: nodeId, focused: true)
   }
   func controlTextDidChange(_ obj: Notification) { lineChanged() }
@@ -808,6 +855,7 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
   var writingValue: Bool { get set }
   var pendingValue: String? { get set }
   var selectionWatch: MacFieldSelection { get }
+  var composition: MacComposition { get }
   var lastAuthoredValue: String { get set }
   var draftText: String { get }
   var host: SessionView? { get }
@@ -815,6 +863,7 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
 
 extension MacTextDraft {
   func acceptValue(_ value: String, isComposing: Bool) -> Bool {
+    let isComposing = isComposing || composition.active
     let changed = !macSameUTF8(value, lastAuthoredValue)
     pendingValue = isComposing && changed ? value : nil
     if isComposing || !changed { return false }
@@ -823,10 +872,15 @@ extension MacTextDraft {
   }
 
   func finishDraft(_ text: @autoclosure () -> String?) {
-    if let pending = pendingValue {
-      applyControlledValue(pending)
-    } else if let text = text(), let host {
+    let complete = composition.take()
+    composition.stop()
+    if pendingValue == nil, let text = text(), let host {
       _ = commitDraft(text, to: host, id: nodeId)
+    }
+    if let complete {
+      complete()
+    } else if let pending = pendingValue {
+      applyControlledValue(pending)
     }
     selectionWatch.refresh()
     host?.noteFieldBlur(nodeId)
@@ -848,16 +902,17 @@ extension MacTextDraft {
   func handleLineCommand(_ sel: Selector, in editor: NSTextView) -> Bool {
     host?.prepareFieldTraversal(sel, editor: editor)
     if sel != #selector(NSResponder.insertNewline(_:)) || editor.hasMarkedText() { return false }
+    if macPromptReturn(host, nodeId, editor) { return true }
     host?.deliverFieldSubmit(nodeId: nodeId)
     return true
   }
 
   func publishDraftChange() {
-    // A style refresh needs the last committed value to recognize an unchanged binding.
-    guard !changeOnly else { return }
-    let value = draftText
-    lastAuthoredValue = value
-    host?.deliverFieldText(nodeId: nodeId, value: value)
+    let complete = composition.take()
+    if complete == nil { pendingValue = nil }
+    if !changeOnly, let host { _ = commitDraft(to: host, id: nodeId) }
+    complete?()
+    selectionWatch.edited()
   }
 }
 

@@ -48,6 +48,7 @@ final class Snapshot {
 }
 enum SceneNativeEvent { case controlinput, controlchange, filecancel }
 func linksFileCancel() -> Bool { true }
+func registerPickedFiles(_ picker: SceneFilePicker, _ files: PickedFiles, _ count: Int) {}
 final class SessionView {
   var snapshot: Snapshot?
   var views = [UInt32: UIView]()
@@ -273,6 +274,7 @@ final class SessionView {
     precondition(host.events.isEmpty)
   }
   func checkFiles() async throws {
+    scene.day = ".zip"
     let file = SceneFilePicker()
     file.tag = 8
     host.views[8] = file
@@ -282,7 +284,11 @@ final class SessionView {
     func openFile(from presenter: UIViewController) async -> UIDocumentPickerViewController {
       await wait { presenter.presentedViewController == nil }
       file.apply(host, 8)
-      file.sendActions(for: .touchUpInside)
+      if #available(iOS 17.4, *) {
+        file.performPrimaryAction()
+      } else {
+        file.sendActions(for: .primaryActionTriggered)
+      }
       host.fileAuthority = scene.authority
       await wait { presenter.presentedViewController?.isBeingPresented == false }
       return presenter.presentedViewController as! UIDocumentPickerViewController
@@ -462,6 +468,13 @@ final class SessionView {
     picker.isEnabled = false
     picker.dateSelection(disabled, didSelectDate: today)
     picker.isEnabled = true
+    let locked = await open()
+    scene.flags = SceneFlag.disabled
+    picker.apply(host, 7)
+    await wait { self.owner.presentedViewController == nil }
+    picker.dateSelection(locked, didSelectDate: today)
+    precondition(host.events.isEmpty)
+    scene.flags = 0
     let replaced = await open()
     host.views.removeAll()
     picker.dateSelection(replaced, didSelectDate: today)

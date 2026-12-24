@@ -2,6 +2,8 @@
 mod cache;
 #[path = "device_provider_tests.rs"]
 mod device;
+#[path = "grant_tests.rs"]
+mod grants;
 #[path = "name_tests.rs"]
 mod names;
 mod rebuild_tests;
@@ -183,6 +185,12 @@ fn background_calls_selects_only_eligible_local_operations() {
             false,
         ),
         (
+            "read",
+            "module:\n  read lookup(key: string) -> string\n",
+            "use lookup from \"local/pkg\"\ncomponent App:\n  resource item = lookup(key=\"a\") as shape string\n  view:\n    text item\n",
+            false,
+        ),
+        (
             "async-op",
             "module:\n  async fetch() -> string\n",
             "use fetch from \"local/pkg\"\ncomponent App:\n  mutation out as shape string\n  action run:\n    send out = fetch()\n  view:\n    button \"Go\" press=run\n",
@@ -216,92 +224,21 @@ fn background_calls_selects_only_eligible_local_operations() {
             pkg.background_calls, expect_bg,
             "{label}: unexpected background_calls selection"
         );
+        if label == "read" {
+            let bindings = &pkg.providers[0].bindings;
+            assert!(bindings.contains("provider.lookup(context:args:)"));
+            assert!(!bindings.contains("AsyncStream"));
+            fs::write(
+                dir.join("module.contract"),
+                module_src.replace("read ", "async "),
+            )
+            .unwrap();
+            let error = ios(&plan, root)
+                .err()
+                .expect("a stale read cannot restart a send");
+            assert!(error.contains("lookup"), "{error}");
+        }
     }
-}
-
-#[test]
-fn permission_requires_an_app_declared_purpose_for_the_selected_grant() {
-    let app = tempfile::tempdir().unwrap();
-    let root = app.path();
-    let dir = root.join("modules/camera");
-    fs::create_dir_all(dir.join("ios")).unwrap();
-    fs::write(dir.join("ios/Provider.swift"), "").unwrap();
-    let entry = root.join("app.contract");
-    fs::write(
-        &entry,
-        r#"use scan from "local/camera"
-component App:
-  mutation answer as shape string
-  action capture:
-    send answer = scan()
-  view:
-    button "Scan" press=capture
-"#,
-    )
-    .unwrap();
-    let mut manifest =
-        serde_json::json!({"app":{"name":"Scan","id":"test.scan"},"packages":["local/camera"]});
-    for (grant, key, capture) in [
-        ("media.camera", "NSCameraUsageDescription", true),
-        ("media.microphone", "NSMicrophoneUsageDescription", true),
-        ("geolocation", "NSLocationWhenInUseUsageDescription", false),
-    ] {
-        fs::write(
-            dir.join("module.contract"),
-            format!("module:\n  requires {grant}\n  present scan() -> string\n"),
-        )
-        .unwrap();
-        manifest["grants"] = serde_json::json!([grant]);
-        fs::write(root.join("app.json"), manifest.to_string()).unwrap();
-        let plan = contract::compile_path(&entry).unwrap();
-        let errors = crate::admit::admit_ios_plan(&plan, root, false).unwrap_err();
-        let [refused] = errors.as_slice() else {
-            panic!("expected a missing purpose for {grant}, got {errors:?}");
-        };
-        let field = format!("apple.permissions.{key}");
-        assert_eq!(refused.key.as_deref(), Some(field.as_str()));
-        assert!(refused.message.contains(grant), "{refused:?}");
-        let hint = refused.guidance.as_deref().unwrap();
-        assert!(hint.contains("app.json") && hint.contains(&field), "{hint}");
-        manifest["apple"]["permissions"][key] = "Find an item.".into();
-        fs::write(root.join("app.json"), manifest.to_string()).unwrap();
-        let package = ios(&plan, root).unwrap();
-        assert_eq!(package.purposes.len(), 1);
-        assert_eq!(package.purposes[key], "Find an item.");
-        assert_eq!(package.needs_capture_permission(), capture);
-    }
-    fs::write(
-        dir.join("module.contract"),
-        "module:\n  requires auth.redirect\n  present scan() -> string\n",
-    )
-    .unwrap();
-    manifest["grants"] = serde_json::json!(["auth.redirect"]);
-    fs::write(root.join("app.json"), manifest.to_string()).unwrap();
-    let plan = contract::compile_path(&entry).unwrap();
-    let refused = resolve(&plan, root, Target::Ios).err().unwrap();
-    assert!(refused.contains("urlSchemes"), "{refused}");
-    manifest["host"] = serde_json::json!({"ios":{"urlSchemes":["appauth"]}});
-    fs::write(root.join("app.json"), manifest.to_string()).unwrap();
-    let package = resolve(&plan, root, Target::Ios).unwrap();
-    assert!(package.callbacks.contains("appauth") && package.purposes.is_empty());
-    manifest["protocol_handlers"] = serde_json::json!([
-        {"protocol":"sample","url":"/p/%s"},
-        {"protocol":"appauth","url":"/unexpected/%s"}
-    ]);
-    fs::create_dir_all(dir.join("macos")).unwrap();
-    fs::write(dir.join("macos/Provider.swift"), "").unwrap();
-    fs::write(root.join("app.json"), manifest.to_string()).unwrap();
-    let ios = resolve(&plan, root, Target::Ios).unwrap();
-    assert_eq!(ios.url_schemes(), ["sample", "appauth"]);
-    assert!(!ios.routes.contains_key("appauth"));
-    let fallback = resolve(&plan, root, Target::Macos).unwrap();
-    assert_eq!(fallback.callbacks.len(), 2);
-    assert!(fallback.routes.is_empty());
-    manifest["host"]["macos"] = serde_json::json!({"urlSchemes":["appauth"]});
-    fs::write(root.join("app.json"), manifest.to_string()).unwrap();
-    let mac = resolve(&plan, root, Target::Macos).unwrap();
-    assert_eq!(mac.url_schemes(), ios.url_schemes());
-    assert_eq!(mac.routes, ios.routes);
 }
 
 #[test]
@@ -1201,6 +1138,7 @@ fn macos_recording_level_rejects_a_late_start() {
         [
             out.join("ExactMediaBindings.swift"),
             media.join("swift/ExactMedia.swift"),
+            media.join("swift/Voice.swift"),
             media.join("swift/RecordingLevel.swift"),
             media.join("tests/ios/AudioInput.swift"),
             media.join("tests/macos/RecordingTest.swift"),

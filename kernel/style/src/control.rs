@@ -106,7 +106,9 @@ impl Range {
             return clamped;
         };
         let tidy = |x: f64| (x * 1e9).round() / 1e9;
-        let mut snapped = self.min + ((clamped - self.min) / step + 0.5).floor() * step;
+        let ticks = (clamped - self.min) / step;
+        let error = f64::EPSILON * (clamped.abs().max(self.min.abs()) / step + ticks);
+        let mut snapped = self.min + (ticks + 0.5 + error.min(1e-7)).floor() * step;
         // Rounding can recover the last step only if it preserves the step and
         // its origin. Otherwise a small offset could disappear with the error.
         if snapped > self.max
@@ -189,6 +191,13 @@ mod tests {
 
     #[test]
     fn a_range_reaches_a_maximum_on_a_step() {
+        let offset = Range {
+            min: 5.0,
+            max: 50.0,
+            step: Some(0.1),
+        };
+        assert_eq!(offset.sanitize(5.049999), 5.0);
+        assert_eq!(offset.sanitize(5.05), 5.1);
         let largest = |min, max, step| {
             let step = Some(step);
             Range { min, max, step }.sanitize(max)

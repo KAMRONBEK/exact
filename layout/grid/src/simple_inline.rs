@@ -161,6 +161,7 @@ impl ItemSolvers {
             || style.uses_intrinsic_keyword(0)
             || style.has_intrinsic_bounds(1)
             || row_dependent_ratio(style, calc).ok()?.is_some()
+            || info.hints.intrinsic_depends_on_block != 0 && stretches_a_ratio(tree, node)
         {
             return None;
         }

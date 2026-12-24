@@ -861,7 +861,7 @@ fn logical_insets_can_share_an_element_with_disjoint_physical_edges() {
     let vertical =
         contract::compile(&src("inset-inline-start=4 writing-mode=\"vertical-rl\"")).unwrap_err();
     assert!(
-        vertical.message.contains("horizontal writing only"),
+        vertical.message.contains("boxes flow horizontally"),
         "{vertical}"
     );
     for (logical, physical) in [
@@ -1396,4 +1396,14 @@ fn contract_fmt_resolves_imported_styles_in_both_modes() {
         assert!(!output.status.success(), "{output:?}");
         assert!(String::from_utf8_lossy(&output.stderr).contains("[syntax-unknown-style]"));
     }
+}
+
+#[test]
+fn position_fixed_lowers_and_sets_kernel_style() {
+    use super::styles::{boot, style_of};
+    let r = boot("component App\n  view\n    box position=\"fixed\" top=0 left=0 right=0 height=48 testId=\"bar\"\n");
+    assert_eq!(
+        style_of(&r, "bar").position_type,
+        exact_kernel_style::PositionType::Fixed
+    );
 }

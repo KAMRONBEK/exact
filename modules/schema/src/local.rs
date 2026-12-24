@@ -13,7 +13,7 @@ pub mod test_permission;
 
 mod apple;
 pub use apple::{
-    apple_access, apple_provider, check_ios_location, ios_background_audio,
+    apple_access, apple_provider, check_ios_background, ios_background_audio, ios_calls_requested,
     requests_background_audio, AppleAccess, AppleAccessError, AppleProvider,
 };
 pub mod install;
@@ -23,9 +23,12 @@ mod parse;
 mod release;
 #[cfg(test)]
 use release::release_for;
-pub use release::{inspect, protocol_routes, release, release_record, Release};
+pub use release::{
+    check_ios_calls, inspect, linux_providers, protocol_routes, release, release_record, Release,
+};
 
-fn valid_scheme(scheme: &str) -> bool {
+/// URI scheme syntax (RFC 3986 §3.1). Each host checks which schemes it can handle.
+pub fn valid_scheme(scheme: &str) -> bool {
     scheme
         .as_bytes()
         .first()
@@ -56,6 +59,19 @@ pub mod maps;
 pub mod translation;
 pub use maps::PACKAGE_ID as MAPS;
 pub const MAPS_PROVIDER: &str = "local/@exact/maps";
+
+/// A stored plan may reach staging without source admission. An unbound browser
+/// operation would otherwise disappear when the host selects local providers.
+pub fn native_packages(plan: &exact_plan::Plan) -> Result<BTreeMap<&str, &str>, String> {
+    let packages = plan.package_extensions();
+    if packages.values().any(|id| *id == browser::PACKAGE_ID) {
+        return Err(format!(
+            "Use openBrowser from {} in a standalone app without collections.",
+            browser::PACKAGE_ID
+        ));
+    }
+    Ok(packages)
+}
 
 /// Both app-owned packages and linked standard providers use this namespace.
 pub fn provider_ids(plan: &exact_plan::Plan) -> impl Iterator<Item = &str> {
@@ -296,14 +312,14 @@ fn provider_files(
         let pick = match target {
             Target::Web => matches!(name.as_str(), "index.js" | "index.mjs" | "index.ts"),
             Target::Android => name.ends_with(".kt"),
-            Target::Linux if name == "lib.rs" => true,
-            Target::Linux => {
+            Target::Linux | Target::Windows if name == "lib.rs" => true,
+            Target::Linux | Target::Windows => {
                 return Err(format!(
-                    "{}: Linux providers take only lib.rs, found {name:?}",
+                    "{}: a provider written in Rust is one lib.rs, found {name:?}",
                     dir.display()
                 ));
             }
-            Target::Windows | Target::Tvos => false,
+            Target::Tvos => false,
             _ => name.ends_with(".swift"),
         };
         if (folder != "apple"
@@ -351,7 +367,7 @@ fn add_sources(
         // A declaration lists every host. Preserve a broken adapter's
         // diagnostic there until the corresponding target is selected.
         let files = if targets.contains(&target) {
-            match apple::check_recording(&schema.slices[0].grants, target)
+            match apple::check_background_requirements(&schema.slices[0].grants, target)
                 .and_then(|_| source_files(root, target, consulted))
             {
                 Ok(files) => files,
@@ -373,8 +389,12 @@ fn add_sources(
             binding,
             refusal_reason: refusal.or_else(|| {
                 (!supported).then(|| {
+                    let file = match target {
+                        Target::Linux | Target::Windows => "lib.rs",
+                        _ => "",
+                    };
                     format!(
-                        "{} needs a {} implementation under modules/{}/{}/",
+                        "{} needs a {} implementation under modules/{}/{}/{file}",
                         schema.package_id,
                         target.as_str(),
                         &schema.package_id[6..],
@@ -647,6 +667,47 @@ pub fn load(app: &Path, package_id: &str, target: Target) -> Result<ModuleSchema
     Ok(unit.schema)
 }
 
+/// A stored resource must never restart a provider operation declared as a send.
+pub fn check_operation_modes(plan: &exact_plan::Plan, schema: &ModuleSchema) -> Result<(), String> {
+    let package = &schema.package_id;
+    for row in plan
+        .modules
+        .iter()
+        .filter(|m| plan.str(m.package) == package)
+    {
+        let name = plan.str(row.declared);
+        let matches = if row.live {
+            schema.streams.iter().any(|s| s.name == name)
+        } else if row.send {
+            if name.contains('.') {
+                continue; // View commands have their own binding.
+            }
+            schema
+                .operations
+                .iter()
+                .any(|op| op.name == name && !op.read_only)
+        } else {
+            // Published values and one-shot reads both use non-live source rows.
+            let metadata: Value = serde_json::from_str(plan.str(row.substitute))
+                .map_err(|e| format!("{package}.{name}: {e}"))?;
+            if metadata["publishedValue"] == true {
+                schema.published_values.iter().any(|v| v.name == name)
+            } else {
+                schema
+                    .operations
+                    .iter()
+                    .any(|op| op.name == name && op.read_only)
+            }
+        };
+        if !matches {
+            return Err(format!(
+                "{package}.{name} is missing or has a different call mode. Recompile the app with its current module.contract"
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub const WEB_VAPID: &str = "web.vapidPublicKey";
 pub const VAPID_FORMAT: &str =
     "an uncompressed 65-byte P-256 public key encoded as unpadded base64url";
@@ -693,10 +754,27 @@ pub fn app_owned(id: &str) -> bool {
 pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (&str, &str)> {
     plan.modules.iter().filter_map(|m| {
         let id = plan.str(m.package);
+        let name = plan.str(m.declared);
         match provider_interface(id) {
-            browser::PACKAGE_ID | translation::PACKAGE_ID => Some((plan.str(m.declared), id)),
+            browser::PACKAGE_ID | translation::PACKAGE_ID => Some((name, id)),
+            media::PACKAGE_ID if media::VIDEO_CALLS.contains(&name) => Some((name, id)),
             _ => None,
         }
+    })
+}
+
+/// The refusal of each such call, with the remedy for other iOS products.
+pub fn standalone_ios_refusals(
+    plan: &exact_plan::Plan,
+) -> impl Iterator<Item = (String, String)> + '_ {
+    standalone_apple_calls(plan).map(|(name, id)| {
+        (
+            format!(
+                "{name} from {} requires a standalone UIKit app",
+                provider_interface(id)
+            ),
+            format!("Use {name} without collections, Canvas drawers or worlds."),
+        )
     })
 }
 
@@ -711,12 +789,13 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
             continue;
         };
         let linked = match (m.package.as_str(), slice, m.declared.as_str()) {
+            (media::PACKAGE_ID, media::VIDEO, name) => ios && media::VIDEO_CALLS.contains(&name),
             (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP | media::LEVEL)
             | (browser::PACKAGE_ID, browser::CORE, browser::OPEN) => {
                 matches!(target, "ios" | "macos" | "android")
             }
             (translation::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos"),
-            (NOTIFICATIONS, "local", SCHEDULE) => matches!(target, "ios" | "macos"),
+            (NOTIFICATIONS, "local", SCHEDULE) => matches!(target, "ios" | "macos" | "linux"),
             (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => ios,
             _ => false,
         };
@@ -744,12 +823,18 @@ pub fn recording_schema(
     plan: &exact_plan::Plan,
     id: &str,
     schema: ModuleSchema,
+    target: Target,
 ) -> Result<ModuleSchema, String> {
+    let mut allowed: Vec<(&str, &[&str])> =
+        vec![(media::AUDIO, &[media::START, media::STOP, media::LEVEL])];
+    if target == Target::Ios {
+        allowed.push((media::VIDEO, media::VIDEO_CALLS));
+    }
     linked_slice(
         plan,
         id,
         schema,
-        &[(media::AUDIO, &[media::START, media::STOP, media::LEVEL])],
+        &allowed,
         include_bytes!("../../registry/declarations/media.json"),
     )
 }

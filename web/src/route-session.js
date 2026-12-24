@@ -110,6 +110,7 @@ let routeAuthGen=routeAfRead()?.g||'0',routeFenceBusy=false/*local-fence{*/,rout
 function routeAfOpenBc(){try{const c=new BroadcastChannel(routeAfKey);c.unref?.();c.onmessage=e=>{const d=e.data;if(d&&d.n!==routeTabNonce)routeFenceSync(d.g,d.u,false);};return c;}catch{return null;}}
 let routeAfBc=routeAfOpenBc();
 /*local-fence{*/function routeFenceBump(){
+  if(routeFenceBusy)return;
   const cur=routeAfNum(routeFenceNext||routeAuthGen);
   routeFenceNext=String(Math.max(cur+1,Date.now()));
 }

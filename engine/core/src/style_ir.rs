@@ -112,7 +112,12 @@ impl StylePropId {
     pub const TEXT_BOX_EDGE: Self = Self(86);
     pub const FIELD_SIZING: Self = Self(87);
     pub const SCROLL_SNAP_STOP: Self = Self(90);
-    const LAST: Self = Self::CONTROL_CORNER_STYLE;
+    pub const FIXED_CONTAINER: Self = Self(92);
+    pub const INLINE_START: Self = Self(93);
+    pub const INLINE_END: Self = Self(94);
+    pub const WRITING_MODE: Self = Self(95);
+
+    const LAST: Self = Self::WRITING_MODE;
     pub fn font_math(self) -> bool {
         matches!(self, Self::FONT_SIZE | Self::LINE_HEIGHT)
     }
@@ -158,8 +163,29 @@ impl StylePropId {
         }
         Ok(Self(token | 0x8000))
     }
-    fn offset(self) -> bool {
-        matches!(self, Self::TOP | Self::RIGHT | Self::BOTTOM | Self::LEFT)
+    fn inset_side(self, direction: Direction) -> usize {
+        match self {
+            Self::INLINE_START | Self::INLINE_END => {
+                if (self == Self::INLINE_START) == (direction == Direction::Rtl) {
+                    1
+                } else {
+                    3
+                }
+            }
+            _ => usize::from(self.0 - Self::TOP.0),
+        }
+    }
+
+    pub fn offset(self) -> bool {
+        matches!(
+            self,
+            Self::TOP
+                | Self::RIGHT
+                | Self::BOTTOM
+                | Self::LEFT
+                | Self::INLINE_START
+                | Self::INLINE_END
+        )
     }
     fn signed_inset(self) -> bool {
         self.offset() || self.margin_side().is_some() || self.scroll_margin()
@@ -263,7 +289,9 @@ impl StylePropId {
             Self::CONTROL_SIZE => matches!(v, Keyword(1..=4)),
             Self::CONTROL_CORNER_STYLE => matches!(v, Keyword(1..=5)),
             Self::BUTTON_STYLE => matches!(v, Keyword(1..=12)),
-            Self::TEXT_WRAP_STYLE | Self::FIELD_SIZING => matches!(v, Keyword(0..=1)),
+            Self::TEXT_WRAP_STYLE | Self::WRITING_MODE | Self::FIELD_SIZING => {
+                matches!(v, Keyword(0..=1))
+            }
             Self::TEXT_TRANSFORM | Self::TEXT_BOX_TRIM => matches!(v, Keyword(0..=3)),
             Self::TEXT_BOX_EDGE => matches!(v, Keyword(0..=6)),
             Self::ASPECT_RATIO => match v {
@@ -338,7 +366,8 @@ impl StylePropId {
             Self::WEIGHT => matches!(v, Keyword(1..=1000) | HeadingWeight),
             Self::TEXT_ALIGN => matches!(v, Keyword(1..=6)),
             Self::APPEARANCE => matches!(v, Keyword(1..=2)),
-            Self::POSITION => matches!(v, Keyword(0..=3)),
+            Self::POSITION => matches!(v, Keyword(0..=4)),
+            Self::FIXED_CONTAINER => matches!(v, Keyword(1)),
             Self::BOX_SIZING | Self::SHORTHAND => matches!(v, Keyword(0 | 1)),
             Self(id) => id >= 0x8000,
         }
@@ -851,6 +880,8 @@ impl ComputedStyle {
                     && (!cfg!(exact_button_metrics)
                         || (self.button_configuration() == other.button_configuration()
                             && self.control_corner_style() == other.control_corner_style()))
+                    && self.extension(StylePropId::FIXED_CONTAINER)
+                        == other.extension(StylePropId::FIXED_CONTAINER)
                     && self.content_sized_field() == other.content_sized_field()
                     && self.grid_columns() == other.grid_columns()
                     && self.justify_items() == other.justify_items()
@@ -1068,11 +1099,11 @@ impl ComputedStyle {
             _ => {}
         }
         match (p, v) {
-            (P::TOP | P::RIGHT | P::BOTTOM | P::LEFT, value) => {
+            (p, value) if p.offset() => {
                 if matches!(value, StyleValue::Length(i32::MIN)) {
                     return Err(MalformedStyle);
                 }
-                self.insets[usize::from(p.0 - P::TOP.0)] = value;
+                self.insets[p.inset_side(self.direction)] = value;
             }
             (P::COLOR, StyleValue::Color(c)) => {
                 self.color = c;
@@ -1142,8 +1173,10 @@ impl ComputedStyle {
                 | P::OVERFLOW_WRAP
                 | P::HYPHENS
                 | P::TEXT_WRAP_STYLE
+                | P::WRITING_MODE
                 | P::TEXT_BOX_TRIM
                 | P::TEXT_BOX_EDGE
+                | P::FIXED_CONTAINER
                 | P::FIELD_SIZING
                 | P::TEXT_TRANSFORM,
                 v,

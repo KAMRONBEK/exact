@@ -3,10 +3,13 @@
 # expect: the command's own app
 --- a/cli/src/main.rs
 +++ b/cli/src/main.rs
-@@ -97,5 +97,5 @@
+@@ -70,7 +70,8 @@
+     } else {
+         Use::Hostless
      };
-     let parts = exact_toolchain::parts_for(usage);
--    exact_toolchain::install_parts(&f, &core, usage, parts, &own.unwrap_or_default())?;
-+    exact_toolchain::install_parts(&f, &core, usage, parts, own.as_deref().map_or("".as_ref(), |_| "/usr/absent".as_ref()))?;
-     Ok(())
+-    exact_cli::install_parts(root.as_ref(), usage, &own.unwrap_or_default())
++    let other = own.map(|_| std::path::PathBuf::from("/usr/absent"));
++    exact_cli::install_parts(root.as_ref(), usage, &other.unwrap_or_default())
  }
+ 
+ fn refused(error: exact_toolchain::Refusal) -> i32 {

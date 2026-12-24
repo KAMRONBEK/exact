@@ -200,7 +200,7 @@ pub(crate) fn open_document(
         .collect();
     // Preserve comparison operators in the media prelude. Only raw-text
     // terminators need escaping in the generated size sheet.
-    let sizes = if sizes.is_empty() {
+    let sizes = if sizes.is_empty() || !page.media_styles {
         String::new()
     } else {
         format!(

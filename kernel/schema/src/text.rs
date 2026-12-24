@@ -15,7 +15,9 @@ pub enum AxisOffer {
     Definite(f32),
     /// An intrinsic max-content constraint.
     MaxContent,
-    /// An intrinsic min-content constraint.
+    /// An intrinsic min-content constraint. The answer is the widest piece that no line may break:
+    /// a word, or a cluster under `overflow-wrap: anywhere` (CSS Text 3 §5.5). A host whose
+    /// measurer takes a width passes -0 for it, because 0 is a definite width.
     MinContent,
 }
 
@@ -304,6 +306,8 @@ pub struct Paragraph {
     pub overflow_wrap: OverflowWrap,
     /// CSS whitespace preservation/collapsing.
     pub white_space: WhiteSpace,
+    /// The measurement width is the line length, vertical in `vertical-rl`.
+    pub writing_mode: crate::WritingMode,
     /// CSS `text-wrap-style`: `balance` breaks the lines before the first
     /// forced break at the narrowest width that keeps their count, up to six lines.
     pub text_wrap_style: TextWrapStyle,
@@ -334,6 +338,7 @@ impl Paragraph {
             text_overflow: TextOverflow::Clip,
             overflow_wrap: OverflowWrap::Normal,
             white_space: WhiteSpace::Normal,
+            writing_mode: crate::WritingMode::HorizontalTb,
             text_wrap_style: TextWrapStyle::Auto,
             text_indent: 0.0,
             hyphens: Hyphens::Manual,

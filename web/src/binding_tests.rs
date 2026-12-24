@@ -157,6 +157,55 @@ for(n of [8,64]){{bindingCache.clear();regionCache.clear();covered=false;s0=0;vi
         );
     }
 }
+
+#[test]
+fn a_media_rule_can_drop_the_viewport_and_keep_the_row_index() {
+    let source = include_str!("../tests/workloads/pressure.contract");
+    let raw = source.replace("i == current", "i < current");
+    for (app, indexed) in [(source, true), (raw.as_str(), false)] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(app);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(html.contains("@media (width >= 840px)"));
+        assert!(!html.contains("platformSample"));
+        assert_eq!(html.contains("function viewportEach("), indexed);
+    }
+}
+
+#[test]
+fn split_navigation_omits_the_row_index_only_when_active() {
+    let source = include_str!("../tests/routes/declared-split.contract")
+        .replace(
+            r#"tab home "/" "#,
+            r#"tab home "/" split width=280 minWidth=600 "#,
+        )
+        .replace(" navigationSplit=280", "")
+        .replace(
+            "  state label",
+            "  state picked = 0\n  action pick(i: number):\n    picked = i\n  state label",
+        )
+        .replace(
+            "      for visit in stack",
+            r#"      column:
+        for i in [1,2] key=i:
+          row:
+            text (i == picked ? "Selected" : "Available")
+            button `Pick ${i}` press=pick(i)
+      for visit in stack"#,
+        );
+    let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+    request.development = false;
+    for fragment in [false, true] {
+        request.fragment = fragment.then(|| "mount".into());
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(html.contains("Pick 1"));
+        assert_eq!(html.contains("function viewportList("), fragment);
+        assert_eq!(html.contains("function viewportEach("), fragment);
+    }
+}
+
 #[test]
 fn viewport_rollback_leaves_list_captions_intact() {
     let caption =

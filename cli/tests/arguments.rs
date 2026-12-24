@@ -29,6 +29,10 @@ fn a_value_bearing_argument_refuses_a_declared_option_as_its_value() {
         let named = format!("`--text` needs a value; `{option}` is an option");
         assert_eq!((&id, &message), (&missing, &named), "{option}");
     }
+    let (id, _) = refused(&[
+        "studio", "input", "login", "type", "pin", "--text", "--text", "--json",
+    ]);
+    assert_eq!(id, missing);
     let inline = refused(&["type", "title", "--text=--json", "--json"]);
     assert_eq!(
         inline.0,
@@ -60,6 +64,20 @@ fn an_option_from_another_verb_can_be_literal_text() {
     ]);
     assert_eq!(refusal["findings"][0]["id"], "cli.argument-malformed");
     assert!(!refusal.to_string().contains("demo"));
+}
+
+#[test]
+fn typing_receipts_omit_the_value_even_on_refusal() {
+    for args in [
+        &["type", "pin", "--text", "sample secret", "--json"][..],
+        &["type", "pin", "--text=sample secret", "--json"],
+    ] {
+        let envelope = exact(args);
+        assert!(
+            !envelope.to_string().contains("sample secret"),
+            "{envelope}"
+        );
+    }
 }
 
 #[test]

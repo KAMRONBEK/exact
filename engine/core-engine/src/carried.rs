@@ -51,7 +51,7 @@ pub(super) fn column_text(set: &dyn Set, key: PropId) -> Option<&Text> {
 }
 
 /// The finite number that a property holds.
-#[cfg(any(test, exact_native, feature = "form-controls"))]
+#[cfg(any(test, not(exact_core_product), exact_native, feature = "form-controls"))]
 fn number(set: &dyn Set, key: PropId) -> Option<f64> {
     match set.get(key as u16)? {
         Value::Int(n) => Some(*n as f64),
@@ -197,14 +197,15 @@ fn levels(set: &dyn Set) -> [f32; 2] {
 }
 
 /// The levels and the second to seek to, or -1 without a usable `currentTime`. An audio's
-/// player reads AudioPlayback, so a new level there leaves its VideoMedia row unchanged.
+/// player reads its levels in AudioPlayback, so a new one leaves the VideoMedia row unchanged.
 #[cfg(any(test, exact_native))]
 fn video_playback(set: &dyn Set, audio: bool) -> [f32; 3] {
-    if audio {
-        return [1., 1., -1.];
-    }
-    let [volume, rate] = levels(set);
-    let time = number(set, PropId::CurrentTime).filter(|n| *n >= 0.);
+    let [volume, rate] = if audio { [1.; 2] } else { levels(set) };
+    let time = if !audio || cfg!(any(not(exact_core_product), exact_audio_reports)) {
+        number(set, PropId::CurrentTime).filter(|n| *n >= 0.)
+    } else {
+        None
+    };
     let position = time.map_or(-1., |n| n.min(f32::MAX.into()) as f32);
     [volume, rate, position]
 }
@@ -221,12 +222,16 @@ fn video_flags(set: &dyn Set, src: &str) -> u32 {
         Some(Value::Bool(v)) => *v,
         _ => !enabled(PropId::Autoplay),
     };
+    let continues = cfg!(any(test, exact_video_policy))
+        && column_text(set, PropId::AudiovisualBackgroundPlaybackPolicy)
+            .is_some_and(|word| word == &"continuesIfPossible");
     u32::from(paused)
         | (u32::from(enabled(PropId::Loop)) << 1)
         | (u32::from(enabled(PropId::Muted)) << 2)
         | (u32::from(enabled(PropId::Playsinline)) << 3)
         | (u32::from(!src.is_empty() && !has_scheme) << 4)
         | (u32::from(enabled(PropId::Controls)) << 5)
+        | (u32::from(continues) << 6)
 }
 
 #[cfg(test)]
@@ -622,8 +627,19 @@ pub(super) fn box_shadow_row(
     })?
 }
 
-/// Sanitize a range value using the HTML `input type="range"` algorithm (`kernel/style/src/control.rs`).
-#[cfg(any(exact_native, feature = "form-controls"))]
+/// An invalid authored value places the thumb at the nearest step to the midpoint.
+#[cfg(any(not(exact_core_product), exact_native, feature = "form-controls"))]
+pub(super) fn shown_range_value(min: f64, max: f64, step: Option<f64>, text: &str) -> f64 {
+    let value = text
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|n| n.is_finite())
+        .unwrap_or(min + (max - min) / 2.0);
+    sanitize_range_value(min, max, step, value)
+}
+
+#[cfg(any(not(exact_core_product), exact_native, feature = "form-controls"))]
 pub(super) fn range_bounds_from_props(properties: &Properties) -> (f64, f64, Option<f64>) {
     let Some(set) = properties.carried() else {
         return (0.0, 100.0, Some(1.0));
@@ -640,7 +656,8 @@ pub(super) fn range_bounds_from_props(properties: &Properties) -> (f64, f64, Opt
     (min, max, step)
 }
 
-#[cfg(any(exact_native, feature = "form-controls"))]
+/// Sanitize a range value using the HTML `input type="range"` algorithm (`kernel/style/src/control.rs`).
+#[cfg(any(not(exact_core_product), exact_native, feature = "form-controls"))]
 pub(super) fn sanitize_range_value(min: f64, max: f64, step: Option<f64>, value: f64) -> f64 {
     let clamped = value.clamp(min, max);
     let Some(step) = step else {
@@ -651,7 +668,11 @@ pub(super) fn sanitize_range_value(min: f64, max: f64, step: Option<f64>, value:
     #[cfg(exact_core_no_std)]
     let (floor, round) = (libm::floor, libm::round);
     let tidy = |x: f64| round(x * 1e9) / 1e9;
-    let mut snapped = min + floor((clamped - min) / step + 0.5) * step;
+    // Subtracting a nonzero minimum can put a decimal tie just below half a step.
+    // Limit the correction to a small fraction of one step even at very large offsets.
+    let ticks = (clamped - min) / step;
+    let error = f64::EPSILON * (clamped.abs().max(min.abs()) / step + ticks);
+    let mut snapped = min + floor(ticks + 0.5 + error.min(1e-7)) * step;
     if snapped > max && (tidy(snapped) != max || tidy(min) != min || tidy(step) != step) {
         snapped -= step;
     }
@@ -929,33 +950,54 @@ pub(super) fn press_feedback_row(
 }
 
 /// Resolved CSS keyframe animations (`animation` and `-exact-exit-animation`) projected onto
-/// `Table::KeyframeAnim` via compact `EXKA` v1 base64 wire.
+/// `Table::KeyframeAnim` via the `EXKA` wire format.
 #[cfg(exact_native)]
 pub(super) fn keyframe_anim_row(
     node: u32,
     paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
 ) -> Result<Option<(exact_scene::KeyframeAnim, String)>, String> {
     use exact_core_plan::paint::{AnimEasing, AnimEntry};
-    use exact_scene::motion::{anim_flag, encode_base64_wire, WireAnim, WireEasing, WireStop};
+    use exact_scene::motion::{
+        anim_flag, encode_base64_motion, WireAnim, WireEasing, WireStop, WireTimeline,
+    };
     let Some(paint) = paint else {
         return Ok(None);
     };
-    let [enter, exit] = paint.animations;
-    if enter.is_empty() && exit.is_empty() {
+    let [enter, exit] = &paint.animations;
+    let t = &paint.timeline;
+    let timeline = (t.source != 0 || !t.scope.is_empty() || t.consumer != 0 && !enter.is_empty())
+        .then(|| {
+            let (range, percent_mask) = t.range.unwrap_or(([0., 100.], 3));
+            WireTimeline {
+                source: t.source,
+                horizontal: t.horizontal,
+                scope: t.scope.to_vec(),
+                consumer: t.consumer,
+                range,
+                percent_mask,
+            }
+        });
+    if enter.is_empty() && exit.is_empty() && timeline.is_none() {
         return Ok(None);
     }
-    let map_easing = |e: AnimEasing| match e {
+    let map_easing = |e: &AnimEasing| match e {
         AnimEasing::Linear => WireEasing::Linear,
         AnimEasing::Ease => WireEasing::Ease,
         AnimEasing::EaseIn => WireEasing::EaseIn,
         AnimEasing::EaseOut => WireEasing::EaseOut,
         AnimEasing::EaseInOut => WireEasing::EaseInOut,
         AnimEasing::CubicBezier([x1, y1, x2, y2]) => WireEasing::CubicBezier {
-            x1: f32::from_bits(x1),
-            y1: f32::from_bits(y1),
-            x2: f32::from_bits(x2),
-            y2: f32::from_bits(y2),
+            x1: f32::from_bits(*x1),
+            y1: f32::from_bits(*y1),
+            x2: f32::from_bits(*x2),
+            y2: f32::from_bits(*y2),
         },
+        AnimEasing::PiecewiseLinear(stops) => WireEasing::PiecewiseLinear(
+            stops
+                .iter()
+                .map(|&[i, o]| (f32::from_bits(i), f32::from_bits(o)))
+                .collect(),
+        ),
     };
     let map_entries = |slice: &[AnimEntry]| -> Vec<WireAnim> {
         slice
@@ -969,13 +1011,13 @@ pub(super) fn keyframe_anim_row(
                 paused: e.paused,
                 direction: e.direction,
                 fill_mode: e.fill_mode,
-                easing: map_easing(e.easing),
+                easing: map_easing(&e.easing),
                 stops: e
                     .stops
                     .iter()
                     .map(|s| WireStop {
                         offset: f32::from_bits(s.offset),
-                        easing: s.easing.map(map_easing),
+                        easing: s.easing.as_ref().map(map_easing),
                         opacity: s.opacity.map(f32::from_bits),
                         translate: s.translate.map(|t| t.map(f32::from_bits)),
                         scale: s.scale.map(f32::from_bits),
@@ -990,7 +1032,7 @@ pub(super) fn keyframe_anim_row(
     let exit_wire = map_entries(exit);
     let flags = u32::from(!enter_wire.is_empty()) * anim_flag::HAS_ENTER
         | u32::from(!exit_wire.is_empty()) * anim_flag::HAS_EXIT;
-    let wire = encode_base64_wire(&enter_wire, &exit_wire)
+    let wire = encode_base64_motion(&enter_wire, &exit_wire, timeline.as_ref())
         .map_err(|e| format!("node {node} keyframe animation wire encoding failed: {e}"))?;
     Ok(Some((exact_scene::KeyframeAnim::new(node, flags), wire)))
 }
@@ -1262,13 +1304,40 @@ pub(crate) fn image_edges(
     Ok(dir.image_edges(&text.try_string()?).unwrap_or_default())
 }
 
-/// Returns `true` when carried `PropId::Loading` is `"lazy"` (case-insensitive).
-#[cfg_attr(not(any(exact_canvas_images, feature = "ssr")), allow(dead_code))]
-pub(crate) fn image_is_lazy(props: &Properties) -> bool {
-    props.carried().is_some_and(|set| {
-        column_text(set.as_ref(), PropId::Loading)
-            .is_some_and(|s| s.with_str(|v| v.eq_ignore_ascii_case("lazy")))
-    })
+#[cfg(any(exact_canvas_images, not(exact_core_no_std)))]
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) enum ImageLoading {
+    #[default]
+    Normal,
+    Lazy,
+    CacheOnly,
+}
+
+#[cfg(any(exact_canvas_images, not(exact_core_no_std)))]
+impl ImageLoading {
+    pub fn read(set: Option<&dyn Set>) -> Self {
+        let Some(text) = set.and_then(|s| column_text(s, PropId::Loading)) else {
+            return Self::Normal;
+        };
+        text.with_str(|s| {
+            if s.eq_ignore_ascii_case("lazy") {
+                Self::Lazy
+            } else if s.eq_ignore_ascii_case("only-if-cached") {
+                Self::CacheOnly
+            } else {
+                Self::Normal
+            }
+        })
+    }
+
+    // Image events identify a request by generation, kind and unmodified source.
+    pub fn kind(self, kind: u32) -> u32 {
+        if kind == 0 && self == Self::CacheOnly {
+            3
+        } else {
+            kind
+        }
+    }
 }
 
 /// Computes the scaled `fraction * 1e6` state word for `Kind::Progress` nodes.

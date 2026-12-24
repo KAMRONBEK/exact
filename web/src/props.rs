@@ -235,7 +235,8 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         | P::EntersFullScreenWhenPlaybackBegins | P::ExitsFullScreenWhenPlaybackEnds
         | P::ShowsTimecodes | P::AllowsVideoFrameAnalysis | P::RequiresLinearPlayback
         | P::PreferredPeakBitRate | P::PreferredForwardBufferDuration
-        | P::AutomaticallyWaitsToMinimizeStalling | P::PreventsDisplaySleepDuringVideoPlayback => {
+        | P::AutomaticallyWaitsToMinimizeStalling | P::PreventsDisplaySleepDuringVideoPlayback
+        | P::AudiovisualBackgroundPlaybackPolicy => {
             Behaviour("platform video player hints have no HTML attribute equivalent on the web")
         }
         P::Virtualized => List("data-exact-list", Printer::Boolean),
@@ -276,11 +277,13 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
             Inert("the browser owns native scroll and indicator adjustment"),
         P::KeyboardDismissMode => Inert("the browser controls software keyboard dismissal during scroll"),
         P::Refreshing => Attribute("data-exact-refreshing", Printer::Boolean, Target::Any),
+        P::ScrollRestoration => Inert("the session of a site with routes reads it"),
+        P::ScrollDocument => Attribute("data-exact-scroll-document", Printer::Presence, Target::Any),
         P::ShowsScrollIndicator | P::Selectable | P::Focusable | P::ScrollLocked | P::NativeViewModuleName |
         P::NativeViewProps | P::ScrollTop | P::ScrollFollowEnd | P::SwipeIndicator |
         P::ScrollLeft | P::EmojiPicker | P::NavigationSource | P::ListItemKey |
         P::EstimatedItemWidth | P::InitialItemCount |
-        P::NavigationSplit | P::ScrollRestoration | P::ScrollStart | P::Action | P::ScrollDocument |
+        P::NavigationSplit | P::ScrollStart | P::Action |
         P::BitmapWidth | P::BitmapHeight | P::SymbolEffectValue | P::SharedElement |
         P::MediaTitle | P::MediaArtist | P::MediaAlbum | P::MediaArtwork | P::SeekbackwardOffset |
         P::SeekforwardOffset | P::ColorSpace | P::ColorType | P::StatusBarStyle | P::StatusBarAnimation |
@@ -315,6 +318,7 @@ pub(crate) fn inert_binding(binding: &exact_plan::BindingsRow) -> bool {
                 || binding.id == PropId::GlassGroup as u16
                 || binding.id == PropId::ToolbarPlacement as u16
                 || binding.id == PropId::KeyboardDismissMode as u16
+                || binding.id == PropId::ScrollRestoration as u16
                 || exact_kernel_style::safe_area::SCROLL_PROPERTIES
                     .iter()
                     .chain(&exact_kernel_style::safe_area::MARGIN_PROPERTIES)
@@ -358,6 +362,7 @@ const DATA_MARKERS: &[&str] = &[
     "route-width",
     "route-window",
     "selection",
+    "sheet-width",
     "submit",
     "tooltip-shortcut",
     "window-item",
@@ -497,7 +502,10 @@ fn publisher_data_names_are_reserved() {
 
 #[path = "paint_parts.rs"]
 mod paint_parts;
-pub(crate) use paint_parts::{install_materials, part_rule, pressable_reset, surface_paint};
+pub(crate) use paint_parts::{
+    fills_slider, install_rules, part_rule, pressable_reset, slider_paint, surface_paint,
+    SCRIPT_ROOT,
+};
 
 pub(crate) fn data_name(word: &str) -> Result<String, String> {
     let name = format!("data-{word}");
@@ -526,19 +534,13 @@ pub(crate) fn omitted(id: PropId, value: &str) -> bool {
         _ => false,
     }
 }
-// Compare with the last request, since user scrolling changes the DOM value.
-pub(crate) const SCROLL_OFFSETS: &str = r#"
-function scrollOffsets(node,attrs){
-  for(const axis of ['scrollLeft','scrollTop']){
-    const value=attrs[axis];
-    if(value===undefined||node._offsets?.[axis]===value)continue;
-    (node._offsets??={})[axis]=value;
-    if(node.isConnected){
-      if(node[axis]!==value)node[axis]=value;
-    }else queueMicrotask(()=>{if(node.isConnected&&node._offsets[axis]===value)node[axis]=value;});
-  }
+/// Compare with the last request, since user scrolling changes the DOM value. The browser places
+/// a page that it reloads or opens at a part, also when the first patch meets the printed box
+/// without an adoption, and a covered page moves no window.
+pub(crate) fn scroll_offsets(plan: &Plan) -> String {
+    let source = concat!("\n", include_str!("scroll-offsets.js"));
+    crate::page_scroll::select(plan, "page", source)
 }
-"#;
 
 pub(crate) fn offsets(plan: &Plan) -> bool {
     use crate::grouped::is_prop;
@@ -606,6 +608,9 @@ fn row(id: PropId, tag: &str, namespace: &str) -> Result<(&'static str, Printer)
         Disposition::Attribute(name, printer, target) if target.accepts(tag, namespace) => {
             Ok((name, printer))
         }
+        Disposition::Attribute(..) if id == PropId::Disabled => Err(format!(
+            "property disabled is not supported on {tag}. Put it on a form control or use `fieldset` to disable a group."
+        )),
         Disposition::Attribute(..) => Err(format!(
             "property {} is not supported on {tag}; use its declared element",
             id.name()
@@ -694,6 +699,11 @@ pub(crate) fn attribute(
         _ => value.as_str().ok_or_else(bad)?.to_string(),
     };
     let text = printer.static_text(plan, text, namespace)?;
+    if id == PropId::AccessibilityKeyShortcuts && text.contains("Mod") {
+        if let Some(plan) = plan {
+            return Ok(crate::shortcuts::markup(plan, &text));
+        }
+    }
     Ok(html_attribute(name, &text))
 }
 
@@ -1037,17 +1047,23 @@ pub(crate) fn expression_scoped(
     {
         return Ok("...{}".into());
     }
-    let value = if inert(id) {
+    let mut value = if inert(id) {
         value.to_owned()
     } else {
         retained()?
     };
+    if id == PropId::Id {
+        value = idref::field::live(plan, site, value);
+    }
     let value = value.as_str();
-    if id == PropId::AccessibilityRole && crate::grouped::part(plan, site).wrapper.is_some() {
-        match crate::plan::literal_string(plan, code) {
-            Some("listitem") => return Ok("...{}".into()),
-            None => return Ok(format!("role:(v=>v==='listitem'?null:v)({value})")),
-            _ => {}
+    if id == PropId::AccessibilityKeyShortcuts {
+        if let Some(keys) = crate::shortcuts::live(plan, code, scope, value) {
+            return Ok(script_attribute("aria-keyshortcuts", &keys));
+        }
+    }
+    if id == PropId::AccessibilityRole {
+        if let Some(role) = crate::press_keys::role_props(plan, site, code, value) {
+            return Ok(role);
         }
     }
     let mut out = expression(plan, code, id, value, tag, ns)?;
@@ -1350,7 +1366,7 @@ pub(crate) fn attribute_at(
         if shared {
             ids.references.push((resolved.clone(), source, id));
         }
-        Ok(resolved)
+        Ok(idref::field::published(plan, target, &resolved))
     };
     if is_reference(id) {
         let (name, printer) = row(id, tag, ns)?;
@@ -1394,7 +1410,7 @@ pub(crate) fn attribute_at(
                 name.to_owned()
             }
         };
-        let attr = html_attribute("id", &name);
+        let attr = html_attribute("id", &idref::field::published(plan, site, &name));
         ids.declare(plan, name, source, id);
         return Ok(attr);
     }

@@ -1,4 +1,5 @@
-//! A component prop's default: a value read at file level, of the prop's type.
+//! Defaults for props and injects are checked in file scope before expansion, and the literal
+//! default of a shape field where the field is declared.
 
 use std::borrow::Cow;
 
@@ -12,13 +13,17 @@ pub(crate) fn check(file: &mut Cow<'_, File>, types: &mut Types, sink: &mut Sink
         return;
     }
     let mut refused = Vec::new();
-    // The root takes no props, which is the refusal its own defaults need.
-    for (c, ct) in file.components.iter().zip(&types.components).skip(1) {
-        for (p, want) in c.props.iter().zip(&ct.props) {
+    for (ci, (c, ct)) in file.components.iter().zip(&types.components).enumerate() {
+        let inputs = c.props.iter().chain(&c.injects);
+        for (i, (p, want)) in inputs.zip(&ct.props).enumerate() {
+            let inject = i >= c.props.len();
+            if ci == 0 && !inject {
+                continue; // Root props are refused as a group.
+            }
             let Some(default) = file.prop_default(&c.name, &p.name) else {
                 continue;
             };
-            if let Err(e) = check_default(types, c, &p.name, want, default) {
+            if let Err(e) = check_default(types, c, &p.name, want, default, inject) {
                 sink.push(e);
                 let unknown = Expr::Ident("?".into(), default.span());
                 refused.push(((c.name.clone(), p.name.clone()), unknown));
@@ -37,21 +42,49 @@ pub(crate) fn check(file: &mut Cow<'_, File>, types: &mut Types, sink: &mut Sink
     }
 }
 
+/// Check the default of each shape field at its literal, whether or not a value omits the
+/// field. The parser has matched the literal with the kind of type, but not with an enum.
+pub(crate) fn check_fields(file: &File, shapes: &Shapes) -> Result<(), TypeError> {
+    let Some(vn) = file.vnext() else {
+        return Ok(());
+    };
+    let scope = Scope::default();
+    for ((shape, field), value) in &vn.field_defaults {
+        let Some((_, want)) = shapes.field(shape, field) else {
+            continue;
+        };
+        let default = value.expression();
+        let have = infer(&default, &scope, shapes)?;
+        if !checks::accepts_expr(want, &default, &have, &scope, shapes) {
+            let message = format!(
+                "field `{field}` of `{shape}` is `{want}`, but its default is `{have}`{}",
+                enums::rejection(want, &default)
+            );
+            return crate::err_for_type(&have, "type-argument", message, value.span);
+        }
+    }
+    Ok(())
+}
+
 fn check_default(
     types: &Types,
     c: &Component,
     prop: &str,
     want: &Ty,
     default: &Expr,
+    inject: bool,
 ) -> Result<(), TypeError> {
     let component = c.declared_name();
+    let id = if inject { "type-provide" } else { "type-prop" };
     // Only a component declares actions, so no file-level value is one.
     if matches!(want, Ty::Action(_)) && !matches!(default, Expr::Hole(_)) {
         return Err(TypeError::new(
-            "type-prop",
-            format!(
-                "`{prop}` is an `action` prop, which takes no default: only a component declares actions, and a default is read outside every component. Pass an action where `{component}` is used"
-            ),
+            id,
+            if inject {
+                format!("injected action `{prop}` takes no default. Provide it in an ancestor of `{component}`")
+            } else {
+                format!("`{prop}` is an `action` prop, which takes no default: only a component declares actions, and a default is read outside every component. Pass an action where `{component}` is used")
+            },
             default.span(),
         ));
     }
@@ -60,7 +93,9 @@ fn check_default(
         if let Some(name) = unknown_name(default, &e) {
             const RULE: &str =
                 "a prop's default reads only file-level names (`data`, `fn` and enum cases)";
-            e.message = if contract_syntax::members::declared(c).any(|(n, ..)| n == name) {
+            e.message = if inject {
+                format!("the default of `{prop}` cannot read `{name}`. Use a file-level name or provide `{prop}` in an ancestor of `{component}`")
+            } else if contract_syntax::members::declared(c).any(|(n, ..)| n == name) {
                 format!("{RULE}, and `{name}` is declared in `{component}`. Read `{name}` in the body of `{component}`, or pass `{prop}` where `{component}` is used")
             } else {
                 format!("unknown name `{name}`: {RULE}. Pass `{prop}` where `{component}` is used to give it any other value")
@@ -71,11 +106,12 @@ fn check_default(
     if checks::accepts_expr(want, default, &have, &scope, &types.shapes) {
         return Ok(());
     }
+    let kind = if inject { "inject" } else { "prop" };
     crate::err_for_type(
         &have,
-        "type-prop",
+        id,
         format!(
-            "the default of `{prop}` is `{have}`, where the prop is declared `{want}`{}",
+            "the default of `{prop}` is `{have}`, where the {kind} is declared `{want}`{}",
             enums::rejection(want, default)
         ),
         default.span(),

@@ -158,6 +158,8 @@ def rosterTy (name : String) (ts : List Ty) : Option Ty :=
   else if name = "parseNumber" then match ts with | [.string] => .some (.option .number) | _ => .none
   else if name = "calendarDiff" then
     match ts with | [.string, .string, .string] => .some (.option .number) | _ => .none
+  else if name = "calendarAdd" then
+    match ts with | [.string, .number, .string] => .some (.option .string) | _ => .none
   else if name = "max" ∨ name = "min" then
     match ts with | [.number, .number] => .some .number | _ => .none
   else if name = "first" then match ts with | [.list a] => .some (.option a) | _ => .none

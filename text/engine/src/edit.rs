@@ -6,7 +6,7 @@ use crate::{
     bidi,
     items::{ItemKind, Items},
     linebreak::BreakState,
-    lines::{BalancePolicy, Exclusions, Line, LineJob, Prepared, Settings},
+    lines::{Exclusions, Line, LineJob, Prepared, Settings},
     shaping,
 };
 mod source;
@@ -241,7 +241,6 @@ pub struct ParagraphState {
     cache: Vec<CachedLine>,
     had_exclusions: bool,
     environment: Option<EnvRevision>,
-    balance: Option<BalancePolicy>,
 }
 fn shifted(n: usize, delta: isize) -> usize {
     n.checked_add_signed(delta)
@@ -327,34 +326,7 @@ impl ParagraphState {
             cache,
             had_exclusions: exclusions.is_some(),
             environment: None,
-            balance: None,
         })
-    }
-    /// Install the linked selection policy when resolving a balanced paragraph.
-    pub fn set_balance(
-        &mut self,
-        policy: BalancePolicy,
-        shaper: &mut dyn Shaper,
-    ) -> Result<(), LayoutRefusal> {
-        if self.styles[0].text_wrap == TextWrap::Balance && !self.had_exclusions {
-            let mut items = Items::default();
-            if let Some(styled) = &self.styled {
-                styled.window(&mut items, &self.text, 0..self.text.len())
-            } else {
-                items.push_text(&self.text, 0, 0)
-            }
-            let p = Prepared::prepare_editable(
-                &items,
-                &self.styles,
-                self.settings.clone(),
-                shaper,
-                None,
-            )?;
-            self.lines = p.balanced(shaper, policy);
-            self.cache = cache_lines(&p, &self.lines);
-        }
-        self.balance = Some(policy);
-        Ok(())
     }
     pub fn text(&self) -> &str {
         &self.text
@@ -425,9 +397,6 @@ impl ParagraphState {
     ) -> Result<ReflowMetrics, EditError> {
         let geometry_changed = self.had_exclusions != exclusions.is_some()
             || exclusions.is_some() && (self.environment.is_none() || self.environment != revision);
-        let balance = self
-            .balance
-            .filter(|_| self.styles[0].text_wrap == TextWrap::Balance && exclusions.is_none());
         if edit.epoch <= self.epoch {
             return Err(EditError::StaleEpoch);
         }
@@ -437,7 +406,7 @@ impl ParagraphState {
         // A host may select any target's face from the whole flattened paragraph.
         // Small windows can also refuse the edit, so prepare those before changing the source.
         let staged = !shaper.fallback_is_edit_local() || shaper.fallback_window_limit() < 4;
-        let rebuild = staged || geometry_changed || balance.is_some();
+        let rebuild = staged || geometry_changed;
         let mut metrics = ReflowMetrics::default();
         let n = self.lines.len();
         let touched = self
@@ -542,17 +511,13 @@ impl ParagraphState {
             let mut job = LineJob::synchronous();
             job.block = block;
             job.continuation = begin > 0;
-            let mut chosen = balance.map(|policy| p.balanced(&mut counted, policy).into_iter());
             let mut next_lines = vec![];
             let mut next_cache = vec![];
             let mut convergence = None;
             loop {
-                let next = match &mut chosen {
-                    Some(lines) => lines.next(),
-                    None => crate::work::finish_steps(|budget| {
-                        job.next(&p, &mut counted, exclusions, budget)
-                    }),
-                };
+                let next = crate::work::finish_steps(|budget| {
+                    job.next(&p, &mut counted, exclusions, budget)
+                });
                 let Some(mut line) = next else { break };
                 let local = line.bytes.clone();
                 let end = local.end;

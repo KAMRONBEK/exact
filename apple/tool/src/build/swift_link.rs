@@ -5,16 +5,33 @@ use exact_core_plan::{handles, BindingKey};
 use exact_plan::Plan;
 use exact_schema::StyleId::{FontFamily, FontSize, LineHeight, TextBoxTrim};
 
+impl crate::admit::Playback {
+    pub fn swift(self) -> String {
+        // AVPlayer's automatic policy can continue an audio-only file in a video element.
+        let video_policy = self.video_policy || self.background;
+        format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n  static let audioReports = {}\n  static let audioTicks = {}\n}}\n",
+            self.background, !self.exclusive, video_policy, self.audio_reports, self.audio_ticks)
+    }
+}
+
 impl swift_hooks::SwiftHooks {
+    pub(super) fn link_popover_side(&self, bridge: &mut String, sources: &mut Vec<PathBuf>) {
+        if self.popover_side {
+            *bridge += "#define EXACT_POPOVER_SIDE 1\n";
+            sources.swift(self.alerts, "swift/PopoverSide");
+        }
+    }
+
     pub(super) fn emit_media_hooks(&self, out: &mut String) {
         use std::fmt::Write;
-        if self.video || self.audio {
-            let kind = match (self.audio, self.video) {
+        if self.video || self.playback.audio {
+            out.push_str(&self.playback.swift());
+            let kind = match (self.playback.audio, self.video) {
                 (true, true) => "view.audioType(id) ?? SceneVideoView.self",
                 (true, false) => "SceneAudioView.self",
                 _ => "SceneVideoView.self",
             };
-            let on_audio = |body: &'static str| if self.audio { body } else { "" };
+            let on_audio = |body: &'static str| if self.playback.audio { body } else { "" };
             let on_video = |body: &'static str| if self.video { body } else { "" };
             let sync = on_audio("view.syncAudio(id)\n");
             let stop = on_audio("(child as? SceneAudioView)?.stop()\n");
@@ -139,7 +156,8 @@ pub(super) fn text_sources(
 ) -> (bool, bool) {
     if text_styles {
         let sizing = swift(typography, "TextMeasureTypography", "TextMeasureLabel");
-        sources.group("swift", &["TextStyle", "TextMeasurement", sizing]);
+        let measuring = ["TextStyle", "TextMeasurement", "FittingWidth", sizing];
+        sources.group("swift", &measuring);
     }
     if typography {
         let markdown = reloadable || selection::markdown_labels(plan);
@@ -202,7 +220,7 @@ pub(super) fn switch_hooks(colour_scopes: bool) -> String {
 
 impl swift_hooks::SwiftHooks {
     pub(super) fn needs_shown_input(&self, dialogs: bool) -> bool {
-        dialogs || self.native_views
+        dialogs || self.native_views || self.playback.audio_reports
     }
 }
 
@@ -224,7 +242,9 @@ pub(super) fn select_opt_in_hosts(
     let material = own.is_stamp_device() || link::plan_uses_material(plan);
     let video = host(link::plan_uses_video(plan), "<video>")?;
     let controls = video && (resident || link::plan_uses_video_controls(plan));
-    sources.swift(own.config.audio, "video/Audio");
+    sources.swift(own.config.playback.audio, "video/Audio");
+    sources.swift(own.config.playback.audio, "video/AudioPlayer");
+    sources.swift(own.config.playback.audio_reports, "video/AudioReports");
     sources.swift(video, "video/VideoView");
     sources.swift(controls, "video/PlaybackControls");
     let app_accent = link::app_accent(plan);
@@ -232,6 +252,8 @@ pub(super) fn select_opt_in_hosts(
     let mut hooks = swift_hooks::SwiftHooks {
         tier2_text: own.is_tier2(),
         video,
+        playback: own.config.playback,
+        popover_side: own.config.popover_side,
         button,
         app_accent,
         window_tint: reloadable || app_accent.is_some(),
@@ -240,14 +262,17 @@ pub(super) fn select_opt_in_hosts(
         select_control: selection::select_control(plan, canvas, reloadable),
         live_options: reloadable || exact_core_plan::select_mounts(plan).next().is_some(),
         slider: selection::slider(plan, canvas, reloadable),
+        control_label: reloadable || selection::control_label(plan),
         switch_control: selection::switch_control(plan, canvas, reloadable),
         file_picker: selection::file_picker(plan, canvas, reloadable),
+        picked_files: own.packages.picked_files && own.packages.calls,
         date_picker: selection::DatePickers::select(plan, canvas, reloadable),
         radio_segments: reloadable || selection::radio_segments(plan),
         material: host(material, "native glass/materials")?,
         uses_transform: selection::uses_box_transforms(plan),
         ..Default::default()
     };
+    sources.swift(hooks.control_label, "controls/ControlLabel");
     sources.swift(hooks.radio_segments, "controls/RadioSegments");
     sources.swift(hooks.native_views, "native-views/NativeViewHost");
     sources.swift(hooks.hatches, "native-views/HatchHost");
@@ -277,12 +302,21 @@ pub(super) fn select_opt_in_hosts(
     hooks.progressive_blur = host(progressive, "progressive-blur")?;
     sources.swift(hooks.progressive_blur, "glass/ProgressiveBlur");
     swift_hooks::window_hooks::attach_effect_hosts(&mut hooks, plan, canvas, reloadable, sources);
-    let motion = link::plan_uses_animations(plan) || link::plan_uses_press_feedback(plan);
+    let animations = link::plan_uses_animations(plan);
+    let motion = animations || link::plan_uses_press_feedback(plan);
     reject_if!(canvas && motion => "UIKit motion is unavailable for Canvas plans");
     hooks.motion = !canvas && (reloadable || motion);
     if hooks.motion {
         let tracks = ["KeyframeTracks", "MotionHost", "MotionKeyframes"];
         sources.group("motion", &tracks);
+        hooks.scroll_timelines = reloadable
+            || animations
+                && plan.bindings.iter().any(|b| {
+                    b.is_style(exact_schema::StyleId::AnimationTimeline)
+                        && b.direct_text(plan)
+                            .is_none_or(|v| v.trim().starts_with("--"))
+                });
+        sources.swift(hooks.scroll_timelines, "motion/ScrollTimelines");
         sources.swift(hooks.box_shadow, "motion/ShadowExit");
         hooks.keyframe_shadows =
             hooks.box_shadow && (reloadable || super::motion::keyframe_shadows(plan));
@@ -464,6 +498,7 @@ pub(super) fn compile_and_link(
     if ctx.own.links.is_some() && !ctx.own.config.field_length {
         bridge += "#define EXACT_NO_FIELD_LENGTH\n";
     }
+    hooks.link_popover_side(&mut bridge, &mut sources);
     if !reference {
         bridge += "#include \"Session.h\"\n#include \"Links.h\"\n";
     }
@@ -539,7 +574,8 @@ pub(super) fn compile_and_link(
         ]));
     }
     paths::link_paths(if separate { &mut link } else { &mut args });
-    let combined = simulator && !separate && !ctx.compile_only;
+    let combined =
+        simulator && !separate && !ctx.compile_only && ctx.manifest.json.get("controls").is_none();
     let incremental = if combined && ctx.combined_simulator {
         let help = run("xcrun", &strings(&["swiftc", "-help-hidden"]))?;
         help.split_whitespace()
@@ -616,6 +652,10 @@ pub(super) fn compile_and_link(
     let per_app = ordinary_resident.is_none();
     if per_app {
         for (enabled, flag) in [
+            (
+                ctx.own.config.geometry_observers,
+                &["-Xcc", "-DEXACT_GEOMETRY_OBSERVERS"][..],
+            ),
             (hooks.images, SWIFT_IMAGES),
             (hooks.vectors, SWIFT_VECTORS),
             (hooks.native_hints, SWIFT_NATIVE_HINTS),
@@ -778,6 +818,7 @@ pub(super) fn compile_and_link(
             inputs.push(clock.display().to_string());
         }
     }
+    widgets::link(ctx, &mut sources, &mut args)?;
     prebuilt::status_observation(simulator, ctx.app, ctx.app_dir, &mut sources, &mut args);
     seed_patches::stage_development_sources(development, &mut sources, ctx.out)?;
     let start = args.len();
@@ -1044,7 +1085,7 @@ fn link_and_finalize(
         ));
     }
     args.extend(frameworks(
-        ctx.hooks.video || ctx.own.config.audio,
+        ctx.hooks.video || ctx.own.config.playback.audio,
         ctx.hooks.custom_fonts && !ctx.own.is_tier2(),
     ));
     ctx.own
@@ -1150,16 +1191,19 @@ fn link_and_finalize(
         };
     }
     check_hosts! {
+        ctx.own.config.geometry_observers, "intersect", "GeometryObservers.swift" => ["GeometryObservers"];
+        ctx.manifest.json.get("controls").is_some(), "controls", "RecordingIntent.swift" => ["RecordAudio", "RecordingAttributes"];
         ctx.manifest.json.get("share_target").is_some(), "share_target", "Inbox.swift and Receive.swift" => ["ShareInbox", "receiveSharedText"];
         ctx.manifest.frame_health_core(), "frame_health", "FrameHealth.swift" => ["FrameHealthTap", "UIUpdateLink"];
         hooks.select_control, "<select>", "Select.swift" => ["SceneSelect"];
         hooks.slider, "a range control", "Slider.swift" => ["SceneSlider"];
+        hooks.field_decorations, "field decorations", "DecoratedTextArea.swift" => ["DecoratedTextArea", "ExactSceneFieldSpan", "ExactSceneFieldDecorations"];
         hooks.switch_control, "a switch", "Switch.swift" => ["SceneSwitch"];
         hooks.file_picker, "file inputs", "FilePicker.swift" => ["SceneFilePicker"];
         hooks.date_picker.day, "date inputs", "DatePicker.swift" => ["SceneDatePicker"];
         hooks.date_picker.time, "time inputs", "TimePicker.swift" => ["SceneTimePicker"];
         hooks.video, "video", "VideoView.swift and AVFoundation" => ["SceneVideoView", "AVQueuePlayer", "AVPlayerLooper"];
-        hooks.images || hooks.video || ctx.own.config.audio, "images, video or audio", "ExactAppFiles.swift" => ["ExactAppFiles"];
+        hooks.images || hooks.video || ctx.own.config.playback.audio || ctx.own.packages.picked_files, "images, video, audio or temporary file grants", "ExactAppFiles.swift" => ["ExactAppFiles"];
         hooks.native_views, "native views", "NativeViewHost.swift" => ["NativeViewHost", "SceneNativeViewContainer"];
         hooks.material, "glass/materials", "GlassHost.swift" => ["GlassHost", "UIGlassEffect", "UIGlassContainerEffect"];
         hooks.progressive_blur, "a progressive blur", "ProgressiveBlur.swift" => ["ProgressiveBlur"];
@@ -1173,7 +1217,7 @@ fn link_and_finalize(
         ctx.keyboard_host, "keyboard resize", "KeyboardHost.swift" => ["KeyboardHost"];
         ctx.hooks.image_events.any(), "<image load=...>", "ImageLoad.swift" => ["ImageLoadHost"];
     }
-    reject_if!(symbols.contains("SceneAudioView") != ctx.own.config.audio =>
+    reject_if!(symbols.contains("SceneAudioView") != ctx.own.config.playback.audio =>
         "SceneAudioView must link exactly when the plan declares audio");
     let sites_symbol = sites_symbol(ctx.origin, ctx.selected_inputs, ctx.hooks.worker_engine);
     publication::verify_executable_markers(
@@ -1209,12 +1253,20 @@ fn link_and_finalize(
         opts.build_version.clone_from(build);
     }
     opts.minimum_os = ctx.minimum_os.to_owned();
-    ctx.own.packages.apply_plist(&mut opts);
+    ctx.own.apply_plist(&mut opts);
+    widgets::package(ctx, &mut opts)?;
     // The store archive compiles its own --icon before copying the linked files.
     let archive_icon =
         !simulator && std::env::var("EXACT_DEVICE_ICON_OWNER").as_deref() == Ok("xcode");
-    if !ctx.shared_host && !archive_icon {
-        module_pack::compile_icon(ctx.manifest, ctx.app_dir, package_build, &mut opts)?;
+    if !ctx.shared_host {
+        module_pack::compile_icon(
+            ctx.manifest,
+            ctx.app_dir,
+            package_build.sdk_name,
+            package_build.resources,
+            &mut opts,
+            archive_icon,
+        )?;
     }
     let plist = ctx
         .own

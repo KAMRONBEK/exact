@@ -33,6 +33,8 @@ mod video;
 #[cfg(unix)]
 #[path = "table/web_tests.rs"]
 mod web_tests;
+#[path = "table/windows.rs"]
+mod windows;
 
 use exact_cli::table::{BUDGET, OPERATIONS};
 use exact_op::{Envelope, Verdict};
@@ -374,6 +376,42 @@ fn ios_text_and_input_wrap_anywhere() {
 }
 
 #[test]
+fn ios_warns_about_the_styles_its_development_app_refuses() {
+    let app = br#"component App:
+  view:
+    column overflow-wrap="anywhere":
+      text "Unbreakable" overflow-wrap="anywhere"
+      text "Two even lines" text-wrap-style="balance"
+"#;
+    let out = run("exact check ios", &[("app.contract", app)]).0;
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let warnings: Vec<_> = out
+        .findings
+        .iter()
+        .filter(|f| f.message.contains("The iOS development app cannot present"))
+        .map(|f| {
+            assert!(f.message.contains("build simulator --app"), "{}", f.message);
+            let range = f.range.as_ref().unwrap();
+            (f.id.as_str(), range.line, &app[range.start..range.end])
+        })
+        .collect();
+    assert_eq!(
+        warnings,
+        [
+            ("check.warning", 3, b"overflow-wrap".as_slice()),
+            ("check.warning", 5, b"text-wrap-style".as_slice()),
+        ]
+    );
+    let out = run("exact check ios --strict", &[("app.contract", app)]).0;
+    assert_eq!(
+        (out.exit_code, out.findings.len()),
+        (0, 0),
+        "{:?}",
+        out.findings
+    );
+}
+
+#[test]
 fn ios_and_web_share_platform_and_compositor_styles() {
     let app = br#"type Page = { platform: string }
 component App:
@@ -533,6 +571,7 @@ fn every_verb_passes_with_an_envelope_its_schema_accepts() {
             "exact check app.contract",
             &[("app.contract", b"component Example\n  view\n    text \"hi\"\n")],
         ),
+        ("exact lsp --json", &[]),
         ("exact check --grammar-textmate", &[]),
         ("exact check --grammar-treesitter", &[]),
         ("exact module new barcode", &[("app.json", b"{}")]),

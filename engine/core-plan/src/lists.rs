@@ -125,10 +125,12 @@ pub enum WindowTarget {
     },
 }
 
-/// Keyed collection geometry. Only a selected window links it.
-pub(crate) mod index {
-    include!("lists/index/geometry.rs");
-}
+#[cfg(not(test))]
+pub(crate) use exact_list_index as index;
+// Compile the same index with its entry counters for the window work tests.
+#[cfg(test)]
+#[path = "../../list-index/src/lib.rs"]
+pub(crate) mod index;
 
 pub const EXTENT: &str = "list.extent-range. Reduce the number or height of list rows so their total fits the signed 1/64-point layout range.";
 
@@ -323,7 +325,8 @@ pub fn is_grouped(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     )
 }
 
-pub(crate) fn enabled(p: &Plan, id: NodesId) -> bool {
+/// Whether this node is a list that declares `virtualized=true`.
+pub fn enabled(p: &Plan, id: NodesId) -> bool {
     p.node(id).node_type == NodeType::List as u8
         && bindings(p, id).any(|b| sets_virtualized(p, &b, true))
 }

@@ -38,6 +38,36 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 
 `exact check` refuses a `class=` that names no style in the file or its imports (`lower-unknown-class`), a parameterized style without arguments or a plain one with parentheses (`syntax-style-args`), a computed row in a style without parameters (`contract-style-literal`), a row written as CSS, such as `padding: 8` (`syntax-expected-attr`), `@media (prefers-color-scheme: dark)` in place of `light-dark()` (`syntax-media-unsupported`), and an attribute in `with style(...)` that children do not inherit (`syntax-with-style-non-inherited`).
 
+### Size a component where it is used
+
+A component can let each use set its size. It declares `style: sizing?` and writes `style=[style]` on its one outer element. The use passes a named style.
+
+```contract
+style Grow:
+  flex=1  min-width=0
+
+component App:
+  view:
+    column:
+      row:
+        Title(value="Japanese", style=[Grow])
+        text "128"
+      Title(value="Japanese")
+
+component Title(value: string, style: sizing?):
+  view:
+    text value style=[style] white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+```
+
+The first title fills the space beside the count and ends in an ellipsis when it does not fit. The second has its natural width. No element is added around either.
+
+- The style may set `width`, `height`, their `min-` and `max-` forms, `aspect-ratio`, `flex`, `flex-grow`, `flex-shrink`, `flex-basis`, `align-self`, `grid-column` and `grid-row`. Any other property is refused (`syntax-sizing-style`): set it inside the component.
+- Conditions work as on an element: `style=[wide ? Grow : none]`. A parameterized style may compute a number, as in `style=[Column(width)]`. A percentage or a keyword is a literal or a choice between literals.
+- In the component, a later style in the list wins over an earlier one, and the element's own attributes win over the style from the use. Write `style=[Default, style]` for a size that a use may replace.
+- A component that starts with another component passes the style on: `Title(value=name, style=[style])`.
+- No style of the app can be named `style` (`syntax-sizing-name`).
+- `style` goes on one element that is always there (`syntax-sizing-place`). Put a `column` around a view that starts with an `if`, a loop or several elements.
+
 ### Choose a style from state
 
 Use `class=(selected ? Selected : Plain)` to choose between two styles. For more choices, nest conditions in either arm. Each arm names a style or uses `none` to leave the element unstyled. An element's own attributes still apply.
@@ -278,6 +308,27 @@ The view is 158px wide. For a lower bound of zero, write `` width=`max(0px, ${ga
 To leave a changing gap below the safe area, write `` padding-top=`calc(env(safe-area-inset-top) + ${gap}px)` ``. With a 34px inset and a 7px gap, the scroll view has 41px of top padding. Only 34px counts toward safe-area clearance.
 
 **Limits.** Keep the percentage fixed. If two pixel values change, combine them inside one slot, as in `` width=`calc(50% - ${gap + inset}px)` ``. Return the template directly. A string operation such as `.trim()` on the result can hide the calculation from the native linker. The app can then pass `exact check` and fail to open.
+
+## Pin a header or button on the web
+
+Use `position="fixed"` to keep a box in view while the document scrolls. The header takes no space in the page, so give `main` enough top padding to show the first line below it.
+
+```contract
+component App:
+  view:
+    column:
+      header position="fixed" top=0 left=0 right=0 height=56 z-index=10 background-color="Canvas":
+        text "Header"
+      main padding-top=56:
+        column height=3000
+      button "Add" position="fixed" bottom=16 right=16 width=48 height=48
+```
+
+A fixed box creates a stacking context. Set `z-index` on the box to place it above other content. Use `inset=0` to fill the viewport or `inset-inline-end=16` to follow the reading direction.
+
+A transform, perspective, filter, backdrop filter or a transition of a transform or filter on an ancestor pins the box to that ancestor. A dialog, popover or sheet also pins its fixed descendants. To pin a button to the window, put it outside these containers and beside any virtualized `list`.
+
+Native hosts refuse `position="fixed"`. Use `position="absolute"` directly inside a viewport-sized root and put the scrolling content in a `scroll` beside the pinned box.
 
 ## Safe areas and layout regions
 

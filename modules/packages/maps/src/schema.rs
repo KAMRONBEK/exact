@@ -120,7 +120,21 @@ pub fn schema() -> ModuleSchema {
         views: vec![ViewDecl {
             name: "Map".into(),
             slice: "core".into(),
-            props: vec![center, zoom],
+            props: vec![
+                center,
+                zoom,
+                FieldDecl {
+                    name: "cameraPaddingBottom".into(),
+                    ty: TypeRef::Option {
+                        inner: Box::new(TypeRef::Float {
+                            min: Some(0.),
+                            max: None,
+                        }),
+                    },
+                    optional: true,
+                    doc: "Space above the map’s bottom safe edge in CSS pixels.".into(),
+                },
+            ],
             commands: vec![],
             events: vec![ViewEventDecl {
                 name: EVENT.into(),

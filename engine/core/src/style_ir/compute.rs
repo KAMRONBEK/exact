@@ -282,7 +282,7 @@ impl StyleSite {
         if super::ANDROID_IMAGE_SIZES && !kind.is_top_layer() {
             let definite = style
                 .height
-                .definite_image_height(style.position != 2)
+                .definite_image_height(!matches!(style.position, 2 | 4))
                 .unwrap_or_else(|| {
                     style.inherits |= super::INHERITS_IMAGE_HEIGHT;
                     parent.is_none_or(ComputedStyle::has_image_height)

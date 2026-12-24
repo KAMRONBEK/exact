@@ -162,7 +162,7 @@ impl ViewFunctions {
 }
 
 pub(crate) fn environment(plan: &Plan, scope: &crate::expr::Scope) -> Vec<String> {
-    if let Some((_, _, len, _)) = scope.component_def {
+    if let Some((def, _, len, _)) = scope.component_def {
         let mut env = Vec::new();
         if len > 0 {
             env.push("$p".into());
@@ -172,6 +172,9 @@ pub(crate) fn environment(plan: &Plan, scope: &crate::expr::Scope) -> Vec<String
         }
         if scope.component_def_has_slot {
             env.push("$s".into());
+        }
+        for role in crate::control::submit::parameters(plan, def) {
+            env.push(role.parameter().into());
         }
         env.extend(scope.values(plan));
         return env;
@@ -222,14 +225,14 @@ fn column(plan: &Plan, proof: &Plan, census: &Census, id: usize) -> Option<Colum
         serde_json::from_str::<Value>(&crate::expr::expr(proof, code).ok()?).ok()
     };
     let root = plan.node(NodesId(id as u32));
-    let children = |id: usize| plan.children(Some(NodesId(id as u32)), root.arm);
+    let children = |id: usize| plan.sole_children(Some(NodesId(id as u32)), root.arm);
     let only_child = |site| match children(site) {
-        (&[child], []) => Some(child),
+        Some((&[child], [])) => Some(child),
         _ => None,
     };
     let button = only_child(id)?;
     let text = only_child(button)?;
-    matches!(children(text), ([], [])).then_some(())?;
+    matches!(children(text), Some(([], []))).then_some(())?;
     let nodes = [id, button, text];
     let mut properties = Vec::new();
     let mut test_id = Value::Null;

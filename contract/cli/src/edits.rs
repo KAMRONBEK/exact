@@ -5,6 +5,7 @@
 //! revisions, `"text"` replacements, and kebab-case `"machine-applicable" | "possibly-wrong" | "none"`
 //! applicability) consumable directly by both `contract check --fix` and `exact fix`.
 
+mod size_prop;
 mod slate_legacy;
 pub(crate) use slate_legacy::record_copy_replacement;
 
@@ -476,6 +477,12 @@ fn fixes_for_error_with_hole(
     }
 
     // Contract Slate v1 / LLP 1249 local retired spellings (`exact fix`).
+    if error.id == "type-unknown-prop" {
+        if let Some(fix) = size_prop::size_prop_fix(error, file_display, text, cache) {
+            return vec![fix];
+        }
+    }
+
     if let Some(fix) = slate_legacy::slate_legacy_fix(error, file_display, text, range, cache) {
         fixes.push(fix);
         return fixes;

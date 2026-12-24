@@ -147,7 +147,10 @@ impl Motion {
         let wasm = locate_motion_wasm(app, motion)?;
         inputs.insert("\0motion.wasm".into(), sha2::Sha256::digest(&wasm).to_vec());
         let module = crate::routes::select_template(
-            include_str!("motion-runtime.js"),
+            &crate::control_emission::disabled_guard(
+                include_str!("motion-runtime.js"),
+                !plan.disabled_fieldsets().is_empty(),
+            ),
             "photo",
             motion.photo_geometry,
         );
@@ -200,6 +203,9 @@ fn read_module(path: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
         ("m_in", ExternalKind::Func),
         ("m_out", ExternalKind::Func),
         ("m_lower", ExternalKind::Func),
+        ("m_set_still", ExternalKind::Func),
+        ("m_scratch", ExternalKind::Func),
+        ("m_gp_translate_target", ExternalKind::Func),
         ("m_gp_register_dsl", ExternalKind::Func),
         ("m_gp_pointer", ExternalKind::Func),
     ]);

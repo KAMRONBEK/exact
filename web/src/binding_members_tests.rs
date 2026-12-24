@@ -1,10 +1,48 @@
 use super::*;
 
 #[test]
+fn covered_rows_without_locals_share_one_set_of_removed_paths() {
+    let compiled = contract::compile(include_str!(
+        "../../apps/web-fixture/navigation-shell/app.contract"
+    ))
+    .unwrap();
+    let runtime = scope_runtime(&Plan::new(&compiled), "", None).unwrap();
+    let checks = r#"
+const gone='[[1,2]]',nested='[[1,2],[3,4]]',sibling='[[1,20]]';
+const scope={entries:new Set(['b|n0|'+nested,'r|1|'+sibling]),
+             children:new Map([['n1|'+gone,{}],['n2|'+sibling,{}]])};
+sets=0;
+const kept=scopePrune(scope,['p|'+gone]);
+if(sets!==2)throw Error('expected one path set and one retained entry set, got '+sets);
+if(kept.entries.size!==1||!kept.entries.has('r|1|'+sibling))throw Error('wrong entries');
+if(kept.children.size!==1||!kept.children.has('n2|'+sibling))throw Error('wrong children');
+"#;
+    let result = crate::tests::bun::run(&format!(
+        "let sets=0;class Set extends globalThis.Set {{constructor(...a){{super(...a);sets++;}}}}{runtime}{checks}"
+    ));
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[test]
 fn seeded_viewport_members_refuse_missing_or_duplicate_hook() {
     assert!(viewport_members(include_str!("binding-members.js")).is_ok());
     assert!(viewport_members("").is_err());
     assert!(viewport_members(&PRUNED_CHILD.repeat(2)).is_err());
+}
+
+#[test]
+fn seeded_membership_refuses_missing_or_duplicate_local_markers() {
+    let source = include_str!("binding-members.js");
+    for marker in ["/*locals{*/", "/*}else{*/", "/*}locals*/"] {
+        for replacement in [String::new(), marker.repeat(2)] {
+            let damaged = source.replacen(marker, &replacement, 1);
+            assert!(membership_template(&damaged, false).is_err(), "{marker}");
+        }
+    }
 }
 
 #[test]

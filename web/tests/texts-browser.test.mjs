@@ -70,6 +70,45 @@ test('only the selected table loads and both labels survive a press', async () =
   }
 }, 60000);
 
+test('empty catalogs resolve ordered language preferences without loading messages', async () => {
+  const app = join(work, 'languages');
+  mkdirSync(join(app, 'strings'), { recursive: true });
+  cpSync(join(fixture, 'app.json'), join(app, 'app.json'));
+  writeFileSync(join(app, 'app.contract'), `component App:
+  resource clock = exactTime()
+  view:
+    column:
+      text clock.locale testId="raw"
+      text clock.resolvedLocale testId="table"
+`);
+  for (const tag of ['en', 'ja', 'zh-Hans']) writeFileSync(join(app, 'strings', tag + '.json'), '{}');
+  const server = publish(app, 'language-site');
+  const page = await browser.newPage({ locale: 'fr-FR' });
+  const requests = [];
+  page.on('request', request => { if (request.resourceType() === 'fetch') requests.push(request.url()); });
+  try {
+    const cases = [
+      [['fr-FR', 'ja-JP', 'zh-Hans'], 'ja'],
+      [['fr-FR', 'ZH-hans-CN', 'ja-JP'], 'zh-Hans'],
+      [['fr-FR', 'en-JP', 'ja'], 'en'],
+      [['fr-FR', 'ja-' + 'a-'.repeat(100000), 'zh-Hans'], 'zh-Hans'],
+      [['fr-FR', 'it'], 'en'],
+    ];
+    await page.addInitScript(lists => {
+      Object.defineProperty(navigator, 'languages', { value: lists[location.search.slice(1)] });
+    }, cases.map(([languages]) => languages));
+    for (const [i, [, table]] of cases.entries()) {
+      await page.goto(server.url.href + '?' + i);
+      expect(await texts(page)).toEqual(['fr-FR', table]);
+      expect(await page.locator('html').getAttribute('lang')).toBe(table);
+    }
+    expect(requests).toEqual([]);
+  } finally {
+    await page.context().close();
+    server.stop(true);
+  }
+}, 60000);
+
 test('a pending translation leaves the clock and text in the same locale', async () => {
   const app = join(work, 'clock');
   cpSync(fixture, app, { recursive: true });
@@ -101,7 +140,7 @@ test('a pending translation leaves the clock and text in the same locale', async
     if (path.endsWith('/de.json')) await pending.promise;
     await route.continue();
   });
-  const change = tag => page.evaluate(speak, tag);
+  const change = (...tags) => page.evaluate(speak, tags);
   const shown = async (locale, count) => {
     await page.getByText(locale, { exact: true }).waitFor();
     expect(await texts(page)).toEqual([locale, count, 'Label </script>', 'Build']);
@@ -113,10 +152,10 @@ test('a pending translation leaves the clock and text in the same locale', async
     await started;
     await shown('en', '2 items {n}');
     await change('de-CH');
-    await change('de-AT');
+    await change('fr', 'de-AT');
     await shown('de-AT', '2 Sachen');
     pending.resolve();
-    await change('DE-de');
+    await change('fr', 'DE-de', 'de-AT');
     await shown('de', '2 Dinge');
     await change('fr');
     await shown('en', '2 items {n}');
@@ -149,8 +188,10 @@ ${clock ? '  resource clock = exactTime()\n' : ''}  view:
     column:
       text t("hi") testId="hi"
 ${clock ? '      text clock.resolvedLocale testId="locale"\n' : ''}`;
-const speak = tag => {
-  Object.defineProperty(navigator, 'language', { value: tag, configurable: true });
+const speak = tags => {
+  const languages = Array.isArray(tags) ? tags : [tags];
+  Object.defineProperty(navigator, 'language', { value: languages[0], configurable: true });
+  Object.defineProperty(navigator, 'languages', { value: languages, configurable: true });
   dispatchEvent(new Event('languagechange'));
   return document.documentElement.lang;
 };
@@ -296,6 +337,7 @@ ${kind === 'clock' ? '      text clock.resolvedLocale\n' : ''}      button press
       field.focus();
       field.addEventListener('blur', () => {
         Object.defineProperty(navigator, 'language', { value: 'en' });
+        Object.defineProperty(navigator, 'languages', { value: ['en'] });
         dispatchEvent(new Event('languagechange'));
       }, { capture: true, once: true });
       let attempted;
@@ -571,7 +613,8 @@ test('setLocale commits a choice once, ignores late tables after reset and survi
       await page.reload();
       await shown('1 Dinge', 'Mehr', 'de');
       await page.evaluate(() => {
-        Object.defineProperty(navigator, 'language', { value: 'de-AT' });
+        Object.defineProperty(navigator, 'language', { value: 'fr-FR' });
+        Object.defineProperty(navigator, 'languages', { value: ['fr-FR', 'de-AT'] });
         dispatchEvent(new Event('languagechange'));
       });
       await shown('1 Dinge', 'Mehr', 'de');
@@ -866,3 +909,94 @@ test('a language picker changes direction with the selected table and reset', as
     server.stop(true);
   }
 }, 60000);
+
+test('the inspector reports the default writing mode without an authored declaration', async () => {
+  const server = publish(fixture, 'default-mode', ['--dev']);
+  const page = await browser.newPage();
+  try {
+    await page.goto(server.url.href);
+    expect(await page.evaluate(() => {
+      const host = document.body.sessionHost;
+      return [host.style('run', 'writing_mode'), host.styleTrace('run', 'writing_mode')[0].value];
+    })).toEqual(['horizontal-tb', 'horizontal-tb']);
+  } finally {
+    await page.context().close();
+    server.stop(true);
+  }
+});
+
+test('vertical Japanese text keeps reading order across columns', async () => {
+  const app = join(work, 'preview');
+  mkdirSync(app);
+  writeFileSync(join(app, 'app.json'), '{"name":"Preview","app":{"name":"Preview","id":"example.preview"}}');
+  const sample = '「今日は、ABCを読む。」';
+  writeFileSync(join(app, 'app.contract'), `component App:
+  state vertical = true
+  state big = false
+  action grow:
+    big = !big
+  action turn:
+    vertical = !vertical
+  view:
+    column width=300:
+      text "${sample}" lang="ja" height=130 font-size=20 writing-mode=(vertical ? "vertical-rl" : "horizontal-tb") testId="sample"
+      text align-self="flex-start" height=130 lang="ja" writing-mode=(vertical ? "vertical-rl" : "horizontal-tb") font-size=(big ? 24 : 16) testId="fit":
+        text "「今日は、"
+        strong "ABC"
+        text "を読む。」"
+      text (big ? "${sample}" : "本") writing-mode="vertical-rl" width=96 height=130 flex-shrink=0 overflow="hidden" testId="fixed"
+      button "Font size" press=grow
+      button "Turn" press=turn
+`);
+  const server = publish(app, 'vertical');
+  const page = await browser.newPage();
+  try {
+    await page.goto(server.url.href);
+    const block = page.getByTestId('sample');
+    expect(await block.evaluate(element => {
+      const selection = getSelection();
+      selection.selectAllChildren(element);
+      const columns = selection.getRangeAt(0).getClientRects();
+      const {width, height} = element.getBoundingClientRect();
+      return [width, height, columns[1]?.left < columns[0].left, selection.toString()];
+    })).toEqual([300, 130, true, sample]);
+    const fit = page.getByTestId('fit');
+    const mode = () => fit.locator('strong').evaluate(el => getComputedStyle(el).writingMode);
+    expect(await mode()).toBe('vertical-rl');
+    const before = await fit.boundingBox();
+    await page.getByText('Font size').click();
+    expect((await fit.boundingBox()).width).toBeGreaterThan(before.width);
+    const fixed = page.getByTestId('fixed');
+    expect(await fixed.textContent()).toBe(sample);
+    expect(await fixed.boundingBox()).toMatchObject({width: 96, height: 130});
+    await page.getByText('Turn').click();
+    expect(await mode()).toBe('horizontal-tb');
+    expect(await block.evaluate(el => getComputedStyle(el).writingMode)).toBe('horizontal-tb');
+  } finally {
+    await page.context().close();
+    server.stop(true);
+  }
+});
+
+test('vertical text matches the core fixture at one em per character', async () => {
+  const cases = JSON.parse(readFileSync(join(import.meta.dir, '../../engine/core-engine/tests/fixtures/writing-mode.json')));
+  const app = join(work, 'columns');
+  mkdirSync(app);
+  writeFileSync(join(app, 'app.json'), '{"name":"Preview","app":{"name":"Preview","id":"example.preview"}}');
+  const blocks = cases.map(([parent, attrs, count], i) => `      ${parent} width=300:
+        text "${'X'.repeat(count)}" writing-mode="vertical-rl" font-size=20 line-height="24px" ${attrs} testId="sample${i}"`);
+  writeFileSync(join(app, 'app.contract'), 'component App:\n  view:\n    column:\n' + blocks.join('\n') + '\n');
+  const site = build(app, 'sizes');
+  const page = await browser.newPage({viewport: {width: 320, height: 640}});
+  try {
+    await page.setContent(readFileSync(join(site, 'index.html'), 'utf8'));
+    await page.addStyleTag({content: '[data-testid] {font-family:monospace;letter-spacing:calc(1em - 1ch);word-break:break-all}'});
+    const boxes = await page.locator('[data-testid]').evaluateAll(nodes => nodes.map(node => {
+      const {width, height, top} = node.getBoundingClientRect();
+      return [width, height, top - node.parentElement.getBoundingClientRect().top];
+    }));
+    expect(boxes).toEqual(cases.map(row => row[3]));
+  } finally {
+    await page.context().close();
+  }
+});

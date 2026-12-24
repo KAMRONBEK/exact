@@ -1,7 +1,7 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -773,8 +773,5 @@
-
+@@ -784,9 +784,6 @@
+ 
      fn read_trust(&self, boot: &BootRecord) -> Result<TrustState> {
          let trust = self.stored_trust()?.ok_or(Error::MissingTrust)?;
 -        if trust.targets_seq_floor < boot.targets_floor() {
@@ -9,3 +9,4 @@
 -        }
          self.upgrade_trust(trust, boot)
      }
+ 

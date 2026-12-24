@@ -16,31 +16,58 @@ use std::collections::BTreeMap;
 /// it only with Shift) and `Control+Plus` likewise. No codes for a chord no
 /// host matches.
 pub fn chord_codes(chord: &str) -> (Vec<&str>, Vec<String>) {
-    let (modifiers, key) = split_chord(chord);
-    if !modifiers
-        .iter()
-        .all(|m| matches!(*m, "Meta" | "Control" | "Alt" | "Shift"))
-    {
-        return (modifiers, Vec::new());
-    }
+    chord_codes_for(chord, "Mod")
+}
+
+fn chord_codes_for<'a>(chord: &'a str, command: &'static str) -> (Vec<&'a str>, Vec<String>) {
+    let Ok((modifiers, key)) = split_chord(chord, command) else {
+        return (Vec::new(), Vec::new());
+    };
     let shift = modifiers.contains(&"Shift");
     (modifiers, key_codes(key, shift))
 }
 
-/// A chord as ARIA spells it split into its modifiers and its key, `+` for
-/// the plus key spelled `+` (`Control++`); `Plus` stays as written.
-fn split_chord(chord: &str) -> (Vec<&str>, &str) {
-    let (modifiers, key) = if chord == "+" {
-        ("", "+")
+/// The web publisher leaves the command key to the reader's platform.
+pub fn shortcut_modifier(host: Option<&str>) -> Option<&'static str> {
+    match host {
+        Some("ios" | "macos") => Some("Meta"),
+        Some("web") => None,
+        _ => Some("Control"),
+    }
+}
+
+/// Parse one shortcut, resolving `Mod` only in modifier position. The plus
+/// key may be written as `Plus`, `+` or the second plus of `Control++`.
+pub fn split_chord<'a>(
+    chord: &'a str,
+    command: &'static str,
+) -> Result<(Vec<&'a str>, &'a str), String> {
+    let (held, key) = if chord == "+" {
+        (None, "+")
     } else if let Some(held) = chord.strip_suffix("++") {
-        (held, "+")
+        (Some(held), "+")
+    } else if let Some((held, key)) = chord.rsplit_once('+') {
+        (Some(held), key)
     } else {
-        chord.rsplit_once('+').unwrap_or(("", chord))
+        (None, chord)
     };
-    (
-        modifiers.split('+').filter(|m| !m.is_empty()).collect(),
-        key,
-    )
+    let mut modifiers: Vec<_> = held.into_iter().flat_map(|m| m.split('+')).collect();
+    if key.is_empty()
+        || key == "Mod"
+        || chord.contains(char::is_whitespace)
+        || modifiers
+            .iter()
+            .any(|m| !matches!(*m, "Mod" | "Meta" | "Control" | "Alt" | "Shift"))
+        || modifiers.contains(&"Mod") && modifiers.iter().any(|m| matches!(*m, "Meta" | "Control"))
+    {
+        return Err(format!("Invalid shortcut `{chord}`. Use Mod, Control, Alt, Shift or Meta before the key. Use Mod without Control or Meta in the same chord."));
+    }
+    for modifier in &mut modifiers {
+        if *modifier == "Mod" {
+            *modifier = command;
+        }
+    }
+    Ok((modifiers, key))
 }
 
 fn key_codes(key: &str, shift: bool) -> Vec<String> {
@@ -117,13 +144,13 @@ fn key_codes(key: &str, shift: bool) -> Vec<String> {
         .collect()
 }
 
-/// Whether any button in `file` declares `aria-keyshortcuts`: only then
+/// Whether any button or link in `file` declares `aria-keyshortcuts`: only then
 /// does a stale or missing key declaration matter.
 pub fn declares_shortcuts(file: &File) -> bool {
     file.components.iter().any(|c| {
         Node::walk(&c.view).any(|node| {
             matches!(node, Node::Element { tag, attrs, .. }
-                if tag == "button" && attrs.iter().any(|a| a.name == "aria-keyshortcuts"))
+                if matches!(tag.as_str(), "button" | "link") && attrs.iter().any(|a| a.name == "aria-keyshortcuts"))
         })
     })
 }
@@ -149,7 +176,7 @@ impl ButtonShortcut<'_> {
     }
 }
 
-/// Every button's `aria-keyshortcuts` in `file`, with the values it can
+/// Every button or link with `aria-keyshortcuts` in `file`, with the values it can
 /// take: a literal, a conditional's two literals, and a component prop's
 /// literal arguments at each use; a value computed otherwise has none.
 fn button_shortcuts(file: &File) -> Vec<ButtonShortcut<'_>> {
@@ -228,7 +255,7 @@ fn button_shortcuts(file: &File) -> Vec<ButtonShortcut<'_>> {
                     ..
                 } => {
                     stack.extend(children);
-                    if tag != "button" {
+                    if !matches!(tag.as_str(), "button" | "link") {
                         continue;
                     }
                     let Some(shortcut) = attrs.iter().find(|a| a.name == "aria-keyshortcuts")
@@ -284,8 +311,12 @@ fn button_shortcuts(file: &File) -> Vec<ButtonShortcut<'_>> {
 pub fn check_shortcut_keys(
     file: &File,
     bound: &BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    host: Option<&str>,
 ) -> Vec<AnalyzeError> {
     let mut out = Vec::new();
+    let command = host
+        .and_then(|h| shortcut_modifier(Some(h)))
+        .unwrap_or("Mod");
     for button in button_shortcuts(file) {
         let own = button
             .attrs
@@ -297,7 +328,7 @@ pub fn check_shortcut_keys(
             });
         for &(text, written) in &button.values {
             for chord in text.split_whitespace() {
-                let (modifiers, codes) = chord_codes(chord);
+                let (modifiers, codes) = chord_codes_for(chord, command);
                 for code in codes {
                     for (surface, keys) in bound {
                         let Some(actions) = keys.get(&code) else {
@@ -318,11 +349,15 @@ pub fn check_shortcut_keys(
                         };
                         let held = match modifiers.is_empty() {
                             true => "no modifier".to_owned(),
+                            false if modifiers.contains(&"Mod") => format!(
+                                "exactly {} (Meta on Apple platforms, Control elsewhere)",
+                                modifiers.join("+")
+                            ),
                             false => format!("exactly {}", modifiers.join("+")),
                         };
                         out.push(AnalyzeError {
                             id: "analyze-shortcut-world-key",
-                            message: format!("`aria-keyshortcuts` \"{chord}\" takes {code} pressed with {held} held: while this button shows, surface `{surface}` does not hear that press as {names}, though {code} with other modifiers still reaches it; the shortcut presses the button first on every host (LLP 1132 D11); {fix}"),
+                            message: format!("`aria-keyshortcuts` \"{chord}\" takes {code} pressed with {held} held: while this control shows, surface `{surface}` does not hear that press as {names}, though {code} with other modifiers still reaches it; the shortcut activates the control first on every host (LLP 1132 D11); {fix}"),
                             span: button.shortcut.span,
                             related: button.related(text, written),
                         });
@@ -370,7 +405,11 @@ fn control_sibling(modifiers: &[&str], key: &str) -> String {
 /// Whether two chords are one: the same modifiers in any order and the
 /// key compared without case, as the hosts match it.
 fn same_chord(a: &str, b: &str) -> bool {
-    let ((a_held, a_key), (b_held, b_key)) = (split_chord(a), split_chord(b));
+    let (Ok((a_held, a_key)), Ok((b_held, b_key))) =
+        (split_chord(a, "Control"), split_chord(b, "Control"))
+    else {
+        return false;
+    };
     let key = |k: &str| match k {
         "+" => "plus".to_owned(),
         k => k.to_ascii_lowercase(),
@@ -395,19 +434,15 @@ pub fn check_windows_shortcuts(file: &File) -> Vec<AnalyzeError> {
         for &(text, written) in &button.values {
             let chords: Vec<&str> = text.split_whitespace().collect();
             for &chord in &chords {
-                let (modifiers, key) = split_chord(chord);
-                if !modifiers
-                    .iter()
-                    .all(|m| matches!(*m, "Meta" | "Control" | "Alt" | "Shift"))
-                {
+                let Ok((modifiers, key)) = split_chord(chord, "Control") else {
                     continue;
-                }
+                };
                 let (id, message) = if modifiers.contains(&"Meta") {
                     let sibling = control_sibling(&modifiers, key);
                     if chords.iter().any(|c| same_chord(c, &sibling)) {
                         continue;
                     }
-                    let (sibling_held, sibling_key) = split_chord(&sibling);
+                    let (sibling_held, sibling_key) = split_chord(&sibling, "Control").unwrap();
                     let advice = match windows_keeps(&sibling_held, sibling_key) {
                         Some(kept) => format!("its Control chord, \"{sibling}\", Windows keeps for {kept}, so add another"),
                         None => {
@@ -429,7 +464,7 @@ pub fn check_windows_shortcuts(file: &File) -> Vec<AnalyzeError> {
                 } else if let Some(kept) = windows_keeps(&modifiers, key) {
                     (
                         "analyze-shortcut-windows-reserved",
-                        format!("`aria-keyshortcuts` \"{chord}\" is a chord Windows keeps for {kept}, so on Windows it never presses this button; choose another (LLP 1115.004 D9.6)"),
+                        format!("`aria-keyshortcuts` \"{chord}\" is a chord Windows keeps for {kept}, so on Windows it never activates this control; choose another (LLP 1115.004 D9.6)"),
                     )
                 } else {
                     continue;

@@ -720,7 +720,7 @@ struct MultilineLineHeightMain {
       "1234.", "a.", " ", "99m 10d"]
     let complex = ["o\u{308} x", "a\u{a0}b", "a\u{200b}b", "हिन्दी", "日本語", "中文",
       "สวัสดี", "مرحبا بكم", "🇯🇵 👨‍👩‍👧‍👦", "1.23", "abc-def", "a\tb", "a\nb", "a .", ".", "a/b", "12:45"]
-    let resources = TextMeasurementResources()
+    var breaks: CFStringTokenizer?
     for text in plain + complex {
       let value = NSMutableAttributedString(string: text, attributes: [.font: font])
       if text.hasPrefix("Message") {
@@ -738,25 +738,26 @@ struct MultilineLineHeightMain {
       }
       for wrap: UInt32 in [0, 1] {
         let calls = tokenizations
-        let actual = fittingWidth(-0.0, value, wrap, TextMeasurementResources())
+        var fresh: CFStringTokenizer?
+        let actual = fittingWidth(-0.0, value, wrap, &fresh)
         check(actual == layoutAdvance(widest), "line breaks for \(text)")
         if plain.contains(text) {
           check(calls == tokenizations, "simple words allocated a tokenizer")
         } else {
           check(calls + 1 == tokenizations, "native line breaks required for \(text)")
         }
-        check(fittingWidth(237.5, value, wrap, resources) == 237.5, "finite width changed")
-        check(fittingWidth(-0.0, value, wrap, resources) == actual, "reused stale breaks for \(text)")
+        check(fittingWidth(237.5, value, wrap, &breaks) == 237.5, "finite width changed")
+        check(fittingWidth(-0.0, value, wrap, &breaks) == actual, "reused stale breaks for \(text)")
       }
     }
-    let native = resources.breaks!
+    let native = breaks!
     check(CFStringTokenizerGoToTokenAtIndex(native, 0).isEmpty, "retained the last paragraph")
     let reuse = NSMutableAttributedString(string: "one two")
-    let narrow = fittingWidth(-0.0, reuse, 0, resources)
+    let narrow = fittingWidth(-0.0, reuse, 0, &breaks)
     reuse.mutableString.setString("one\u{a0}two")
-    check(fittingWidth(-0.0, reuse, 0, resources) > narrow, "retained stale breaks after editing")
+    check(fittingWidth(-0.0, reuse, 0, &breaks) > narrow, "retained stale breaks after editing")
     reuse.mutableString.setString("one two")
-    check(fittingWidth(-0.0, reuse, 0, resources) == narrow, "retained the edited string")
+    check(fittingWidth(-0.0, reuse, 0, &breaks) == narrow, "retained the edited string")
   }
 
   static func intrinsicWordReuse() {
@@ -975,7 +976,11 @@ struct MultilineLineHeightMain {
 #[test]
 #[ignore = "uses a dedicated iOS simulator for UIKit measurement and pixel readback"]
 fn multiline_line_height_measurement_matches_rendered_label() {
-    let tm_src = fs::read_to_string(repo_root().join("apple/swift/TextMeasurement.swift")).unwrap();
+    let tm_src = ["TextMeasurement", "FittingWidth"]
+        .map(|name| {
+            fs::read_to_string(repo_root().join(format!("apple/swift/{name}.swift"))).unwrap()
+        })
+        .join("\n");
     // Observe the platform call only in the compiled test copy.
     assert_eq!(tm_src.matches("CFStringTokenizerCreate(").count(), 1);
     let tm_src = tm_src.replace("CFStringTokenizerCreate(", "countTokenization(");
@@ -1085,8 +1090,8 @@ fn multiline_line_height_measurement_matches_rendered_label() {
             "native line breaks required",
         ),
         (
-            "if let held = resources.breaks {",
-            "if let held = resources.breaks, false {",
+            "if let held = breaks {",
+            "if let held = breaks, false {",
             "different rows rebuilt the native tokenizer",
         ),
         (

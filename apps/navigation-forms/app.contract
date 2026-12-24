@@ -1,7 +1,8 @@
 routes nav:
   tab items "/":
     editor "/items/:id"
-  tab settings "/settings"
+  tab settings "/settings":
+    details "/details"
 
 type Item = {
   id: number,
@@ -30,6 +31,8 @@ component Inventory:
   state drafts: Draft[] = []
   state saveOf = 0
   state preference = false
+  state reminders = false
+  state frequency = "daily"
   derive visit = top(nav).id
   derive itemId = top(nav).name == "editor" ? top(nav).params.id : ""
   derive loaded = itemId != "" && !pending(item) && !failed(item) && (match item { case some(reply) => `${reply.id}` == itemId, case none => false })
@@ -44,7 +47,8 @@ component Inventory:
   derive quantityInvalid = amount < 0 || round(amount) != amount
   derive dirty = editing && (!loaded || title != originalTitle || amount != originalQuantity)
   derive saving = saveOf == visit && pending(saved)
-  derive canSave = loaded && !titleInvalid && !quantityInvalid && !saving
+  derive valid = loaded && !titleInvalid && !quantityInvalid
+  derive canSave = valid && !saving
   derive alternate = list.slice(0, 2).filter(row => `${row.id}` != itemId).slice(0, 1)
   resource list = allItems() as shape Item[] else empty()
   resource item = oneItem(itemId) when itemId != "" as shape Item?
@@ -64,6 +68,8 @@ component Inventory:
     drafts = []
     saveOf = 0
     nav = select(nav, "items")
+  action navigate(url: string):
+    nav = push(nav, url)
   action open(id: number):
     let live = stack(nav).map(entry => entry.id)
     drafts = drafts.filter(d => live.includes(d.visit) && (d.visit != visit || dirty))
@@ -92,12 +98,7 @@ component Inventory:
     preference = !preference
 
   view:
-    main navigationKey=`${visit}` navigationBack="back" position="absolute" inset=0 display="flex" flex-direction="column":
-      row role="tablist" aria-label="Inventory":
-        button role="tab" aria-controls="panel-items" aria-selected=(nav.tab == "items") press=pick("items") testId="items-tab":
-          text "Items"
-        button role="tab" aria-controls="panel-settings" aria-selected=(nav.tab == "settings") press=pick("settings") testId="settings-tab":
-          text "Settings"
+    main navigate=navigate navigationKey=`${visit}` navigationBack="back" position="absolute" inset=0 display="flex" flex-direction="column":
       column position="relative" flex=1 min-height=0:
         for tab in nav.tabs key=tab.name:
           column role="tabpanel" id=`panel-${tab.name}` position="absolute" inset=0:
@@ -122,29 +123,30 @@ component Inventory:
                     else:
                       if !loaded:
                         text "Loading item…" role="status" testId="loading-item"
-                      text "Title"
-                      input value=title
-                        input=editTitle
-                        readonly=(!loaded)
-                        aria-label="Title"
-                        aria-invalid=(loaded && editing && titleInvalid)
-                        testId="title"
-                      if loaded && editing && titleInvalid:
-                        text "Enter a title." testId="title-error"
-                      text "Quantity"
-                      input inputmode="numeric"
-                        enterkeyhint="done"
-                        value=quantity
-                        input=editQuantity
-                        submit=save
-                        readonly=(!loaded)
-                        aria-label="Quantity"
-                        aria-invalid=(loaded && editing && quantityInvalid)
-                        testId="quantity"
-                      if loaded && editing && quantityInvalid:
-                        text "Enter a whole quantity of zero or more." testId="quantity-error"
-                      button press=save disabled=(!canSave) testId="save":
-                        text "Save"
+                      fieldset disabled=saving display="flex" flex-direction="column":
+                        text "Title"
+                        input value=title
+                          input=editTitle
+                          readonly=(!loaded)
+                          aria-label="Title"
+                          aria-invalid=(loaded && editing && titleInvalid)
+                          testId="title"
+                        if loaded && editing && titleInvalid:
+                          text "Enter a title." testId="title-error"
+                        text "Quantity"
+                        input inputmode="numeric"
+                          enterkeyhint="done"
+                          value=quantity
+                          input=editQuantity
+                          submit=save
+                          readonly=(!loaded)
+                          aria-label="Quantity"
+                          aria-invalid=(loaded && editing && quantityInvalid)
+                          testId="quantity"
+                        if loaded && editing && quantityInvalid:
+                          text "Enter a whole quantity of zero or more." testId="quantity-error"
+                        button press=save disabled=(!valid) testId="save":
+                          text "Save"
                       if saveOf == visit && failed(saved):
                         text "Could not save. Try again." role="status" testId="save-error"
                       button press=leave testId="cancel":
@@ -157,6 +159,31 @@ component Inventory:
                   h1 "Settings"
                   button press=toggle aria-pressed=preference testId="preference":
                     text "Show item counts"
+                  list listStyle="inset-grouped" height=240:
+                    section:
+                      label:
+                        text "Reminders" testId="reminders-title"
+                        input type="checkbox" bind=reminders testId="reminders"
+                      label:
+                        text "Frequency"
+                        select bind=frequency testId="frequency":
+                          option "Daily" value="daily"
+                          option "Weekly" value="weekly"
+                          option "Monthly" value="monthly"
+                      link href="/details" testId="details":
+                        text "Details"
+                if entry.name == "details":
+                  header:
+                    if entry.id == visit:
+                      button "Back" id="back" press=leave testId="details-back"
+                    text "Details" role="heading" aria-level=2
+                  text (reminders ? "Reminders on" : "Reminders off") testId="status"
+                  text frequency testId="interval"
+      row role="tablist" aria-label="Inventory" padding-bottom="env(safe-area-inset-bottom)":
+        button role="tab" aria-controls="panel-items" aria-selected=(nav.tab == "items") press=pick("items") testId="items-tab":
+          text "Items"
+        button role="tab" aria-controls="panel-settings" aria-selected=(nav.tab == "settings") press=pick("settings") testId="settings-tab":
+          text "Settings"
       dialog id="discard" role="alertdialog" aria-label="Discard changes?" testId="discard-dialog":
         button commandfor="discard" command="close" testId="keep-editing":
           text "Keep editing"

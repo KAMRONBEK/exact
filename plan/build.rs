@@ -61,9 +61,13 @@ struct Table {
     #[serde(default)]
     refusal_extension: bool,
     #[serde(default)]
+    live_extension: bool,
+    #[serde(default)]
     timer_extension: bool,
     #[serde(default)]
     default_extension: bool,
+    #[serde(default)]
+    function_extension: bool,
     fields: Vec<Field>,
 }
 
@@ -339,8 +343,10 @@ fn validate(schema: &Schema) {
                 + usize::from(t.paginated_extension)
                 + usize::from(t.failure_extension)
                 + usize::from(t.refusal_extension)
+                + usize::from(t.live_extension)
                 + usize::from(t.timer_extension)
-                + usize::from(t.default_extension),
+                + usize::from(t.default_extension)
+                + usize::from(t.function_extension),
             usize::from(i > base_len && t.name != "page_targets"),
             "only list_maxima and page_targets extend the base decoder"
         );
@@ -506,7 +512,16 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_flat_code)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
     println!("cargo:rustc-check-cfg=cfg(exact_no_page)");
-    let (flat, url, ibex_digest, page, field_defaults) = product::selected(".");
+    let product::Selection {
+        flat,
+        url,
+        digest: ibex_digest,
+        normalize,
+        page,
+        field_defaults,
+        functions,
+        live,
+    } = product::selected(".");
     if flat {
         println!("cargo:rustc-cfg=exact_flat_code");
     }
@@ -528,6 +543,15 @@ fn main() {
     if !page {
         println!("cargo:rustc-cfg=exact_no_page");
         schema.tables.retain(|t| t.name != "page_targets");
+    }
+    if !functions {
+        schema.tables.retain(|t| !t.function_extension);
+        // Only a trailing opcode can be removed without renumbering the rest.
+        let op = schema.opcodes.pop().unwrap();
+        assert_eq!(op.format_extension.as_deref(), Some("functions"));
+    }
+    if !live {
+        schema.tables.retain(|t| !t.live_extension);
     }
     // Leave the row type available to shared callers even in a product with no reader.
     let unlinked = if field_defaults {
@@ -1006,9 +1030,12 @@ fn main() {
     // one validated body at a time (LLP 1054.000.003 D8). Plain loops and a
     // `dyn` callback: this is in every web core, and an iterator chain or a
     // generic callback is compiled once per table.
-    let _ = writeln!(w, "    /// Call `f` with every code range a table row names, table by table: each one a validated body, so a walk of each is a walk of every instruction a run can reach.");
-    let _ = write!(w, "    pub fn each_code(&self, f: &mut dyn FnMut(Code)) {{");
-    for t in &schema.tables {
+    let _ = writeln!(w, "    /// Visit every body lowered to evaluator steps.");
+    let _ = write!(
+        w,
+        "    pub fn each_step_body(&self, f: &mut dyn FnMut(Code)) {{"
+    );
+    for t in schema.tables.iter().filter(|t| !t.function_extension) {
         for fl in t
             .fields
             .iter()
@@ -1071,14 +1098,19 @@ fn main() {
     check_code::write_check_code(&mut w, &all_enums, &table_names);
     let _ = writeln!(w, "}}");
     writeln!(w, "pub const IBEX_DIGEST: bool = {ibex_digest};").unwrap();
-    let body = if url { "$($item)*" } else { "" };
-    writeln!(
-        w,
-        "/// Link the native URL binding for a program that can use it.
-        #[macro_export]
-        macro_rules! link_ibex_url {{ ($($item:tt)*) => {{ {body} }} }}"
-    )
-    .unwrap();
+    for (name, binding, linked) in [
+        ("url", "URL binding", url),
+        ("normalize", "`normalize` method", normalize),
+    ] {
+        let body = if linked { "$($item)*" } else { "" };
+        writeln!(
+            w,
+            "/// Link the native {binding} for a program that can use it.
+            #[macro_export]
+            macro_rules! link_ibex_{name} {{ ($($item:tt)*) => {{ {body} }} }}"
+        )
+        .unwrap();
+    }
     let out = Path::new(&std::env::var("OUT_DIR").unwrap()).join("format.rs");
     std::fs::write(out, w).unwrap();
 }

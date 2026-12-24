@@ -313,6 +313,7 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "signin.apple".into(),
                 }],
+                read_only: false,
                 requires_user_activation: true,
                 requires_foreground: true,
                 doc: "Present native Sign in with Apple sheet.".into(),
@@ -343,6 +344,7 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "signin.apple".into(),
                 }],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Query ASAuthorizationAppleIDProvider credential state.".into(),
@@ -373,6 +375,7 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "signin.google".into(),
                 }],
+                read_only: false,
                 requires_user_activation: true,
                 requires_foreground: true,
                 doc: "Present native Google CredentialManager / Sign-In sheet.".into(),

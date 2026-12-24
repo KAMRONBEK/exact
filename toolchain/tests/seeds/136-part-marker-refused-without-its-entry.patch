@@ -3,12 +3,14 @@
 # expect: the refusal lacks 'in 
 --- a/toolchain/src/parts.rs
 +++ b/toolchain/src/parts.rs
-@@ -85,7 +85,7 @@
+@@ -113,9 +113,7 @@
+             .ok_or_else(|| refuse("toolchain.part-mismatch", format!("unknown part {name:?}")))?;
          if m.component != component
              || m.commit != core.commit
-             || cache::archive_bytes(&result.directory)
--                .map_err(|e| of_entry(&result.directory, OPEN, e))?
-+                ?
-                 != part.archive_bytes
+-            || cache::archive_bytes(&result.directory)
+-                .map_err(|e| of_entry(&result.directory, again, e))?
+-                != part.archive_bytes
++            || cache::archive_bytes(&result.directory)? != part.archive_bytes
          {
-             return Err(refuse(
+             return Err(mismatch());
+         }

@@ -1,29 +1,15 @@
-//! Opt-in Web SDUI runtime chunks, Brotli byte ceilings, and Rust-vs-JS differential
-//! verification (`LLP 1210.000` D3, D5, S2).
-//!
-//! Static and non-SDUI web builds never include these chunks (`P9`: 0 B delta on `hello`).
+//! Publish server-driven screens and measure their emitted modules (LLP 1210.000 D5).
 
 pub mod publish;
 pub mod stream;
 pub mod webview;
 
-/// Chunk 1 — Shared SDUI Host Core (`<= 4.5 KiB Br`).
-pub const HOST_CORE_MJS: &str = include_str!("sdui/host-core.mjs");
-
-/// Chunk 2 — Lazy Reactive `WidgetCellGraph` Evaluator (`<= 1.8 KiB Br`).
-pub const CELL_GRAPH_MJS: &str = include_str!("sdui/cell-graph.mjs");
+pub use exact_web_sdui::{
+    emit_module_js, CELL_GRAPH_MJS, DIAGRAM_MJS, HOST_CORE_MJS, MATH_MJS, SURFACE_HOST_MJS,
+};
 
 /// Lazy `<chart>` Leaf Renderer (`<= 2.5 KiB Br`; combined with Chunk 1 + 2 `<= 9.0 KiB Br`).
 pub const CHART_MJS: &str = include_str!("sdui/chart.mjs");
-
-/// Lazy `<math>` Leaf Renderer (`<= 1.2 KiB Br`, closed MathML Core allow-list).
-pub const MATH_MJS: &str = include_str!("sdui/math.mjs");
-
-/// Lazy `<diagram>` Leaf Renderer (`<= 1.2 KiB Br`, hardened 11+4 SVG + native HTML labels).
-pub const DIAGRAM_MJS: &str = include_str!("sdui/diagram.mjs");
-
-/// Opt-in SDUI surface auto-hydrator (0 B on non-SDUI apps).
-pub const SURFACE_HOST_MJS: &str = include_str!("sdui/surface-host.mjs");
 
 /// Strict Brotli compressed byte ceilings (`LLP 1210.000` D5.2).
 pub const CHUNK1_MAX_BROTLI: usize = 4_608;
@@ -34,45 +20,9 @@ pub const COMBINED_WITH_CHART_MAX_BROTLI: usize = 9_216;
 pub const MATH_MAX_BROTLI: usize = 1_229;
 pub const DIAGRAM_MAX_BROTLI: usize = 1_229;
 
-/// Strips line comments, blank lines, and redundant inter-token whitespace outside
-/// string/regex literals from a published ES module chunk before Brotli compression.
-/// Operates on Unicode scalar values (`char`) so multibyte UTF-8 literals (e.g., `—`, `€`)
-/// are preserved verbatim without Latin-1 corruption (`LLP 1222.002`).
-pub fn emit_module_js(source: &str) -> String {
-    let mut out = String::with_capacity(source.len());
-    for line in source.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with("//") {
-            continue;
-        }
-        let ident = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '$');
-        let mut chars = trimmed.chars().peekable();
-        while let Some(c) = chars.next() {
-            if c == ' ' {
-                if out.ends_with(ident) && chars.peek().copied().is_some_and(ident) {
-                    out.push(c);
-                }
-                continue;
-            }
-            let regex = c == '/'
-                && (out.is_empty()
-                    || out.ends_with(['(', ',', '=', ':', '?', '!', '&', '|', ';', '{']));
-            out.push(c);
-            if regex || matches!(c, '"' | '\'' | '`') {
-                while let Some(next) = chars.next() {
-                    out.push(next);
-                    if next == '\\' {
-                        out.extend(chars.next());
-                    } else if next == c {
-                        break;
-                    }
-                }
-            }
-        }
-        out.push('\n');
-    }
-    out
-}
+#[cfg(test)]
+#[path = "../sdui/src/node.rs"]
+mod node;
 
 /// Measure the emitted module with the same Brotli settings as a publication.
 pub fn brotli_size(source: &str) -> usize {
@@ -91,26 +41,7 @@ mod tests {
 
     #[track_caller]
     pub(super) fn run(script: &str) {
-        run_at(
-            Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap(),
-            script,
-        );
-    }
-
-    #[track_caller]
-    fn run_at(dir: &Path, script: &str) {
-        let out = std::process::Command::new("node")
-            .args(["--input-type=module", "-e", script])
-            .current_dir(dir)
-            .output()
-            .expect("run the module with Node");
-        assert!(
-            out.status.success(),
-            "Node exited with {}\nstdout: {}\nstderr: {}",
-            out.status,
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
+        node::run_at(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."), script);
     }
 
     #[test]
@@ -165,8 +96,8 @@ mod tests {
     fn seeded_rust_vs_js_formula_and_formatting_differential_parity() {
         let script = r#"
 import assert from "node:assert/strict";
-import { decodeFrame, MAGIC_X3WD, MAGIC_X3RS, setSafeStyle } from "./web/src/sdui/host-core.mjs";
-import { WidgetCellGraph, formatNumber } from "./web/src/sdui/cell-graph.mjs";
+import { decodeFrame, MAGIC_X3WD, MAGIC_X3RS, setSafeStyle } from "./web/sdui/src/host-core.mjs";
+import { WidgetCellGraph, formatNumber } from "./web/sdui/src/cell-graph.mjs";
 
 const cases = [
   [NaN, 4, "\u2014"],
@@ -279,8 +210,8 @@ console.log("OK");
     fn seeded_web_math_and_diagram_refuse_mathml_xss_and_svg_escapes() {
         let script = r#"
 import assert from "node:assert/strict";
-import { createSafeMathEl, mountMath } from "./web/src/sdui/math.mjs";
-import { mountDiagram } from "./web/src/sdui/diagram.mjs";
+import { createSafeMathEl, mountMath } from "./web/sdui/src/math.mjs";
+import { mountDiagram } from "./web/sdui/src/diagram.mjs";
 
 // Seeded MathML XSS tags and attributes must fail closed.
 for (const badTag of ["annotation-xml", "maction", "mglyph", "semantics", "script", "foreignObject"]) {
@@ -372,7 +303,7 @@ import {
   verifyServerAction,
   MAGIC_X3RS,
   MAGIC_X3WD,
-} from "./web/src/sdui/host-core.mjs";
+} from "./web/sdui/src/host-core.mjs";
 
 // 1. Seeded: raw SIR1 inside X3WD MUST be refused with ProfileMismatch.
 const sir1 = [0x53, 0x49, 0x52, 0x31, 1, 0, 0, 0];
@@ -437,10 +368,10 @@ assert.throws(
 // 6. Resolve the browser import map against this checkout and load the host in memory.
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-const hostURL = pathToFileURL("web/src/sdui/surface-host.mjs");
+const hostURL = pathToFileURL("web/sdui/src/surface-host.mjs");
 let moduleSource = readFileSync(hostURL, "utf8");
 for (const name of ["host-core", "cell-graph", "chart"]) {
-  const file = new URL(name + ".mjs", hostURL);
+  const file = name === "chart" ? pathToFileURL("web/src/sdui/chart.mjs") : new URL(name + ".mjs", hostURL);
   moduleSource = moduleSource.replace(JSON.stringify("exact-sdui/" + name), JSON.stringify(file.href));
 }
 const { StreamDecoder } = await import("data:text/javascript," + encodeURIComponent(moduleSource));
@@ -779,6 +710,6 @@ assert.deepEqual(refused.errors, ["ProfileMismatch"]);
 if (refused.keepalives !== 0) throw new Error("a keepalive after a refused frame was reported");
 console.log("OK");
 "##;
-        run_at(p, &[SURFACE, script].concat());
+        node::run_at(p, &[SURFACE, script].concat());
     }
 }

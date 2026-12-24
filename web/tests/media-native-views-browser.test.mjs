@@ -315,12 +315,26 @@ export default {
   Map: class {
     layers = []
     sources = new Map()
-    constructor({container}) { this.container = container; window.metro = this }
+    constructor({container}) {
+      this.container = container
+      window.metro = this
+      container.style.position = 'relative'
+      this.corners = ['left', 'right'].map(side => {
+        const corner = document.createElement('div')
+        corner.className = 'maplibregl-ctrl-bottom-' + side
+        corner.style.position = 'absolute'
+        container.append(corner)
+        return corner
+      })
+    }
     on(event, handler) { this[event] = handler }
     setStyle(url) {
       if (url === '/style.json') queueMicrotask(this['style.load'])
     }
-    jumpTo(camera) { this.camera = camera }
+    jumpTo({padding, ...camera}) {
+      if (padding) this.padding = padding.bottom
+      if (Object.keys(camera).length) this.camera = camera
+    }
     addSource(id, {data}) {
       this.sources.set(id, {geometry: data.geometry, setData(next) { this.geometry = next.geometry }})
     }
@@ -871,6 +885,58 @@ test('metro overlays update beneath a retained price button', async () => {
   await fixtureReady({ evaluate }, 'price selected', "document.body.innerText.includes('flat')");
 }, 60000);
 
+test('the price card lifts both control corners and pads only the part of the safe area inside the map', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/metro/?card`, 'window.metro?.pin');
+  await evaluate(`const host = metro.container.getRootNode().host;
+    const spacer = document.createElement('div');
+    host.before(spacer);
+    host.style.cssText = 'position:fixed;bottom:0;width:400px;height:300px';
+    window.clearance = () => [metro.padding ?? 0, ...metro.corners.map(c =>
+      host.getBoundingClientRect().bottom - c.getBoundingClientRect().bottom)];
+    metro.camera = {center: [21, 11], zoom: 14};
+    metro.pin.click()`);
+  const check = async px => {
+    await fixtureReady({ evaluate }, 'map clearance ' + px, `clearance().every(v => v === ${px})`);
+    expect(await evaluate('metro.camera')).toEqual({center: [21, 11], zoom: 14});
+  };
+  const resize = (height, deviceScaleFactor = 1) => send('Emulation.setDeviceMetricsOverride',
+    {width: 800, height, deviceScaleFactor, mobile: false});
+  try {
+    await resize(600, 1.25);
+    await check(88);
+    await send('Emulation.setSafeAreaInsetsOverride', {insets: {bottom: 34}});
+    await check(122);
+    await evaluate("host.style.bottom = '-1px'");
+    await check(88);
+    await evaluate("host.style.bottom = '-0.25px'");
+    await check(122);
+    await evaluate("host.style.bottom = '0px'");
+    await check(122);
+    await evaluate("host.style.bottom = '34px'");
+    await check(88);
+    await evaluate("host.style.bottom = '17px'; host.style.height = '260px'");
+    await check(105);
+    // The bottom strip stays clipped while its parent scrolls and the window grows.
+    await evaluate(`const clip = host.parentElement;
+      clip.style.cssText = 'position:fixed;top:300px;width:400px;height:240px;overflow:hidden;overflow-anchor:none';
+      host.style.position = 'relative'; host.style.bottom = ''; host.style.height = '300px'`);
+    await check(122);
+    await evaluate('clip.scrollTop = 17');
+    await check(105);
+    await evaluate("spacer.style.height = '17px'");
+    await check(122);
+    await evaluate("spacer.style.height = '0px'");
+    await check(105);
+    await resize(617);
+    await check(88);
+    await evaluate("[...document.querySelectorAll('button')].find(b => b.innerText === 'Close').click()");
+    await check(0);
+  } finally {
+    await resize(600);
+    await send('Emulation.setSafeAreaInsetsOverride', {insets: {bottom: 0}});
+  }
+}, 60000);
+
 test('metro overlays change in place and the view retires its price button', async () => {
   await openUrl(`http://127.0.0.1:${server.port}/metro/?edit`, 'window.metro?.layers.length === 3');
   const result = await evaluate(`(async () => {
@@ -893,6 +959,8 @@ test('metro overlays change in place and the view retires its price button', asy
     const camera = map.camera;
     view.setProps({...props, zoomLevel: 14, markers: [], polylines: [{...line, coordinates: [center]}]});
     const rejected = emitted.shift();
+    view.setProps({...props, cameraPaddingBottom: -1, zoomLevel: 14});
+    const invalidPadding = emitted.shift();
     const unchanged = map.camera === camera && map.layers[2] === route && pin.getRootNode().activeElement === pin;
     view.setProps({...props, polylines: [{...line, coordinates: [north, east], color: '#ff0000', width: 5, zIndex: -1}]});
     const retained = map.getSource(route.source) === source && map.layers[0] === route
@@ -904,11 +972,12 @@ test('metro overlays change in place and the view retires its price button', asy
     }
     view.destroy();
     pin.click();
-    return {rejected, unchanged, retained, points: source.geometry.coordinates, paint: route.paint,
+    return {rejected, invalidPadding, unchanged, retained, points: source.geometry.coordinates, paint: route.paint,
       emitted: emitted.map(([name]) => name),
       released: pin.onclick === null && !pin.isConnected && view.markers.size === 0};
   })()`);
   expect(result.rejected).toEqual(['unavailable', 'Give MapPolyline two distinct points']);
+  expect(result.invalidPadding).toEqual(['unavailable', expect.stringContaining('cameraPaddingBottom')]);
   expect(result.unchanged).toBe(true);
   expect(result.points).toEqual([[20, 11], [21, 10]]);
   expect(result.paint).toEqual({'line-color': '#ff0000', 'line-width': 5});

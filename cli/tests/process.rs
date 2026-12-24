@@ -6,6 +6,11 @@
 mod android;
 #[path = "process/android_host_pack.rs"]
 mod android_host_pack;
+#[path = "process/android_updates.rs"]
+mod android_updates;
+#[cfg(unix)]
+#[path = "process/app_folder.rs"]
+mod app_folder;
 #[path = "process/stdin.rs"]
 mod stdin;
 #[path = "process/windows.rs"]
@@ -921,24 +926,7 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
     #[cfg(unix)]
     assert!(direct_build_warnings(scratch.path()).is_empty());
 
-    std::fs::write(scratch.path().join("delivery.json"), "{}").unwrap();
-    let plan = prepared();
-    let [warning] = plan["findings"].as_array().unwrap().as_slice() else {
-        panic!("expected one warning: {plan}");
-    };
-    assert_eq!(warning["id"], "check.warning");
-    assert_eq!(warning["actual"], "delivery.json");
-    let message = warning["message"].as_str().unwrap();
-    assert!(message.contains("signed updates") && message.contains("app.md"));
-
-    let (status, refused) = run(&["build", "android", "--strict"]);
-    assert_eq!(status, 1, "{refused}");
-    assert_eq!(refused["findings"], plan["findings"]);
-    assert_eq!(refused["artifacts"], serde_json::json!([]));
-    assert!(!scratch.path().join(".exact").exists());
-    assert!(!scratch.path().join("jdk/invoked").exists());
-    #[cfg(unix)]
-    assert_eq!(direct_build_warnings(scratch.path()), [message]);
+    android_updates::left_out(scratch.path(), &command, &prepared);
 }
 
 #[cfg(unix)]

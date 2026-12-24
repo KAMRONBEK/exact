@@ -130,11 +130,18 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     let icon = spec.symbolName.flatMap {
       macTemplateIcon($0, 17) ?? NSImage(systemSymbolName: $0, accessibilityDescription: spec.title)
     }
-    if let icon, spec.searchFlags == 0 {
+    if let icon, spec.searchFlags == 0, !MacShare.anchorsItems {
       item.image = icon
     } else {
       let btn = NSButton(title: spec.title, target: self, action: #selector(handleItem(_:)))
       btn.bezelStyle = .texturedRounded
+      if let icon, spec.searchFlags == 0 {
+        // The button that AppKit makes for an image item has these values.
+        btn.image = icon
+        btn.imagePosition = .imageOnly
+        btn.imageScaling = .scaleNone
+        btn.setAccessibilityLabel(spec.title)
+      }
       if spec.searchFlags != 0 {
         if let icon {
           btn.image = icon
@@ -148,6 +155,13 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
       btn.isEnabled = spec.enabled
       btn.toolTip = item.toolTip
       item.view = btn
+      // AppKit's own entry in the overflow menu is always off for an item with a view.
+      let entry = NSMenuItem(
+        title: spec.title, action: spec.enabled ? #selector(handleItem(_:)) : nil, keyEquivalent: ""
+      )
+      entry.target = self
+      entry.tag = btn.tag
+      item.menuFormRepresentation = entry
     }
     item.target = self
     item.action = #selector(handleItem(_:))
@@ -162,9 +176,14 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
   }
 
   @objc private func handleItem(_ sender: AnyObject?) {
-    guard let tag = (sender as? NSToolbarItem)?.tag ?? (sender as? NSControl)?.tag,
+    guard
+      let tag = (sender as? NSToolbarItem)?.tag ?? (sender as? NSControl)?.tag
+        ?? (sender as? NSMenuItem)?.tag,
       let host, !host.routeSheets.transitioning, macInputWindow(host)?.toolbar === toolbar,
-      toolbar.items.contains(where: { $0.isEnabled && ($0 === sender || $0.view === sender) })
+      toolbar.items.contains(where: {
+        $0.isEnabled
+          && ($0 === sender || $0.view === sender || $0.menuFormRepresentation === sender)
+      })
     else { return }
     _ = host.performAccessiblePress(UInt32(clamping: tag))
   }
@@ -252,8 +271,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
       let target = requests[host.sessionId]?.target, !window.styleMask.contains(.fullScreen),
       let content = window.contentView?.frame
     else { return }
-    // A window opens with a plain title bar. The content keeps its size and the window its top
-    // edge when the page covers the title bar or attaches a toolbar.
+    // Store a plain titled frame so the next launch can choose a different toolbar.
     var frame = NSWindow.frameRect(
       forContentRect: content, styleMask: window.styleMask.subtracting(.fullSizeContentView))
     frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
@@ -295,7 +313,14 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
     var frame = win.frame
     if named, let targetId, let stored = UserDefaults.standard.string(forKey: targetId) {
       let saved = NSRectFromString(stored)
-      if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(saved) }) { frame = saved }
+      if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(saved) }) {
+        frame = saved
+        if win.reservesWindowButtons {
+          let content = NSWindow.contentRect(forFrameRect: saved, styleMask: win.styleMask)
+          frame.size = win.frameRect(forContentRect: content).size
+          frame.origin.y = saved.maxY - frame.height
+        }
+      }
     }
     var startURL = url
     if settings {

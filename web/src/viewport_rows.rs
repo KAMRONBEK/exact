@@ -19,11 +19,17 @@ pub(crate) fn viewport_field(name: &str) -> bool {
 
 pub(crate) fn viewport_admit(
     plan: &Plan,
-    embedded: bool,
+    fragment: bool,
 ) -> Result<(), (exact_plan::StrId, String)> {
     for row in plan.resources.iter().filter(|r| platform(plan, r)) {
         if plan.str(plan.type_(row.ty).name) == exact_plan::Plan::SPLIT_READ {
-            return Err((row.name, exact_plan::Plan::SPLIT_REMEDY.into()));
+            if fragment {
+                return Err((
+                    row.name,
+                    "A fragment has no split outlet. Publish a document or use --embed to read splitCollapsed.".into(),
+                ));
+            }
+            continue;
         }
         if matches!(plan.str(row.source), "exactGeometry" | "exactNativeChain") {
             geometry_platform(plan, row).map_err(|why| (row.name, why))?;
@@ -33,13 +39,13 @@ pub(crate) fn viewport_admit(
             page_platform(plan, row).map_err(|why| (row.name, why))?;
             continue;
         }
-        if embedded && plan.str(row.source) == crate::wall_time::SOURCE {
+        if fragment && plan.str(row.source) == crate::wall_time::SOURCE {
             return Err((
                 row.name,
                 "Publish a standalone document to read exactTime() in the browser.".into(),
             ));
         }
-        if embedded {
+        if fragment {
             return Err((row.name, "an embedded mount does not measure itself yet; publish a standalone document to read viewport width and height".into()));
         }
         if plan.str(row.source) == crate::wall_time::SOURCE {
@@ -200,6 +206,7 @@ fn page_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String>
                 ("document.pictureInPictureEnabled===true", "false")
             }
             ("canShare", TypeKind::Bool) => ("typeof navigator.share==='function'", "false"),
+            ("canSharePictures", TypeKind::Bool) => ("false", "false"),
             ("hasFocus", TypeKind::Bool) => ("document.hasFocus()", "true"),
             ("onLine", TypeKind::Bool) => ("navigator.onLine", "true"),
             _ => return Err(format!("Unsupported exactPage() field or type: {name}")),
@@ -236,6 +243,16 @@ fn geometry_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<Str
 }
 
 pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String> {
+    if let Some(route) = crate::routes::split::read_route(plan, row) {
+        let name = super::quote(plan.str(plan.routes[route.0 as usize].name));
+        let (baked, _) = plan
+            .facts
+            .viewport_bake
+            .get(&row.name.0)
+            .ok_or("splitCollapsed needs an initial layout")?;
+        let initial = value(baked)?;
+        return Ok(format!("{{platform:{{split:true,read:()=>[!routeSplitOpen(routeSplits[{name}])],key:v=>v[0],valid:v=>Array.isArray(v)&&v.length===1&&typeof v[0]==='boolean'}},value:{initial},enabled:true,pending:false,failed:false,failure:null,active:null,gate:()=>true}}"));
+    }
     if matches!(plan.str(row.source), "exactGeometry" | "exactNativeChain") {
         return geometry_platform(plan, row);
     }
@@ -388,6 +405,7 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
     let read_fields = plan.viewport_reads();
     let topology = topology::Watches::new(read_fields);
     let gated = gated_viewport(plan);
+    let split = plan.reads_split();
     let projected = projected_viewport(plan, read_fields, gated);
     let transactional_sample = projected && gated;
     runtime.patch(
@@ -412,17 +430,11 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         runtime.push_str("let awaitingSample=true;");
         runtime.after("commitView();", "awaitingSample=false;")?;
     }
-    let lists = crate::viewport_list::enabled(plan);
-    if lists || transactional_sample {
-        let mut save = String::from("const saved=snapshot();");
-        save.push_if(lists, "viewportBegin();");
-        save.push_if(
-            transactional_sample,
-            "const savedProjection=platformNeedsProjection;",
-        );
-        runtime.patch("const saved=snapshot();", &save)?;
-    }
     if transactional_sample {
+        runtime.after(
+            "const saved=snapshot();",
+            "const savedProjection=platformNeedsProjection;",
+        )?;
         runtime.after("commitView();", "platformTurnFacts=undefined;")?;
         runtime.before(
             "putBack(saved);forced.clear();",
@@ -442,6 +454,13 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         gated,
         scalar_resize,
     )?);
+    if split && crate::routes::tab_contexts(plan) {
+        // Both route and resource turns replay the platform before evaluating the view.
+        runtime.after(
+            "function platformReplay(){",
+            "if(published&&published.tab!==nav.tab){routeSplitStart();for(const i of platformRows)if(resources[i].platform.split)platformGate(resources[i],true);}",
+        )?;
+    }
     runtime.push_str("function platformFirst(){platformSample(true);}\n");
     let wall = crate::wall_time::reads(plan);
     let page = plan.resources.iter().any(|row| {
@@ -465,6 +484,9 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         if page {
             values.push("document.hasFocus(),document.visibilityState,navigator.onLine".into());
         }
+        if split {
+            values.push("routeSplitWidth(),routeSplitFold()".into());
+        }
         let values = values.join(",");
         use std::fmt::Write;
         writeln!(runtime, "function platformMeasure(){{return [{values}];}}").unwrap();
@@ -473,6 +495,7 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         crate::expr::Helper::Equal.require(plan);
     }
     runtime.push_str(PLATFORM_SAMPLE_START);
+    runtime.push_if(split, "if(first)routeSplitStart();");
     if projected {
         runtime.push_if(plan.facts.development, PLATFORM_SAMPLE_COUNT);
         runtime.push_str("const facts=platformMeasure();if(!first&&equal(facts,platformFacts)");
@@ -496,6 +519,8 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
     }
     runtime.push_str(")values.push([index,value]);}if(first||values.length)");
     runtime.push_if(transactional_sample, "{platformSampling=true;try{");
+    // A platform turn already positions the split when it commits the view.
+    runtime.push_if(split, "return ");
     runtime.push_str(
         "complete(platformCapability,{first,kind:'Platform',sequence:++platformSequence,values});",
     );
@@ -528,6 +553,7 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         runtime.push_str("const pageEvents=['focus','blur','visibilitychange','online','offline'],pageChanged=()=>platformSample();for(const e of pageEvents)(e==='visibilitychange'?document:window).addEventListener(e,pageChanged);");
     }
     runtime.push_str(PLATFORM_RETIRE);
+    runtime.push_if(split, "routeSplitCleanup();");
     runtime.push_if(page, "for(const e of pageEvents)(e==='visibilitychange'?document:window).removeEventListener(e,pageChanged);");
     runtime.push_if(wall_events.is_some(), "wallStop();");
     runtime.push_if(plan.facts.development, "hostRetireStyles?.();");
@@ -591,6 +617,7 @@ fn gated_viewport(plan: &Plan) -> bool {
             .iter()
             .any(|refresh| platform(plan, &plan.resources[refresh.resource.0 as usize]))
         || viewport_refresh_action(plan)
+        || plan.reads_split() && crate::routes::tab_contexts(plan)
 }
 
 fn viewport_refresh_action(plan: &Plan) -> bool {

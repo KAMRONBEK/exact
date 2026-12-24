@@ -734,6 +734,13 @@ fn sole(tree: &Topology, p: &Plan, group: Group) -> Option<u32> {
 }
 
 impl Forest {
+    /// Retain the enclosing row positions for component timer callbacks.
+    pub fn scope_timed_arms(&self, p: &Plan) {
+        for arm in p.timed_arms() {
+            self.arms.mark(arm.0 as usize, ArmFlags::SCOPED);
+        }
+    }
+
     pub(super) fn scoped(&self, arm: usize) -> bool {
         self.arms.has(arm, ArmFlags::SCOPED)
     }

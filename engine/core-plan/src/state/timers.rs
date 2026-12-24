@@ -267,7 +267,12 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
     let (key, context) = if index >= state.timers.len() {
         let Some((address, t)) = (state.instance_timers.iter())
             .filter(|((i, _), t)| *i == index && t.slot.armed && t.slot.next_ms.is_finite())
-            .min_by(|(ka, a), (kb, b)| a.slot.next_ms.total_cmp(&b.slot.next_ms).then(ka.cmp(kb)))
+            .min_by(|(_, a), (_, b)| {
+                a.slot
+                    .next_ms
+                    .total_cmp(&b.slot.next_ms)
+                    .then(a.order.cmp(&b.order))
+            })
             .map(|((_, address), t)| (address.clone(), t))
         else {
             return Ok(Vec::new());
@@ -354,12 +359,73 @@ pub(super) fn reschedule_live(
 pub(super) struct Instance {
     pub(super) slot: TimerSlot,
     pub(super) context: Context<Value>,
+    pub(super) order: u64,
     /// The nominal time of a live firing that the host's completion sample reschedules.
     pub(super) fired: Option<f64>,
 }
 
 /// Each mounted instance's timers, by timer index and instance address.
 pub(super) type Instances = BTreeMap<(usize, Rc<str>), Instance>;
+
+/// Arm each mounted framed instance's timers at boot, as [`init`] arms the root's.
+pub(super) fn boot_instances<const DATA: bool, const SELECT: u32>(
+    plan: &Plan,
+    state: &mut State,
+    questions: &BTreeMap<usize, exact_core_data::Question>,
+) -> Result<(), ActionError> {
+    if const { SELECT & crate::TIMERS == 0 } || plan.component_def_timers.is_empty() {
+        return Ok(());
+    }
+    let lives = instance_lives::<SELECT>(state, None);
+    state.instance_timers = mount::<DATA>(plan, state, &lives, Some(questions))?;
+    Ok(())
+}
+
+/// Boot and scrolling mount frames without writing state.
+pub(super) fn mount<const DATA: bool>(
+    p: &Plan,
+    state: &State,
+    live: &[&exact_core::keyed::instances::Instances<Value>],
+    questions: Option<&BTreeMap<usize, exact_core_data::Question>>,
+) -> Result<Instances, ActionError> {
+    reconcile::<DATA>(
+        p,
+        state,
+        live,
+        &BTreeMap::new(),
+        &LocalWrites::new(),
+        questions,
+        state.now_ms,
+    )
+}
+
+// A region and a call use separate ID spaces. Their sibling orders share
+// one space, including the ordinary elements enclosing either site.
+fn mount_path(p: &Plan, context: &Context<Value>) -> Vec<(u32, usize)> {
+    use exact_core::keyed::schedule::Site;
+    let mut path = Vec::new();
+    for (site, index) in context.mount_sites() {
+        let (mut parent, order) = match site {
+            Site::Use(i) => {
+                let site = &p.component_uses[i as usize];
+                (site.parent, site.order)
+            }
+            Site::Branch(i) => {
+                let site = &p.regions[i as usize];
+                (site.parent, site.order)
+            }
+            _ => unreachable!(),
+        };
+        path.push((order, index));
+        while let Some(id) = parent {
+            let node = p.node(id);
+            path.push((node.order, 0));
+            parent = node.parent;
+        }
+    }
+    path.reverse();
+    path
+}
 
 /// The instance timers a turn leaves, staged inside it as [`gate_step`] stages the root's:
 /// an instance that mounts arms its def's timers (from `now_ms`, as the root's arm at
@@ -375,26 +441,37 @@ pub(super) fn reconcile<const DATA: bool>(
     now_ms: f64,
 ) -> Result<Instances, ActionError> {
     let mut next = Instances::new();
+    let mut mounted = Vec::new();
+    let mut last = 0;
     let malformed = |_| ActionError::Trap(Trap::Malformed { pc: 0 });
     for instances in live {
         for (address, use_id, context) in instances.component_uses(locals) {
             let def = p.component_use(exact_plan::ComponentUsesId(use_id)).def;
-            let Some(row) = p.component_def_timers.iter().find(|r| r.def == def) else {
+            let Ok(at) = p
+                .component_def_timers
+                .binary_search_by_key(&def.0, |row| row.def.0)
+            else {
                 continue;
             };
+            let row = &p.component_def_timers[at];
             for index in row.timers.start..row.timers.start + row.timers.len {
                 let index = index as usize;
-                let key = (index, Rc::<str>::from(address));
+                let key = (index, address.clone());
                 let t = &p.timers[index];
                 let mut timer = match state.instance_timers.get(&key) {
-                    Some(old) => old.clone(),
+                    Some(old) => {
+                        last = last.max(old.order);
+                        old.clone()
+                    }
                     None => {
                         let code = |on, code| match on {
                             true => state.bodies.resolve(p, code).map(|s| s.to_vec()),
                             false => Ok(Vec::new()),
                         };
                         let immediate = !(t.gated || t.keyed || t.change);
+                        mounted.push((mount_path(p, &context), key.clone()));
                         Instance {
+                            order: 0,
                             slot: TimerSlot {
                                 gate: code(t.gated, t.gate).map_err(malformed)?,
                                 key: code(t.keyed, t.key).map_err(malformed)?,
@@ -429,6 +506,13 @@ pub(super) fn reconcile<const DATA: bool>(
             }
         }
     }
+    // Addresses sort by key. Assign a position only on mount so moving a row
+    // never changes the order of simultaneous callbacks.
+    mounted.sort_unstable();
+    for (_, key) in mounted {
+        last += 1;
+        next.get_mut(&key).unwrap().order = last;
+    }
     Ok(next)
 }
 
@@ -438,8 +522,9 @@ pub(super) fn instance_due(timers: &Instances, plan: &Plan, pending: bool) -> Op
         .iter()
         .filter(|(_, t)| t.slot.armed && t.slot.next_ms.is_finite())
         .filter(|((i, _), _)| !pending || plan.timers[*i].wait != 2)
-        .map(|((i, _), t)| (t.slot.next_ms, *i))
-        .min_by(|(a, ia), (b, ib)| a.total_cmp(b).then(ia.cmp(ib)))
+        .map(|((i, _), t)| (t.slot.next_ms, t.order, *i))
+        .min_by(|(a, ia, _), (b, ib, _)| a.total_cmp(b).then(ia.cmp(ib)))
+        .map(|(at, _, index)| (at, index))
 }
 
 #[cfg(test)]

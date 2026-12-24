@@ -5,6 +5,7 @@
 use crate::control_emission::choose;
 use crate::events::Template;
 use crate::plan::Plan;
+use crate::resource::{quote, sources};
 use exact_plan::{FetchPartsRange, FetchPartsRow, FetchesRow, StrId};
 
 /// The account sources, each with its method and the `auth.web` endpoint it asks.
@@ -172,32 +173,29 @@ pub(crate) fn runtime(
             scoped.push(i.to_string());
         }
     }
-    let fetch = |name| {
-        crate::resource::sources::fetch_index(plan, name)
-            .map_or_else(|| "-1".into(), |i| i.to_string())
-    };
-    let script = account_script(!plan.resource_pages.is_empty())?;
-    let script = crate::routes::select_template(&script, "public", web.pkce.is_some());
-    let script =
-        crate::routes::select_template(&script, "esm", crate::app_data::esm::enabled(plan));
+    let fetch =
+        |name| sources::fetch_index(plan, name).map_or_else(|| "-1".into(), |i| i.to_string());
+    let mut script = account_script(!plan.resource_pages.is_empty())?;
     let settings = crate::web_persist::has_persisted_slots(plan);
-    let script = crate::routes::select_template(&script, "settings", settings);
-    let script =
-        crate::routes::select_template(&script, "source-host", plan.facts.modules.account_sources);
-    let script = crate::routes::select_template(
-        &script,
-        "partition",
-        settings || plan.facts.modules.account_sources,
-    );
-    let script = crate::routes::select_template(&script, "development", plan.facts.development);
-    let mut script = crate::routes::select_template(&script, "routed", plan.router.is_some());
+    let host = plan.facts.modules.account_sources;
+    let handlers = !plan.mutation_failures.is_empty();
+    for (feature, enabled) in [
+        ("public", web.pkce.is_some()),
+        ("esm", crate::app_data::esm::enabled(plan)),
+        ("settings", settings),
+        ("source-host", host),
+        ("partition", settings || host),
+        ("development", plan.facts.development),
+        ("routed", plan.router.is_some()),
+        ("observers", !plan.conditional_mutations().is_empty()),
+        ("handlers", handlers),
+    ] {
+        script = crate::routes::select_template(&script, feature, enabled);
+    }
     for (from, to) in [
-        ("/*account.app*/''", crate::resource::quote(&plan.app_id)),
-        ("/*account.issuer*/''", crate::resource::quote(&web.issuer)),
-        (
-            "/*account.session*/''",
-            crate::resource::quote(&web.session),
-        ),
+        ("/*account.app*/''", quote(&plan.app_id)),
+        ("/*account.issuer*/''", quote(&web.issuer)),
+        ("/*account.session*/''", quote(&web.session)),
         ("/*account.rows*/[]", format!("[{}]", rows.join(","))),
         ("/*account.scoped*/[]", format!("[{}]", scoped.join(","))),
         ("/*account.sign-in*/-1", fetch("exactSignIn")),
@@ -205,15 +203,11 @@ pub(crate) fn runtime(
     ] {
         script = script.replacen(from, &to, 1);
     }
-    if !plan.mutation_failures.is_empty() {
+    if handlers || sources::queued(plan) {
         // A request can fail during preparation, before it reaches accountSend.
         template.after(
             "function send(index,source,args){",
             "if(accountHold)throw Error('login changed');",
-        )?;
-        script.after(
-            "m.value=accountUnsent[i];",
-            "if(m.completed)m.completed=[];",
         )?;
     }
     if let Some(provider) = &web.pkce {
@@ -227,7 +221,7 @@ pub(crate) fn runtime(
             "userInfo": provider.user_info_endpoint,
             "origin": web.origin,
         });
-        let quoted = crate::resource::quote(&config.to_string());
+        let quoted = quote(&config.to_string());
         let public = replace_once(
             include_str!("auth-public.js"),
             "/*public.client*/{}",

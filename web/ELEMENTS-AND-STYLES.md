@@ -57,7 +57,13 @@ The web publisher writes `content-visibility` (`visible` or `auto`) and `contain
 
 To label a field, give the adjacent `text` an `id` and set `aria-labelledby` on the field to that ID.
 
-For saved logins, put a single-line input with `autocomplete="username"` or `autocomplete="email"` before an `input type="password" autocomplete="current-password" submit=signIn`. Keep the two fields consecutive among text inputs in the same branch and autofill section. Labels and separate columns are fine. The browser sees one form, and Enter runs only the focused field’s `submit` action.
+To disable a group of controls while saving, put them in a `fieldset disabled=saving` block. When `saving` is true, the fieldset disables every `button`, `input`, `textarea` and `select` inside it except those in its first `legend`. Links stay available. A control’s own `disabled` condition and any outer fieldset’s rules still apply.
+
+Put each `legend` directly inside its `fieldset`. If the fieldset has a `disabled` attribute, keep its first `legend` unconditional. Put conditions, loops, `let` and `with style` inside that `legend`.
+
+For saved logins, put a single-line input with `autocomplete="username"` or `autocomplete="email"` before an `input type="password" autocomplete="current-password" submit=signIn`. Keep both fields in the same branch and autofill section. They can be in separate columns or reusable components. An ordinary text field such as a company name can sit between them. Each login gets its own form, and Enter runs only the focused field’s `submit` action.
+
+A field with `submit` can have any `id`. If the id is a name that the page’s scripts use on a form, such as `children`, `remove` or `style`, the page publishes it with an ending, as `children@field`. Other names, such as `name` and `title`, stay as written. Commands and references in Contract keep using `children`, and outside repeated rows focus events and `querySelectorAll` do too. A link to the field’s fragment needs `#children@field`. The ending `@field` is reserved: do not give one field the id `children` and another `children@field`.
 
 Bind a string to `input type="date"` or `input type="time"`. Use `YYYY-MM-DD` for a date and `HH:mm` for a time in minutes. The browser’s native picker sends its local value through `input` and `change`.
 
@@ -78,6 +84,8 @@ Leave `color-scheme` unset to inherit the scheme. Use `light` or `dark` to fix a
 To set the accent for the whole page, declare `AccentColor` in the [`theme` block of `app.forma`](../docs/site/pages/forma.md#write-a-design). Checkboxes, switches, sliders and progress bars use that accent. So do links in the default link color and text and fills that use `AccentColor`.
 
 To change the accent for a group of controls, set `accent-color="#224466"` on their container. If `app.forma` declares `AccentColor`, text and fills that use `AccentColor` in that group also take the local color. The default link color stays the same.
+
+`background-color` can read a string from a state or a record, as in `background-color=row.fill`. The app can write any colour there, and `exact check web` refuses a literal that is not one. A string from a server must be `#RRGGBB`. Any other string throws, and the page undoes the action that would show it. `color` and `border-color` need their choices in the view, as in `color=(row.late ? "#b00020" : "#1c1c1e")`.
 
 To dim the page behind an open dialog, set `background-color="light-dark(#00000066, #00000099)"` in a `::backdrop` block on the dialog or in its style. A hex color or a Forma color token works too. The backdrop follows the dialog’s scheme without closing the dialog or resetting its fields.
 
@@ -103,7 +111,6 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `grid` | Contract spelling — a grid is `view display="grid"` with `grid-template-columns`, or a `column` of `row`s. |
 | `heading` | Contract spelling — a heading is `h1` (to `h6` for the level). |
 | `flex`, `hstack`, `stack`, `vstack` | Contract spelling — a horizontal stack is `row`, a vertical one `column`. |
-| `label` | Contract spelling — a label is `text` beside its field, and the field is named by `aria-label` (or `aria-labelledby` with the text's `id`). |
 | `br` | Contract spelling — a line break is a new `text`, or `\n` in a string with `white-space="pre-line"`. |
 | `a` | Contract spelling — a link is `link`. |
 | `meta`, `title` | Contract spelling — a page's title and description are `head title=… description=…`. |
@@ -116,10 +123,10 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `form` | Contract spelling — there is no `form`: a field's Enter is its `submit` (`input … submit=save`), and a `button`'s `press` acts. |
 | `head` | Document metadata |
 | `canvas` | Drawing only. Otherwise refused because a drawing surface needs its renderer and lifecycle. |
-| `article`, `aside`, `audio`, `button`, `caption`, `dialog`, `em`, `footer`, `h1`, `h2`, `h3`, `h4` | HTML element of the same name |
-| `h5`, `h6`, `header`, `hr`, `iframe`, `input`, `li`, `main`, `nav`, `ol`, `option`, `progress` | HTML element of the same name |
-| `section`, `select`, `strong`, `table`, `tbody`, `td`, `textarea`, `tfoot`, `th`, `thead`, `time`, `tr` | HTML element of the same name |
-| `ul`, `video` | HTML element of the same name |
+| `article`, `aside`, `audio`, `button`, `caption`, `dialog`, `em`, `fieldset`, `footer`, `h1`, `h2`, `h3` | HTML element of the same name |
+| `h4`, `h5`, `h6`, `header`, `hr`, `iframe`, `input`, `label`, `legend`, `li`, `main`, `nav` | HTML element of the same name |
+| `ol`, `option`, `progress`, `section`, `select`, `strong`, `table`, `tbody`, `td`, `textarea`, `tfoot`, `th` | HTML element of the same name |
+| `thead`, `time`, `tr`, `ul`, `video` | HTML element of the same name |
 | `input type="radio"` | Refused. control Radio projection: radio needs controlled group selection; use a select. |
 | `dd` | Refused. semantic element dd needs its web cases. |
 | `dl` | Refused. semantic element dl needs its web cases. |
@@ -157,7 +164,7 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `scroll-snap-type`, `scroll-timeline-axis`, `scroll-timeline-name`, `scrollbar-width`, `shape-margin`, `stop-color`, `stop-opacity`, `stroke-dasharray`, `stroke-dashoffset`, `stroke-linecap`, `stroke-linejoin`, `stroke-miterlimit` | CSS property of the same name |
 | `stroke-opacity`, `stroke-width`, `stroke`, `text-align`, `text-anchor`, `text-box-edge`, `text-box-trim`, `text-decoration-line`, `text-indent`, `text-overflow`, `text-shadow`, `text-transform` | CSS property of the same name |
 | `text-wrap-style`, `timeline-scope`, `top`, `touch-action`, `transform-box`, `transform-origin`, `transform`, `transition`, `user-select`, `vector-effect`, `view-timeline-axis`, `view-timeline-inset` | CSS property of the same name |
-| `view-timeline-name`, `visibility`, `white-space`, `widows`, `width`, `x`, `y`, `z-index` | CSS property of the same name |
+| `view-timeline-name`, `visibility`, `white-space`, `widows`, `width`, `writing-mode`, `x`, `y`, `z-index` | CSS property of the same name |
 | `-webkit-text-stroke`, `border-bottom`, `border-color`, `border-left`, `border-radius`, `border-right`, `border-style`, `border-top`, `border-width`, `border`, `column-rule`, `columns` | Expands to CSS longhands |
 | `flex`, `font`, `gap`, `inset`, `margin-block`, `margin-inline`, `margin`, `marker`, `overflow`, `overscroll-behavior`, `padding-block`, `padding-inline` | Expands to CSS longhands |
 | `padding`, `scroll-margin`, `scroll-padding`, `scroll-timeline`, `text-box`, `view-timeline` | Expands to CSS longhands |

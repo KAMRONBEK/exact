@@ -150,7 +150,14 @@ impl Lowerer<'_> {
         if let Some(invocation) = self.list_actions.actions.get(&action) {
             invocation.start(&mut asm);
         }
-        self.block(action, &mut asm, body, scope, &mut 0, None)?;
+        if let Some(sites) = &mut self.sites {
+            sites.current_action = Some(action);
+        }
+        let result = self.block(action, &mut asm, body, scope, &mut 0, None);
+        if let Some(sites) = &mut self.sites {
+            sites.current_action = None;
+        }
+        result?;
         let code = self.b.code(asm);
         if let Some(sites) = &mut self.sites {
             // The runtime identifies a write by its action and instruction offset.
@@ -346,6 +353,9 @@ impl Lowerer<'_> {
                     }
                 }
                 if let Some(sites) = &mut self.sites {
+                    if crate::sites::carries("FocusEvent", &have, &self.types.shapes) {
+                        sites.focus_stores.insert(action);
+                    }
                     sites.writes.push((u64::from(asm.position()), *span));
                 }
                 asm.store_slot(self.slot_named(target));
@@ -494,7 +504,7 @@ impl Lowerer<'_> {
                 let iframe = name == "postMessage"
                     && !matches!(args.get(1), Some(Expr::Str(target, _)) if self.canvas_targets.contains(target));
                 let args = expr::command_args(name, args);
-                if let ("share", [_, _, _, Some(Expr::List(files, _))]) =
+                if let ("share", [_, _, _, Some(Expr::List(files, _)), ..]) =
                     (name.as_str(), args.as_slice())
                 {
                     share_files(&self.root.view, files, self.sites.as_mut())?;

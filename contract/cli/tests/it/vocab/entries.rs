@@ -4,6 +4,19 @@
 use super::*;
 
 #[test]
+fn reminder_help_names_the_linux_host_limits() {
+    let help = stdout(&vocab(&["scheduleLocal"]));
+    for term in [
+        "Linux",
+        "app worker",
+        "host.linux.updates",
+        "notifications.deliver",
+    ] {
+        assert!(help.contains(term), "{help}");
+    }
+}
+
+#[test]
 fn search_tab_help_distinguishes_placement_from_focus() {
     let text = stdout(&vocab(&["search"]));
     let help = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -288,4 +301,20 @@ fn viewport_lookup_points_to_segments_and_current_syntax() {
     assert!(answer.contains("horizontalViewportSegments"));
     assert!(answer.contains("safe-area-inset-"));
     assert!(answer.contains("component Reply:"));
+}
+
+#[test]
+fn video_policy_is_checked_even_in_an_unused_player() {
+    let policy = "audiovisualBackgroundPlaybackPolicy";
+    for (tag, value, id) in [
+        ("video", "always", "lower-attr-value"),
+        ("audio", "pauses", "lower-attr-tag"),
+    ] {
+        let src = format!("component App:\n  view:\n    text \"Home\"\ncomponent Player:\n  view:\n    {tag} \"clip.mp4\" {policy}=\"{value}\"\n");
+        assert_eq!(contract::compile(&src).unwrap_err().id, id);
+    }
+    let help = stdout(&vocab(&[policy]));
+    for word in ["video", "automatic", "pauses", "continuesIfPossible"] {
+        assert!(help.contains(word), "{help}");
+    }
 }

@@ -72,6 +72,12 @@ pub(crate) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
         NativeEvent::Paste => EventKind::Paste,
         NativeEvent::Refresh => EventKind::Refresh,
         NativeEvent::CompositionEnd => EventKind::Compositionend,
+        NativeEvent::Play => EventKind::Play,
+        NativeEvent::Pause => EventKind::Pause,
+        NativeEvent::Ended => EventKind::Ended,
+        NativeEvent::MediaError => EventKind::Error,
+        NativeEvent::TimeUpdate => EventKind::Timeupdate,
+        NativeEvent::DurationChange => EventKind::Durationchange,
         NativeEvent::ScrollDragStart => EventKind::Scrolldragstart,
         #[cfg(exact_geometry_observers)]
         NativeEvent::Resize => EventKind::Resize,

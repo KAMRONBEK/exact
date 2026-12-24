@@ -10,6 +10,7 @@ mod llp1223_002;
 mod llp1223_003;
 mod match_outcomes;
 mod prop_defaults;
+mod sizing;
 mod slots;
 mod style_list;
 

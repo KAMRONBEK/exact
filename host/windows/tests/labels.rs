@@ -17,18 +17,17 @@ fn compile(source: &str) -> Program {
 }
 
 #[test]
-fn seeded_hello_admits_a_wide_colour_in_the_embedded_theme() {
+fn hello_admits_a_wide_colour_in_the_embedded_theme() {
     let source = r#"theme:
   brand="oklch(0 0 0)"
 component Hello:
   view:
     text "Hello world" color="brand"
 "#;
-    let raw = contract::compile(source).unwrap();
-    let error = Program::admit(raw, "/").err().expect("unconverted palette");
-    assert!(error.contains("theme.contextual"), "{error}");
-    let plan = contract::compile_native(source).unwrap();
-    Program::decode(&plan.encode(), "/").unwrap();
+    // The engine resolves a fixed CSS colour that the compiler left as written.
+    for compiled in [contract::compile(source), contract::compile_native(source)] {
+        Program::decode(&compiled.unwrap().encode(), "/").unwrap();
+    }
 }
 
 #[test]
@@ -684,6 +683,27 @@ mod native {
             assert!(expected.iter().any(|&p| p != 0xffffffff));
             assert!(expected == &full.pixels[i * line..][..line], "row {i}");
         }
+    }
+
+    #[test]
+    fn a_hidden_run_is_not_painted_with_its_paragraph() {
+        let paragraph = |run: &str| {
+            render(&format!(
+                r##"component App:
+  view:
+    column align-items="flex-start" background-color="#ffffff":
+      text font-size=22:
+        text "Ticket "
+        {run}
+        text "two"
+"##
+            ))
+        };
+        let plain = paragraph("text \"for \"");
+        let hidden = paragraph("text \"for \"\n        text \"nobody or \" display=\"none\"");
+        assert!(plain.pixels == hidden.pixels);
+        let shown = paragraph("text \"for \"\n        text \"nobody or \"");
+        assert!(plain.pixels != shown.pixels);
     }
 
     #[test]

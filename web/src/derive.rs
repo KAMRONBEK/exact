@@ -399,7 +399,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             }
             // Read each visit's slot once. The body can use it for every row of a list.
             for slot in crate::active::access(plan, d.body, Opcode::LoadSlot) {
-                if plan.slots[slot as usize].owner.is_some() {
+                if plan.instance_value(slot) {
                     if let Ok(i) = slots(plan).binary_search(&slot) {
                         definition.push_str(&format!("const s{i}=routeLocal({i},k).value;"));
                     }
@@ -607,11 +607,7 @@ fn active_on_route(plan: &Plan, id: u32) -> bool {
     if plan.facts.tx_split {
         return !validator_disjoint_on_route(plan, id);
     }
-    let writes = plan
-        .facts
-        .validation_writes
-        .get_or_init(|| crate::active::stores(plan, crate::regions::codes(plan), false));
-    !dependencies(plan, plan.derives[id as usize].body).is_disjoint(writes)
+    crate::active::depends_on_route(plan, plan.derives[id as usize].body)
 }
 
 // The page transaction validates a projected list before exposing its new version.
@@ -647,7 +643,7 @@ pub(crate) fn may_need_root_guard(plan: &Plan, id: usize) -> bool {
 
 pub(crate) fn arithmetic(op: Opcode) -> bool {
     use Opcode::*;
-    matches!(op, Add | Sub | Mul | Div | Rem)
+    matches!(op, Add | Sub | Mul | Div | Rem | CallFn)
 }
 
 fn candidate(plan: &Plan, id: u32) -> bool {

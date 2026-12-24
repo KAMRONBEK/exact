@@ -63,9 +63,9 @@ component Badge
 component Clock
   state running = true
   task pulse when running and true
-    every(1000, tick)
+    every(1000, tick, wait=idle)
   task stop mount
-    after(5000, tick)
+    after(5000, tick, wait=idle)
   action tick
     running = false
   view

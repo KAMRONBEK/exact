@@ -3,6 +3,10 @@ use super::*;
 use core::num::NonZeroU64;
 
 impl LayoutCheckpoints {
+    pub(crate) fn unbounded(&self) -> bool {
+        self.0.get().remaining >= UNBOUNDED
+    }
+
     /// Drive a checkpointed operation synchronously to completion without per-unit
     /// yields, spending up to `budget.remaining` in one pass. Callers that need
     /// bounded-turn preemption must use [`Self::poll`].
@@ -522,7 +526,8 @@ impl<'a> ColdContext<'a> {
     }
 
     /// Ask `solver` to answer `kind` synchronously via its cold inline fast path,
-    /// optionally reusing clean children from `prev`.
+    /// optionally reusing clean children from `prev`. The solver that asks is `used` levels
+    /// below where this solver's levels began, and the answer has one fewer than are left.
     /// Returns `None` when the solver declines or is not registered.
     #[inline]
     pub fn try_answer(
@@ -531,9 +536,12 @@ impl<'a> ColdContext<'a> {
         kind: &QuestionKind,
         ctx: &StepContext<'_>,
         prev: Option<FragmentId>,
+        used: u8,
         budget: &mut Budget,
     ) -> Option<Result<FrameAnswer, LayoutRefusal>> {
-        if ctx.provisional.is_some()
+        let levels = self.work.cold_depth;
+        if levels <= used + 1
+            || ctx.provisional.is_some()
             || !self.has_builtin(solver)
             || (!self.work.cold_declined.is_empty() && self.work.cold_declined.contains(&ctx.node))
         {
@@ -544,7 +552,9 @@ impl<'a> ColdContext<'a> {
         let saved_prev = core::mem::replace(&mut self.prev, prev);
         let saved_transient = core::mem::replace(&mut self.transient_decline, false);
         let obs_mark = self.obs_mark();
+        self.work.cold_depth = levels - used - 1;
         let res = frame.try_answer_cold_inline(kind, ctx, self, budget);
+        self.work.cold_depth = levels;
         let transient = core::mem::replace(&mut self.transient_decline, saved_transient);
         self.prev = saved_prev;
         if !matches!(res, Some(Ok(_))) {
@@ -870,7 +880,8 @@ impl<T: LayoutTree> Asking<'_, T> {
                 }
                 _ => false,
             };
-        let any_patched = self.state.any_patched_descendant || !self.state.patched_live.is_empty();
+        let any_patched = !self.state.deferred.follows()
+            && (self.state.any_patched_descendant || !self.state.patched_live.is_empty());
         let whole = !work.record_observations && !any_patched && budget.remaining >= UNBOUNDED;
         let prev_for_node = if record_tx_cold {
             self.state
@@ -889,6 +900,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                 .flatten()
         };
         let allow_cold = self.state.builtin_solvers[slot] == 2
+            && work.cold_depth > 0
             && (!work.record_observations || record_tx_cold)
             && (matches!(q.kind, QuestionKind::Intrinsic(_))
                 || !work.cold_declined.contains(&q.node));

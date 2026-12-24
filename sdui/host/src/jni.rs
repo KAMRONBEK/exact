@@ -14,7 +14,8 @@ use crate::ffi::{
     exact_sdui_remote_invoke_server_action, exact_sdui_remote_push_begin,
     exact_sdui_remote_push_feed, exact_sdui_remote_resume_cursor,
     exact_sdui_remote_set_island_number, exact_sdui_set_quarantine_path, exact_sdui_unmount_arena,
-    exact_sdui_widget_lower_chart, exact_sdui_widget_press_node, exact_sdui_widget_set_bool_cell,
+    exact_sdui_widget_lower_chart, exact_sdui_widget_lower_chart_scene,
+    exact_sdui_widget_press_node, exact_sdui_widget_set_bool_cell,
     exact_sdui_widget_set_number_cell, exact_sdui_widget_set_string_cell,
     exact_sdui_widget_take_event, ExactSduiHost, SDUI_ERR_BUFFER_TOO_SMALL, SDUI_ERR_INVALID_ARG,
     SDUI_OK,
@@ -456,6 +457,7 @@ pub unsafe fn lower_chart_bytes(
     chart_idx: jint,
     width: jfloat,
     height: jfloat,
+    with_targets: bool,
 ) -> Option<Vec<u8>> {
     let (Some(ptr), Ok(arena), Ok(chart)) = (
         handle_from_jlong(raw),
@@ -464,8 +466,13 @@ pub unsafe fn lower_chart_bytes(
     ) else {
         return None;
     };
+    let lower = if with_targets {
+        exact_sdui_widget_lower_chart_scene
+    } else {
+        exact_sdui_widget_lower_chart
+    };
     copy_sized(|out_ptr, out_cap, out_len| unsafe {
-        exact_sdui_widget_lower_chart(ptr, arena, chart, width, height, out_ptr, out_cap, out_len)
+        lower(ptr, arena, chart, width, height, out_ptr, out_cap, out_len)
     })
 }
 
@@ -583,7 +590,7 @@ pub fn optional_byte_array(env: &mut Env<'_>, bytes: Option<Vec<u8>>) -> Result<
     }
 }
 
-/// Export all 28 `Java_dev_exact_sdui_ExactSduiBridge_native*` JNI entry points from an opt-in
+/// Export all 29 `Java_dev_exact_sdui_ExactSduiBridge_native*` JNI entry points from an opt-in
 /// Android `cdylib` (`LLP 1210.000`, `LLP 1219.002`, `LLP 1220.000`, `LLP 1222.000`, `LLP 1222.001`, `P9`).
 #[macro_export]
 macro_rules! android_sdui_jni {
@@ -772,7 +779,19 @@ macro_rules! android_sdui_jni {
                 width: jfloat,
                 height: jfloat
             ) -> jbyteArray {
-                let bytes = unsafe { lower_chart_bytes(handle, arena_id, chart_idx, width, height) };
+                let bytes = unsafe { lower_chart_bytes(handle, arena_id, chart_idx, width, height, false) };
+                optional_byte_array(env, bytes)
+            });
+
+            $crate::android_sdui_jni!(@entry Java_dev_exact_sdui_ExactSduiBridge_nativeLowerChartScene(
+                env,
+                handle: jlong,
+                arena_id: jint,
+                chart_idx: jint,
+                width: jfloat,
+                height: jfloat
+            ) -> jbyteArray {
+                let bytes = unsafe { lower_chart_bytes(handle, arena_id, chart_idx, width, height, true) };
                 optional_byte_array(env, bytes)
             });
 
@@ -841,7 +860,7 @@ macro_rules! android_sdui_jni {
 mod tests {
     use super::*;
 
-    // Expand all 28 JNI entry points under Linux tests so every signature typechecks against jni 0.22.4.
+    // Expand all 29 JNI entry points under Linux tests so every signature typechecks against jni 0.22.4.
     crate::android_sdui_jni!();
 
     #[test]
@@ -908,7 +927,7 @@ mod tests {
             unsafe { remote_push_begin(0, 1, 1, 1) },
             SDUI_ERR_INVALID_ARG
         );
-        assert!(unsafe { lower_chart_bytes(0, 1, 0, 320.0, 200.0) }.is_none());
+        assert!(unsafe { lower_chart_bytes(0, 1, 0, 320.0, 200.0, false) }.is_none());
         assert!(unsafe { copy_projected_scene_bytes(0) }.is_none());
         assert!(unsafe { get_remote_island_number(0, 1, "C", "s", "k") }.is_nan());
         unsafe { destroy_host(0) };

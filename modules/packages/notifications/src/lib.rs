@@ -478,7 +478,7 @@ pub fn schema() -> ModuleSchema {
         ],
         providers: vec![ProviderDecl {
             name: "default".into(),
-            default_for_targets: vec![Target::Ios, Target::Android, Target::Web, Target::Macos],
+            default_for_targets: vec![Target::Ios, Target::Android, Target::Web, Target::Macos, Target::Linux],
             targets: vec![
                 limited(
                     Target::Ios,
@@ -507,7 +507,12 @@ pub fn schema() -> ModuleSchema {
                     vec!["local".into()],
                     "macOS supports scheduleLocal only. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web.",
                 ),
-                refused(Target::Linux, desktop),
+                limited(
+                    Target::Linux,
+                    "org.freedesktop.portal.Notification",
+                    vec!["local".into()],
+                    "Linux supports scheduleLocal only. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web.",
+                ),
                 refused(Target::Windows, desktop),
                 refused(Target::Tvos, "tvOS does not show interactive notification banners."),
             ],
@@ -566,6 +571,7 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "notifications.deliver".into(),
                 }],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Schedule a local notification.".into(),
@@ -589,6 +595,7 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "notifications.push".into(),
                 }],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Register for APNs, FCM, or Web Push delivery.".into(),
@@ -610,6 +617,7 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "notifications.push".into(),
                 }],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Unregister from remote push delivery.".into(),

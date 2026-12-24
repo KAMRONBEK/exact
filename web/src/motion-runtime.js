@@ -194,6 +194,17 @@ export async function engine({
     }
   };
 
+  const setStill = (still) => {
+    if (!w.m_set_still) return;
+    w.m_set_still(still ? 1 : 0);
+    if (still) applyBatch(lower());
+  };
+  const preference = w.m_set_still && globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const motionChanged = () => setStill(preference.matches);
+  if (preference?.addEventListener) preference.addEventListener('change', motionChanged);
+  else preference?.addListener?.(motionChanged);
+  if (preference?.matches) w.m_set_still(1);
+
   const num = (v, d) => {
     const n = typeof v === 'number' ? v : parseFloat(v);
     return Number.isFinite(n) ? n : d;
@@ -280,7 +291,7 @@ export async function engine({
 
   const applyLiveProp = (el, prop, val) => {
     if (!el?.style) return;
-    if (prop === 'translate') el.style.translate = `${val[0]}px ${val[1]}px`;
+    if (prop === 'translate') el.style.translate = `${translationAxis(val[0], val[2])} ${translationAxis(val[1], val[3])}`;
     else if (prop === 'scale') el.style.scale = `${val[0]}`;
     else if (prop === 'rotate') el.style.rotate = `${val[0]}deg`;
     else if (prop === 'opacity') el.style.opacity = `${val[0]}`;
@@ -356,8 +367,12 @@ export async function engine({
             if (ev.kind === 'began') {
               if (move?.isTrusted && ev.node === id) el.setPointerCapture(move.pointerId);
               api.animate?.({ op: 'animate', id: ev.node, property: ev.property, delay: 0, duration: 0, values: [] });
-            } else if (ev.kind === 'ended' && ev.committedTarget && targetEl) {
-              applyLiveProp(targetEl, ev.property, ev.committedTarget);
+            } else if (targetEl && (ev.kind === 'ended' || ev.kind === 'cancelled')) {
+              if (ev.property === 'translate' && w.m_gp_translate_target(ev.node)) {
+                applyLiveProp(targetEl, ev.property, [0, 1, 2, 3].map(i => w.m_scratch(i)));
+              } else if (ev.committedTarget) {
+                applyLiveProp(targetEl, ev.property, ev.committedTarget);
+              }
             }
             onEvent?.(ev, { ancestorScrollAxes });
           } else if (ev.type === 'present') {
@@ -366,7 +381,7 @@ export async function engine({
           } else if (ev.type === 'haptic') {
             onHaptic?.(ev);
           } else if (ev.type === 'commit') {
-            const ok = targetEl?.isConnected && !inertAncestor(targetEl) && !targetEl.closest?.('[disabled]');
+            const ok = targetEl?.isConnected && !inertAncestor(targetEl) && !targetEl.closest?.(':is([disabled],:disabled):not(fieldset)');
             if (ok) {
               const v = ev.values;
               if (ev.wireKind === 9) targetEl.$swipe?.();
@@ -480,7 +495,7 @@ export async function engine({
     gestureProgram,
     /*order{*/order(root) { return bindReorder(w, root); },/*}else{*//*}order*/
     setVisible(id, visible) { w.m_set_visible?.(id, visible ? 1 : 0); },
-    setStill(still) { w.m_set_still?.(still ? 1 : 0); },
+    setStill,
     flush() { applyBatch(lower()); },
     height(id, v) { heights.set(id, v); observeHeight(id, v); },
     gone(id) {
@@ -528,6 +543,8 @@ export async function engine({
       }
     },
     close() {
+      if (preference?.removeEventListener) preference.removeEventListener('change', motionChanged);
+      else preference?.removeListener?.(motionChanged);
       for (const id of [...gpDetachers.keys()]) {
         for (const d of [...(gpDetachers.get(id) ?? [])]) d();
       }
@@ -605,7 +622,7 @@ function bindPhotoHandle(motion, node, handle, target, clip, owners, isCurrent) 
   }
   const disconnect = observePhotoGeometry(handle, target, clip, stop);
   function current() {
-    return isCurrent() && handle.isConnected && target.parentElement === clip && !handle.closest('[inert],[disabled],[hidden]');
+    return isCurrent() && handle.isConnected && target.parentElement === clip && !handle.closest('[inert],:is([disabled],:disabled):not(fieldset),[hidden]');
   }
   function takes(event) {
     return event.button === 0 && event.target.closest('[data-transformdragfor]') === handle &&
@@ -1010,7 +1027,7 @@ function bindReorder(w, root) {
     /*sections{*/if (drag.card && (!grip.getClientRects().length || grip.parentElement!==row || row.parentElement!==drag.card ||
         drag.card.parentElement!==drag.section || drag.section.parentElement!==from)) return stop();
     /*}else{*//*}sections*/if (!root.contains(grip) || key(row)!==item || grip.dataset.reorderfor!==from.id ||
-        (from.dataset.reordergroup||'')!==group || grip.closest('[inert],:disabled,[aria-disabled="true"]')) return stop();
+        (from.dataset.reordergroup||'')!==group || grip.closest('[inert],:disabled:not(fieldset),[aria-disabled="true"]')) return stop();
     /*tiles{*/if (drag.grid && kind===0 && drag.pointer!=null) edgeScroll(from,performance.now()/1000-last);
     /*}else{*//*}tiles*/if ((dirty || kind===3 || kind===9) && !measure()) return stop();
     const now = performance.now()/1000;
@@ -1048,7 +1065,7 @@ function bindReorder(w, root) {
   }
   function begin(e, kind) {
     const grip=e.target.closest('[data-reorderfor]');
-    if (drag || !grip?.dataset.reorderfor || grip.closest('[inert],:disabled,[aria-disabled="true"]')) return;
+    if (drag || !grip?.dataset.reorderfor || grip.closest('[inert],:disabled:not(fieldset),[aria-disabled="true"]')) return;
     let row=grip, from;
     while (row.parentElement && row!==root) {
       from=row.parentElement._windowRail ? row.parentElement.parentElement : row.parentElement;

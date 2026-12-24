@@ -4,8 +4,8 @@ use crate::control_emission::optional;
 use crate::events::Template;
 use crate::plan::Plan;
 use crate::projection::props::{self, idref};
-use exact_plan::{Code, EventKind, Opcode};
-use std::{cell::Cell, rc::Rc};
+use exact_plan::{bytecode::Instruction, ActionsId, Code, EventKind, Opcode};
+use std::{cell::Cell, collections::BTreeSet, rc::Rc};
 
 const ROWS: &[(&str, &str)] = &[("showModal", "dialog"), ("close", "dialog")];
 /// The dialog transaction's helper, in order. A part marked `true` is the popover stack: it
@@ -40,6 +40,8 @@ pub(crate) struct Selection {
     exit_fullscreen: bool,
     reveal: bool,
     seek: bool,
+    /// A command can scroll. The browser scrolls to a field that takes the focus.
+    scrolls: bool,
     geometry: bool,
     range: bool,
     popover: bool,
@@ -81,9 +83,70 @@ pub(crate) fn requires_sync_activation(plan: &Plan) -> bool {
     selected(plan).activation_gated_handler
 }
 
+/// The event commands `action` can run, itself or through the actions a component receives.
+fn event_commands<'a>(plan: &'a Plan, action: ActionsId) -> BTreeSet<&'a str> {
+    let mut names = BTreeSet::new();
+    if !selected(plan).event_commands {
+        return names;
+    }
+    let (mut seen, mut pending) = (BTreeSet::new(), vec![action]);
+    while let Some(action) = pending.pop() {
+        for target in plan.action_targets(vec![action]) {
+            if !seen.insert(target.0) {
+                continue;
+            }
+            for i in crate::active::walk(plan, vec![plan.action(target).body]) {
+                match i.op {
+                    Opcode::CallActionProp => pending.push(ActionsId(i.args[0] as u32)),
+                    Opcode::Command => {
+                        let name = plan.str(exact_plan::StrId(i.args[0] as u32));
+                        if matches!(name, "preventDefault" | "stopPropagation") {
+                            names.insert(name);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    names
+}
+
+/// The event argument of a component's callback, when `action` acts on the event. The
+/// handler's kind must admit the command, as it must for an action on the element itself.
+pub(crate) fn callback_event(
+    plan: &Plan,
+    action: ActionsId,
+    handler: Option<EventKind>,
+) -> Result<Option<String>, String> {
+    let names = event_commands(plan, action);
+    let refused = |name: &&&str| handler.is_some_and(|event| !admits(event, name));
+    match names.iter().find(refused) {
+        Some(name) => Err(unlowered(name)),
+        None => Ok((!names.is_empty()).then(|| "e".to_owned())),
+    }
+}
+
+/// Whether a handler of this kind can run the event command.
+fn admits(event: EventKind, name: &str) -> bool {
+    use EventKind as E;
+    crate::events::keyboard(event)
+        || matches!(
+            event,
+            E::Contextmenu | E::Press | E::Pointerdown | E::Pointerup | E::Pointermove
+        )
+        || name == "preventDefault" && matches!(event, E::Wheel | E::Cancel | E::Beforeunload)
+}
+
+fn unlowered(name: &str) -> String {
+    format!(
+        "browser Command {name} needs its declared web lowering; use a supported browser command"
+    )
+}
+
 #[derive(Clone)]
 pub(crate) struct HandlerSite {
-    event: exact_plan::EventKind,
+    pub(crate) event: exact_plan::EventKind,
     node: usize,
     body: Code,
     captures_row: Rc<Cell<bool>>,
@@ -93,10 +156,23 @@ pub(crate) fn handler_body(
     plan: &Plan,
     census: &mut crate::census::Census,
     scope: &crate::expr::Scope,
-    handler: &exact_plan::HandlersRow,
+    handler: exact_plan::HandlersId,
     node: exact_plan::NodesId,
     site: &str,
 ) -> (String, bool) {
+    // An input that the plan runs as a press still delivers the input's event.
+    let handler = &plan.handlers[handler.0 as usize];
+    if let Some((_, index)) = plan.component_action_prop(handler.action) {
+        let event = callback_event(plan, handler.action, Some(handler.event));
+        let event = event.unwrap_or_else(|why| {
+            census.refuse(site, why);
+            None
+        });
+        let count = plan.action(handler.action).params.len;
+        let args = (0..count).map(|i| format!("p{i}")).chain(event);
+        let args = crate::resource::comma(args);
+        return (format!("$f[{index}]({args});"), false);
+    }
     let command_scope = browser(plan).then(|| {
         let mut command_scope = if handler.args.len != 0 {
             scope.with_command_args(handler.args)
@@ -139,6 +215,12 @@ pub(crate) fn reaches_command(plan: &Plan, name: &str) -> bool {
     reached(plan, command_roots(plan)).any(|op| op == name)
 }
 
+/// A command can scroll before the frame that places a new page. The turn then marks what the
+/// command moved, and the frame leaves it there.
+pub(crate) fn scrolls_placed(plan: &Plan) -> bool {
+    selected(plan).scrolls && !crate::route_scroll::scroll_kinds(plan).is_empty()
+}
+
 pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
     plan.facts.commands.get_or_init(|| {
         let roots = command_roots(plan);
@@ -159,7 +241,12 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             plan.view_bindings(),
             exact_kernel_style::PropId::ContextPopover,
         );
-        for instruction in crate::active::walk(plan, roots) {
+        let mut instructions = vec![];
+        crate::active::visit(plan, roots, |ops, _| {
+            let runs = |&at: &usize| !other_host(plan, ops, at);
+            instructions.extend((0..ops.len()).filter(runs).map(|at| ops[at].clone()));
+        });
+        for instruction in instructions {
             if instruction.op == Opcode::Call {
                 use exact_plan::Stdlib;
                 match Stdlib::from_wire(instruction.args[0] as u8) {
@@ -202,6 +289,8 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.request_fullscreen |= name == "requestFullscreen";
                     seen.exit_fullscreen |= name == "exitFullscreen";
                     seen.reveal |= name == "scrollIntoView";
+                    seen.scrolls |=
+                        matches!(name, "scrollIntoView" | "scrollBy" | "focus" | "selectText");
                     seen.select_text |= name == "selectText";
                     seen.focus |= name == "focus"
                         || seen.select_text
@@ -263,8 +352,7 @@ fn reached<'a>(plan: &'a Plan, codes: Vec<Code>) -> impl Iterator<Item = &'a str
 pub(crate) fn handles_key(plan: &Plan, handler: &exact_plan::HandlersRow) -> bool {
     crate::events::keyboard(handler.event)
         && (crate::events::key_record(plan, handler)
-            || reached(plan, vec![plan.action(handler.action).body])
-                .any(|name| matches!(name, "preventDefault" | "stopPropagation")))
+            || !event_commands(plan, handler.action).is_empty())
 }
 
 pub(crate) fn dialog_command(plan: &Plan, i: &exact_plan::bytecode::Instruction) -> bool {
@@ -388,11 +476,70 @@ fn can_remove_dialog(plan: &Plan, body: Code, dialog: usize) -> bool {
     })
 }
 
+/// Whether `ops[at]` is a `share` that runs on other hosts only: an `if` around it tests an
+/// `exactPage()` field that has one value on the web.
+pub(crate) fn other_host(plan: &Plan, ops: &[Instruction], at: usize) -> bool {
+    use Opcode::{Eq, Field, Jump, JumpIfFalse, JumpIfNone, LoadResource, Ne, Not, Str};
+    let op = &ops[at];
+    if op.op != Opcode::Command || plan.str(exact_plan::StrId(op.args[0] as u32)) != "share" {
+        return false;
+    }
+    let field = |page: &Instruction, field: &Instruction| {
+        let row = (page.op == LoadResource && field.op == Field)
+            .then(|| &plan.resources[page.args[0] as usize])
+            .filter(|row| plan.str(row.source) == exact_plan_analysis::page::SOURCE)?;
+        let id = plan
+            .type_(row.ty)
+            .fields
+            .iter()
+            .nth(field.args[0] as usize)?;
+        Some(plan.str(plan.field(id).name))
+    };
+    // The first instruction of the test, and what it answers on the web.
+    let answer = |test: &[Instruction]| match test {
+        [.., page, name] if field(page, name) == Some("canSharePictures") => Some((page.pc, false)),
+        [.., page, name, not] if not.op == Not => {
+            (field(page, name) == Some("canSharePictures")).then_some((page.pc, true))
+        }
+        [.., a, b, c, same] if matches!(same.op, Eq | Ne) => {
+            let (host, page, name) = if a.op == Str { (a, b, c) } else { (c, a, b) };
+            let web = host.op == Str && plan.str(exact_plan::StrId(host.args[0] as u32)) == "web";
+            (host.op == Str && field(page, name) == Some("platform"))
+                .then_some((a.pc, web == (same.op == Eq)))
+        }
+        _ => None,
+    };
+    let pc = ops[at].pc as u64;
+    ops[..at].iter().enumerate().any(|(test, branch)| {
+        let otherwise = branch.args[0];
+        if branch.op != JumpIfFalse {
+            return false;
+        }
+        let Some((start, answer)) = answer(&ops[..test]) else {
+            return false;
+        };
+        // A jump into the test brings the value of another expression, as in `a ? b : test`.
+        let joined = ops[..test].iter().any(|op| {
+            matches!(op.op, Jump | JumpIfFalse | JumpIfNone)
+                && (start as u64 + 1..=branch.pc as u64).contains(&op.args[0])
+        });
+        !joined
+            && if answer {
+                ops[..at]
+                    .windows(2)
+                    .any(|w| w[0].op == Jump && w[1].pc as u64 == otherwise && pc < w[0].args[0])
+            } else {
+                pc < otherwise
+            }
+    })
+}
+
 pub(crate) fn lower(
     plan: &Plan,
     name: &str,
     args: &[String],
     handler: Option<&HandlerSite>,
+    callback: bool,
 ) -> Result<String, String> {
     if name == "setScheme" {
         let [value] = args else {
@@ -468,36 +615,33 @@ pub(crate) fn lower(
                 "browserCommands.push([outbound,['openURL',null,null,{url}]]);"
             ))
         }
-        ("share", [title, text, url, files]) if files == "null" => {
+        // The Web Share API has no HTML. Its receivers get the text.
+        ("share", [title, text, url, files] | [title, text, url, files, _]) if files == "null" => {
             return Ok(format!(
                 "browserCommands.push([outbound,['share',{title},{text},{url}]]);"
             ))
         }
-        ("share", _) => return Err("Web share accepts title, text and url. Remove files.".into()),
+        ("share", _) => {
+            return Err(
+                "Web share accepts title, text, html and url. Remove files, or share them only \
+                 where the `canSharePictures` field of `exactPage()` is true. It is false on the web."
+                    .into(),
+            )
+        }
         ("copyText", _) => {
             return Err("`copyText(value)` needs the `clipboard.write` grant in app.json.".into())
         }
         ("preventDefault" | "stopPropagation", [])
-            if handler.is_some_and(|site| {
-                use exact_plan::EventKind as E;
-                crate::events::keyboard(site.event)
-                    || matches!(
-                        site.event,
-                        E::Contextmenu | E::Press | E::Pointerdown | E::Pointerup | E::Pointermove
-                    )
-            }) =>
+            if handler.is_some_and(|site| admits(site.event, name)) =>
         {
             return Ok(format!("browserCommands.push([()=>e.{name}()]);"));
         }
-        ("preventDefault", [])
-            if handler.is_some_and(|site| {
-                matches!(
-                    site.event,
-                    EventKind::Wheel | EventKind::Cancel | EventKind::Beforeunload
-                )
-            }) =>
-        {
-            return Ok("browserCommands.push([()=>e.preventDefault()]);".into());
+        // A timer can also run a component's callback, then without an event.
+        ("preventDefault" | "stopPropagation", []) if callback => {
+            return Ok(format!("browserCommands.push([()=>e?.{name}()]);"));
+        }
+        ("preventDefault" | "stopPropagation", []) if handler.is_none() => {
+            return Ok(";".into());
         }
         ("showPopover" | "togglePopover", [_, _]) | ("hidePopover", [_]) => {
             return Ok(target_command("popoverCommand"));
@@ -572,7 +716,7 @@ pub(crate) fn lower(
         _ => {}
     }
     let Some((_, tag)) = ROWS.iter().find(|(command, _)| *command == name) else {
-        return Err(format!("browser Command {name} needs its declared web lowering; use a supported browser command"));
+        return Err(unlowered(name));
     };
     let [argument] = args else {
         return Err(format!("browser Command {name} needs one target id"));
@@ -779,7 +923,7 @@ pub(crate) fn wire(
         }
     }
     if selection.focus {
-        script.push_str(&crate::focus::runtime(
+        let focus = crate::focus::runtime(
             development,
             selection.select_text,
             selection.reveal,
@@ -792,13 +936,17 @@ pub(crate) fn wire(
                 || selection.range
                 || selection.fields,
             plan.facts.mounted_refs,
-        )?);
+        )?;
+        script.push_str(&idref::field::read_authored(plan, &focus));
         if plan.facts.mounted_refs {
-            script.push_str(&crate::routes::select_template(
+            let references = crate::routes::select_template(
                 include_str!("mounted-references.js"),
                 "interest",
                 crate::tooltip::has_interest(plan),
-            ));
+            );
+            let names = idref::field::names(plan);
+            let references = crate::routes::select_template(&references, "form", names.is_some());
+            script.push_str(&references.replace("FIELD_NAMES", &names.unwrap_or_default()));
         }
         if selection.seek {
             script.push_str("const seekByKey=(()=>{");
@@ -807,11 +955,17 @@ pub(crate) fn wire(
             script.push_str("return seek;})();\n");
         }
         if selection.popover || selection.context {
-            let popover = crate::routes::select_template(
-                include_str!("popover.js"),
-                "context",
-                selection.context,
-            );
+            use crate::plan::{first_prop, first_style, literal_string};
+            use exact_kernel_style::{PropId, StyleId};
+            let selectable = selection.context
+                && plan.view_nodes().any(|(_, node)| {
+                    first_prop(plan, &node, PropId::ContextPopover).is_some()
+                        && first_style(plan, &node, StyleId::UserSelect)
+                            .is_some_and(|b| literal_string(plan, b.expr) == Some("text"))
+                });
+            let popover =
+                crate::routes::select_template(include_str!("popover.js"), "selection", selectable);
+            let popover = crate::routes::select_template(&popover, "context", selection.context);
             script.push_str(&if selection.context {
                 crate::events::compact_script(&popover)
             } else {
@@ -824,7 +978,8 @@ pub(crate) fn wire(
             selection.request_fullscreen,
             include_str!("request-fullscreen.js"),
         );
-        script.push_if(selection.element_command, "function elementCommand([method,id,...args],key){focusById(id,key,node=>{if(method==='showPicker'){if(node.type==='file')node.value='';node.showPicker?.()}else if(method==='scrollBy'||node.selectionStart!=null)node[method](...args)})}");
+        let command = crate::page_scroll::select(plan, "page", "function elementCommand([method,id,...args],key){focusById(id,key,node=>{/*page{*/if(method==='scrollBy'&&node.matches('$page')&&node.getClientRects().length)node=window;/*}else{*//*}page*/if(method==='showPicker'){if(node.type==='file')node.value='';node.showPicker?.()}else if(method==='scrollBy'||node.selectionStart!=null)node[method](...args)})}");
+        script.push_if(selection.element_command, command.as_str());
     }
     if popovers
         && plan
@@ -851,7 +1006,12 @@ pub(crate) fn wire(
         script.push_str(&format!("const hapticKinds={kinds};"));
         script.push_str(include_str!("haptic.js"));
     }
-    script.push_if(selection.blur, include_str!("blur-target.js"));
+    if selection.blur {
+        script.push_str(&idref::field::read_authored(
+            plan,
+            include_str!("blur-target.js"),
+        ));
+    }
     if command_queue || selection.queues_window(plan, data_module) {
         // The route splitter wraps a stable turn declaration to retry a missing view.
         if data_module {
@@ -862,6 +1022,8 @@ pub(crate) fn wire(
         if selection.locale {
             crate::texts::publish(plan, &mut turn)?;
         }
+        let kept = crate::routes::activated(plan, development) && scrolls_placed(plan);
+        let turn = crate::routes::select_template(&turn, "kept", kept);
         script.push_str(&crate::routes::select_template(
             &turn,
             "commit-blur",
@@ -1081,5 +1243,62 @@ mod tests {
         use crate as exact_static_web;
         include!("../tests/dialog_commands.rs");
         include!("../tests/modal_derive.rs");
+    }
+
+    #[test]
+    fn a_picture_is_shared_only_where_the_page_can_share_one() {
+        let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/viewport/app.contract");
+        let app = |action: &str| {
+            r##"type Page = { canSharePictures: bool, canShare: bool, platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  action send:
+    ACTION
+  view:
+    column:
+      text "12 reviewed" id="report"
+      button "Share" press=send
+"##
+            .replace("ACTION", action)
+        };
+        let findings = |action: &str| crate::check_source(&entry, &app(action));
+        let picture = "share(files=[\"#report\"])";
+        let text = "share(text=\"12 reviewed\")";
+        for action in [
+            format!(
+                "if page.canSharePictures:\n      {picture}\n    elif page.canShare:\n      {text}"
+            ),
+            format!("if !page.canSharePictures:\n      {text}\n    else:\n      {picture}"),
+            format!("if page.platform == \"ios\":\n      {picture}\n    else:\n      {text}"),
+            format!("if \"ios\" == page.platform:\n      {picture}"),
+            format!("if page.platform != \"web\":\n      if page.canShare:\n        {picture}"),
+            format!("if page.platform == \"web\":\n      {text}\n    else:\n      {picture}"),
+        ] {
+            let found = findings(&action);
+            assert!(found.is_empty(), "{action}\n{found:?}");
+            let plan = contract::compile(&app(&action)).unwrap();
+            let plan = crate::plan::Plan::new(&plan);
+            assert_eq!(selected(&plan).outbound, action.contains(text), "{action}");
+        }
+        for action in [
+            picture.to_owned(),
+            format!("if page.canSharePictures:\n      {text}\n    {picture}"),
+            format!("if page.canSharePictures:\n      {text}\n    else:\n      {picture}"),
+            format!("if page.canShare:\n      {picture}"),
+            format!("if page.platform == \"web\":\n      {picture}"),
+            format!("if page.platform != \"web\":\n      {text}\n    else:\n      {picture}"),
+            format!("if (page.canShare ? true : page.canSharePictures):\n      {picture}"),
+            format!("if (page.canShare || page.canSharePictures):\n      {picture}"),
+            format!("if (page.canShare && !page.canSharePictures):\n      {text}\n    else:\n      {picture}"),
+            format!("if !(page.canShare ? false : page.canSharePictures):\n      {picture}"),
+            format!("if (page.canShare ? \"ios\" : page.platform) == \"ios\":\n      {picture}"),
+        ] {
+            let found = findings(&action);
+            assert!(
+                matches!(&found[..], [one] if one.message.contains("`canSharePictures`")),
+                "{action}\n{found:?}"
+            );
+        }
     }
 }

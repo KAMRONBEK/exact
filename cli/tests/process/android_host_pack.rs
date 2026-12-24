@@ -242,9 +242,9 @@ fn refuses_unsupported_inputs_before_packaging() {
     for option in ["--store-input", "--expect"] {
         refuse(&[option, "input"], "store exports");
     }
+    refuse(&["--profile", "app-drop"], "--profile direct");
+    refuse(&["--release"], "omit --release");
     if cfg!(windows) {
-        refuse(&["--profile", "app-drop"], "direct profile");
-        refuse(&["--release"], "development build");
         std::fs::write(
             app.path().join("app.contract"),
             include_str!("../../../apps/hello/app.contract"),
@@ -262,7 +262,7 @@ fn refuses_unsupported_inputs_before_packaging() {
         std::fs::write(app.path().join("app.ts"), "").unwrap();
         refuse(&[], "TypeScript");
     } else {
-        refuse(&[], "Windows development build");
+        refuse(&[], "only on Windows");
     }
 }
 

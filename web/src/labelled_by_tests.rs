@@ -615,6 +615,39 @@ fn computed_ids_keep_the_caption() {
 }
 
 #[test]
+fn implicit_titles_follow_changes_and_yield_to_explicit_names() {
+    check(
+        r#"component App:
+  state on = false
+  action rename:
+    on = !on
+  view:
+    column:
+      text "External" id="title"
+      label:
+        text (on ? "Later" : "Reminders")
+        input type="checkbox" switch bind=on testId="auto"
+      label:
+        text "Title"
+        input aria-label="Direct" testId="direct"
+      label:
+        text "Frequency"
+        select aria-labelledby="title" aria-label="Other" testId="choice":
+          option "Daily"
+      button "Rename" press=rename testId="rename"
+"#,
+        &[
+            ("auto", "Reminders"),
+            ("direct", "Direct"),
+            ("choice", "External"),
+        ],
+        "rename",
+        &[("auto", "Later")],
+        Labels(&["Direct", "Other"], &["title"]),
+    );
+}
+
+#[test]
 fn ordinary_settings_keep_direct_and_indirect_names() {
     check(
         r#"component App:
@@ -884,6 +917,19 @@ fn shared_labels_cannot_overlap_a_light_dom_mount_prefix() {
     }
 }
 
+/// The document prints the first rows of a virtual list. The rest take their ids when they mount.
+#[test]
+fn a_row_of_a_virtual_list_cannot_take_a_component_label() {
+    let rows = |last: &str| {
+        let keys: String = (0..60).map(|i| format!("\"{i}\", ")).collect();
+        let list = format!("      list virtualized=true height=200 estimated-item-height=20:\n        for k in [{keys}\"{last}\"] key=k:\n          text \"Row\" height=20 id=`${{k}}-label`\n");
+        entries(&list, FIELD)
+    };
+    refused(&rows("a"), "declared more than once");
+    let (_temp, request) = fixture(&rows("z"));
+    prepare(&request).unwrap();
+}
+
 #[test]
 fn a_changing_key_cannot_take_a_component_label() {
     let source = form(
@@ -1008,4 +1054,62 @@ fn edits_collapse_words_and_restore_the_control_label() {
         &[("target", "Save")],
         Labels(&[], &["label"]),
     );
+}
+
+#[test]
+fn empty_explicit_names_restore_the_implicit_title() {
+    let source = form(
+        r#"text (on ? "" : "External") id="title"
+      label:
+        text "Frequency"
+        input aria-labelledby="title" testId="reference"
+      label:
+        text "Direct"
+        input aria-labelledby="title" aria-label="  Fallback  " testId="both"
+      label:
+        text "Reminders"
+        input aria-label=(on ? "  " : "Daily") testId="blank"
+      button "Clear" press=flip testId="clear""#,
+    );
+    let (_temp, build) = fixture(&source);
+    apple(
+        &build.app.join("app.contract"),
+        &[
+            ("reference", "External"),
+            ("both", "External"),
+            ("blank", "Daily"),
+        ],
+        "clear",
+        &[
+            ("reference", "Frequency"),
+            ("both", "Fallback"),
+            ("blank", "Reminders"),
+        ],
+    );
+}
+
+#[test]
+fn label_runs_name_the_enclosed_field() {
+    for (title, sibling) in [
+        ("text:\n          text \"Reminders\"", ""),
+        ("Title()", ""),
+        ("row:\n          Title()", "\n      Title()"),
+    ] {
+        let source = form(&format!(
+            r#"label:
+        {title}
+        input testId="field"{sibling}
+
+component Title:
+  view:
+    text "Reminders""#
+        ));
+        check(
+            &source,
+            &[("field", "Reminders")],
+            "",
+            &[],
+            Labels(&[], &[]),
+        );
+    }
 }

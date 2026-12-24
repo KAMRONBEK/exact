@@ -3,7 +3,7 @@
 use super::SwiftSource;
 use crate::build::SwiftFiles;
 use crate::selection;
-use exact_core_plan::BindingKey;
+use exact_core_plan::{AdmissionHost, BindingKey};
 use std::fmt::Write;
 use std::path::PathBuf;
 
@@ -79,6 +79,23 @@ pub(super) fn emit_initial_detent_hook(
 }
 
 pub(super) fn emit_sheet_options(out: &mut String, hooks: &super::SwiftHooks) {
+    if hooks.live_routes()
+        || hooks.window_host && hooks.route_sheet_sizes.iter().any(|s| s.2.is_some())
+    {
+        out.push_str(
+            r#"@MainActor func updateFormSheetHeights(_ view: SessionView) {
+  let height = view.bounds.height
+  guard height > 0 else { return }
+  for nav in view.modals.navigation.values where nav.modalPresentationStyle == .formSheet {
+    let size = nav.preferredContentSize
+    if size.width > 0 && size.height != height {
+      nav.preferredContentSize.height = height
+    }
+  }
+}
+"#,
+        );
+    }
     if hooks.selected_stop && !hooks.live_routes() {
         out.push_str(r#"@MainActor func requestedSheetStop(_ view: SessionView, _ root: ExactSceneEntry) -> UISheetPresentationController.Detent.Identifier? {
   guard let row: ExactSceneChrome = view.snapshot?.row(root.node, .chrome), row.selected_detent > 0 else { return nil }
@@ -228,8 +245,9 @@ impl super::SwiftHooks {
         let root = crate::root();
         if self.window_host {
             sources.group("swift", &["Navigation", "ModalPresent"]);
+            sources.swift(self.back_history, "swift/HistoryPop");
             sources.swift(!self.account_view, "swift/WindowHost");
-            sources.swift(self.route_split, "swift/SplitHost");
+            sources.swift(self.route_split, "panes/SplitHost");
         }
         sources.swift(
             self.window_split_acceptance,
@@ -433,6 +451,7 @@ pub(crate) struct OwnerPolicy {
     pub reorder_credit: bool,
     pub section_reorder: bool,
     pub element_scroll: bool,
+    pub smooth_end: bool,
     pub scroll_policy: bool,
     pub scroll_content_inset: bool,
     pub view_margins: bool,
@@ -556,6 +575,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         reorder_credit: insets.scroll_credit && has(PropId::ReorderFor),
         section_reorder: exact_core_plan::lists::uses_section_reorder(plan),
         element_scroll: exact_core_link::plan_uses_element_scroll(plan),
+        smooth_end: selection::smooth_end_reveal(plan),
         keep_height: owner_keyboard
             || (insets.routed && keyboard_reader)
             || matches!(widget, Some("overlays-content" | "resizes-visual")),
@@ -584,7 +604,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         hooks.window_host && (policy.controller_margins || reloaded_margins) => [include_str!("../../../swift/ControllerMargins.swift")];
         policy.view_margins || reloaded_margins => [include_str!("../../../swift/ViewMargins.swift")];
         policy.view_geometry && !hooks.canvas => [include_str!("../../../swift/ViewGeometry.swift")];
-        policy.keyboard_tracking => [include_str!("../../../swift/KeyboardEdges.swift")];
+        policy.keyboard_tracking => [include_str!("../../../keyboard/KeyboardEdges.swift")];
         policy.keyboard_guide => [
             r#"@MainActor func followsKeyboardGuide(_ screen: ScreenController) -> Bool { true }
 @MainActor func readKeyboardGuide(_ view: UIView, _ band: inout ExactNativeBand) {
@@ -648,8 +668,8 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         ] else "@inline(__always) func bindLinkDestination(_ host: SessionView, _ view: UIView) {}\n";
         hooks.hrefs && hooks.spring_links => [include_str!("../../../swift/SpringLinks.swift")]
             else "@inline(__always) func bindSpringLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n";
-        arranged || detail => [include_str!("../../../swift/ContentPane.swift")];
-        arranged || route_bar => [include_str!("../../../swift/ArrangementBar.swift")];
+        arranged || detail => [include_str!("../../../panes/ContentPane.swift")];
+        arranged || route_bar => [include_str!("../../../panes/ArrangementBar.swift")];
         hooks.window_host && (policy.chain || policy.reloadable) => [r#"// UIKit can change the stack's own safe area without moving the visible page.
 class RouteStack: UINavigationController {
   override func viewSafeAreaInsetsDidChange() {
@@ -661,10 +681,10 @@ class RouteStack: UINavigationController {
   }
 }
 "#] else "typealias RouteStack = UINavigationController\n";
-        route_bar => [include_str!("../../../swift/RouteBar.swift")]
+        route_bar => [include_str!("../../../panes/RouteBar.swift")]
             else "typealias WindowScreen = LaunchScreen\n";
         policy.edge_bar && hooks.window_host && hooks.scroll => [include_str!("../../../swift/ScrollEdgeBar.swift")];
-        arranged => [include_str!("../../../swift/ArrangementHost.swift")];
+        arranged => [include_str!("../../../panes/ArrangementHost.swift")];
     }
     let owner = policy.reports_owners();
     let live_only = policy.reloadable && !policy.enabled;
@@ -897,7 +917,7 @@ impl super::SwiftHooks {
             sources.push(crate::root().join("apple/swift/ChromeBadge.swift"));
             sources.swift(
                 self.owner.inspector && self.window_host,
-                "swift/InspectorPaint",
+                "panes/InspectorPaint",
             );
         }
     }
@@ -914,7 +934,7 @@ impl super::SwiftHooks {
             && self.button
             && self.button_face
             && (reloadable || selection::prominent_header_button(plan));
-        self.chrome_readouts = chrome && (reloadable || selection::status_role(plan));
+        self.chrome_readouts = chrome && (reloadable || selection::has_role(plan, &["status"]));
         sources.swift(self.chrome_readouts, "swift/ChromeReadout");
     }
 
@@ -937,12 +957,16 @@ impl super::SwiftHooks {
             self.appearance && (dynamic || exact_core_plan::presentation::has_grouped_rows(plan));
         sources.swift(self.pinned_headers, "list-placement/SectionPinning");
         sources.swift(self.pinned_headers, "swift/SectionHeaders");
+        self.swipe_actions =
+            self.snap && (dynamic || exact_core_plan::presentation::has_swipe_groups(plan));
+        sources.swift(self.swipe_actions, "list-placement/SwipeRow");
+        sources.swift(self.swipe_actions, "swift/SwipeActions");
         if self.grouped_rows {
             sources.push(crate::root().join("apple/swift/GroupedLines.swift"));
             self.delete_rows =
                 self.snap && (dynamic || exact_core_plan::presentation::has_grouped_delete(plan));
             sources.swift(self.delete_rows, "swift/DeleteDismissal");
-            sources.swift(self.sidebar_lists(), "swift/SidebarList");
+            sources.swift(self.sidebar_lists(), "panes/SidebarList");
         }
     }
 
@@ -1005,6 +1029,7 @@ public func exactUIKitGroupedInsets(
         let mut base = scroll;
         for (name, selected) in [
             ("DeleteScroll", self.delete_rows),
+            ("SwipeScroll", self.swipe_actions),
             ("SectionScroll", self.pinned_headers),
         ] {
             if selected {
@@ -1124,9 +1149,10 @@ pub(crate) fn attach_effect_hosts(
 ) {
     let enabled = |uses: fn(&exact_plan::Plan) -> bool| !canvas && (reloadable || uses(plan));
     if enabled(exact_core_plan::uses_text_selection) {
-        if reloadable || exact_core_plan::uses_selectable_paragraph(plan) {
+        if reloadable || exact_core_plan::uses_selectable_paragraph(plan, AdmissionHost::UIKit) {
             sources.swift(hooks.tier2_text, "selection/MeasuredParagraph");
-            let links = reloadable || exact_core_plan::presentation::uses_paragraph_links(plan);
+            let links = reloadable
+                || exact_core_plan::presentation::uses_paragraph_links(plan, AdmissionHost::UIKit);
             let file = super::swift(links, "ParagraphLinks", "NoParagraphLinks");
             sources.group(
                 "selection",

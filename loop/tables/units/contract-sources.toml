@@ -1,0 +1,24 @@
+check = "cargo test --locked -p contract --test it button_migration::every_app_and_corpus_compiles_and_the_button_migration_is_complete"
+measured_ms = 1874
+budget_ms = 3800
+readings_ms = [1131, 1198, 1251, 1874, 1275]
+
+gate = true
+paths = [
+  "apps",
+  "contract/corpus",
+  "contract/analyze/src",
+  "contract/cli/src",
+  "contract/lib",
+  "contract/lower",
+  "contract/syntax/src",
+  "contract/types/src",
+  "contract/cli/tests/it/ahead.rs",
+  "contract/cli/tests/it/button_migration.rs",
+  "contract/cli/tests/it/fmt.rs",
+  "contract/tests/origin_collections.rs",
+  "kernel/tables/schema.json",
+  "modules/registry/declarations",
+  "tools/browser/app.schema.json",
+]
+reason = "Compile every app and corpus file, and refuse a styled default button that does not name its appearance."

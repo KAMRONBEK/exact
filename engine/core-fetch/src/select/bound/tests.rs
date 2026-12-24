@@ -710,6 +710,20 @@ fn field_defaults_match_explicit_values_in_both_collection_readers() {
 }
 
 #[test]
+fn field_defaults_fill_none_and_an_empty_list() {
+    let p = source(
+        "type Row = { note: string? = none, tags: string[] = [] }",
+        "Row[]",
+        "",
+    );
+    let row = Value::record(vec![Value::NONE, Value::list(Vec::new())]);
+    for body in ["[{}]", r#"[{"note":null,"tags":[]}]"#] {
+        let expected = Some(Value::list(vec![row.clone()]));
+        assert_eq!(both(&p, body), (expected.clone(), expected), "{body}");
+    }
+}
+
+#[test]
 fn field_defaults_keep_number_spellings_and_string_values() {
     let p = source(
         r#"type Row = { title: string = "x", count: number? = -12.50, key: number = 1e3 }"#,

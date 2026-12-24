@@ -159,7 +159,7 @@ internal fun projectMediaGeometry(
             m.mapRectBounds(0f, 0f, p.shownWidth, pH, bounds)
             m.preTranslate(-p.scrollX, -scene.shownScrollY(p))
         } else if (p.clipEnabled) {
-            m.mapRectBounds(p.clipX, p.clipY, p.clipX + p.clipW, p.clipY + p.clipH, bounds)
+            m.mapRectBounds(p.clipX, p.clipY, p.clipX + p.shownClipW, p.clipY + p.shownClipH, bounds)
         } else {
             continue
         }
@@ -180,8 +180,8 @@ internal fun projectMediaGeometry(
         val scroll = node.isScrollable
         val x = if (scroll) node.scrollX else node.clipX
         val y = if (scroll) scene.shownScrollY(node) else node.clipY
-        val w = if (scroll) node.shownWidth else node.clipW
-        val h = if (scroll) effH else node.clipH
+        val w = if (scroll) node.shownWidth else node.shownClipW
+        val h = if (scroll) effH else node.shownClipH
         if (scroll) m.preTranslate(-x, -y)
         localClipL = max(0f, x)
         localClipT = max(0f, y)

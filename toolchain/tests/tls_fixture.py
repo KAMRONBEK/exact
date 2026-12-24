@@ -2,8 +2,8 @@
 import ssl
 import subprocess
 
-# Binding port zero allocates a different port, so the real downloader cannot connect here.
-REFUSED_ORIGIN = "https://127.0.0.1:0"
+# No service listens on TCP port 1, and only an administrator can start one there.
+REFUSED_ORIGIN = "https://127.0.0.1:1"
 
 
 def configure_tls(server, root):

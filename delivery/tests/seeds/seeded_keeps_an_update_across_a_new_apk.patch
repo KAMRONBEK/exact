@@ -1,0 +1,11 @@
+--- a/delivery/src/store.rs
++++ b/delivery/src/store.rs
+@@ -695,7 +695,7 @@
+         }
+         let selected = before.active.is_some() || before.healthy.is_some();
+         let host = crate::feature_host(&self.envelope);
+-        if !selected || host.is_some_and(|host| host.starts_embedded) {
++        if !selected || host.is_some_and(|host| host.starts_embedded && false) {
+             let mut boot = BootRecord {
+                 binary: self.binary,
+                 ..before

@@ -477,6 +477,63 @@ fn css_numbers_require_a_digit_after_the_decimal_point() {
 }
 
 #[test]
+fn transform_functions_take_one_value_between_commas() {
+    let compile = |v: &str| {
+        let src = format!("component App:\n  view:\n    column transform=\"{v}\"\n");
+        lower_all_with_design(&src, None)
+    };
+    let comma = "a comma between arguments";
+    for (invalid, remedy) in [
+        ("translate(10px 5px)", comma),
+        ("translate(, 5px)", comma),
+        ("translate(5px,)", comma),
+        ("translate(5px,, 6px)", comma),
+        ("translate(5px, 6px 7px)", comma),
+        ("translate(10px,\u{a0}5px)", comma),
+        ("translateX(5px 6px)", "takes one length"),
+        ("translateY(5px 6px)", "takes one length"),
+        ("translateX(5px, 6px)", "takes one length"),
+        ("rotate(x 45deg)", "takes one angle"),
+        ("rotateZ(z 45deg)", "takes one angle"),
+        ("scale(2,)", comma),
+    ] {
+        let errors = compile(invalid)
+            .err()
+            .unwrap_or_else(|| panic!("accepted {invalid:?}"));
+        let error = &errors[0];
+        assert_eq!(error.id, "lower-attr-tag");
+        assert!(error.message.contains(remedy), "{invalid:?}: {error:?}");
+    }
+    let spaced = compile("translate( 10px ,\t5px ) rotate( 45deg ) scale( 2 )").unwrap();
+    let compact = compile("translate(10px,5px) rotate(45deg) scale(2)").unwrap();
+    assert_eq!(spaced.0.encode(), compact.0.encode());
+}
+
+#[test]
+fn a_keyframe_attribute_sets_only_its_own_property() {
+    let compile = |name: &str, v: &str| {
+        let src = format!(
+            "keyframes pop\n  to {name}=\"{v}\"\n\ncomponent App:\n  view:\n    column animation=\"pop 1s\"\n"
+        );
+        lower_all_with_design(&src, None)
+    };
+    for (invalid, end) in [
+        ("red;", ';'),
+        ("red; opacity: 0", ';'),
+        ("red; -exact-tint-color: blue", ';'),
+        ("red}50%{opacity:0", '}'),
+    ] {
+        let errors = compile("color", invalid).expect_err(invalid);
+        assert_eq!(errors[0].id, "lower-keyframes", "{invalid}: {errors:?}");
+        let why = format!("an attribute holds one value, with no `{end}`");
+        assert!(errors[0].message.contains(&why), "{invalid}: {errors:?}");
+    }
+    assert!(compile("color", "red{").is_err());
+    compile("color", "red").unwrap();
+    compile("font-variation-settings", "'A{BC' 25").unwrap();
+}
+
+#[test]
 fn transition_and_range_accept_disabled_and_step_timing() {
     lower_all_with_design(
         "component App:\n  view:\n    column transition=\"none 1s\" animation-range=\"50% 50%\"\n",
@@ -994,4 +1051,17 @@ fn additional_safe_area_takes_signed_literal_edges_without_mixing_padding() {
     ] {
         assert!(lower(invalid).is_err(), "{invalid}");
     }
+}
+
+#[test]
+fn a_geometry_attribute_is_a_css_number() {
+    let compile = |cx: &str| {
+        lower_all_with_design(
+            &format!("component App:\n  view:\n    svg width=20 height=20:\n      circle cx=\"{cx}\" r=3\n"),
+            None,
+        )
+    };
+    compile("5").unwrap();
+    compile("5.5").unwrap();
+    assert!(compile("5.").is_err());
 }

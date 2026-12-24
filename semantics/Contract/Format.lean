@@ -141,12 +141,12 @@ zeros dropped down to `min` (`decimal` keeps at most three, `currency` its
 code's exactly, `percent` none), the integer part grouped by threes, a
 negative value (zero too) signed before the symbol, and a symbol that ends
 in a letter set apart by a no-break space; `""` for a non-finite value.
-`none` for a style or code the compiler would have refused. A `decimal`
+`none` for a style or code the compiler would have refused. A `decimal` or `percent`
 given `digits` keeps exactly that many fraction digits. -/
 def styled (n : F64) (style code : String) (digits : Option Nat := .none) : Option String :=
   let spec : Option (String × Nat × Nat × Nat) :=
     if style = "decimal" then .some (digits.elim ("", 0, 3, 0) fun d => ("", d, d, 0))
-    else if style = "percent" then .some ("", 0, 0, 2)
+    else if style = "percent" then .some ("", digits.getD 0, digits.getD 0, 2)
     else if style = "currency" then
       (currencies.find? (·.1 == code)).map fun (_, sym, d) => (sym, d, d, 0)
     else .none
@@ -176,16 +176,9 @@ def wallMs (epoch offset : F64) : Option F64 :=
 The offset is still bounded as for timestamps, and years are 1–9999. -/
 def dayKeyWall (key : String) (offset : F64) : Option F64 := do
   let _ ← wallMs 0 offset
-  let (year, month, day) ← Str.isoDate key
-  if year = 0 then .none
-  else
-    let year := year - (if month ≤ 2 then 1 else 0)
-    let era := year / 400
-    let yoe := year - era * 400
-    let month := if month > 2 then month - 3 else month + 9
-    let doy := (153 * month + 2) / 5 + day - 1
-    let days := era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy
-    return (F64.ofNat days - 719468) * 86400000
+  let date ← Str.isoDate key
+  if date.1 = 0 then .none
+  else return (F64.ofNat (Str.dayNumber date) - F64.ofNat (Str.dayNumber (1970, 1, 1))) * 86400000
 
 /-- Rust's `f64::rem_euclid`. -/
 def remEuclid (a b : F64) : F64 :=
@@ -248,6 +241,21 @@ def formatMonthDay (epoch offset : F64) : String :=
     let (_, month, day) := civil (floorInt (wall / 86400000))
     String.ofList ((months.getD (month - 1) "").toList.take 3) ++ " " ++ toString day
 
+def dayKey (year month day : Nat) : String :=
+  let pad (n w : Nat) : String := let s := toString n; String.ofList (zeros (w - s.length)) ++ s
+  pad year 4 ++ "-" ++ pad month 2 ++ "-" ++ pad day 2
+
+/-- Add a whole number of calendar periods in years 0000 through 9999. -/
+def calendarAdd (key : String) (n : F64) (unit : String) : Option String := do
+  let date ← Str.isoDate key
+  if !n.isFinite || n != n.floor then .none
+  else
+    let count := floorInt n
+    let (year, month, day) := if unit = "days" then
+        civil ((Str.dayNumber date : Int) - Str.dayNumber (1970, 1, 1) + count)
+      else Str.addMonths date (if unit = "years" then count * 12 else count)
+    if year < 0 ∨ year > 9999 then .none else return dayKey year.toNat month day
+
 /-- `formatDate(epochMs, utcOffset, "iso")`: `YYYY-MM-DD`, the date part of
 `toISOString` at that wall time (LLP 1102 §3.4), `""` when invalid. Years
 are 1–9999 (`wallMs`), so four digits. -/
@@ -256,8 +264,7 @@ def formatIsoDate (epoch offset : F64) : String :=
   | .none => ""
   | .some wall =>
     let (year, month, day) := civil (floorInt (wall / 86400000))
-    let pad (n w : Nat) : String := let s := toString n; String.ofList (zeros (w - s.length)) ++ s
-    pad year.toNat 4 ++ "-" ++ pad month 2 ++ "-" ++ pad day 2
+    dayKey year.toNat month day
 
 def weekdays : List String :=
   ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
@@ -434,7 +441,7 @@ def styledIn (r : Record) (n : F64) (style code : String) (digits : Option Nat :
       .some (digits.elim (fieldOf r 4, "", own, 0, 3, 0) fun d => (fieldOf r 4, "", own, d, d, 0))
     else if style = "percent" then
       match itemsOf (fieldOf r 5) with
-      | [_, _, dec, grp, grouping] => .some (fieldOf r 5, "", (dec, grp, grouping), 0, 0, 2)
+      | [_, _, dec, grp, grouping] => .some (fieldOf r 5, "", (dec, grp, grouping), digits.getD 0, digits.getD 0, 2)
       | _ => .none
     else if style = "currency" then
       match currencies.findIdx? (·.1 == code), currencies.find? (·.1 == code) with

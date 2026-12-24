@@ -34,6 +34,7 @@ pub(crate) fn publish(plan: &Plan, page: &mut Page) {
     let source = select_template(&source, "follow", settings.follow_on_resize);
     let source = select_template(&source, "center", settings.pointer_center_max_width > 0);
     let source = source
+        .replace("/*apple*/false", crate::shortcuts::APPLE)
         .replace(
             "/*focus*/180",
             &settings.focus_delay_ms.unwrap_or(180).to_string(),
@@ -46,9 +47,5 @@ pub(crate) fn publish(plan: &Plan, page: &mut Page) {
             "/*centerWidth*/0",
             &settings.pointer_center_max_width.to_string(),
         );
-    page.html.push_str("<script>");
-    page.html
-        .push_str(&source.replace("/*inset*/0", &settings.viewport_inset.to_string()));
-    page.html.push_str("</script>");
-    page.has_inline_script = true;
+    page.run_once(&source.replace("/*inset*/0", &settings.viewport_inset.to_string()));
 }

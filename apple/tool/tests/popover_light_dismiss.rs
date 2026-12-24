@@ -280,6 +280,7 @@ final class SessionView: UIView {
 }
 
 extension DialogHost {
+  func installDefault(_ part: ExactSceneDialogPart, _ action: UIAlertAction, on alert: UIAlertController) {}
   func allowsRetiredAlertHandler() -> Bool { false }
   func auditDialogDetached(_ host: SessionView) {}
   func auditDialogInnerCover(_ content: SceneContent) {}
@@ -700,8 +701,8 @@ fn popover_light_dismissal_and_w1_negative_controls() -> exact_apple_tool::Resul
         ),
         (
             "any_closedby",
-            "enabled ? configuredSheet?.containerView : nil",
-            "configuredSheet?.containerView",
+            "enabled ? backdrop : nil",
+            "backdrop",
             "a closedby=closerequest pageSheet must not watch outside taps",
         ),
         (

@@ -8,32 +8,18 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::{env, fs, path::Path};
 
-const WORKLOADS: &[(&str, &str)] = &[
-    (
-        "viem",
-        r#"import { keccak256, toHex } from "viem";
-export function run(n: string) { return keccak256(toHex(n)); }"#,
-    ),
-    (
-        "viem-esm",
-        r#"import { keccak256, toHex } from "./leaves.js";
-export function run(n: string) { return keccak256(toHex(n)); }"#,
-    ),
-    (
-        "@noble/hashes",
-        r#"import { sha256 } from "@noble/hashes/sha256";
-export function run(n: string) { return sha256(n).at(0) ?? 0; }"#,
-    ),
-    (
-        "@noble/curves",
-        r#"import { secp256k1 } from "@noble/curves/secp256k1";
-export function run(n: string) { return secp256k1.getPublicKey(n).length; }"#,
-    ),
-    (
-        "zod",
-        r#"import { z } from "zod";
-export function run(n: string) { return z.object({name: z.string()}).parse({name:n}).name; }"#,
-    ),
+#[derive(serde::Deserialize)]
+struct Entry {
+    name: String,
+    source: String,
+    leaves: Option<String>,
+    types: Option<String>,
+    input: String,
+    answer: serde_json::Value,
+    first: String,
+}
+
+const CONTROLS: &[(&str, &str)] = &[
     (
         "fuse.js",
         r#"import Fuse from "fuse.js";
@@ -59,8 +45,24 @@ fn release_refusals() {
     let mut ledger = String::from(
         "workload\tcause\tfallback on denial\tcount\tsource\tmapped line@bundle line:byte (Node uses source line:column)\n",
     );
-    for &(name, source) in WORKLOADS {
-        ledger.push_str(&release(&tools, Path::new(&deps), name, source));
+    let entries: Vec<Entry> = bun(
+        Path::new(env!("CARGO_MANIFEST_DIR")),
+        r#"import matrix from "../ibex/sdk-matrix/matrix.toml";
+           console.log(JSON.stringify(matrix.release));"#,
+        "",
+    );
+    let deps = Path::new(&deps);
+    for entry in &entries {
+        ledger.push_str(&release(
+            &tools,
+            deps,
+            &entry.name,
+            &entry.source,
+            Some(entry),
+        ));
+    }
+    for &(name, source) in CONTROLS {
+        ledger.push_str(&release(&tools, deps, name, source, None));
     }
     let expected = include_str!("../../ibex/sdk-matrix/refusals.tsv");
     assert!(
@@ -69,25 +71,17 @@ fn release_refusals() {
     );
 }
 
-fn release(tools: &Tools, deps: &Path, name: &str, source: &str) -> String {
+fn release(tools: &Tools, deps: &Path, name: &str, source: &str, entry: Option<&Entry>) -> String {
     let app = tempfile::tempdir().unwrap();
     fs::write(app.path().join("app.ts"), source).unwrap();
-    if name == "viem-esm" {
-        // The public import stops before admission. Use the installed ESM files
-        // with the package's public types to isolate the two utilities.
-        fs::write(
-            app.path().join("leaves.js"),
-            r#"
-export { toHex } from "./node_modules/viem/_esm/utils/encoding/toHex.js";
-export { keccak256 } from "./node_modules/viem/_esm/utils/hash/keccak256.js";
-"#,
-        )
-        .unwrap();
-        fs::write(
-            app.path().join("leaves.d.ts"),
-            r#"export { toHex, keccak256 } from "viem";"#,
-        )
-        .unwrap();
+    if let Some(Entry {
+        leaves: Some(js),
+        types: Some(types),
+        ..
+    }) = entry
+    {
+        fs::write(app.path().join("leaves.js"), js).unwrap();
+        fs::write(app.path().join("leaves.d.ts"), types).unwrap();
     }
     let req = BuildRequest {
         app_dir: app.path(),
@@ -103,6 +97,9 @@ export { keccak256 } from "./node_modules/viem/_esm/utils/hash/keccak256.js";
         if !cmd.get_args().any(|a| a == "--bundle") {
             return cmd.output();
         }
+        if let Some(case) = entry {
+            reference(cmd.get_current_dir().unwrap(), case);
+        }
         // Only change the diagnostic limit. Read the temporary output before
         // the release builder reports its first refusal and drops the stage.
         let result = cmd.arg("--log-limit=0").output()?;
@@ -113,6 +110,9 @@ export { keccak256 } from "./node_modules/viem/_esm/utils/hash/keccak256.js";
             let meta = crate::checked_metafile(stage).unwrap();
             let inputs = meta.inputs.keys().map(String::as_str).collect::<Vec<_>>();
             let digest = crate::sha256_hex(raw.as_bytes());
+            if let (Some(_), Some(dir)) = (entry, env::var_os("SDK_RELEASE_BUNDLES")) {
+                fs::write(Path::new(&dir).join(format!("{digest}.mjs")), &raw)?;
+            }
             let sites = census(name, &raw, &map, &inputs);
             rows.set(format!("# {name} sha256 {digest}\n{sites}"))
                 .unwrap();
@@ -120,6 +120,9 @@ export { keccak256 } from "./node_modules/viem/_esm/utils/hash/keccak256.js";
         Ok(result)
     })
     .unwrap_err();
+    if let Some(case) = entry {
+        assert!(err.message.contains(&case.first), "{name}: {err}");
+    }
     if name == "viem" {
         assert_eq!(err.code, "contract-ts-bundle", "{err}");
         node_errors(&err.message)
@@ -127,6 +130,37 @@ export { keccak256 } from "./node_modules/viem/_esm/utils/hash/keccak256.js";
         assert_eq!(err.code, "contract-ts-admission", "{name}: {err}");
         rows.into_inner().unwrap()
     }
+}
+
+// Run the same staged entry independently of native admission. Never
+// supply the reference transport to the release builder or the carrier.
+fn reference(stage: &Path, case: &Entry) {
+    let code = r#"
+        globalThis.fetch = async (url, {body}) => {
+            const {id, method} = JSON.parse(body);
+            if (method !== 'eth_chainId' || url !== process.env.INPUT) throw Error(method);
+            return Response.json({jsonrpc:'2.0', id, result:'0x1'});
+        };
+        const {run} = await import('./app.ts');
+        console.log(JSON.stringify(await run(process.env.INPUT)));
+    "#;
+    let answer: serde_json::Value = bun(stage, code, &case.input);
+    assert_eq!(answer, case.answer, "{}", case.name);
+}
+
+fn bun<T: serde::de::DeserializeOwned>(dir: &Path, code: &str, input: &str) -> T {
+    let out = std::process::Command::new("bun")
+        .args(["--eval", code])
+        .env("INPUT", input)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).unwrap()
 }
 
 fn node_errors(message: &str) -> String {
@@ -206,9 +240,6 @@ fn fallback(symbol: &str, path: &str) -> &'static str {
         ("Function", "zod/v4/core/util.js") => "yes, allowsEval catches the probe",
         ("Function", "zod/v4/core/doc.js") => "yes, allowsEval gates fast parsing",
         ("Function", "zod/v4/core/compile.js") => "default compile falls back, strict rethrows",
-        ("crypto", "@noble/hashes/esm/crypto.js") => "n/a, local binding shadows crypto",
-        ("globalThis.crypto", _) => "no, presence check only",
-        (".constructor", "@noble/hashes/esm/utils.js") => "no, isView check only",
         (".constructor", "date-fns/constructFrom.js") => "no, instanceof Date only",
         ("[<dynamic>]", "date-fns/constructFrom.js") => "no, symbol presence only",
         ("[<dynamic>]", "viem/_esm/utils/encoding/toBytes.js") => "no, range check only",

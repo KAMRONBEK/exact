@@ -85,6 +85,7 @@ pub struct Server {
     mode_css: BTreeMap<(String, usize), String>,
     pointer: crate::viewport_pointer::Sheet,
     paired: bool,
+    page_scroll: crate::page_scroll::Facts,
 }
 
 /// Compile, admit and project the ordinary release once. Serve its files alongside this renderer.
@@ -177,6 +178,7 @@ impl Server {
             mode_css: shared.control_mode_css.clone(),
             pointer: census.pointer.clone(),
             paired: shared.control_paired_paint,
+            page_scroll: crate::page_scroll::facts(plan),
         })
     }
 
@@ -230,6 +232,7 @@ impl Server {
 
     fn document(&self, settled: &exact_core_engine::DevStyleSnapshot) -> Result<Answer, Answer> {
         let mut source = Plan::new(settled.plan());
+        let _ = source.facts.view.page_scroll.set(self.page_scroll);
         source.facts.asset_dims = self.asset_dims.clone();
         source.facts.asset_urls = self.asset_urls.clone();
         source.facts.route_options = self.options.clone();
@@ -369,6 +372,9 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str) -> Policy {
     selected.facts.route_arms = Some(crate::regions::selection(plan, &runner));
     if crate::tx_opt::has_cold_interactive_handlers(&selected) {
         return Policy::Refuse("Serve the published shell for a page with event handlers".into());
+    }
+    if crate::page_scroll::offset(&selected) {
+        return Policy::Shell;
     }
     Policy::Render(inputs)
 }

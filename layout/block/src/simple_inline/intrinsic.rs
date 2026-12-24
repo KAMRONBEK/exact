@@ -86,10 +86,14 @@ pub(super) fn try_answer_cold_block_intrinsic(
     for &ch in kids {
         let cinfo = tree.node_info(ch);
         let cs = cinfo.style;
+        // A box that is not made has no position either.
+        if cs.display == Display::Contents {
+            return None;
+        }
         if cs.display == Display::None || positioned(cs) {
             continue;
         }
-        if cs.display == Display::Contents
+        if cs.block.is_some()
             || is_inline(cs)
             || cs.float != FloatSide::None
             || cs.writing != Writing::default()
@@ -175,7 +179,7 @@ pub(super) fn try_answer_cold_block_intrinsic(
                         return None;
                     }
                     let qk = QuestionKind::Intrinsic(child_inp);
-                    match cold.try_answer(solver, &qk, &ctx.cold_child(ch), None, budget)? {
+                    match cold.try_answer(solver, &qk, &ctx.cold_child(ch), None, depth, budget)? {
                         Ok(FrameAnswer::Intrinsic(v)) => v,
                         _ => return None,
                     }

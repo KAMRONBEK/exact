@@ -15,6 +15,7 @@ paths = [
   "web/src/markup-row.rs",
   "web/src/build_record.rs",
   "web/src/url_inputs.rs",
+  "web/sdui/src/node.rs",
   "web/tests/static_data_pages.rs",
   "web/serve/static-publication.mjs",
   "web/tests/routes",
@@ -27,7 +28,9 @@ paths = [
   "modules/packages",
   "modules/web",
   "plan/tables/format.json",
+  "plan/tests/support/digests.rs",
   "semantics/corpus/timers/reconnect.contract",
+  "semantics/corpus/text/calendar-add.contract",
   "semantics/corpus/views/labelled-controls.contract",
 ]
 

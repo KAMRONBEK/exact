@@ -65,6 +65,26 @@ On Android, `filled` and `bordered-prominent` use the accent with a contrasting 
 
 The web accepts `buttonStyle` and ignores it, and Linux refuses it. A `buttonStyle` with a `background-color` is refused on every host (`lower-button-style`).
 
+## Text fields
+
+An `input` or `textarea` uses the host's default appearance until you give it a background, a border or a corner radius. The web, macOS, Android, Linux and Windows draw a box or a fill. iOS draws nothing around the text, like a new [`UITextField`](https://developer.apple.com/documentation/uikit/uitextfield/borderstyle-swift.property), so an empty field needs a `placeholder` or something that shows where it is.
+
+```contract
+component App:
+  state name = ""
+  state code = ""
+  action typeName(v: string):
+    name = v
+  action typeCode(v: string):
+    code = v
+  view:
+    column gap=12 padding=16:
+      input value=name input=typeName placeholder="Name" aria-label="Name"
+      input value=code input=typeCode aria-label="Code" border="1px solid -exact-separator" border-radius=8 padding=12
+```
+
+`exact check ios` warns [`lower-field-invisible`](../../@main/diag/REFERENCE.md#lower-field-invisible) about a field that starts empty with neither. A field in a grouped list, a card or a bar gets no warning.
+
 ## Edit a record field
 
 Use `bind=draft.front` on an input to edit one field of a record in the current component's state. For a reusable control, declare which prop supplies its value and which action accepts an edit. Both inputs below update the same draft.
@@ -161,6 +181,35 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 - On macOS, a `tablist` or `radiogroup` is an `NSSegmentedControl` when it holds two or more native buttons with the matching role and only text inside, and neither the group nor its buttons have a background or border of their own or a key or hover action.
 
 Exact supplies no arrow keys for other group roles, such as `listbox` and `toolbar`. `exact check` warns `lower-role-keys` unless the group or its members have a `keydown` action.
+
+## Press a widget on the web
+
+Give a `row`, `column`, `box` or `text` the role it plays in its group. For example, a listbox can move focus with the arrows and select the focused fruit with Enter or Space.
+
+```contract
+component App:
+  state active = "apple"
+  state selected = "apple"
+  action pick(fruit: string):
+    selected = fruit
+  action move(key: string, event: KeyboardEvent):
+    if key == "ArrowDown" || key == "ArrowUp":
+      preventDefault()
+      let next = active == "apple" ? "banana" : "apple"
+      active = next
+      focus(next)
+  view:
+    column role="listbox" aria-label="Fruits" keydown=move:
+      row id="apple" role="option" tabindex=(active == "apple" ? 0 : -1) aria-selected=(selected == "apple") press=pick("apple"):
+        text "Apple"
+      text "Banana" id="banana" role="option" tabindex=(active == "banana" ? 0 : -1) aria-selected=(selected == "banana") press=pick("banana")
+```
+
+Exact leaves [focus within the group](accessibility.md#focus) to you for `option`, `treeitem`, `gridcell`, `row`, `menuitem`, `menuitemcheckbox`, `menuitemradio`, `tab` and `radio` on these elements. A role can also vary by item, as in `role=(branch ? "treeitem" : "option")`.
+
+In a list of fallback roles such as `role="custom link"`, the first recognized role determines the Tab stop and activation keys.
+
+Enter clicks the focused widget after your `keydown` actions. Space does too unless its role is `link`. Call `preventDefault()` if your action already handles the key. The click has `detail` 0. Holding the key, composing text, or holding Control, Alt or Meta adds no click.
 
 ## Sliders and progress
 

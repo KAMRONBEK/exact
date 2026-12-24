@@ -555,7 +555,8 @@ extension MotionHost: AppleKeyframeTracks {
     if mask & MotionWire.propTranslate != 0,
       let tr = buildTrack(
         spec: spec, reverse: rev, resting: basis.transform.offset,
-        extract: { $0.translation(in: basis.size) })
+        extract: { $0.translation(in: basis.size) },
+        lerp: { a, b, t in CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t) })
     {
       let animX = tr.values.contains { $0.x != basis.transform.offset.x }
       let animY = tr.values.contains { $0.y != basis.transform.offset.y } || !animX
@@ -586,11 +587,13 @@ extension MotionHost: AppleKeyframeTracks {
     }
     if mask & MotionWire.propBackground != 0,
       let tr = buildTrack(
-        spec: spec, reverse: rev, resting: restingBg ?? UIColor.clear.cgColor,
-        extract: { $0.background.map { packedCGColor(isDark ? $0.1 : $0.0) } })
+        spec: spec, reverse: rev,
+        resting: (isDark ? basis.background?.1 : basis.background?.0) ?? 0,
+        extract: { $0.background.map { isDark ? $0.1 : $0.0 } }, lerp: Self.lerpPackedRGBA)
     {
       attach(
-        "backgroundColor", times: tr.times, values: tr.values, timings: tr.timings,
+        "backgroundColor", times: tr.times, values: tr.values.map(packedCGColor),
+        timings: tr.timings,
         to: [bgLayer], cachedNows: layers.first === bgLayer)
     }
 

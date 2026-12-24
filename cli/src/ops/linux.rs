@@ -61,6 +61,9 @@ pub(super) fn collection(
     release: bool,
 ) -> Result<(api::App, exact_plan::Plan), String> {
     let root = map.compiled_app_root();
+    if api::providers::reminders(plan.plan()) {
+        return Err("On Linux, use scheduleLocal in a standalone app without collections.".into());
+    }
     if drawing::setting(root)?.is_some() {
         return Err("Linux drawings need an ordinary Contract app.".into());
     }
@@ -85,7 +88,7 @@ pub(super) fn collection(
         if !contract::kept_secret_names(root).is_empty() {
             return Err("Use app.ts without secrets in a Linux device collection.".into());
         }
-        let module = compile_script(map, plan.plan(), &[], release)?;
+        let module = compile_script(calls::compile, map, plan.plan(), &[], release)?;
         return api::origin::describe_script(root, bytes, dev, module);
     }
     let auth = contract::Manifest::read(root)?
@@ -108,7 +111,7 @@ pub(super) fn collection(
         access_secret: auth.secret,
     };
     let module = script
-        .then(|| compile_script(map, plan.plan(), &[], release))
+        .then(|| compile_script(calls::compile, map, plan.plan(), &[], release))
         .transpose()?;
     api::account::prepare(root, bytes, config, dev, module)
 }
@@ -136,7 +139,18 @@ fn ordinary(
     use exact_static_web::rust_snapshot;
     let root = map.compiled_app_root();
     let package = rust_snapshot::package(root).map_err(|e| e.detail)?;
-    if let Some(drawing) = drawing::setting(root)? {
+    let drawing = drawing::setting(root)?;
+    if api::providers::reminders(plan) {
+        if drawing.is_some() {
+            return Err(
+                "To use scheduleLocal on Linux, omit host.linux.drawing from app.json.".into(),
+            );
+        }
+        if package.is_some() || root.join("app.ts").exists() || root.join("app.ibc").exists() {
+            return Err("Use scheduleLocal without an app worker on Linux. Omit app.ts, app.ibc and rust.module.package.".into());
+        }
+    }
+    if let Some(drawing) = drawing {
         let name = package
             .as_deref()
             .ok_or("A Linux drawing needs rust.module.package.")?;
@@ -195,11 +209,12 @@ fn ordinary(
     }
     let store = api::documents::read(root, plan)?;
     let native = store.as_ref().map_or(&[][..], |s| s.sources.as_slice());
-    let bytes = compile_script(map, plan, native, release.is_some())?;
+    let bytes = compile_script(calls::compile, map, plan, native, release.is_some())?;
     Ok((api::script::prepared(root, plan, dev, bytes, store)?, None))
 }
 
 pub(super) fn compile_script(
+    compile: impl Fn(&Path, &str, &[String], bool, &PublicEnv) -> Result<Vec<u8>, String>,
     map: &contract::SourceMap,
     plan: &exact_plan::Plan,
     native: &[String],
@@ -211,7 +226,7 @@ pub(super) fn compile_script(
     }
     let declarations = contract::typescript_exporting(plan, None, native)?;
     let env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
-    calls::compile(
+    compile(
         map.compiled_app_root(),
         &declarations,
         &sources,
@@ -368,9 +383,11 @@ fn stamp(
 fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) -> String {
     use exact_plan::{BindingKind, Opcode, StrId};
     let mut packages = vec!["libgtk-4-1 (>= 4.14)", "libc6 (>= 2.39)"];
+    if camera || api::providers::reminders(plan) {
+        packages.push("xdg-desktop-portal");
+    }
     if camera {
         packages.extend([
-            "xdg-desktop-portal",
             "gstreamer1.0-pipewire",
             "gstreamer1.0-plugins-base",
             "gstreamer1.0-plugins-good",

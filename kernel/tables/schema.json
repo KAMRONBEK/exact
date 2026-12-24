@@ -337,7 +337,7 @@
     {"id": 339, "name": "preservesSuperviewLayoutMargins", "kind": "str"},
     {"id": 340, "name": "insetsLayoutMarginsFromSafeArea", "kind": "str"},
     {"id": 341, "name": "respectsSystemMinimumLayoutMargins", "kind": "str"},
-    {"id": 310, "name": "loading", "kind": "str", "image_hint": [["lazy", "eager"], "inert: native hosts have no image network priority yet"]},
+    {"id": 310, "name": "loading", "kind": "str", "image_hint": [["lazy", "eager", "only-if-cached"], "native: UIKit defers lazy images. UIKit and AppKit can read remote images from cache only."]},
     {"id": 311, "name": "fetchpriority", "kind": "str", "image_hint": [["high", "low", "auto"], "inert: native hosts have no image network priority yet"]},
     {
       "id": 0,
@@ -1968,7 +1968,7 @@
       "id": 299,
       "name": "returnPresses",
       "kind": "str",
-      "_comment": "@ref LLP 1115.000 D7.3: `-exact-return-presses` on a container, `descendants` or `none` (the default). Under `descendants` the Mac presses a focused pressable descendant on Return as on Space, before a dialog's default button, as Chromium presses a focused `<button>` on Enter. The web already does, and other hosts ignore it."
+      "_comment": "@ref LLP 1115 D6. On one alert button, `-exact-return-presses=\"default\"` assigns Return on iOS and macOS. On a Mac container, `descendants` makes Return press the focused control like Space and `none` restores platform behavior."
     },
     {
       "id": 300,
@@ -2064,6 +2064,12 @@
       "id": 348,
       "name": "interestfor",
       "kind": "str"
+    },
+    {
+      "id": 349,
+      "name": "audiovisualBackgroundPlaybackPolicy",
+      "kind": "str",
+      "_comment": "LLP 1172.023.000 R4. A video can request continued playback of its sound in the background."
     }
   ],
   "_enums": "Wire discriminant is the 0-based index. An unknown discriminant is a typed decode rejection, never a fallback. refused: keywords the wire carries and the compiler refuses an author, because no presenter builds them (LLP 1043.000 §3 D1); `contract vocab` lists the others. No wire reads it, so it is outside the digest.",
@@ -2224,7 +2230,8 @@
         "relative",
         "absolute",
         "static",
-        "sticky"
+        "sticky",
+        "fixed"
       ],
       "default": "static"
     },
@@ -2521,6 +2528,13 @@
         "pre"
       ],
       "default": "normal"
+    },
+    "WritingMode": {
+      "values": [
+        "horizontal-tb",
+        "vertical-rl"
+      ],
+      "default": "horizontal-tb"
     },
     "TextWrapStyle": {
       "_comment": "@ref LLP 1001 §6: CSS text-wrap-style, auto or balance; balance is bounded to six lines by the native breakers.",
@@ -5201,6 +5215,16 @@
       "default": 0,
       "cold": true,
       "_comment": "@ref LLP 1077 D16. Edges whose scroll effect is hidden, independent of style."
+    },
+    {
+      "bit": 256,
+      "field": "writing_mode",
+      "codec": "enum:WritingMode",
+      "cold": true,
+      "inherited": true,
+      "text": true,
+      "layout": true,
+      "_comment": "LLP 1186.000 S11. The writing mode of a text block and its runs."
     }
   ],
   "_transitions": "The `transition` row is CSS `transition` (LLP 1002): count u8 (≤8), then per declaration property u8 (0 all, then 1 + `Property`: 1 translate, 2 scale, 3 rotate, 4 opacity, 5 height, 6 stroke-dashoffset, 7 r, 8 color, 9 background-color, 10 fill, 11 stroke, 12 cx, 13 cy, 14 x, 15 y, 16 rx, 17 ry, 18 border-top-color, 19 border-right-color, 20 border-bottom-color, 21 border-left-color, 22 -exact-tint-color, 23 box-shadow — LLP 1062; 24, box-shadow's colour alone, is refused; 25 font-weight, 26 font-stretch, 27 font-variation-settings — LLP 1019 §13 D10; 28 is CSS's `border-color` shorthand; 29 is a path's `d`, LLP 1055.000 D15; 30 is CSS `filter`, which only the web plays), duration f32 s, delay f32 s, easing u8 (0 linear, 1 ease, 2 ease-in, 3 ease-out, 4 ease-in-out, 5 cubic-bezier + 4×f32, 6 steps + u16 count + u8 position, 7 spring + f32 stiffness/damping/mass, 8 linear() + u8 count + count×(f32 input, f32 output)). Its Rust type lives in exact-motion; the kernel owns the bytes.",

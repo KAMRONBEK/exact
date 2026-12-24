@@ -511,7 +511,7 @@
           }
         }
       },
-      "description": "Root persisted settings with stable same-origin storage keys. The namespace defaults to app.id.",
+      "description": "Root persisted settings to import, share with another app on the origin or restart with a new version. The namespace defaults to app.id.",
       "x-ios-impact": "metadata-only"
     },
     "web_worlds": {
@@ -898,6 +898,39 @@
         "$ref": "#/$defs/icon"
       },
       "x-ios-impact": "stamp-plist"
+    },
+    "controls": {
+      "description": "A standalone iOS 18 development app can offer one recording button with a built-in Live Activity. The intent requests no authentication. Grant the microphone in the app first.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["kind", "title", "symbol", "tool", "authentication"],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"},
+          "title": {"type": "string", "pattern": "\\S", "not": {"pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]"}},
+          "symbol": {"type": "string", "pattern": "^[a-zA-Z0-9.]+$"},
+          "tool": {"const": "startAudioRecording"},
+          "authentication": {"const": "always"}
+        }
+      },
+      "x-ios-impact": "native-binary"
+    },
+    "alternate_icons": {
+      "description": "Named iOS Home Screen icons. Supply a 1024x1024 PNG for each set and the primary icon. Names are unique ignoring case. AppIcon is reserved.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "icons"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]{0,127}$" },
+          "icons": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/icon" } }
+        }
+      },
+      "x-ios-impact": "stamp-payload"
     },
     "live_activities": {
       "type": "array",
@@ -1524,7 +1557,7 @@
     },
     "share_target": {
       "type": "object",
-      "description": "The Web App Manifest's share target (LLP 1133.024 D1). A share opens `action` with the fields named in `params`. The published web manifest uses GET with text fields only. Standalone iOS apps can receive one plain text item through GET with `params.text`.",
+      "description": "The Web App Manifest's share target (LLP 1133.024 D1). A share opens `action` with the fields named in `params`. The published web manifest uses GET with text fields only. Standalone iOS apps receive one link, its title and one plain text item through GET.",
       "required": [
         "action",
         "params"

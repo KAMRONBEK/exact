@@ -122,6 +122,10 @@ public final class ExactSduiBridge implements AutoCloseable {
         return nativeLowerChart(handle, arenaId, chartIdx, width, height);
     }
 
+    public byte[] lowerChartScene(int arenaId, int chartIdx, float width, float height) {
+        return nativeLowerChartScene(handle, arenaId, chartIdx, width, height);
+    }
+
     public byte[] copyLastTextsJson() {
         return nativeCopyLastTextsJson(handle);
     }
@@ -273,6 +277,9 @@ public final class ExactSduiBridge implements AutoCloseable {
         long handle, int arenaId, String component, String slot, String key
     );
     public static native byte[] nativeLowerChart(
+        long handle, int arenaId, int chartIdx, float width, float height
+    );
+    public static native byte[] nativeLowerChartScene(
         long handle, int arenaId, int chartIdx, float width, float height
     );
     public static native int nativeOpenArtifactSheet(

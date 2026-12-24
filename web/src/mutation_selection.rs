@@ -33,7 +33,8 @@ pub(super) fn local(
 
 /// Whether slots belong to component or item instances.
 pub(super) fn instances(plan: &Plan, cap_plan: &Plan, authored: Option<&Plan>) -> bool {
-    crate::bindings::scoped(cap_plan)
+    !cap_plan.conditional_mutations().is_empty()
+        || crate::bindings::scoped(cap_plan)
         || plan.component_def_frames.iter().any(|df| df.slots.len > 0)
         || authored.map_or_else(
             || {

@@ -169,7 +169,7 @@ pub(crate) fn viewport_text(plan: &Plan, id: usize) -> bool {
         && plan.regions.len() == 1
         && plan.facts.flat_view.get()
         && !crate::expr::indexed(plan)
-        && plan.children(r.parent, None) == (&[][..], &[id][..])
+        && plan.sole_children(r.parent, None) == Some((&[], &[id]))
         && matches!(eligible(plan, id), Some((_, Rows::Text(_))))
 }
 
@@ -319,7 +319,7 @@ fn sole_text(plan: &Plan, site: NodesId, node: &exact_plan::NodesRow) -> Option<
     let kind = NodeType::from_wire(node.node_type)?;
     (matches!(kind, NodeType::Pressable | NodeType::Control) && !node.bindings.iter().any(text))
         .then_some(())?;
-    let (children, regions) = plan.children(Some(site), node.arm);
+    let (children, regions) = plan.sole_children(Some(site), node.arm)?;
     regions.is_empty().then_some(())?;
     let [child] = children.as_array()?;
     let child = NodesId(*child as u32);
@@ -327,7 +327,7 @@ fn sole_text(plan: &Plan, site: NodesId, node: &exact_plan::NodesRow) -> Option<
     (label.node_type == NodeType::Text as u8
         && label.handlers.len == 0
         && label.bindings.len == 1
-        && matches!(plan.children(Some(child), node.arm), ([], [])))
+        && plan.sole_children(Some(child), node.arm) == Some((&[], &[])))
     .then_some(())?;
     label.bindings.iter().find(|&id| text(id))
 }
@@ -444,7 +444,32 @@ fn eligible(plan: &Plan, id: usize) -> Option<(ArmsId, Rows)> {
     classify(plan, id)
 }
 
+// Choose the row renderer before printing any handlers. Keep the smaller
+// direct patch when a range can already update its own rows.
+pub(crate) fn indexed_lists(plan: &Plan) -> bool {
+    *plan.facts.indexed_lists.get_or_init(|| {
+        !plan.facts.tx_split
+            && plan.facts.cold_region.is_none()
+            && !plan.facts.development
+            && !plan.facts.split_navigation
+            && plan.regions.iter().enumerate().any(|(id, r)| {
+                r.kind == RegionKind::Each
+                    && r.arm.is_none()
+                    && crate::regions::included(plan, r.parent, r.arm)
+                    && matches!(classify_rows(plan, id, true), Some((_, Rows::Compared(_))))
+                    && classify_rows(plan, id, false).is_none()
+            })
+            && !crate::expr::indexed(plan)
+            && !crate::regions::eligible(plan)
+    })
+}
+
 fn classify(plan: &Plan, id: usize) -> Option<(ArmsId, Rows)> {
+    let retained = crate::viewport_list::ranges(plan) && !super::sources::subscription_only(plan);
+    classify_rows(plan, id, retained)
+}
+
+fn classify_rows(plan: &Plan, id: usize, retained: bool) -> Option<(ArmsId, Rows)> {
     let r = &plan.regions[id];
     let parent = r.parent?;
     let (arm, index, node) = crate::list_window::single_row(plan, r)?;
@@ -476,8 +501,7 @@ fn classify(plan: &Plan, id: usize) -> Option<(ArmsId, Rows)> {
         }
     }
     (item.op == Opcode::LoadItem && item.args[0] == 0).then_some(())?;
-    let platform = super::sources::platforms(plan) && !super::sources::subscription_only(plan);
-    if platform {
+    if retained {
         crate::routes::joined(plan).then_some(())?;
         if r.arm.is_none() {
             return Some((arm, compared(plan, arm)?));
@@ -485,7 +509,7 @@ fn classify(plan: &Plan, id: usize) -> Option<(ArmsId, Rows)> {
     }
     let text = node.node_type == NodeType::Text as u8 && node.handlers.len == 0;
     let [count, call, end] = subject.as_slice() else {
-        (text && !platform).then_some(())?;
+        (text && !retained).then_some(())?;
         filtered_strings(plan, &subject)?;
         for binding in crate::plan::bindings(plan, &node) {
             (!crate::mode::pin(&binding)).then_some(())?;
@@ -498,8 +522,8 @@ fn classify(plan: &Plan, id: usize) -> Option<(ArmsId, Rows)> {
     };
     (call.op == Opcode::Call && call.args[0] == Stdlib::Range as u64 && end.op == Opcode::Return)
         .then_some(())?;
-    if platform {
-        // Nested platform rows already required a numeric first instruction.
+    if retained {
+        // Nested rows already required a numeric first instruction.
         return Some((arm, display(plan, arm)?));
     }
     let inputs = simple_inputs(plan, arm)?;

@@ -80,6 +80,7 @@ define_style_names! {
     ("r", "css SVG 2", AttrTarget::Styles(&[StyleId::R])),
     // style rows, by their CSS property names
     ("white-space", "css CSS Text 3", AttrTarget::Styles(&[StyleId::WhiteSpace])),
+    ("writing-mode", "css CSS Writing Modes 4", AttrTarget::Styles(&[StyleId::WritingMode])),
     ("text-wrap-style", "css CSS Text 4", AttrTarget::Styles(&[StyleId::TextWrapStyle])),
     ("text-wrap", "css CSS Text 4", AttrTarget::Styles(&[StyleId::TextWrapStyle])),
     // @ref LLP 1104 D3 — `::placeholder`'s `color`, the part block's

@@ -5,6 +5,19 @@ enum AlertClose {
   case immediate, afterPostedTurn
 }
 typealias AlertDelivery = (NativeTarget, @escaping (AlertClose) -> Void) -> Bool
+
+// A replacement node cannot supply the revision for the original presentation's Close.
+@MainActor private func dialogTarget(_ held: NativeTarget, in host: SessionView) -> NativeTarget? {
+  guard let scene = host.snapshot else { return nil }
+  #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
+    guard scene.authority?.same(as: held.authority) == true else { return nil }
+  #endif
+  guard scene.node(held.target.node)?.generation == held.target.generation else { return held }
+  var current = held
+  current.target.revision = scene.header.revision
+  return current
+}
+
 final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   weak var host: SessionView?
   let storage = UIView()
@@ -47,7 +60,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   private var controllerIDs: [ObjectIdentifier: UInt32] = [:]
   private var dismissEpochs: [ObjectIdentifier: DismissEntry] = [:]
   private var deferredCloseTargets: [ObjectIdentifier: (epoch: UInt64, target: NativeTarget)] = [:]
-  private var pendingPostedCloses: [UInt64] = []
+  private var pendingPostedCloses: [UInt64: [NativeTarget]] = [:]
   private var pendingShows: [UInt32: PendingShow] = [:], pendingShowOrder: [UInt32] = []
   private var drainingPendingShows = false
   private func removePendingShow(_ id: UInt32) {
@@ -84,7 +97,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     }
   }
   private func closeBarrierSeq() -> UInt64 {
-    max(dismissBarrierSeq(), pendingPostedCloses.max() ?? 0)
+    max(dismissBarrierSeq(), pendingPostedCloses.keys.max() ?? 0)
   }
   @discardableResult private func removeController(_ id: UInt32) -> UIViewController? {
     guard let old = controllers.removeValue(forKey: id) else { return nil }
@@ -350,7 +363,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       ? frame.origin : .zero
   }
 
-  final class ContentController: UIViewController, UIGestureRecognizerDelegate {
+  class ContentController: UIViewController, UIGestureRecognizerDelegate {
     var opener: SheetOpener?
     var lastLayout: (CGSize, UIEdgeInsets)?
     var report: ((ContentController, Bool) -> Void)?
@@ -393,7 +406,9 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     // UIKit reports refused swipes but handles taps with the dimming view’s own recognizer.
     private weak var outsideTap: UITapGestureRecognizer?
     func watchOutside(_ enabled: Bool) {
-      let container = enabled ? configuredSheet?.containerView : nil
+      let backdrop =
+        modalPresentationStyle == .overFullScreen ? viewIfLoaded : configuredSheet?.containerView
+      let container = enabled ? backdrop : nil
       guard outsideTap?.view !== container else { return }
       if let tap = outsideTap { tap.view?.removeGestureRecognizer(tap) }
       guard let container else { return }
@@ -409,9 +424,15 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       dialogs.requestClose(id)
     }
     func gestureRecognizer(_ tap: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+      guard tap === outsideTap, presentedViewController == nil else { return false }
+      if modalPresentationStyle == .overFullScreen {
+        guard let content = view as? SceneContent,
+          let card = content.host?.views[UInt32(content.tag)]
+        else { return false }
+        return touch.view === content && !card.bounds.contains(touch.location(in: card))
+      }
       guard let sheet = configuredSheet?.presentedView else { return false }
-      return tap === outsideTap && presentedViewController == nil
-        && touch.view?.isDescendant(of: sheet) == false
+      return touch.view?.isDescendant(of: sheet) == false
     }
     func gestureRecognizer(
       _ tap: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
@@ -438,6 +459,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     _ controller: ContentController, _ row: ExactSceneDialog, resized: Bool
   ) {
     let id = row.node
+    updatePopover(controller, row, in: self)
     if row.kind == 3 && row.has_detents == 0 {
       guard resized, !controller.isBeingDismissed else { return }
       let size = host?.snapshot?.node(id)?.frame.size ?? .zero
@@ -484,7 +506,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       sheet.detents = detents
       controller.configuredSheet = sheet
     }
-    if row.kind == 1 { controller.watchOutside(row.closedby == 2) }
+    controller.watchOutside(row.closedby == 2)
     let visible = row.grabber == 1 || (row.grabber == 0 && sheet.detents.count > 1)
     if sheet.prefersGrabberVisible != visible { sheet.prefersGrabberVisible = visible }
   }
@@ -499,6 +521,12 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         title: text(id),
         message: message,
         preferredStyle: r.kind == 0 ? .alert : .actionSheet)
+      #if FIELD
+        let fieldID = s.subtree([id]).first { s.node($0)?.kind == SceneKind.field.rawValue }
+        if let fieldID {
+          alert.addTextField { host.adoptPromptField(fieldID, $0) }
+        }
+      #endif
       for part in parts(id) where part.part == 4 {
         let style = UIAlertAction.Style(rawValue: Int(part.style)) ?? .default
         guard let captured = s.nativeTarget(part.node) else {
@@ -509,15 +537,14 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         let handler: (AlertDelivery) -> Void = { [weak self, weak alert] deliver in
           guard let self, let host = self.host else { return }
           let current = host.snapshot
-          var valid =
+          let valid =
             alert != nil && self.controllers[part.owner] === alert
             && current?.node(target.node).map {
               $0.generation == target.generation && $0.flags & SceneFlag.disabled == 0
             } == true && current?.inert(target.node) == false
-          #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
-            valid = valid && current?.authority?.same(as: captured.authority) == true
-          #endif
-          guard valid || self.allowsRetiredAlertHandler() else { return }
+          guard valid || self.allowsRetiredAlertHandler(),
+            let action = dialogTarget(captured, in: host)
+          else { return }
           #if DEVELOPMENT || ACCEPTANCE
             self.handlerPresentations.append(alert?.presentingViewController != nil)
           #endif
@@ -525,7 +552,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
             guard let self, let alert, self.controllers[part.owner] === alert else { return }
             self.close(part.owner, timing: timing)
           }
-          _ = deliver(captured, close)
+          _ = deliver(action, close)
         }
         handlers[part.node] = handler
         let action = UIAlertAction(title: s.name(part.node), style: style) { [weak self] _ in
@@ -534,19 +561,14 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         action.isEnabled = actionEnabled(part.node, in: s, host: host)
         identifierAction(part.node, action)
         alert.addAction(action)
+        installDefault(part, action, on: alert)
       }
-      #if FIELD
-        let fieldID = s.subtree([id]).first { s.node($0)?.kind == SceneKind.field.rawValue }
-        if let fieldID {
-          alert.addTextField { host.adoptPromptField(fieldID, $0) }
-        }
-      #endif
       if r.kind == 2 {
         configurePopoverAnchor(for: alert, in: host, container: host)
       }
       return alert
     }
-    let controller = ContentController()
+    let controller = dialogController(r)
     // Only a surface on the box itself selects document placement.
     let paint: ExactScenePaint? = s.row(id, .paint)
     let painted =
@@ -582,12 +604,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     return controller
   }
   // UIKit tracks a live source item. A clipped control needs its visible rect instead.
-  private func configurePopoverAnchor(
-    for controller: UIViewController, opener: SheetOpener? = nil, in host: SessionView,
-    container: UIView
-  ) {
-    guard let popover = controller.popoverPresentationController else { return }
-    if let anchor = opener?.view(in: host), anchor.window === container.window {
+  static func attachPopover(
+    _ popover: UIPopoverPresentationController, to anchor: UIView, in container: UIView
+  ) -> Bool {
+    if anchor.window === container.window {
       var visible = anchor.bounds
       var wasClipped = false
       for view in sequence(first: anchor, next: \.superview) {
@@ -611,12 +631,26 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
             popover.sourceView = container
             popover.sourceRect = clipped
           }
-          popover.permittedArrowDirections = .any
-          return
+          return true
         }
         visible = view.convert(visible, to: view.superview)
       }
     }
+    return false
+  }
+  private func configurePopoverAnchor(
+    for controller: UIViewController, opener: SheetOpener? = nil,
+    in host: SessionView,
+    container: UIView
+  ) {
+    guard let popover = controller.popoverPresentationController else { return }
+    if let anchor = opener?.view(in: host),
+      Self.attachPopover(popover, to: anchor, in: container)
+    {
+      placePopover(popover, anchor, container)
+      return
+    }
+    stopFollowingAnchor(controller)
     popover.sourceItem = nil
     popover.sourceView = container
     popover.sourceRect = CGRect(
@@ -768,9 +802,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         setController(id, make(id))
         actionShapes[id] = shape
       }
-      if let held = presented[id]?.shown, let target = s.nativeTarget(id),
-        target.target.generation == held.target.generation
-      {
+      if let held = presented[id]?.shown, let target = dialogTarget(held, in: host) {
         presented[id]?.shown = target
       }
       if let root = host.views[id], let parent = parent(id), root.superview !== parent {
@@ -794,14 +826,20 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         if alert.actions.count == actionParts.count {
           for (action, part) in zip(alert.actions, actionParts) {
             let enabled = actionEnabled(part.node, in: s, host: host)
-            if action.isEnabled != enabled { action.isEnabled = enabled }
+            if action.isEnabled != enabled {
+              action.isEnabled = enabled
+              installDefault(part, action, on: alert)
+            }
           }
         }
         DialogHost.scheduleAlertActionDeduplication(alert)
       } else if !fresh, let panel = controllers[id] as? ContentController, let r = row(id) {
         if r.kind == 1 { panel.viewIfLoaded?.accessibilityLabel = s.name(id) }
-        guard panel.modalPresentationStyle != .overFullScreen else { continue }
-        configure(panel, r, resized: reframed.contains(id))
+        if panel.modalPresentationStyle == .overFullScreen {
+          panel.watchOutside(r.closedby == 2)
+        } else {
+          configure(panel, r, resized: reframed.contains(id))
+        }
       }
     }
   }
@@ -875,14 +913,15 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         panel.opener = opener
         panel.view.accessibilityViewIsModal = true
       }
+      panel.presentationController?.delegate = self
       if panel.modalPresentationStyle != .overFullScreen {
-        panel.presentationController?.delegate = self
         configure(panel, dialog, resized: dialog.kind == 3)
       }
     }
     if dialog?.kind == 2 || controller.modalPresentationStyle == .popover {
       configurePopoverAnchor(
-        for: controller, opener: opener, in: host, container: owner.viewIfLoaded ?? host)
+        for: controller, opener: opener, in: host,
+        container: owner.viewIfLoaded ?? host)
     }
     // A nonzero scene tag sends hit testing around the banner’s pass-through override.
     if !(controller.viewIfLoaded is Banner) { controller.view.tag = Int(id) }
@@ -897,13 +936,14 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       banner.frame = container.bounds
       banner.autoresizingMask = [.flexibleWidth, .flexibleHeight]
       container.addSubview(banner)
-    } else if dialog?.kind == 1 {
+    } else if let controller = controller as? ContentController {
       withAnimationsEnabled(animate) {
         owner.present(controller, animated: animate) { [weak self, weak controller, weak owner] in
           guard let self, let controller, self.controllers[id] === controller,
             controller.presentingViewController != nil, !controller.isBeingDismissed
           else { return }
-          (controller as? ContentController)?.watchOutside(self.row(id)?.closedby == 2)
+          controller.watchOutside(self.row(id)?.closedby == 2)
+          guard self.row(id)?.kind == 1 else { return }
           self.focusSheet("show", controller.view)
           if let content = owner?.viewIfLoaded as? SceneContent {
             self.auditDialogInnerCover(content)
@@ -927,10 +967,15 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       if pending?.1 == id { pendingCascaded = nil }
       nextSeq += 1
       presented[id] = (nextSeq, presentedTarget)
+      // This presentation can close again before the previous Close reaches the main queue.
+      for seq in pendingPostedCloses.keys {
+        pendingPostedCloses[seq]?.removeAll(where: reopened)
+      }
       dialogMenuChanged(self)
       reportStack()
       if !fromQueue && !pendingShowOrder.isEmpty { retryPendingShows() }
     } else {
+      stopFollowingAnchor(controller)
       queueShow()
     }
   }
@@ -1117,34 +1162,40 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     }
   }
 
+  private func reopened(_ target: NativeTarget) -> Bool {
+    presented[target.target.node]?.shown.target.generation == target.target.generation
+  }
   private func postClosedTargets(
     _ targets: [(UInt64, NativeTarget)], timing: AlertClose, barrierSeq: UInt64 = 0
   ) {
     guard let host else { return }
     if timing == .afterPostedTurn {
-      if barrierSeq > 0 { pendingPostedCloses.append(barrierSeq) }
+      pendingPostedCloses[barrierSeq] = targets.map(\.1)
       // The posted turn frees queue room before Close delivers the dismissed dialog's target.
-      DispatchQueue.main.async { [weak self, weak host] in
-        for (_, target) in targets { host?.nativeInput(target, .close) }
-        if let self, barrierSeq > 0 {
-          if let index = self.pendingPostedCloses.firstIndex(of: barrierSeq) {
-            self.pendingPostedCloses.remove(at: index)
-          }
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        defer {
+          self.pendingPostedCloses[barrierSeq] = nil
           self.flushRetirements()
+        }
+        guard let host = self.host else { return }
+        for held in self.pendingPostedCloses[barrierSeq] ?? [] {
+          guard let target = dialogTarget(held, in: host) else { continue }
+          host.nativeInput(target, .close)
         }
       }
     } else {
       let barrier = closeBarrierSeq()
-      for (seq, target) in targets {
+      for (seq, target) in targets where !reopened(target) {
         if barrier > seq {
           deferredRetirements.append((seq, target))
-        } else {
-          host.nativeInput(target, .close)
+        } else if let current = dialogTarget(target, in: host) {
+          host.nativeInput(current, .close)
         }
       }
     }
   }
-  @discardableResult func activate(_ id: UInt32) -> Bool {
+  @discardableResult func activate(_ id: UInt32, detail: UInt32 = 0) -> Bool {
     guard let host = host, let s = host.snapshot else { return false }
     let part: ExactSceneDialogPart? = s.row(id, .dialogpart)
     let invocation: ExactSceneInvocation? = s.row(id, .invocation)
@@ -1155,7 +1206,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     // Ordinary sheet buttons keep their captured press and its user activation.
     guard let i = invocation else { return false }
     guard let captured = s.nativeTarget(id) else { return false }
-    host.nativeInput(captured, .activate)
+    host.nativeInput(captured, .activate, value: detail == 0 ? "" : "0,0,0,\(detail)")
     switch i.command {
     case 1, 4: show(i.target, invoker: id)
     case 2, 5:
@@ -1205,7 +1256,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         host.snapshot?.inert(address.node) == false
       else { return }
     #endif
-    host.nativeInput(captured, .close, reportError: false)
+    guard let target = dialogTarget(captured, in: host) else { return }
+    host.nativeInput(target, .close, reportError: false)
   }
   private func flushRetirements(above minSeq: UInt64 = 0) {
     guard pending == nil, !deferredRetirements.isEmpty else { return }
@@ -1213,7 +1265,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     let ready = floor == 0 ? deferredRetirements : deferredRetirements.filter { $0.0 > floor }
     deferredRetirements.removeAll { floor == 0 || $0.0 > floor }
     for (_, target) in ready.sorted(by: { $0.0 > $1.0 })
-    where presented[target.target.node]?.shown.target.generation != target.target.generation {
+    where !reopened(target) {
       postRetirement(target)
     }
   }
@@ -1369,4 +1421,18 @@ func retainDepartingDialogLayers(_ view: SessionView, replaced: [UInt32], animat
 
 @MainActor private func sheetOpener(_: some UIView, _ target: ExactSceneTarget) -> SheetOpener {
   SheetOpener(target)
+}
+
+@MainActor private func dialogController(_: some Any) -> DialogHost.ContentController {
+  DialogHost.ContentController()
+}
+
+@MainActor private func updatePopover(
+  _: some UIViewController, _: ExactSceneDialog, in _: DialogHost
+) {}
+@MainActor private func stopFollowingAnchor(_: some UIViewController) {}
+@MainActor private func placePopover(
+  _ popover: UIPopoverPresentationController, _: some UIView, _: UIView
+) {
+  popover.permittedArrowDirections = .any
 }

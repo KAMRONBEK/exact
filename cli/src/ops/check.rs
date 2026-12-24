@@ -6,18 +6,17 @@ use exact_apple_tool::admit as ios;
 use exact_core_plan::{AdmissionHost, AdmissionSite};
 use exact_diag::{ids, Applicability, Diagnostic, FileEdit, Fix, Id, Range, Replacement};
 use exact_op::{Outcome, Request};
-use exact_toolchain_api::DistributionProfile;
 use serde_json::{json, Value};
 use std::path::Path;
 
 use super::check_admit::{self as admit, rel_display};
 #[path = "check_overlays.rs"]
-mod overlays;
+pub(super) mod overlays;
 
 const CANVAS_ROTATION: &str =
     "On a view, text, image or button with no children, rotate around the z axis. Supply a finite number of degrees as in rotate=(distance * 5), choose between literal angles or omit rotate.";
 const ANDROID_DETENT: &str =
-    "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets.";
+    "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets. A modal route declares its heights as `detents=\"medium large\"`.";
 
 fn direct_profile(request: &Request) -> bool {
     request
@@ -34,7 +33,10 @@ fn check_standalone(
     map: &contract::SourceMap,
 ) -> Result<Option<Diagnostic>, String> {
     let Some((manifest, _)) = map.admitted_manifest().filter(|(m, _)| {
-        m.data_actor().is_some() || m.frame_health_core() || m.json.get("share_target").is_some()
+        m.json.get("controls").is_some()
+            || m.data_actor().is_some()
+            || m.frame_health_core()
+            || m.json.get("share_target").is_some()
     }) else {
         return Ok(None);
     };
@@ -47,6 +49,12 @@ fn check_standalone(
         && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
     let release = flag("release");
     let direct = direct_profile(request);
+    if manifest.json.get("controls").is_some()
+        && host != "preview"
+        && (host != "ios" || !standalone || !direct || release || arg("sign-identity").is_some())
+    {
+        return Err("Remove controls for this host or profile. Use a standalone iOS development build from source with the direct profile and --sdk simulator or --sdk device --unsigned.".into());
+    }
     if manifest.json.get("share_target").is_some() && !matches!(host, "web" | "preview") {
         if host != "ios" {
             return Err("Remove share_target for this host. Only the web and standalone iOS apps receive shares.".into());
@@ -78,6 +86,7 @@ fn check_standalone(
 
 fn diag_id_for(error: &contract::CompileError) -> Id {
     match (error.is_warning(), error.id.as_str()) {
+        (true, "lower-field-invisible") => ids::LOWER_FIELD_INVISIBLE,
         (true, "lower-termination-bound") => ids::LOWER_TERMINATION_BOUND,
         (true, _) => ids::CHECK_WARNING,
         (false, "analyze-read-after-assign") => ids::ANALYZE_READ_AFTER_ASSIGN,
@@ -152,8 +161,14 @@ pub fn run(request: &Request) -> Outcome {
         );
     }
 
+    let folder = request.target.as_ref().map(|t| request.cwd.join(t));
+    let entry = folder.filter(|path| path.is_dir()).map(|path| {
+        let entry = path.join("app.contract");
+        rel_display(&request.cwd, &entry.to_string_lossy())
+    });
     let target = request
         .string("stdin-as")
+        .or(entry.as_deref())
         .or(request.target.as_deref())
         .unwrap_or("app.contract");
     if request.host.is_none() {
@@ -161,7 +176,7 @@ pub fn run(request: &Request) -> Outcome {
             return out;
         }
     }
-    check_source(request, target, request.flag("stdin"), overlays).0
+    check_source(request, target, request.flag("stdin"), overlays.as_mut()).0
 }
 
 /// Each target can select different imports and providers. Read the editor
@@ -176,7 +191,11 @@ pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option
         .into_iter()
         .filter(|&host| manifest.json["host"][host].is_object())
         .collect::<Vec<_>>();
-    if hosts.is_empty() && (manifest.data_actor().is_some() || manifest.frame_health_core()) {
+    if hosts.is_empty()
+        && (manifest.data_actor().is_some()
+            || manifest.frame_health_core()
+            || manifest.json.get("controls").is_some())
+    {
         hosts.push("ios");
     }
     if hosts.is_empty() {
@@ -190,16 +209,23 @@ pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option
         let mut check = request.clone();
         check.verb = "check";
         check.host = host;
-        let overlay = buffer.as_ref().map(|text| {
+        let mut overlay = buffer.as_ref().map(|text| {
             let mut session = contract::CompileSession::new();
             session.set_contract_overlay(&path, text.as_str());
             session
         });
-        check_source(&check, target, false, overlay).0
+        check_source(&check, target, false, overlay.as_mut()).0
     };
+    Some(for_hosts(&hosts, run))
+}
+
+pub(super) fn for_hosts(
+    hosts: &[&'static str],
+    mut run: impl FnMut(Option<&'static str>) -> Outcome,
+) -> Outcome {
     let mut out = run(None);
     let common = out.findings.len();
-    for host in hosts {
+    for &host in hosts {
         for mut d in run(Some(host)).findings {
             if !out.findings[..common].contains(&d) {
                 d.message = format!("[{host}] {}", d.message);
@@ -219,7 +245,36 @@ pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option
         out.result["errors"] = json!(errors);
         out.result["ok"] = json!(errors == 0);
     }
-    Some(out)
+    out
+}
+
+/// Apple development packs and Android host packs can bypass source admission.
+/// Check the provider after option validation and before resolving the pack.
+pub(super) fn browser_refusal(
+    request: &Request,
+    manifest: Option<&contract::Manifest>,
+) -> Option<Outcome> {
+    if !manifest?.lists_package(exact_module_schema::local::browser::PACKAGE_ID) {
+        return None;
+    }
+    let target = "app.contract";
+    let path = request.cwd.join(target);
+    let mut report = contract::check_path(&path);
+    let (checked, _) = check_report(request, target, path, &mut Default::default(), &mut report);
+    // Target compilation also checks for unused packages. Only a target refusal
+    // takes precedence over a missing host or signing prerequisite.
+    let apple_plan = request.host != Some("android") && request.flag("plan");
+    if !apple_plan
+        && !report.ok
+        && !report
+            .diagnostics
+            .iter()
+            .any(|d| d.error.id == "contract-module-target-unsupported")
+    {
+        return None;
+    }
+    (exact_op::Verdict::of(&checked.findings, request.flag("strict")) != exact_op::Verdict::Pass)
+        .then(|| Outcome::refused(checked.findings))
 }
 
 /// Android and iOS release builds already run the full target check.
@@ -272,12 +327,12 @@ pub(super) fn check_source(
     request: &Request,
     target: &str,
     stdin: bool,
-    overlays: Option<contract::CompileSession>,
+    overlays: Option<&mut contract::CompileSession>,
 ) -> (Outcome, Option<Diagnostic>) {
-    let mut tools = None;
     let path = request.cwd.join(target);
     let read_stdin = stdin && overlays.is_none();
-    let mut session = overlays.unwrap_or_default();
+    let mut empty = contract::CompileSession::new();
+    let session = overlays.unwrap_or(&mut empty);
     let source = if read_stdin {
         match check_stdin() {
             Ok(s) => Some(s),
@@ -294,6 +349,17 @@ pub(super) fn check_source(
         None => contract::check_path(&path),
     };
 
+    check_report(request, target, path, session, &mut report)
+}
+
+fn check_report(
+    request: &Request,
+    target: &str,
+    path: std::path::PathBuf,
+    session: &mut contract::CompileSession,
+    report: &mut contract::CheckReport,
+) -> (Outcome, Option<Diagnostic>) {
+    let mut tools = None;
     let is_error = |d: &Diagnostic| d.severity == exact_diag::Severity::Error;
     let mut findings = Vec::with_capacity(report.diagnostics.len());
     let calculations = |ctx: &admit::AdmissionContext, errors: &mut Vec<Diagnostic>| {
@@ -328,7 +394,7 @@ pub(super) fn check_source(
         // Admission needs the same entry the editor checked, even before the first save.
         session.set_contract_overlay(&path, report.files[&report.file].as_str());
         if host == "web" {
-            target_findings = exact_static_web::check_session(&path, &mut session);
+            target_findings = exact_static_web::check_session(&path, session);
             if !report.ok && target_findings.iter().any(is_error) {
                 report.diagnostics.retain(|d| d.error.is_warning());
             }
@@ -591,6 +657,18 @@ pub(super) fn check_source(
             // Prepared archives supply their own Info.plist, checked at export.
             let from_source = request.verb == "check"
                 || (request.verb == "build" && request.string("store-input").is_none());
+            if let Some((manifest, _)) = map
+                .admitted_manifest()
+                .filter(|(m, _)| from_source && exact_apple_stamp::icons::has_alternates(&m.json))
+            {
+                if let Err(message) =
+                    exact_apple_stamp::icons::catalog(app_dir, &manifest.json, false)
+                {
+                    findings.push(
+                        Diagnostic::new(ids::CHECK_FINDING, message).actual("alternate_icons"),
+                    );
+                }
+            }
             match ios::check_ios_plan(&plan, app_dir, is_origin, engine_admitted) {
                 Err(errors) => {
                     for error in errors {
@@ -651,20 +729,30 @@ pub(super) fn check_source(
             );
         }
         if !is_origin {
-            findings.extend(admit::app_grants(&ctx));
-        }
-        if host == "android" && request.verb == "check" {
-            for (file, text, span) in map.modal_detents() {
-                let message =
-                    "Android does not yet apply the sheet heights declared on modal routes.";
-                let mut warning =
-                    Diagnostic::new(ids::CHECK_WARNING, message).actual("route.detents");
-                warning.range = locate(file, text, span);
-                findings.push(warning);
-            }
+            findings.extend(admit::app_module(&ctx, request.verb));
         }
         let previous = findings.len();
         let mut refuse = |message: String, key: Option<String>, hint: Option<String>, sites| {
+            // The desktop presenters group unsupported engine bindings in one message.
+            let (message, key, hint, sites) =
+                if key.is_none() && message.contains("layout.position.fixed") {
+                    let sites = plan
+                        .bindings
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, b)| exact_core_plan::fixed_position(&plan, b))
+                        .map(|(i, _)| AdmissionSite::Binding(exact_plan::BindingsId(i as u32)))
+                        .collect();
+                    let hint = admit::FIXED_REPAIR;
+                    (
+                        format!("{message}. {hint}"),
+                        Some("layout.position.fixed".into()),
+                        Some(hint.into()),
+                        sites,
+                    )
+                } else {
+                    (message, key, hint, sites)
+                };
             let ranges = admit::refusal_ranges(&ctx, key.as_deref(), &sites);
             if admit::reported_host_style(&findings[..previous], key.as_deref(), &ranges) {
                 return;
@@ -716,7 +804,7 @@ pub(super) fn check_source(
             if let Err(message) = exact_js_ts_build::calls::check_android(app_dir) {
                 refuse(message, Some("exact:http".into()), None, Default::default());
             }
-            if request.verb == "build" && request.string("host-pack").is_some() {
+            if request.args.get("host-pack").is_some_and(Option::is_some) {
                 let mut unsupported = |feature: &str| {
                     refuse(
                         format!("Android host packs do not support {feature}."),
@@ -730,6 +818,14 @@ pub(super) fn check_source(
                 }
                 if exact_core_link::plan_uses_native_views(&plan) {
                     unsupported("native views");
+                }
+                for row in &plan.modules {
+                    let id = plan.str(row.package);
+                    if id.starts_with("local/") {
+                        let name = plan.str(row.declared);
+                        let package = exact_module_schema::local::provider_interface(id);
+                        unsupported(&format!("{name} from {package}"));
+                    }
                 }
             }
             if plan.account_call().is_some() {
@@ -807,6 +903,16 @@ pub(super) fn check_source(
             let sites = r.sites().collect();
             refuse(r.message, r.key, r.guidance, sites);
         }
+        // A strict check asks what a shipped app presents.
+        let warn = host == "ios" && request.verb == "check" && !request.flag("strict");
+        if warn && !is_origin && !findings.iter().any(is_error) {
+            for (site, message) in ios::development_styles(&plan, false) {
+                let ranges = admit::refusal_ranges(&ctx, None, &[site].into());
+                let mut warning = Diagnostic::new(ids::CHECK_WARNING, message);
+                warning.range = ranges.into_iter().next();
+                findings.push(warning);
+            }
+        }
     }
 
     let error_count = findings.iter().filter(|d| is_error(d)).count();
@@ -836,7 +942,7 @@ pub(super) fn check_source(
 }
 
 /// Maximum bytes accepted from `stdin` for `exact check --stdin` (16 MiB).
-const MAX_CHECK_STDIN_BYTES: usize = 16 * 1024 * 1024;
+pub(super) const MAX_CHECK_STDIN_BYTES: usize = 16 * 1024 * 1024;
 
 // An app can include hostless tests. Only check the selected test file
 // or a case that explicitly asks for this host.

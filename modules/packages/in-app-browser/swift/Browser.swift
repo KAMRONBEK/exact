@@ -1,3 +1,4 @@
+import Darwin
 import ExactAppModules
 import ExactModules
 import Foundation
@@ -30,11 +31,15 @@ final class ExactInAppBrowserModule: ExactModule {
   func openBrowser(context call: CallContext, args: ExactInAppBrowser_OpenBrowserArgs) async throws
     -> BrowserResult
   {
+    var address = in6_addr()
     guard args.url.utf8.count <= 4096, !args.url.contains("\\"),
       args.url.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil,
-      let url = URL(string: args.url), let scheme = url.scheme?.lowercased(),
-      scheme == "http" || scheme == "https", url.host?.isEmpty == false,
-      (url.port ?? 0) <= 65535
+      let parts = URLComponents(string: args.url), let scheme = parts.scheme?.lowercased(),
+      scheme == "http" || scheme == "https", let host = parts.host, !host.isEmpty,
+      parts.rangeOfPort == nil || parts.port.flatMap(UInt16.init(exactly:)) != nil,
+      !host.hasPrefix("[")
+        || inet_pton(AF_INET6, String(host.dropFirst().dropLast()), &address) == 1,
+      let url = parts.url
     else {
       throw ModuleCallError.invalidArgument(
         field: "url", detail: "Use an absolute HTTP or HTTPS URL of at most 4096 UTF-8 bytes.")

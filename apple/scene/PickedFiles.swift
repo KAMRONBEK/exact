@@ -7,7 +7,11 @@ struct PickedFiles: Sendable {
   let directory: URL
   let payload: String
 
-  static func types(_ accept: String) -> [UTType] {
+  #if DEVELOPMENT
+    @MainActor private static let warnings = NSObject()
+  #endif
+
+  @MainActor static func types(_ accept: String, owner: AnyObject? = nil) -> [UTType] {
     let types: [UTType] = accept.split(separator: ",").compactMap { part in
       let token = part.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
       switch token {
@@ -16,8 +20,24 @@ struct PickedFiles: Sendable {
       case "video/*": return .movie
       case "audio/*": return .audio
       default:
-        if token.hasPrefix(".") { return UTType(filenameExtension: String(token.dropFirst())) }
-        return UTType(mimeType: token)
+        guard !token.isEmpty else { return nil }
+        let type =
+          token.hasPrefix(".")
+          ? UTType(filenameExtension: String(token.dropFirst())) : UTType(mimeType: token)
+        // An unknown tag can produce a dynamic identifier instead of nil.
+        if let type, !type.isDynamic { return type }
+        #if DEVELOPMENT
+          if let owner {
+            let key = UnsafeRawPointer(Unmanaged.passUnretained(warnings).toOpaque())
+            let seen = objc_getAssociatedObject(owner, key) as? NSMutableSet ?? NSMutableSet()
+            if !seen.contains(token) {
+              seen.add(token)
+              objc_setAssociatedObject(owner, key, seen, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+              print("Ignoring unknown file input accept type \(token)")
+            }
+          }
+        #endif
+        return nil
       }
     }
     return types.isEmpty ? [.data] : types

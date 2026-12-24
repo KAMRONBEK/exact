@@ -681,8 +681,13 @@ pub fn run_providers(
         capabilities: release.linux_capabilities(&schemas)?,
         ..Default::default()
     };
-    let mut calls =
-        crate::providers::Services::start(&plan, packages, grants, data_dir(&app).ok().as_deref())?;
+    let mut calls = crate::providers::Services::start(
+        &plan,
+        packages,
+        grants,
+        data_dir(&app).ok().as_deref(),
+        exact_module_schema::Target::Linux,
+    )?;
     let views = views::Registry::bind(&plan, &calls, factories)?;
     if cfg!(feature = "clipboard") != exact_core_plan::clipboard_writer_required(&plan) {
         return Err("Linux clipboard writer and application disagree".into());

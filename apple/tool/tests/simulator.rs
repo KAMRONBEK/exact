@@ -1,4 +1,6 @@
 //! Device qualification stays outside the host gate. One command runs every named case.
+#[path = "simulator/audio.rs"]
+mod audio;
 #[path = "simulator/core.rs"]
 mod core_hello;
 #[path = "simulator/geometry.rs"]

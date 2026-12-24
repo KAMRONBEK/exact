@@ -226,6 +226,12 @@ impl Origin {
         let declaration = compiled.plan.declaration();
         let name = &declaration.name;
         let range = locate(&compiled.map);
+        let unavailable = exact_module_schema::local::standalone_ios_refusals(compiled.plan.plan())
+            .map(|(message, fix)| diagnostic(source, range.clone(), message).expected(fix))
+            .collect::<Vec<_>>();
+        if !unavailable.is_empty() {
+            return Err(Failure::Findings(unavailable));
+        }
         let message = match (declaration.authority, target) {
             (SERVED, _) => {
                 format!("Apple builds do not yet carry the served collection `{name}`.")
@@ -273,6 +279,12 @@ impl Origin {
             diagnostic(source, self.range, message).expected(repair)
         ])
     }
+}
+
+/// The product's own entries for native interactions, under the names that the host calls.
+pub(super) fn native_entries(prefix: &str, header: &mut String, registry: &mut String) {
+    header.push_str(&format!("bool {prefix}native(void *, const ExactSceneTarget *, uint32_t, uint64_t, const uint8_t *, size_t);\nbool {prefix}native_decision(void *, ExactSceneNativeDecision *);\n"));
+    registry.push_str(&format!("let exact_session_native = {prefix}native\nlet exact_session_native_decision = {prefix}native_decision\n"));
 }
 
 /// The range of the collection declaration in the source bytes used for this build.

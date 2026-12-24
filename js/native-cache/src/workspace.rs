@@ -13,7 +13,9 @@ fn lease(dir: &Path) -> io::Result<File> {
     }
     #[cfg(not(unix))]
     {
+        // Windows locks no file that is open only for appending.
         File::options()
+            .read(true)
             .create(true)
             .append(true)
             .open(dir.join(".lease"))

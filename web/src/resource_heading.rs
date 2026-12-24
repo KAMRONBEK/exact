@@ -29,6 +29,10 @@ pub(crate) fn heading_tag(
             Ok(crate::lowering::Expr::Number(n)) => exact_plan::Value::Number(n),
             Ok(crate::lowering::Expr::Text(s)) => exact_plan::Value::str(&s),
             _ if b.id == PropId::AccessibilityRole as u16 => {
+                // A widget's live role stays an attribute, even when supplied by a row.
+                if crate::press_keys::widget(plan, node) {
+                    return Ok(None);
+                }
                 let mut scope = scope.clone();
                 scope.finite_items = true;
                 crate::expr::finite(plan, b.expr, &scope, &mut |role| match role.as_str() {
@@ -94,6 +98,28 @@ pub(crate) fn outlet_key(plan: &Plan) -> Option<Code> {
             .find(|n| crate::plan::first_prop(plan, n, PropId::NavigationBack).is_some())
             .and_then(|n| crate::plan::first_prop(plan, &n, PropId::NavigationKey))
             .map(|binding| binding.expr)
+    })
+}
+
+// Whether a node's `navigationKey` reads the visit of a loop over the stack. An `outlet` puts
+// each page under a test of the route's name, so the visit is not always the nearest scope.
+pub(crate) fn shows_visits(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        let Some(key) = crate::plan::first_prop(plan, &node, PropId::NavigationKey) else {
+            return false;
+        };
+        // A `Scope` asks whether the page is joined, which depends on this answer.
+        let arms = plan.lexical_arms(node.arm);
+        exact_plan::bytecode::instructions(plan.code(key.expr))
+            .flatten()
+            .filter(|op| op.op == exact_plan::Opcode::LoadItem)
+            .any(|op| {
+                // The loop's own key can have another form than the plain `id`.
+                op.args[0] == 0 && crate::active::reached(plan).stack
+                    || arms.get(op.args[0] as usize).is_some_and(|&(_, region)| {
+                        crate::route_scroll::entries(plan, region, false).is_some()
+                    })
+            })
     })
 }
 

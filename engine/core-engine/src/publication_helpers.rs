@@ -154,10 +154,38 @@ pub(super) fn custom_radio_group<const SELECT: u32>(role: u32, row: &TextNode) -
         && row.layout.is_some_and(|layout| layout.appearance & 3 == 2)
 }
 
+// A product for one app selects its pickers, as every Android host does. An Apple host for any
+// app has them, and the drawn Apple canvas has none.
+pub(crate) const PICKERS: bool = cfg!(all(
+    exact_native,
+    any(
+        exact_date_input,
+        not(any(
+            exact_core_product,
+            exact_android_canvas,
+            exact_canvas_draw
+        ))
+    )
+));
+
+/// Whether a date or time input is `readonly`. Android's picker button reads this from its own
+/// flag. UIKit and AppKit pickers have no read-only mode, so Core publishes theirs disabled.
+pub(crate) fn read_only_picker(
+    kind: Kind,
+    properties: &exact_core::scene_delta::Properties,
+) -> bool {
+    PICKERS
+        && matches!(kind, Kind::Date | Kind::Time)
+        && properties.flag(PropId::Editable as u16) == Some(false)
+}
+
 pub(super) fn editor_flags(kind: Kind, row: &TextNode) -> u32 {
-    #[cfg(all(exact_native, exact_date_input))]
-    if kind == Kind::Date && row.properties.flag(PropId::Editable as u16) == Some(false) {
-        return exact_scene::flag::FIELDREADONLY;
+    if read_only_picker(kind, &row.properties) {
+        return if cfg!(exact_android_canvas) {
+            exact_scene::flag::FIELDREADONLY
+        } else {
+            exact_scene::flag::DISABLED
+        };
     }
     if kind != Kind::Field {
         return 0;
@@ -245,6 +273,16 @@ pub(crate) fn fault(e: exact_core::CoreFault) -> String {
 pub(super) fn sort_removals(removals: &mut [exact_scene::Removal]) {
     // The catalogue assigns table numbers in visitor order.
     removals.sort_unstable_by_key(|r| (r.table, r.key));
+}
+
+/// Whether `id` is one of `rows`, the updated rows in ascending slot order.
+#[cfg(any(exact_native, exact_tier2_text))]
+pub(super) fn is_updated(core: &exact_core::CoreSession, rows: &[TextNode], id: SlotId) -> bool {
+    let compare = |row: &TextNode| {
+        core.table_work().count(|c| c.entries_compared += 1);
+        row.id.cmp(&id)
+    };
+    rows.binary_search_by(compare).is_ok()
 }
 
 impl<const SELECT: u32> Sites<SELECT> {

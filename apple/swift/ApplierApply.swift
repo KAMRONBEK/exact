@@ -427,6 +427,7 @@ extension SessionView {
         if stableTree && !gated && translated.contains(id) { continue }
       #endif
       let prev = trackViews ? views[id] : nil
+      let border = retainedBorder(id, whole: whole)
       update(id, skipAccess: gated) { view in
         #if APPEARANCE
           guard !view.subviews.isEmpty else { return false }
@@ -440,6 +441,10 @@ extension SessionView {
         gates.insert(id)
         geometry.append(id)
         replaced.append(id)
+      }
+      if border != retainedBorder(id, whole: whole) {
+        geometry.append(id)
+        geometry += snapshot.children(id)
       }
       guard trackViews, views[id] !== prev else { continue }
       finishFieldSwap(self, prev, id, &gates, &geometry, &replaced)
@@ -961,10 +966,13 @@ extension SessionView {
       return n.flags & SceneFlag.nativeHover != 0 ? SceneTier.view : snapshot.tier(n)
     #elseif APPEARANCE
       return snapshot.tier(n)
-    #elseif ALERTS
-      return n.tier { $0 == .dialog && dialogues.row(n.node) != nil }
     #else
-      return n.tier
+      if hasControlLabel(self, n) { return .view }
+      #if ALERTS
+        return n.tier { $0 == .dialog && dialogues.row(n.node) != nil }
+      #else
+        return n.tier
+      #endif
     #endif
   }
   func update(
@@ -1039,7 +1047,7 @@ extension SessionView {
       } else {
         view = makeControlView(self, type) ?? type.init()
         if n.flags & SceneFlag.pressable != 0 && !isSystemPicker(self, view) {
-          (view as? UIControl)?.addTarget(self, action: #selector(press(_:)), for: .touchUpInside)
+          (view as? UIControl)?.addTarget(self, action: #selector(press), for: .touchUpInside)
         }
         installEditor(self, view)
         #if APPEARANCE
@@ -1143,8 +1151,11 @@ extension SessionView {
     // Keep the paragraph offer intact. Rounding a label's width or height
     // down can wrap a word or hide a line that fit during measurement.
     if n.kind == SceneKind.text.rawValue { drawn.size = frame.size }
+    let border = scrollBorder(parent)
+    if border != 0 { drawn = drawn.offsetBy(dx: -border, dy: -border) }
     return (resolved, drawn)
   }
+  private func retainedBorder<T>(_: T, whole: Bool) -> CGFloat { 0 }
   private func childPositions<T: AnyObject>(_ children: [T]) -> [ObjectIdentifier: Int] {
     var index = [ObjectIdentifier: Int]()
     for (i, child) in children.enumerated() { index[ObjectIdentifier(child)] = i }
@@ -1299,7 +1310,7 @@ extension SessionView {
           // when the label's origin is on a pixel. Never lose a final line.
           backing.size.height = ceil(backing.height * scale) / scale
         }
-        var resolved = stripBacking(object, backing)
+        var resolved = stripBacking(object, scrollBacking(object, backing))
         #if APPEARANCE && SCROLL && VIEWPORT && NAV_CHROME
           if object is SceneScroll
             || (object is SceneBox && target is SceneContent && target.tag == object.tag)
@@ -1403,6 +1414,7 @@ private func addTextBoxFrames(_: some UIView, _: SceneRevision, _: inout [UInt32
 private func paragraphOwner(_: some UIView, _: UInt32) -> Bool { false }
 private func retireBoxShadowHook(_: some UIView, _: UInt32) {}
 private func mountBoxShadowHook(_: some UIView, _: UInt32) {}
+private func hasControlLabel<T>(_: T, _: ExactSceneNode) -> Bool { false }
 private func selectedViewType<T>(_: T, _: ExactSceneNode) -> UIView.Type? { nil }
 private func applyControlFace<T>(_: T, _: UInt32, _: UInt32) {}
 private func applyRadioGroups(
@@ -1411,9 +1423,6 @@ private func applyRadioGroups(
 func refreshGradient(_: some UIView) {}
 private func makeControlView(_: some UIView, _: UIView.Type) -> UIView? { nil }
 private func bindPressFeedback(_: some UIView, _: UInt32) {}
-@inline(__always) func syncBoxShadowTransformHook<T: UIView>(
-  _: T, _: UInt32, _: CATransform3D
-) {}
 private func applyTransformOnlyHook(_: some UIView, _: SceneRevision, _: UInt64, _: Bool) -> Bool {
   false
 }
@@ -1462,6 +1471,8 @@ private func finishFieldSwap(
 private func setSceneTraits<T: UIView>(_: T, _ view: UIView, _ traits: UIAccessibilityTraits) {
   view.accessibilityTraits = traits
 }
+private func scrollBorder<T>(_: T?) -> CGFloat { 0 }
+private func scrollBacking(_: some UIView, _ frame: CGRect) -> CGRect { frame }
 private func stripBacking(_: some UIView, _ frame: CGRect) -> CGRect { frame }
 private func syncRouteBarSettings(_: some UIView, _: Revision, _: Bool) {}
 private func syncScrollEdgeBars(_: some UIView, _: Revision, _: Bool) {}

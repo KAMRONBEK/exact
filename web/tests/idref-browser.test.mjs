@@ -1,4 +1,4 @@
-import {afterAll, beforeAll, expect, test} from 'bun:test';
+import {afterAll, beforeAll, expect, setDefaultTimeout, test} from 'bun:test';
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {brotliCompressSync, constants} from 'node:zlib';
@@ -7,18 +7,20 @@ import {cdpBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady, webPublisher} from './support/browser.mjs';
 import attributes from './fixtures/idref-attributes.json';
 
+// Every test publishes an app, and one that times out leaves the shared page to the next.
+setDefaultTimeout(60000);
 const root = resolve(import.meta.dir, '../..');
 const modes = ['release', 'development'];
 const delays = new Map();
 let temp, browser, server, send, publisher, publication = 0;
 
-async function publish(mode, source, style, data, design, fragment) {
+async function publish(mode, source, style, data, design, fragment, options) {
   const name = String(++publication);
   const app = join(temp, name);
   const out = join(temp, name+'-'+mode);
   mkdirSync(app);
   writeFileSync(join(app, 'app.json'), JSON.stringify({
-    name:'ID references', app:{id:'idref.fixture', name:'ID references'}, userInterfaceStyle:style, data,
+    name:'ID references', app:{id:'idref.fixture', name:'ID references'}, userInterfaceStyle:style, data, ...options,
   }));
   writeFileSync(join(app, 'app.contract'), source);
   if (design) writeFileSync(join(app, 'app.forma'), design);
@@ -472,6 +474,201 @@ test('native references retain row locality through accepted and refused turns',
   expect(admitted).toBe(12);
 }, 120000);
 
+const formFields = (id, fields) => `component App:
+  state draft = ""
+  state typed = ""
+  state saved = "none"
+  state shown = true
+  state chosen = "nextElementSibling"
+  action keep(value: string):
+    draft = value
+  action type(value: string):
+    typed = value
+  action save:
+    saved = draft
+  action more:
+    if saved != "all":
+      saved = typed
+  action flip:
+    shown = !shown
+  action enter:
+    focus("${id}")
+  action leave:
+    blur("${id}")
+  view:
+    column:
+${fields}
+      if shown:
+        text "Shown"
+      button "Save" press=save testId="save"
+      button "Flip" press=flip testId="flip"
+      button "Enter" press=enter testId="enter" aria-controls="${id}"
+      button "Leave" press=leave testId="leave"
+      text saved testId="saved"
+
+component Field(id: string, value: string, set: action(value: string), save: action):
+  view:
+    column:
+      input id=id aria-label="Field" value=value input=set submit=save
+`;
+
+test('a field may have the name of any property that the scripts use on its form', async () => {
+  const field = 'aria-label="Field" value=typed input=type submit=more';
+  const source = formFields('children', `      input id="children" testId="children" aria-label="Children" value=draft input=keep submit=save
+      if shown:
+        input id="remove" ${field}
+      input id=(shown ? "matches" : "dataset") ${field}
+      input id=chosen ${field}
+      Field(id="querySelector", value=typed, set=type, save=more)
+      Field(id="title", value=typed, set=type, save=more)`);
+  for (const mode of modes) {
+    await open(accepted(await publish(mode, source)));
+    const ids = () => evaluate(`Array.from(document.querySelectorAll('input'), node => node.id)`);
+    const kept = ['nextElementSibling@field', 'querySelector@field', 'title'];
+    expect(await ids()).toEqual(['children@field', 'remove@field', 'matches@field', ...kept]);
+    await fixtureReady({evaluate}, 'fields named after properties', active('flip'));
+    await evaluate(`window.fields = Array.from(document.querySelectorAll('input')); true`);
+    expect(await evaluate(`${query('enter')}.getAttribute('aria-controls')`)).toBe('children@field');
+    await click('enter');
+    expect(await evaluate(`document.activeElement === ${query('children')}`)).toBe(true);
+    await send('Input.insertText', {text:'two'});
+    for (const type of ['keyDown', 'keyUp']) {
+      await send('Input.dispatchKeyEvent', {type, key:'Enter', code:'Enter', windowsVirtualKeyCode:13, ...(type === 'keyDown' && {text:'\r'})});
+    }
+    expect(await evaluate(`${query('saved')}.textContent`)).toBe('two');
+    await click('leave');
+    expect(await evaluate('document.activeElement === document.body')).toBe(true);
+    await click('flip');
+    expect(await ids()).toEqual(['children@field', 'dataset@field', ...kept]);
+    await click('flip');
+    expect(await ids()).toEqual(['children@field', 'remove@field', 'matches@field', ...kept]);
+    expect(await evaluate(`Array.from(document.querySelectorAll('input')).every((node, index) => index === 1 || node === fields[index])`)).toBe(true);
+    expect(await evaluate(`document.querySelectorAll('form').length`)).toBe(6);
+  }
+}, 30000);
+
+test('the app gets the authored id of a field that has another id in the page', async () => {
+  const field = 'testId="item" aria-label="Field" value=draft input=keep submit=keep("")';
+  const source = `component App:
+  state draft = ""
+  state heard = ""
+  state found = ""
+  action keep(value: string):
+    draft = value
+  action entered(e: FocusEvent):
+    heard = \`${'$'}{e.target},${'$'}{e.relatedTarget ?? "-"}\`
+  action find:
+    found = querySelectorAll("[data-testid~=\\"item\\"]").join(",")
+  action style:
+    focus("style")
+  action mail:
+    focus("ship-style@field")
+  action leave:
+    blur("ship-style@field")
+  view:
+    column focusin=entered:
+      input id="style" ${field}
+      input id="ship-style@field" ${field}
+      button "Find" press=find testId="find"
+      button "Style" press=style testId="to-style"
+      button "Mail" press=mail testId="to-mail"
+      button "Leave" press=leave testId="leave"
+      text found testId="found"
+      text heard testId="heard"
+`;
+  for (const mode of modes) {
+    await open(accepted(await publish(mode, source)), {ready:active('find')});
+    expect(await evaluate(`Array.from(document.querySelectorAll('input'), node => node.id)`)).toEqual(['style@field', 'ship-style@field']);
+    await click('find');
+    expect(await evaluate(`${query('found')}.textContent`)).toBe('style,ship-style@field');
+    await click('to-style');
+    await click('to-mail');
+    expect(await evaluate('document.activeElement.id')).toBe('ship-style@field');
+    expect(await evaluate(heard)).toBe('ship-style@field,style');
+    await click('to-style');
+    expect(await evaluate('document.activeElement.id')).toBe('style@field');
+    expect(await evaluate(heard)).toBe('style,ship-style@field');
+    await click('to-mail');
+    await click('leave');
+    expect(await evaluate('document.activeElement === document.body')).toBe(true);
+  }
+}, 30000);
+
+test('a single row gets public field ids that hide no property of the form', async () => {
+  const field = 'aria-label="Field" value=draft input=keep submit=less';
+  const source = `component App:
+  state draft = ""
+  state rows = [1, 2]
+  action keep(value: string):
+    draft = value
+  action less:
+    rows = [1]
+  action enter:
+    focus("style")
+  action leave:
+    blur("style")
+  view:
+    column:
+      for row in rows key=row:
+        input id="style" ${field}
+        input id="title" ${field}
+      button "Less" press=less testId="less"
+      button "Enter" press=enter testId="enter" aria-controls="style"
+      button "Leave" press=leave testId="leave"
+`;
+  for (const mode of modes) {
+    const page = await publish(mode, source, undefined, undefined, undefined, undefined, {web_mounted_references:true});
+    await open(accepted(page), {ready:active('less')});
+    await click('less');
+    expect(await evaluate(`Array.from(document.querySelectorAll('input'), node => node.id)`)).toEqual(['style@field', 'title']);
+    expect(await evaluate(`${query('enter')}.getAttribute('aria-controls')`)).toBe('style@field');
+    await click('enter');
+    expect(await evaluate('document.activeElement.id')).toBe('style@field');
+    await click('leave');
+    expect(await evaluate('document.activeElement === document.body')).toBe(true);
+  }
+}, 30000);
+
+test('the publisher renames a field for every property that the scripts read on a form', async () => {
+  const source = formFields('first', `      input id="first" aria-label="First" value=draft input=keep submit=save
+      if shown:
+        input testId="other" aria-label="Other" value=typed input=type submit=more opacity=(typed == "" ? 0.5 : 1)
+      for name in (shown ? ["a", "b"] : ["b"]) key=name:
+        input aria-label=name value=typed input=type submit=more`);
+  await send('Page.enable');
+  const {identifier} = await send('Page.addScriptToEvaluateOnNewDocument', {source:`{
+    const names = window.formNames = new Set(), text = Object.prototype.toString;
+    const note = (node, name) => { if (text.call(node) === '[object HTMLFormElement]') names.add(name); };
+    for (let type = HTMLFormElement.prototype; type !== Object.prototype; type = Object.getPrototypeOf(type)) {
+      for (const [name, own] of Object.entries(Object.getOwnPropertyDescriptors(type))) {
+        if (name === 'constructor' || !own.configurable) continue;
+        const read = own.get ?? function() { return own.value; };
+        const write = own.set ?? function(value) { Object.defineProperty(this, name, {...own, value}); };
+        Object.defineProperty(type, name, {configurable:true, enumerable:own.enumerable,
+          get() { note(this, name); return read.call(this); },
+          set(value) { note(this, name); write.call(this, value); }});
+      }
+    }
+  }`});
+  const names = new Set();
+  try {
+    for (const mode of modes) {
+      await open(accepted(await publish(mode, source)), {ready:active('flip')});
+      for (const id of ['enter', 'leave', 'flip', 'save', 'flip']) await click(id);
+      await evaluate(`document.querySelector('form').requestSubmit(); true`);
+      for (const name of await evaluate('Array.from(formNames)')) names.add(name);
+    }
+  } finally {
+    await send('Page.removeScriptToEvaluateOnNewDocument', {identifier});
+  }
+  names.delete('requestSubmit');
+  expect([...names]).toEqual(expect.arrayContaining(['children', 'dataset', 'firstElementChild', 'nextElementSibling', 'remove']));
+  const fields = [...names].map(name => `      input id="${name}" aria-label="Field" value=typed input=type submit=more`);
+  const out = accepted(await publish('release', formFields('children', fields.join('\n'))));
+  await open(out, {cold:true});
+  expect(await evaluate(`Array.from(document.querySelectorAll('input'), node => node.id)`)).toEqual([...names].map(name => name + '@field'));
+}, 60000);
+
 test('the reference observer distinguishes a missing target from an unmarked target', async () => {
   for (const mode of modes) {
     const unmarked = accepted(await publish(mode, referenceApp('aria-controls', {marker:false})));
@@ -714,8 +911,8 @@ test('a link without a colour is readable in both schemes, whatever the accent',
   for (const mode of modes) {
     for (const [scheme, pair] of [['light','rgb(11, 102, 214)'],['dark','rgb(104, 165, 254)']]) {
       await open(accepted(await publish(mode, source, scheme)));
-      // The accent is in force here, so a link drawn in `AccentColor` would show it.
-      expect(await colour('accent')).toBe('rgb(101, 67, 33)');
+      // A link drawn in `AccentColor` would show it. Chrome gives that colour the element's accent from version 159.
+      expect(await colour('accent')).not.toBe(pair);
       for (const id of ['plain','inside','own']) expect(await colour(id), `${mode} ${scheme} ${id}`).toBe(pair);
       await evaluate(`document.documentElement.style.setProperty('--exact-accent', '#010203'); true`);
       expect(await colour('plain')).toBe('rgb(1, 2, 3)');

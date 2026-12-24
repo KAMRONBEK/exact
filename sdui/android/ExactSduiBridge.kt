@@ -99,6 +99,9 @@ class ExactSduiBridge(
     fun lowerChartVectorWire(arenaId: Int, chartIdx: Int, width: Float, height: Float): ByteArray? =
         nativeLowerChart(handle, arenaId, chartIdx, width, height)
 
+    fun lowerChartScene(arenaId: Int, chartIdx: Int, width: Float, height: Float): ByteArray? =
+        nativeLowerChartScene(handle, arenaId, chartIdx, width, height)
+
     fun copyLastTextsJson(): ByteArray? = nativeCopyLastTextsJson(handle)
 
     fun copyProjectedSceneJson(): ByteArray? = nativeCopyProjectedSceneJson(handle)
@@ -279,6 +282,13 @@ class ExactSduiBridge(
             key: String,
         ): Double
         @JvmStatic external fun nativeLowerChart(
+            handle: Long,
+            arenaId: Int,
+            chartIdx: Int,
+            width: Float,
+            height: Float,
+        ): ByteArray?
+        @JvmStatic external fun nativeLowerChartScene(
             handle: Long,
             arenaId: Int,
             chartIdx: Int,

@@ -5,14 +5,15 @@ private final class MacOuterShadowView: SceneIdentifiedView {
   struct Raster: Hashable {
     let color: UInt32
     let offset: CGSize
-    let blur, corner, inset: CGFloat
+    let blur, corner, inset, spread: CGFloat
     var size: CGSize
     var scale: CGFloat = 1
     var space: CGColorSpace = macDeviceRGB
 
     func draw() -> CGImage? {
       let bounds = CGRect(origin: .zero, size: size)
-      let rect = bounds.insetBy(dx: inset, dy: inset)
+      let box = bounds.insetBy(dx: inset, dy: inset)
+      let rect = box.insetBy(dx: -spread, dy: -spread)
       guard color & 255 != 0, !rect.isEmpty else { return nil }
       return macDrawBitmap(size, scale, space) { ctx in
         ctx.translateBy(x: 0, y: CGFloat(ctx.height) / scale)
@@ -21,17 +22,21 @@ private final class MacOuterShadowView: SceneIdentifiedView {
         // Adding the bitmap width first can round a negative half pixel toward zero.
         let dx = (offset.width * scale).rounded()
         let dy = (offset.height * scale).rounded()
+        // Core Graphics measures the offset in bitmap coordinates, where up is positive.
         ctx.setShadow(
-          offset: CGSize(width: dx + width, height: dy),
+          offset: CGSize(width: dx + width, height: -dy),
           blur: blur * scale, color: packedCGColor(color))
-        let path = CGPath(
-          roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil)
+        // Spread changes the caster. The original border box still clips its shadow.
+        func path(_ rect: CGRect, _ radius: CGFloat) -> CGPath {
+          let r = max(0, min(radius, min(rect.width, rect.height) / 2))
+          return CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil)
+        }
         ctx.addRect(bounds)
-        ctx.addPath(path)
+        ctx.addPath(path(box, corner))
         ctx.clip(using: .evenOdd)
         // Move the opaque fill off the bitmap so it cannot leak through the antialiased clip.
         ctx.translateBy(x: -width / scale, y: 0)
-        ctx.addPath(path)
+        ctx.addPath(path(rect, corner > 0 ? corner + spread : 0))
         ctx.fillPath()
       }
     }
@@ -56,7 +61,8 @@ private final class MacOuterShadowView: SceneIdentifiedView {
 
     // Stretch only a uniform strip beyond both blurred corners.
     func slice(_ length: inout CGFloat, _ offset: CGFloat) -> (CGFloat, CGFloat) {
-      let cap = ceil(key.inset + key.corner + key.blur * 2 + 4 + abs(offset))
+      let bend = max(key.corner, -key.spread)
+      let cap = ceil(key.inset + bend + key.blur * 2 + 4 + abs(offset))
       guard length > 2 * cap + 2, key.scale.rounded() == key.scale,
         (length * key.scale).rounded() == length * key.scale
       else { return (0, 1) }
@@ -77,7 +83,7 @@ private final class MacOuterShadowView: SceneIdentifiedView {
 @MainActor final class MacBoxShadowHost {
   private struct Paint: Equatable {
     let wire: String
-    let dark, hidden, flipped: Bool
+    let dark, hidden: Bool
     let size, bounds: CGSize
     let corner: CGFloat
   }
@@ -112,7 +118,7 @@ private final class MacOuterShadowView: SceneIdentifiedView {
     let base = row.map { MacBoxBorder(p: $0, dark: false).maxXRadius } ?? 0
     let paint = Paint(
       wire: wire, dark: host.isDarkAppearance, hidden: view.isHidden,
-      flipped: parent.isFlipped, size: frame.size, bounds: view.bounds.size, corner: base)
+      size: frame.size, bounds: view.bounds.size, corner: base)
     let changed = paint != entry.paint
     let position = (frame.origin, view.alphaValue, layer.zPosition)
     if !changed, let previous = entry.position, previous == position,
@@ -147,16 +153,20 @@ private final class MacOuterShadowView: SceneIdentifiedView {
         let radius = min(base, min(bounds.width, bounds.height) / 2)
         shape.frame = bounds
         shape.cornerRadius = radius
-        shape.fillColor = packedCGColor(rgba | 255)
-        shape.shadowColor = shape.fillColor
-        shape.shadowOpacity = Float(rgba & 255) / 255
-        shape.shadowOffset = CGSize(width: dx, height: -dy)
+        let offset = CGSize(width: dx, height: view.isFlipped ? dy : -dy)
+        let sharp = blur == 0
+        shape.fillColor = packedCGColor(sharp ? rgba : rgba | 255)
+        shape.shadowColor = sharp ? nil : shape.fillColor
+        shape.shadowOpacity = sharp ? 0 : Float(rgba & 255) / 255
+        shape.shadowOffset = sharp ? .zero : offset
         shape.shadowRadius = blur / 2
         // The inverse path casts into the rounded cutout.
-        let pad = max(blur * 2 + abs(spread) + 16, 32)
+        let pad = max(blur * 2 + abs(spread) + max(abs(dx), abs(dy)) + 16, 32)
         let path = CGMutablePath()
         path.addRect(bounds.insetBy(dx: -pad, dy: -pad))
-        let hole = bounds.insetBy(dx: spread, dy: spread)
+        var hole = bounds.insetBy(dx: spread, dy: spread)
+        // A hard edge needs only the translated cutout and the authored fill alpha.
+        if sharp { hole = hole.offsetBy(dx: offset.width, dy: offset.height) }
         if !hole.isEmpty {
           let r = max(0, min(radius - spread, min(hole.width, hole.height) / 2))
           path.addRoundedRect(in: hole, cornerWidth: r, cornerHeight: r)
@@ -189,11 +199,10 @@ private final class MacOuterShadowView: SceneIdentifiedView {
           }
         }
         if changed {
-          let corner =
-            base > 0 ? min(max(0, base + spread), min(frame.width, frame.height) / 2 + spread) : 0
           carrier.raster = .init(
-            color: rgba, offset: CGSize(width: dx, height: paint.flipped ? dy : -dy),
-            blur: blur, corner: corner, inset: pad - spread, size: target.size)
+            color: rgba, offset: CGSize(width: dx, height: dy),
+            blur: blur, corner: min(base, min(frame.width, frame.height) / 2), inset: pad,
+            spread: spread, size: target.size)
         }
       }
     }

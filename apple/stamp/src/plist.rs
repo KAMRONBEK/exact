@@ -196,6 +196,8 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "AVKit",
     "Accelerate",
     "Accessibility",
+    "ActivityKit",
+    "AppIntents",
     "AppKit",
     "AuthenticationServices",
     "BackgroundTasks",
@@ -213,6 +215,7 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "ExactBackgroundAdapter",
     "ExactClipboardAdapter",
     "ExactClipboardFFI",
+    "ExactMedia",
     "ExactModules",
     "ExactRegistration",
     "ExactTransport",
@@ -230,8 +233,10 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "SafariServices",
     "Security",
     "Swift",
+    "SwiftUI",
     "UIKit",
     "UniformTypeIdentifiers",
+    "WidgetKit",
     "XCTest",
     "_Concurrency",
     "_StringProcessing",
@@ -389,7 +394,9 @@ pub struct PlistOptions {
     pub multiple_scenes: bool,
     pub icon_files: Vec<String>,
     pub asset_icon: Option<String>,
+    pub alternate_icons: Vec<String>,
     pub app_fonts: Vec<String>,
+    pub live_activities: bool,
     pub background_modes: Vec<String>,
     pub background_task_identifiers: Vec<String>,
     pub sdk: Option<SdkMetadata>,
@@ -696,17 +703,31 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
     }
     w.str_array("LSApplicationQueriesSchemes", &opts.query_schemes);
     w.str_array("UIAppFonts", &opts.app_fonts);
+    if opts.live_activities {
+        w.bool_entry("NSSupportsLiveActivities", true);
+    }
     w.str_array("UIBackgroundModes", &opts.background_modes);
     w.str_array(
         "BGTaskSchedulerPermittedIdentifiers",
         &opts.background_task_identifiers,
     );
     if let Some(name) = &opts.asset_icon {
-        let _ = writeln!(
-            w.0,
-            "<key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconName</key><string>{}</string></dict></dict>",
-            xml_escape(name)
-        );
+        let mut icons = XmlPlist("<dict><key>CFBundlePrimaryIcon</key><dict>".into());
+        icons.str_entry("CFBundleIconName", name);
+        icons.0.push_str("</dict>");
+        if !opts.alternate_icons.is_empty() {
+            icons.0.push_str("<key>CFBundleAlternateIcons</key><dict>");
+            for alternate in &opts.alternate_icons {
+                let _ = write!(icons.0, "<key>{}</key><dict>", xml_escape(alternate));
+                icons.str_entry("CFBundleIconName", alternate);
+                icons.0.push_str("</dict>");
+            }
+            icons.0.push_str("</dict>");
+        }
+        let _ = writeln!(w.0, "<key>CFBundleIcons</key>{}</dict>", icons.0);
+        if !opts.alternate_icons.is_empty() && opts.device_family.contains(&2) {
+            let _ = writeln!(w.0, "<key>CFBundleIcons~ipad</key>{}</dict>", icons.0);
+        }
     } else if !opts.icon_files.is_empty() {
         w.0.push_str("<key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array>");
         w.strings(&opts.icon_files);
@@ -739,6 +760,10 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
 
 pub const APPLE_SIGN_IN: &str = "signin.apple";
 
+pub fn requires_healthkit(name: &str) -> bool {
+    matches!(name, "device.health-read" | "device.health-write")
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct Entitlements {
@@ -753,6 +778,12 @@ pub struct Entitlements {
     #[serde(rename = "com.apple.developer.applesignin")]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     apple_sign_in: Vec<String>,
+    #[serde(
+        rename = "com.apple.developer.healthkit",
+        default,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub healthkit: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     aps_environment: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -800,6 +831,7 @@ impl Entitlements {
             team: "$(TeamIdentifier)".into(),
             get_task_allow: device && development,
             apple_sign_in: Vec::new(),
+            healthkit: false,
             aps_environment: None,
             associated_domains: associated_domains(manifest).map(str::to_owned).collect(),
         }
@@ -807,13 +839,22 @@ impl Entitlements {
 
     /// The extension can deliver text but cannot use the app's account or push grants.
     pub fn share_extension(&self) -> Self {
+        self.extension("share", self.application_groups.clone())
+    }
+
+    pub fn widget_extension(&self) -> Self {
+        self.extension("widgets", Vec::new())
+    }
+
+    fn extension(&self, suffix: &str, application_groups: Vec<String>) -> Self {
         Self {
-            application_identifier: format!("{}.share", self.application_identifier),
+            application_identifier: format!("{}.{suffix}", self.application_identifier),
             team: self.team.clone(),
             get_task_allow: self.get_task_allow,
-            application_groups: self.application_groups.clone(),
+            application_groups,
             associated_domains: Vec::new(),
             apple_sign_in: Vec::new(),
+            healthkit: false,
             keychain_access_groups: Vec::new(),
             aps_environment: None,
         }
@@ -849,6 +890,9 @@ impl Entitlements {
             w.str_entry("aps-environment", environment);
         }
         w.str_array("com.apple.developer.applesignin", &self.apple_sign_in);
+        if self.healthkit {
+            w.bool_entry("com.apple.developer.healthkit", true);
+        }
         w.str_array("keychain-access-groups", &self.keychain_access_groups);
         w.str_array(
             "com.apple.security.application-groups",

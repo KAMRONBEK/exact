@@ -4,7 +4,7 @@
 **Status:** Implemented and verified (r3, revised after 2-pass panel review), 2026-12-10
 **Scope:** Complete Contract Slate v1's record-update ergonomics deferred from `LLP 1248` by introducing postfix `base with { field: expr, ... }` as the single canonical record-update syntax, retiring `Shape(base, field=expr, ...)` with a 1-turn actionable diagnostic (`P17`), keeping `Shape(field=expr, ...)` as the single nominal constructor, adding zero new Plan opcodes, zero Format-7 digest changes, zero runtime performance regression, and full Lean `Contract.Expr.record` + recorded differential-gate parity. Bare contextually typed `{ field: expr }` literals and unrelated hourly ledger repairs are explicitly excluded from this RFC.
 **Systems:** `contract/syntax/`, `contract/types/`, `contract/analyze/`, `contract/lower/`, `contract/cli/`, `contract/validate/`, `contract/certify/`, `semantics/`, `session/`, `apps/`
-**Governs:** `contract/syntax/src/ast.rs`, `contract/syntax/src/parser/expr.rs`, `contract/syntax/src/fmt_slate.rs`, `contract/types/src/records.rs`, `contract/lower/src/expr.rs`, `contract/lower/src/stmts.rs`, `contract/cli/src/lean.rs`
+**Governs:** `contract/syntax/src/ast.rs`, `contract/syntax/src/ast/expr.rs`, `contract/syntax/src/parser/expr.rs`, `contract/syntax/src/fmt_slate.rs`, `contract/types/src/records.rs`, `contract/lower/src/expr.rs`, `contract/lower/src/expr/records.rs`, `contract/lower/src/stmts.rs`, `contract/cli/src/lean.rs`
 **Related:** LLP 0000, LLP 1035.005.000, LLP 1172 (P9, P11, P13, P15, P17, P19), LLP 1172.013, LLP 1177.010 (W1–W9), LLP 1248
 
 ## Properties
@@ -46,7 +46,7 @@ Unrelated hourly ledger repairs (`gpu/ring/tests/replay.test.mjs`, `web/tests/*`
      - Empty updates (`t with {}`) are refused with `syntax-record-empty-update` ("provide at least one field to update, or use the base expression directly").
      - `/-` slashdash inside `{ ... }` discards one `field: expr` entry cleanly via `Parser::discarding`.
    - **`{` stays out of `primary()`:** `button press={add}` and other JSX-style brace mistakes continue to hit `syntax-expected-expression` with the existing JSX handler hint.
-2. **AST Representation (`contract/syntax/src/ast.rs`):**
+2. **AST Representation (`contract/syntax/src/ast/expr.rs`):**
    - Add one expression variant:
      ```rust
      /// `base with { field: expr, ... }`: immutable nominal record update (`LLP 1249` D1).
@@ -91,7 +91,7 @@ Unrelated hourly ledger repairs (`gpu/ring/tests/replay.test.mjs`, `web/tests/*`
 
 ### D3. Zero-Overhead Lowering & Lean Emission (`contract/lower/`, `contract/cli/src/lean.rs`)
 
-1. **Plan Lowering (`contract/lower/src/expr.rs`):**
+1. **Plan Lowering (`contract/lower/src/expr/records.rs`):**
    - `compile_record_update(l, asm, base, fields, span, scope, locals)`:
      1. Compile `base` once: `let base_ty = compile(l, asm, base, scope, locals)?;`
      2. Extract `Ty::Record(shape)` directly from `base_ty` (zero re-inference — strictly `O(N)` in chain length for type inference and bytecode emission).

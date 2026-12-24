@@ -107,10 +107,10 @@ pub(super) fn split_drafts(
         if calls.contains(&true) && !crate::resource::guarded(plan, None) {
             helpers.push_str(include_str!("finite.js"));
         }
-        let materials = projection::props::install_materials(&selected_plan);
+        let rules = projection::props::install_rules(&selected_plan);
         let login = crate::control::submit::split_guard(&selected_plan);
         let view = format!(
-            "(()=>{{{materials}{login}{tables}{row_tables}{helpers}{code}return ({view});}})()"
+            "(()=>{{{rules}{login}{tables}{row_tables}{helpers}{code}return ({view});}})()"
         );
         raw_templates.insert(name.clone(), view);
         selections.insert(name, selected);

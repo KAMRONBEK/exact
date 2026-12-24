@@ -314,6 +314,7 @@ component playSound:
     let steps = out.result["checklist"].as_array().unwrap();
     for (file, reason) in [
         ("beat", "transport"),
+        ("beat", "standalone iOS, Android and web"),
         ("app", "ready"),
         ("midi", "MIDI"),
         ("sequence", "sequence playback"),

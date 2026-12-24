@@ -174,6 +174,14 @@ pub type ArchiveBundle<'a> = dyn Fn(&Path, &Path) -> Result<(), StampError> + 'a
 #[derive(Default)]
 pub struct Tools<'a> {
     pub link: Option<&'a LinkModules<'a>>,
+    pub icons: Option<
+        fn(
+            &StampRequest,
+            &contract::Manifest,
+            &Path,
+            &mut crate::plist::PlistOptions,
+        ) -> Result<(), StampError>,
+    >,
     pub prepare_signer: Option<&'a PrepareSigner<'a>>,
     pub archive: Option<&'a ArchiveBundle<'a>>,
 }
@@ -308,7 +316,15 @@ pub fn assemble(
         write_file_mode(&executable, &verified.executable, true)?;
     }
     drop(verified.executable);
-    if plist_opts.asset_icon.is_none() {
+    if crate::icons::has_alternates(&compiled.manifest.json) {
+        let compile = tools.icons.ok_or_else(|| {
+            StampError::new(
+                "stamp.not-stampable",
+                "Build alternate_icons on macOS with Xcode or remove alternate_icons.",
+            )
+        })?;
+        compile(req, &compiled.manifest, &bundle_path, &mut plist_opts)?;
+    } else if plist_opts.asset_icon.is_none() {
         plist_opts.icon_files = copy_dev_png_icons(req.app_dir, &compiled.manifest, &bundle_path)?;
     }
     plist_opts.app_fonts = crate::plist::collect_bundled_fonts(req.app_dir, &compiled.plan);

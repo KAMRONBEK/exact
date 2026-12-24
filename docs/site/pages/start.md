@@ -133,7 +133,7 @@ In `my-app`, build a static copy of Hello.
 exact --static-web build . --out hello-site
 ```
 
-Open `hello-site/index.html` in your browser. You should see **Hello world**. Choose a new output directory each time you run a static build.
+Open `hello-site/index.html` in your browser. You should see **Hello world**. After you edit the app, run the same command again to replace the site.
 
 ## Run the app
 
@@ -153,6 +153,8 @@ Run `exact dev` in the app's directory. It builds the app, serves the web build 
 To start on one platform, name it. Use `exact dev web` for the browser or `exact dev ios` for the iOS Simulator. Use `exact dev macos`, `exact dev linux` or `exact dev windows` to open a native desktop window. Android and the terminal have their own commands in their guides.
 
 ## Edit, check and test
+
+To see errors as you type, [set up the Contract language server](editors.md).
 
 Give the greeting a test ID in `app.contract` so a test can find it.
 

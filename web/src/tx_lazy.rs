@@ -31,6 +31,7 @@ const SHARED_EXTERNAL_MIN_DOCS: usize = 4;
 pub(crate) struct Boot {
     pub cold: bool,
     pub early_actions: bool,
+    pub widget_press: bool,
     // Bytes after the split marker, then after its loader once the shim is installed.
     pub split: Option<usize>,
     pub launch: bool,
@@ -338,6 +339,7 @@ fn analyze_document(
         return None;
     }
     let mut hasher = Sha256::new();
+    hasher.update([u8::from(boot.widget_press)]);
     if let Some(span) = boot.nav_span() {
         hasher.update(raw_body.as_bytes().get(..span.start)?);
         hasher.update(b"\0EXACT_NAV_INIT\0");
@@ -418,6 +420,7 @@ for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wa
             &settle_hook,
             &first_link,
             external,
+            boot.widget_press,
             plan,
         );
         let ext_src = format!("(()=>{{{ext_body}}})();");
@@ -439,9 +442,16 @@ for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wa
         &resume,
         &first_link,
         external,
+        boot.widget_press,
         plan,
     );
     Some(BuiltWrap::Inline(door_body))
+}
+
+fn buttons(widgets: bool) -> String {
+    let buttons =
+        r#"button,[role="button"],[role="tab"],[role="checkbox"],[role="switch"],[role="radio"]"#;
+    format!("{buttons}{}", pick(widgets, ",[data-exact-press]"))
 }
 
 fn apply_external_wrap(
@@ -453,7 +463,7 @@ fn apply_external_wrap(
 ) -> String {
     let capture_door = "const s=document.currentScript,r=s.parentElement;s.remove();\
 const q=r._eq=[],dirty=r._ed=new Map(),ac=r._eac=new AbortController(),sig={capture:1,signal:ac.signal};\
-r.addEventListener('click',e=>{const t=e.target?.closest?.('button,[role=\"button\"],[role=\"tab\"],[role=\"checkbox\"],[role=\"switch\"],[role=\"radio\"]');\
+r.addEventListener('click',e=>{const t=e.target?.closest?.('/*buttons*/');\
 if(!t||t.disabled||t.closest('a'))return;e.preventDefault();e.stopPropagation();q.push([0,t,e]);},sig);\
 r.addEventListener('submit',e=>{if(!e.target)return;e.preventDefault();e.stopPropagation();q.push([1,e.target,e]);},sig);\
 const mk=e=>{const t=e.target;if(t?.matches?.('input,textarea,select')){/*note*/}};\
@@ -469,7 +479,11 @@ r.addEventListener('input',mk,sig);r.addEventListener('change',mk,sig);";
     } else {
         out.push_str(head);
     }
-    out.push_str(&capture_door.replace("/*note*/", crate::tx_wake::NOTE_EDIT));
+    out.push_str(
+        &capture_door
+            .replace("/*buttons*/", &buttons(cand.boot.widget_press))
+            .replace("/*note*/", crate::tx_wake::NOTE_EDIT),
+    );
     if let Some(init) = nav_init {
         let init = if cand.boot.wrapped_shape {
             &init["routeShape(".len()..init.len() - 1]
@@ -531,10 +545,12 @@ fn build_lazy_door_body(
     settle_hook: &str,
     first_link: &str,
     held_clicks: bool,
+    widgets: bool,
     plan: &Plan,
 ) -> String {
     use crate::tx_wake::{HELD_EDITS, NOTE_EDIT};
     let replay = crate::tx_wake::replay(plan, held_clicks);
+    let buttons = buttons(widgets);
     let external = crate::routes::external_guard(plan, "a");
     let warm = crate::routes::external_guard(plan, "e.target?.closest?.('a')");
     // Window capture can install the document listener before this same key reaches it.
@@ -558,7 +574,7 @@ fn build_lazy_door_body(
         "}}let api,aw=0;const dirty=new Map(),q=[],ac=new AbortController(),nv=globalThis.navigation,sig={{capture:1,signal:ac.signal}},\
 on=(t,e,f)=>t.addEventListener(e,f,sig),\
 stop=e=>{{e.preventDefault();e.stopPropagation();}},\
-inp='input,textarea,select',btn='button,[role=\"button\"],[role=\"tab\"],[role=\"checkbox\"],[role=\"switch\"],[role=\"radio\"]',\
+inp='input,textarea,select',btn='{buttons}',\
 ev=(n,t)=>n.dispatchEvent(new Event(t,{{bubbles:1,cancelable:1}}));\
 function wake(){{if(aw)return api;aw=1;ac.abort();\
 {HELD_EDITS}\

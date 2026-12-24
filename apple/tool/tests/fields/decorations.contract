@@ -1,0 +1,26 @@
+theme:
+  mention-ink="light-dark(#d52052, #ff85ad)"
+
+decoration base color="#227799" background-color="#321456"
+decoration mention color="mention-ink"
+decoration tag background-color="#ffdd88" text-decoration-line="underline"
+decoration strike text-decoration-line="line-through"
+decoration both text-decoration-line="underline line-through"
+decoration plain text-decoration-line="none"
+component App:
+  state note = "hi @sam"
+  state step = 0
+  derive atSign = note.indexOf("@")
+  derive fixed = step == 5 && atSign > 0
+  derive start = fixed ? 5 : (atSign < 0 || step == 2 ? note.length : atSign)
+  derive space = note.slice(start).indexOf(" ")
+  derive end = fixed ? 8 : (space < 0 ? note.length + 10 : start + space)
+  action typed(value: string):
+    note = value
+  action assign:
+    note = step < 2 ? "🌊🌊 @ok" : (step == 2 ? "@cd" : (step == 3 ? "@ef" : "@ab"))
+    step = step + 1
+  view:
+    column padding=48:
+      textarea value=note input=typed aria-label="Note" height=128 decorations=TextDecorations(value=note, spans=[TextDecorationSpan(name="base", start=start, end=start+1), TextDecorationSpan(name="mention", start=(step == 3 ? 0 / 0 : (step == 4 ? 1 / 0 : (step == 5 && atSign == 0 ? note.indexOf("z") : start))), end=end), TextDecorationSpan(name="tag", start=start, end=start+1), TextDecorationSpan(name="strike", start=start, end=start+2), TextDecorationSpan(name="both", start=start+2, end=start+3), TextDecorationSpan(name="plain", start=start, end=start+3)])
+      button "Assign" press=assign

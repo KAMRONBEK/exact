@@ -1,9 +1,10 @@
 --- a/delivery/src/boot.rs
 +++ b/delivery/src/boot.rs
-@@ -455,6 +455,5 @@
+@@ -470,7 +470,6 @@
              }
              Ok(())
          })?;
 -        self.launch_owner = None;
          Ok(())
      }
+ 

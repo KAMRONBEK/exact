@@ -76,8 +76,17 @@ mod canvas {
     use exact_engine_api::{SafeAreaInsets, Viewport};
 
     #[test]
-    fn gated_leaf_layout_reaches_the_canvas_and_an_overlay_is_refused_at_its_binding() {
-        let plan = contract::compile(
+    fn gated_layout_reaches_the_canvas_from_a_leaf_and_a_panel() {
+        for (element, content) in [
+            ("text \"Hello\"", ""),
+            ("column overflow=\"hidden\"", ":\n        text \"Hello\""),
+        ] {
+            check(element, content);
+        }
+    }
+
+    fn check(element: &str, content: &str) {
+        let plan = contract::compile(&format!(
             r#"component App:
   state timed = true
   action stop:
@@ -85,9 +94,9 @@ mod canvas {
   view:
     column:
       button width=80 height=32 press=stop aria-label="Stop"
-      text "Hello" -exact-layout-transition=(timed ? "1s ease-in-out" : "none")
+      {element} -exact-layout-transition=(timed ? "1s ease-in-out" : "none"){content}
 "#,
-        )
+        ))
         .unwrap();
         let mut session = Session::boot(
             &plan.encode(),
@@ -129,7 +138,10 @@ mod canvas {
         assert!(session.press(snap.header.revision, button.0, button.1, 100));
         let (retained, flags, timing) = row(session.take_delta().unwrap());
         assert_eq!((retained, flags, timing), (id, 2, Some((0, 0.))));
+    }
 
+    #[test]
+    fn layout_timing_on_an_overlay_is_refused_at_its_binding() {
         let overlay = contract::compile(
             "component App:\n  view:\n    input aria-label=\"Title\" -exact-layout-transition=\"1s linear\"\n",
         )

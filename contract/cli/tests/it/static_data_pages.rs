@@ -1468,11 +1468,15 @@ fn field_defaults_match_inline_and_file_backed_records() {
     let app = TempApp::new("field-defaults");
     let entry = app.write(
         "app.contract",
-        r#"type Row = { pinned: bool? = true, count: number = -1.5, label: string = "ok" }
+        r#"enum Status = "open" | "closed"
+type Row = { pinned: bool? = true, count: number = -1.5, label: string = "ok", note: string? = none, tags: string[] = [], status: Status = "open" }
 type Group = { rows: Row[] }
 data group: Group from "./group.json"
-data inline: Row[] = [Row(), Row(pinned=none, count=0, label="")]
+data inline: Row[] = [Row(), Row(pinned=none, count=0, label="", note=some("n"), tags=["a"], status="closed")]
+data filled: Row[] = [Row()]
+data whole: Row[] = [Row(pinned=some(true), count=-1.5, label="ok", note=none, tags=[], status="open")]
 assert group.rows === inline
+assert filled === whole
 component App:
   view:
     text "ready"
@@ -1480,7 +1484,7 @@ component App:
     );
     app.write(
         "group.json",
-        r#"{"rows":[{},{"pinned":null,"count":0,"label":""}]}"#,
+        r#"{"rows":[{},{"pinned":null,"count":0,"label":"","note":"n","tags":["a"],"status":"closed"}]}"#,
     );
     contract::compile_path(&entry).unwrap();
     app.write("group.json", r#"{"rows":[{"count":null}]}"#);

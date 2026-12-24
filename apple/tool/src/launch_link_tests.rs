@@ -27,14 +27,14 @@ fn host_floor_comes_from_minos_not_the_sdk() {
 }
 
 #[test]
-fn only_the_stamped_simulator_links_live_transport_and_gestures() {
+fn only_hosts_a_person_runs_link_live_transport() {
     use prebuilt::Recipe;
     use ResidentKind::*;
     let template = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     let notes = contract::compile_path(&root().join("apps/notes/app.contract")).unwrap();
     assert!(transport::should_link(true, false, &notes));
     assert!(!transport::should_link(false, false, &notes));
-    let pack = Recipe::SIMULATOR_PACK;
+    let pack = Recipe::LIVE;
     assert_ne!(pack.cache_recipe(), Recipe::new(Core).cache_recipe());
     assert!(pack.cache_recipe().contains(pack.rust_features().unwrap()));
     assert!(!transport::should_link(true, false, &template));
@@ -45,14 +45,10 @@ fn only_the_stamped_simulator_links_live_transport_and_gestures() {
         (Recipe::new(Canvas), false),
         (Recipe::new(CanvasCalls), false),
     ] {
-        assert_eq!(
-            transport::should_link(recipe.stampable, true, &template),
-            live
-        );
-        assert_eq!(
-            recipe.rust_features() == Some("exact-apple-session/gestures"),
-            live
-        );
+        assert_eq!(transport::should_link(recipe.live, true, &template), live);
+        let rust = recipe.rust_flags(true, None);
+        assert_eq!(rust.contains("exact_app_http"), live);
+        assert_eq!(rust.contains("exact_root_settings"), live);
         let flags: Vec<_> = recipe.swift_defines().collect();
         assert_eq!(flags.windows(2).any(|w| w == ["-D", "TRANSPORT"]), live);
     }
@@ -192,7 +188,7 @@ component Summary:
 }
 
 #[test]
-fn seeded_ios_share_target_requires_a_routable_text_field() {
+fn seeded_ios_share_target_requires_routable_fields() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("app.contract");
     fs::write(
@@ -209,7 +205,10 @@ component Home:
     text "Ready"
 component Share:
   view:
-    text searchParam(top(nav), "draft")
+    column:
+      text searchParam(top(nav), "draft")
+      text searchParam(top(nav), "link")
+      text searchParam(top(nav), "name")
 "#,
     )
     .unwrap();
@@ -226,17 +225,31 @@ component Share:
     fs::write(&path, app.to_string()).unwrap();
     assert_missing_extension(&source, "share_target", "share extension");
 
-    app["share_target"] = json!({"action": "/share", "params": {"text": "draft"}});
-    fs::write(&path, app.to_string()).unwrap();
-    assert_eq!(prepare_simulator(&source).to_string(), "reached prebuild");
+    app["share_target"] = json!({"action": "/share"});
+    for params in [
+        json!({"url": "link"}),
+        json!({"title": "name"}),
+        json!({"url": "link", "title": "name"}),
+        json!({"url": "link", "text": "draft"}),
+        json!({"title": "name", "text": "draft"}),
+        json!({"url": "link", "title": "name", "text": "draft"}),
+        json!({"text": "draft"}),
+    ] {
+        app["share_target"]["params"] = params.clone();
+        fs::write(&path, app.to_string()).unwrap();
+        let prepared = prepare_simulator(&source).to_string();
+        assert_eq!(prepared, "reached prebuild", "{params}");
+    }
     app["worlds"] = json!({"world": "exact-game-plant-life"});
     fs::write(&path, app.to_string()).unwrap();
     assert_missing_extension(&source, "share_target", "worlds");
     app.as_object_mut().unwrap().remove("worlds");
     for params in [
         json!({"text": "unknown"}),
-        json!({"text": "draft", "url": "link"}),
-        json!({"title": "draft"}),
+        json!({"text": "draft", "url": "unknown"}),
+        json!({"text": "draft", "url": "draft"}),
+        json!({"text": "draft", "files": [{"name": "files", "accept": ["image/*"]}]}),
+        json!({}),
     ] {
         app["share_target"]["params"] = params;
         fs::write(&path, app.to_string()).unwrap();
@@ -257,7 +270,7 @@ component Share:
 }
 
 #[test]
-fn unsigned_share_product_separates_app_and_extension_grants() {
+fn unsigned_product_separates_app_and_extension_grants() {
     use exact_apple_stamp::{plist::Entitlements, SdkTarget};
 
     let temp = tempfile::tempdir().unwrap();
@@ -266,6 +279,7 @@ fn unsigned_share_product_separates_app_and_extension_grants() {
     let executable = bundle.join("Sample");
     let extension = "PlugIns/ExactShare.appex";
     fs::create_dir_all(bundle.join(extension)).unwrap();
+    fs::create_dir_all(bundle.join(widgets::EXTENSION)).unwrap();
     for file in [
         &executable,
         &bundle.join("Info.plist"),
@@ -281,7 +295,67 @@ fn unsigned_share_product_separates_app_and_extension_grants() {
     app.enable_apple_sign_in();
     app.associated_domains.push("applinks:example.org".into());
     let opts = publication::plist_options(id, "Sample", false, false, vec![], &manifest).unwrap();
-    let info = share_target::info(&opts, &app);
+    let info = |params| share_target::info(&json!({"params": params}), &opts, &app);
+    let rule = |info: &serde_json::Value| {
+        info["NSExtension"]["NSExtensionAttributes"]["NSExtensionActivationRule"].clone()
+    };
+    let link = "NSExtensionActivationSupportsWebURLWithMaxCount";
+    let page = "NSExtensionActivationSupportsWebPageWithMaxCount";
+    let text = "NSExtensionActivationSupportsText";
+    for (params, parts, activation) in [
+        (
+            json!({"url": "u"}),
+            json!(["url"]),
+            json!({link: 1, page: 1}),
+        ),
+        (
+            json!({"title": "t"}),
+            json!(["title"]),
+            json!({link: 1, page: 1}),
+        ),
+        (
+            json!({"text": "b", "title": "t"}),
+            json!(["title", "text"]),
+            json!({link: 1, page: 1, text: true}),
+        ),
+        (
+            json!({"text": "b", "url": "u"}),
+            json!(["url", "text"]),
+            json!({link: 1, page: 1, text: true}),
+        ),
+    ] {
+        let info = info(params);
+        assert_eq!(info["ExactShareParts"], parts);
+        assert_eq!(rule(&info), activation);
+        let script =
+            &info["NSExtension"]["NSExtensionAttributes"]["NSExtensionJavaScriptPreprocessingFile"];
+        assert_eq!(script, "Page");
+    }
+    let link = |params| {
+        let manifest = json!({"share_target": {"action": "/inbox", "params": params}});
+        let (mut registry, mut sources) = (String::new(), Vec::new());
+        share_target::link(&manifest, id, &mut registry, &mut sources);
+        let names: Vec<_> = (sources.iter().map(|path| path.file_stem().unwrap()))
+            .map(|name| name.to_str().unwrap().to_owned())
+            .collect();
+        (registry, names)
+    };
+    let group = "let shareGroup = \"group.org.example.receiver.share\"\n";
+    let (registry, names) = link(json!({"text": "body"}));
+    assert_eq!(names, ["Inbox", "Receive"]);
+    assert_eq!(
+        registry,
+        format!("{group}let sharePrefix = \"/inbox?body=\"\n")
+    );
+    let (registry, names) = link(json!({"text": "b", "url": "u"}));
+    assert_eq!(names, ["Inbox", "Receive", "Query"]);
+    assert_eq!(
+        registry,
+        format!("let shareNames = [\"u\", \"\", \"b\"]\n{group}let sharePrefix = \"/inbox\"\n")
+    );
+    let info = info(json!({"text": "body"}));
+    assert!(info.get("ExactShareParts").is_none());
+    assert_eq!(rule(&info), json!({text: true}));
     assert_eq!(info["CFBundleIdentifier"], "org.example.receiver.share");
     assert_eq!(info["ExactShareGroup"], "group.org.example.receiver.share");
     assert_eq!(
@@ -304,11 +378,21 @@ fn unsigned_share_product_separates_app_and_extension_grants() {
     let plain = expected.clone();
     expected.application_groups = vec!["group.org.example.receiver.share".into()];
     assert_eq!(signing["entitlements"], json!(app));
-    assert_eq!(signing["extensions"], json!({extension:expected}));
+    let widget = app.widget_extension();
+    assert_eq!(
+        widget.application_identifier,
+        format!("{}.widgets", app.application_identifier)
+    );
+    assert!(widget.application_groups.is_empty());
+    assert_eq!(
+        signing["extensions"],
+        json!({extension:expected, (widgets::EXTENSION):widget})
+    );
     let artifacts = publication::outcome(&product).unwrap().artifacts;
     for (file, grants) in [
         ("entitlements.plist", app),
         ("share-entitlements.plist", expected),
+        ("widgets-entitlements.plist", widget),
     ] {
         assert_eq!(
             fs::read_to_string(out.join(file)).unwrap(),
@@ -321,10 +405,11 @@ fn unsigned_share_product_separates_app_and_extension_grants() {
     }
     publication::prepare_bundle(&product.bundle).unwrap();
     assert!(!product.bundle.join(extension).exists());
-    assert!(share_target::signing_inputs(out, &plain)
+    assert!(publication::signing_inputs(&product.bundle, &plain)
         .unwrap()
         .is_empty());
     assert!(!out.join("share-entitlements.plist").exists());
+    assert!(!out.join("widgets-entitlements.plist").exists());
 }
 
 #[test]
@@ -679,4 +764,131 @@ fn expression_record_matches_generated_links() {
     assert_eq!(check(&plan), 301);
     plan.derives.truncate(2);
     assert_eq!(check(&plan), 3);
+}
+
+#[test]
+fn recording_control_requires_background_audio_and_a_collectible_take() {
+    let fixture = root().join("modules/packages/media/tests/record-control");
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    fs::copy(fixture.join("app.contract"), &source).unwrap();
+    let path = app.path().join("app.json");
+    fs::copy(fixture.join("app.json"), &path).unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&source, "ios").unwrap()
+    else {
+        panic!("expected a standalone app")
+    };
+    crate::admit_ios_plan(&plan, app.path(), false).unwrap();
+    assert!(prepare_simulator(&source)
+        .to_string()
+        .contains("development build"));
+    for host in ["android", "web", "macos", "linux", "windows"] {
+        let errors = contract::preflight(app.path(), Some(host)).unwrap_err();
+        assert!(errors
+            .iter()
+            .any(|e| e.pointer == "/controls" && e.remedy.contains(host)));
+    }
+    let valid: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    for (field, value) in [
+        ("/host/ios/minimumOS", json!("17.0")),
+        ("/host/ios/backgroundModes", json!([])),
+        ("/grants", json!([])),
+        ("/controls/0/tool", json!("stopAudioRecording")),
+        ("/controls/0/authentication", json!("required")),
+    ] {
+        let mut bad = valid.clone();
+        *bad.pointer_mut(field).unwrap() = value;
+        fs::write(&path, bad.to_string()).unwrap();
+        assert!(
+            crate::admit_ios_plan(&plan, app.path(), false).is_err(),
+            "{field}"
+        );
+    }
+    fs::write(path, valid.to_string()).unwrap();
+    assert!(resident::admit_manifest(app.path())
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("controls"));
+    let silent = contract::compile("component App:\n  view:\n    text \"Silent\"\n").unwrap();
+    let errors = crate::admit_ios_plan(&silent, app.path(), false).unwrap_err();
+    assert!(errors
+        .iter()
+        .any(|e| e.message.contains("stopAudioRecording")));
+}
+
+#[test]
+fn seeded_recording_intent_metadata_must_allow_locked_background_starts() {
+    let valid = json!({"actions": {"RecordAudio": {
+        "openAppWhenRun": false,
+        "authenticationPolicy": 0,
+        "isAuthPolExplicit": true,
+        "systemProtocols": [
+            "com.apple.link.systemProtocol.AudioRecording",
+            "com.apple.link.systemProtocol.SessionStarting"
+        ]
+    }}});
+    assert!(widgets::records_in_background(&valid));
+    for (field, fault) in [
+        ("openAppWhenRun", json!(true)),
+        ("authenticationPolicy", json!(1)),
+        ("isAuthPolExplicit", json!(false)),
+        ("systemProtocols/0", json!("other")),
+        ("systemProtocols/1", json!("other")),
+        ("systemProtocols", json!(null)),
+    ] {
+        let mut data = valid.clone();
+        *data
+            .pointer_mut(&format!("/actions/RecordAudio/{field}"))
+            .unwrap() = fault;
+        assert!(!widgets::records_in_background(&data), "{field}");
+    }
+}
+
+#[test]
+#[ignore = "links and runs the intent in an installed iOS simulator app"]
+fn recording_control_packages_the_button_and_activity() -> Result<()> {
+    use crate::simulator::{simctl, Simulator};
+
+    let source = root().join("modules/packages/media/tests/record-control/app.contract");
+    let product = build_path(Options::development(true), "record-control", &source, true)?;
+    let widget = product.bundle.join(widgets::EXTENSION);
+    assert!(widget.join("ExactWidgets").is_file());
+    for bundle in [&product.bundle, &widget] {
+        let data: serde_json::Value = serde_json::from_slice(&fs::read(
+            bundle.join("Metadata.appintents/extract.actionsdata"),
+        )?)
+        .unwrap();
+        let action = &data["actions"]["RecordAudio"];
+        assert_eq!(action["title"]["key"], "Record an idea");
+        assert_eq!(action["openAppWhenRun"], false);
+        assert_eq!(action["authenticationPolicy"], 0);
+    }
+    let info = run(
+        "plutil",
+        &strings(&[
+            "-p",
+            &product.bundle.join("Info.plist").display().to_string(),
+        ]),
+    )?;
+    assert!(info.contains("\"NSSupportsLiveActivities\" => true"));
+    assert!(info.contains("\"UIBackgroundModes\"") && info.contains("\"audio\""));
+
+    let mut device = Simulator::named("x-record-control")?;
+    device.install(&product)?;
+    for (action, state) in [("revoke", "denied"), ("grant", "granted")] {
+        simctl(&[
+            "privacy",
+            &device.id,
+            action,
+            "microphone",
+            &product.identifier,
+        ])?;
+        let pid = device.start(&product, &[])?;
+        let failures = device.tree(&product, &format!("control-{state}-{pid}.json"), pid)?;
+        device.stop(pid)?;
+        assert_eq!(failures, json!([]), "{action}");
+    }
+    device.delete()
 }

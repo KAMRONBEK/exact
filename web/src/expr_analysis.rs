@@ -312,7 +312,12 @@ impl Scope {
     }
 
     pub(crate) fn at_use(plan: &Plan, caller: &exact_plan::ComponentUsesRow) -> Self {
-        let arms = plan.lexical_arms(plan.caller_arm(caller));
+        Self::in_body(plan, plan.caller_arm(caller))
+    }
+
+    /// The scope of an arm that can lie in the body of a component.
+    pub(crate) fn in_body(plan: &Plan, arm: Option<ArmsId>) -> Self {
+        let arms = plan.lexical_arms(arm);
         let mut scope = Self::default();
         if let Some(&(arm, id)) = arms.last() {
             if let Some((i, d)) =

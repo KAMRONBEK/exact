@@ -6,7 +6,7 @@
 
 use alloc::string::String;
 
-/// Closed numeric format specifier shared verbatim with `web/src/sdui/cell-graph.mjs`.
+/// Closed numeric format specifier shared verbatim with `web/sdui/src/cell-graph.mjs`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum NumFmt {

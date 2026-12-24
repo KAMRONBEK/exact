@@ -378,7 +378,7 @@ fn resident_admission_names_both_refusals_with_source_positions() {
         &source,
         concat!(
             "component App\n  view\n    column\n",
-            "      text \"Text\" overflow-wrap=\"anywhere\"\n",
+            "      text \"Text\" text-wrap-style=\"balance\"\n",
             "      canvas surface=missing(1) width=12 height=12\n"
         ),
     )
@@ -389,7 +389,11 @@ fn resident_admission_names_both_refusals_with_source_positions() {
     };
     let check = |message: &str| {
         for finding in [
-            ["overflow_wrap", "plan node 1", "app.contract:4:7"],
+            [
+                "`text-wrap-style=\"balance\"`",
+                "Remove",
+                "app.contract:4:19",
+            ],
             ["missing", "plan node 2", "app.contract:5:7"],
         ] {
             assert!(

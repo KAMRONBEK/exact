@@ -48,9 +48,9 @@ Run it with `exact test` (hostless, one fresh session per test). To drive it
 interactively in a session, run `exact open /`, `exact press tip-20`, and
 `exact show` (or `exact open web /` / `exact open ios /` against a host).
 
-### Sharing browser settings across publications
+### Sharing or importing browser settings
 
-List the root settings that need stable keys in `app.json`. Two same-origin apps can share them by declaring the same namespace, version and slot names. Omit `namespace` to use the app's own ID.
+The web keeps each setting under `app.id` and the state's name, so an update of the app still reads it. List a setting in `app.json` to import it from an older key or to share it. Two same-origin apps share settings by declaring the same namespace, version and slot names. Omit `namespace` to use the app's own ID.
 
 ```json
 {

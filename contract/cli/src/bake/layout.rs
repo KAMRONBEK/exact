@@ -11,7 +11,7 @@ use exact_kernel_style::style_tree::{StyleNodeRef, StyleTree};
 use exact_kernel_style::{
     AlignContent, AlignItems, AlignSelf, Appearance, BorderStyle, BoxSizing, Dimension, Direction,
     Display, Env, FlexDirection, FlexWrap, JustifyContent, NodeType, Overflow, PositionType,
-    PropId, StyleId, StyleProps,
+    PropId, RowValue, StyleId, StyleProps,
 };
 use exact_layout::{
     self as el, Available, BoxStyle, Budget, CalcExpression, ConstraintSpace, DeterministicShaper,
@@ -185,6 +185,7 @@ fn lower_style(node: &StyleNodeRef<'_>, env: &Env, calc: &mut el::CalcTable) -> 
         PositionType::Relative => el::Position::Relative,
         PositionType::Absolute => el::Position::Absolute,
         PositionType::Sticky => el::Position::Sticky,
+        PositionType::Fixed => el::Position::Fixed,
     };
     let border_side = |w: f32, st: BorderStyle| match st {
         BorderStyle::None | BorderStyle::Hidden => LayoutUnit::ZERO,
@@ -252,9 +253,25 @@ fn lower_style(node: &StyleNodeRef<'_>, env: &Env, calc: &mut el::CalcTable) -> 
         .preferred()
         .filter(|r| r.is_finite() && *r > 0.0)
         .map(|r| el::AspectRatio::new(r, 1.0));
-    BoxStyle {
+    let mut out = BoxStyle {
         display,
         position,
+        contains_fixed: exact_core_plan::FIXED_EFFECTS.iter().any(|&id| {
+            s.mask.has(id)
+                && match s.get(id) {
+                    RowValue::Number(0.) if id == StyleId::Perspective => false,
+                    RowValue::Filter(f) => !f.is_none(),
+                    RowValue::BackdropFilter(f) => !f.is_none(),
+                    RowValue::Transform(t) => !t.0.is_empty(),
+                    _ => true,
+                }
+        }) || matches!(s.get(StyleId::Transition), RowValue::Transitions(t) if exact_core_plan::fixed_transition(t))
+            || node.props.str(PropId::SemanticTag) == Some("dialog")
+            || node.props.get(PropId::Popover).is_some()
+            || matches!(
+                node.props.str(PropId::NavigationPresentation),
+                Some("sheet" | "modal")
+            ),
         order: s.order,
         inset: s
             .inset_rows(|| direction)
@@ -348,7 +365,13 @@ fn lower_style(node: &StyleNodeRef<'_>, env: &Env, calc: &mut el::CalcTable) -> 
         },
         leaf_sizing,
         ..Default::default()
+    };
+    if node.node_type == NodeType::Text
+        && s.writing_mode == exact_kernel_style::WritingMode::VerticalRl
+    {
+        out.set_vertical_text();
     }
+    out
 }
 
 fn collect_text_runs(tree: &StyleTree, id: u32, out: &mut String) {
@@ -632,6 +655,53 @@ pub fn compute_layout_with_text(
         &mut key_to_view,
     ) else {
         return Ok(());
+    };
+    // Only fixed boxes that reach the viewport need a separate root.
+    // A dialog or popover forms its own top layer outside the document flow.
+    let mut needs_viewport = false;
+    let mut surfaces = std::collections::BTreeSet::new();
+    if width.is_finite() && height.is_finite() {
+        for &key in key_to_view
+            .keys()
+            .filter(|&&k| simple.style(k).position == el::Position::Fixed)
+        {
+            let path = || std::iter::successors(Some(key), |&k| simple.parent(k));
+            if path().any(|k| simple.style(k).display == el::Display::None) {
+                continue;
+            }
+            let mut contained = false;
+            for ancestor in path().skip(1).filter(|&k| simple.style(k).contains_fixed) {
+                contained = true;
+                let node = tree.node(key_to_view[&ancestor]).unwrap();
+                if node.props.str(PropId::SemanticTag) == Some("dialog")
+                    || node.props.get(PropId::Popover).is_some()
+                {
+                    surfaces.insert(ancestor);
+                }
+            }
+            needs_viewport |= !contained;
+        }
+    }
+    let root_key = if needs_viewport || !surfaces.is_empty() {
+        let viewport = simple.insert(
+            None,
+            BoxStyle {
+                display: el::Display::Block,
+                position: el::Position::Relative,
+                size: [width, height].map(LengthValue::Px),
+                ..Default::default()
+            },
+        );
+        simple.reparent(root_key, viewport, 0);
+        for surface in surfaces {
+            let mut style = simple.style(surface).clone();
+            style.position = el::Position::Absolute;
+            simple.set_style(surface, style);
+            simple.reparent(surface, viewport, 0);
+        }
+        viewport
+    } else {
+        root_key
     };
     let root_solver = solver_for(simple.style(root_key).display);
     let mut session = LayoutReleases::default().into_job(1, 1, simple, registry());

@@ -201,6 +201,44 @@ extension SceneTextView {
   }
 }
 
+// Layout places the neighbours of a line by its baseline, so the glyphs have to stand on it.
+@MainActor private func checkLineBaselines() {
+  for scale: CGFloat in [1, 2] {
+    let window = DrawingWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 320, height: 80), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    window.scale = scale
+    let host = SessionView(frame: NSRect(x: 0, y: 0, width: 320, height: 80))
+    window.contentView = host
+    for size: CGFloat in [11, 12, 13, 14, 15, 16, 17, 20] {
+      let font = resolveMacFont(size: size, weight: 400, slant: 0, numeric: 0)
+      let line = CTLineCreateWithAttributedString(
+        NSAttributedString(string: "HHH", attributes: [.font: font]))
+      for lineHeight in [nil, size + 5, size + 8, size * 1.45] {
+        let metrics = macLineMetrics(line, lineHeight)
+        let text = SceneTextView(
+          frame: NSRect(x: 0, y: 0, width: 100, height: ceil(metrics.height)))
+        host.addSubview(text)
+        text.configure(
+          text: "HHH", font: font, lightInk: 0x0000_00FF, darkInk: 0x0000_00FF, hasInk: true,
+          alignment: .left, decoration: 0, spacing: 0, lineHeight: lineHeight, clamp: 0,
+          ellipsis: false, whitespace: 0, paint: nil)
+        text.updateLayer()
+        let image = text.layer!.contents as! CGImage
+        let bytes = image.dataProvider!.data! as Data
+        let foot = (0..<image.height).last { row in
+          (0..<image.width).contains { bytes[row * image.bytesPerRow + $0 * 4 + 3] > 32 }
+        }!
+        precondition(
+          CGFloat(foot + 1) == metrics.baseline * scale,
+          "\(size) pt in \(lineHeight ?? 0) at \(scale)x stands on \(foot + 1), not on "
+            + "\(metrics.baseline * scale)")
+        text.removeFromSuperview()
+      }
+    }
+  }
+}
+
 @MainActor private func checkTextRasters() {
   var badgePaint = ExactScenePaint()
   badgePaint.background_light = 0xE0F2_FEFF

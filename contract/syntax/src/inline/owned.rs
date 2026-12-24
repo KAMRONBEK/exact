@@ -50,14 +50,41 @@ pub(super) fn inline_each(
     let tag = ctx.tag();
     let list = subst_expr(list, subst);
     let tabs = ctx.tabs;
-    if ctx
-        .declared_router
-        .is_some_and(|slot| routes::is_stack_list(&list, slot))
-    {
+    let mut source = &list;
+    while let Expr::Call(name, args, _) = source {
+        if name != "slice" || args.is_empty() {
+            break;
+        }
+        source = &args[0];
+    }
+    let stack = ctx
+        .file
+        .routes
+        .as_ref()
+        .is_some_and(|r| routes::is_stack_list(source, &r.slot));
+    if stack && ctx.declared_router.is_some() {
         ctx.tabs = false;
     }
     let key = subst_expr(key, subst);
     let mut index = index.clone();
+    let receiver = ctx.fill.as_ref().is_some_and(|fill| fill.local_ids);
+    let (capture, source) = if receiver {
+        let (segment, source) = local_ids::row_key(
+            &key,
+            keyed_use,
+            &list,
+            var,
+            &mut index,
+            ctx.slot_keys.len(),
+            *span,
+        );
+        (
+            local_ids::push_key(&mut ctx.slot_keys, segment, body, keyed_use, *span),
+            source,
+        )
+    } else {
+        (None, None)
+    };
     let can_own = !keyed_use && ctx.gates.is_empty() && !ctx.row_blocked && vnext::mounts(body);
     if can_own {
         ctx.row = Some(Box::new(Row {
@@ -70,21 +97,34 @@ pub(super) fn inline_each(
             index: index.clone(),
         }));
     }
-    let gate = if keyed_use { Gate::Keyed } else { Gate::Local };
+    let gate = if keyed_use {
+        Gate::Keyed
+    } else if stack || ctx.virtual_panel {
+        Gate::Local
+    } else {
+        Gate::Row
+    };
     let body = ctx.in_arm(tag, 0, gate, |ctx| inline_nodes(body, subst, ctx));
+    if receiver {
+        ctx.slot_keys.pop();
+    }
     if can_own {
         index = ctx.row.take().and_then(|row| row.index);
     }
     ctx.tabs = tabs;
-    out.push(Node::Each {
+    let mut body = body?;
+    local_ids::bind_key(&mut body, capture);
+    let mut each = Node::Each {
         tag,
         var: var.clone(),
         index,
         list,
         key,
-        body: body?,
+        body,
         span: *span,
-    });
+    };
+    local_ids::bind_source(&mut each, source);
+    out.push(each);
     Ok(())
 }
 
@@ -226,6 +266,12 @@ impl Ctx<'_> {
         !self.unshared.is_empty() && self.sites > MAX_SITES
     }
 
+    pub(super) fn parts_fill(&self, name: &str) -> bool {
+        self.parted_slots
+            .get_or_init(|| parted_slots(self.file))
+            .contains(name)
+    }
+
     /// Check the fill of the retained call of `name` at `span`, inlined since `before`.
     /// Work it lifted has one row, which lasts as long as the call. The body needs more
     /// if it mounts the fill in a region, which starts and stops the work, or twice.
@@ -233,8 +279,7 @@ impl Ctx<'_> {
         if self.lifted_work() == before {
             return;
         }
-        let parted = (self.parted_slots).get_or_init(|| parted_slots(self.file));
-        if parted.contains(name) {
+        if self.parts_fill(name) {
             self.misplaced.insert(span);
         }
     }
@@ -288,13 +333,17 @@ impl Ctx<'_> {
 pub(super) enum Gate {
     Shown(Expr),
     Keyed,
+    Row,
     Local,
 }
 
-/// A single keyed call cannot bound the number of instances in an enclosing row.
+/// Requests retain their separate placement rules for repeated calls.
 pub(super) fn keyed_mount(ctx: &Ctx<'_>) -> bool {
     ctx.gates.iter().any(|g| matches!(g, Gate::Keyed))
-        && !ctx.gates.iter().any(|g| matches!(g, Gate::Local))
+        && !ctx
+            .gates
+            .iter()
+            .any(|g| matches!(g, Gate::Row | Gate::Local))
 }
 
 /// A root row can only follow arms with a root expression.
@@ -571,6 +620,17 @@ fn callback(
         span: at,
     });
     name
+}
+
+impl Component {
+    /// Whether each task can run in a mounted component frame.
+    pub fn supports_frame_tasks(&self) -> bool {
+        !self.states.is_empty()
+            && self
+                .tasks
+                .iter()
+                .all(|t| t.kind != crate::TaskKind::Change && t.options.is_empty())
+    }
 }
 
 pub(super) fn lift_tasks(

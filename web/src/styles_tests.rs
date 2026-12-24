@@ -48,7 +48,7 @@ impl Case {
         }
         if self.css != "display"
             && !self.css.starts_with("column-")
-            && self.style != StyleId::TextBoxTrim
+            && !matches!(self.style, StyleId::TextBoxTrim | StyleId::WritingMode)
         {
             base.push(("display".into(), "\"flex\"".into()));
         }
@@ -339,7 +339,7 @@ pub(crate) fn lower(cases: &[Case]) -> (Vec<Outcome>, String) {
                         "image \"/image.svg\" alt=\"\""
                     }
                     StyleId::BorderSpacing => "table",
-                    StyleId::TextBoxTrim => "text \"Ag gA\"",
+                    StyleId::TextBoxTrim | StyleId::WritingMode => "text \"Ag gA\"",
                     _ => "view",
                 };
                 source.push_str(&format!("      {tag}{base} {attr} testId=\"c{index}\"\n"));
@@ -505,6 +505,12 @@ fn every_row_the_web_does_not_print_says_why() {
 /// The retained seeds: each mutates a printed declaration as a wrong table row would,
 /// and the recorded verdict refuses it. The browser comparison runs the same seeds.
 pub(crate) const SEEDS: &[(&str, &str, &str, &str)] = &[
+    (
+        "vertical text runs horizontally",
+        r#"writing_mode="vertical-rl""#,
+        "writing-mode:vertical-rl",
+        "writing-mode:horizontal-tb",
+    ),
     (
         "lost percentage clip",
         "clip_path=\"inset(50%)\"",
@@ -834,4 +840,250 @@ fn guide_examples_publish_logical_insets_and_a_script_free_grid() {
     assert_eq!(grid.matches("grid-row:1;").count(), 2);
     assert_eq!(grid.matches("grid-column:1;").count(), 2);
     assert!(blocks.next().is_none());
+}
+
+mod responsive {
+    #[track_caller]
+    fn release(source: &str, design: Option<&str>) -> String {
+        let (_temp, mut request) = crate::regressions_tests::fixture(source);
+        request.development = false;
+        if let Some(design) = design {
+            std::fs::write(request.app.join("app.forma"), design).unwrap();
+        }
+        let mut site = crate::prepare(&request).unwrap();
+        String::from_utf8(site.files.remove("index.html").unwrap()).unwrap()
+    }
+
+    #[test]
+    fn authored_media_blocks_drop_the_resize_subscription() {
+        let source = r#"
+style Card:
+  display="none"
+  @media (min-width: 768px):
+    display="grid"
+  @media (min-width: 1024px):
+    display="flex"
+component App:
+  view:
+    column:
+      box(class=Card):
+        text "Responsive"
+      text("Hello", opacity=1):
+        @media (max-width: 767px):
+          opacity=0.5
+"#;
+        let html = release(source, None);
+        assert!(html.contains("@media (width <= 767px)"), "{html}");
+        assert!(html.contains("display:grid!important"));
+        assert!(html.contains("display:flex!important"));
+        assert!(!html.contains("<script"), "{html}");
+    }
+
+    #[test]
+    fn media_scheme_resolves_the_accent_on_the_same_element() {
+        let html = release(
+            r#"type Window = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    box color-scheme=(viewport.width >= 768 ? "dark" : "light")
+"#,
+            Some("forma plain\ntheme\n  AccentColor = light-dark(#654321, #cba987)\n"),
+        );
+        assert!(html.contains(crate::tint::AGAIN));
+        assert!(html.contains("color-scheme:dark"));
+        assert!(!html.contains("<script"));
+    }
+
+    #[test]
+    fn only_the_route_with_paired_media_colors_selects_both_schemes() {
+        let source = r#"routes nav:
+  home "/" render=build
+  ink "/ink" render=build
+type Window = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    column:
+      if top(nav).name == "ink":
+        text "Ink" color=(viewport.width >= 768 ? "light-dark(#f00, #0f0)" : "blue")
+      else:
+        text "Home"
+"#;
+        let (_temp, mut request) = crate::regressions_tests::fixture(source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        let scheme = "html{color-scheme:light dark}";
+        let ink = std::str::from_utf8(&site.files["ink/index.html"]).unwrap();
+        assert!(ink.contains(scheme) && ink.contains("color:light-dark("));
+        assert!(!ink.contains("<script"));
+        let home = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(!home.contains(scheme));
+        assert!(!home.contains("data-exact-size"));
+    }
+
+    #[test]
+    fn root_media_preserves_the_canvas_only_when_every_layout_covers_it() {
+        let source = r##"type Window = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    column background-color="#123456" display=(viewport.width >= 768 ? "grid" : "flex"):
+      text viewport.width.toString()
+"##;
+        for text in ["viewport.width.toString()", r#""Title""#] {
+            let source = source.replace("viewport.width.toString()", text);
+            for (display, covers) in [("grid", true), ("none", false)] {
+                let html = release(&source.replace("grid", display), None);
+                assert!(html.contains("@media (width >= 768px)"));
+                assert_eq!(html.contains("body{background-color:#123456ff}"), covers);
+            }
+        }
+    }
+
+    #[test]
+    fn the_canvas_follows_the_roots_responsive_color_and_scheme() {
+        for (property, marker) in [
+            (
+                r#"background-color=(viewport.width >= 768 ? "red" : "blue")"#,
+                "--exact-ground",
+            ),
+            (
+                r#"background-color="light-dark(#fff, #000)" color-scheme=(viewport.width >= 768 ? "dark" : "light")"#,
+                "--exact-scheme",
+            ),
+        ] {
+            let source = format!(
+                r#"type Window = {{ width: number }}
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    column {property}:
+      text viewport.width.toString()
+"#
+            );
+            let html = release(&source, None);
+            assert!(html.contains(marker), "{property}");
+        }
+    }
+
+    #[test]
+    fn grouped_rows_keep_live_visibility() {
+        let source = r#"type Window = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    list listStyle="inset-grouped":
+      section:
+        row display=(viewport.width >= 768 ? "flex" : "grid"):
+          text "First"
+        row display=(viewport.width >= 768 ? "none" : "flex"):
+          text "Last"
+"#;
+        let html = release(source, None);
+        assert!(html.contains("innerWidth"));
+        assert!(!html.contains("data-exact-size"));
+    }
+
+    #[test]
+    fn media_choices_cannot_supply_fixed_separator_offsets() {
+        let source = r#"type Window = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    list listStyle="inset-grouped":
+      section:
+        row padding-bottom=(viewport.width >= 768 ? 16 : 4):
+          image "symbol:add" alt=""
+          text "First"
+        row:
+          text "Last"
+"#;
+        let (_temp, mut request) = crate::regressions_tests::fixture(source);
+        request.development = false;
+        crate::regressions_tests::refused(&request, "groupedListSeparatorPadding");
+        let equal_gap = source
+            .replace("padding-bottom", "column-gap")
+            .replace("16 : 4", "8 : 8");
+        std::fs::write(request.app.join("app.contract"), equal_gap).unwrap();
+        crate::regressions_tests::refused(&request, "groupedListSeparatorGap");
+    }
+
+    #[test]
+    fn responsive_ink_and_live_links_share_their_padding() {
+        let mut source = String::from(
+            r#"type Window = { pointer: string }
+component App:
+  resource viewport = exactViewport() as shape Window
+  state active = false
+  action toggle:
+    active = !active
+  view:
+    column:
+      button "Toggle" press=toggle
+"#,
+        );
+        source.push_str(
+            &r#"      text "Ink" padding=12 color=(viewport.pointer == "coarse" ? "red" : "blue")
+      link href="https://example.com" padding=12 color=(active ? "red" : "blue"):
+        text "Link"
+"#
+            .repeat(8),
+        );
+        let html = release(&source, None);
+        assert_eq!(html.matches("padding:12px;").count(), 1, "{html}");
+        assert!(!html.contains("style=\"\""));
+        assert!(html.contains("style=\"color:"));
+    }
+
+    #[test]
+    fn a_live_mode_shares_one_class_before_and_after_activation() {
+        let source = format!(
+            r#"type Window = {{ width: number, pointer: string }}
+component App:
+  resource viewport = exactViewport() as shape Window
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column:
+      button "Flip" press=flip
+      text viewport.width.toString()
+      column -exact-mode=(on ? "density=roomy" : "density=compact"):
+{}"#,
+            "        column padding=12 color=\"ink\" opacity=(on ? 0.5 : 1)\n".repeat(8)
+        );
+        let design = "forma pins
+axes
+  density = compact | roomy | extra
+theme
+  ink = #111111
+    when density=roomy: #999999
+    when density=extra: #ffaa00
+";
+        let pointer = source.replace("on ? 0.5", r#"viewport.pointer == "coarse" ? 0.5"#);
+        for case in [&source, &pointer] {
+            let html = release(case, Some(design));
+            assert!(html.contains("color:var(--exact-mode-"));
+            assert_eq!(html.matches("padding:12px;").count(), 1);
+            assert!(!html.contains("density=extra"));
+        }
+    }
+
+    #[test]
+    fn only_logical_insets_need_inline_direction() {
+        for (inset, inline, copies) in [
+            ("12", 0, 1),
+            ("\"var(--exact-safe-area-inset-start, 4px)\"", 8, 8),
+        ] {
+            let row = format!(
+                "      column direction=\"rtl\" padding-top={inset}:\n        text \"RTL\"\n"
+            );
+            let source = format!("component App:\n  view:\n    column:\n{}", row.repeat(8));
+            let html = release(&source, None);
+            let body = html.split_once("<body>").unwrap().1;
+            assert_eq!(body.matches("direction:rtl;").count(), inline);
+            assert_eq!(html.matches("direction:rtl;").count(), copies);
+        }
+    }
 }

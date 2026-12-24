@@ -234,7 +234,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                 if let Some(budget) = budget.filter(|b| {
                     b.remaining > 0
                         && (!work.record_observations
-                            || self.state.bookmarks.get(&q.node).is_none()
+                            || !self.state.may_resume(q.node, input)
                             || (q.solver == Solver::Grid
                                 && self.tree.style(q.node).display.is_grid_lanes()))
                 }) {

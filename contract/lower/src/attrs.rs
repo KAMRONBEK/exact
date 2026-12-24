@@ -77,27 +77,30 @@ fn lift_geometry(a: &Attr) -> Option<(Expr, Expr)> {
     Some((inset, radius))
 }
 
-// Only result arms name sizes. A guard can compare arbitrary strings, including "regular".
-fn canonical_control_size(value: &mut Expr) {
+// A condition or match subject can use the same string for a different purpose.
+fn result_arms(
+    value: &mut Expr,
+    rewrite: &mut impl FnMut(&mut Expr) -> Result<(), LowerError>,
+) -> Result<(), LowerError> {
     match value {
-        Expr::Str(word, _) if word == "regular" => *word = "medium".into(),
         Expr::Ternary(_, yes, no, _)
         | Expr::Match {
             some: yes,
             none: no,
             ..
         } => {
-            canonical_control_size(yes);
-            canonical_control_size(no);
+            result_arms(yes, rewrite)?;
+            result_arms(no, rewrite)?;
         }
         Expr::EnumMatch { arms, .. } => {
             for arm in arms {
-                canonical_control_size(&mut arm.body);
+                result_arms(&mut arm.body, rewrite)?;
             }
         }
-        Expr::Let { body, .. } | Expr::Typed(body, _, _) => canonical_control_size(body),
-        _ => {}
+        Expr::Let { body, .. } | Expr::Typed(body, _, _) => result_arms(body, rewrite)?,
+        _ => rewrite(value)?,
     }
+    Ok(())
 }
 
 // Inlining leaves a typed `none` where an optional prop was omitted. Emit
@@ -589,7 +592,14 @@ impl Lowerer<'_> {
                     StyleSyntax::Grid => values::grid_tokens(&self.cx, a).map(|g| vec![g]),
                     _ if *rows == [StyleId::ControlSize] => {
                         let mut attr = a.clone();
-                        canonical_control_size(&mut attr.value);
+                        result_arms(&mut attr.value, &mut |value| {
+                            if let Expr::Str(word, _) = value {
+                                if word == "regular" {
+                                    *word = "medium".into();
+                                }
+                            }
+                            Ok(())
+                        })?;
                         Some(vec![attr])
                     }
                     _ => None,
@@ -697,7 +707,24 @@ impl Lowerer<'_> {
                         a.span,
                     );
                 }
+                let mut computed_keys = None;
                 let rewritten = match values::prop_syntax(&a.name, prop) {
+                    _ if prop == PropId::AccessibilityKeyShortcuts => {
+                        let mut value = a.value.clone();
+                        result_arms(&mut value, &mut |v| {
+                            if !matches!(v, Expr::Str(..) | Expr::None(_)) {
+                                computed_keys = self.cx.shortcut_modifier;
+                            }
+                            crate::menus::shortcut(v, self.cx.shortcut_modifier)
+                        })?;
+                        Some(value)
+                    }
+                    _ if prop == PropId::MenuKeys => match (&a.value, self.cx.shortcut_modifier) {
+                        (Expr::Str(text, span), Some(key)) if text.contains("Mod+") => {
+                            Some(Expr::Str(text.replace("Mod+", &format!("{key}+")), *span))
+                        }
+                        _ => None,
+                    },
                     PropSyntax::GlassGroup => Some(values::glass_group(&a.value)?),
                     PropSyntax::IntersectMargin => {
                         Some(crate::intersect::margin(&a.value, a.span)?)
@@ -723,6 +750,9 @@ impl Lowerer<'_> {
                     ty = Ty::String;
                 }
                 values::check_prop_value(&self.cx, &a.name, value, a.span, prop, &ty)?;
+                if let Some(key) = computed_keys {
+                    self.computed_shortcuts(&mut asm, value, scope, depth, key)?;
+                }
                 // ARIA's word-valued states; a bool is written as `true`/`false`.
                 if (values::aria_words(prop).is_some_and(|(_, w)| values::aria_takes_bool(w))
                     && ty == Ty::Bool)

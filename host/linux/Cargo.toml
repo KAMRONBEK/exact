@@ -25,6 +25,8 @@ exact-text = { path = "../../text/engine", optional = true }
 exact-core-layout = { path = "../../engine/core-layout", features = ["field-insets"], optional = true }
 exact-linux-api = { path = "api", optional = true }
 serde_json = { version = "1", optional = true }
+exact-module-door = { path = "../../modules/door", optional = true }
+exact-module-schema = { path = "../../modules/schema", optional = true }
 ureq = { version = "=3.5.2", default-features = false, optional = true }
 exact-js-ibex = { path = "../../js/ibex", optional = true }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard", optional = true }
@@ -59,8 +61,6 @@ bytemuck = { version = "1", default-features = false }
 gstreamer = { version = "0.24", optional = true }
 gstreamer-app = { version = "0.24", optional = true }
 qrcodegen = { version = "=1.8.0", optional = true }
-exact-module-door = { path = "../../modules/door", optional = true }
-exact-module-schema = { path = "../../modules/schema", optional = true }
 exact-engine-origin = { path = "../../engine/origin", optional = true }
 sha2 = {version = "0.10", optional=true}
 exact-sdui-host = { path = "../../sdui/host", optional = true }
@@ -95,6 +95,7 @@ exact-gpu-manifest = { path = "../../gpu/manifest", optional = true }
 exact-gpu-painter = { path = "../../gpu/painter", optional = true }
 
 [dev-dependencies]
+exact-pkg-notifications = { path = "../../modules/packages/notifications" }
 bitmap-tests = { package = "exact-linux", path = ".", features = ["bitmap-wrap"] }
 exact-trust = { path = "../../trust" }
 ring = "0.17"
@@ -167,8 +168,11 @@ copy-output = []
 text-export = ["exact-core-plan/text-export"]
 range-text = ["exact-core-plan/range-text"]
 clipboard = ["providers", "dep:exact-pkg-clipboard"]
+notifications = ["providers"]
 camera = ["providers", "dep:gstreamer", "dep:gstreamer-app"]
-providers = ["desktop", "dep:qrcodegen", "exact-linux-api/providers", "dep:exact-module-door", "dep:exact-module-schema", "dep:serde_json", "exact-core-engine/app-modules"]
+providers = ["desktop", "services", "dep:qrcodegen", "exact-linux-api/providers"]
+# Run an app's native modules for a window on any system (LLP 1271.008).
+services = ["dep:exact-module-door", "dep:exact-module-schema", "dep:serde_json", "exact-core-engine/app-modules"]
 facts = ["exact-linux-api/facts"]
 queries = ["facts", "dep:exact-engine-carrier", "exact-linux-api/queries"]
 wall-clock = ["desktop", "facts", "dep:exact-origin-state", "dep:getrandom", "exact-linux-api/wall-clock"]

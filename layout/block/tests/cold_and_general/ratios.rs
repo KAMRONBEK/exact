@@ -130,6 +130,30 @@ fn a_lane_holds_the_width_that_a_percentage_height_gives() {
     );
 }
 
+/// Padding of 6 px in all over and under a box is its least height, which its ratio makes a
+/// width of 18 px that no lane may go below. A ratio of the content box gives no width. The
+/// widths are those of Chromium's grid with such a box in each column, within 1/64 px. Firefox
+/// reads only the padding beside the box.
+#[test]
+fn a_lane_holds_the_width_that_padding_gives_through_a_ratio() {
+    let fr = |v| GridTrackSize::Fr(v);
+    for (box_sizing, item) in [
+        (BoxSizing::BorderBox, [0., 0., 18., 6.]),
+        (BoxSizing::ContentBox, [0., 0., 21.59375, 12.1875]),
+    ] {
+        let mut lanes = style(Display::GridLanes);
+        lanes.size[0] = px(54.);
+        lanes.grid.columns = vec![fr(2.), fr(1.), fr(2.)];
+        let mut padded = ratio(Display::Block, 3., 1.);
+        padded.box_sizing = box_sizing;
+        padded.padding = [px(3.), px(1.), px(3.), px(2.)];
+        assert_boxes(
+            node(lanes, vec![node(padded, vec![])]),
+            &[[0., 0., 54., item[3]], item],
+        );
+    }
+}
+
 /// A percentage height without a basis is automatic, so CSS Sizing 4 §4.3 gives the block
 /// and the grid 80px, as Firefox does. Chromium gives neither a minimum.
 #[test]
@@ -1045,4 +1069,168 @@ fn a_wrapping_columns_content_width_reads_no_height_that_it_distributes() {
             [0., 160., 240., 0.],
         ],
     );
+}
+
+/// A stretched row has a definite height, and so has an item of a column that has one. A box
+/// stretched in it is as wide as its ratio makes it, and so is a row or grid around that box. The
+/// boxes are Chromium's: in most of these trees Firefox gives the box inside no width.
+#[test]
+fn a_stretched_row_is_measured_with_the_width_of_the_ratio_inside_it() {
+    let row = |children| node(style(Display::Flex), children);
+    let square = || node(ratio(Display::Block, 1., 1.), vec![]);
+    let sized = |width, height| {
+        let mut s = style(Display::Block);
+        s.size = [px(width), px(height)];
+        node(s, vec![])
+    };
+
+    assert_boxes(
+        row(vec![row(vec![sized(80., 16.), square()])]),
+        &[
+            [0., 0., 320., 16.],
+            [0., 0., 80., 16.],
+            [0., 0., 64., 16.],
+            [64., 0., 16., 16.],
+        ],
+    );
+
+    // The container; the row in it and whether that grows; and there the first box and a row.
+    let check = |edit: fn(&mut BoxStyle), high, grow, middle: [f32; 2], first, inner| {
+        let mut root = style(Display::Flex);
+        edit(&mut root);
+        let mut line = style(Display::Flex);
+        line.flex_grow = grow;
+        let line = node(line, vec![sized(80., 16.), row(vec![square()])]);
+        let height = middle[1];
+        assert_boxes(
+            node(root, vec![line]),
+            &[
+                [0., 0., 320., high],
+                [0., 0., middle[0], height],
+                [0., 0., first, 16.],
+                [first, 0., inner, height],
+                [0., 0., height, height],
+            ],
+        );
+    };
+    let column = |s: &mut BoxStyle| {
+        s.flex_direction = FlexDirection::Column;
+        s.align_items = AlignItems::Start;
+        s.size[1] = px(40.);
+    };
+    check(|_| (), 16., 0., [80., 16.], 64., 16.);
+    check(
+        |s| s.flex_wrap = FlexWrap::Wrap,
+        16.,
+        0.,
+        [80., 16.],
+        64.,
+        16.,
+    );
+    check(
+        |s| s.align_items = AlignItems::Start,
+        16.,
+        0.,
+        [80., 16.],
+        80.,
+        0.,
+    );
+    check(|s| s.size[1] = px(40.), 40., 0., [120., 40.], 80., 40.);
+    check(column, 40., 0., [96., 16.], 80., 16.);
+    check(column, 40., 1., [120., 40.], 80., 40.);
+
+    let image = image(style(Display::Block));
+    assert_boxes(
+        row(vec![row(vec![sized(80., 40.), row(vec![image])])]),
+        &[
+            [0., 0., 320., 40.],
+            [0., 0., 120., 40.],
+            [0., 0., 40., 40.],
+            [40., 0., 80., 40.],
+            [0., 0., 80., 40.],
+        ],
+    );
+
+    // A percentage of that height gives a width as well. A column that grows an item to its own
+    // height does not.
+    let full = |mut s: BoxStyle, children| {
+        s.size[1] = LengthValue::Percent(1.);
+        node(s, children)
+    };
+    let of_full = row(vec![full(ratio(Display::Block, 1., 1.), vec![])]);
+    assert_boxes(
+        row(vec![row(vec![sized(80., 40.), of_full])]),
+        &[
+            [0., 0., 320., 40.],
+            [0., 0., 80., 40.],
+            [0., 0., 40., 40.],
+            [40., 0., 40., 40.],
+            [0., 0., 40., 40.],
+        ],
+    );
+    let in_full = row(vec![full(style(Display::Flex), vec![square()])]);
+    assert_boxes(
+        row(vec![row(vec![sized(80., 40.), in_full])]),
+        &[
+            [0., 0., 320., 40.],
+            [0., 0., 80., 40.],
+            [0., 0., 40., 40.],
+            [40., 0., 40., 40.],
+            [0., 0., 40., 40.],
+            [0., 0., 40., 40.],
+        ],
+    );
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    let mut grown = style(Display::Flex);
+    grown.flex_grow = 1.;
+    let column = node(column, vec![node(grown, vec![square()])]);
+    assert_boxes(
+        row(vec![row(vec![sized(80., 40.), column])]),
+        &[
+            [0., 0., 320., 40.],
+            [0., 0., 80., 40.],
+            [0., 0., 80., 40.],
+            [80., 0., 0., 40.],
+            [0., 0., 0., 40.],
+            [0., 0., 40., 40.],
+        ],
+    );
+
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = vec![GridTrackSize::Auto; 2];
+    let wide = node(ratio(Display::Block, 3., 1.), vec![]);
+    assert_boxes(
+        row(vec![node(grid, vec![wide, sized(66., 16.)])]),
+        &[
+            [0., 0., 320., 16.],
+            [0., 0., 114., 16.],
+            [0., 0., 48., 16.],
+            [48., 0., 66., 16.],
+        ],
+    );
+
+    // A track takes that width, and the item in it keeps the height of its row.
+    let length = GridTrackSize::Length(px(90.));
+    let tracks = [
+        (GridTrackSize::Fr(1.), 120., 80.),
+        (GridTrackSize::Auto, 120., 80.),
+        (length, 90., 50.),
+    ];
+    for (track, width, first) in tracks {
+        let mut grid = style(Display::Grid);
+        grid.size[0] = px(100.);
+        grid.grid.columns = vec![track];
+        let item = row(vec![sized(80., 40.), row(vec![square()])]);
+        assert_boxes(
+            node(grid, vec![item]),
+            &[
+                [0., 0., 100., 40.],
+                [0., 0., width, 40.],
+                [0., 0., first, 40.],
+                [first, 0., 40., 40.],
+                [0., 0., 40., 40.],
+            ],
+        );
+    }
 }

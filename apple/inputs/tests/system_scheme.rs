@@ -4,11 +4,11 @@ use super::*;
 fn system_scheme_reaches_the_first_and_next_frames_on_both_owners() {
     use crate::captured::{both, exact_links_create_deferred};
     let bytes = contract::compile(
-        r#"type Prefs = { prefersColorScheme: string, safeAreaTop: number }
+        r#"type Prefs = { prefersColorScheme: string, screenReader: string, safeAreaTop: number }
 component App:
   resource vp = exactViewport() as shape Prefs
   view:
-    text `${vp.prefersColorScheme}:${vp.safeAreaTop}`
+    text `${vp.prefersColorScheme}:${vp.screenReader}:${vp.safeAreaTop}`
 "#,
     )
     .unwrap()
@@ -26,9 +26,9 @@ component App:
                 exact_links_create_deferred()
             };
             let report = if worker {
-                exact_worker_resize_with_window_insets_and_scheme
+                exact_worker_resize_with_window_insets_and_preferences
             } else {
-                both::exact_session_resize_with_window_insets_and_scheme
+                both::exact_session_resize_with_window_insets_and_preferences
             };
             let geometry = if worker {
                 exact_worker_resize_with_window_insets
@@ -53,10 +53,12 @@ component App:
             let wake = worker.then(|| attach_wake(raw));
             let mut scene = exact_scene::Snapshot::default();
             let samples = [
-                (Some(true), 12., "dark:12"),
-                (Some(false), 12., "light:12"),
-                (Some(true), 12., "dark:12"),
-                (None, 18., "dark:18"),
+                (Some((true, None)), 12., "dark:unknown:12"),
+                (Some((false, Some(false))), 12., "light:off:12"),
+                (Some((false, Some(true))), 12., "light:on:12"),
+                (Some((true, None)), 12., "dark:on:12"),
+                (None, 18., "dark:on:18"),
+                (Some((true, Some(false))), 18., "dark:off:18"),
             ];
             for (index, (scheme, top, expected)) in samples.into_iter().enumerate() {
                 let safe = SafeAreaInsets {
@@ -64,7 +66,7 @@ component App:
                     ..Default::default()
                 };
                 let status = match scheme {
-                    Some(dark) => report(
+                    Some((dark, reader)) => report(
                         raw,
                         390.,
                         700.,
@@ -77,6 +79,8 @@ component App:
                         ptr::null(),
                         true,
                         dark,
+                        reader.is_some(),
+                        reader == Some(true),
                     ),
                     None => geometry(
                         raw,
