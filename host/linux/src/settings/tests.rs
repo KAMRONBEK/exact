@@ -141,10 +141,21 @@ fn seeded_windows_share_what_the_app_cannot_save() {
         }
     }
     drop(first);
-    for data in [held, blocked, public] {
-        let file = data.path().join("settings/count.json");
-        assert_eq!(fs::read_to_string(file).unwrap(), "2");
+    let file = |data: &tempfile::TempDir| {
+        fs::read_to_string(data.path().join("settings/count.json")).unwrap()
+    };
+    for data in [&held, &blocked, &public] {
+        assert_eq!(file(data), "2");
     }
+    // The next save that works replaces the value held in memory.
+    let mut hosts = windows(&plan, Ok(blocked.path().into()));
+    press(&mut hosts[0], "add");
+    fs::remove_dir(blocked.path().join("settings/count.new")).unwrap();
+    hosts[1].settle().unwrap();
+    press(&mut hosts[1], "add");
+    hosts[0].settle().unwrap();
+    assert!(shown(&mut hosts[0]).starts_with("4 "));
+    assert_eq!(file(&blocked), "4");
 }
 
 #[test]
