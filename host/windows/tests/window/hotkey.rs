@@ -5,8 +5,9 @@ const NO_GRANT: usize = 1;
 const NO_COMMANDS: usize = 2;
 const WRONG_CHORD: usize = 3;
 const SCROLLED: usize = 4;
+const PLAIN: usize = 5;
 #[cfg(feature = "fields")]
-const TWO_INPUTS: usize = 5;
+const TWO_INPUTS: usize = 6;
 
 struct App<const CASE: usize>;
 
@@ -28,13 +29,14 @@ impl<const CASE: usize> Sources for App<CASE> {
         NO_GRANT => Some(r#"{"grants":["net.fetch"]}"#),
         _ => Some(r#"{"grants":["device.global-shortcuts"]}"#),
     };
-    const GLOBAL_SHORTCUT: Option<&'static str> = Some(match CASE {
-        WRONG_CHORD => "Control+PrintScreen",
-        _ => "PrintScreen",
-    });
+    const GLOBAL_SHORTCUT: Option<&'static str> = match CASE {
+        PLAIN => None,
+        WRONG_CHORD => Some("Control+PrintScreen"),
+        _ => Some("PrintScreen"),
+    };
 }
 
-fn open<const CASE: usize>(view: &str) -> Result<Display<App<CASE>>, String> {
+fn plan(view: &str) -> exact_plan::Plan {
     let source = format!(
         r#"component App:
   state count = 0
@@ -48,8 +50,11 @@ fn open<const CASE: usize>(view: &str) -> Result<Display<App<CASE>>, String> {
 {view}
 "#
     );
-    let plan = contract::compile(&source).unwrap();
-    Display::with_calls(plan, App, (320, 240), 96, || {})
+    contract::compile(&source).unwrap()
+}
+
+fn open<const CASE: usize>(view: &str) -> Result<Display<App<CASE>>, String> {
+    Display::with_calls(plan(view), App, (320, 240), 96, || {})
 }
 
 fn boot<const CASE: usize>(shortcuts: &str) -> Result<Display<App<CASE>>, String> {
@@ -60,6 +65,99 @@ fn boot<const CASE: usize>(shortcuts: &str) -> Result<Display<App<CASE>>, String
 
 fn refusal<const CASE: usize>(shortcuts: &str) -> String {
     boot::<CASE>(shortcuts).err().unwrap()
+}
+
+#[track_caller]
+fn command(view: &str, expected: bool) {
+    let plan = plan(view);
+    let mut app = Display::with_calls(plan.clone(), App::<PLAIN>, (320, 240), 96, || {}).unwrap();
+    let watch = app.targets().watch_buttons();
+    app.dispatch(exact_windows::Input::Expose, |frame, _| Ok(frame))
+        .unwrap();
+    assert_eq!(
+        watch.shortcut("PrintScreen").is_some(),
+        expected,
+        "display: {view}"
+    );
+    match Display::with_calls(plan, App::<GRANTED>, (320, 240), 96, || {}) {
+        Ok(_) => assert!(expected, "reserved an unreachable shortcut: {view}"),
+        Err(error) => assert!(
+            !expected && error.contains("aria-keyshortcuts"),
+            "{view}: {error}"
+        ),
+    }
+}
+
+#[test]
+fn seeded_a_shortcut_needs_one_mount_outside_scrolling_content() {
+    let shared = r#"      scroll height=60:
+        column:
+          Add(increment=add)
+          Add(increment=add)
+component Add:
+  props:
+    increment: action()
+  view:
+    button appearance="none" press=increment aria-keyshortcuts="PrintScreen":
+      text "Add""#;
+    assert_eq!(plan(shared).component_uses.len(), 2);
+    command(shared, false);
+    open::<SCROLLED>(shared).unwrap();
+    command(
+        &shared.replace("component Add:", "      Add(increment=add)\ncomponent Add:"),
+        true,
+    );
+}
+
+#[test]
+fn seeded_a_shortcut_in_a_hidden_fill_cannot_use_another_call() {
+    let slot = r#"      column aria-hidden=true:
+        Panel():
+          button "Add" press=add aria-keyshortcuts="PrintScreen"
+      Panel():
+        text "No command"
+component Panel:
+  slot
+  view:
+    column:
+      children"#;
+    assert_eq!(plan(slot).component_uses.len(), 2);
+    command(slot, false);
+    command(&slot.replace("aria-hidden=true", "aria-hidden=false"), true);
+}
+
+#[test]
+fn seeded_a_shortcut_uses_the_first_recognized_role() {
+    let row = r#"      row height=32 role="link button" tabindex=0 press=add aria-label="Add" aria-keyshortcuts="PrintScreen""#;
+    command(row, false);
+    command(&row.replace("link button", "unknown Button link"), true);
+    command(
+        r#"      button "Add" role=(count == 0 ? "link button" : "radio") press=add aria-keyshortcuts="PrintScreen""#,
+        false,
+    );
+}
+
+#[test]
+fn seeded_an_empty_role_keeps_the_button_shortcut() {
+    command(
+        r#"      button "Add" role="" press=add aria-keyshortcuts="PrintScreen""#,
+        true,
+    );
+}
+
+#[cfg(feature = "web-pictures")]
+#[test]
+fn seeded_a_focusable_image_can_answer_a_button_shortcut() {
+    let image = r#"      image "" width=32 height=32 role="button" tabindex=0 press=add aria-label="Add" aria-keyshortcuts="PrintScreen""#;
+    command(&image.replace(" tabindex=0", ""), false);
+    command(image, true);
+}
+
+#[test]
+fn seeded_autofocus_alone_cannot_make_a_shortcut_target() {
+    let row = r#"      row height=32 role="button" autofocus=true press=add aria-label="Add" aria-keyshortcuts="PrintScreen""#;
+    command(row, false);
+    command(&row.replace("autofocus=true", "tabindex=-1"), true);
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! Publish named TypeScript sources as browser ES modules (LLP 1208 D1/D5).
 use crate::control_emission::{choose, optional, pick};
-use crate::diagnostic::reject_if;
+use crate::diagnostic::{reject_if, Refused};
 use crate::events::Template;
 use crate::{plan::Plan, resource::quote};
 use exact_js_ts_build::{GrantedCapabilities, MapWriter};
@@ -165,7 +165,7 @@ pub(crate) fn prepare(
     plan: &exact_plan::Plan,
     resolve: &mut crate::ResolveInput,
     private: Option<&mut PrivateMaps>,
-) -> Result<(Inputs, AppModule), String> {
+) -> Result<(Inputs, AppModule), Refused> {
     let mut files = vec![entry.to_owned()];
     let mut indices = BTreeMap::from([(entry.to_owned(), 0usize)]);
     let mut entry_bytes = Some(entry_bytes);
@@ -202,7 +202,7 @@ pub(crate) fn prepare(
         let allocator = oxc_allocator::Allocator::default();
         let parsed = oxc_parser::Parser::new(&allocator, source, SourceType::ts()).parse();
         if let Some(error) = parsed.diagnostics.first() {
-            return Err(format!("{name} failed to parse: {error}"));
+            return Err(format!("{name} failed to parse: {error}").into());
         }
         if modules.is_empty() {
             exact_js_ts_build::app_grant_export(&parsed.program, &mut grants)
@@ -274,7 +274,8 @@ pub(crate) fn prepare(
                 return Err(format!(
                     "{} does not export `{name}`",
                     files[index].strip_prefix(root).unwrap().display()
-                ));
+                )
+                .into());
             }
         }
     }
@@ -294,8 +295,7 @@ pub(crate) fn prepare(
             .map(|(js, _)| js.as_str())
             .collect::<Vec<_>>();
         let tools = super::types::required(root)?;
-        let bundle =
-            bundle_local_esm(&tools, &req, &linked, maps.as_mut()).map_err(|e| e.to_string())?;
+        let bundle = bundle_local_esm(&tools, &req, &linked, maps.as_mut())?;
         modules.truncate(1);
         modules[0].0 = bundle;
     } else if account {
@@ -307,8 +307,7 @@ pub(crate) fn prepare(
             .zip(&modules)
             .map(|(path, (js, _))| (path.as_str(), js.as_bytes()));
         let tools = super::types::required(root)?;
-        let bundle = exact_js_ts_build::account_esm(&tools, "m0.mjs", graph, maps.as_mut())
-            .map_err(|e| e.to_string())?;
+        let bundle = exact_js_ts_build::account_esm(&tools, "m0.mjs", graph, maps.as_mut())?;
         modules.truncate(1);
         modules[0].0 = String::from_utf8(bundle).map_err(|e| e.to_string())?;
     }

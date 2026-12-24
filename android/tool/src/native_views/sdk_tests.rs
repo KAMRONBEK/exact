@@ -231,7 +231,7 @@ fn aar(root: &Path, owner: &str, namespace: &str, files: &str, value: &str, extr
     );
     fs::write(
         root.join(format!("modules/{owner}/android/widgets.aar")),
-        crate::tests::zip(&entries, false, None),
+        crate::hybrid_fixture::zip(&entries, false, None),
     )
     .unwrap();
 }

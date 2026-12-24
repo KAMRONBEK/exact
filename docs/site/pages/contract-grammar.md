@@ -1016,9 +1016,7 @@ Read the value directly. To show when a read is idle, test its `when` condition 
 
 ### Restrictions on the web
 
-The web compiler turns an app into a page with the smallest script that its actions need, and refuses what a script cannot do yet (`web.static-required`). For example, some attributes cannot read state. See [State-bound attributes on the web](controls.md#state-bound-attributes-on-the-web).
-
-`exact check web` points to the expression or action the compiler cannot translate.
+The web compiler selects a script for the page’s actions and [state-bound attributes](controls.md#state-bound-attributes-on-the-web). If it cannot translate an expression or action, `exact check web` points to it with `web.static-required`.
 
 ### Compile limits
 

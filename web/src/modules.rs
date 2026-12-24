@@ -2,7 +2,7 @@
 //! Emits zero bytes and zero files when a plan reaches no native modules, views, or events.
 pub(crate) mod local;
 use crate::control_emission::{optional, pick};
-use crate::diagnostic::input_error;
+use crate::diagnostic::{input_error, Refused};
 use crate::routes::select_template;
 use crate::{plan::Plan, projection::props, resource::quote, ResolveInput};
 use exact_kernel_style::{NodeType, PropId};
@@ -115,9 +115,9 @@ impl Modules {
             resolve,
             census.app_bundle.as_mut(),
         )
-        .map_err(input_error(
+        .map_err(|refused| refused.report(input_error(
             "Check the module declaration in app.json and its implementation in app.ts, modules/web or modules/packages",
-        ))?;
+        )))?;
         plan.facts.modules = modules.clone();
         census.modules = modules;
         Ok(())
@@ -132,7 +132,7 @@ impl Modules {
         copy_text: bool,
         resolve: &mut ResolveInput,
         app_bundle: Option<&mut exact_js_ts_build::AppBundleCache>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Refused> {
         let reached = contract::reached_module_slices(plan);
         let mut loaders = BTreeMap::new();
         let mut local_grants = BTreeSet::new();
@@ -220,9 +220,9 @@ impl Modules {
                 assets.insert(emitted.clone(), bytes);
                 loaders.insert(ext.to_owned(), emitted);
             } else {
-                return Err(format!(
-                    "Package {pkg} ({ext}) has no web implementation available"
-                ));
+                return Err(
+                    format!("Package {pkg} ({ext}) has no web implementation available").into(),
+                );
             }
             if let Some(cfg) = map.web_module_config(plan, pkg)? {
                 configs.insert(ext.to_owned(), cfg);
@@ -266,8 +266,7 @@ impl Modules {
                         Some((path.strip_prefix("exact-app-modules/")?, bytes.as_slice()))
                     });
                     let tools = crate::app_data::types::required(app)?;
-                    let entry = exact_js_ts_build::account_esm(&tools, entry_rel, files, None)
-                        .map_err(|e| e.to_string())?;
+                    let entry = exact_js_ts_build::account_esm(&tools, entry_rel, files, None)?;
                     assets.insert(format!("exact-app-modules/{entry_rel}"), entry);
                     account_sources = true;
                 }
@@ -297,7 +296,7 @@ impl Modules {
                         let _ = resolve(path);
                     },
                 )
-                .map_err(|e| format!("app.ts [{}]: {e}", e.code()))?;
+                .map_err(|e| Refused::build(e, |e| format!("app.ts [{}]: {e}", e.code())))?;
                 for (name, bytes) in files {
                     assets.insert(format!("exact-app-modules/{name}"), bytes);
                 }

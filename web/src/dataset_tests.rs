@@ -44,7 +44,8 @@ fn name(helper: Helper) -> Option<&'static str> {
         | Helper::CheckedList
         | Helper::RangeLimit
         | Helper::InvalidLength
-        | Helper::Finite => return None,
+        | Helper::Finite
+        | Helper::FiniteParts => return None,
     })
 }
 
@@ -77,7 +78,8 @@ fn generated_dataset_expressions_carry_their_helpers() {
                 | Helper::CheckedList
                 | Helper::RangeLimit
                 | Helper::InvalidLength
-                | Helper::Finite => return None,
+                | Helper::Finite
+                | Helper::FiniteParts => return None,
             })
         })
         .collect::<Vec<_>>();

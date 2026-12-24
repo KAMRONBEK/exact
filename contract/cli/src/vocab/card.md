@@ -184,7 +184,7 @@ action log:
   days = days.concat([formatDate(at, time.utcOffset, "iso")])
 ```
 ### a test, and verify
-Tests start empty. `clock data`/`settle` land replies/transitions; `reload` keeps storage. `exact test` runs them; `exact verify` walks screens, URLs and replies (`--depth`, `--states`).
+Tests start empty. `clock data`/`settle` land replies/transitions; `reload` keeps storage. `exact test` runs them; `exact verify` walks screens, URLs, replies (`--depth`, `--states`).
 ```contract-test
 test "a pick survives a relaunch":
   tap "pick"
@@ -193,7 +193,7 @@ test "a pick survives a relaunch":
   expect text "n" == "1"
 ```
 ### composing a screen
-One focal point. Emphasis is `buttonStyle="filled"`, not paint. Search: `input(type="search")` in `header`. Forms use `grouped-form`; empty lists use `EmptyState` with its `button` indented under `:`.
+One focal point. Emphasis is `buttonStyle="filled"`, not paint. Search: `input(type="search")` in `header`. Forms use `grouped-form`; empty lists use `EmptyState` with a `button` indented under `:`.
 ```contract
 use SummaryCard from "exact:content"
 column(gap=16, padding=16):

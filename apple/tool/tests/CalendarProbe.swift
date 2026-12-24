@@ -1,5 +1,11 @@
 import UIKit
 
+func report(_ message: String) -> Never {
+  print(message)
+  fflush(stdout)
+  exit(0)
+}
+
 enum Table { case formcontrol }
 enum SceneFlag { static let disabled: UInt32 = 1 }
 struct ExactSceneFormControl {
@@ -11,24 +17,34 @@ struct NativeTarget {
   struct Target {
     let node: UInt32
     let generation: UInt32
+    var revision: UInt64
   }
-  let target: Target
+  var target: Target
+  let authority: NSObject
 }
 final class Snapshot {
+  struct Header { var revision: UInt64 = 1 }
+  var header = Header()
+  var authority = NSObject()
   var generation: UInt32 = 1
   var day = ""
   var blocked = false
   var limits: ExactSceneFormControl?
-  func node(_ id: UInt32) -> Snapshot? { self }
-  let flags: UInt32 = 0
+  func node(_ id: UInt32) -> Snapshot? { id == 7 || id == 8 ? self : nil }
+  var flags: UInt32 = 0
   func row(_ id: UInt32, _ table: Table) -> ExactSceneFormControl? { limits }
   func inert(_ id: UInt32) -> Bool { blocked }
   func text(_ id: UInt32) -> String { day }
   func name(_ id: UInt32) -> String { "Sample date" }
   func nativeTarget(_ id: UInt32) -> NativeTarget? {
-    NativeTarget(target: .init(node: id, generation: generation))
+    NativeTarget(
+      target: .init(node: id, generation: generation, revision: header.revision),
+      authority: authority)
   }
-  func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool { generation == self.generation }
+  func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
+    node(id) != nil && generation == self.generation && !inert(id)
+      && flags & SceneFlag.disabled == 0
+  }
 }
 enum SceneNativeEvent { case controlinput, controlchange, filecancel }
 func linksFileCancel() -> Bool { true }
@@ -37,10 +53,17 @@ final class SessionView {
   var views = [UInt32: UIView]()
   var events = [String]()
   var turns = 0
+  weak var fileAuthority: NSObject?
+  var fileRevisions = [UInt64]()
+  var acceptedEvents = 2
   func postNativeInput(_ target: NativeTarget, _ kind: SceneNativeEvent, value: String) -> Bool {
     precondition(target.target.generation == snapshot?.generation)
+    if target.target.node == 8 {
+      precondition(target.authority === fileAuthority)
+      fileRevisions.append(target.target.revision)
+    }
     events.append(value.isEmpty ? "\(kind)" : "\(kind) \(value)")
-    return true
+    return events.count <= acceptedEvents
   }
   func runPosted(shown: Bool) {
     turns += 1
@@ -49,17 +72,28 @@ final class SessionView {
 }
 
 @MainActor final class Delegate: UIResponder, UIApplicationDelegate {
+  func application(
+    _ app: UIApplication, configurationForConnecting session: UISceneSession,
+    options: UIScene.ConnectionOptions
+  ) -> UISceneConfiguration {
+    let config = UISceneConfiguration(name: nil, sessionRole: session.role)
+    config.delegateClass = WindowDelegate.self
+    return config
+  }
+}
+
+@MainActor final class WindowDelegate: UIResponder, UIWindowSceneDelegate {
   var window: UIWindow?
   let owner = UIViewController()
   let host = SessionView()
   let scene = Snapshot()
   let picker = SceneDatePicker()
-  func application(
-    _ app: UIApplication,
-    didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?
-  ) -> Bool {
+  func scene(
+    _ windowScene: UIScene, willConnectTo session: UISceneSession,
+    options: UIScene.ConnectionOptions
+  ) {
     UIView.setAnimationsEnabled(false)
-    let win = UIWindow(frame: UIScreen.main.bounds)
+    let win = UIWindow(windowScene: windowScene as! UIWindowScene)
     window = win
     win.rootViewController = owner
     owner.view.backgroundColor = .white
@@ -70,7 +104,6 @@ final class SessionView {
     owner.view.addSubview(picker)
     picker.frame = CGRect(x: 24, y: 90, width: 192, height: 44)
     Task { await run() }
-    return true
   }
   func wait(_ condition: () -> Bool) async {
     let deadline = Date().addingTimeInterval(10)
@@ -99,23 +132,24 @@ final class SessionView {
     scene.day = day
     picker.apply(host, 7)
   }
-  func checkFileCancellation() async {
+  func checkFiles() async throws {
     let file = SceneFilePicker()
     file.tag = 8
     host.views[8] = file
     owner.view.addSubview(file)
     file.frame = picker.frame
     host.events.removeAll()
-    func openFile() async -> UIDocumentPickerViewController {
-      await wait { self.owner.presentedViewController == nil }
+    func openFile(from presenter: UIViewController) async -> UIDocumentPickerViewController {
+      await wait { presenter.presentedViewController == nil }
       file.apply(host, 8)
       file.sendActions(for: .touchUpInside)
-      await wait { self.owner.presentedViewController?.isBeingPresented == false }
-      return owner.presentedViewController as! UIDocumentPickerViewController
+      host.fileAuthority = scene.authority
+      await wait { presenter.presentedViewController?.isBeingPresented == false }
+      return presenter.presentedViewController as! UIDocumentPickerViewController
     }
     let before = host.turns
     scene.limits = .init(flags: 32, min: 0, max: 0)
-    let plain = await openFile()
+    let plain = await openFile(from: owner)
     plain.dismiss(animated: false)
     file.documentPickerWasCancelled(plain)
     precondition(
@@ -123,24 +157,122 @@ final class SessionView {
       "Engine turns without a cancel handler = \(host.turns - before)")
     scene.generation += 1
     scene.limits = .init(flags: 64, min: 0, max: 0)
-    let old = await openFile()
+    let old = await openFile(from: owner)
     scene.generation += 1
     file.apply(host, 8)
-    let current = await openFile()
+    let current = await openFile(from: owner)
     file.documentPickerWasCancelled(old)
     precondition(host.events.isEmpty)
+    scene.header.revision += 1
     current.dismiss(animated: false)
     file.documentPickerWasCancelled(current)
     file.documentPickerWasCancelled(current)
     precondition(host.events == ["filecancel"] && host.turns == before + 1)
-    let stale = await openFile()
+    if host.fileRevisions != [scene.header.revision] { report("Stale cancel revision") }
+    let stale = await openFile(from: owner)
     scene.generation += 1
     file.documentPickerWasCancelled(stale)
     stale.dismiss(animated: false)
     precondition(host.events == ["filecancel"])
+
+    await wait { self.owner.presentedViewController == nil }
+    let sheet = UIViewController()
+    sheet.modalPresentationStyle = .pageSheet
+    owner.present(sheet, animated: false)
+    await wait { sheet.view.window != nil && !sheet.isBeingPresented }
+    sheet.view.addSubview(file)
+    func reuseBeforeApply() {
+      host.views.removeValue(forKey: 8)
+      file.removeFromSuperview()
+      // Reattach before a new generation can mask a retained request.
+      host.views[8] = file
+      sheet.view.addSubview(file)
+    }
+    let removed = await openFile(from: sheet)
+    host.events.removeAll()
+    reuseBeforeApply()
+    file.documentPickerWasCancelled(removed)
+    if !host.events.isEmpty { report("Removed input received cancel") }
+    await wait { sheet.presentedViewController == nil }
+    scene.generation += 1
+
+    let manager = FileManager.default
+    let root = manager.temporaryDirectory
+    let source = root.appendingPathComponent("fixture.txt")
+    let bytes = Data("document".utf8)
+    try bytes.write(to: source)
+    let directory = root.appendingPathComponent("picked")
+    enum Outcome: CaseIterable {
+      case delivered, replaced, disabled, inert, refused, inputOnly, failed, removedDuringFailure
+    }
+    for outcome in Outcome.allCases {
+      let turns = host.turns
+      host.events.removeAll()
+      host.fileRevisions.removeAll()
+      switch outcome {
+      case .refused: host.acceptedEvents = 0
+      case .inputOnly: host.acceptedEvents = 1
+      default: host.acceptedEvents = 2
+      }
+      let active = await openFile(from: sheet)
+      if outcome == .delivered {
+        file.removeFromSuperview()
+        sheet.view.addSubview(file)
+      }
+      file.documentPicker(removed, didPickDocumentsAt: [source])
+      file.documentPickerWasCancelled(removed)
+      precondition(sheet.presentedViewController === active && host.events.isEmpty)
+      let title = file.currentTitle
+      let fails = outcome == .failed || outcome == .removedDuringFailure
+      let url = fails ? root.appendingPathComponent("missing.txt") : source
+      file.documentPicker(active, didPickDocumentsAt: [url])
+      active.dismiss(animated: false)
+      file.documentPicker(active, didPickDocumentsAt: [source])
+      file.documentPickerWasCancelled(active)
+      // Advance the scene before the copy can return to the main actor.
+      scene.header.revision += 3
+      scene.authority = NSObject()
+      if outcome == .replaced { scene.generation += 1 }
+      if outcome == .removedDuringFailure { reuseBeforeApply() }
+      scene.blocked = outcome == .inert
+      scene.flags = outcome == .disabled ? SceneFlag.disabled : 0
+      // The request holds the opening authority until the copy finishes.
+      precondition(host.fileAuthority != nil)
+      await wait { self.host.fileAuthority == nil }
+      if fails {
+        precondition(host.events.isEmpty && host.turns == turns)
+        precondition((file.currentTitle != title) == (outcome == .failed))
+      } else if outcome == .replaced || outcome == .disabled || outcome == .inert {
+        precondition(host.events.isEmpty && host.turns == turns)
+        scene.blocked = false
+        scene.flags = 0
+      } else {
+        precondition(host.turns == turns + host.acceptedEvents)
+        let payload = String(host.events[0].dropFirst("controlinput ".count))
+        precondition(host.events == ["controlinput " + payload, "controlchange " + payload])
+        let revision = scene.header.revision
+        if host.fileRevisions != [revision, revision] { report("Stale import revision") }
+        let parts = payload.components(separatedBy: "\0")
+        precondition(parts.count == 4 && parts[0].hasPrefix("app:/tmp/picked/"))
+        precondition(parts[1] == source.lastPathComponent && parts[3] == String(bytes.count))
+        if host.acceptedEvents > 0 {
+          let copy = root.appendingPathComponent(String(parts[0].dropFirst("app:/tmp/".count)))
+          let saved = try Data(contentsOf: copy)
+          precondition(saved == bytes)
+          try manager.removeItem(at: copy.deletingLastPathComponent())
+        }
+      }
+      await wait { (try? manager.contentsOfDirectory(atPath: directory.path)) == [] }
+    }
+    sheet.dismiss(animated: false)
   }
   func run() async {
     await wait { self.picker.window != nil }
+    if !CommandLine.arguments.contains("--files-only") { await checkCalendar() }
+    try! await checkFiles()
+    report("Calendar checks passed")
+  }
+  func checkCalendar() async {
     let cal = Calendar(identifier: .gregorian)
     let now = Date()
     let today = cal.dateComponents([.year, .month, .day], from: now)
@@ -149,11 +281,7 @@ final class SessionView {
     precondition(picker.configuration?.title == nil && picker.accessibilityValue == nil)
     let first = await open()
     precondition(picker.accessibilityLabel == "Sample date" && picker.configuration?.image != nil)
-    if first.selectedDate != nil {
-      print("Unexpected selected day")
-      fflush(stdout)
-      exit(0)
-    }
+    if first.selectedDate != nil { report("Unexpected selected day") }
     await cancel()
     picker.dateSelection(first, didSelectDate: today)
     precondition(host.events.isEmpty)
@@ -225,10 +353,6 @@ final class SessionView {
     let far = await open()
     precondition(far.selectedDate?.year == 9999)
     await cancel()
-    await checkFileCancellation()
-    print("Calendar checks passed")
-    fflush(stdout)
-    exit(0)
   }
 }
 UIApplicationMain(CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(Delegate.self))

@@ -57,7 +57,7 @@ shell = ["display/pointing", "display/sized-buttons", "display/dialogs", "window
 screen-capture = ["dep:exact-pkg-screen-capture"]
 hello = ["baked"]
 baked = ["dep:contract", "dep:exact-plan"]
-global-shortcuts = ["button-access", "dep:serde_json", "windows-sys/Win32_System_Registry"]
+global-shortcuts = ["button-access", "dep:exact-schema", "dep:serde_json", "windows-sys/Win32_System_Registry"]
 follow-end = ["display/follow-end"]
 # Any number of fields in an app's window (LLP 1271.002).
 forms = ["fields", "shell", "directwrite", "display/native-fields"]
@@ -258,6 +258,7 @@ getrandom = { version = "0.4", optional = true }
 display = { package = "exact-linux", path = "../linux" }
 exact-plan = { path = "../../plan" }
 exact-scene = { path = "../../scene" }
+exact-schema = { path = "../../kernel/schema", optional = true }
 exact-core-link = { path = "../../engine/core-link" }
 exact-core-plan = { path = "../../engine/core-plan" }
 

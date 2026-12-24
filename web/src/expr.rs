@@ -7,6 +7,7 @@ use crate::diagnostic::reject_if;
 use crate::plan::Plan;
 use crate::projection::props::idref::IdText;
 use crate::resource::{guarded, quote, slots, transactional};
+use crate::visit_writes::finite_writes;
 use exact_plan::{Code, Opcode, Stdlib, TypeKind, TypesId, Value};
 
 #[path = "expr_alternatives.rs"]
@@ -440,7 +441,7 @@ fn lower_checked(
     if scope.page {
         printer::page_budget(&ops, &mut statements);
     }
-    let defer_writes = action && analysis::defer_writes(plan, &ops, ordered, transactional);
+    let defer_writes = action && analysis::defer_writes(plan, code, &ops, ordered, transactional);
     let straight_stores = defer_writes
         && !ops.iter().any(|i| {
             matches!(
@@ -1248,11 +1249,10 @@ fn lower_checked(
                     }
                     let value =
                         crate::list_maximum::write(plan, slot.ty, value.js, plan.str(slot.name));
-                    let value = if crate::active::numeric(plan, slot.ty) && guarded(plan, None) {
-                        plan.facts.expr_finite.set(true);
-                        format!("finite({value},{})", quote(plan.str(slot.name)))
-                    } else {
-                        value
+                    let site = finite_writes::Site::Store(code, i.pc);
+                    let value = match finite_writes::store_check(plan, slot.ty, site) {
+                        Some(check) => format!("{check}({value},{})", quote(plan.str(slot.name))),
+                        None => value,
                     };
                     if !transactional && !statements.is_empty() {
                         return Err("resource action has several writes".into());

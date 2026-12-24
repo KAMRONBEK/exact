@@ -288,6 +288,20 @@ for (const [group, placements] of [
   }, 180000);
 }
 
+test('a fixed density keeps its gap while the button becomes disabled', async () => {
+  await publish('changing_modes_publish_engine_readings');
+  await inBrowsers(async browser => {
+    const page = await browser.newPage();
+    await page.goto(new URL('compact/', server.url).href);
+    const folded = page.getByTestId('folded');
+    expect(await folded.isDisabled()).toBe(false);
+    await page.getByTestId('flip').click();
+    expect(await folded.isDisabled()).toBe(true);
+    expect(await page.getByTestId('mode').evaluate(node => getComputedStyle(node).rowGap)).toBe('4px');
+    await page.close();
+  });
+}, 180000);
+
 test('the mode fixture and its nested readers match the engine through cold and live turns', async () => {
   await publish('changing_modes_publish_engine_readings');
   await inBrowsers(async (browser, name) => {

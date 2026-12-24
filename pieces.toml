@@ -434,6 +434,10 @@ grow = [
   [27, "Move three stages of the web mutation script to a file of their own. web/src/mutation.rs is near the 1,500-line limit, and several waiting changes add to it."],
   [95, "The web did not honour the AccentColor of a design; its controls, links and fills now take it, in each colour scheme and in a live fragment."],
   [1, "A standalone web app can remember a reader’s language and update labels, the clock and the document language together across navigation and retries, while Windows explains how to let the host choose the language."],
+  [49, "If the TypeScript tools cannot be installed or started, a web check or build says so and exits with the code for the environment, whether app data, a module or an account page needed them."],
+  [225, "The web publisher follows the results of arithmetic through a page, so that an action refuses a record, a list or an option with a number that is not finite and pages without such a value carry no check."],
+  [26, "Web pages update button, text field and progress attributes from state and select the full script for other changing properties on standalone pages and build routes."],
+  [56, "Web controls, fills and the page canvas follow local accents across scheme and mode changes, and a resource reply preserves the accent of a live fragment."],
 ]
 
 [[piece]]
@@ -1577,6 +1581,7 @@ grow = [
   [8, "A UIKit link menu rejects commands from a replaced page even when the new page reuses the same link and destination."],
   [60, "After a list refresh, a sheet can return VoiceOver to the current control or the list heading for a deleted item while preserving keyboard focus and text selection."],
   [7, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
+  [21, "An iOS file input keeps its selection and cancellation across redraws and prevents a reused button from receiving a late reply or copy error."],
 ]
 
 [[piece]]
@@ -2473,6 +2478,7 @@ grow = [
   [197, "Existing labels and newly shown rows resolve helper-selected line heights in the active platform scale and keep their layout and saved setting when a write fails."],
   [72, "After a list refresh, a sheet can return VoiceOver to the current control or the list heading for a deleted item while preserving keyboard focus and text selection."],
   [97, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
+  [34, "Windows follows component calls and slot fills to find a reachable shortcut button and preserves the first change a screen reader needs to report."],
 ]
 
 [[piece]]
@@ -2793,6 +2799,7 @@ grow = [
   [5, "Compile packed Windows web modules against the evaluator's Wasm sysroot and check the compiler argument."],
   [4, "Carry a changed border pattern through the painted display list without altering solid paint rows."],
   [50, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
+  [4, "If the TypeScript tools cannot be installed or started, a web check or build says so and exits with the code for the environment, whether app data, a module or an account page needed them."],
 ]
 
 [[piece]]
@@ -3809,6 +3816,7 @@ grow = [
   [14, "An app's haptic(kind) actions play touch feedback on Android, through a class, a JNI call and a package check that only an app with such an action carries."],
   [17, "Android apps receive one load or error for the bitmap still requested after a timer, dialog change, file retry or scene recovery."],
   [5, "Compile Android apps that show no image. An Android app without images did not compile."],
+  [3, "Keep the Android motion encoder in a file of its own. android/hybrid/src/delta.rs is at the 1,500-line limit, so the next change to it cannot land."],
 ]
 
 [[piece]]
@@ -3843,6 +3851,7 @@ grow = [
   [45, "Android apps can receive custom links in the current session and open independent document windows with matching display and input settings."],
   [95, "Voice note apps can show the live peak from the active microphone and stop sampling when the view unsubscribes."],
   [1, "Android text fields use their local colour scheme for the cursor and selection while apps without scoped fields omit the editor tint code."],
+  [21, "Apps that speak text can discover Android speech engines without granting visibility to unrelated services."],
 ]
 
 [[piece]]
@@ -4310,6 +4319,7 @@ grow = [
   [160, "Follow the system's text size, contrast theme, clock and zone (LLP 1271.004 D2 and LLP 1271.005 D4)."],
   [108, "Keep an app's sample rows on this computer (LLP 1271.004 D4)."],
   [94, "Offer a select's options in a system menu (LLP 1271.002 D5)."],
+  [70, "Windows follows component calls and slot fills to find a reachable shortcut button and preserves the first change a screen reader needs to report."],
 ]
 
 [[piece]]

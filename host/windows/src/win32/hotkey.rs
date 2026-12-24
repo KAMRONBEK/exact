@@ -8,8 +8,7 @@ pub(super) struct Hotkey {
     hwnd: HWND,
     key: &'static str,
     chord: LPARAM,
-    // Buttons are published only while a watch is alive.
-    _watch: crate::buttons::Watch,
+    pub(super) watch: crate::buttons::Watch,
 }
 
 /// A successful registration cannot rule out that Windows captures the screen on
@@ -49,7 +48,7 @@ impl Hotkey {
             hwnd,
             key,
             chord: (VK_SNAPSHOT as isize) << 16 | modifiers as isize,
-            _watch: targets.watch_buttons(),
+            watch: targets.watch_buttons(),
         })
     }
 

@@ -88,6 +88,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
 | `scanner` | iOS, macOS | None for image bytes | None |
 | `speech` | iOS, macOS | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription` |
+| [`speech-synthesis`](#highlight-the-spoken-text) | iOS, macOS, Android, web | None | None |
 | [`storage`](#keep-files-between-launches) | iOS, macOS, Android | `storage.files` | None |
 
 Import the members you use, for example
@@ -146,6 +147,43 @@ Use positive widths in CSS pixels and `#rrggbb` or `#rrggbbaa` colors.
 Higher `zIndex` paints later. Ties follow list order, polygons first.
 Each list needs unique, nonempty IDs. Keep the ID to edit an item and
 remove it from the list to hide it. Markers stay above both layers.
+
+## Highlight the spoken text
+
+Run `exact module install speech-synthesis`. Start speech from a button
+and pass the language of the text as a BCP 47 tag. A new call replaces
+the current utterance, even while the voice loads. The `speech` module
+is for microphone input.
+
+```contract
+use speak, cancelSpeech, speechSynthesisState, SpeechUtteranceInfo, SpeechSynthesisState from "local/speech-synthesis"
+
+component Reader:
+  resource word = speechSynthesisState() as shape SpeechSynthesisState
+  mutation reading as shape SpeechUtteranceInfo
+  action tea:
+    send reading = speak(text="🍵を飲む", lang="ja-JP")
+  action stop:
+    cancelSpeech()
+  view:
+    column:
+      button "Read" press=tea
+      button "Stop" press=stop
+      if word.charLength > 0:
+        text `Start ${word.charIndex}, length ${word.charLength}`
+```
+
+`speak` returns a fresh `id`. The latest sample gives that ID in
+`word.utterance`. Use `word.charIndex` and `word.charLength` to paint a
+highlight over the original string without moving the selection. Both
+count UTF-16 code units. In `🍵を飲む`, start 2 and length 1 select `を`.
+
+Clear the highlight when the length is zero. Stop, completion and errors
+clear the ID too. The voice chooses the boundaries. Some browsers and
+Android engines speak without reporting a usable range. On the web,
+canceling this module’s active utterance clears the window’s speech
+queue. Calling `cancelSpeech()` while the module is idle leaves the
+queue alone.
 
 ## Port a label scanner
 
@@ -633,7 +671,8 @@ private `<activity>` with a fully qualified class name, explicit
 `android:exported="false"` and no children. An activity can also specify
 `android:configChanges`, `android:launchMode` and `android:theme`.
 Only requested declarations enter the app. A module’s own manifest
-cannot approve a library or add components.
+cannot approve a library or add components. Its only allowed query is
+the `android.intent.action.TTS_SERVICE` intent.
 
 A removal must match one declaration. Copies of the same AAR count once.
 Use the library manifest’s package as `tools:selector` to distinguish

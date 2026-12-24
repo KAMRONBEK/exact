@@ -25,20 +25,33 @@ class PackHost(unittest.TestCase):
             root = Path(tmp)
             source = root / "tools"
             for target, suffix in (("x86_64-unknown-linux-gnu", ""), (pack.WINDOWS_X64, ".exe")):
-                tools = ["bin/esbuild" + suffix, "lib/tsc" + suffix, "lib/lib.es2020.d.ts",
-                         "lib/lib.dom.d.ts", "licenses/NOTICE.txt"]
+                needed = ["bin/esbuild" + suffix, "lib/tsc" + suffix, "lib/lib.d.ts",
+                          "lib/lib.esnext.full.d.ts", "lib/lib.dom.d.ts", "lib/lib.dom.iterable.d.ts",
+                          "licenses/LICENSE", "licenses/NOTICE.txt"]
+                tools = needed + ["lib/lib.webworker.d.ts", "licenses/esbuild.txt"]
+                contents = {name: name.encode() for name in tools}
+                # A library can also refer back to the one that named it.
+                for name, reference in (("d", 'lib="dom"'), ("esnext.full.d", 'lib="dom"'),
+                                        ("dom.d", " lib='DOM.Iterable'"), ("dom.iterable.d", 'lib="dom"')):
+                    contents[f"lib/lib.{name}.ts"] = f"\n /// <reference {reference} />\n".encode()
                 for name in tools + ["bin/exact-ts-build", "node_modules/private", "lib/other.js"]:
                     path = source / name
                     path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_bytes(name.encode())
+                    path.write_bytes(contents.get(name, b"private"))
                 stage = root / target
                 _, _, options = pack.parse_cli(["origin", "--ts-tools", str(source)])
                 pack.stage_typescript(stage, Path(options["ts_tools"]), target)
                 self.assertEqual({p.relative_to(stage).as_posix(): p.read_bytes()
-                                  for p in stage.rglob("*") if p.is_file()}, {p: p.encode() for p in tools})
-                (source / tools[1]).unlink()
-                with self.assertRaisesRegex(SystemExit, "lib/tsc"):
-                    pack.stage_typescript(root / ("missing-" + target), source, target)
+                                  for p in stage.rglob("*") if p.is_file()}, contents)
+                absent = [(name, False) for name in needed]
+                for i, (name, empty) in enumerate(absent + [(name, True) for name in needed[2:]]):
+                    (source / name).unlink()
+                    if empty:
+                        (source / name).touch()
+                    with self.subTest(name=name, empty=empty), \
+                         self.assertRaisesRegex(SystemExit, re.escape(name)):
+                        pack.stage_typescript(root / f"refused-{i}-{target}", source, target)
+                    (source / name).write_bytes(contents[name])
 
     def test_windows_android_part_matches_the_core(self):
         import zipfile

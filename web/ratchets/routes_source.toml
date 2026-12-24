@@ -82,4 +82,5 @@
 # Route tests cover template hooks, split publication and scroller selection (+310).
 # The links that can miss every route are found at publication and marked on the page (+167).
 # Page slides add a script, a stylesheet and their emission (+127).
-lines = 6293
+# An action refuses a number from arithmetic that is not finite before a visit stores it (+32 lines).
+lines = 6325

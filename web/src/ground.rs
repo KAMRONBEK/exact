@@ -185,8 +185,16 @@ pub(crate) fn of(
     let looks = plan.looks.iter().filter(|look| look.node == site);
     let mut looks = looks.flat_map(|look| look.bindings.iter());
     let clear = initial.resolve(false).a() == 0;
+    let accent = declared(AccentColor).filter(|_| tint::enabled(plan));
+    let mut reads_accent = false;
     let mut changes = false;
     let mut takes = |style: Option<&StyleProps>| {
+        if accent.is_some() && !reads_accent {
+            reads_accent = style.is_some_and(|s| {
+                styles::value(s, BackgroundColor, Printer::Color, plan)
+                    .is_ok_and(|v| v.contains("--exact-accent"))
+            });
+        }
         let color = style.map(|style| whole(style, fades));
         changes |= color.map_or(!clear, |color| color != Some(initial));
         color.map_or(!fades, |color| color.is_some())
@@ -239,17 +247,29 @@ pub(crate) fn of(
         Some(_) => styles::own_declaration(style, ColorScheme, plan)?,
     };
     // A root painted in its own accent takes the canvas with it.
-    let accent = match declared(AccentColor).filter(|_| tint::enabled(plan)) {
-        Some(b) if edited || paint.contains("--exact-accent") => {
-            if edited || state(&b) {
-                follow.push_str("r.style.setProperty('--exact-accent',e.style.getPropertyValue('--exact-accent')||'unset');");
-            }
-            let own = styles::own_declaration(style, AccentColor, plan)?;
-            optional(!edited, || tint::beside(plan, AccentColor, &own))
+    let mut fill = String::new();
+    if let Some(b) = accent.filter(|_| edited || reads_accent || paint.contains("--exact-accent")) {
+        let window = fixed(plan, &b).filter(|_| modes && !pinned && !edited);
+        if edited || state(&b) || pinned {
+            // A pin lives on the root. Read its variable there, leaving
+            // light-dark() for the browser to resolve in the canvas scheme.
+            let own = pick(
+                pinned,
+                "if(a.startsWith('var(--exact-mode-'))a=getComputedStyle(e).getPropertyValue(a.slice(4,-1).split(',')[0]);",
+            );
+            follow.push_str(&format!("for(const k of ['--exact-accent','--exact-accent-text']){{let a=e.style.getPropertyValue(k);{own}r.style.setProperty(k,a||'unset')}}"));
         }
-        _ => String::new(),
-    };
-    let css = format!("body{{{scheme}{accent}{}}}", paint.trim_end_matches(';'));
+        if !edited {
+            let css = match window {
+                Some(value) => mode::leaf(plan, &b, &value, &tuples, census)?.0.text,
+                None => styles::declaration(style, AccentColor, plan)?,
+            };
+            if let Some((_, vars)) = css.split_once(';') {
+                fill.push_str(vars);
+            }
+        }
+    }
+    let css = format!("body{{{scheme}{fill}{}}}", paint.trim_end_matches(';'));
     let mode = pick(pinned, ",'data-exact-mode'");
     // Only scripts stand beside the root, which stays for the life of the page. This one leaves,
     // so that the activation finds what it expects there.

@@ -1116,10 +1116,13 @@ fn only_a_design_with_an_accent_writes_one() {
         "html,body{accent-color:var(--exact-accent)}",
         "html{color-scheme:light dark}",
         "accent-color:#224466ff;--exact-accent:#224466ff;",
-        "accent-color:var(--exact-accent,auto);",
     ] {
         assert!(html.contains(rule), "{rule}\n{html}");
     }
+    assert!(
+        !html.contains("accent-color:var(--exact-accent,auto);"),
+        "{html}"
+    );
     // A live fragment keeps its sheet, which no development edit can replace.
     request.fragment = Some("host".into());
     let html = page(&request);

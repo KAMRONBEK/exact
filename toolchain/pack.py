@@ -488,6 +488,24 @@ def stage_android(core, directory, commit):
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, dest)
 
+def typescript_libraries(directory):
+    # The first two lead to every library that a check of app.ts loads. Each library names
+    # the ones it needs, so the tools themselves give the expected list.
+    wanted = ["lib.d.ts", "lib.esnext.full.d.ts", *(path.name for path in directory.glob("lib*.d.ts"))]
+    libraries = set()
+    while wanted:
+        name = wanted.pop()
+        if name in libraries:
+            continue
+        libraries.add(name)
+        library = directory / name
+        if not library.is_file() or not library.stat().st_size:
+            raise SystemExit(f"toolchain.ts-tools-missing: install the complete lib/{name} under {directory.parent}")
+        text = library.read_text(encoding="utf-8")
+        named = re.findall(r"""^\s*///\s*<reference\s+lib=["']([\w.]+)["']""", text, re.M)
+        wanted += [f"lib.{part.lower()}.d.ts" for part in named]
+    return libraries
+
 def stage_typescript(stage, source, target):
     # A developer cache can also contain node_modules and native build drivers.
     suffix = ".exe" if target == WINDOWS_X64 else ""
@@ -498,10 +516,13 @@ def stage_typescript(stage, source, target):
         destination = stage / (name + suffix)
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(command, destination, follow_symlinks=False)
-    for library in (source / "lib").glob("lib*.d.ts"):
-        shutil.copyfile(library, stage / "lib" / library.name, follow_symlinks=False)
-    if (source / "licenses").is_dir():
-        shutil.copytree(source / "licenses", stage / "licenses", symlinks=True)
+    for name in typescript_libraries(source / "lib"):
+        shutil.copyfile(source / "lib" / name, stage / "lib" / name, follow_symlinks=False)
+    for name in ("LICENSE", "NOTICE.txt"):
+        notice = source / "licenses" / name
+        if not notice.is_file() or not notice.stat().st_size:
+            raise SystemExit(f"toolchain.ts-tools-missing: copy {name} from the TypeScript package to {notice.as_posix()}")
+    shutil.copytree(source / "licenses", stage / "licenses", symlinks=True)
 
 def pack_staged(origin, stage, commit, core_target, executable, built_bootstrap, motion_module,
                 external_parts=None, version=None, managed_rust=None, web_bake=None, ts_tools=None):

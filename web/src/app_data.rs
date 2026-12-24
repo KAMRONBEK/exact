@@ -214,7 +214,7 @@ pub(crate) fn specialize(
     }
     esm::admit_resources(compiled, &names).map_err(|reason| carrier(&reason))?;
     let (inputs, module) = esm::prepare(app, &path, bytes, &names, compiled, resolve, private)
-        .map_err(|reason| ineligible(&reason))?;
+        .map_err(|refused| refused.report(|reason| ineligible(&reason)))?;
     Ok(Some(Input::TypeScript(inputs, module)))
 }
 /// Check the first frame over its keyed answers, then finish folding in the same builder.

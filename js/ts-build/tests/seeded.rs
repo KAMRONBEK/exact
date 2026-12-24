@@ -6,8 +6,8 @@
 use exact_js_admit::{admit_source, GrantedCapabilities, ModuleOrigin};
 use exact_js_prelude::check_forbidden_globals;
 use exact_js_ts_build::{
-    admit_bundle_with_origins, build_with_output, build_with_public_env, define_args, AdmitCounts,
-    BuildMode, BuildRequest, BundleManifest, PublicEnv, Tools, TOOLS_DIR_ENV,
+    account_esm, admit_bundle_with_origins, build_with_output, build_with_public_env, define_args,
+    AdmitCounts, BuildMode, BuildRequest, BundleManifest, PublicEnv, Tools, TOOLS_DIR_ENV,
 };
 use sha2::{Digest, Sha256};
 #[cfg(unix)]
@@ -360,6 +360,45 @@ fn seeded_tools_missing_refusal_names_tool_directory() {
     let err2 = Tools::resolve_in(dir.path()).unwrap_err();
     assert_eq!(err2.code(), "contract-ts-tools-missing");
     assert!(err2.to_string().contains("lib/tsc or bin/tsc"), "{err2}");
+}
+
+#[test]
+fn seeded_a_tool_that_cannot_start_is_no_fault_of_the_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, directory) = (dir.path().join("app"), dir.path().join("tools"));
+    let [bundler, checker] = ["bin/esbuild", "lib/tsc"].map(|name| {
+        let tool = directory
+            .join(name)
+            .with_extension(env::consts::EXE_EXTENSION);
+        fs::create_dir_all(tool.parent().unwrap()).unwrap();
+        fs::write(tool, "no program").unwrap();
+        Path::new(name).file_name().unwrap().to_str().unwrap()
+    });
+    fs::create_dir(&app).unwrap();
+    fs::write(app.join("app.ts"), "export const f = () => 1;\n").unwrap();
+    let tools = Tools::resolve_in(&directory).unwrap();
+    let build = |skip_typecheck| {
+        let req = BuildRequest {
+            app_dir: &app,
+            entry_file: "app.ts",
+            contract_dts: "",
+            expected_sources: &["f".into()],
+            dep_root: None,
+            grants: GrantedCapabilities::default(),
+            mode: BuildMode::Development { skip_typecheck },
+        };
+        build_with_output(&tools, &req, &|command| command.output()).unwrap_err()
+    };
+    let account = account_esm(&tools, "app.ts", [("app.ts", &b"export {}"[..])], None);
+    for (error, tool) in [
+        (build(false), checker),
+        (build(true), bundler),
+        (account.unwrap_err(), bundler),
+    ] {
+        assert_eq!(error.code(), "toolchain.execute", "{error}");
+        assert!(error.message.starts_with("Cannot start "), "{error}");
+        assert!(error.message.contains(tool), "{error}");
+    }
 }
 
 fn assert_admit_cost_law(
