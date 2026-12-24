@@ -188,7 +188,7 @@ fn rotation_on_node_with<const SELECT: u32>(
     }) && axes.next().is_none()
 }
 
-fn slop_edge(id: StyleId) -> Option<usize> {
+pub fn slop_edge(id: StyleId) -> Option<usize> {
     match id {
         StyleId::HitSlopTop => Some(0),
         StyleId::HitSlopRight => Some(1),

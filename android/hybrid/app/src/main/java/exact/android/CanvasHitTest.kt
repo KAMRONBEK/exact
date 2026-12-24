@@ -137,6 +137,7 @@ internal fun hitTestScene(
     // Android already tested the editor and its viewport clip in pixels.
     // Rounding or a layout transition can put that point outside the scene boxes.
     val fieldPath = if (editorId == 0) null else hashSetOf(editorId).also { scene.markAncestors(editorId, it) }
+    if (HIT_SLOP) scene.run { indexHitSlop() }
     val result = CanvasHitResult(rootOverride = renderRootOverride, wheel = wheel)
     val hasActiveModal = scene.hasActiveModalEntry()
     if (renderRootOverride != 0) {
@@ -249,8 +250,10 @@ private fun hitTestNode(
         sx = screenOffsetX + dxNode + colX
         sy = screenOffsetY + dyNode
     }
-    val allowOverflow = !node.isScrollable && !node.clipEnabled && node.children.isNotEmpty() && scene.isOverflowAncestor(node.id)
-    val inBounds = effH > 0f && nx >= 0f && ny >= 0f && nx <= node.shownWidth && ny <= effH
+    val allowOverflow = !node.isScrollable && !node.clipEnabled && node.children.isNotEmpty() &&
+        (scene.isOverflowAncestor(node.id) || HIT_SLOP && scene.holdsHitSlop(node))
+    val inBounds = effH > 0f && nx >= 0f && ny >= 0f && nx <= node.shownWidth && ny <= effH ||
+        HIT_SLOP && scene.inHitSlop(node, nx, ny, effH)
     val onFieldPath = fieldPath?.contains(node.id) == true
     val inside = inBounds || onFieldPath
     val outsideColumn = column != null &&

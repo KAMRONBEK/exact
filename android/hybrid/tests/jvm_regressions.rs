@@ -240,6 +240,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/MotionPositionsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GrowingFieldTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/CaretTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/HitSlopTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ListRevealsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ScrollSnapTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/WheelScrollTest.kt"));
@@ -552,6 +553,7 @@ object PlainStubParityTest {
     let android = stub_classes.join("exact/android");
     fs::remove_file(android.join("StatusBarStubKt.class")).unwrap();
     fs::remove_file(android.join("BoxShadowStubKt.class")).unwrap();
+    fs::remove_file(android.join("HitSlopStubKt.class")).unwrap();
     fs::remove_file(android.join("CaretStubKt.class")).unwrap();
     fs::remove_file(android.join("CompositionStubKt.class")).unwrap();
     assert!(!android.join("CompositionNative.class").exists());
@@ -598,6 +600,7 @@ object PlainStubParityTest {
                 "ExactGradientsStubKt",
                 "StatusBarStubKt",
                 "BoxShadowStubKt",
+                "HitSlopStubKt",
                 "FieldCommandsStubKt",
                 "CompositionStubKt",
                 "CompositionNative",
@@ -651,6 +654,7 @@ object PlainStubParityTest {
             "StatusHost.class",
             "StatusProjection.class",
             "ShadowHost.class",
+            "HitSlopHost.class",
             "ChildOrder.class",
             "MaterialBackdrop.class",
             "LinkRole.class",

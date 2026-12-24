@@ -1145,6 +1145,11 @@ impl Session {
                         }
                     }
                 }
+                #[cfg(all(exact_native, any(feature = "hit-slop", not(target_os = "android"))))]
+                if let Some((s, _)) = self.snapshot.row::<exact_scene::Slop>(id) {
+                    buf.push(0x20);
+                    push_floats(&mut buf, [s.top, s.right, s.bottom, s.left]);
+                }
                 crate::fields::encode_field_hints(
                     &mut buf,
                     &self.snapshot,
