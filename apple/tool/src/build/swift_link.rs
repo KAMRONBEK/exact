@@ -253,6 +253,7 @@ pub(super) fn select_opt_in_hosts(
         slider: selection::slider(plan, canvas, reloadable),
         switch_control: selection::switch_control(plan, canvas, reloadable),
         file_picker: selection::file_picker(plan, canvas, reloadable),
+        picked_files: own.packages.picked_files && own.packages.calls,
         date_picker: selection::DatePickers::select(plan, canvas, reloadable),
         radio_segments: reloadable || selection::radio_segments(plan),
         material: host(material, "native glass/materials")?,
@@ -1185,7 +1186,7 @@ fn link_and_finalize(
         hooks.date_picker.day, "date inputs", "DatePicker.swift" => ["SceneDatePicker"];
         hooks.date_picker.time, "time inputs", "TimePicker.swift" => ["SceneTimePicker"];
         hooks.video, "video", "VideoView.swift and AVFoundation" => ["SceneVideoView", "AVQueuePlayer", "AVPlayerLooper"];
-        hooks.images || hooks.video || ctx.own.config.playback.audio, "images, video or audio", "ExactAppFiles.swift" => ["ExactAppFiles"];
+        hooks.images || hooks.video || ctx.own.config.playback.audio || ctx.own.packages.picked_files, "images, video, audio or temporary file grants", "ExactAppFiles.swift" => ["ExactAppFiles"];
         hooks.native_views, "native views", "NativeViewHost.swift" => ["NativeViewHost", "SceneNativeViewContainer"];
         hooks.material, "glass/materials", "GlassHost.swift" => ["GlassHost", "UIGlassEffect", "UIGlassContainerEffect"];
         hooks.progressive_blur, "a progressive blur", "ProgressiveBlur.swift" => ["ProgressiveBlur"];

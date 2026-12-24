@@ -7,7 +7,7 @@ gate = false
 daily = true
 platform = "macos"
 package = "exact-apple-tool"
-paths = ["apple/swift", "apple/fold", "apple/search", "apple/selection/TextReplacement.swift", "apple/selection/MarkdownEdit.swift", "apple/glass/GlassHost.swift", "apple/tool", "scene"]
+paths = ["apple/swift", "apple/fold", "apple/panes", "apple/search", "apple/selection/TextReplacement.swift", "apple/selection/MarkdownEdit.swift", "apple/glass/GlassHost.swift", "apple/tool", "scene"]
 requires = ["xcrun --find simctl", "xcrun --find swiftc", "xcrun --sdk iphonesimulator --show-sdk-path"]
 
 reason = "Drive UIKit editors in a standalone simulator process. A session double echoes the edit. Reject a textarea that collapses the mixed-direction selection on that echo."

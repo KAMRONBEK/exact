@@ -73,6 +73,7 @@ extension SessionView {
   @objc func textFieldShouldReturn(_ field: UITextField) -> Bool {
     let id = UInt32(clamping: field.tag)
     settleFieldLength(field)
+    if handlePromptReturn(field) { return false }
     if fieldCompletion(field, .returnKey) {
       return field.markedTextRange != nil
         || (snapshot?.node(id)?.flags ?? 0) & SceneFlag.fieldSubmit == 0

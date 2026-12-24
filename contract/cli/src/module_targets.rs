@@ -154,6 +154,15 @@ pub fn check_plan_target(
             Span::default(),
         )]);
     }
+    if map.is_none()
+        && !matches!(target, "ios" | "macos")
+        && exact_core_plan::native_tables::plan_uses_alert_default(plan)
+    {
+        return Err(vec![SourceMap::alert_default_error(
+            target,
+            Span::default(),
+        )]);
+    }
     check_target(plan, target, map.map(|m| m.parts().1), input)
 }
 

@@ -920,6 +920,24 @@ fn decorations_select_the_encoder_and_drawing_paint_together() {
 }
 
 #[test]
+fn set_scheme_selects_its_bridge_in_kotlin_and_rust() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (command, selected) in [("setScheme(\"dark\")", true), ("focus(\"name\")", false)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  action go:\n    {command}\n  view:\n    button press=go:\n      text \"Go\"\n"
+        ))
+        .unwrap();
+        let features = Features::for_plan(&plan);
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.contains(&root.join(name));
+        assert_eq!(has("scheme/AppScheme.kt"), selected);
+        assert_eq!(has("AppSchemeStub.kt"), !selected);
+        assert_eq!(features.jni_map().contains("SchemeNative_take;"), selected);
+    }
+}
+
+#[test]
 fn caret_selects_the_scope_and_cursor_but_only_a_role_needs_the_palette() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);

@@ -3,6 +3,10 @@ use super::*;
 use core::num::NonZeroU64;
 
 impl LayoutCheckpoints {
+    pub(crate) fn unbounded(&self) -> bool {
+        self.0.get().remaining >= UNBOUNDED
+    }
+
     /// Drive a checkpointed operation synchronously to completion without per-unit
     /// yields, spending up to `budget.remaining` in one pass. Callers that need
     /// bounded-turn preemption must use [`Self::poll`].

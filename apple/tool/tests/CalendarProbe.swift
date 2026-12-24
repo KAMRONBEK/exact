@@ -48,6 +48,7 @@ final class Snapshot {
 }
 enum SceneNativeEvent { case controlinput, controlchange, filecancel }
 func linksFileCancel() -> Bool { true }
+func registerPickedFiles(_ picker: SceneFilePicker, _ files: PickedFiles, _ count: Int) {}
 final class SessionView {
   var snapshot: Snapshot?
   var views = [UInt32: UIView]()
@@ -273,6 +274,7 @@ final class SessionView {
     precondition(host.events.isEmpty)
   }
   func checkFiles() async throws {
+    scene.day = ".zip"
     let file = SceneFilePicker()
     file.tag = 8
     host.views[8] = file

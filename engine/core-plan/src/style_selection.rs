@@ -487,7 +487,7 @@ impl Positions {
         use crate::{Declaration, StyleValue};
         let parse = styles?.parse;
         let keyword = |value: &Value| match parse(p, b, value)? {
-            Declaration::Set(StyleValue::Keyword(k @ 0..=3)) => Some(1u8 << k),
+            Declaration::Set(StyleValue::Keyword(k @ 0..=4)) => Some(1u8 << k),
             Declaration::Clear => Some(1),
             _ => None,
         };

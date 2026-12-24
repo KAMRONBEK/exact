@@ -113,6 +113,11 @@ pub struct PositionedMargins {
 }
 
 impl BoxStyle {
+    /// The viewport handles any out-of-flow descendant exported past this box.
+    pub fn contains_positioned(&self, child: Position) -> bool {
+        self.contains_fixed || (child != Position::Fixed && self.position != Position::Static)
+    }
+
     /// Block and flex can fill the space between opposing insets directly
     /// only when neither axis needs a content fit or an alignment offset.
     pub fn has_simple_absolute_sizing(&self) -> bool {

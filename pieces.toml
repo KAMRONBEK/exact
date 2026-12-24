@@ -477,6 +477,7 @@ grow = [
   [24, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
   [92, "A conditional editor can close while accepted saves finish and refresh their resources without changing a reopened editor."],
   [29, "A route file brings the style rules of the slider and swatch parts in its view, and the code that keeps a slider's fill at its value."],
+  [92, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
 ]
 
 [[piece]]
@@ -654,6 +655,7 @@ grow = [
   [11, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
   [5, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
   [7, "Apps can inspect ordinary form changes while engine screen reads, turn records and CLI receipts keep password edits and transformed copies private."],
+  [21, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
 ]
 
 [[piece]]
@@ -1692,6 +1694,10 @@ grow = [
   [92, "The iOS builder admits an app's plan in one function that names what it reads and what it decides."],
   [286, "An iOS app can drive keyframes from a named scroll offset with point or percentage ranges and piecewise linear easing without sending scroll events to app code."],
   [13, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
+  [90, "An Apple alert can assign Return to one action independently of its title, order and style and stay open when a pending edit disables that action."],
+  [43, "An iOS app can filter a file input without registering as a document opener and let a Swift provider read its selection for one cancellable operation."],
+  [204, "A reader shares a Safari page or a link into an iOS app, which gets the page's canonical address and title, and the address alone for a link that was held down."],
+  [26, "Hold a bare macOS field's text still while it is edited. A field with `outline: none` and no bezel moved its text by 3 points while it was edited."],
 ]
 
 [[piece]]
@@ -2617,6 +2623,7 @@ grow = [
   [218, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
   [109, "Native apps resolve fixed Forma colours in both appearances, update text and paint together and preserve sharp transitions in gradients with wide-colour stops."],
   [43, "Move blocks out of six engine and web files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
+  [2, "The core's plan admission names the two new kinds of field default, none and the empty list."],
   [58, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
   [35, "Reading charts count calendar days across clock changes, show full or narrow weekday labels and display percentages at the requested precision on native and web hosts."],
   [5, "Say what app.ts returned when its reply is not the declared type. A function in `app.ts` that returned a wrong type failed with \"Truncated { needed: 1, available: 0 }\", whatever the mistake was."],
@@ -2628,6 +2635,9 @@ grow = [
   [67, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
   [3, "Let apps with a game world build for release again. A release product leaves out the workspace table's code unless the app has such a table."],
   [183, "Apps can inspect ordinary form changes while engine screen reads, turn records and CLI receipts keep password edits and transformed copies private."],
+  [139, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
+  [13, "An Apple alert can assign Return to one action independently of its title, order and style and stay open when a pending edit disables that action."],
+  [1, "Android apps draw in the light or dark scheme they choose with setScheme, in every window."],
 ]
 
 [[piece]]
@@ -3748,6 +3758,7 @@ grow = [
   [14, "An editor can close while the session finishes its save without sending results or handlers to a reopened editor, and static web directs authors to a root mutation when that lifetime is unavailable."],
   [3, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
   [10, "Keyed lists keep timers with each mounted child, run simultaneous callbacks in mount order and present the results in one frame."],
+  [24, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
 ]
 
 [[piece]]
@@ -3834,6 +3845,7 @@ grow = [
   [77, "Keep fixed WebKit content inside the local iOS safe area and preserve full-bleed pages (LLP 1263.000 D2)."],
   [59, "Refresh the iOS embed height on WebKit reflow and discard superseded document readings (LLP 1263.000 D2)."],
   [109, "Maps keep the camera, credits and controls above a bottom card as the map scrolls, resizes or crosses a safe edge."],
+  [118, "An iOS app can filter a file input without registering as a document opener and let a Swift provider read its selection for one cancellable operation."],
 ]
 
 [[piece]]
@@ -3982,6 +3994,7 @@ grow = [
   [28, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
   [227, "Modal routes with declared heights open as Material bottom sheets on Android."],
   [30, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
+  [82, "Android apps draw in the light or dark scheme they choose with setScheme, in every window."],
 ]
 
 [[piece]]

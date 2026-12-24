@@ -1,5 +1,5 @@
-//! A root's first layout records no observation below it, so a first pixel costs
-//! no bookkeeping. The root settles before an edit: it is laid out again, recording.
+//! An unbounded first layout skips observations below the root. The root settles
+//! before an edit by laying out again in steps that record each answer.
 //! A resize keeps what it would record until the next edit of a box below the root
 //! (LLP 1186.006).
 use super::*;

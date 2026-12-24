@@ -484,6 +484,10 @@ impl<'a> NodeContext<'a> {
             attrs.push("'data-route-frame':k".into());
         }
         let mut scroll_frame = String::new();
+        let fixed = crate::css_sheet::fixed_context(plan, NodesId(id as u32));
+        if !fixed.is_empty() {
+            style_parts.static_css.push(quote(fixed));
+        }
         let default_css = crate::projection::nodes::default_css(
             NodeType::from_wire(node.node_type).ok_or("node kind beyond the schema")?,
             tag,

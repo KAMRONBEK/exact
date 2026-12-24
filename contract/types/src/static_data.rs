@@ -67,6 +67,8 @@ pub(crate) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                 FieldLiteral::Bool(b) => JsonVal::Bool(*b),
                 FieldLiteral::Number(n, _) => JsonVal::Num(*n),
                 FieldLiteral::String(s) => JsonVal::Str(s.clone()),
+                FieldLiteral::None => JsonVal::Null,
+                FieldLiteral::EmptyList => JsonVal::Arr(Vec::new()),
             };
             defaults.insert((shape.as_str(), field.as_str()), json);
         }

@@ -201,7 +201,7 @@ open class ExactActivity : HapticActivity() {
             override fun onAuthFenceWake() {
                 owner.execute {
                     val h = sessionHandle
-                    if (h != 0L && Native.syncAuthFence(h)) {
+                    if (h != 0L && (Native.syncAuthFence(h) || APP_SCHEME)) {
                         drainOwner()
                     }
                 }
@@ -708,7 +708,7 @@ open class ExactActivity : HapticActivity() {
         if (EXACT_WALL_CLOCK) wallClock?.onResume()
         val paletteChanged = themeState.updateFrom(this)
         if (VIEWPORT_SCHEME || paletteChanged) {
-            requestTheme(if (VIEWPORT_SCHEME) isNightMode(resources.configuration) else darkMode, paletteChanged)
+            requestTheme(if (VIEWPORT_SCHEME || APP_SCHEME) isNightMode(resources.configuration) else darkMode, paletteChanged)
         }
         syncAuthFenceAsync()
     }
@@ -907,7 +907,7 @@ open class ExactActivity : HapticActivity() {
 
     private fun requestTheme(nextDark: Boolean, paletteChanged: Boolean) {
         val darkChanged = !VIEWPORT_SCHEME && nextDark != darkMode
-        if (!VIEWPORT_SCHEME) {
+        if (!VIEWPORT_SCHEME && !APP_SCHEME) {
             if (!darkChanged && !paletteChanged) return
             showTheme(nextDark, syncingDialogs = false)
         }
@@ -917,7 +917,7 @@ open class ExactActivity : HapticActivity() {
                 if (h == 0L) return@execute
                 val palette = paletteChanged && themeState.applyToSession(h)
                 val changed = if (VIEWPORT_SCHEME) themeState.requestScheme(dark, palette)
-                    else (darkChanged && Native.setDark(h, dark)) || palette
+                    else ((APP_SCHEME || darkChanged) && Native.setDark(h, dark)) || palette
                 if (changed) drainOwner()
             }
         }
@@ -1138,7 +1138,7 @@ open class ExactActivity : HapticActivity() {
             val frameKind = if (delta.size >= 13) headerBuf.get().toInt() and 0xFF else 1
             val whole = frameKind == 1
             val isPosOnly = frameKind == 2
-            val scheme = if (VIEWPORT_SCHEME) themeState.takeScheme(whole) else null
+            val scheme = if (APP_SCHEME) takeScheme(h) else if (VIEWPORT_SCHEME) themeState.takeScheme(whole) else null
             val layoutWindow = sized
             postOwnerResult {
                 if (activityDestroyed) return@postOwnerResult
@@ -1295,7 +1295,7 @@ open class ExactActivity : HapticActivity() {
             return DrainOutcome.DELTA
         }
         val withheld = Native.hasPendingRevision(h)
-        if (VIEWPORT_SCHEME) themeState.takeScheme(!withheld)?.let { scheme ->
+        if (VIEWPORT_SCHEME && !APP_SCHEME) themeState.takeScheme(!withheld)?.let { scheme ->
             postOwnerResult { if (!activityDestroyed) showTheme(scheme, syncingDialogs = false) }
         }
         if (!withheld && settledFlightSeq > 0L) {

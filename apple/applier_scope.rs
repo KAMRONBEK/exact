@@ -33,8 +33,6 @@ const NON_APPLIER: &[&str] = &[
     // A pending menu selection waits for Back before sending input to the returning visit.
     "BarSelection.swift",
     "WindowHost.swift",
-    "SplitHost.swift",
-    "ArrangementHost.swift",
     "SessionChain.swift",
     "NativeChain.swift",
     "ViewGeometry.swift",

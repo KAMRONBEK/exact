@@ -36,12 +36,15 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let words = SELECT & PROPERTY_WORDS != 0;
     let commands = SELECT & HOST_COMMANDS != 0;
     let one_way_url = commands && url_opener(host, apple, preview);
+    let native = !cfg!(exact_core_no_std) && !links.native.is_some_and(|t| t.style_snapshot);
     let support = |a: &mut Admission, duplicate_layout: bool| {
         let control_host = controls().then_some(host);
         for (key, &n) in &a.used {
             if (duplicate_layout && key == "style-binding.duplicate-computed")
                 || (apple && key == "command.stopPropagation" && code::non_key_stop(p))
                 || code::conditional_wheel_veto(p, host, key)
+                // Native panes are placed by their left edge; a logical inset would win over it.
+                || (native && key.starts_with("style.inset_inline_"))
                 || !links.supports::<DATA, SELECT>(key, &lookup, p.router.is_some(), control_host)
             {
                 Admission::set_count(&mut a.missing, key, n);
@@ -422,6 +425,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         });
         rules.by_index_mut(rule_idx).2 += 1;
         let &(ref key, rule, _, _) = rules.by_index(rule_idx);
+        // A product for one app draws what its build has admitted.
+        #[cfg(not(exact_core_no_std))]
+        if styled && native && crate::fixed_position(p, &b) {
+            emit("layout.position.fixed");
+        }
         if styled
             && b.is_style(StyleId::SafeArea)
             && code::binding_values::<SELECT>(p, &b, None, true, false, |value| {

@@ -107,6 +107,13 @@ pub fn appkit_window_name(target: &str) -> bool {
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
+pub fn plan_uses_alert_default(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|binding| {
+        binding.is_prop(PropId::ReturnPresses)
+            && literal_string(plan, binding.expr) == Some("default")
+    })
+}
+
 pub fn literal_string(plan: &Plan, expr: exact_plan::Code) -> Option<&str> {
     let (body, _) = plan.read_code_at(expr);
     crate::direct(&body, Opcode::Str).map(|id| plan.str(StrId(id)))

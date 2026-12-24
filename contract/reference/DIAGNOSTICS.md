@@ -2767,6 +2767,18 @@ component A:
 8:3 [lower-resource-keep-secret] `notes` cannot say `keep`: its request names the secret `token`. This slice keeps only answers any launch of this app may see; an answer fetched with a secret needs account keying (LLP 1172.009 step 3). Remove `keep`
 ```
 
+### `lower-picker-accept`
+
+```contract
+component App:
+  view:
+    input type="file" accept=".zip, zip file" aria-label="Import dictionary"
+```
+
+```text
+3:37 [lower-picker-accept] Invalid file filter `zip file`. Use a comma-separated list of extensions (.zip), MIME types (application/zip), image/*, audio/* or video/*. Omit `accept` for any file.
+```
+
 ## Imports and blocks
 
 ### `contract-no-imports`

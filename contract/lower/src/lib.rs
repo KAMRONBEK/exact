@@ -986,6 +986,8 @@ impl<'a> Lowerer<'a> {
                                 FieldLiteral::Bool(false) => (TypeKind::Bool, "false"),
                                 FieldLiteral::Number(_, text) => (TypeKind::Number, text.as_str()),
                                 FieldLiteral::String(text) => (TypeKind::String, text.as_str()),
+                                FieldLiteral::None => (TypeKind::Option, ""),
+                                FieldLiteral::EmptyList => (TypeKind::List, ""),
                             };
                             self.b.field_default(field, kind, text);
                         }

@@ -694,6 +694,26 @@ fn check_report(
         }
         let previous = findings.len();
         let mut refuse = |message: String, key: Option<String>, hint: Option<String>, sites| {
+            // The desktop presenters group unsupported engine bindings in one message.
+            let (message, key, hint, sites) =
+                if key.is_none() && message.contains("layout.position.fixed") {
+                    let sites = plan
+                        .bindings
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, b)| exact_core_plan::fixed_position(&plan, b))
+                        .map(|(i, _)| AdmissionSite::Binding(exact_plan::BindingsId(i as u32)))
+                        .collect();
+                    let hint = admit::FIXED_REPAIR;
+                    (
+                        format!("{message}. {hint}"),
+                        Some("layout.position.fixed".into()),
+                        Some(hint.into()),
+                        sites,
+                    )
+                } else {
+                    (message, key, hint, sites)
+                };
             let ranges = admit::refusal_ranges(&ctx, key.as_deref(), &sites);
             if admit::reported_host_style(&findings[..previous], key.as_deref(), &ranges) {
                 return;

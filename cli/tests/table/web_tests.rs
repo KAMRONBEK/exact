@@ -451,3 +451,123 @@ test "read":
     let web = source.replace("\"read\":", "\"read\" on web:");
     assert_eq!(check("exact check ios", &web).exit_code, 0);
 }
+
+#[test]
+fn fixed_position_is_web_only_and_outside_virtual_rows() {
+    let manifest = br#"{"app":{"id":"org.example.page","name":"Page"}}"#;
+    let check = |host: &str, app: &str| {
+        run(
+            &format!("exact check {host}"),
+            &[("app.contract", app.as_bytes()), ("app.json", manifest)],
+        )
+        .0
+    };
+    let page = "component App:\n  view:\n    box position=\"fixed\" bottom=16 right=16 width=48 height=48\n";
+    let web = check("web", page);
+    assert_eq!(web.exit_code, 0, "{:?}", web.findings);
+    for host in ["ios", "android", "macos", "linux", "windows"] {
+        let out = check(host, page);
+        assert_ne!(out.exit_code, 0, "{host}");
+        assert!(
+            out.findings.iter().any(|f| f
+                .message
+                .contains(r#"`position="fixed"` is drawn on the web only"#)
+                && f.message.contains("absolute")
+                && f.range.is_some()),
+            "{host}: {:?}",
+            out.findings
+        );
+    }
+    let choice = r#"component App:
+  state pinned = false
+  view:
+    box position=(pinned ? "fixed" : "absolute") right=16
+"#;
+    let inactive = check("ios", choice);
+    assert!(inactive
+        .findings
+        .iter()
+        .any(|f| f.message.contains("drawn on the web only")));
+    let list = r#"component App:
+  view:
+    list virtualized=true height=240:
+      for i in range(100) key=i:
+        column height=40:
+          box position="fixed" top=0
+"#;
+    let guarded = r#"component App:
+  state query = ""
+  state pinned = "fixed"
+  action search(s: string):
+    query = s
+  view:
+    column:
+      input aria-label="Search" value=query input=search
+      list listStyle="none" virtualized=true height=240:
+        for i in range(100) key=i:
+          column height=40:
+            box position=(query.isEmpty() ? pinned : "absolute") top=0
+"#;
+    let shared = r#"component App:
+  view:
+    list listStyle="none" virtualized=true height=240:
+      for i in range(100) key=i:
+        column height=40:
+          Badge(label="First")
+          Badge(label="Second")
+          Badge(label="Third")
+          Badge(label="Fourth")
+          Badge(label="Fifth")
+component Badge:
+  props:
+    label: string
+  view:
+    column:
+      text label position="fixed" top=0
+"#;
+    assert_eq!(contract::compile(shared).unwrap().component_defs.len(), 1);
+    for source in [list, guarded, shared] {
+        let out = check("web", source);
+        assert_ne!(out.exit_code, 0);
+        assert!(
+            out.findings
+                .iter()
+                .any(|f| f.message.contains("Put the fixed box outside the `list`")),
+            "{:?}",
+            out.findings
+        );
+    }
+    let logical = "component App:\n  view:\n    box position=\"relative\" inset-inline-start=8\n";
+    for (source, why) in [
+        (guarded, "drawn on the web only"),
+        (logical, "style.inset_inline_start"),
+    ] {
+        let native = check("ios", source);
+        assert!(
+            native.findings.iter().any(|f| f.message.contains(why)),
+            "{:?}",
+            native.findings
+        );
+    }
+    let open = r#"component App:
+  state place: string = "absolute"
+  action set(s: string):
+    place = s
+  view:
+    column:
+      box position=place
+      input aria-label="Position" value=place input=set
+"#;
+    let out = check("ios", open);
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.message.contains("style-binding.computed")),
+        "{:?}",
+        out.findings
+    );
+    assert!(out
+        .findings
+        .iter()
+        .all(|f| !f.message.contains("layout.position.fixed")));
+}

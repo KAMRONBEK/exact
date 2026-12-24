@@ -286,6 +286,7 @@ pub struct AppleProvider {
     pub schema: ModuleSchema,
     pub access: AppleAccess,
     pub temporary_files: bool,
+    pub picked_files: bool,
     pub directory: PathBuf,
     pub sources: Vec<PathBuf>,
     pub implementations: BTreeMap<String, String>,
@@ -450,17 +451,17 @@ pub fn apple_provider(
             );
         }
     }
-    let temporary_files = recording
-        || (target == Target::Ios
-            && access
-                .names
-                .iter()
-                .any(|g| matches!(g.as_str(), "fs.read" | "fs.write")));
+    let picked_files = target == Target::Ios
+        && access
+            .names
+            .iter()
+            .any(|g| matches!(g.as_str(), "fs.read" | "fs.write"));
     Ok(AppleProvider {
         implementations,
         schema,
         access,
-        temporary_files,
+        temporary_files: recording || picked_files,
+        picked_files,
         directory: folder.join(target.as_str()),
         sources,
     })

@@ -210,6 +210,11 @@ fn tab_ranks_link_only_for_plans_with_a_tab_index() {
 #[test]
 fn return_presses_links_only_for_plans_with_a_policy() {
     let config = MacosAppConfig::defaults_for("Keys");
+    let prompt = contract::compile(include_str!("mail/rename.contract")).unwrap();
+    let selected = select_for_plan(&prompt, &config, true);
+    assert!(selected.alert_default);
+    assert!(!emit_links(&selected).1.contains("row.flags >> 2"));
+
     for (attr, policy) in [
         ("", false),
         ("tabindex=1", false),

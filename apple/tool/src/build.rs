@@ -604,14 +604,14 @@ fn build_at(
         sources.swift(owner.samples_bands(), "swift/SessionChain");
         sources.swift(
             (owner.insets.reserved || owner.reloadable) && paths::sdk_version(&sdk)? >= (27, 1),
-            "swift/ReservedRegions",
+            "panes/ReservedRegions",
         );
         if owner.reports_owners() && navigation {
             sources.push(root().join("apple/swift/ContentOwners.swift"));
-            sources.swift(owner.bar_width, "swift/AdjacentBar");
+            sources.swift(owner.bar_width, "panes/AdjacentBar");
             sources.swift(
                 owner.sidebar && paths::sdk_version(&sdk)? >= (27, 0),
-                "swift/TabSidebar",
+                "panes/TabSidebar",
             );
         }
         let mut delivery_header = String::new();
@@ -957,6 +957,9 @@ fn build_at(
                     selected: selected_inputs,
                     companion,
                     submit: field_submit,
+                    prompt_return: hooks.alerts
+                        && hooks.alert_default
+                        && (reloadable || flags.prompt_fields),
                     completion: selection::field_completion(&plan),
                     image_queue_probe: simulator
                         && matches!(action, BuildAction::LinkImageFieldProbe),

@@ -623,3 +623,50 @@ fn snapshot_check_inspects_match_arms_let_and_with_style() {
         "expected snapshot-clock, got {errs:?}"
     );
 }
+
+#[test]
+fn file_input_filters_do_not_register_documents() {
+    let source = |list: &str| {
+        format!("component App:\n  view:\n    input type=\"file\" accept=\"{list}\" aria-label=\"Import\"\n")
+    };
+    for list in [
+        ".zip",
+        "application/zip",
+        ".zip,application/x-unknown-thing",
+        "audio/*,IMAGE/*,video/*",
+        ".tar.gz,application/vnd.example+json",
+        "*/*",
+        "",
+    ] {
+        contract::compile(&source(list)).unwrap();
+    }
+    let escaped = r#".caf\u{e9}, bad token"#;
+    let app = source(escaped);
+    let error = contract::compile(&app).unwrap_err();
+    assert_eq!(error.id, "lower-picker-accept");
+    let span = error.span;
+    let line = app.lines().nth(span.line as usize - 1).unwrap();
+    assert_eq!(
+        &line[span.col as usize - 1..span.end_col as usize - 1],
+        format!(r#""{escaped}""#)
+    );
+    for token in [
+        "zip file",
+        ".",
+        "text/",
+        "/zip",
+        "a/b/c",
+        "application/*",
+        "image/png;v=1",
+    ] {
+        let app = source(&format!(".café, {token}, .txt"));
+        let error = contract::compile(&app).unwrap_err();
+        assert_eq!(error.id, "lower-picker-accept");
+        let span = error.span;
+        let line = app.lines().nth(span.line as usize - 1).unwrap();
+        assert_eq!(
+            &line[span.col as usize - 1..span.end_col as usize - 1],
+            token
+        );
+    }
+}

@@ -5,3 +5,5 @@ final class MacFieldSelection {
   func refresh() {}
   func reset() {}
 }
+
+func macPromptReturn(_ host: SessionView?, _ id: UInt32, _ editor: NSTextView) -> Bool { false }

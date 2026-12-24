@@ -573,6 +573,7 @@ object PlainStubParityTest {
     fs::remove_file(android.join("SettingsStubKt.class")).unwrap();
     fs::remove_file(android.join("HapticsStubKt.class")).unwrap();
     fs::remove_file(android.join("OpenUrlStubKt.class")).unwrap();
+    fs::remove_file(android.join("AppSchemeStubKt.class")).unwrap();
     fs::remove_file(android.join("PressDetailStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactExternalLinkStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactGradientsStubKt.class")).unwrap();
@@ -675,6 +676,7 @@ object PlainStubParityTest {
             "WheelStep.class",
             "OpenUrlNative.class",
             "PageNative.class",
+            "SchemeNative.class",
             "MotionNative.class",
             "MotionActivity.class",
             "WindowScheme.class",
@@ -715,6 +717,8 @@ object PlainStubParityTest {
         assert!(!activity.contains("HapticsStubKt."));
         assert_eq!(activity.contains("OpenUrlKt.drainActions:"), selected);
         assert!(!activity.contains("OpenUrlStubKt."));
+        assert_eq!(activity.contains("AppSchemeKt.takeScheme:"), selected);
+        assert!(!activity.contains("AppSchemeStubKt."));
         assert!(!activity.contains("PressDetailStubKt."));
         assert!(!activity.contains("ExactExternalLinkStubKt."));
         assert_eq!(activity.contains("exact.android.HapticActivity"), selected);

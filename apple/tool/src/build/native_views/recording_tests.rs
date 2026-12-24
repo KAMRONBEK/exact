@@ -31,7 +31,7 @@ component App:
         panic!("expected an ordinary app")
     };
     let pkg = ios(&plan, app.path()).unwrap();
-    assert!(pkg.calls && pkg.temporary_files);
+    assert!(pkg.calls && pkg.temporary_files && !pkg.picked_files);
     assert!(!pkg.providers[0].bindings.contains(LEVEL));
     assert!(!pkg.background_calls);
 

@@ -242,6 +242,8 @@ impl CoreLayoutDriver {
         let mut out = BoxStyle {
             display,
             position,
+            contains_fixed: kind.is_top_layer()
+                || style.extension(StylePropId::FIXED_CONTAINER).is_some(),
             inset: self.auto_lengths(style.insets, true)?,
             size,
             min_size: self.auto_lengths(style.limits[0], false)?,
@@ -422,11 +424,12 @@ const OVERFLOW: [Overflow; 5] = [
     Overflow::Clip,
 ];
 
-pub(crate) const POSITION: [Position; 4] = [
+pub(crate) const POSITION: [Position; 5] = [
     Position::Static,
     Position::Relative,
     Position::Absolute,
     Position::Sticky,
+    Position::Fixed,
 ];
 
 const FLEX_WRAP: [FlexWrap; 3] = [FlexWrap::Nowrap, FlexWrap::Wrap, FlexWrap::WrapReverse];

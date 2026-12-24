@@ -694,7 +694,7 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
         ];
         let mut source = exact_apple_tool::build::standalone_search_hooks(padded);
         source.push_str(include_str!("../../controls/FieldLength.swift"));
-        source.push_str(include_str!("../../swift/FieldCompletionReturn.swift"));
+        source.push_str(include_str!("../../controls/FieldCompletionReturn.swift"));
         source.push_str(include_str!("../../swift/CompositionEnd.swift"));
         source.push_str(include_str!("../../search/SearchField.swift"));
         let field = swift.join("Field.swift");

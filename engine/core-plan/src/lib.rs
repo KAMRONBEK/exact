@@ -42,7 +42,7 @@ pub use code::{
     active_press_cue, binding_closed_values, binding_closed_values_with, binding_literal_value,
     closed_string_words, closed_values, closed_words, display_toggles, fixed_template,
     has_press_action, literal_numbers, literal_values, optional_displays, plain_list_border,
-    result_literals,
+    result_has, result_literals,
 };
 mod computed;
 pub mod paint;
@@ -653,6 +653,8 @@ impl Links {
                         | "field_defaults.kind.bool"
                         | "field_defaults.kind.number"
                         | "field_defaults.kind.string"
+                        | "field_defaults.kind.option"
+                        | "field_defaults.kind.list"
                 )
             {
                 return Some(Lower::Metadata);
@@ -823,8 +825,10 @@ mod tags;
 mod terminal;
 mod translate;
 use rows::Sources;
-pub use tags::needs_conditional_descriptions;
-pub use translate::{href, mount_order, valid_href_scheme};
+#[cfg(not(exact_core_no_std))]
+pub use tags::{fixed_boundary, fixed_transition};
+pub use tags::{needs_conditional_descriptions, FIXED_EFFECTS};
+pub use translate::{fixed_position, href, mount_order, valid_href_scheme};
 
 use exact_core::layout_seam::Constraints;
 use exact_plan::{BindingKind, Opcode, Plan, SlotsId, Stdlib, Value};

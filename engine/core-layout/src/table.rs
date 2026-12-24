@@ -226,7 +226,10 @@ impl CoreLayoutDriver {
             self.nodes.find(&slot_key(meta.parent?))
         };
         core::iter::successors(parent(table), |meta| {
-            let out_of_flow = POSITION[usize::from(meta.style.position)] == Position::Absolute;
+            let out_of_flow = matches!(
+                POSITION[usize::from(meta.style.position)],
+                Position::Absolute | Position::Fixed
+            );
             self.nodes
                 .find(&slot_key(meta.parent.filter(|_| !out_of_flow)?))
         })

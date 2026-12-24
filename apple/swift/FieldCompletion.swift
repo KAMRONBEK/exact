@@ -60,6 +60,10 @@ extension SessionView {
     scene.shown(ExactSceneTarget(revision: scene.header.revision, node: id, generation: generation))
   }
 
+  func pendingFieldCompletion(_ id: UInt32) -> Bool {
+    fieldCompletions?.pending[id] != nil
+  }
+
   func cancelFieldCompletion(_ id: UInt32) -> Bool {
     (views[id] as? any TextInputView).map { fieldCompletion($0, .cancel) } ?? false
   }

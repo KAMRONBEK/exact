@@ -99,6 +99,8 @@ impl Session {
         if !self.roots.is_empty() {
             self.pending_theme_refresh = true;
         }
+        #[cfg(any(exact_app_scheme, not(exact_core_product)))]
+        self.app_scheme.show_again();
         Ok(true)
     }
 }

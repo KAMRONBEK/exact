@@ -1271,7 +1271,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     let source = exact_apple_tool::build::fold_sdk_source(&sdk).unwrap();
     let hinge = source.ends_with("FoldHinge.swift");
     let sidebar = if hinge {
-        include_str!("../../swift/TabSidebar.swift")
+        include_str!("../../panes/TabSidebar.swift")
     } else {
         ""
     };
@@ -1292,7 +1292,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
                 &owner_path,
                 &root.join("apple/swift/SessionChain.swift"),
                 &root.join("apple/swift/NativeChain.swift"),
-                &root.join("apple/swift/AdjacentBar.swift"),
+                &root.join("apple/panes/AdjacentBar.swift"),
                 &root.join("apple/swift/ViewGeometry.swift"),
                 &root.join("apple/swift/ViewMargins.swift"),
                 &root.join("apple/swift/ControllerMargins.swift"),

@@ -2764,3 +2764,8 @@ component Entry:
     column:
       input aria-label="Title"
       button "Edit" press=edit
+---
+== lower-picker-accept
+component App:
+  view:
+    input type="file" accept=".zip, zip file" aria-label="Import dictionary"

@@ -1397,3 +1397,13 @@ fn contract_fmt_resolves_imported_styles_in_both_modes() {
         assert!(String::from_utf8_lossy(&output.stderr).contains("[syntax-unknown-style]"));
     }
 }
+
+#[test]
+fn position_fixed_lowers_and_sets_kernel_style() {
+    use super::styles::{boot, style_of};
+    let r = boot("component App\n  view\n    box position=\"fixed\" top=0 left=0 right=0 height=48 testId=\"bar\"\n");
+    assert_eq!(
+        style_of(&r, "bar").position_type,
+        exact_kernel_style::PositionType::Fixed
+    );
+}

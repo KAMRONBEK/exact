@@ -1,7 +1,7 @@
 family	equal	unit	differs	unverified	refused
 arithmetic	2	0	0	0	0
 controls	4	0	0	0	0
-corpus/actions	32	0	0	0	13
+corpus/actions	34	0	0	0	13
 corpus/components	39	0	1	8	1
 corpus/counter.contract	1	0	0	0	0
 corpus/derives	5	0	0	0	0
@@ -44,6 +44,8 @@ case	corpus/actions	"corpus/actions/calls/chain.contract: chain"	equal
 case	corpus/actions	"corpus/actions/calls/child-same.contract: own action"	equal
 case	corpus/actions	"corpus/actions/calls/inject.contract: inject"	equal
 case	corpus/actions	"corpus/actions/calls/prop-row.contract: prop call in a row"	equal
+case	corpus/actions	"corpus/actions/calls/record-locals.contract: A nested call leaves the caller's local intact"	equal
+case	corpus/actions	"corpus/actions/calls/record.contract: Calls between edits keep the untouched field"	equal
 case	corpus/actions	"corpus/actions/calls/sequence.contract: positions"	equal
 case	corpus/actions	"corpus/actions/calls/shadow.contract: shadow"	equal
 case	corpus/actions	"corpus/actions/calls/trap.contract: nothing lands"	equal

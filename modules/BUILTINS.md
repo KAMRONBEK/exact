@@ -22,7 +22,7 @@ nothing.
 | `copyText` | Yes | Yes | Yes | Yes | Yes |
 | `openWindow` | Yes | Yes | Yes | Yes | Yes |
 | `saveFile` | With an app module | No | No | Text only | No |
-| `setScheme` | Yes | Yes | Accepted | Yes | Yes |
+| `setScheme` | Yes | Yes | Yes | Yes | Yes |
 | [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | No | No | Yes | No |
 | `haptic` | Yes | Yes | Yes | Accepted | Accepted |
 | `wakelock` attribute | No | Yes | Yes | Yes | No |
@@ -350,8 +350,7 @@ module](../docs/site/pages/platforms/ios.md#export-a-prepared-file).
 
 `setScheme("light")` and `setScheme("dark")` override the system's color
 scheme for the app. `setScheme("system")` follows the system again. On the
-web, set `app.id` in `app.json`. Android accepts the command and keeps
-following the system. See [Light and
+web, set `app.id` in `app.json`. See [Light and
 dark](../docs/site/pages/forma.md#light-and-dark).
 
 ```contract

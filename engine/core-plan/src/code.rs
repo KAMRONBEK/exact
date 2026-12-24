@@ -523,11 +523,30 @@ mod domain {
     /// The literals that can be the result, whatever the conditions between them compute.
     /// A result of any other kind has no such list.
     pub fn result_literals(p: &Plan, result: exact_plan::Code) -> Option<Vec<Value>> {
-        use Opcode::{DropLocal, Filter, Jump, JumpIfFalse, JumpIfNone, LoadDerive, Map, Return};
-        let (mut values, mut seen) = (Vec::new(), BTreeSet::new());
+        results(p, result).into_iter().collect()
+    }
+
+    /// Whether some text literal that can be the result passes the test.
+    pub fn result_has(p: &Plan, result: exact_plan::Code, test: impl Fn(&str) -> bool) -> bool {
+        results(p, result)
+            .iter()
+            .flatten()
+            .any(|v| v.as_str().is_some_and(&test))
+    }
+
+    /// Each literal that can be the result, and `None` for a result of any other kind.
+    /// The initial value of a state slot stands beside its `None`.
+    fn results(p: &Plan, result: exact_plan::Code) -> Vec<Option<Value>> {
+        use Opcode::{
+            DropLocal, Filter, Jump, JumpIfFalse, JumpIfNone, LoadDerive, LoadSlot, Map, Return,
+        };
+        let (mut values, mut seen, mut slots) = (Vec::new(), BTreeSet::new(), BTreeSet::new());
         let mut codes = Vec::from([result]);
         while let Some(code) = codes.pop() {
-            let (steps, ret) = decode(&p.code_at(code))?;
+            let Some((steps, ret)) = decode(&p.code_at(code)) else {
+                values.push(None);
+                continue;
+            };
             // A place is reached from the step before it and from each jump to it.
             let mut ends = Vec::from([ret]);
             while let Some(end) = ends.pop() {
@@ -535,23 +554,34 @@ mod domain {
                 for (index, &(pc, op, arg)) in steps[..before].iter().enumerate() {
                     let last = index + 1 == before;
                     match op {
-                        Return => return None,
+                        Return => values.push(None),
                         Jump if arg == end => ends.push(pc),
-                        JumpIfFalse | JumpIfNone | Filter | Map if arg == end => return None,
+                        JumpIfFalse | JumpIfNone | Filter | Map if arg == end => values.push(None),
                         Jump => (),
                         DropLocal if last => ends.push(pc),
                         LoadDerive if last => {
                             if seen.insert(arg) {
-                                codes.push(alternative_body(p, arg.try_into().ok()?)?);
+                                let body =
+                                    arg.try_into().ok().and_then(|id| alternative_body(p, id));
+                                match body {
+                                    Some(body) => codes.push(body),
+                                    None => values.push(None),
+                                }
                             }
                         }
-                        _ if last => values.push(literal(p, op, arg)?),
+                        LoadSlot if last => {
+                            values.push(None);
+                            if slots.insert(arg) {
+                                codes.push(p.slot(SlotsId(arg as u32)).init);
+                            }
+                        }
+                        _ if last => values.push(literal(p, op, arg)),
                         _ => (),
                     }
                 }
             }
         }
-        Some(values)
+        values
     }
 
     pub(super) fn alternative_body(p: &Plan, id: u32) -> Option<exact_plan::Code> {
@@ -890,7 +920,7 @@ mod domain {
 
 pub use domain::{
     display_toggles, literal_numbers, literal_values, optional_displays, plain_list_border,
-    result_literals,
+    result_has, result_literals,
 };
 pub(crate) use domain::{
     external_slot, local_display_guard, scheme_match, value_expr, values as binding_values,

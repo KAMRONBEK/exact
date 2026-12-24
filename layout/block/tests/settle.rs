@@ -1,17 +1,88 @@
-//! A root's first layout records no observations until it settles, and a resize none until
-//! the next edit below the root (LLP 1186.006).
+//! A polled first layout records as it goes. Synchronous layouts can defer recording
+//! until acknowledgement or the next edit (LLP 1186.006).
 #![forbid(unsafe_code)]
 mod common;
 use common::{block, px, registry, sized, space};
 use exact_layout::*;
 
-fn revalidated(job: &mut LayoutJob, root: NodeKey) -> RevalidationResult {
+fn revalidated(job: &mut LayoutJob, root: NodeKey, whole: bool) -> (RevalidationResult, u32) {
     let slices = LayoutCheckpoints::default();
     let roots = [(root, space(600), Solver::Block)];
     let mut fut = job.txn_revalidate_roots(&roots, &slices);
-    loop {
-        if let std::task::Poll::Ready(res) = slices.poll(fut.as_mut(), &mut Budget::new(u32::MAX)) {
-            return res.unwrap();
+    let mut budget = Budget::new(u32::MAX);
+    let result = if whole {
+        slices.run_to_completion(fut.as_mut(), &mut budget)
+    } else {
+        loop {
+            if let std::task::Poll::Ready(res) = slices.poll(fut.as_mut(), &mut budget) {
+                break res;
+            }
+        }
+    };
+    (result.unwrap(), budget.spent)
+}
+
+/// Count solver dispatches outside the transaction budget too. The first layout
+/// yields after every charge, even when the host runs the edits synchronously.
+#[test]
+fn the_first_polled_layout_leaves_no_work_for_the_first_edit() {
+    for whole_edit in [false, true] {
+        for acknowledge in [false, true] {
+            let mut tree = SimpleTree::default();
+            let root = tree.insert(None, block());
+            let mut leaf = root;
+            for _ in 0..128 {
+                let row = tree.insert(Some(root), block());
+                leaf = tree.insert(Some(row), sized(100., 10.));
+            }
+            let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+            let count = calls.clone();
+            let registry = registry().with_guarded_configured_factory(
+                move || {
+                    count.set(count.get() + 1);
+                    false
+                },
+                |_| None,
+            );
+            let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+            job.begin_txn();
+            revalidated(&mut job, root, false);
+            while !job.commit_txn(&mut Budget::new(1)) {}
+            assert!(calls.take() >= 257);
+            let edits = [90., 80.].map(|width| {
+                if acknowledge {
+                    job.settle();
+                }
+                let ack = calls.get();
+                job.begin_txn();
+                let begin = calls.get() - ack;
+                job.txn_set_style(leaf, sized(width, 10.));
+                let (result, spent) = revalidated(&mut job, root, whole_edit);
+                let mut commit = Budget::new(1);
+                while !job.commit_txn(&mut commit) {
+                    commit.remaining = 1;
+                }
+                assert_eq!((result.full_roots, result.short_circuits), (0, 1));
+                (
+                    (
+                        ack,
+                        begin,
+                        calls.take(),
+                        result.nodes_revalidated,
+                        result.child_questions,
+                        spent,
+                    ),
+                    commit.spent,
+                )
+            });
+            let [(first, release_first), (second, release_second)] = edits;
+            assert_eq!(
+                first, second,
+                "whole_edit={whole_edit} acknowledge={acknowledge}"
+            );
+            assert_eq!((first.0, first.1), (0, 0));
+            // A later commit may also release the fragment the first edit replaced.
+            assert!(release_first <= release_second, "{edits:?}");
         }
     }
 }
@@ -30,7 +101,7 @@ fn a_first_layout_settles_to_the_same_geometry_before_an_edit() {
         })
         .collect();
     let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
-    revalidated(&mut job, root);
+    revalidated(&mut job, root, true);
     let first = job.accepted_root().unwrap();
     for &row in &rows {
         let id = job.accepted_fragment(row).expect("a box of a first layout");
@@ -44,7 +115,7 @@ fn a_first_layout_settles_to_the_same_geometry_before_an_edit() {
     job.begin_txn();
     let leaf = job.tree().children(rows[3])[0];
     job.txn_set_style(leaf, sized(50., 10.));
-    let held = revalidated(&mut job, root);
+    let (held, _) = revalidated(&mut job, root, false);
     assert_eq!((held.full_roots, held.short_circuits), (0, 1));
 }
 
