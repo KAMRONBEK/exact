@@ -201,6 +201,14 @@ Let `fullscreenchange` update the label. It sends `true` when the container ente
 
 To show the video alone, use `requestFullscreen("clip")` and move `fullscreenchange=changed` to the `video`. The button is then outside the full-screen element.
 
+If a link inside the player pushes a page onto the [stack](contract.md#routes-and-overlays), the browser stays in full screen. The new page may not respond to clicks, and Back returns to the full-screen player. To leave full screen when following the link, set `navigate=follow` on `main` and call `exitFullscreen()` before `go`.
+
+```contract
+action follow(url: string):
+  exitFullscreen()
+  nav = go(nav, url)
+```
+
 ## Move app logic and data
 
 On the web, iOS, Android, macOS and Linux, replace the `answer` dispatcher with [one named export per app source](typescript.md#export-a-function) in `app.ts`. Declare HTTP reads and writes in Contract `source` blocks. A standalone iOS account app can run TypeScript and display images. Keep private records in its account collection. The macOS collection host still refuses `app.ts`.

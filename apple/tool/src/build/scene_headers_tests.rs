@@ -9,15 +9,46 @@ use crate::build::{
 #[test]
 fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
     let dir = tempfile::tempdir().unwrap();
-    for images in [false, true] {
+    for (images, area) in [(false, ""), (true, r#"position-area="right""#)] {
+        let plan = crate::build::scene_headers::panel(area);
+        let side = !area.is_empty();
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.configure_plan_providers(&plan, &serde_json::json!({}), (false, false, false))
+            .unwrap();
+        own.config.target = "aarch64-apple-ios".into();
+        own.config.catalogue = "rust-native".into();
+        own.config.piece = "session".into();
+        let args = crate::build::core_archive_recipe("out", &own.config, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_popover_side")),
+            side
+        );
+        let mut sources = Vec::new();
+        let mut hooks = crate::build::swift_link::select_opt_in_hosts(
+            &plan,
+            dir.path(),
+            false,
+            false,
+            false,
+            &mut sources,
+            &own,
+        )
+        .unwrap();
+        hooks.alerts = crate::selection::alerts(&plan);
+        let mut bridge = String::new();
+        hooks.link_popover_side(&mut bridge, &mut sources);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("PopoverSide.swift")),
+            side
+        );
+        let bytes = if side { 36 } else { 32 };
         let (h, _) = scene_headers(false, true, true, true, images, false);
         std::fs::write(dir.path().join("Scene.h"), h).unwrap();
         let source = dir.path().join("bridge.c");
-        std::fs::write(
-            &source,
-            "#include \"Session.h\"\n#ifdef IMAGES\nvoid check(void) { (void)&exact_images_sizes; }\n#endif\n",
-        )
-        .unwrap();
+        bridge += "#include \"Session.h\"\n#ifdef IMAGES\nvoid check(void) { (void)&exact_images_sizes; }\n#endif\n";
+        bridge +=
+            &format!("_Static_assert(sizeof(ExactSceneDialog) == {bytes}, \"Dialog layout\");\n");
+        std::fs::write(&source, bridge).unwrap();
         let mut cc = std::process::Command::new("cc");
         cc.args(["-fsyntax-only", "-DVECTORS", "-I../include", "-I"])
             .arg(dir.path());

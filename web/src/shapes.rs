@@ -162,7 +162,7 @@ impl ViewFunctions {
 }
 
 pub(crate) fn environment(plan: &Plan, scope: &crate::expr::Scope) -> Vec<String> {
-    if let Some((_, _, len, _)) = scope.component_def {
+    if let Some((def, _, len, _)) = scope.component_def {
         let mut env = Vec::new();
         if len > 0 {
             env.push("$p".into());
@@ -172,6 +172,9 @@ pub(crate) fn environment(plan: &Plan, scope: &crate::expr::Scope) -> Vec<String
         }
         if scope.component_def_has_slot {
             env.push("$s".into());
+        }
+        for role in crate::control::submit::parameters(plan, def) {
+            env.push(role.parameter().into());
         }
         env.extend(scope.values(plan));
         return env;

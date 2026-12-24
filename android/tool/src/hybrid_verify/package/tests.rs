@@ -696,6 +696,7 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     let plain = omitted();
     assert!(plain.contains("StatusBarStubKt"));
     assert!(plain.contains("BoxShadowStubKt"));
+    assert!(plain.contains("HitSlopStubKt"));
     assert!(!plain.contains("PlacementNative"));
     assert!(!plain.contains("PlacementStub"));
     for file in [field, list] {
@@ -1341,6 +1342,21 @@ fn image_sizing_can_become_automatic() {
                 .contains(&"--cfg=exact_android_image_sizes"),
             "{style}"
         );
+    }
+}
+
+#[test]
+fn only_hit_slop_ships_its_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (style, reads) in [("", false), (r#" -exact-hit-slop="0 0 0 4px""#, true)] {
+        let body = format!("button \"Add\"{style}");
+        let sources = Features::for_plan(&hello_plan(dir.path(), &body))
+            .kotlin_sources(&root, dir.path())
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("geometry/HitSlop.kt"), reads);
+        assert_eq!(has("HitSlopStub.kt"), !reads);
     }
 }
 

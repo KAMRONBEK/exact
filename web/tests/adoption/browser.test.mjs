@@ -893,7 +893,7 @@ for (const engine of ['chromium','firefox']) for (const [kind, field, condition]
         await page.goto(server.url, {waitUntil:'commit'});
         await page.getByLabel('Note 1').fill('first');
         await page.getByLabel('Note 2').fill('second');
-        const prefix = readFileSync(join(dir, 'index.html'), 'utf8').match(/exact:persist:v1:\w+:/)?.[0];
+        const prefix = readFileSync(join(dir, 'index.html'), 'utf8').match(/exact:persist:v1:[^:]+:/)?.[0];
         expect(await page.evaluate(prefix => {
           if (prefix) localStorage.setItem(prefix + 'ready', 'true');
           const pane = document.querySelector('main');

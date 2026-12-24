@@ -34,7 +34,7 @@ component Settings:
 
 - A persisted state holds a number, a string, a bool, or an option or list of those. A string can have a fixed set of values, as in `state level: enum<"low", "high"> = "low" persist`. A declared type such as `enum Level = Low | High` or a record gets `type-persist-type`. Save the selected case as a string or each field as a separate state.
 - Only the root component's state can be persisted. A child component's state is refused with `type-persist-child`.
-- The web keeps each value in the browser's `localStorage`. [Offline data on the web](../../@main/web/DATA.md#offline-data-on-the-web) covers its size limit and how to keep a value across publications.
+- The web keeps each value in the browser's `localStorage` under `app.id`, and a new publication still reads it. [Offline data on the web](../../@main/web/DATA.md#offline-data-on-the-web) covers its size limit and how to import or share a value.
 - On iOS, macOS, Android and Linux, keep each encoded value within 256 KiB. A larger value leaves the last saved value in place.
 - iOS and macOS use the app's preferences under `app.id` in `app.json`. Without that id, they skip saving and loading. Android uses the app's private `SharedPreferences` (`exact.state`).
 - Linux uses one file per state under `settings` in [the app's data directory](platforms/linux.md#run-and-build-the-app). Set `app.id` in `app.json` and keep each state name within 250 bytes. Windows of one process share saved settings. Only the first copy of the app can save. The window title warns you if another copy holds the settings or the app cannot open its settings directory.

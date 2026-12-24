@@ -1046,6 +1046,47 @@ final class CanvasHandoffTest {
             android.view.Choreographer.tick();
             test.expect(host.bindings.get(4) == binding && edit.getScaleX() == 1 && edit.getScaleY() == 1,
                     "editor did not return to its original scale");
+
+            PanelField.follows(test, edit);
+        }
+    }
+
+    // Run this against an app that plays layout transitions and links no gestures.
+    static final class PanelField {
+        public static void main(String[] args) {
+            var test = new CanvasHandoffTest(false);
+            var scene = test.scene;
+            var field = new SceneNode(4);
+            field.setKind(KIND_FIELD);
+            field.setParentId(1);
+            field.setX(5);
+            field.setWidth(120);
+            field.setHeight(50);
+            scene.getNodes().get(1).setChildren(new int[]{4});
+            scene.getNodes().put(4, field);
+            scene.getEditableIds().add(4);
+            var root = new FieldScrollLayout(test.context);
+            var host = new ExactFieldHost(test.context, "test", root, scene, test.canvas, () -> true, null,
+                    (i, r, g, v, s, done) -> {}, (i, r, g, v, s, done) -> {},
+                    (i, r, g, focus) -> Unit.INSTANCE, () -> false);
+            var edit = new GrowingEditText(test.context);
+            root.addView(edit, new android.widget.FrameLayout.LayoutParams(0, 0));
+            host.bindings.put(4, host.new FieldBinding(4, edit, null));
+            test.canvas.layoutFrame$main();
+            follows(test, edit);
+        }
+
+        /** A panel in a layout transition carries the editor with it on every frame. */
+        static void follows(CanvasHandoffTest test, GrowingEditText edit) {
+            var box = test.scene.getNodes().get(1);
+            var rest = (android.widget.FrameLayout.LayoutParams) edit.getLayoutParams();
+            var left = rest.leftMargin;
+            var top = rest.topMargin;
+            box.setLayoutSample$main(new double[]{box.getX() + 30, box.getY() + 10, 200, 80});
+            test.canvas.layoutFrame$main();
+            var moved = (android.widget.FrameLayout.LayoutParams) edit.getLayoutParams();
+            test.expect(moved.leftMargin == left + 30 && moved.topMargin == top + 10,
+                    "editor left behind by its panel " + moved.leftMargin + "," + moved.topMargin);
         }
     }
 
@@ -1158,6 +1199,49 @@ final class CanvasHandoffTest {
         }
     }
 
+    // The ripple draws on a layer of its own, at the place of the press.
+    private void rippleWhileItsPanelMoves() {
+        try {
+            var target = ExactCanvasView.class.getDeclaredField("rippleNodeId");
+            target.setAccessible(true);
+            var panel = scene.getNodes().get(1);
+            owner(ACTION_DOWN, 300);
+            panel.setLayoutSample$main(new double[]{0, 0, 400, 800});
+            canvas.layoutFrame$main();
+            expect(target.getInt(canvas) == 3, "a panel that grows below its button dropped the ripple");
+            panel.setLayoutSample$main(new double[]{0, 20, 400, 800});
+            canvas.layoutFrame$main();
+            expect(target.getInt(canvas) == 0, "the ripple stayed where the button was");
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private void boundsInsideAMovingPanel() {
+        var panel = scene.getNodes().get(1);
+        panel.setBorderRight(1);
+        panel.setBorderBottom(1);
+        panel.setClipEnabled(true);
+        panel.setClipW(399);
+        panel.setClipH(699);
+        var button = new SceneNode(4);
+        button.setKind(KIND_BOX);
+        button.setParentId(1);
+        button.setFlags(FLAG_PRESSABLE);
+        button.setLabel("Close");
+        button.setX(10);
+        button.setY(40);
+        button.setWidth(200);
+        button.setHeight(40);
+        panel.setChildren(new int[]{4});
+        scene.getNodes().put(4, button);
+        panel.setLayoutSample$main(new double[]{0, 0, 120, 62});
+        canvas.layoutFrame$main();
+        var bounds = new android.graphics.Rect();
+        canvas.getAccessibilityNodeProvider().createAccessibilityNodeInfo(4).getBoundsInScreen(bounds);
+        expect(bounds.equals(new android.graphics.Rect(10, 40, 119, 61)), "bounds inside a moving panel " + bounds);
+    }
+
     private static void rippleHostReportsItsFrames() {
         for (boolean hardware : new boolean[]{true, false}) {
             var view = new android.view.View(new Context());
@@ -1173,6 +1257,8 @@ final class CanvasHandoffTest {
     static void run() {
         new CanvasHandoffTest().detachBreaksClickCount();
         rippleHostReportsItsFrames();
+        new CanvasHandoffTest(false).rippleWhileItsPanelMoves();
+        new CanvasHandoffTest(false).boundsInsideAMovingPanel();
         ScaledField.run();
         new CanvasHandoffTest(false).fadeOverlay(KIND_NATIVE_VIEW, true);
         new CanvasHandoffTest(false).fadeOverlay(KIND_NATIVE_VIEW, false);

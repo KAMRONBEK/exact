@@ -6,7 +6,7 @@ gate = false
 daily = true
 platform = "macos"
 package = "exact-apple-tool"
-paths = ["apple/tool", "apple/swift", "apple/fold", "apple/accessibility", "apple/panes", "apple/search", "apple/tabs"]
+paths = ["apple/tool", "apple/swift", "apple/fold", "apple/keyboard", "apple/accessibility", "apple/panes", "apple/search", "apple/tabs"]
 requires = ["xcrun --find simctl", "xcrun --find swiftc", "xcrun --sdk iphonesimulator --show-sdk-path"]
 
 reason = "Check Back and tab identifiers, visible tab transitions, search font restoration and link menu updates on the pinned simulator. Reject stale menu completions and misplaced tab stacks."

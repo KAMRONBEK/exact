@@ -296,8 +296,10 @@ pub fn app_bytecode(
         &PublicEnv::default(),
         false,
     )
+    .map(|(bytes, _)| bytes)
 }
 
+/// The bytecode, and whether it can call a native module.
 fn app_bytecode_with_env(
     app: &Path,
     contract_dts: &str,
@@ -305,7 +307,7 @@ fn app_bytecode_with_env(
     mode: BuildMode,
     env: &PublicEnv,
     actor: bool,
-) -> Result<Vec<u8>, String> {
+) -> Result<(Vec<u8>, bool), String> {
     let app = app.canonicalize().map_err(|e| e.to_string())?;
     let request = BuildRequest {
         app_dir: &app,
@@ -316,9 +318,13 @@ fn app_bytecode_with_env(
         grants: Default::default(),
         mode,
     };
-    native_product(&request, env, actor)
-        .map(|(_, _, bytes)| bytes)
-        .map_err(|e| format!("app.ts [{}]: {e}", e.code()))
+    let (_, manifest, bytes) =
+        native_product(&request, env, actor).map_err(|e| format!("app.ts [{}]: {e}", e.code()))?;
+    let manifest: BundleManifest = serde_json::from_str(&manifest).map_err(|e| e.to_string())?;
+    Ok((
+        bytes,
+        manifest.exports.iter().any(|name| name == local::PUMP),
+    ))
 }
 
 /// Opt in to one application-level installation per package, searching the
@@ -608,7 +614,7 @@ fn bundle(
         local = false;
     }
     let mut expected: BTreeSet<_> = req.expected_sources.iter().collect();
-    let pump = "__exactLocalPump".to_owned();
+    let pump = local::PUMP.to_owned();
     if local {
         expected.insert(&pump);
     }

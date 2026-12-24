@@ -27,6 +27,8 @@ what to write for a name Contract lacks. The web's methods are called on their v
   `go(nav, location)` · `open(nav, location)` · `select(nav, tab)` · `stack(nav) -> Entry[]` ·
   `top(nav) -> Entry` · `depth(nav)` · `params(nav, name) -> string[]` ·
   `searchParam(entry, name)` · `path("route", args…)` · `encodeRouteSegment(s)`.
+  The current screen's parameter is `top(nav).params.code`; `params(nav, "code")` lists it
+  for every screen on the stack.
 - **Requests:** `pending(x)` · `failed(resource)` ·
   `failure(resource) -> option<Failure>`.
 - **Values:** `some(x)`, `none` · `Shape(field=value, …)` · `base with { field: value, … }` ·

@@ -359,8 +359,11 @@ title, and saving a loaded, unedited note sends the title the server returned.
 
 `web/tests/notes-refusals.json` records the build refusals encountered in order.
 `web/tests/notes-bytes/` bounds each production document in raw and Brotli
-bytes. The authored not-found document answers 404 (LLP 1172.011 E3) and opens the
-runner's state for its location, the not-found visit beneath the root.
+bytes. This check and `routes-bytes/` write the same letters for each module
+name, and zeros for the plan digest in the saved-reply key. Other letters there
+move the Brotli size of an equal page. The module with that key is listed as
+`kept`. The authored not-found document answers 404 (LLP 1172.011 E3) and opens
+the runner's state for its location, the not-found visit beneath the root.
 Hello, counter, products, draft, feed, saves and routes retain byte-identical
 production and development publications. This join adds no runtime module.
 

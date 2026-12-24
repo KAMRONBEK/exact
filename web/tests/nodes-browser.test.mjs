@@ -36,7 +36,8 @@ beforeAll(async () => {
     if(path==='/image.svg')return new Response(readFileSync(resolve(root,'apps/web-fixture/nodes/image.svg')), {headers:{'Content-Type':'image/svg+xml'}});
     return new Response(path==='/static' ? data.static_page : path==='/list' ? data.list_page.replaceAll('https://nodes.example',`http://127.0.0.1:${server.port}`) : '<!doctype html><body>', {headers:{'Content-Type':'text/html'}});
   } });
-  browser = await cdpBrowser();
+  // A graphics processor rounds the same blur differently from one frame to the next.
+  browser = await cdpBrowser({ args: ['--disable-gpu-rasterization'] });
   ({ sessionId: session } = await browser.page('about:blank'));
   await send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 1, mobile: false });
   await send('Accessibility.enable');

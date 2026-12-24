@@ -5,6 +5,9 @@ use exact_kernel_style::PropId;
 use exact_plan::{Code, NodesId, Opcode, RegionKind, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "field_ids.rs"]
+pub(crate) mod field;
+
 const ALERT_PREFIX: &str = "_exact_alert_";
 
 type MountedView = (
@@ -262,6 +265,7 @@ pub(crate) struct Declarations {
     constants: BTreeMap<String, Vec<usize>>,
     open: Vec<(usize, IdText)>,
     calls: std::cell::OnceCell<BTreeMap<usize, CallIds>>,
+    fields: std::cell::OnceCell<field::Names>,
 }
 
 type CallIds = BTreeMap<String, usize>;
@@ -280,6 +284,10 @@ impl Declarations {
                 && binding(plan, *target, PropId::Id).is_some_and(|b| plan.code(b.expr) == code)
         })?;
         Some((target, self.call_ids(plan).get(&target)?))
+    }
+
+    fn field_names(&self, plan: &Plan) -> &field::Names {
+        self.fields.get_or_init(|| field::find(plan))
     }
 
     fn call_ids(&self, plan: &Plan) -> &BTreeMap<usize, CallIds> {
@@ -783,7 +791,7 @@ pub(super) fn expression(
             values.push(if repeated_id(plan, target).is_some() {
                 instance_id(plan, site, target, name)
             } else {
-                quote(name)
+                quote(&field::published(plan, target, name))
             });
         }
         Ok(if values.is_empty() {
@@ -806,7 +814,7 @@ pub(super) fn expression(
             for name in names.keys() {
                 declarations(plan).check_label(plan, target, names, name)?;
             }
-            retained()?
+            field::live(plan, target, retained()?)
         } else {
             let reference = crate::expr::lower(plan, binding.expr, scope)?;
             match crate::expr::finite(plan, binding.expr, scope, &mut |v| resolve(v.text())) {
@@ -821,7 +829,7 @@ pub(super) fn expression(
                 }
                 Err(_) => {
                     let context = arms(plan, site);
-                    let matches = declarations(plan)
+                    let targets: Vec<_> = declarations(plan)
                         .dynamic
                         .iter()
                         .copied()
@@ -833,11 +841,11 @@ pub(super) fn expression(
                                         == Ok(reference.as_str())
                                 })
                         })
-                        .count();
-                    if matches != 1 {
+                        .collect();
+                    let &[target] = targets.as_slice() else {
                         return Err(nonconstant());
-                    }
-                    retained()?
+                    };
+                    field::live(plan, target, retained()?)
                 }
             }
         }

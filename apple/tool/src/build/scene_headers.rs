@@ -53,5 +53,19 @@ pub fn scene_headers(
 }
 
 #[cfg(test)]
+pub(super) fn panel(area: &str) -> exact_plan::Plan {
+    contract::compile(&format!(
+        r#"component App:
+  view:
+    column:
+      button "Word" popovertarget="definition"
+      column id="definition" popover="auto" {area}:
+        text "Definition"
+"#
+    ))
+    .unwrap()
+}
+
+#[cfg(test)]
 #[path = "scene_headers_tests.rs"]
 mod tests;

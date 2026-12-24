@@ -1113,6 +1113,7 @@ fn origin_archive_selects_the_catalog_reader_from_the_envelope() -> Result<()> {
             archive,
             origin: &selected,
             press_detail: false,
+            popover_side: false,
             button_hints: false,
             live_options: false,
         };

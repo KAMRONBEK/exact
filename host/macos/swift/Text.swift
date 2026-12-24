@@ -86,7 +86,12 @@ func measureStyledTextMac(
     )
     let lineHeight: CGFloat? = p.strut.line_height_set == 0 ? nil : CGFloat(p.strut.line_height)
     let clamp = macWhitespaceIsNowrap(p.whitespace) ? 1 : Int(p.clamp)
-    let effectiveWidth = macWhitespaceWraps(p.whitespace) ? width : Float.infinity
+    let offer = macWhitespaceWraps(p.whitespace) ? width : Float.infinity
+    var breaks: CFStringTokenizer?
+    func answer(_ lines: ExactSceneMetrics, _ width: Float) {
+      out.pointee = lines
+      if offer == 0 && offer.sign == .minus { out.pointee.width = width }
+    }
     func runFont(_ run: ExactSceneMeasureRun) -> NSFont {
       let s = run.style
       return resolveMacCustomFont(nil, s.family, CGFloat(s.size), s.weight, s.slant, s.numeric)
@@ -108,14 +113,13 @@ func measureStyledTextMac(
         ? [kCTFontAttributeName: font] as CFDictionary
         : [kCTFontAttributeName: font, kCTKernAttributeName: CGFloat(run.style.spacing)]
           as CFDictionary
-      let label = CFAttributedStringCreate(nil, text as CFString, attrs)!
-      out.pointee =
-        measureMacLabel(
-          text, label as NSAttributedString, font: font, spacing: run.style.spacing,
-          width: CGFloat(effectiveWidth), clamp: clamp, lineHeight: lineHeight,
-          alphabetic: MacTextBox.endsAtBaseline(p)
-        ).metrics
-      return
+      let label = CFAttributedStringCreate(nil, text as CFString, attrs)! as NSAttributedString
+      let width = fittingWidth(offer, label, p.wrap, &breaks)
+      let measured = measureMacLabel(
+        text, label, font: font, spacing: run.style.spacing,
+        width: CGFloat(width), clamp: clamp, lineHeight: lineHeight,
+        alphabetic: MacTextBox.endsAtBaseline(p))
+      return answer(measured.metrics, width)
     }
     let composed = NSMutableAttributedString()
     var leadFont = NSFont.systemFont(ofSize: CGFloat(max(1, p.strut.size)))
@@ -128,8 +132,10 @@ func measureStyledTextMac(
       if let paragraphStyle { attrs[.paragraphStyle] = paragraphStyle }
       composed.append(NSAttributedString(string: runText(run), attributes: attrs))
     }
-    out.pointee = measureAttributedMac(
-      composed, font: leadFont, width: effectiveWidth, lineHeight: lineHeight, clamp: clamp)
+    let width = fittingWidth(offer, composed, p.wrap, &breaks)
+    answer(
+      measureAttributedMac(
+        composed, font: leadFont, width: width, lineHeight: lineHeight, clamp: clamp), width)
   }
 }
 

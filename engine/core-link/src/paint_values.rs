@@ -477,6 +477,18 @@ fn parse_row(
             let radius = foreground_blur_radius(filters)?;
             Some(PaintOp::foreground_blur(radius.to_bits()))
         }
+        #[cfg(any(not(exact_core_product), exact_popover_side, exact_core_dynamic))]
+        (F::PositionArea, RowValue::Enum(word)) => {
+            let side = match word.split_ascii_whitespace().next()? {
+                "top" => 1,
+                "bottom" => 2,
+                "left" => 3,
+                "right" => 4,
+                "center" | "none" => 0,
+                _ => return None,
+            };
+            Some(PaintOp::popover_side(side))
+        }
         (F::PressHaptic, RowValue::Enum("none")) => Some(PaintOp::press_haptic(0)),
         (F::PressHaptic, RowValue::Enum(word)) => {
             let cue = exact_plan::HAPTIC_KINDS

@@ -746,8 +746,34 @@ fn device_wrapper_refusals_name_their_cause() {
             spelled("\\\"\\\\u0062uild\\\".\\\"rustc\\\\u002dwrapper\\\"='/tmp/evil'"),
             Some(other),
         ),
+        ("fingerprint", &admitted, 555, valid, spelled("build.fingerprint='content'"), None),
+        (
+            "fingerprint alone",
+            &admitted,
+            555,
+            valid,
+            "--config \"build.fingerprint='content'\"".into(),
+            None,
+        ),
+        (
+            "another build setting",
+            &admitted,
+            555,
+            valid,
+            "--config \"build.jobs=2\"".into(),
+            Some(other),
+        ),
     ];
-    let spellings = ["spaced", "spaced alone", "inline table", "quoted key", "escaped key"];
+    let private_refusals = [
+        "spaced",
+        "spaced alone",
+        "inline table",
+        "quoted key",
+        "escaped key",
+        "fingerprint",
+        "fingerprint alone",
+        "another build setting",
+    ];
     let mut failures = Vec::new();
     let mut checked = 0;
     for (row, directory) in [
@@ -769,7 +795,7 @@ fn device_wrapper_refusals_name_their_cause() {
                     Instant::now() + Duration::from_secs(30),
                 )
                 .unwrap();
-            let held = if row == "android-tool-apk" && spellings.contains(case) {
+            let held = if row == "android-tool-apk" && private_refusals.contains(case) {
                 // A private row admits only the exact spellings, so its own rule refuses first.
                 output.code == Some(125) && output.log.contains("private-target-override")
             } else {

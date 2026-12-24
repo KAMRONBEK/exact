@@ -386,13 +386,19 @@ component App:
         for (sequence, text) in [(1, "changed"), (2, "again")] {
             let now_ms = sequence * 10;
             let bytes = Value::from(text).to_bytes();
-            assert!(session.publish_local_sample(ticket, sequence, &bytes, now_ms));
+            assert_eq!(
+                session.publish_local_sample(ticket, sequence, &bytes, now_ms),
+                Some(exact_engine_api::Verdict::Accepted)
+            );
             mirror.apply(&session.take_and_acknowledge_delta().unwrap());
             assert_eq!(
                 mirror.texts_under(mirror.roots[0]),
                 [format!("Direct: {text}"), format!("Echo: {text}")]
             );
-            assert!(!session.publish_local_sample(ticket, sequence, &bytes, now_ms));
+            assert_eq!(
+                session.publish_local_sample(ticket, sequence, &bytes, now_ms),
+                None
+            );
             assert!(session.take_and_acknowledge_delta().is_none());
         }
     }

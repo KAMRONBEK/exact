@@ -296,6 +296,13 @@ pub fn plan_uses_accent_color(p: &Plan) -> bool {
     binds_style(p, &[StyleId::AccentColor])
 }
 
+pub fn plan_uses_hit_slop(p: &Plan) -> bool {
+    use exact_core_plan::presentation::slop_edge;
+    p.bindings
+        .iter()
+        .any(|b| b.style_id().and_then(slop_edge).is_some())
+}
+
 pub fn plan_uses_text_decoration(p: &Plan) -> bool {
     p.bindings
         .iter()

@@ -215,6 +215,17 @@ impl Plan {
             && self.takes_record(core::iter::once(handler), 0, |_| true)
     }
 
+    /// Whether pointer events have `characterRange`: only an app that reads the field has it.
+    pub fn names_character(&self) -> bool {
+        self.types.iter().any(|ty| {
+            self.str(ty.name) == "PointerEvent"
+                && ty
+                    .fields
+                    .iter()
+                    .any(|f| self.str(self.field(f).name) == "characterRange")
+        })
+    }
+
     /// Follow action props through component uses, counting the event's scalar arguments.
     /// Only the shortest bound prefix for each action can expose a trailing parameter.
     pub fn takes_event_record(&self, event: super::EventKind, scalars: u32) -> bool {

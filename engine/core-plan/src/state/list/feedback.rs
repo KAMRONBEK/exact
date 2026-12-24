@@ -642,6 +642,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         } else if !index.range_measured(first..(last + 1)) {
             return None;
         }
+        // A change of the rows takes a waiting row away. It lends no quiet distance.
+        if let Some(row) = list.passed.filter(|_| tall::ROWS) {
+            if row == first {
+                first += 1;
+            } else if row == last {
+                last -= 1;
+            }
+        }
         // Keep the normal refill threshold. Counting a retained row as
         // extra lead can delay the refill and enlarge the next batch.
         if list.retain_rows && !cfg!(exact_host_appkit) {
@@ -670,6 +678,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         } else {
             index.prefix(last + 1)? - height - guard
         };
+        if tall::ROWS && self.state.as_ref()?.region.as_ref()?.uikit {
+            // Past a tall outer row a slow scroll could stay quiet for a viewport, and its
+            // next report would look like a fling. Count only the ordinary lead.
+            let at = list.quiet_origin.unwrap_or(list.offset);
+            if first > 0 && tall::row(&index, first, height) {
+                lo = lo.max(at - height * tall::SHARE);
+            }
+            if last + 1 < index.len() && tall::row(&index, last, height) {
+                hi = hi.min(at + height * tall::SHARE);
+            }
+        }
         if list.options.follow_end {
             let bottom_edge = index.max_offset(height) - 2.0;
             hi = hi.min(bottom_edge);
@@ -879,6 +898,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 } else {
                     step.abs() < 1. && old.retain_rows && next.jump_buffer.is_none()
                 };
+            next.passed = (tall::ROWS && region.uikit && old.port == next.port)
+                .then(|| next.passed_row(old, &index, step, height))
+                .flatten();
             if shift_at_edges && height > 0. {
                 // A first clip movement can exceed a viewport before the worker
                 // replies. Borrow an eighth of the clipped buffer at an opening

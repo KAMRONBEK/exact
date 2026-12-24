@@ -82,7 +82,7 @@ pub(crate) fn runtime(plan: &Plan, indices: &[usize], cold_patch: bool) -> Strin
     const KEPT_MAX: usize = 512 * 1024;
     let digest = plan_digest12(plan);
     let scan = crate::control_emission::pick(cold_patch, "function keptHasAny(){try{const s=globalThis.localStorage;if(!s)return false;for(let i=0;i<s.length;i++)if(s.key(i)?.startsWith(KEPT_PRE))return true;}catch{}return false;}");
-    // A Set initializer would keep both storage prefixes in every route module.
+    // A Set initializer would keep the storage prefix in every route module.
     let (ids, skip) = if indices.len() == plan.resources.len() {
         (String::new(), "")
     } else {
@@ -90,13 +90,13 @@ pub(crate) fn runtime(plan: &Plan, indices: &[usize], cold_patch: bool) -> Strin
         (format!(",KEPT_IDS=new Set([{set}])"), "!KEPT_IDS.has(i)||")
     };
     format!(
-        r#"const KEPT_ALL='exact:kept:v1:',KEPT_PRE='exact:kept:v1:{digest}:'{ids};
+        r#"const KEPT_PRE='exact:kept:v1:{digest}:'{ids};
 function keptHash(s){{let a=0x243f6a88,b=0x85a308d3,c=0x13198a2e,d=0x03707344;for(let i=0;i<s.length;i++){{const x=s.charCodeAt(i);a=Math.imul(a^x,0x9e3779b1);b=Math.imul(b^(x+1),0x85ebca6b);c=Math.imul(c^(x+2),0xc2b2ae35);d=Math.imul(d^(x+3),0x27d4eb2f);a^=b>>>13;b^=c>>>15;c^=d>>>11;d^=a>>>16;}}return [a,b,c,d].map(v=>(v>>>0).toString(16).padStart(8,'0')).join('');}}
 function keptKey(i,req){{const h=(req.headers||[]).map(([k,v])=>[String(k).toLowerCase(),String(v)]).sort((x,y)=>x[0]<y[0]?-1:x[0]>y[0]?1:x[1]<y[1]?-1:x[1]>y[1]?1:0);return KEPT_PRE+i+':'+keptHash(JSON.stringify([req.method,req.url,h,req.body||'']));}}
 {scan}
-function keptForbids(reply){{const cc=String(reply.cc||'').toLowerCase(),v=String(reply.vary||'');return /(?:^|,)\s*no-store(?:\s*,|$)/.test(cc)||v.split(',').some(t=>t.trim()==='*');}}
+function keptForbids(reply){{return /(^|,)\s*no-store\s*(,|$)/i.test(reply.cc)||/(^|,)\s*\*\s*(,|$)/.test(reply.vary);}}
 function keptHydrate(i,row,req){{if({skip}row._kh)return;row._kh=1;try{{const raw=globalThis.localStorage?.getItem(keptKey(i,req));const env=raw&&JSON.parse(raw);if(typeof env?.b==='string')row.value=row.decode(JSON.parse(env.b));}}catch{{}}}}
-function keptPersist(i,req,reply){{if({skip}typeof reply?.body!=='string')return;try{{const s=globalThis.localStorage;if(!s)return;const k=keptKey(i,req);if(keptForbids(reply)||reply.body.length>{KEPT_ONE}){{s.removeItem(k);return;}}const val=JSON.stringify({{t:Date.now(),b:reply.body}});const items=[];let total=val.length;for(let j=s.length-1;j>=0;j--){{const x=s.key(j);if(!x?.startsWith(KEPT_ALL)||x===k)continue;if(!x.startsWith(KEPT_PRE)){{s.removeItem(x);continue;}}const v=s.getItem(x)||'';let t=0;try{{t=JSON.parse(v)?.t||0;}}catch{{}}items.push([x,t,v.length]);total+=v.length;}}if(total>{KEPT_MAX}){{items.sort((a,b)=>a[1]-b[1]);for(const [x,,len]of items){{if(total<={KEPT_MAX})break;s.removeItem(x);total-=len;}}}}if(total<={KEPT_MAX})s.setItem(k,val);}}catch{{}}}}"#,
+function keptPersist(i,req,reply){{if({skip}typeof reply?.body!=='string')return;try{{const s=globalThis.localStorage;if(!s)return;const k=keptKey(i,req);if(keptForbids(reply)||reply.body.length>{KEPT_ONE}){{s.removeItem(k);return;}}const val=JSON.stringify({{t:Date.now(),b:reply.body}});const items=[];let total=val.length;for(let j=s.length-1;j>=0;j--){{const x=s.key(j);if(!x?.startsWith('exact:kept:v1:')||x===k)continue;if(!x.startsWith(KEPT_PRE)){{s.removeItem(x);continue;}}const v=s.getItem(x)||'';let t=0;try{{t=JSON.parse(v)?.t||0;}}catch{{}}items.push([x,t,v.length]);total+=v.length;}}if(total>{KEPT_MAX}){{items.sort((a,b)=>a[1]-b[1]);for(const [x,,len]of items){{if(total<={KEPT_MAX})break;s.removeItem(x);total-=len;}}}}if(total<={KEPT_MAX})s.setItem(k,val);}}catch{{}}}}"#,
     )
 }
 
@@ -228,7 +228,7 @@ if (JSON.stringify(rowBad.value) !== '["fallback"]') throw Error('corrupt payloa
 
 // B3: no-store and Vary: * scrub pre-existing entry and refuse storage.
 keptPersist(0, req1, {{ status: 200, body: JSON.stringify({{ title: 'A' }}), cc: '', vary: '' }});
-keptPersist(0, req1, {{ status: 200, body: JSON.stringify({{ title: 'Secret' }}), cc: 'private, no-store', vary: '' }});
+keptPersist(0, req1, {{ status: 200, body: JSON.stringify({{ title: 'Secret' }}), cc: 'private, No-Store', vary: '' }});
 if (store.has(keptKey(0, req1))) throw Error('no-store failed to scrub stale entry');
 keptPersist(0, req1, {{ status: 200, body: JSON.stringify({{ title: 'A' }}), cc: '', vary: '' }});
 keptPersist(0, req1, {{ status: 200, body: JSON.stringify({{ title: 'Star' }}), cc: 'max-age=60', vary: 'Accept, *' }});

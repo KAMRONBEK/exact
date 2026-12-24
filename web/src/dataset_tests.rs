@@ -22,7 +22,8 @@ impl Helper {
             Helper::EscapeHtml => ("$escapeHtml", "escapeHtml(slug)"),
             Helper::Sort => ("$sort", "sortBy([count, 1], x => x).length"),
             Helper::Data => ("$dataValue", "slug"),
-            Helper::SelectIds
+            Helper::PressRole
+            | Helper::SelectIds
             | Helper::StringExtent
             | Helper::CheckedConcat
             | Helper::CheckedText

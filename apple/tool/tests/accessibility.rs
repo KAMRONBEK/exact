@@ -77,25 +77,75 @@ fn forma_accent_tints_native_controls() -> Result<()> {
 }
 
 #[test]
+#[ignore = "taps a grouped setting through its label and its UIKit control"]
+fn setting_labels_activate_native_controls() -> Result<()> {
+    observe_controls(
+        "setting-labels",
+        "apps/navigation-forms/app.contract",
+        false,
+        include_str!("accessibility/SettingLabels.swift"),
+        "Settings",
+    )
+}
+
+#[test]
+#[ignore = "focuses an unstyled field from its title through XCTest"]
+fn a_plain_label_focuses_its_field() -> Result<()> {
+    observe_controls(
+        "plain-label",
+        "apple/tool/tests/accessibility/plain-label.contract",
+        false,
+        include_str!("accessibility/PlainLabel.swift"),
+        "PlainLabel",
+    )
+}
+
+#[test]
+#[ignore = "scrolls from the title of a grouped control through XCTest"]
+fn scrolling_a_label_cancels_its_press() -> Result<()> {
+    observe_controls(
+        "label-scroll",
+        "apple/tool/tests/accessibility/label-scroll.contract",
+        false,
+        include_str!("accessibility/LabelScroll.swift"),
+        "LabelScroll",
+    )
+}
+
+#[test]
 #[ignore = "drags a UIKit radio group and reads its buttons through XCTest"]
 fn radio_segments_follow_their_buttons_across_rotation_and_remount() -> Result<()> {
+    observe_controls(
+        "radio-access",
+        "apple/tool/tests/accessibility/radio.contract",
+        true,
+        include_str!("accessibility/RadioSnapshot.swift"),
+        "Radio",
+    )
+}
+
+fn observe_controls(
+    name: &str,
+    entry: &str,
+    development: bool,
+    observer: &str,
+    prefix: &str,
+) -> Result<()> {
     let product = build::build_app_core_from(
         Options {
             simulator: true,
-            development: true,
+            development,
             reference: false,
         },
-        "radio-access",
-        &root().join("apple/tool/tests/accessibility/radio.contract"),
+        name,
+        &root().join(entry),
     )?;
     let out = tempfile::tempdir().map_err(|error| error.to_string())?;
-    let mut device =
-        Simulator::named_for_automation(&format!("radio-access-{}", std::process::id()))?;
+    let mut device = Simulator::named_for_automation(&format!("{name}-{}", std::process::id()))?;
     let result = (|| -> Result<()> {
         inline_observer::install(&device.id, &product.bundle)?;
-        let observe = include_str!("accessibility/RadioSnapshot.swift")
-            .replace("BUNDLE_ID", &product.identifier);
-        inline_observer::observe(&device.id, out.path(), &observe, "Radio")?;
+        let observe = observer.replace("BUNDLE_ID", &product.identifier);
+        inline_observer::observe(&device.id, out.path(), &observe, prefix)?;
         Ok(())
     })();
     let deleted = device.delete();

@@ -59,6 +59,7 @@ routes nav:
   docsModulesSendABatchToSupabaseOnAndroid "/docs/modules/send-a-batch-to-supabase-on-android" render=build
   docsModulesTellARefreshFromARelaunch "/docs/modules/tell-a-refresh-from-a-relaunch" render=build
   docsModulesChooseThePublicInterface "/docs/modules/choose-the-public-interface" render=build
+  docsModulesReadAPageFromALocalModule "/docs/modules/read-a-page-from-a-local-module" render=build
   docsModulesCancelAThumbnailReadWhenItsKeyChanges "/docs/modules/cancel-a-thumbnail-read-when-its-key-changes" render=build
   docsModulesImplementTheSameMemberOnEachHost "/docs/modules/implement-the-same-member-on-each-host" render=build
   docsModulesPinSwiftDependencies "/docs/modules/pin-swift-dependencies" render=build

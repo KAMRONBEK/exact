@@ -159,6 +159,7 @@ fn command_control(name: &str) -> bool {
 }
 
 fn interactions(plan: &Plan, drawing: bool) -> Interactions {
+    use exact_core_plan::BindingKey;
     use PropId::*;
     let mut motion = false;
     let commands = presenter::commands(plan);
@@ -170,14 +171,8 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
             Some(ReorderFor | ReorderGroup | HeightDragFor) => motion = true,
             Some(AccessibilityKeyShortcuts) => collection_commands |= !drawing,
             Some(MenuPlacement | MenuRemove | MenuKeys | Title) => collection_commands = true,
-            Some(Type) => {
-                if let Some(id) =
-                    exact_core_plan::direct(plan.code(b.expr), exact_plan::Opcode::Str)
-                {
-                    let name = plan.str(exact_plan::StrId(id));
-                    collection_commands |= command_control(name);
-                }
-            }
+            Some(SemanticTag) => collection_commands |= b.direct_text(plan) == Some("label"),
+            Some(Type) => collection_commands |= b.direct_text(plan).is_some_and(command_control),
             _ => {}
         }
     }

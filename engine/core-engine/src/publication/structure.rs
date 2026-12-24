@@ -532,11 +532,6 @@ impl Built {
 }
 
 impl<const SELECT: u32> Sites<SELECT> {
-    #[cfg(exact_native)]
-    pub(super) fn has_press(&self, core: &exact_core::CoreSession, slot: SlotId) -> bool {
-        self.site(core, slot).is_some_and(|(_, site)| site.press)
-    }
-
     /// Structural edits can append parents after the delta's sorted rows.
     #[cfg(exact_tier2_text)]
     fn add_text_ancestors(
@@ -1033,11 +1028,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             built.nav_updates.push((node, update));
         }
         if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-            let entry = crate::native::Dialogs::entry(
-                host,
-                self.has_press(core, host.row.id),
-                self.native.copied(),
-            )?;
+            let entry = self.dialog_entry(core, host)?;
             built.dialog_updates.push((node, entry));
         }
         Ok(())
@@ -1297,49 +1288,43 @@ fn seed_misnumbered(
     Ok(())
 }
 
-/// A disabled Back or a handler with work to do must intercept before a native pop.
 fn entry_back_guarded(
     reader: &exact_core::scene_delta::ReaderProjection,
     slot_of: &impl Fn(u32) -> Option<SlotId>,
-    guards: &impl Fn(SlotId, bool) -> bool,
-    node: u32,
-    outlet: u32,
+    entry: &Entry,
+    guards: impl Fn(SlotId, bool) -> Option<()>,
+    shared: &mut BTreeMap<SlotId, bool>,
 ) -> bool {
-    if node == 0 || outlet == 0 {
+    if entry.node == 0 || entry.outlet == 0 {
         return false;
     }
-    let Some(outlet_row) = slot_of(outlet).and_then(|s| reader.get(s)) else {
+    let (Some(node), Some(outlet)) = (slot_of(entry.node), slot_of(entry.outlet)) else {
         return false;
     };
-    let Some(back_id) = outlet_row.properties.string(StringProperty::NavigationBack) else {
+    let Some(name) = reader
+        .get(outlet)
+        .and_then(|row| row.properties.string(StringProperty::NavigationBack))
+    else {
         return false;
     };
-    if back_id == "" {
+    if name == "" {
         return false;
     }
-    let Some(entry_slot) = slot_of(node) else {
-        return false;
-    };
-    let mut stack = alloc::vec![entry_slot];
-    while let Some(slot) = stack.pop() {
-        let Some(row) = reader.get(slot) else {
-            continue;
-        };
-        if row
-            .properties
-            .string(StringProperty::Id)
-            .is_some_and(|id| id == back_id)
-            && guards(
-                slot,
-                row.properties.flag(PropId::Disabled as u16) == Some(true),
-            )
-        {
-            return true;
-        }
-        let order = reader.child_order(slot);
-        stack.extend((0..order.len()).filter_map(|i| order.get(i)));
-    }
-    false
+    let guarded = |root| crate::state::back_control(reader, root, &name, &guards).is_some();
+    // Swiping a sheet can bypass Back entirely. Check the shared controls once
+    // per outlet, after checking the visit's own controls.
+    guarded(node)
+        || (entry.modal_group != 0
+            && node != outlet
+            && *shared.entry(outlet).or_insert_with(|| {
+                let inert = reader.ancestor(outlet, |id| {
+                    reader
+                        .get(id)
+                        .and_then(|row| row.properties.flag(PropId::Inert as u16))
+                        == Some(true)
+                });
+                inert.is_none() && guarded(outlet)
+            }))
 }
 
 /// An app can remove the empty pane of a split without a route change. The pane is then no
@@ -1375,6 +1360,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             false
         };
+        let mut shared = BTreeMap::new();
         for (&visit, (entry, _)) in entries.iter_mut() {
             if visit & exact_route::PLACEHOLDER_VISIT_BIT != 0 {
                 continue;
@@ -1382,8 +1368,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             // Only a push has a predecessor for the gesture. Sheet and inspector
             // dismissal can remove several visits in one turn.
             let single = entry.stack_order() > 0 && entry.modal_group == 0 && entry.column != 3;
-            let guards = |slot, disabled: bool| intercepts(slot, single && !disabled);
-            let guarded = entry_back_guarded(&reader, &slot_of, &guards, entry.node, entry.outlet);
+            let guards = |slot, disabled: bool| intercepts(slot, single && !disabled).then_some(());
+            let guarded = entry_back_guarded(&reader, &slot_of, entry, guards, &mut shared);
             *entry = entry.with_back_guarded(guarded);
         }
     }

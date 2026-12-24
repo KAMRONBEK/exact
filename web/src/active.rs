@@ -135,6 +135,18 @@ pub(crate) fn needs_turns(plan: &Plan) -> bool {
     })
 }
 
+/// Whether an action writes a slot after another write. The resource script takes both only
+/// in a turn.
+pub(crate) fn writes_again(plan: &Plan) -> bool {
+    crate::regions::emitted_handlers(plan).any(|id| {
+        let code = plan.code(plan.action(plan.handler(id).action).body);
+        let writes = exact_plan::bytecode::instructions(code)
+            .flatten()
+            .filter(|op| op.op == Opcode::StoreSlot);
+        (writes.skip(1)).any(|op| plan.router.is_none_or(|r| op.args[0] != u64::from(r.0)))
+    })
+}
+
 fn record_binding(plan: &Plan, node: u32, prop: PropId, census: &mut crate::census::Census) {
     for id in plan.node(NodesId(node)).bindings.iter() {
         let binding = plan.binding(id);
@@ -501,6 +513,7 @@ impl Active {
                 plan.multiple_handlers(),
                 false,
                 cold.sent(),
+                crate::press_keys::selected(plan),
                 !plan.disabled_fieldsets().is_empty(),
             ));
         }
@@ -945,7 +958,7 @@ impl Reached {
                             prev.op == O::LoadSlot && prev.args[0] == u64::from(router.0)
                         });
                     }
-                    Some(Stdlib::Stack) => self.stack = true,
+                    Some(Stdlib::Stack | Stdlib::Params) => self.stack = true,
                     Some(Stdlib::Depth) => self.depth = true,
                     _ => {}
                 }

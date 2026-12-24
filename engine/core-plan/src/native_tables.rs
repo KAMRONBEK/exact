@@ -293,7 +293,7 @@ pub fn uses_invokers(plan: &Plan) -> bool {
 }
 
 /// Single source of truth for UIKit popover presentation semantics (`P11`), shared
-/// between `engine/core-engine` (`Dialogs::entry`/`publish`) and `apple/tool` (`admit_ios_plan`).
+/// between `engine/core-engine` (`Sites::dialog_entry` and `Dialogs::publish`) and `apple/tool` (`admit_ios_plan`).
 #[inline]
 pub fn is_alertdialog_role(role: &str) -> bool {
     role == "alertdialog"
@@ -307,6 +307,19 @@ pub fn is_popover_command(cmd: &str) -> bool {
 #[inline]
 pub fn is_popover_hide_action(action: &str) -> bool {
     action.eq_ignore_ascii_case("hide")
+}
+
+/// UIKit owns menu placement. Only a panel can use a preferred side.
+pub fn uikit_popover_side(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        let bindings = || node_bindings(plan, &node);
+        bindings().any(|b| b.is_style(exact_schema::StyleId::PositionArea))
+            && bindings().any(|b| b.is_prop(PropId::Popover))
+            && bindings().all(|b| {
+                !b.is_prop(PropId::AccessibilityRole)
+                    || crate::code::word_domain::<true>(plan, &b, uikit_panel_role)
+            })
+    })
 }
 
 pub fn uikit_panel_role(role: &str) -> bool {

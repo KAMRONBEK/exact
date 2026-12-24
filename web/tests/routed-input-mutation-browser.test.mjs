@@ -957,6 +957,53 @@ component Editor:
   });
 }, 30000);
 
+test('an editor reads its list again after it cancels its save', async () => {
+  const source = `source read() -> string:
+  url "https://save.example/list"
+source write(title: string) -> string:
+  url "https://save.example/{title}"
+  method "POST"
+component App:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" press=toggle
+      if open:
+        Editor()
+component Editor:
+  resource latest = read() as shape string
+  mutation saved as shape string refreshes latest
+  action save:
+    send saved = write("editor")
+  action clear:
+    saved = none
+  view:
+    column:
+      button "Save" press=save
+      button "Clear" press=clear
+      text latest
+`;
+  await exerciseSource(source, [['--dev']], async page => {
+    await page.route('https://save.example/**', () => {});
+    await page.goto('https://app.test/');
+    expect(await page.evaluate(() => {
+      const {exact} = document.body;
+      const press = i => document.querySelectorAll('button')[i].click();
+      const cancel = () => {
+        press(1);
+        press(2);
+      };
+      cancel();
+      press(0);
+      press(0);
+      cancel();
+      return exact.work.map(w => new URL(w.url).pathname);
+    })).toEqual(['/list', '/editor', '/list', '/list', '/editor', '/list']);
+  });
+}, 30000);
+
 test('parallel replies from the previous editor leave pending and failed saves alone', async () => {
   const source = editor.replace('Reply then done', 'Reply parallel').replace('disabled=pending(saved) ', '');
   await exerciseSource(source, [['--dev']], async page => {

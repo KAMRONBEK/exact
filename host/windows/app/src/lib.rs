@@ -1,4 +1,6 @@
 //! Load the package beside this program, check it and run it (LLP 1271.000).
+#[cfg(feature = "modules")]
+pub mod modules;
 #[cfg(feature = "standard")]
 pub mod saved;
 #[cfg(windows)]
@@ -66,6 +68,8 @@ pub struct Standard {
     pub place: Option<exact_windows::place::Read>,
     #[cfg(feature = "script")]
     script: Option<exact_windows::Script>,
+    #[cfg(feature = "modules")]
+    pub modules: Option<exact_windows::modules::Services>,
 }
 
 #[cfg(feature = "standard")]
@@ -84,9 +88,16 @@ impl Standard {
     pub fn keep(&mut self, folder: saved::Folder, notify: Notify) -> Result<(), String> {
         let failed = move |e: String| notify(&format!("A setting could not be saved. {e}"));
         let settings = std::sync::Arc::new(saved::Settings::open(&folder, failed)?);
+        let folder = std::sync::Arc::new(folder);
+        // A cancelled provider can write until the process ends, so nothing frees the folder
+        // earlier.
+        #[cfg(feature = "modules")]
+        if self.modules.is_some() {
+            std::mem::forget(folder.clone());
+        }
         self.kept = Some(Kept {
             settings,
-            folder: folder.into(),
+            folder,
             notify,
         });
         Ok(())
@@ -94,7 +105,26 @@ impl Standard {
 }
 
 impl Calls for Standard {
+    #[cfg(feature = "modules")]
+    fn cancellable() -> bool {
+        true
+    }
+
+    #[cfg(feature = "modules")]
+    fn cancel(&mut self, key: u64) {
+        if let Some(modules) = &mut self.modules {
+            modules.cancel(key);
+        }
+    }
+
     fn call(&mut self, source: &str, args: &[Value], answer: Answer) {
+        #[cfg(feature = "modules")]
+        if let Some(modules) = self.modules.as_mut().filter(|m| m.answers(source)) {
+            modules
+                .foreground
+                .set(modules::foreground(std::process::id()));
+            return modules.call(source, args, answer);
+        }
         #[cfg(feature = "script")]
         if let Some(script) = &mut self.script {
             return script.call(source, args, answer);
@@ -121,6 +151,11 @@ impl Sources for Standard {
     fn answers(&self, _: &str) -> bool {
         // Loading compared the page's functions with the bytecode's exports.
         self.script.is_some()
+    }
+
+    #[cfg(feature = "modules")]
+    fn modules(&self) -> bool {
+        self.modules.is_some()
     }
 
     #[cfg(feature = "standard")]
@@ -178,8 +213,17 @@ impl Sources for Standard {
 
 /// Apply the package's admission, then the window library's own.
 pub fn check(bytes: &[u8], runner: Runner) -> Result<(App, Plan, Standard), String> {
+    check_linked(bytes, runner, |_, _, _| Ok(()))
+}
+
+/// As [`check`], for a program that adds its own parts to the page.
+pub fn check_linked(
+    bytes: &[u8],
+    runner: Runner,
+    link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
+) -> Result<(App, Plan, Standard), String> {
     let (app, plan, _art) = exact_windows_api::decode(bytes, runner)?;
-    let page = Standard {
+    let mut page = Standard {
         #[cfg(feature = "standard")]
         artwork: match exact_windows::Artwork::needed(&plan) {
             true => Some(
@@ -203,7 +247,10 @@ pub fn check(bytes: &[u8], runner: Runner) -> Result<(App, Plan, Standard), Stri
             }
             _ => None,
         },
+        #[cfg(feature = "modules")]
+        modules: None,
     };
+    link(&app, &plan, &mut page)?;
     match runner {
         Runner::Plain => Program::admit(plan.clone(), &app.start)?,
         Runner::Standard | Runner::Script => Program::admit_with(plan.clone(), &app.start, &page)?,
@@ -213,10 +260,15 @@ pub fn check(bytes: &[u8], runner: Runner) -> Result<(App, Plan, Standard), Stri
 
 /// The program's entry. On another system it can only explain itself.
 pub fn main(runner: Runner) {
+    start(runner, |_, _, _| Ok(()));
+}
+
+fn start(runner: Runner, link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>) {
     #[cfg(windows)]
-    window::main(runner);
+    window::main(runner, link);
     #[cfg(not(windows))]
     {
+        let _ = link;
         eprintln!("run {} on Windows", runner.program());
         std::process::exit(1);
     }

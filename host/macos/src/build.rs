@@ -39,6 +39,7 @@ pub const HOST_SOURCES: &[&str] = &[
     "App.swift",
     "Snapshot.swift",
     "../../../apple/scene/SceneReads.swift",
+    "../../../apple/swift/FittingWidth.swift",
     "SessionView.swift",
     "Applier.swift",
     "Placement.swift",
@@ -352,6 +353,7 @@ fn write_host_headers(
     for (enabled, name) in [
         (plan.mac_type_select, "EXACT_MAC_TYPE_SELECT"),
         (plan.interest, "EXACT_INTEREST"),
+        (plan.popover_side, "EXACT_POPOVER_SIDE"),
         (plan.geometry_observers, "EXACT_GEOMETRY_OBSERVERS"),
         (selected.native_hints, "NATIVE_HINTS"),
         (selected.scene_admission, "SCENE_ADMISSION"),
@@ -1101,6 +1103,8 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
     let apple = root().join("apple");
     for source in [
         "swift/Clock.c",
+        "swift/FittingWidth.swift",
+        "scene/SceneReads.swift",
         "include/Clock.h",
         "include/Session.h",
         "transport/Carrier.h",

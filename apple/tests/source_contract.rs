@@ -16,10 +16,10 @@ fn sources(directory: &Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-/// Folders of the UIKit host whose files are compiled only for an app that uses the feature.
-/// They keep the source rules of `swift` and share its limit on distinct flags; its limits on
-/// lines and `#if` directives count `swift` alone.
-const OPTIONAL_HOSTS: &[&str] = &["accessibility", "fold", "panes", "search"];
+/// Folders of the UIKit host whose files are compiled only when a feature of the app, or a host
+/// that can reload it, selects them. They keep the source rules of `swift` and share its limit on
+/// distinct flags; its limits on lines and `#if` directives count `swift` alone.
+const OPTIONAL_HOSTS: &[&str] = &["accessibility", "fold", "keyboard", "panes", "search"];
 
 fn swift_files(folder: &str) -> Vec<std::path::PathBuf> {
     fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(folder))
@@ -261,8 +261,8 @@ fn swift_preprocessor_flags_do_not_grow() {
         all_flags.extend(flags);
     }
     assert!(
-        total_directives <= 568,
-        "apple/swift has {total_directives} #if/#elseif directives, ceiling 568; use generated Links.swift hooks instead of new #if matrices"
+        total_directives <= 536,
+        "apple/swift has {total_directives} #if/#elseif directives, ceiling 536; use generated Links.swift hooks instead of new #if matrices"
     );
     assert!(
         all_flags.len() <= 53,
@@ -475,7 +475,6 @@ fn swift_observers_count_toward_the_host_and_presenters_count_toward_both_limits
         "ScrollButton.swift",
         "DeleteDismissal.swift",
         "LinkOffer.swift",
-        "FieldKeys.swift",
         "TextMeasureTypography.swift",
         "MarkdownMenu.swift",
         "SessionChain.swift",
@@ -1217,7 +1216,7 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     let viewport = include_str!("../swift/Viewport.swift");
     assert!(area.contains("func textInputResetRecycled()"));
     assert!(area.contains("contentOffset = .zero"));
-    assert!(include_str!("../swift/FieldKeys.swift").contains("any TextInputView"));
+    assert!(include_str!("../keyboard/FieldKeys.swift").contains("any TextInputView"));
     assert!(comp.contains("func fieldCompletion(_ field: any TextInputView"));
     let port = part(apply, "func scrollPort(", "\n      }");
     assert!(port.contains(

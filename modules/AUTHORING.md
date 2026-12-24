@@ -851,6 +851,7 @@ import against its own `packages` list in `app.json` and its own
 | iOS and macOS | Put shared Swift in `apple/`, and platform-specific files in `ios/` or `macos/`. Give each selected file a distinct name. Import `ExactAppModules`, subclass `ExactModule` and implement the generated method signature. An operation, stream or published value named after a Swift keyword keeps its name, written in backticks, as in `` func `import`(context: CallContext, args: LocalMeter_ImportArgs) async throws -> String ``. The generator also puts backticks around Swift keywords used to name arguments, record types and fields, view properties or view commands, as in `` public let `default`: String ``. Wire keys and argument validation errors use the declared names without backticks. | Put a Swift package under `SDK/<Product>/Package.swift` in the platform directory. Use the product name for its directory. [Pin Swift dependencies](#pin-swift-dependencies) in `modules/Package.resolved`. Use `Resources/*.bundle` and `Frameworks/<sdk>/*.framework` for native inputs. |
 | Android | Put Kotlin sources under `android/` in the generated package. Implement a suspending function with `ExactModuleContext` first, followed by the declared arguments in order. | Place JARs and AARs alongside the Kotlin provider. Give resource libraries distinct namespaces. A byte-identical shared archive is packaged once. |
 | Linux | Put the provider in one `linux/lib.rs`. Any other file or directory in `linux/` is refused. Import the generated `super::api` module. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. For `present` operations, implement `Presentations` on a `pub struct Presenter`. For a view, implement the view's `Implementation` on a `pub struct` named after the view in PascalCase, such as `ItemEntry`. Its `widget` method returns a `gtk::Widget`. | The provider builds against the `exact-linux` crate alone, and any other compiler input is refused. Keep it self-contained in `lib.rs`. Use GTK from `exact_linux::desktop::views::gtk`. Operation arguments and view props must be required `bool`, `number`, `string` or `Id<T>` values, and view events take no payload or one of those types. A result can also be `unit` or a record of such fields. A Linux module can require at most one capability: `clipboard.write` or `media.camera`. With a capability, it needs at least one operation, and every operation must be `present` and return `bool` (`media.camera` also allows `string` or `Id<T>` and needs a view). A view command must use `once` and take only required `bool`, `number`, `string` or `Id<T>` arguments, none named `target`. Streams and published values are refused. An app that uses Linux modules cannot also use an `app.ts` worker, a Rust query worker or custom protocol handlers. |
+| Windows | Put the provider in one `windows/lib.rs`, written as for Linux. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. Any other file or directory in `windows/` is refused. | Call Win32 through `super::api::windows_sys`, the [`windows-sys`](https://docs.rs/windows-sys) crate. The provider can use no other crate. Arguments and results are those of a Linux operation. A module can require `clipboard.write` and `device` grants that the app lists. `present` operations, streams, published values and views are refused. The app can also have an `app.ts`. |
 
 For a Swift package that returns records, see [Reuse a Swift package
 result](#reuse-a-swift-package-result).
@@ -2265,10 +2266,11 @@ and `app.json`. Put the purpose text in `apple.permissions`.
 | `device.health-write` | `NSHealthUpdateUsageDescription` |
 
 Use `device.photos-add` alone to save photos without requesting library
-read access. For HealthKit, the builder writes the selected descriptions
-to `Info.plist`. The app also needs the
-[HealthKit entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.healthkit),
-which the builder does not generate.
+read access. When a selected iOS provider requires either health grant,
+the builder writes the corresponding purpose to `Info.plist` and requests
+the [HealthKit entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.healthkit).
+Enable HealthKit for the App ID and regenerate the provisioning profile
+before signing. Background delivery requires a separate capability.
 
 Changing a selected purpose requires a new native release.
 
@@ -2485,10 +2487,19 @@ app or open a screen in an existing session.
 ```
 
 Declare the `/open` route in Contract. Read the original link with
-`searchParam(top(nav), "source")` when that route is active. A query
-parameter preserves slashes, the inner query and the fragment. A path
-parameter refuses decoded slashes. Treat the link as external input.
-Validate its contents before starting a new operation.
+`searchParam(top(nav), "source")` when that route is active. That call
+declares the query parameter. You can also declare it on the route, as in
+`open "/open" ?source: string = ""`. A query parameter preserves slashes,
+the inner query and the fragment. A path parameter refuses decoded
+slashes. Treat the link as external input. Validate its contents before
+starting a new operation.
+
+For iOS, macOS and Android, `exact check <host>` and `exact build <host>`
+(also with `--plan`) resolve an example link against the app's routes.
+The command fails if no route other than `notfound` matches, `%s` fills a
+path parameter, the query parameter is undeclared or its type cannot hold
+the link. Handlers for `http` and `https`, and those with
+`distribution_only: true`, skip this check.
 
 Keep authentication callbacks on distinct schemes. A link cannot resume
 an operation from a previous process. The receiving activity, scene or

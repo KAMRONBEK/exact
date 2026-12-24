@@ -273,8 +273,8 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
     args.extend(["-o".into(), executable.display().to_string()]);
     run_in(app, "xcrun", &args)?;
     sections.remove()?;
-    if !simulator {
-        compile_icon(manifest, app, &ctx, plist)?;
+    if !simulator && !exact_apple_stamp::icons::has_alternates(&manifest.json) {
+        compile_icon(manifest, app, sdk_name, bundle, plist, false)?;
     }
     fs::remove_dir_all(&work)?;
     if let Some(cache) = reuse {
@@ -286,39 +286,62 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
     Ok(())
 }
 
+pub fn stamp_icons(
+    request: &exact_apple_stamp::stamp::StampRequest,
+    manifest: &contract::Manifest,
+    bundle: &Path,
+    plist: &mut exact_apple_stamp::plist::PlistOptions,
+) -> std::result::Result<(), StampError> {
+    let (_, sdk, _) = catalogue::names(request.sdk == SdkTarget::Simulator);
+    compile_icon(manifest, request.app_dir, sdk, bundle, plist, false)
+        .map_err(|e| StampError::new("stamp.icons", e.to_string()))
+}
+
 pub(super) fn compile_icon(
     manifest: &contract::Manifest,
     app: &Path,
-    build: &native_views::local::Build<'_>,
+    sdk: &str,
+    bundle: &Path,
     plist: &mut exact_apple_stamp::plist::PlistOptions,
+    archive: bool,
 ) -> Result<()> {
-    // Only an explicitly declared full-size PNG is an input to the asset
-    // compiler. Smaller development icons keep the portable plist path.
-    let Some(src) = manifest.json["icons"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|icon| icon["sizes"] == "1024x1024")
-        .filter_map(|icon| icon["src"].as_str())
-        .find(|s| s.to_ascii_lowercase().ends_with(".png"))
-    else {
+    if archive && !exact_apple_stamp::icons::has_alternates(&manifest.json) {
         return Ok(());
+    }
+    let sets = exact_apple_stamp::icons::catalog(app, &manifest.json, archive)?;
+    if sets.is_empty() {
+        return Ok(());
+    }
+    let staging = tempfile::tempdir_in(bundle.parent().ok_or("missing staging directory")?)?;
+    let catalog = if archive {
+        PathBuf::from(
+            std::env::var_os("EXACT_DEVICE_ICON_CATALOG")
+                .ok_or("Build alternate_icons with the iOS archive worker.")?,
+        )
+    } else {
+        staging.path().join("Assets.xcassets")
     };
-    let source = join_confined(app, Path::new(src)).map_err(|e| e.to_string())?;
-    let staging = tempfile::tempdir_in(build.out)?;
-    let catalog = staging.path().join("Assets.xcassets");
-    let icons = catalog.join("AppIcon.appiconset");
-    fs::create_dir_all(&icons)?;
-    let png = read_no_follow(&source).map_err(|e| e.to_string())?;
-    fs::write(icons.join("Icon.png"), png)?;
+    fs::create_dir(&catalog)?;
     let metadata = serde_json::json!({
         "images":[{"filename":"Icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],
         "info":{"author":"xcode","version":1}
     });
-    fs::write(icons.join("Contents.json"), metadata.to_string())?;
+    let mut args = icon_args(sdk, &plist.minimum_os, &plist.device_family);
+    for (name, png) in sets {
+        if name != "AppIcon" {
+            args.extend(strings(&["--alternate-app-icon", name]));
+            plist.alternate_icons.push(name.into());
+        }
+        let icons = catalog.join(format!("{name}.appiconset"));
+        fs::create_dir(&icons)?;
+        fs::write(icons.join("Icon.png"), png)?;
+        fs::write(icons.join("Contents.json"), metadata.to_string())?;
+    }
+    if archive {
+        return Ok(());
+    }
     let compiled = staging.path().join("compiled");
     fs::create_dir(&compiled)?;
-    let mut args = icon_args(build.sdk_name, &plist.minimum_os, &plist.device_family);
     args.extend(strings(&[
         &catalog.display().to_string(),
         "--compile",
@@ -331,7 +354,7 @@ pub(super) fn compile_icon(
         "asset compiler did not produce an app icon catalogue");
     for file in fs::read_dir(compiled)? {
         let file = file?;
-        let dest = build.resources.join(file.file_name());
+        let dest = bundle.join(file.file_name());
         reject_if!(dest.exists() => "app icon would replace {}", dest.display());
         fs::rename(file.path(), dest)?;
     }

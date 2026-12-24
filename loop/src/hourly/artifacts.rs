@@ -880,7 +880,7 @@ effective_wrapper() {
   else
    case "$value" in
     build.rustc-wrapper=*) device=1; wrapper=$value;;
-    build.build-dir=*|build.rustflags=*) ;;
+    build.build-dir=*|build.rustflags=*|build.fingerprint=*) ;;
     *) if config_names_build "$value"; then device=1; wrapper=; fi;;
    esac
   fi

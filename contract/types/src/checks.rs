@@ -259,7 +259,10 @@ impl Shapes {
             .map(|(name, _)| format!("`{name}`"))
             .collect::<Vec<_>>()
             .join(", ");
-        let hint = if fields.is_empty() {
+        let hint = if crate::selection::is_character(shape, field) {
+            "its type is the built-in `CharacterRange`: rename the app's type of that name"
+                .to_owned()
+        } else if fields.is_empty() {
             "this shape declares no fields".to_owned()
         } else {
             format!("available fields: {names}")

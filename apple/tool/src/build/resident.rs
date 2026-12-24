@@ -238,6 +238,9 @@ pub(super) fn admit_manifest(app: &Path) -> Result<contract::Manifest> {
         "The resident host cannot provide audio in host.ios.backgroundModes. Build a standalone app with a local/ audio provider or remove the mode.".into());
     reject_if!(manifest.json.get("share_target").is_some() =>
         Failure::check("The resident host cannot embed share_target. Run `exact build ios --sdk simulator` for a standalone app."));
+    if exact_apple_stamp::icons::has_alternates(&manifest.json) {
+        exact_apple_stamp::icons::catalog(app, &manifest.json, false).map_err(Failure::check)?;
+    }
     return_if!(exact_apple_stamp::plist::associated_domains(&manifest).next().is_none() => Ok(manifest));
     let plan = simulator_plan(app)?;
     let command: &[&str] = if plan.module_link {
@@ -262,6 +265,14 @@ pub(super) fn admit_manifest(app: &Path) -> Result<contract::Manifest> {
     ))
 }
 
+pub fn simulator_environment() -> classify::HostEnvironment {
+    use crate::developer_dir::{has_sdk, selected};
+    classify::HostEnvironment {
+        has_xcode: has_sdk(&selected().0, "iPhoneSimulator"),
+        ..Default::default()
+    }
+}
+
 fn simulator_plan(app: &Path) -> Result<classify::PlanClassification> {
     use exact_apple_stamp::{host_manifest::HostPackManifest, SdkTarget};
 
@@ -271,7 +282,7 @@ fn simulator_plan(app: &Path) -> Result<classify::PlanClassification> {
         sdk,
         overrides: Default::default(),
         host_target: Target::MacArm64,
-        host_env: Default::default(),
+        host_env: simulator_environment(),
         development_host: Some(DevelopmentHost {
             manifest: &HostPackManifest::default_for(sdk),
             part_pin: None,

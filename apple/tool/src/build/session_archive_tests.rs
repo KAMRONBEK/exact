@@ -116,6 +116,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             shortcuts: false,
             button_hints: false,
             press_detail: mask & 2048 != 0,
+            popover_side: false,
             localized: mask & 8192 != 0,
             wall_clock: mask & 8 != 0,
         };
@@ -260,6 +261,7 @@ fn resident_rust_flags_match_the_uikit_host() {
         for development in [false, true] {
             let flags = recipe.rust_flags(development, None);
             assert!(flags.contains("exact_apple_markdown"));
+            assert!(flags.contains("exact_popover_side"));
             assert!(flags.contains("exact_advisory"));
             assert_eq!(flags.contains("exact_ios_development"), development);
             assert_eq!(flags.contains("'exact_app_calls'"), kind.calls());
@@ -448,4 +450,41 @@ fn markdown_labels_select_native_run_records_and_the_reader() {
             assert!(args.iter().any(|arg| arg.contains("exact_apple_markdown")));
         }
     }
+}
+
+#[test]
+fn popover_side_selects_the_session_publisher() {
+    for (area, selected) in [("", false), (r#"position-area="right""#, true)] {
+        let plan = crate::build::scene_headers::panel(area);
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", "rust-native", "session");
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_popover_side")),
+            selected
+        );
+        assert_eq!(
+            args.iter().any(|arg| arg.ends_with("-popover-side")),
+            selected
+        );
+    }
+}
+
+#[test]
+fn popover_side_skips_uikit_menus() {
+    let menu = contract::compile(
+        r#"component App:
+  state saved = false
+  action save:
+    saved = true
+  view:
+    column:
+      button "Actions" popovertarget="actions"
+      column id="actions" popover="auto" role="menu" position-area="right span-bottom":
+        button "Save" press=save popovertarget="actions" popovertargetaction="hide"
+"#,
+    )
+    .unwrap();
+    assert!(!crate::selection::popover_side(&menu));
+    let links = exact_core_link::emit_uikit(&menu, false, false, true, false).unwrap();
+    assert!(!links.contains("PaintOp::popover_side"));
 }

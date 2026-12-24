@@ -252,8 +252,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
       let target = requests[host.sessionId]?.target, !window.styleMask.contains(.fullScreen),
       let content = window.contentView?.frame
     else { return }
-    // A window opens with a plain title bar. The content keeps its size and the window its top
-    // edge when the page covers the title bar or attaches a toolbar.
+    // Store a plain titled frame so the next launch can choose a different toolbar.
     var frame = NSWindow.frameRect(
       forContentRect: content, styleMask: window.styleMask.subtracting(.fullSizeContentView))
     frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
@@ -295,7 +294,14 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
     var frame = win.frame
     if named, let targetId, let stored = UserDefaults.standard.string(forKey: targetId) {
       let saved = NSRectFromString(stored)
-      if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(saved) }) { frame = saved }
+      if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(saved) }) {
+        frame = saved
+        if win.reservesWindowButtons {
+          let content = NSWindow.contentRect(forFrameRect: saved, styleMask: win.styleMask)
+          frame.size = win.frameRect(forContentRect: content).size
+          frame.origin.y = saved.maxY - frame.height
+        }
+      }
     }
     var startURL = url
     if settings {

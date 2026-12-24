@@ -17,6 +17,15 @@ pub(crate) struct StyleFacts {
     subjects: RefCell<HashMap<exact_plan::RegionsId, Option<StyleType>>>,
 }
 
+/// A colour that can read a string from a row or state.
+#[derive(Clone)]
+pub(crate) struct Swatch {
+    pub id: exact_kernel_style::StyleId,
+    /// The declarations that follow a raw hex value.
+    pub reset: String,
+    pub arm: Option<exact_plan::ArmsId>,
+}
+
 /// Lists and options expose the same payload through a row, a match
 /// or a selection. A map takes its payload from the callback result.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -480,6 +489,7 @@ pub(super) fn finite_lower(
     }
     struct VisitCx<'a, 'p> {
         plan: &'a Plan<'p>,
+        code: Code,
         scope: &'a Scope,
         traps: &'a mut bool,
         unfolded_cache: HashMap<(u32, u32), Entry>,
@@ -554,19 +564,28 @@ pub(super) fn finite_lower(
         } else if let Some(id) = cx.scope.numeric_style.filter(|_| numeric) {
             *cx.traps = true;
             numeric_css(cx.plan, id, value, dimension, map)
-        } else if let Some((id, reset)) = &cx.scope.swatch {
+        } else if let Some(Swatch { id, reset, arm }) = &cx.scope.swatch {
             *cx.traps = true;
             let name = crate::projection::styles::css_name(*id);
-            let mut tokens = String::new();
-            if let Some(slot) = value.slot.filter(|_| !cx.plan.theme.is_empty()) {
-                for token in crate::option_color::tokens(cx.plan, slot) {
-                    let css = map(&Value::str(token))?;
-                    let key = crate::resource::quote(token);
-                    tokens.push_str(&format!("if(v==={key})return {css};"));
-                }
+            // The page checks #RRGGBB. Every other colour the app writes is checked here.
+            let mut names = crate::assets::literals(cx.plan, cx.code, *arm);
+            let digits = |v: &str| v.bytes().skip(1).all(|b| b.is_ascii_hexdigit());
+            names.retain(|v| !(v.len() == 7 && v.starts_with('#') && digits(v)));
+            if let Some(slot) = value.slot {
+                names.extend(crate::option_color::tokens(cx.plan, slot).map(String::from));
+            }
+            let mut arms = String::new();
+            for text in names {
+                let css = map(&Value::str(&text)).map_err(|e| {
+                    format!(
+                        "{name} can receive {text:?}; write a colour such as \"transparent\" ({e})"
+                    )
+                })?;
+                let key = crate::resource::quote(&text);
+                arms.push_str(&format!("if(v==={key})return {css};"));
             }
             Ok(format!(
-                "((v)=>{{{tokens}if(typeof v!=='string'||!/^#[0-9a-fA-F]{{6}}$/.test(v))throw Error('Expected #RRGGBB');return '{name}:'+v+';{reset}'}})({})",
+                "((v)=>{{{arms}if(typeof v!=='string'||!/^#[0-9a-fA-F]{{6}}$/.test(v))throw Error('Expected #RRGGBB for {name}, got '+v);return '{name}:'+v+';{reset}'}})({})",
                 value.js
             ))
         } else {
@@ -584,6 +603,7 @@ pub(super) fn finite_lower(
     let value = lower_checked(plan, code, &scope, None, &mut traps, None)?;
     let mut cx = VisitCx {
         plan,
+        code,
         scope: &scope,
         traps: &mut traps,
         unfolded_cache: HashMap::new(),

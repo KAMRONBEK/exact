@@ -30,6 +30,7 @@ pub use placement::{PIXEL as PLACEMENT_PIXEL, PLACES};
 mod render;
 #[cfg(any(not(exact_core_product), exact_list_selection))]
 mod selection;
+mod tall;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Child {
@@ -114,6 +115,8 @@ pub(crate) struct List {
     nearby_images: core::cell::OnceCell<bool>,
     /// A clipped buffer or a jump may keep adjacent mounted rows.
     retain_rows: bool,
+    /// A tall row kept past its window until a row enters.
+    passed: Option<usize>,
     #[cfg(test)]
     whole_invalidations: u64,
 }
@@ -534,6 +537,7 @@ impl List {
             lead_mult: [1.0, 1.0],
             nearby_images: Default::default(),
             retain_rows: false,
+            passed: None,
             #[cfg(test)]
             whole_invalidations: 0,
         };
@@ -642,6 +646,7 @@ impl List {
         if subject_changed || body_changed {
             next.quiet_origin = None;
             next.retain_rows = false;
+            next.passed = None;
         }
         let index_turn = (subject_changed || body_changed).then(|| IndexTurn::arm(self));
         let work = if subject_changed {
@@ -1034,6 +1039,9 @@ impl List {
             None => (vec![initial.clone()], initial),
             Some((port, ..)) => {
                 let mut window = self.row_window(&index, port).map_err(corrupt)?;
+                if let Some(row) = self.passed.filter(|_| tall::ROWS) {
+                    index.cover(&mut window, row..row + 1);
+                }
                 if let Some(at) = self.deferred_offset() {
                     let band = index.host_band(at, port).map_err(corrupt)?;
                     host = index.cover(&mut window, band);

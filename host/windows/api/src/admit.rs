@@ -641,6 +641,19 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             None,
         );
     }
+    #[cfg(feature = "modules")]
+    for row in plan.modules.iter() {
+        let package = plan.str(row.package);
+        if !package.starts_with("local/") {
+            let message = format!("Windows does not have the native package `{package}` yet.");
+            report.refuse(message, None);
+        } else if row.live {
+            let message =
+                format!("Windows does not run a stream or published value of `{package}` yet.");
+            report.refuse(message, None);
+        }
+    }
+    #[cfg(not(feature = "modules"))]
     if !plan.modules.is_empty() {
         report.refuse(
             "Windows apps cannot include native modules yet.".into(),
@@ -736,6 +749,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let saved = plan.root_settings_required();
     let controls = report.controls;
     let page = !plan.fetches.is_empty() || fields || art || controls;
+    #[cfg(feature = "modules")]
+    let page = page || !plan.modules.is_empty();
     let translated = plan.locales.len() > 1 && (!plan.texts.is_empty() || plan.format.is_some());
     let plain = !page && !saved && !outside && !translated;
     if plain && supported(bare.admit_selected::<false>(plan)).is_ok() {

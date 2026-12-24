@@ -412,6 +412,7 @@ pub fn native_hints(plan: &Plan) -> bool {
 /// The local origin archive reports scroll offsets without the native list placement table.
 pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
     shared_hints(plan, list_placement)
+        || control_label(plan)
         || menu_commands(plan)
         || marked_input(plan)
         || composition_end(plan)
@@ -529,6 +530,12 @@ fn paint_style(style: StyleId) -> bool {
     matches!(field, "background_color" | "background_image") || field.starts_with("border_")
 }
 
+pub(crate) use exact_core_plan::native_tables::uikit_popover_side as popover_side;
+
+pub fn mac_popover_side(plan: &Plan) -> bool {
+    selects_style(plan, |style| style == StyleId::PositionArea)
+}
+
 pub(crate) fn emits_paint(plan: &Plan) -> bool {
     selects_style(plan, paint_style)
 }
@@ -555,6 +562,11 @@ pub(crate) fn accessibility_hidden(plan: &Plan) -> bool {
 /// A dynamic role can produce a heading; the property id comes from the kernel table.
 pub fn heading(plan: &Plan) -> bool {
     native_property(plan, &[PropId::AccessibilityRole])
+}
+
+pub fn control_label(plan: &Plan) -> bool {
+    property_values(plan, PropId::SemanticTag)
+        .any(|expr| literal_string(plan, expr) == Some("label"))
 }
 
 /// Whether this UIKit product links `Select.swift`.
@@ -925,8 +937,8 @@ pub(crate) fn status_announcements(plan: &Plan) -> bool {
     accessibility_rows(plan, Some("STATUS_ANNOUNCEMENTS"))
 }
 
-pub fn status_role(plan: &Plan) -> bool {
-    property_values(plan, PropId::AccessibilityRole).any(|code| names_role(plan, code, &["status"]))
+pub fn has_role(plan: &Plan, roles: &[&str]) -> bool {
+    property_values(plan, PropId::AccessibilityRole).any(|code| names_role(plan, code, roles))
 }
 
 fn appearance_none(plan: &Plan, node: &NodesRow) -> bool {

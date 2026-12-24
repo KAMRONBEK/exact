@@ -101,7 +101,7 @@ impl Drop for HttpAnswer {
 /// thread. One dropped without an answer fails its call, so that no call waits for ever.
 pub struct Answer {
     call: u64,
-    #[cfg(any(test, feature = "providers"))]
+    #[cfg(any(test, feature = "services"))]
     pub(crate) activated: bool,
     mailbox: Arc<Mailbox>,
     given: bool,
@@ -113,7 +113,7 @@ impl Answer {
         self.call
     }
 
-    #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
+    #[cfg(any(test, feature = "services"))]
     pub(crate) fn discard(mut self) {
         self.given = true;
     }
@@ -121,7 +121,7 @@ impl Answer {
     pub(crate) fn to(call: u64, mailbox: Arc<Mailbox>) -> Self {
         Self {
             call,
-            #[cfg(any(test, feature = "providers"))]
+            #[cfg(any(test, feature = "services"))]
             activated: false,
             mailbox,
             given: false,

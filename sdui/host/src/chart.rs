@@ -330,9 +330,6 @@ pub fn lower_chart(
         }
     }
 
-    // Keep scrub targets monotonically sorted by x for O(log P) lookup.
-    hit_targets.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.point_idx.cmp(&b.point_idx)));
-
     let record = Record {
         view_box: Some([0.0, 0.0, viewport_w, viewport_h]),
         align: Align::Fit(1, 1),
@@ -364,7 +361,9 @@ pub fn lower_chart(
         )
     };
 
+    // The descriptor follows series order. Each host sorts its own lookup table by position.
     let hit_targets_wire = encode_hit_targets_wire(&hit_targets);
+    hit_targets.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.point_idx.cmp(&b.point_idx)));
     let wire_b64 = encode_base64(&wire);
 
     Ok(ChartVectorLowering {
@@ -462,7 +461,7 @@ fn pie_wedge_segments(cx: f32, cy: f32, r: f32, start: f64, sweep: f64) -> Vec<S
 
 /// Compact newline-delimited UTF-8 encoding for `exact_scene::VectorHitTarget.targets`.
 pub fn encode_hit_targets_wire(targets: &[ChartHitTarget]) -> String {
-    let mut out = String::with_capacity(targets.len() * 32);
+    let mut out = String::with_capacity(targets.len() * 48);
     for (i, t) in targets.iter().enumerate() {
         if i > 0 {
             out.push('\n');
@@ -482,6 +481,7 @@ pub fn encode_hit_targets_wire(targets: &[ChartHitTarget]) -> String {
             }
         }
         out.push_str(&t.label[start..]);
+        let _ = write!(out, "|{:e}|{:e}", t.raw_x, t.raw_y);
     }
     out
 }
@@ -537,8 +537,8 @@ mod tests {
                 point_idx: 1,
                 x: 12.345,
                 y: 67.89,
-                raw_x: 1.0,
-                raw_y: 2.5,
+                raw_x: -1.125,
+                raw_y: 2.5000000000000004,
                 label: "a|b\nc\rd".into(),
             },
             ChartHitTarget {
@@ -553,7 +553,7 @@ mod tests {
         ];
         assert_eq!(
             encode_hit_targets_wire(&targets),
-            "12.35|67.89|0|1|a b c d\n100.00|200.00|2|3|clean"
+            "12.35|67.89|0|1|a b c d|-1.125e0|2.5000000000000004e0\n100.00|200.00|2|3|clean|4e0|5e0"
         );
         assert_eq!(encode_base64(b""), "");
         assert_eq!(encode_base64(b"f"), "Zg==");

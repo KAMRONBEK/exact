@@ -1393,7 +1393,7 @@ Checks the entry and imports. Omit the host to check configured hosts and
 add --strict for preview. Use --stdin with --stdin-as for editor buffers.
 
 Hosts: web, ios, macos, android, linux, windows; optional (with none, checks Contract and configured hosts).
-Target: <path>, optional. Contract file to check (default app.contract).
+Target: <path>, optional. Contract file or app folder (default app.contract).
 Arguments:
   --sdk <string>  optional. iOS SDK for dataActor.
   --profile <string>  optional. Distribution profile for dataActor.
@@ -4639,7 +4639,7 @@ Usage: exact test [host] [file]
 Defaults to app.test.contract. Reports failures, replies, checkpoints and refusals.
 
 Hosts: web; optional (with none, runs hostless).
-Target: <file>, optional. Test file or standalone component file.
+Target: <file>, optional. Test or component file, or app folder.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, spawns.
 Progress: none. Cancellation: instant.
@@ -4727,7 +4727,7 @@ Its result, when it passes:
 ```text
 exact verify: Check hostless app facts and print a receipt.
 
-Usage: exact verify [--depth <integer>] [--states <integer>] [--merge <string>] [--handle]
+Usage: exact verify [folder] [--depth <integer>] [--states <integer>] [--merge <string>] [--handle]
 
 Walks check errors, controls, reachability, URLs and reply order.
 Exhaustive walks keep every path. In app.test.contract use
@@ -4736,7 +4736,7 @@ with `times == N` or `has header "name"`. Failures replay in fresh sessions.
 Long walks return a handle.
 
 Hosts: none; it takes no host.
-Target: none.
+Target: <folder>, optional. App folder (default: the current one).
 Arguments:
   --depth <integer>  optional. Inputs after an open, at most (default 6).
   --states <integer>  optional. States visited, at most (default 400).

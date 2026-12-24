@@ -139,6 +139,7 @@ final class Snapshot {
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   func node(_ id: Int64) -> ExactSceneNode? { UInt32(exactly: id).flatMap { nodes[$0] } }
   func parent<T>(_ id: T) -> Int64 { -1 }
+  func displayNone(_ id: UInt32) -> Bool { false }
   func text(_ id: UInt32) -> String { texts[id] ?? "" }
   func font(_ id: UInt32) -> Float? { fonts[id] }
   func inert(_ id: UInt32) -> Bool { inertIds.contains(id) }

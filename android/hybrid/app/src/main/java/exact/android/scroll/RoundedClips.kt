@@ -36,8 +36,8 @@ private inline fun SceneState.clipEdges(
     r.outerRadii(n)
     val inset = n.borderLeft > 0f || n.borderTop > 0f || n.borderRight > 0f || n.borderBottom > 0f
     if (inset) insetRadii(r, n.shownWidth, h, n.borderTop, n.borderRight, n.borderBottom, n.borderLeft)
-    val outer = inset && !radiiFit(r, n.clipW, n.clipH)
-    visit(n.clipX, n.clipY, n.clipW, n.clipH, r)
+    val outer = inset && !radiiFit(r, n.shownClipW, n.shownClipH)
+    visit(n.clipX, n.clipY, n.shownClipW, n.shownClipH, r)
     if (outer) {
         r.outerRadii(n)
         visit(0f, 0f, n.shownWidth, h, r)
@@ -90,7 +90,7 @@ internal class ClipMatrix(parent: Matrix) : Matrix(parent) {
             val parent = clip ?: return
             clip = parent.intersectPath(density) {
                 if (n.isScrollable) addRect(0f, 0f, n.shownWidth, h, Path.Direction.CW)
-                else addRect(n.clipX, n.clipY, n.clipX + n.clipW, n.clipY + n.clipH, Path.Direction.CW)
+                else addRect(n.clipX, n.clipY, n.clipX + n.shownClipW, n.clipY + n.shownClipH, Path.Direction.CW)
             }
             return
         }

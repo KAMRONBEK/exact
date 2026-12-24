@@ -417,7 +417,7 @@ component Row
 }
 
 #[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
-fn uikit_list(source: &str, height: i32) -> (Session, SlotId) {
+pub(super) fn uikit_list(source: &str, height: i32) -> (Session, SlotId) {
     let plan = contract::compile(source).unwrap();
     let s = crate::boot_selected(
         &plan,
@@ -560,6 +560,8 @@ fn uikit_keeps_mounted_cards_for_the_return_from_either_edge() {
         "reachend=replace",
         "scrollFollowEnd=true",
     ] {
+        // A taller card would wait for the next one to enter.
+        let source = source.replace("height=72", "height=30");
         let (mut s, id) = uikit_list(
             &source.replace("listStyle", &format!("{option} listStyle")),
             96,
@@ -567,14 +569,14 @@ fn uikit_keeps_mounted_cards_for_the_return_from_either_edge() {
         for at in [0., 36., 0.] {
             settle(&mut s, id, at);
         }
-        assert_eq!(mounted_rows(&s, id), [0, 1, 2], "{option}");
+        assert_eq!(mounted_rows(&s, id), [0, 1, 2, 3, 4, 5, 6], "{option}");
     }
     for (edge, direction, first) in [(0., 1., 0), (768., -1., 8)] {
         let (mut s, id) = uikit_list(source, 96);
         settle(&mut s, id, edge);
         assert_eq!(mounted_rows(&s, id).len(), 3, "no extra cards on opening");
         let quiet = s.window_quiet_interval(id).unwrap();
-        let back = edge + direction * 36.;
+        let back = edge + direction * 30.;
         settle(&mut s, id, back);
         assert_eq!(mounted_rows(&s, id), (first..first + 4).collect::<Vec<_>>());
         let slots = |s: &Session| {
@@ -622,11 +624,8 @@ fn uikit_crossing_a_tall_card_keeps_the_previous_card_for_the_next_report() {
     }
     assert_eq!(mounted_rows(&s, id), [0, 1, 2, 3]);
     let card = s.target("card-2").unwrap();
-    // A series of 80-point steps can stay quiet for more than three viewports.
-    assert!(s.window_quiet_interval(id).unwrap().1 >= 5520.);
-    for i in 1..=43 {
-        assert!(s.move_quiet_window(id, 2080. + f64::from(i * 80)));
-    }
+    // The rest of the last card is no quiet distance.
+    assert_eq!(s.window_quiet_interval(id).unwrap().1, 2360.);
     settle(&mut s, id, 5600.);
     assert_eq!(mounted_rows(&s, id), [2, 3]);
     assert!(s.window_quiet_interval(id).is_none());

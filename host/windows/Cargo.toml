@@ -79,6 +79,39 @@ local-form = ["fields", "loopback", "display/loopback-post"]
 loopback = ["display/loopback", "dep:serde_json"]
 reads = ["display/web-reads", "dep:exact-linux-api"]
 web-pictures = ["reads", "picture-preview"]
+# Run the native modules that an app's own program links. A provider can call
+# these parts of `windows-sys` (LLP 1271.008).
+modules = [
+    "display/services",
+    "windows-sys/Win32_Graphics_Dwm",
+    "windows-sys/Win32_Globalization",
+    "windows-sys/Win32_Media_Audio",
+    "windows-sys/Win32_Media_Multimedia",
+    "windows-sys/Win32_NetworkManagement_IpHelper",
+    "windows-sys/Win32_Networking_WinSock",
+    "windows-sys/Win32_Security_Credentials",
+    "windows-sys/Win32_Security_Cryptography",
+    "windows-sys/Win32_Storage_FileSystem",
+    "windows-sys/Win32_System_Com",
+    "windows-sys/Win32_System_Console",
+    "windows-sys/Win32_System_DataExchange",
+    "windows-sys/Win32_System_Diagnostics_ToolHelp",
+    "windows-sys/Win32_System_Environment",
+    "windows-sys/Win32_System_IO",
+    "windows-sys/Win32_System_Memory",
+    "windows-sys/Win32_System_Pipes",
+    "windows-sys/Win32_System_Power",
+    "windows-sys/Win32_System_ProcessStatus",
+    "windows-sys/Win32_System_Registry",
+    "windows-sys/Win32_System_RemoteDesktop",
+    "windows-sys/Win32_System_SystemInformation",
+    "windows-sys/Win32_System_Time",
+    "windows-sys/Win32_System_Variant",
+    "windows-sys/Win32_UI_Accessibility",
+    "windows-sys/Win32_UI_Controls",
+    "windows-sys/Win32_UI_Input",
+    "windows-sys/Win32_UI_Shell",
+]
 # The date, zone and locale (LLP 1271.004 D2).
 place = ["display/place", "windows/Globalization", "windows/Foundation_Collections", "windows/System_UserProfile", "windows-sys/Win32_System_SystemInformation", "windows-sys/Win32_System_Time"]
 # Give the embedding the app's writes, sample rows and saved values to store.

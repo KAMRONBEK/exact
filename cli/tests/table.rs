@@ -33,6 +33,8 @@ mod video;
 #[cfg(unix)]
 #[path = "table/web_tests.rs"]
 mod web_tests;
+#[path = "table/windows.rs"]
+mod windows;
 
 use exact_cli::table::{BUDGET, OPERATIONS};
 use exact_op::{Envelope, Verdict};

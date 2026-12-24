@@ -2,21 +2,44 @@ import AppKit
 import Foundation
 
 let macAccessory = false
+let macosHasHiddenTitle = true
+let macosHasWindowBackground = true
 let macosUsesOrigin = false
 let macosHasMultiWindow = false
 let macOpensStore = false
 let readsWindowContent = false
 let readsScreen = false
 let readsNativeChain = false
+let readsScreenReader = false
 
-private enum FirstLaunch: ExactLaunchPart {
+private enum FirstLaunch: ExactLaunchDefaults, ExactQuitDelay {
+  static func registrationDefaults() -> [String: Any] {
+    precondition(NSApp == nil)
+    return ["ExactLaunchProbe": 5]
+  }
+
+  static func quitDelay() -> TimeInterval {
+    let args = ProcessInfo.processInfo.arguments
+    precondition(!args.contains("--cancel-quit"))
+    guard args.contains("--pending-save") else { return 0 }
+    let save = Timer(timeInterval: 0, repeats: false) { _ in print("saved") }
+    RunLoop.main.add(save, forMode: .modalPanel)
+    return 0.05
+  }
+
   static func launch() throws -> () -> Void {
+    precondition(UserDefaults.standard.integer(forKey: "ExactLaunchProbe") == 7)
     print("launch1.start")
     return { print("launch1.stop") }
   }
 }
 
-private enum SecondLaunch: ExactLaunchPart {
+private enum SecondLaunch: ExactLaunchDefaults {
+  static func registrationDefaults() -> [String: Any] {
+    precondition(NSApp == nil && UserDefaults.standard.integer(forKey: "ExactLaunchProbe") == 5)
+    return ["ExactLaunchProbe": 7]
+  }
+
   static func launch() throws -> () -> Void {
     print("launch2.start")
     if ProcessInfo.processInfo.arguments.contains("--fail-launch2") {
@@ -67,7 +90,19 @@ func macMenuTitle(_ name: String) -> String { name }
 func macAppMenuTitle(_ verb: String) -> String { verb }
 @MainActor func addMacPlainPaste(to menu: NSMenu) {}
 @MainActor func closeMacUpdates(_ app: ExactMacAppDelegate) {}
-@MainActor func reviewMacQuit() -> NSApplication.TerminateReply { .terminateNow }
+@MainActor func reviewMacQuit(_ completion: @escaping @MainActor (Bool) -> Void)
+  -> NSApplication.TerminateReply
+{
+  let args = ProcessInfo.processInfo.arguments
+  let cancel = args.contains("--cancel-quit")
+  guard cancel || args.contains("--review-quit") else { return .terminateNow }
+  let review = Timer(timeInterval: 0, repeats: false) { _ in
+    if !cancel { print("approved") }
+    MainActor.assumeIsolated { completion(!cancel) }
+  }
+  RunLoop.main.add(review, forMode: .modalPanel)
+  return .terminateLater
+}
 @MainActor func clearMacReopen(_ window: ExactWindow) {}
 @MainActor func registerAppWindow(
   _ app: ExactMacAppDelegate, _ win: ExactWindow, sessionId: UInt64 = 1
@@ -96,22 +131,12 @@ func loadBundledPlan(_ data: NSData) -> NSData? {
   _ raw: UnsafeMutableRawPointer, _ width: Float, _ height: Float, _ font: Float,
   _ insets: ExactSafeAreaInsets, _ hasContent: Bool, _ content: ExactSafeAreaInsets,
   _ hasScreen: Bool, _ screen: ExactSafeAreaInsets, _ frames: UnsafePointer<ExactWindowFrames>?,
-  _ hasScheme: Bool, _ dark: Bool
+  _ hasScheme: Bool, _ dark: Bool, _ hasReader: Bool, _ reader: Bool
 ) -> Int32 {
   precondition(hasScheme)
   let view = Unmanaged<SessionView>.fromOpaque(raw).takeUnretainedValue()
   view.schemes.append(dark)
   return 1
-}
-
-private func resolvedLuminance(_ color: NSColor, under appearance: NSAppearance) -> CGFloat {
-  var value: CGFloat = -1
-  appearance.performAsCurrentDrawingAppearance {
-    if let srgb = color.usingColorSpace(.sRGB) {
-      value = (srgb.redComponent + srgb.greenComponent + srgb.blueComponent) / 3.0
-    }
-  }
-  return value
 }
 
 final class SessionView: NSView {
@@ -156,6 +181,8 @@ final class SessionView: NSView {
     DispatchQueue.main.async {
       guard let win = self.window else { fatalError("missing window") }
       win.layoutIfNeeded()
+      precondition(
+        win.contentLayoutRect.size == ExactWindow.openingRect.size, "\(win.contentLayoutRect)")
       precondition(self.schemes == [dark], "redundant reports \(self.schemes)")
       self.checkAppearance(win, dark)
       for next in [!dark, dark] {
@@ -163,16 +190,34 @@ final class SessionView: NSView {
         self.appearance = win.appearance
         self.checkAppearance(win, next)
       }
+      alarm(10)
       NSApp.terminate(nil)
+      precondition(args.contains("--cancel-quit") && self.window === win)
+      print("cancelled")
+      exit(EXIT_SUCCESS)
     }
   }
 
   private func checkAppearance(_ win: NSWindow, _ dark: Bool) {
     precondition(
       effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == (dark ? .darkAqua : .aqua))
-    precondition(win.backgroundColor == .windowBackgroundColor)
-    let lum = resolvedLuminance(win.backgroundColor, under: win.effectiveAppearance)
-    precondition(dark ? (0..<0.35).contains(lum) : lum > 0.75, "background \(lum), dark=\(dark)")
+    win.effectiveAppearance.performAsCurrentDrawingAppearance {
+      guard let rgb = win.backgroundColor.usingColorSpace(.sRGB) else { fatalError("missing RGB") }
+      let args = ProcessInfo.processInfo.arguments
+      if args.contains("--custom-window") {
+        precondition(win.titleVisibility == .hidden && win.titlebarAppearsTransparent)
+        precondition(win.toolbar?.items.isEmpty == true)
+        precondition(win.toolbarStyle == (args.contains("--compact") ? .unifiedCompact : .unified))
+        let bytes = [rgb.redComponent, rgb.greenComponent, rgb.blueComponent, rgb.alphaComponent]
+          .map { Int(($0 * 255).rounded()) }
+        precondition(bytes == (dark ? [15, 23, 42, 255] : [248, 250, 252, 255]))
+        return
+      }
+      precondition(win.titleVisibility == .visible && win.toolbar == nil)
+      precondition(win.backgroundColor == .windowBackgroundColor)
+      let lum = (rgb.redComponent + rgb.greenComponent + rgb.blueComponent) / 3.0
+      precondition(dark ? (0..<0.35).contains(lum) : lum > 0.75, "background \(lum), dark=\(dark)")
+    }
   }
 
   func teardownForTermination() {

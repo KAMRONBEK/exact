@@ -229,10 +229,12 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         .filter(|_| plain && !any_style(&row, &edges) && !any_style(&row, &other));
     allows(node, OverflowY, &["auto", "scroll"]).then_some(())?;
     let port = style(node, Height).and_then(fixed_pixels);
-    let capped = !allows(node, MaxHeight, &["none"]);
-    let flex_port = (style(node, FlexGrow).and_then(positive).is_some() || capped)
+    let content = ["none", "auto", "min-content", "max-content", "fit-content"];
+    // The page measures a height it cannot know here.
+    let bounded = !allows(node, Height, &content) || !allows(node, MaxHeight, &content);
+    let flex_port = style(node, FlexGrow).and_then(positive).is_some()
         && matches!(style(node, MinHeight), Some(Value::Number(0.0)));
-    let document = port.is_none() && !flex_port;
+    let document = !bounded && !flex_port;
     // Document ports already account for padding via the rail bounding rect.
     let padded = !document && has_style(node, PaddingTop);
     if document {
@@ -252,8 +254,6 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
                     .all(|s| allows(&owner, s, &["auto", "none"])))
             .then_some(())?;
         }
-    } else if has_style(node, Height) && port.is_none() {
-        return None;
     }
     let keep = first_prop(plan, node, PropId::KeepMounted).map(|b| b.expr);
     let (pitch, estimate) = match fixed {

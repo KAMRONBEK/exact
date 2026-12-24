@@ -128,7 +128,7 @@ final class SceneScroll: SceneScrollBase {
   }
 #endif
 
-final class SceneControl: SceneControlBase {
+class SceneControl: SceneControlBase {
   override func traitCollectionDidChange(_ previous: UITraitCollection?) {
     super.traitCollectionDidChange(previous)
     refreshGradientForTraits(self as UIView)

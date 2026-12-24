@@ -1104,9 +1104,20 @@ fn appkit_wheel_events_require_native_rows_in_products() {
 
 #[test]
 fn android_controls_cannot_present_motion_on_an_overlay() {
-    for (node, leaf) in [("view", true), (r#"input aria-label="Title""#, false)] {
+    let panel = ":\n      input aria-label=\"Title\"";
+    for (node, content, turns, moves) in [
+        ("view", "", true, true),
+        ("view", panel, false, true),
+        (r#"input aria-label="Title""#, "", false, false),
+        (r#"scroll height=40"#, panel, false, false),
+        (r#"view height=40 overflow="hidden""#, panel, false, true),
+        (r#"view height=40 overflow-y="auto""#, panel, false, false),
+        (r#"view width=40 overflow-x="scroll""#, panel, false, false),
+        (r#"dialog id="d""#, panel, false, false),
+        (r#"view id="m" popover="auto""#, panel, false, false),
+    ] {
         let plan = contract::compile(&format!(
-            "component App:\n  view:\n    {node} rotate=\"30deg\" -exact-layout-transition=\"1s linear\"\n"
+            "component App:\n  view:\n    {node} rotate=\"30deg\" -exact-layout-transition=\"1s linear\"{content}\n"
         ))
         .unwrap();
         for controls in [0, CONTROLS] {
@@ -1115,15 +1126,15 @@ fn android_controls_cannot_present_motion_on_an_overlay() {
             let report = links
                 .admit_on(AdmissionHost::AndroidCanvas, &plan, |_, _| {})
                 .unwrap();
-            for key in [
-                "value.style.rotate",
-                "value.style.rotate_axis",
-                "value.style.layout_transition",
+            for (key, plays) in [
+                ("value.style.rotate", turns),
+                ("value.style.rotate_axis", turns),
+                ("value.style.layout_transition", moves),
             ] {
                 assert_eq!(
                     report.missing.contains_key(key),
-                    !leaf,
-                    "{node} {controls} {key}"
+                    !plays,
+                    "{node} {content} {controls} {key}"
                 );
             }
         }

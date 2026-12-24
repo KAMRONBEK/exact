@@ -215,6 +215,16 @@ test "The meal loads":
   expect fetch "https://api.example.com/" times == 1
 ```
 
+If the app reads its server's address from a setting that `app.json` lists in `env`, start the address in a test with that setting too. It means what it means in the app's [`url` line](contract.md#declare-http-sources), so the test keeps working when the setting changes. An undeclared name is refused.
+
+```contract-test
+test "The menu cannot load":
+  fail fetch "{env:API_BASE_URL}/menu" times 1
+  tap "open-menu"
+  expect request GET "{env:API_BASE_URL}/menu"
+  expect text "menu-error" == "Could not load the menu"
+```
+
 Each launch, reload or user input starts a new batch of HTTP requests. `expect request` and `expect no requests` read and clear that batch, including requests a fixture answered.
 
 While any `answer fetch` rule is active, every request needs a matching `answer fetch` or `fail fetch`. A missing reply fails the test and names the method and URL. To inspect requests without answering them, leave out the replies. Use `pass fetch "prefix"` to clear all rules at that prefix.
@@ -338,6 +348,8 @@ exact test failure.test.contract
 2 tests, 0 failed
 ```
 
+From another directory, name the app's folder: `exact test apps/counter`. `exact check` and `exact verify` take a folder the same way.
+
 When a step fails, `exact test` reports the test name, what it found and the step's file, line and column. The command exits with status 1.
 
 ```text
@@ -345,6 +357,8 @@ error[verify.false] finding: A fact the app does not hold
   Add one raises the count: expected text "count" to be "2", got Some("3")
   at        app.test.contract:7:3 (bytes 168..174)
 ```
+
+If a step names a test ID that no element on screen has, the message says why. It suggests the nearest test ID in the source for a misspelt one. For one the source has, it says that the element is not on screen at that step, so look for the state or reply that shows it.
 
 Add `--json` for each test's inputs, failures, injected replies and checkpoint. The [command reference](../../@main/cli/REFERENCE.md#test) has the full result schema.
 
@@ -398,6 +412,8 @@ Each case rebuilds the site and starts a browser. On a shared Mac, the release C
 Each claim is `held`, `false` or `unknown`. The verdict is `verified (hostless)` only when no claim is false and none is unknown. An unknown claim names what would decide it, and a false one carries a counterexample: the inputs from launch and a failing test you can add to `app.test.contract`. Either one makes the command exit with status 1.
 
 `exact verify` also reports a claim for each test in `app.test.contract`. Each test starts in a fresh session with request counts at zero. It runs the same steps and fixtures as `exact test`, even when the walk has a lower depth limit. A test that needs a host is `unknown`.
+
+Each run compiles the app again with the settings of the command you run: its environment first, then `.env.local` and `.env`. You can change a setting without closing the session.
 
 The walk stops at 6 inputs after an open and 400 states. Change those bounds with `--depth` and `--states`. A long walk can return a handle at once (`--handle`); take its receipt with `exact wait`.
 

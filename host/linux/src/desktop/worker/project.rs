@@ -410,7 +410,8 @@ pub(super) fn project<const MOTION: bool>(
             Kind::Field => paint::field_value(scene, companion, host.view.typed, node).to_owned(),
             _ if symbol.is_some() || photo.is_some() || graphic.is_some() => String::new(),
             Kind::Box if flags & (flag::SCROLLS | flag::EDITABLE | flag::PRESSABLE) == 0 => {
-                passive = background.is_none()
+                passive = meta.semantic_tag.as_deref() != Some("label")
+                    && background.is_none()
                     && material(palette, &meta).is_none()
                     && sticky.is_none()
                     && !parts.contains_key(&node)

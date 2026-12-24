@@ -599,16 +599,11 @@ fn open(
         }
     }
     let occurrences = || runner.view_occurrences(node.id);
-    // Form IDs are document-wide even where patch keys only distinguish siblings.
-    let qualified = || {
-        // Match the qualified paths from component factories and keyed loops.
-        let path = crate::resource::comma(
-            occurrences().filter_map(|step| crate::component_factories::qualified_step(plan, step)),
-        );
-        optional(!path.is_empty(), || format!("[{path}]"))
-    };
     let suffix = if plan.facts.variable_address {
-        escape(&qualified())
+        escape(&crate::component_factories::qualified_path(
+            plan,
+            occurrences(),
+        ))
     } else if *resource_keys {
         escape(&crate::resource::row_suffix(
             plan,
@@ -842,7 +837,8 @@ fn open(
         let tuple = crate::mode::words(plan, runner.view_tuple_at(node.id)).join(" ");
         attrs.push_str(&format!(" data-exact-mode=\"{}\"", escape(&tuple)));
     }
-    nodes::input_attributes(plan, site, tag, |name, value| {
+    let role = node.props.str(PropId::AccessibilityRole);
+    nodes::input_attributes(plan, site, tag, role, |name, value| {
         attrs.push_str(&format!(r#" {name}="{value}""#));
     });
     if census.control_paint.contains_key(&(site.0 as usize)) {
@@ -1171,7 +1167,7 @@ fn open(
             live_key('g')
         ));
     }
-    let login = submit::cold(plan, site, census, qualified, &mut attrs);
+    let login = submit::cold(plan, site, census, occurrences, &mut attrs);
     page.cold.login |= !*live && login.is_some() && census.embed.is_none();
     if form {
         if enabled && !crate::control::admission::outside(plan) {

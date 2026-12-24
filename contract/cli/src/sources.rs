@@ -19,6 +19,8 @@ pub(crate) use preflight::{
 pub(crate) mod packages;
 mod refused;
 mod settings;
+pub use settings::environment_settings;
+pub(crate) use settings::resolve_test_addresses;
 mod static_data;
 pub(crate) use static_data::check_text_inputs;
 mod tail;

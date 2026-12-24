@@ -158,6 +158,13 @@ An acknowledged event can enqueue another delivery. Keep both turns covered
 by the same five second limit. The module fixture checks the label sent by
 a factory and refuses events from removed views without adding a delay.
 
+Before creating the application, register the fallback preferences of each
+`ExactLaunchDefaults` part in manifest order. Stored preferences take precedence.
+After document review approves quitting, keep sessions alive for the longest
+finite positive delay requested by a started `ExactQuitDelay` part, up to one
+second. Reply to AppKit from its modal run loop so a quit on the main queue
+can complete.
+
 Launch parts belong to the application delegate. Start them once on the main actor
 after installing the SIGTERM handler and before building menus or reading the plan.
 This lets helpers run while the host prepares the window. If a part throws or the host
@@ -1595,6 +1602,26 @@ In `cold_boot::shared_windows_open_with_their_own_safe_area`, open the primary w
 
 Select this observer for a local or window read of the safe area or any of its five layout regions (LLP 1263.000 D2). A region can depend on the safe area even when the style has no explicit safe-area read. Select the observer for any safe edge of `exactViewport()` even without a fit or style declaration. Check fixed-size changes with `mail::viewport_edges_without_fit_or_style_reads`. A window can have additional insets at a fixed size with its ordinary title bar. Leave the window style alone unless the fit requests cover. Inspect the style expression’s string operands, including conditional branches. Text labels and keyboard-only reads do not select the observer. A name supplied entirely at runtime requires an explicit fit to select reporting. Check selection in `inset_reads_select_appkit_samples_without_changing_window_style` and vary the insets in both `header_search` window tests.
 
+A read of `exactViewport().screenReader` selects the window preference report,
+so an account collection refuses it like any other viewport read.
+Sample `NSWorkspace.isVoiceOverEnabled` before opening and observe changes at
+a fixed size. Geometry reports preserve the last known value.
+
+When VoiceOver runs, compare visible text in live regions after each accepted
+revision. A new region establishes a baseline, except that an alert inserted
+after the first sample speaks immediately. Use high priority for alerts and
+medium priority for a status. Explicit `aria-live` takes precedence.
+Speak an alert or a status as a whole and, in any other region, only the
+texts that are new or changed, as on Linux. Removed text is silent. So is
+text in a closed dialog; it counts as new when the dialog opens, which need
+not publish a revision. A region that a route covers or its author hides starts
+again from a baseline when it shows. Changes behind a modal dialog speak when
+it closes, so a form in a dialog can report its result on the page.
+Keep each window's history separate and discard it when VoiceOver is off.
+The live region checks cover text inside a group, reading order, hidden
+content, lines added to a region, closed and modal dialogs and reuse of a node
+number.
+
 A read of `exactViewport().prefersColorScheme` alone selects viewport reports. Observe
 `NSApp.effectiveAppearance` before opening and on changes, even at a fixed size
 (LLP 1069.000 D1). Window and view overrides affect painting only. While
@@ -2385,6 +2412,26 @@ At the minimum frame it checks for 820 by 540 points of content with and
 without a title bar and after reopening Settings.
 `mail::list_windows_on_appkit` and `mail::list_windows_on_main` check page
 names, navigation of an existing window and sign-out on both engine paths.
+
+For a window with a custom title bar, set `host.macos.window.hiddenTitle` to
+true. The main and named windows open with a hidden title and an empty unified
+toolbar so the window buttons keep their position when the scene appears.
+Restore the requested content size after attaching the toolbar. AppKit can
+otherwise add the old title bar's height to the content. Store a named
+window's frame with a plain title bar. On reopening, recover the content
+size and top edge with the current toolbar. Keep the title bar transparent
+when the page leaves cover mode. When the last toolbar action goes away,
+leave the empty toolbar in place.
+
+`menus::hidden_title_survives_reopening_and_toolbar_changes` checks two
+reopenings with and without cover, then removes the last toolbar item and
+checks all three window buttons in both toolbar styles.
+
+Set `host.macos.window.background` to a pair of `light` and `dark` colors in
+`#rrggbb` form to match the page before the first scene. The default is the
+system window background. Both choices follow changes in appearance. Select
+the two options independently at build time. The shared development host
+reads both from the installed bundle.
 
 Set `host.macos.window.compactToolbar` to true for AppKit’s unified compact toolbar. Document windows use the system style by default. Route sheets keep their own style.
 

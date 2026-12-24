@@ -18,7 +18,7 @@ import AppKit
     let text: ExactSceneText? = scene.row(node, .text)
     host.flushPendingFocusOut()
     let sent = host.triggerContextMenu(
-      for: node, at: host.convert(event.locationInWindow, from: nil))
+      for: node, at: host.convert(event.locationInWindow, from: nil), event)
     let menus = host.menuHostStorage as? MacMenuHost
     return text?.selectable == 2 || (sent && menus?.hasMenuRequest == true)
   }

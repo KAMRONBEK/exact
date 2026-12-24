@@ -25,5 +25,10 @@ pub(crate) fn publish(policy: &Policy, plan: &Plan, page: &mut Page) {
     let flags = crate::sanitize::escape_inline_script(&serde_json::to_string(policy).unwrap());
     let source =
         crate::routes::select_template(include_str!("shortcuts.js"), "modal-keys", modal_keys);
+    // A split route can mount the first widget after this script.
+    let widgets = plan
+        .view_nodes()
+        .any(|(_, node)| crate::press_keys::widget(plan, &node));
+    let source = crate::routes::select_template(&source, "press-keys", widgets);
     page.run_once(&format!("{{const policy={flags};{source}}}"));
 }

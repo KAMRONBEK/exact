@@ -286,7 +286,8 @@ impl<const F: usize> MutationChanges<F> {
     }
 
     /// Each unsettled send is a writer of its declared refresh targets. A
-    /// failure reconciles only targets whose last writer has gone.
+    /// failure or a cancellation reconciles only targets whose last writer
+    /// has gone.
     fn adjust_refreshes<
         const S: bool,
         const C: bool,
@@ -518,6 +519,10 @@ impl<
             result.adjust_refreshes(self, plan, index, delta, None)?;
             result.start(self, plan, index, candidate, pending)?;
         }
+        // The server may have taken a send that was in flight before this turn, so its
+        // cancellation refreshes. A send of this turn never left and only stops counting.
+        // Those stop first, so that the last cancellation finds no writer.
+        let mut cancelled = Vec::new();
         for index in assigned {
             let row = self.staged(&mut rows, index);
             // The front stays reserved while its handler runs. Clearing it
@@ -537,10 +542,18 @@ impl<
             if plan.mutations[index].mode == MutationMode::Newest {
                 let old = row.withdraw::<OWNERS>();
                 if result.opening.remove(&index).is_some() || old.is_some() {
-                    result.adjust_refreshes(self, plan, index, -1, None)?;
+                    let refreshes = plan.mutations[index].refreshes.len > 0;
+                    if refreshes && self.mutations[index].observed::<OWNERS>() {
+                        cancelled.push(index);
+                    } else {
+                        result.adjust_refreshes(self, plan, index, -1, None)?;
+                    }
                 }
                 result.drops.extend(old);
             }
+        }
+        for index in cancelled {
+            result.adjust_refreshes(self, plan, index, -1, Some(false))?;
         }
         result.rows = rows;
         Ok(result)

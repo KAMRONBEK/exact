@@ -404,6 +404,82 @@ internal fun testTranslucentLayers() {
     check(bounds(KIND_BOX, 900f, 2) == listOf(-64f, -64f, 112f, 964f)) { "at most 32 dp" }
 }
 
+/** The content of a panel that closes stays in view and in reach up to the edge shown. */
+internal fun testClosingPanel() {
+    val scene = SceneState()
+    scene.roots = intArrayOf(1)
+    scene.nodes[1] = SceneNode(1).apply { width = 200f; height = 400f; children = intArrayOf(2) }
+    val panel = SceneNode(2).apply {
+        parentId = 1; y = 100f; width = 200f
+        borderTop = 1f; borderRight = 1f; borderBottom = 1f; borderLeft = 1f
+        clipEnabled = true; clipX = 1f; clipY = 1f; clipW = 198f
+        children = intArrayOf(3, 4, 5, 6)
+    }
+    fun child(id: Int, kind: Int, top: Float, tall: Float) = SceneNode(id).apply {
+        parentId = 2; this.kind = kind; y = top; width = 200f; height = tall
+    }
+    val button = child(3, KIND_BOX, 10f, 30f).apply { flags = FLAG_PRESSABLE; label = "Close" }
+    val map = child(4, KIND_NATIVE_VIEW, 40f, 40f)
+    val clip = child(5, KIND_VIDEO, 40f, 40f)
+    val field = child(6, KIND_FIELD, 40f, 40f)
+    for (node in listOf(panel, button, map, clip, field)) scene.nodes[node.id] = node
+
+    // A recording of the panel would show its last clip for the whole transition.
+    scene.rebuildGestureAncestors()
+    check(2 !in scene.gestureAncestors)
+    scene.layoutMotion.read(panel, ByteBuffer.allocate(24), true)
+    scene.rebuildGestureAncestors()
+    check(scene.gestureAncestors.containsAll(listOf(1, 2)))
+    // Nothing is recorded for a leaf, and it is skipped while it is out of view.
+    scene.layoutMotion.read(button, ByteBuffer.allocate(24), true)
+    scene.rebuildGestureAncestors()
+    check(3 !in scene.gestureAncestors && button.canCull(scene, null))
+
+    val primitives = CanvasPrimitives(
+        1f, TextMeasurer(1f), ExactVectorRenderer(Resources.getSystem().assets), ExactThemeState(),
+    )
+    fun painted(): List<Float> {
+        var edge = emptyList<Float>()
+        val canvas = object : Canvas() {
+            override fun clipRect(left: Float, top: Float, right: Float, bottom: Float): Boolean {
+                edge = listOf(right, bottom)
+                return true
+            }
+        }
+        primitives.clipChildren(canvas, panel, panel.shownWidth, panel.shownHeight, hasRadius = false)
+        return edge
+    }
+    fun tap(y: Float) = hitTestScene(scene, 0, { null }, 50f, y).pressableId
+    fun explore(y: Float) = CanvasAccessibility.hitVirtualAt(scene, 50f, y, 200f, 400f)
+    fun map() = projectNativeViewGeometryCore(scene, map, transformFor = { null })
+    fun video() = ExactVideoHost.projectVideoGeometry(scene, clip)
+    val place = FieldPlacement()
+    fun edited() = place.resolve(scene, field, 0, 1f) && place.bottom > place.top
+    fun settled(moment: String) {
+        check(tap(101f) == 0 && tap(120f) == 0 && explore(120f) != 3) { "$moment: the closed panel takes no touch" }
+        check(painted()[1] == 1f && map() == null && video() == null && !edited()) { "$moment: the closed panel is empty" }
+    }
+    settled("before")
+    // The box is still 62 tall and 20 above its place, so its content ends at 141.
+    panel.layoutSample = doubleArrayOf(0.0, 80.0, 200.0, 62.0)
+    check(tap(95f) == 3 && tap(119f) == 3 && tap(85f) == 0)
+    check(explore(95f) == 3 && explore(85f) != 3)
+    check(painted() == listOf(199f, 61f)) { "the canvas clips at the edge shown" }
+    val shown = checkNotNull(map())
+    requireHybridEquals(120f, shown.topDp, "the native view moves with the panel")
+    requireHybridEquals(21f, shown.localClipBottomDp, "and ends at the edge shown")
+    val playing = checkNotNull(video())
+    check(playing.topDp == 120f && playing.localClipBottomDp == 21f) { "the video follows the panel" }
+    check(edited() && place.y == 120f && place.bottom == 21f) { "the editor follows the panel" }
+    panel.layoutSample = doubleArrayOf(0.0, 80.0, 200.0, 22.0)
+    check(tap(95f) == 3 && tap(105f) == 0 && explore(95f) == 3 && explore(105f) != 3)
+    check(map() == null && video() == null && !edited()) { "the edge has passed the overlays" }
+    panel.layoutSample = doubleArrayOf(0.0, 80.0, 120.0, 62.0)
+    check(painted() == listOf(119f, 61f)) { "a panel that narrows clips at its right edge" }
+    panel.layoutSample = null
+    settled("after")
+}
+
 internal fun testNativeViewAndVideoGeometryProjectionParity() {
     fun buildScene(leafKind: Int): SceneState {
         val s = SceneState()

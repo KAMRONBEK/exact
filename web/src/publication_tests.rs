@@ -4,6 +4,7 @@ fn appending_tab_keys_does_not_double_a_large_document() {
     let mut html = vec![b'x'; size];
     let script = crate::tab_keys::Script {
         keys: Some(crate::tab_keys::Keys::Tabs),
+        press: false,
         menu: false,
         fieldset: false,
     };
@@ -871,6 +872,105 @@ fn only_a_markdown_move_command_selects_the_block_editor() {
     assert!(!moves.contains(&editor));
     assert!(moves.contains("move_block"));
     assert!(!moves.contains("fieldCommand"));
+}
+
+#[test]
+fn an_embed_carries_the_state_that_its_visits_keep() {
+    let (_dir, mut request) = crate::regressions_tests::fixture(
+        r#"routes nav
+  home "/" Page
+  far "/far" Page
+  notfound Page
+component App
+  provide
+    open = open
+  action open
+    nav = push(nav, path("far"))
+  view
+    column
+      outlet
+component Page
+  inject
+    open: action
+  state count = 0
+  action add
+    count = count + 1
+  view
+    column
+      button "Open" press=open
+      button count.toString() press=add
+"#,
+    );
+    for development in [false, true] {
+        request.development = development;
+        request.out = request.out.with_file_name(format!("site-{development}"));
+        let built = crate::build_embed(&request, &Default::default());
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let js = std::fs::read_to_string(request.out.join("index.js")).unwrap();
+        assert!(js.contains("keptVersion===version"), "{development}");
+        assert!(js.contains("let keptVersion=0"), "{development}");
+    }
+}
+
+/// A visit keeps one value for each of its states. A component in a slot that shows more
+/// than once has a state for each place.
+#[test]
+fn a_visit_keeps_the_state_of_a_slot_that_shows_once() {
+    let app = r#"routes nav
+  home "/" Home
+    render=build
+  far "/far" Far
+    render=build
+  notfound Miss
+    render=build
+component App
+  action open
+    nav = push(nav, path("far"))
+  action leave
+    nav = back(nav)
+  view
+    column
+      button "Open" press=open
+      button "Leave" press=leave
+      outlet
+component Frame
+  slot
+  view
+    column
+      CHILDREN
+component Counter
+  state count = 0
+  action add
+    count = count + 1
+  view
+    button count.toString() press=add
+component Home
+  view
+    column
+      Frame()
+        Counter()
+component Far
+  view
+    column
+      Frame()
+        Counter()
+component Miss
+  view
+    text "Miss"
+"#;
+    for (children, kept) in [
+        ("children", true),
+        ("row\n        children", true),
+        ("for n in [\"a\", \"b\"] key=n\n        children", false),
+        ("children\n      children", false),
+    ] {
+        let source = app.replace("CHILDREN", children);
+        let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        let page = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert_eq!(page.contains("function keptValue("), kept, "{children}");
+    }
 }
 
 #[test]

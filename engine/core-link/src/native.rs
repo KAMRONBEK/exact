@@ -1101,7 +1101,7 @@ const REFRESH_REPAIR: &str =
 pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRefusal> {
     use exact_core_plan::binding_closed_values;
     use exact_core_plan::presentation::{
-        carries, drag, may_have_gesture, scale_origin, transition_text,
+        carries, drag, may_have_gesture, scale_origin, slop_edge, transition_text,
     };
     use exact_motion::{Property, Transitions};
     use std::collections::BTreeMap;
@@ -1112,6 +1112,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         OpenTransition,
         OpenAnimation,
         BorderPattern,
+        HitSlop,
         InitialColour,
         Range,
         PullToRefresh,
@@ -1186,6 +1187,8 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             }
         } else if border_pattern(b) {
             record(Gap::BorderPattern, site);
+        } else if b.style_id().and_then(slop_edge).is_some() && !carries(p, &b) {
+            record(Gap::HitSlop, site);
         } else if super::style::invalid_initial_colour(p, &b) {
             record(Gap::InitialColour, site);
         }
@@ -1214,6 +1217,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "host.android.border-pattern".into(),
                 "Android draws dashed and dotted borders as solid lines.".into(),
                 "Use `solid` for the border style or `none` to hide the border.".into(),
+            ),
+            Gap::HitSlop => (
+                "host.android.hit-slop".into(),
+                "Android takes `-exact-hit-slop` only as fixed pixel lengths.".into(),
+                "Write each length in px, such as `-exact-hit-slop=\"8px\"`.".into(),
             ),
             Gap::InitialColour => (
                 "host.android.initial-colour".into(),

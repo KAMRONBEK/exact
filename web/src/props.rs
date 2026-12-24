@@ -1047,17 +1047,18 @@ pub(crate) fn expression_scoped(
     {
         return Ok("...{}".into());
     }
-    let value = if inert(id) {
+    let mut value = if inert(id) {
         value.to_owned()
     } else {
         retained()?
     };
+    if id == PropId::Id {
+        value = idref::field::live(plan, site, value);
+    }
     let value = value.as_str();
-    if id == PropId::AccessibilityRole && crate::grouped::part(plan, site).wrapper.is_some() {
-        match crate::plan::literal_string(plan, code) {
-            Some("listitem") => return Ok("...{}".into()),
-            None => return Ok(format!("role:(v=>v==='listitem'?null:v)({value})")),
-            _ => {}
+    if id == PropId::AccessibilityRole {
+        if let Some(role) = crate::press_keys::role_props(plan, site, code, value) {
+            return Ok(role);
         }
     }
     let mut out = expression(plan, code, id, value, tag, ns)?;
@@ -1360,7 +1361,7 @@ pub(crate) fn attribute_at(
         if shared {
             ids.references.push((resolved.clone(), source, id));
         }
-        Ok(resolved)
+        Ok(idref::field::published(plan, target, &resolved))
     };
     if is_reference(id) {
         let (name, printer) = row(id, tag, ns)?;
@@ -1404,7 +1405,7 @@ pub(crate) fn attribute_at(
                 name.to_owned()
             }
         };
-        let attr = html_attribute("id", &name);
+        let attr = html_attribute("id", &idref::field::published(plan, site, &name));
         ids.declare(plan, name, source, id);
         return Ok(attr);
     }

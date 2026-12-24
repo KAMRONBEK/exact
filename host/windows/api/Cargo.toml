@@ -6,6 +6,10 @@ version.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+# Accept an app's native modules. The ready-made programs run none (LLP 1271.008).
+modules = []
+
 [dependencies]
 exact-core-link = { path = "../../../engine/core-link", features = ["desktop"] }
 exact-core-route = { path = "../../../engine/core-route" }

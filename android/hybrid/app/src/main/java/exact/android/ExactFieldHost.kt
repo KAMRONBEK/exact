@@ -87,7 +87,7 @@ internal class ExactFieldHost(
     private val axManager = context.getSystemService(AccessibilityManager::class.java)
 
     init {
-        if (GESTURE_TRANSFORMS) canvasView?.fieldHost = this
+        if (FIELD_MOTION) canvasView?.fieldHost = this
     }
 
     internal open class ExactEditText(context: Context) : InputEditText(context) {
@@ -363,6 +363,7 @@ internal class ExactFieldHost(
             if (place(node, cv.renderRootOverride, density) != (binding != null)) return sync(cv.isDarkMode)
             if (binding != null) syncGeometry(binding, node, density)
         }
+        if (LAYOUT_MOTION && ExactPredictiveBack.ENABLED && predictiveBackFrame != null) refreshPredictiveBackTransforms()
     }
 
     private fun syncEditableIds(

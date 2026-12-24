@@ -176,7 +176,7 @@ pub fn start_replay(
 }
 
 pub fn parse(app: &Path, source: &str, mode: CompileMode) -> Result<Vec<TestDecl>, String> {
-    let tests = contract::tests(source).map_err(|error| error.to_string())?;
+    let tests = contract::app_tests(source, &entry(app)).map_err(|error| error.to_string())?;
     check_calls(&tests, app, mode, None)?;
     Ok(tests)
 }
@@ -547,11 +547,12 @@ fn authored_test_ids(app: &Path) -> Vec<String> {
     ids.into_iter().collect()
 }
 
-fn did_you_mean(target: &str, known: &[String]) -> String {
-    if let Some(id) = known
-        .iter()
-        .find(|id| *id != target && id.eq_ignore_ascii_case(target))
-    {
+/// Why a node was not found: a source names it but it is not mounted, or it is misspelt.
+fn missing_hint(target: &str, known: &[String]) -> String {
+    if known.iter().any(|id| id == target) {
+        return " (the source has it; it is not on screen at this step)".into();
+    }
+    if let Some(id) = known.iter().find(|id| id.eq_ignore_ascii_case(target)) {
         return format!(" (did you mean {id:?}?)");
     }
     let lower = target.to_ascii_lowercase();
@@ -794,7 +795,7 @@ fn run_lines(
             Step::Drag { target, span, .. } | Step::Scroll { target, span } => {
                 let kind = step.kind().to_ascii_lowercase();
                 let Some(node) = find(client, target)? else {
-                    let hint = did_you_mean(target, &known_ids);
+                    let hint = missing_hint(target, &known_ids);
                     fail(format!(
                         "the Contract test found no {kind} target {target:?}{hint}"
                     ));
@@ -962,7 +963,7 @@ fn run_lines(
             }
             Step::ExpectText { target, value, .. } => {
                 let Some(node) = find(client, target)? else {
-                    let hint = did_you_mean(target, &known_ids);
+                    let hint = missing_hint(target, &known_ids);
                     fail(format!(
                         "expected text {target:?} to be {value:?}, but no node has testId {target:?}{hint}"
                     ));
@@ -1046,7 +1047,7 @@ fn run_lines(
                 Some((fixtures, &mut *result)),
                 Some(faults),
                 has_request_assertions,
-                |target| did_you_mean(target, &known_ids),
+                |target| missing_hint(target, &known_ids),
             )?,
         }
     }

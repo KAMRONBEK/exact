@@ -3,6 +3,9 @@ component App:
   state target = ""
   state saved = ""
   state clicks = 0
+  state record = ""
+  action inspect(e: PointerEvent):
+    record = `${e.offsetX} ${e.offsetY} ${e.clientX} ${e.clientY} ${e.button} ${e.buttons} ${e.shiftKey}`
   action aim(id: string):
     target = id
     clicks = clicks + 1
@@ -25,6 +28,10 @@ component App:
         text "Book example" user-select="text" contextmenu=aim("child") testId="nested"
       column contextPopover="actions":
         text "Book example" user-select="text" contextmenu=aim("local") testId="local"
+      row gap=10:
+        text "Book example" user-select="text" contextmenu=inspect testId="inner"
+        column width=90 height=30 contextmenu=inspect testId="area"
+      text record testId="record"
       text target testId="target"
       text saved testId="saved"
       text clicks testId="clicks"

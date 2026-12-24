@@ -8,6 +8,9 @@ mod android;
 mod android_host_pack;
 #[path = "process/android_updates.rs"]
 mod android_updates;
+#[cfg(unix)]
+#[path = "process/app_folder.rs"]
+mod app_folder;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[path = "process/linux.rs"]
 mod linux;

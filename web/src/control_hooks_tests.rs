@@ -88,7 +88,17 @@ fn seeded_login_form_needs_both_roles_and_a_password_submit() {
         &fields.replace("input type", "column\n        input type"),
         true,
     );
+    let between = |field: &str| {
+        fields.replace(
+            "input type",
+            &format!("input {field} aria-label=\"Other\"\n      input type"),
+        )
+    };
+    check(&between(r#"autocomplete="organization""#), true);
     for unrelated in [
+        between(r#"type="password" autocomplete="new-password""#),
+        between(r#"autocomplete="section-other username""#),
+        fields.replace("type=\"password\"", "type=\"text\""),
         fields.replace("username", "off"),
         fields.replace("current-password", "new-password"),
         fields.replace("username", "section-other username"),

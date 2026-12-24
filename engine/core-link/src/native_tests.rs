@@ -299,6 +299,9 @@ fn android_links_refuse_missing_canvas_effects() {
         ),
         ("transition=timing", "literal"),
         (r#"border-right-style="dashed""#, "solid"),
+        (r#"-exact-hit-slop="8px 1rem""#, "in px"),
+        (r#"-exact-hit-slop="calc(4px + 4px)""#, "in px"),
+        (r#"-exact-hit-slop=(on ? "8px" : "0px")"#, "in px"),
     ] {
         let plan = contract::compile(&format!(
             r#"component App:

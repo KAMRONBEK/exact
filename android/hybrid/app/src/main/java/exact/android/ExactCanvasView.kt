@@ -134,6 +134,7 @@ class ExactCanvasView(
     private val ripple = PressRipple(rippleLayer, density)
     private var rippleNodeId = 0
     private var rippleNodeGen = 0
+    private var rippleAt: FieldPlacement? = null
     private val ax: CanvasAccessibility = CanvasAccessibility(
         this,
         scene,
@@ -143,11 +144,11 @@ class ExactCanvasView(
     )
 
     init {
-        if (GESTURE_TRANSFORMS || EXACT_NATIVE_VIEWS_ENABLED || EXACT_VIDEO_ENABLED) {
+        if (FIELD_MOTION || EXACT_NATIVE_VIEWS_ENABLED || EXACT_VIDEO_ENABLED) {
             gestures.onTransformUpdated = {
                 nativeTransformListener?.invoke()
                 videoTransformListener?.invoke()
-                if (GESTURE_TRANSFORMS && scene.editableIds.isNotEmpty()) fieldHost?.syncTransforms()
+                if (FIELD_MOTION && scene.editableIds.isNotEmpty()) fieldHost?.syncTransforms()
             }
         }
         if (MATERIAL_BACKDROPS) primitives.observeMaterialBackdrop(this, scene)
@@ -164,6 +165,10 @@ class ExactCanvasView(
     internal fun exposedAccessibilityIds(): Set<Int> = ax.exposedVirtualIds()
 
     internal fun layoutFrame() {
+        if (LAYOUT_MOTION && rippleNodeId != 0) {
+            val shown = shownRippleTarget()
+            if (shown == null || rippleAt?.sameAs(shown) != true) clearPressRipple()
+        }
         if (nativeViewsEnabled) scene.nativeViewLayoutSeq++
         gestures.onTransformUpdated?.invoke()
         invalidate()
@@ -212,6 +217,11 @@ class ExactCanvasView(
         if (rippleNodeId != 0) clearPressRipple()
         if (syncOverlays) onLocalScroll()
         ax.scrolled(node)
+    }
+
+    /** The ripple draws on a layer of its own, which does not follow its button. */
+    private fun shownRippleTarget() = scene.nodes[rippleNodeId]?.let { node ->
+        FieldPlacement().takeIf { it.resolve(scene, node, renderRootOverride, primitives.density, gestures::transformFor) }
     }
 
     private fun clearPressRipple() {
@@ -1237,6 +1247,7 @@ class ExactCanvasView(
                 ) {
                     rippleNodeId = downTargetId
                     rippleNodeGen = downTargetGen
+                    if (LAYOUT_MOTION) rippleAt = shownRippleTarget()
                     ripple.pressNode(
                         scene,
                         pressed,
