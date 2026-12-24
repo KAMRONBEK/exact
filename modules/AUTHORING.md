@@ -84,6 +84,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | --- | --- | --- | --- |
 | `camera` | iOS, macOS, web | `media.camera` | `NSCameraUsageDescription` |
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
+| [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
 | `scanner` | iOS, macOS | None for image bytes | None |
 | `speech` | iOS, macOS | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription` |
@@ -110,6 +111,41 @@ call fails or the user declines.
 Run `exact check ios` or the corresponding host check, then rebuild the
 app. Exercise the prompt and denial paths on a device with the hardware
 you plan to use.
+
+### Draw routes and areas on the web
+
+Run `exact module install maps` and `npm install --prefix modules/maps`
+from the app directory. Commit the generated lockfile. The web build
+bundles MapLibre GL JS and its styles with the view. Supply your own
+[map style](https://maplibre.org/maplibre-style-spec/) and tile sources.
+The browser needs WebGL 2 and permission to run blob workers.
+
+```contract
+use { map-view, MapCoordinate, MapPolyline, MapMarker } from "local/maps"
+
+component App:
+  derive a = MapCoordinate(latitude=10, longitude=20)
+  derive b = MapCoordinate(latitude=10.01, longitude=20.02)
+  derive line = MapPolyline(id="metro", coordinates=[a, b], color="#d42e12", width=4, zIndex=1)
+  derive price = MapMarker(id="flat", coordinate=a, label="$249")
+  view:
+    map-view styleUrl="/style.json" center=a zoomLevel=12 polylines=[line] markers=[price] width="100%" height=400
+```
+
+Serve the style at `/style.json` or change `styleUrl`. Bind `markerpress`
+to an action taking the marker ID as a string. Bind `unavailable` to
+receive one message per failed style load or rejected edit. If an edit
+leaves a route with only one point, for example, the map keeps the
+previous route and camera until you supply a valid update.
+
+The [metro example](schema/src/local/install/maps/metro.contract) toggles
+a route over a search area. Pass `polygons=[area]` with a `MapPolygon`
+that adds `fillColor` to the line fields. Supply at least two distinct
+points for a line or three for a polygon. The map closes the polygon.
+Use positive widths in CSS pixels and `#rrggbb` or `#rrggbbaa` colors.
+Higher `zIndex` paints later. Ties follow list order, polygons first.
+Each list needs unique, nonempty IDs. Keep the ID to edit an item and
+remove it from the list to hide it. Markers stay above both layers.
 
 ## Port a label scanner
 
@@ -572,18 +608,53 @@ On Windows, restage the host pack after changing the minimum.
 If a library needs a higher API than the app supports, select a compatible
 version of the library or raise the app minimum and rebuild.
 
-Choose libraries without manifest components, `uses-feature` declarations,
-native shared objects, embedded assets, consumer shrinker rules or Prefab
-files. The same manifest rules apply to the module's own
-`android/AndroidManifest.xml`. The builder reports unsupported contributions
-and missing approvals together. Each entry names the package and the
-manifest or archive path and explains how to resolve the problem.
+### Approve Android library declarations
 
-To find manifest problems before packaging, run `exact check android` or
-`exact build android --plan`. Both read the manifests of selected app-owned
-modules and of the AARs beside their Kotlin providers, and report missing
-permission approvals. Neither runs Gradle. A full build also checks the
-other archive entries and the libraries Gradle produces.
+Create `android/AndroidManifest.xml` at the app root. Copy the declarations
+you accept from the selected libraries. Match their Android attributes.
+The following example approves a service query and an optional feature,
+then removes one library’s permission request.
+
+```xml
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+          xmlns:tools="http://schemas.android.com/tools">
+  <queries>
+    <intent><action android:name="example.store.BIND"/></intent>
+  </queries>
+  <uses-feature android:name="android.hardware.wifi" android:required="false"/>
+  <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"
+                   tools:node="remove" tools:selector="example.store"/>
+</manifest>
+```
+
+A library query can name a package or an intent with one literal action.
+Inside `<application>`, copy a literal `<meta-data>` name and value or a
+private `<activity>` with a fully qualified class name, explicit
+`android:exported="false"` and no children. An activity can also specify
+`android:configChanges`, `android:launchMode` and `android:theme`.
+Only requested declarations enter the app. A module’s own manifest
+cannot approve a library or add components.
+
+A removal must match one declaration. Copies of the same AAR count once.
+Use the library manifest’s package as `tools:selector` to distinguish
+libraries. Omit the selector for a unique match in an AAR without a
+package. Required features cannot be removed.
+
+To keep an independent app permission, declare it in this file without
+the marker and approve it in `app.json` under `android.permissions`.
+Android grants the permission to the whole app, including its libraries.
+To prompt with `context.requestPermission` after removing a library’s
+request, add the same `<uses-permission>` to the calling module’s
+`modules/<slug>/android/AndroidManifest.xml` and call from a `present`
+operation.
+
+Run `exact check android` or `exact build android --plan` to check selected
+module manifests and adjacent AARs. Neither runs Gradle. A full build also
+checks the libraries Gradle produces and resolves any remaining removals.
+Choose libraries without exported components, providers, native shared
+objects, embedded assets, consumer shrinker rules or Prefab files.
+
+### Lock a Gradle library
 
 To use a Gradle library, keep the Kotlin adapter alongside a standalone
 `android/SDK/` project. Supply a Java library or an Android library with
@@ -600,8 +671,10 @@ gradle --write-locks --write-verification-metadata sha256 assemble dependencies 
 For an Android library use `assembleRelease` and `releaseRuntimeClasspath`.
 Review and check in the pins. Exact invokes Gradle offline on a copy of
 the selected inputs. Warm the cache or include a local Maven repository
-in the SDK. Use the host Kotlin standard library. Resolve conflicting
-versions of a shared dependency before building.
+in the SDK. Use the host Kotlin standard library. All build profiles use
+the same locked release selections. Align the versions and checksums
+of shared libraries. If two JARs define a class, keep one copy or share
+the same JAR byte for byte, as the Stocktake camera and labels providers do.
 
 ## Pin Swift dependencies
 

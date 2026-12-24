@@ -65,7 +65,7 @@ Verbs:
   symbolicate      Resolve a release fault record offline against a sidecar symbol archive.
   migrate          Inspect an Exact 2 project or migrate one Contract file.
   feedback         Capture, audit, stage, and submit Authoring Diaries v2 feedback.
-  module           Create, install or inspect app-owned native modules.
+  module           Manage app-owned native modules.
 
 Hosts: web, ios, macos, android, linux, windows, watchos, tvos. Each verb's help names the hosts it runs on.
 
@@ -1264,22 +1264,21 @@ Its result, when it passes:
 ### `module`
 
 ```text
-exact module: Create, install or inspect app-owned native modules.
+exact module: Manage app-owned native modules.
 
 Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
 `exact module new barcode` adds local/barcode to app.json and writes
 module.contract and web, iOS, Android and macOS providers in modules/barcode.
-`exact module install NAME` adds an editable Apple provider for camera, contacts,
-reminders, scanner, speech or storage. Camera runs on web and storage
-runs on Android.
+`exact module install NAME` adds camera, contacts, reminders, scanner, speech
+or storage on Apple, camera or maps on web, or storage on Android.
 `exact module inspect ios` lists public members and grants.
-Add --receipt candidate.json to export a candidate for push.
+Use --receipt FILE to export a push candidate.
 
 Hosts: none; it takes no host.
 Target: <action>, required. Use new, install or inspect.
 Arguments:
-  <name>  required. Module name for new or install, or ios, android, macos or web for inspect.
+  <name>  required. Module name, or ios, android, macos or web for inspect.
   --receipt <string>  optional. Write the candidate to a new file.
   --app <string>  optional. The app directory.
 Global flags: --json, --strict, --help.
@@ -5501,7 +5500,7 @@ Hosts: none; it takes no host.
 Target: none.
 Arguments:
   --set <path>  optional. Release set JSON.
-  --ios-build <string>  optional. Check expressions for RECORD_SHA256:EXECUTABLE.
+  --ios-build <string>  optional. Check expressions and selected styles for RECORD_SHA256:EXECUTABLE.
   --fleet-sha256 <string>  optional. Pin this digest and require all routes.
   --profile <string>  optional. Policy check only.
   --bootstrap <path>  optional. Binary delivery.json.
@@ -5589,6 +5588,20 @@ Its result, when it passes:
         "status": {
           "enum": [
             "checked",
+            "not checked"
+          ]
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
+    "ios_styles": {
+      "properties": {
+        "status": {
+          "enum": [
+            "partial",
             "not checked"
           ]
         }

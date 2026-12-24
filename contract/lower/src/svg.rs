@@ -14,6 +14,7 @@ use contract_syntax::{Attr, BinOp, Expr, File, Span, TemplatePart};
 use exact_motion::animation::LONGHANDS;
 use exact_motion::{Animation, Animations, Keyframes, Property};
 use std::cell::Cell;
+use std::collections::btree_map::Entry;
 
 /// The filter primitives and their children (LLP 1055.000 D14), each a
 /// `SvgFe` node whose `fe` prop is its tag.
@@ -360,14 +361,16 @@ impl Lowerer<'_> {
         // A keyframe takes any colour a row does (`values.rs` links them for rows).
         exact_kernel_style::style::link_wide_colors();
         for decl in &file.keyframes {
-            if self.keyframes.contains_key(&decl.name) {
+            let Entry::Vacant(entry) = self.keyframes.entry(decl.name.clone()) else {
                 errors.push(LowerError {
                     id: "lower-keyframes-duplicate",
                     message: format!("`keyframes {}` is declared twice", decl.name),
                     span: decl.span,
                 });
                 continue;
-            }
+            };
+            // Keep the name if lowering fails so uses don't report it as undeclared.
+            let properties = entry.insert(Vec::new());
             let mut css = String::new();
             let mut ok = true;
             for frame in &decl.frames {
@@ -503,7 +506,7 @@ impl Lowerer<'_> {
             match Keyframes::parse(&css) {
                 Ok(rule) => {
                     self.b.keyframes(&decl.name, &rule.css());
-                    self.keyframes.insert(decl.name.clone(), rule.properties());
+                    *properties = rule.properties();
                 }
                 Err(e) => errors.push(LowerError {
                     id: "lower-keyframes",
@@ -1200,7 +1203,7 @@ fn check_length_text(name: &str, text: &str, span: Span) -> Result<(), LowerErro
     let refuse = |value: &str| {
         err(
             "lower-svg-length",
-            format!("`{value}` on SVG `{name}` is refused (LLP 1055.000 D4): use user units (unitless), px, in, cm, mm, pt, pc or %"),
+            format!("`{value}` on SVG `{name}` is refused (LLP 1055.000 D4): use user units (unitless), px, in, cm, mm, pt, pc or %, with no space before the unit"),
             span,
         )
     };
@@ -1212,6 +1215,11 @@ fn check_length_text(name: &str, text: &str, span: Span) -> Result<(), LowerErro
         return refuse(&format!("{}()", &before[start..]));
     }
     for word in text.split(|c: char| c == ',' || c.is_ascii_whitespace()) {
+        // Apart from its number a unit is no length (CSS Values 4 §6), and draws at 0.
+        let alone = |(unit, _): &(&str, f32)| !unit.is_empty() && word.eq_ignore_ascii_case(unit);
+        if word == "%" || Length::ABSOLUTE_UNITS.iter().any(alone) {
+            return refuse(&format!(" {word}"));
+        }
         let mut fragments = word.split('\0').peekable();
         let mut after_unknown = false;
         while let Some(fragment) = fragments.next() {

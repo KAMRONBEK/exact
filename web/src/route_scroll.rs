@@ -228,14 +228,6 @@ pub(crate) fn is_scroller(plan: &Plan, site: usize, node: &exact_plan::NodesRow)
     scrolls(x.computed(y), PropId::ScrollLeft) || scrolls(y.computed(x), PropId::ScrollTop)
 }
 
-/// The first link remembers the entry it leaves. The router that comes with it reads the places
-/// of the scroll boxes, and records them there. A link that replaces that entry, at once or after
-/// a return to it, puts a page there that has places of its own.
-pub(crate) fn leave(plan: &Plan, event: &str) -> String {
-    let note = format!("const from=navigation.transition?.from,left=r._left??from;r._left=({event}.navigationType==='push'||left?.key!==from?.key)&&left;");
-    pick(!scroll_kinds(plan).is_empty(), note)
-}
-
 /// Who places the page that a first link opens. The browser goes to the part that the link names
 /// when the session has no scroll box to place.
 pub(crate) fn link_scroll(plan: &Plan, url: &str) -> String {
@@ -431,11 +423,14 @@ pub(crate) fn scroll_session(
         && plan.route_guards.is_empty()
         && crate::routes::has_navigate_handler(plan);
     let commit = select_template(commit, "tabs", crate::routes::expanded(plan));
+    let slide = plan.facts.route_options.slide;
     let source = [
         paths.as_deref().unwrap_or_default(),
         &crate::routes::session_template()?,
         r#"function routeCapture(/*startup{*/event/*}else{*//*shell-travel{*/event/*}else{*//*}shell-travel*//*}startup*/){/*startup{*/if(adoption&&event){if(!event.destination.sameDocument&&event.downloadRequest===null)adoption=event.signal;return;}/*}else{*//*}startup*/if(!published||traversing||publishing/*split-blur{*/||turn.waits?.arrival/*}else{*//*}split-blur*//*native-pop{*/||pending/*}else{*//*}native-pop*/||routeAddress()!==routeTop()[2])return;
-const node=/*shell-travel{*/routeOpener(document.activeElement,event)/*}else{*/document.activeElement/*}shell-travel*/,focus=routePath(node);"#,
+"#,
+        pick(slide, "if(slideUpdate?.arrival)return;"),
+        "const node=/*shell-travel{*/routeOpener(document.activeElement,event)/*}else{*/document.activeElement/*}shell-travel*/,focus=routePath(node);",
         &capture,
         r#"}
 function routeHeading(node=r,within=false){if(/*split-top{*/node.matches('[data-route-top=false]')||/*}else{*//*}split-top*/node.inert||node.hidden)return;within||=!!node.getAttribute('data-route-frame');if(within&&(/^h[1-6]$/i.test(node.tagName)||node.getAttribute('role')==='heading'))return routeVisible(node)?node:null;for(const child of node.children){const heading=routeHeading(child,within);if(heading)return heading;}}
@@ -451,8 +446,11 @@ function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}priv
         if retained { "/*native-pop{*/if(!target)/*}else{*//*}native-pop*/routeScrollConfirm(tabChanged,top);" } else { "" },
         // A replacement can reuse the entry key while a restore still waits.
         pick(!kinds.is_empty(), choose(task, "if(changed&&!moved)scrollCancel();", "if(changed&&!moved)routeScrollCancel();")),
+        // The slide gets its type after its own commit. A later move interrupts it.
+        pick(slide, "if(changed&&slideAnimation?.types.size)slideCancel();"),
         &commit,
-        include_str!("route-receipt.js"),
+        &select_template(include_str!("route-receipt.js"), "slide", slide),
+        pick(slide, include_str!("route-slide.js")),
     ]
     .concat();
     let simple = !private && !shell_travel && plan.route_guards.is_empty() && back_or_select(plan);

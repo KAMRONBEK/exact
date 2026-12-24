@@ -178,6 +178,18 @@ fn seeded_gradle_verifies_transitives_and_reuses_unchanged_library_builds() {
                 .count(),
             4
         );
+        let inventory = inventory(&out);
+        let records = inventory["artifacts"].as_array().unwrap();
+        for slug in ["one", "two"] {
+            let via = format!("local/{slug} -> example:Scan:1 -> example:Leaf:1");
+            let leaf = records.iter().find(|a| a["via"] == via).unwrap();
+            assert_eq!(leaf["module"], "example:Leaf");
+            assert_eq!(leaf["version"], "1");
+            assert_eq!(
+                inventory["classes"][leaf["digest"].as_str().unwrap()],
+                serde_json::json!(["vendor.Leaf"])
+            );
+        }
         assert_eq!(fs::read_to_string(dir.join("compiled")).unwrap(), expected);
         assert!(!root.join("modules/one/android/SDK/build").exists());
         assert!(!root.join("modules/one/android/SDK/.gradle").exists());
@@ -222,6 +234,42 @@ fn aar(root: &Path, owner: &str, namespace: &str, files: &str, value: &str, extr
         crate::tests::zip(&entries, false, None),
     )
     .unwrap();
+}
+
+#[test]
+fn seeded_removal_counts_each_distinct_archive_once() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let request = r#"<uses-permission xmlns:android="http://schemas.android.com/apk/res/android" android:name="example.LOCATION"/>"#;
+    fs::create_dir(root.join("android")).unwrap();
+    fs::write(root.join("android/AndroidManifest.xml"), r#"<manifest
+        xmlns:android="http://schemas.android.com/apk/res/android"
+        xmlns:tools="http://schemas.android.com/tools">
+        <uses-permission android:name="example.LOCATION" tools:node="remove" tools:selector="example.map"/>
+    </manifest>"#).unwrap();
+    aar(&root, "one", "example.map", "R.txt", "", request);
+    fs::copy(
+        root.join("modules/one/android/widgets.aar"),
+        root.join("modules/two/android/other.aar"),
+    )
+    .unwrap();
+    crate::check_manifests(&plan, &root, 29).unwrap();
+    let out = tmp.path().join("shared");
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    assert!(!fs::read_to_string(out.join("AndroidManifest.xml"))
+        .unwrap()
+        .contains("example.LOCATION"));
+    aar(&root, "one", "example.map", "R.txt", "", &request.repeat(2));
+    let error = crate::check_manifests(&plan, &root, 29).unwrap_err();
+    assert!(error.contains("matched 3 declarations"), "{error}");
+    // Two archives can contain identical manifest bytes.
+    aar(&root, "one", "example.map", "R.txt", " ", request);
+    let error = crate::check_manifests(&plan, &root, 29).unwrap_err();
+    assert!(error.contains("matched 2 declarations"), "{error}");
+    assert_eq!(
+        stage_android_native_views(&plan, &root, &tmp.path().join("ambiguous")).unwrap_err(),
+        error
+    );
 }
 
 #[test]
@@ -452,6 +500,8 @@ component App:
   view:
     column width="env(viewport-segment-width 0 0)":
       text link
+      link href="/details" target="_blank":
+        text "New order"
 "#,
     )
     .unwrap();
@@ -497,11 +547,125 @@ component App:
     assert_eq!(required, ["false"]);
 
     let expected = exact_module_schema::local::protocol_routes(&app).unwrap();
-    verify(&tree, "exact.android.ExactActivity", expected.clone()).unwrap();
-    assert!(verify(
-        &tree.replace("orders+payment", "undeclared"),
-        "exact.android.ExactActivity",
-        expected
+    let check = |xml: &str| verify(xml, "exact.android.ExactActivity", expected.clone(), true);
+    check(&tree).unwrap();
+    assert!(check(&tree.replace("orders+payment", "undeclared")).is_err());
+    assert!(check(&tree.replace("ExactDocumentActivity", "ExactActivity")).is_err());
+    assert!(
+        check(&tree.replace("exported(0x01010010)=false", "exported(0x01010010)=true")).is_err()
+    );
+}
+
+#[test]
+fn seeded_runtime_shares_identical_jars_and_refuses_a_second_class_owner() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let out = tmp.path().join("stage");
+    run(
+        &root,
+        "python3",
+        &[
+            "-I",
+            "-c",
+            r#"
+from pathlib import Path
+import zipfile
+one = Path("modules/one/android/core-3.5.3.jar")
+with zipfile.ZipFile(one, "w") as jar:
+    jar.writestr("vendor/Decoder.class", b"shared")
+    jar.writestr("vendor/Encoder.class", b"shared")
+with zipfile.ZipFile("modules/two/android/sdk.aar", "w") as aar:
+    aar.writestr("AndroidManifest.xml", "<manifest/>")
+    aar.writestr("libs/core.jar", one.read_bytes())
+with zipfile.ZipFile("modules/two/android/different.jar", "w") as jar:
+    jar.writestr("vendor/Decoder.class", b"other")
+    jar.writestr("vendor/Encoder.class", b"other")
+manifest = '''<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application><activity android:name="vendor.Missing" android:exported="false"/></application>
+</manifest>'''
+Path("android").mkdir()
+Path("android/AndroidManifest.xml").write_text(manifest)
+with zipfile.ZipFile("modules/one/android/extra.aar", "w") as aar:
+    aar.writestr("AndroidManifest.xml", manifest.replace("</manifest>",
+        '<uses-permission android:name="vendor.LOCATION"/></manifest>'))
+"#,
+        ],
+    );
+    let err = stage_android_native_views(&plan, &root, &out).unwrap_err();
+    for expected in [
+        "vendor.LOCATION",
+        "Missing Android activity vendor.Missing",
+        "duplicate Android class vendor.Decoder",
+        "duplicate Android class vendor.Encoder",
+        "local/one",
+        "core-3.5.3.jar",
+        "local/two",
+        "different.jar",
+    ] {
+        assert!(err.contains(expected), "{err}");
+    }
+    assert!(!out.exists());
+    fs::remove_file(root.join("modules/one/android/extra.aar")).unwrap();
+    fs::remove_file(root.join("modules/two/android/different.jar")).unwrap();
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    let inventory = inventory(&out);
+    let records = inventory["artifacts"].as_array().unwrap();
+    let local: Vec<_> = records.iter().filter(|a| a["module"].is_null()).collect();
+    assert_eq!(local.len(), 2);
+    let jar = &local[0]["digest"];
+    assert_eq!(local[1]["jars"]["libs/core.jar"], *jar);
+    assert_eq!(
+        inventory["classes"][jar.as_str().unwrap()],
+        serde_json::json!(["vendor.Decoder", "vendor.Encoder"])
+    );
+    assert!(out.join(format!("{}.jar", jar.as_str().unwrap())).is_file());
+}
+
+fn inventory(dir: &Path) -> serde_json::Value {
+    serde_json::from_slice(&fs::read(dir.join("ExactLibraries.json")).unwrap()).unwrap()
+}
+
+#[test]
+#[ignore = "requires the builder's KOTLIN_STDLIB"]
+fn seeded_host_kotlin_is_shared_but_cannot_be_replaced_by_a_bundled_class() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let dir = root.join("modules/one/android");
+    let out = tmp.path().join("stage");
+    fs::copy(
+        std::env::var_os("KOTLIN_STDLIB").unwrap(),
+        dir.join("runtime.jar"),
     )
-    .is_err());
+    .unwrap();
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    let inventory = inventory(&out);
+    let host = &inventory["artifacts"][0];
+    assert_eq!(host["module"], "org.jetbrains.kotlin:kotlin-stdlib");
+    assert_eq!(host["digest"], inventory["artifacts"][1]["digest"]);
+    assert!(!out
+        .join(format!("{}.jar", host["digest"].as_str().unwrap()))
+        .exists());
+
+    run(
+        &dir,
+        "python3",
+        &[
+            "-I",
+            "-c",
+            r#"
+import zipfile
+with zipfile.ZipFile("runtime.jar") as src, zipfile.ZipFile("vendor.jar", "w") as jar:
+    jar.writestr("kotlin/Unit.class", src.read("kotlin/Unit.class"))
+"#,
+        ],
+    );
+    let err = stage_android_native_views(&plan, &root, &tmp.path().join("bad")).unwrap_err();
+    for expected in [
+        "kotlin.Unit",
+        "host -> KOTLIN_STDLIB",
+        "local/one",
+        "vendor.jar",
+    ] {
+        assert!(err.contains(expected), "{err}");
+    }
 }

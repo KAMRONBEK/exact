@@ -20,7 +20,7 @@ pub(crate) fn any_instruction(plan: &Plan, mut pred: impl FnMut(Instruction) -> 
 
 // Contract inlines ordinary action calls. Inspect the resulting body once at
 // admission or mount, never while delivering a key.
-fn action_command(
+pub(crate) fn action_command(
     plan: &exact_plan::Plan,
     id: exact_plan::ActionsId,
     matches: impl Fn(&str, u64) -> bool,

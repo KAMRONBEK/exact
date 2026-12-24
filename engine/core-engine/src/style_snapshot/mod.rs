@@ -22,8 +22,8 @@ use exact_kernel_style::style_tree::{StyleNodeRef, StyleOp as Op, StyleTree};
 use exact_kernel_style::{NodeType, StyleId, StyleProps};
 type ViewId = u32;
 use exact_plan::{
-    ArmsId, BindingKind, Code, ComponentUsesId, NodesId, Opcode, Plan, RegionKind, RegionsId,
-    SlotsId, Value,
+    ArmsId, BindingKind, Code, ComponentSlotsId, ComponentUsesId, NodesId, Opcode, Plan,
+    RegionKind, RegionsId, SlotsId, Value,
 };
 use exact_plan_kernel_helpers::bridge;
 pub(crate) use helpers::row_keys_for;
@@ -52,6 +52,8 @@ pub enum SsrInstanceStep {
 pub enum SsrOccurrence<'a> {
     Component(ComponentUsesId),
     Row(RegionsId, &'a Value, usize),
+    /// The outlet that shows the children and the path to it, starting with the call.
+    Fill(ComponentSlotsId, Vec<SsrOccurrence<'a>>),
 }
 
 /// One row of a virtualized `List` node projected for SSR.
@@ -105,6 +107,12 @@ pub(super) enum FrameKind {
         id: ComponentUsesId,
         carrier_region: u32,
         props: Box<[(u32, Code, Option<Value>)]>,
+    },
+    /// A call's children run with the caller's frames. `shown` leads from the caller to the
+    /// place in the component that shows them.
+    Fill {
+        slot: ComponentSlotsId,
+        shown: SharedFrames,
     },
 }
 
@@ -541,6 +549,7 @@ impl Scope for DevScope<'_> {
                     }
                     depth = depth.checked_add(1)?;
                 }
+                FrameKind::Fill { .. } => {}
             }
         }
         region.is_none().then_some(depth)
@@ -616,6 +625,25 @@ pub struct DevStyleSnapshot {
     eval: EvalState,
 }
 
+fn frames_to_occurrences(
+    frames: &[Rc<DevFrame>],
+) -> impl DoubleEndedIterator<Item = SsrOccurrence<'_>> {
+    frames.iter().filter_map(|frame| match &frame.kind {
+        FrameKind::Row {
+            region,
+            key_value,
+            ordinal,
+            ..
+        } => Some(SsrOccurrence::Row(RegionsId(*region), key_value, *ordinal)),
+        FrameKind::ComponentUse { id, .. } => Some(SsrOccurrence::Component(*id)),
+        FrameKind::Fill { slot, shown } => Some(SsrOccurrence::Fill(
+            *slot,
+            frames_to_occurrences(shown).collect(),
+        )),
+        _ => None,
+    })
+}
+
 fn frames_to_steps(frames: &[Rc<DevFrame>]) -> Vec<SsrInstanceStep> {
     frames
         .iter()
@@ -632,7 +660,7 @@ fn frames_to_steps(frames: &[Rc<DevFrame>]) -> Vec<SsrInstanceStep> {
                 region: RegionsId(*region),
                 key: key_value.clone(),
             }),
-            FrameKind::ComponentUse { .. } => None,
+            FrameKind::ComponentUse { .. } | FrameKind::Fill { .. } => None,
         })
         .collect()
 }
@@ -744,18 +772,9 @@ impl DevStyleSnapshot {
         &self,
         view: ViewId,
     ) -> impl DoubleEndedIterator<Item = SsrOccurrence<'_>> {
-        self.site_entry(view).into_iter().flat_map(|(_, frames)| {
-            frames.iter().filter_map(|frame| match &frame.kind {
-                FrameKind::Row {
-                    region,
-                    key_value,
-                    ordinal,
-                    ..
-                } => Some(SsrOccurrence::Row(RegionsId(*region), key_value, *ordinal)),
-                FrameKind::ComponentUse { id, .. } => Some(SsrOccurrence::Component(*id)),
-                _ => None,
-            })
-        })
+        self.site_entry(view)
+            .into_iter()
+            .flat_map(|(_, frames)| frames_to_occurrences(frames))
     }
 
     /// Authored plan `NodesId` and lexical [`SsrInstanceStep`] path for a snapshot `ViewId`.

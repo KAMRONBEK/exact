@@ -66,7 +66,7 @@ Exact draws most of an Android app itself, on one canvas: boxes, text, buttons, 
 - Alerts and action sheets, and the window that holds a sheet or popover
 - Pickers that a package opens, such as the photo picker
 - Web views and video
-- Haptic feedback for gestures, predictive back, dynamic color and scroll physics
+- Haptic feedback for gestures and the `haptic` command, predictive back, dynamic color and scroll physics
 
 The canvas draws progress bars and spinners in the accent colour. Checkboxes, switches, radio buttons, selects and date and time inputs do not appear on Android yet, and `exact check android` does not report them. It refuses a slider (`input type="range"`, `input.range`): use buttons that set the value or change it by one step. Which controls Android draws next is decided by measurement on phones.
 
@@ -87,7 +87,7 @@ Give a `role="menu"` popover an `aria-label`. Android exposes the menu as a list
 `exact check android` refuses these, which other platforms accept:
 
 - `input type="file"`: Android has no document picker for it yet.
-- A `transition` that animates `translate`, `opacity` or `rotate`. Keep only the `scale` entry or omit `transition` for an immediate change.
+- A `transition` that animates `rotate`, or that animates `opacity` or `translate` on a box with a `gesture` or beside an entry Android cannot play. Remove `transform-origin` from a box that slides. See [Motion](../motion.md).
 - A `rotate` that reads its angle directly from state, rotates outside the z axis or sits on an element with children. On a painted leaf (`view`, `text`, `image` or `button` with no children), state can choose between literal angles, as in `rotate=(picked ? "90deg" : "0deg")`.
 - `-exact-layout-transition` on a container or native control. Android animates layout changes only on painted leaves.
 - `copyText` unless clipboard write access is granted in `app.json`.

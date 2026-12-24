@@ -1548,6 +1548,7 @@ dependencies = [
  "exact-module-schema",
  "exact-origin-state",
  "exact-pkg-in-app-browser",
+ "exact-pkg-media",
  "exact-pkg-notifications",
  "exact-plan",
  "exact-toolchain-api",
