@@ -207,10 +207,10 @@ test('document head follows runner depth, order, navigation and removal in Chrom
         return ['&', '&&', 'next'].map(value => {
           field.value = value;
           field.dispatchEvent(new Event('input', {bubbles: true}));
-          return [field.value, document.title, document.querySelector('[data-testid=echo]').textContent, errors.slice()];
+          return [field.value, document.title, document.querySelector('[data-testid=previous]').textContent, errors.slice()];
         });
       })()`);
-      expect(edits).toEqual([['&', '&amp;', '&', []], ['&', '&amp;', '&', []], ['next', 'next', 'next', []]]);
+      expect(edits).toEqual([['&', '&amp;', 'ok', []], ['&', '&amp;', 'ok', []], ['next', 'next', '&', []]]);
     });
     console.info('head: 6 navigation checkpoints, 4 cold documents, 18 standalone checkpoints, 3 edits and an embedded mount');
   }finally{await browser?.close();server?.stop(true);rmSync(dir,{recursive:true,force:true});}

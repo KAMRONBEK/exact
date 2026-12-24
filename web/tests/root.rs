@@ -417,13 +417,15 @@ fn root_document_head_cases() {
         &entry,
         r#"component App:
   state s = "ok"
+  state previous = ""
   action edit(value: string):
+    previous = s
     s = value
   view:
     main:
       head title=escapeHtml(s)
       input aria-label="Title" input=edit value=s
-      text s testId="echo"
+      text previous testId="previous"
 "#,
     )
     .unwrap();
