@@ -1608,6 +1608,18 @@
   "reference": "<div id=\"target\"><div></div></div>",
   "same": true
  },
+ "scrollDocument=true": {
+  "generated": "<div id=\"target\"><div data-exact-scroll-document></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-scroll-document':\"\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-scroll-document></div></div>",
+  "same": true
+ },
+ "scrollDocument=false": {
+  "generated": "<div id=\"target\"><div></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{},children:[]}]}]",
+  "reference": "<div id=\"target\"><div></div></div>",
+  "same": true
+ },
  "refreshing=true": {
   "generated": "<div id=\"target\"><div data-exact-refreshing=\"true\"></div></div>",
   "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-refreshing':true},children:[]}]}]",
