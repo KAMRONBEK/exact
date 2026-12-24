@@ -447,6 +447,7 @@ grow = [
   [16, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
   [116, "Prerendered pages update their title and metadata after local actions, preserve the previous input on a refused edit and leave unrelated pages free of script."],
   [40, "Web apps keep drafts, focus and selection with their keyed controls across startup and retries, initialize components from the first accepted sample and deliver early actions once with their original arguments."],
+  [79, "Translated web pages and embedded views keep their language and reading direction in sync with the text on screen."],
 ]
 
 [[piece]]
