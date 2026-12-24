@@ -45,7 +45,10 @@ pub struct Request {
 }
 
 pub fn private_argument(name: &str) -> bool {
-    matches!(name, "sign-identity" | "provisioning-profile" | "device")
+    matches!(
+        name,
+        "sign-identity" | "provisioning-profile" | "device" | "text"
+    )
 }
 
 impl Request {
@@ -94,6 +97,7 @@ impl Request {
     /// The request as its operation's input schema describes it.
     pub fn input(&self) -> Value {
         let value = |name: &str, a: &Option<Arg>| match a {
+            Some(_) if name == "text" => Value::from("[redacted]"),
             _ if private_argument(name) => Value::Null,
             None => Value::Null,
             Some(Arg::String(s)) => Value::from(s.as_str()),

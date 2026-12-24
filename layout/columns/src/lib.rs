@@ -840,7 +840,7 @@ impl Columns {
             let contains = e.containing_block.is_some()
                 || self.space.layout_root
                 || ctx.tree.parent(ctx.node).is_none()
-                || (style.position != Position::Static && child.position != Position::Fixed);
+                || style.contains_positioned(child.position);
             if !contains {
                 self.exported.push(e);
                 return FrameStep::Continue;

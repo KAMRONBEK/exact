@@ -314,6 +314,9 @@ impl HostConfig {
 /// Recorded turn history, forgetting watermark, and refusal diagnostics.
 #[derive(Default)]
 pub(super) struct TurnLog {
+    /// A design edit replaces scene sites but leaves the recorded state in place.
+    #[cfg(any(exact_native, exact_engine_development))]
+    pub(super) passwords: Option<Box<input::fields::Passwords>>,
     /// The turns kept, oldest first; `forgotten` turns before them are dropped.
     pub(super) turns: Vec<Turn>,
     pub(super) forgotten: u64,
@@ -321,8 +324,6 @@ pub(super) struct TurnLog {
     pub(super) refused: Vec<(u64, refusal::Reason)>,
     /// The solver's refusal of the last resize, if one refused it.
     pub(super) resize_refused: Option<LayoutRefusalKey>,
-    #[cfg(exact_native)]
-    pub(super) passwords: input::fields::Texts,
 }
 
 impl TurnLog {

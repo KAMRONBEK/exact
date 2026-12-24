@@ -36,7 +36,7 @@ const MODAL_BOUNDS_HARNESS: &str = concat!(
     "\n",
     include_str!("../../../swift/AutomationList.swift"),
     "\nfunc isSceneContentPublisher(_ view: UIView) -> Bool { view is SceneContent }\n",
-    include_str!("../../../swift/SplitHost.swift"),
+    include_str!("../../../panes/SplitHost.swift"),
     "\n",
     include_str!("InspectorPaintHarness.swift"),
     "\n",
@@ -395,8 +395,8 @@ fn modal_page_sheet_reports_container_bounds_across_presentation_and_detent_resi
         .find("@MainActor func opaqueGroundColor(")
         .unwrap();
     let ground_helper = style_src[ground_start..].split_once("\n}").unwrap().0;
-    let inspector = fs::read_to_string(swift_dir.join("Inspector.swift")).unwrap();
-    let paint = fs::read_to_string(swift_dir.join("InspectorPaint.swift")).unwrap();
+    let inspector = fs::read_to_string(swift_dir.join("../panes/Inspector.swift")).unwrap();
+    let paint = fs::read_to_string(swift_dir.join("../panes/InspectorPaint.swift")).unwrap();
     let inspector = format!("@MainActor\n{lookup}\n}}\n{ground_helper}\n}}\n{inspector}\n{paint}");
     fs::write(
         &harness_path,

@@ -1252,6 +1252,9 @@ impl Lowerer<'_> {
                 }
                 _ => true,
             };
+            if !allowed && a.name == "position" && string(a) == Some("fixed") {
+                return err("lower-collection-flow", "A virtualized row moves with its window. Put the fixed box outside the `list`.", a.span);
+            }
             if !allowed
                 && a.name == "position"
                 && matches!(&a.value, Expr::Str(s, _) if s == "sticky")

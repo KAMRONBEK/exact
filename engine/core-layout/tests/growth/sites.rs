@@ -291,6 +291,7 @@ fn the_call_that_ends_a_revalidation_frees_its_answers_a_page_a_step_at_65_536_b
         let calls = thrice(|t| scripts::kept((axis.build)(size), kind, t));
         dearest("kept:txn_set_leaf", size, axis.unit, &calls);
         for call in [
+            Call::Begin,
             Call::RevalidateLast,
             Call::RollbackLast,
             Call::CommitLast,

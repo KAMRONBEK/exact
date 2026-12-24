@@ -190,7 +190,7 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
         r.join("apple/swift/ModalPresent.swift"),
         r.join("apple/tool/tests/navigation/PrePushAndInsetProbe.swift"),
         r.join("apple/tool/tests/navigation/BackTransition.swift"),
-        r.join("apple/swift/SplitHost.swift"),
+        r.join("apple/panes/SplitHost.swift"),
         animation,
         r.join("apple/swift/HistoryPop.swift"),
     ];

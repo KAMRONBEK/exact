@@ -206,6 +206,8 @@ admission! {
         ("style.overflow_y", Style(P::OVERFLOW_Y)),
         ("layout.positioned-paint-order", Metadata),
         ("style.position_type", Style(P::POSITION)),
+        ("style.inset_inline_start", Style(P::INLINE_START)),
+        ("style.inset_inline_end", Style(P::INLINE_END)),
         ("style.top", Style(P::TOP)),
         ("style.right", Style(P::RIGHT)),
         ("style.bottom", Style(P::BOTTOM)),
@@ -497,6 +499,9 @@ admission! {
     field_events {
     }
 }
+
+// Web documents draw fixed boxes. A style snapshot can measure them without a presenter.
+const WEB_POSITION: &str = "fixed";
 
 // Only a signed UIKit product or a live GTK presenter has an updater.
 const DELIVERY_CHECK: &str = "deliveryCheck";

@@ -321,7 +321,7 @@ func suppressLayerActions(_ layer: CALayer) {}
         }
         let out = swiftc
             .arg(root.join("apple/scene/SceneReads.swift"))
-            .arg(root.join("apple/swift/SidebarList.swift"))
+            .arg(root.join("apple/panes/SidebarList.swift"))
             .args(["Snapshot", "GroupedLines"].map(|n| root.join(format!("apple/swift/{n}.swift"))))
             .args(["Scene.swift", "Links.swift"].map(|n| dir.path().join(n)))
             .output()

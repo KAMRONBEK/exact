@@ -912,6 +912,12 @@
    "absent": false,
    "inherited": false
   },
+  "position_type=\"fixed\"": {
+   "generated": "position:fixed;display:flex;",
+   "same": true,
+   "absent": false,
+   "inherited": false
+  },
   "position_type=<absent>": {
    "generated": "display:flex;",
    "same": true,

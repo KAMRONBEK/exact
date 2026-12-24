@@ -833,8 +833,7 @@ fn parse_scalar(
             return None;
         }
         let percent = parse_css_number_open(number)?;
-        let signed = property.margin_side().is_some()
-            || matches!(property, P::TOP | P::RIGHT | P::BOTTOM | P::LEFT);
+        let signed = property.margin_side().is_some() || property.offset();
         if percent < 0. && !signed {
             return None;
         }

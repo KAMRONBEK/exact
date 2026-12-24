@@ -247,7 +247,7 @@ impl super::SwiftHooks {
             sources.group("swift", &["Navigation", "ModalPresent"]);
             sources.swift(self.back_history, "swift/HistoryPop");
             sources.swift(!self.account_view, "swift/WindowHost");
-            sources.swift(self.route_split, "swift/SplitHost");
+            sources.swift(self.route_split, "panes/SplitHost");
         }
         sources.swift(
             self.window_split_acceptance,
@@ -668,8 +668,8 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         ] else "@inline(__always) func bindLinkDestination(_ host: SessionView, _ view: UIView) {}\n";
         hooks.hrefs && hooks.spring_links => [include_str!("../../../swift/SpringLinks.swift")]
             else "@inline(__always) func bindSpringLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n";
-        arranged || detail => [include_str!("../../../swift/ContentPane.swift")];
-        arranged || route_bar => [include_str!("../../../swift/ArrangementBar.swift")];
+        arranged || detail => [include_str!("../../../panes/ContentPane.swift")];
+        arranged || route_bar => [include_str!("../../../panes/ArrangementBar.swift")];
         hooks.window_host && (policy.chain || policy.reloadable) => [r#"// UIKit can change the stack's own safe area without moving the visible page.
 class RouteStack: UINavigationController {
   override func viewSafeAreaInsetsDidChange() {
@@ -681,10 +681,10 @@ class RouteStack: UINavigationController {
   }
 }
 "#] else "typealias RouteStack = UINavigationController\n";
-        route_bar => [include_str!("../../../swift/RouteBar.swift")]
+        route_bar => [include_str!("../../../panes/RouteBar.swift")]
             else "typealias WindowScreen = LaunchScreen\n";
         policy.edge_bar && hooks.window_host && hooks.scroll => [include_str!("../../../swift/ScrollEdgeBar.swift")];
-        arranged => [include_str!("../../../swift/ArrangementHost.swift")];
+        arranged => [include_str!("../../../panes/ArrangementHost.swift")];
     }
     let owner = policy.reports_owners();
     let live_only = policy.reloadable && !policy.enabled;
@@ -917,7 +917,7 @@ impl super::SwiftHooks {
             sources.push(crate::root().join("apple/swift/ChromeBadge.swift"));
             sources.swift(
                 self.owner.inspector && self.window_host,
-                "swift/InspectorPaint",
+                "panes/InspectorPaint",
             );
         }
     }
@@ -966,7 +966,7 @@ impl super::SwiftHooks {
             self.delete_rows =
                 self.snap && (dynamic || exact_core_plan::presentation::has_grouped_delete(plan));
             sources.swift(self.delete_rows, "swift/DeleteDismissal");
-            sources.swift(self.sidebar_lists(), "swift/SidebarList");
+            sources.swift(self.sidebar_lists(), "panes/SidebarList");
         }
     }
 

@@ -19,7 +19,7 @@ fn sources(directory: &Path, out: &mut Vec<std::path::PathBuf>) {
 /// Folders of the UIKit host whose files are compiled only for an app that uses the feature.
 /// They keep the source rules of `swift` and share its limit on distinct flags; its limits on
 /// lines and `#if` directives count `swift` alone.
-const OPTIONAL_HOSTS: &[&str] = &["fold", "search"];
+const OPTIONAL_HOSTS: &[&str] = &["fold", "panes", "search"];
 
 fn swift_files(folder: &str) -> Vec<std::path::PathBuf> {
     fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(folder))
@@ -501,7 +501,6 @@ fn swift_observers_count_toward_the_host_and_presenters_count_toward_both_limits
         "InlineParagraph.swift",
         "TextMeasurement.swift",
         "Field.swift",
-        "Inspector.swift",
         "SheetReturn.swift",
     ] {
         assert!(
@@ -599,7 +598,7 @@ fn bundled_plan_requests_safe_mapping() {
 #[test]
 fn apple_multi_window_and_split_host_w1_invariants_hold_1212_003() {
     let nav = include_str!("../swift/Navigation.swift");
-    let split = include_str!("../swift/SplitHost.swift");
+    let split = include_str!("../panes/SplitHost.swift");
     let window = include_str!("../swift/WindowHost.swift");
     let app = include_str!("../swift/App.swift");
 

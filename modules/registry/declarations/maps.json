@@ -150,6 +150,19 @@
             "max": 22.0,
             "min": 0.0
           }
+        },
+        {
+          "doc": "Space above the map’s bottom safe edge in CSS pixels.",
+          "name": "cameraPaddingBottom",
+          "optional": true,
+          "type": {
+            "inner": {
+              "kind": "float",
+              "max": null,
+              "min": 0.0
+            },
+            "kind": "option"
+          }
         }
       ],
       "slice": "core"
