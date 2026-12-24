@@ -3,6 +3,7 @@
 //! Each test matches one property in `llp/1218.000-contract-vnext-ergonomics-and-safety.rfc.md`
 //! and executes compiled plans on `exact-runner` after binary Plan encode/decode round-trips.
 
+mod component_data;
 #[path = "../support/core_runner.rs"]
 pub(crate) mod exact_runner;
 mod llp1223_001;

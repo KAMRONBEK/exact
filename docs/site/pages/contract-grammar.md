@@ -217,7 +217,7 @@ component App:
 data = "data" NAME ":" type-expr [ where ] ( "from" STRING | "=" literal ) NL ;
 ```
 
-`data` holds a value fixed when the app compiles, and nothing can assign it (`type-assign-const`). `from "./file.json"` reads a `.json`, `.md` or `.txt` file. After `=`, write a literal such as `6` or `["a", "b"]`, not a calculation (`data-const-expr`). See [Data from a file at build time](contract.md#data-from-a-file-at-build-time).
+`data` holds a value fixed when the app compiles, and nothing can assign it (`type-assign-const`). `from "./file.json"` reads a `.json`, `.md` or `.txt` file. After `=`, write a literal such as `6` or `["a", "b"]`, not a calculation (`data-const-expr`). A component that declares the same name reads its own declaration, and the components it uses still read the `data`. See [Data from a file at build time](contract.md#data-from-a-file-at-build-time).
 
 ### source and api
 

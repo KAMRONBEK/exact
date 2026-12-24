@@ -2,6 +2,7 @@
 
 use super::*;
 use std::borrow::Cow;
+use std::cell::OnceCell;
 
 /// Only substitution can trigger another expansion. A constant written in
 /// the view keeps both arms, and an empty excluded arm saves no work.
@@ -190,6 +191,46 @@ fn refuse_recursion(ctx: &mut Ctx<'_>, name: &str, at: usize, span: crate::Span)
         format!("component `{name}` uses itself{via}: a component cannot recurse (LLP 1017.002); draw a tree's levels as rows of a `for` over its flattened list"),
         span,
     );
+}
+
+/// What an expansion finds out about its file once, when first asked.
+#[derive(Default)]
+pub(super) struct Facts<'a> {
+    clock_readers: OnceCell<BTreeSet<Reader<'a>>>,
+    hidden_data: OnceCell<Vec<&'a str>>,
+}
+
+/// Whether `name` read in `c` is a declaration of its own, or the router,
+/// which the root and each route's component see.
+fn declares(file: &File, c: &Component, name: &str) -> bool {
+    c.props.iter().chain(&c.injects).any(|p| p.name == name)
+        || c.states.iter().chain(&c.derives).any(|b| b.name == name)
+        || c.resources.iter().any(|r| r.name == name)
+        || c.mutations.iter().any(|m| m.name == name)
+        || c.actions.iter().any(|a| a.name == name)
+        || file.routes.as_ref().is_some_and(|routes| {
+            routes.slot == name
+                && (c.name == file.components[0].name
+                    || (routes.rows.iter()).any(|row| row.component.as_ref() == Some(&c.name)))
+        })
+}
+
+/// What `c`'s body reads for each file `data` name that the component being
+/// expanded also declares and `c` does not. Spelled as written in the
+/// expansion, the name would read that declaration.
+fn data_reads(c: &Component, span: crate::Span, ctx: &Ctx<'_>) -> BTreeMap<String, Expr> {
+    let file = ctx.file;
+    (ctx.facts.hidden_data)
+        .get_or_init(|| {
+            (file.data_decls().iter())
+                .map(|d| d.name.as_str())
+                .filter(|name| declares(file, &file.components[0], name))
+                .collect()
+        })
+        .iter()
+        .filter(|name| !declares(file, c, name))
+        .map(|name| (name.to_string(), Expr::Ident(format!("{name}@"), span)))
+        .collect()
 }
 
 /// A component use, ready to inline: what [`prepare_use`] made of it.
@@ -427,7 +468,10 @@ fn prepare_use<'a>(
         );
         return None;
     };
-    let mut child_subst: BTreeMap<String, Expr> = BTreeMap::new();
+    let data = data_reads(c, *span, ctx);
+    let mut value_names = value_names(c);
+    value_names.extend(data.keys().cloned());
+    let mut child_subst = data.clone();
     if c.props.iter().any(|p| {
         !args.iter().any(|a| a.name == p.name) && ctx.file.prop_default(&c.name, &p.name).is_none()
     }) {
@@ -511,7 +555,6 @@ fn prepare_use<'a>(
             Expr::Ident(super::hoisted(&c.name, &r.name), *span),
         );
     }
-    let value_names = value_names(c);
     // Closure-convert child props/injects into hidden action
     // parameters. A handler evaluates these curried arguments
     // at its exact node site, so intervening `if`/`match`
@@ -809,7 +852,7 @@ fn prepare_use<'a>(
     };
     let mut actions = Vec::with_capacity(c.actions.len());
     if !c.actions.is_empty() {
-        let mut scope = BTreeMap::new();
+        let mut scope = data;
         for (p, _, source) in &captures {
             if !source.is_empty() {
                 scope.insert(source.clone(), Expr::Ident(p.name.clone(), p.span));
@@ -1063,7 +1106,7 @@ fn share_instance_props(
         .filter(|p| !p.ty.as_ref().is_some_and(is_action))
         .filter(|p| computed(&child_subst[&p.name]))
         .filter(|p| {
-            let readers = ctx.clock_readers.get_or_init(|| clock_readers(ctx.file));
+            let readers = (ctx.facts.clock_readers).get_or_init(|| clock_readers(ctx.file));
             !reads(&child_subst[&p.name]).any(|r| readers.contains(&r))
         })
         .map(|p| p.name.clone())
