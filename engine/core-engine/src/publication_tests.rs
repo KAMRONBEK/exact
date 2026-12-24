@@ -101,3 +101,47 @@ fn a_column_retired_at_its_published_offsets_leaves_nothing_pending() {
     assert!(engine.take_revision().unwrap().is_none());
     assert!(!engine.session.as_ref().unwrap().core().has_revision());
 }
+
+/// A turn that changes every row reads few of the others to find each one's button, and
+/// publishes what a walk of the whole scene does.
+#[cfg(all(exact_native, debug_assertions))]
+#[test]
+fn changed_rows_find_their_buttons_without_reading_every_changed_row() {
+    use crate::failure_tests::Op;
+    use crate::kept_tests::{booted, present_one};
+    // A caption changes alone, aligns its button, or changes beside its button's label.
+    let plan = contract::compile(
+        r#"component App
+  state n = 0
+  action turn
+    n = 1 - n
+  view
+    column
+      button "Turn" press=turn testId="turn"
+      for i in range(512) key=i
+        button press=turn
+          text `${n}`
+        button press=turn
+          text "Align" text-align=(n == 0 ? "left" : "right")
+        button press=turn aria-label=`Row ${n}`
+          text `${n}`
+          image "symbol:close"
+"#,
+    )
+    .unwrap();
+    let (mut host, mut whole) = (booted(&plan), booted(&plan));
+    whole.engine.tests.seed = crate::Seed::FullProjection;
+    for _ in 0..2 {
+        let before = host.engine.table_work().unwrap();
+        let [shown, walked] = [&mut host, &mut whole].map(|host| {
+            assert_eq!(host.apply(&Op::Press("turn")), "(Queued, Accepted)");
+            present_one(host)
+        });
+        assert!(shown == walked, "the revision differs from the whole walk");
+        let after = host.engine.table_work().unwrap();
+        // The three captions and the two buttons that change with them, each once.
+        assert_eq!(after.sites_projected - before.sites_projected, 5 * 512);
+        let compared = after.entries_compared - before.entries_compared;
+        assert!(compared <= 96 * 512, "{compared} rows compared");
+    }
+}
