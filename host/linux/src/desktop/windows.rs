@@ -92,11 +92,10 @@ impl Ticket {
     }
 
     pub fn enter(&self) -> Result<Option<Turn<'_>>, String> {
-        let Some((w, lane)) = self
-            .0
-            .as_ref()
-            .and_then(|w| Some((w, w.group.lane.as_ref()?)))
-        else {
+        let Some(w) = &self.0 else {
+            return Ok(Some(Turn(None)));
+        };
+        let Some(lane) = &w.group.lane else {
             return Ok(Some(Turn(None)));
         };
         let lane = lane.lock().map_err(|_| "Restart the guarded application")?;
@@ -293,7 +292,7 @@ where
         None
     };
     let files = Arc::new(forms::files::Budget::default());
-    let settings = settings::open(&plan, data_dir(&app));
+    let settings = settings::open(&plan, || data_dir(&app));
     let group = routes.as_ref().and_then(|_| Group::of(&plan));
     let current = |epoch| group.as_ref().is_none_or(|g| g.app.auth_epoch() == epoch);
     // The declared policy and an explicit reuse request can name different keys.
@@ -350,6 +349,7 @@ where
                 let mut options = Options {
                     #[cfg(feature = "transfers")]
                     photos: app.images.photos.clone(),
+                    settings: settings.clone(),
                     member: Some(member),
                     commands: Some(commands::Policy::read(&plan)),
                     dev: dev && id == 1,
@@ -362,7 +362,6 @@ where
                 let images = app.images.clone();
                 let start = worker::work::<MOTION, _, _>(
                     plan.clone(),
-                    settings.clone(),
                     reorder,
                     catalogue.clone(),
                     move |plan| {

@@ -6,6 +6,8 @@ Keep a stopwatch running across a quit and relaunch by saving its start as a dat
 
 **Targets** Web, iOS, Android, macOS, Linux
 
+Set `app.id` in `app.json` so Linux can keep the timer between launches.
+
 `performanceNow()` restarts at 0 on every launch, so a start mark that outlives it is a date,
 `time.epochAtZero + performanceNow()`. It is a small number: a root `state … persist` keeps it, with
 no data module ([a remembered setting](persisted-setting.md)).

@@ -59,6 +59,7 @@ pub(in crate::desktop) fn channels(
         scale: 1,
         whole: false,
         drain_on_close: true,
+        settings: None,
         system: Default::default(),
         entry,
         #[cfg(feature = "commands")]

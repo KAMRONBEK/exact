@@ -1,5 +1,6 @@
 use super::*;
 use crate::{font::Measurer, Host};
+use std::fs;
 use std::os::unix::fs::MetadataExt;
 
 const APP: &str = "component App:
@@ -20,7 +21,7 @@ const APP: &str = "component App:
 ";
 
 fn launch(plan: &Plan, data: &std::path::Path) -> Host {
-    let store = open(plan, Ok(data.into())).unwrap();
+    let store = open(plan, || Ok(data.into())).unwrap();
     let mut host = Host::start_measured(
         plan.clone(),
         (1, "/", |engine| engine.set_root_settings(store)),
@@ -94,7 +95,7 @@ fn seeded_an_unusable_saved_value_opens_the_declared_one() {
     let plan = contract::compile(APP).unwrap();
     let data = tempfile::tempdir().unwrap();
     let file = data.path().join("settings/count.json");
-    fs::create_dir(data.path().join("settings")).unwrap();
+    drop(launch(&plan, data.path()));
     let padded = |bytes: usize| " ".repeat(bytes - 1) + "7";
     fs::write(&file, padded(PERSIST_LIMIT)).unwrap();
     assert_eq!(shown(&mut launch(&plan, data.path())), "7 14 1 0");
@@ -116,7 +117,7 @@ fn seeded_an_unusable_saved_value_opens_the_declared_one() {
 fn seeded_a_value_over_the_limit_keeps_the_last_saved_one() {
     let plan = contract::compile(APP).unwrap();
     let data = tempfile::tempdir().unwrap();
-    fs::create_dir(data.path().join("settings")).unwrap();
+    drop(launch(&plan, data.path()));
     fs::write(data.path().join("settings/note.json"), "\"old\"").unwrap();
     let mut host = launch(&plan, data.path());
     host.enter(host.find("note").unwrap(), "x".repeat(300_000))
@@ -129,9 +130,9 @@ fn seeded_a_value_over_the_limit_keeps_the_last_saved_one() {
 #[test]
 fn seeded_only_a_plan_that_persists_root_state_opens_a_store() {
     let plan = contract::compile(&APP.replace(" persist", "")).unwrap();
-    assert!(open(&plan, Ok("/nowhere".into())).is_none());
+    assert!(open(&plan, || panic!("resolved an unused settings path")).is_none());
     let plan = contract::compile(APP).unwrap();
-    assert!(open(&plan, Err("no home".into())).is_none());
+    assert!(open(&plan, || Err("no home".into())).is_none());
 }
 
 #[test]
@@ -146,5 +147,58 @@ fn seeded_an_unnamed_app_cannot_save_state() {
     describe(&APP.replace(" persist", "")).unwrap();
     let id = r#"{"app": {"id": "dev.exact.kept", "name": "Kept"}}"#;
     fs::write(root.path().join("app.json"), id).unwrap();
-    describe(APP).unwrap();
+    let app = describe(APP).unwrap();
+    let mut plan = contract::compile(APP).unwrap();
+    let name = plan.slots.iter().find(|s| s.persist).unwrap().name;
+    for invalid in ["../other", &"x".repeat(251)] {
+        plan.strings.set(name.0 as usize, invalid);
+        let package = exact_linux_api::encode(&app, &plan).unwrap();
+        let error = exact_linux_api::decode(&package).err().unwrap();
+        assert!(error.contains("persist"), "{error}");
+    }
+}
+
+#[test]
+fn seeded_the_worker_opens_the_directory_on_first_use() {
+    let plan = contract::compile(APP).unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let store = open(&plan, || Ok(data.path().into())).unwrap();
+    let dir = data.path().join("settings");
+    assert!(!dir.exists());
+    store.load(&plan, SlotsId(0));
+    assert!(store.writable());
+    assert!(dir.is_dir());
+}
+
+#[test]
+fn seeded_a_saved_value_and_an_interrupted_save_cannot_alias_another_file() {
+    let plan = contract::compile(APP).unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let dir = data.path().join("settings");
+    drop(launch(&plan, data.path()));
+    let other = data.path().join("other");
+    fs::write(&other, "9").unwrap();
+    fs::hard_link(&other, dir.join("count.new")).unwrap();
+    std::os::unix::fs::symlink(&other, dir.join("count.json")).unwrap();
+    let mut host = launch(&plan, data.path());
+    let initial = shown(&mut host);
+    press(&mut host, "add");
+    assert_eq!(fs::read_to_string(other).unwrap(), "9");
+    assert_eq!(initial, "1 2 1 0");
+    assert_eq!(fs::read_to_string(dir.join("count.json")).unwrap(), "2");
+}
+
+#[test]
+fn seeded_a_package_with_settings_requires_a_presenter_that_saves() {
+    let root = tempfile::tempdir().unwrap();
+    let id = r#"{"app": {"id": "dev.exact.kept", "name": "Kept"}}"#;
+    fs::write(root.path().join("app.json"), id).unwrap();
+    let header = |source: &str| {
+        let plan = contract::compile(source).unwrap();
+        let app = exact_linux_api::describe(root.path(), &plan, false).unwrap();
+        let bytes = exact_linux_api::encode(&app, &plan).unwrap();
+        exact_linux_api::decode(&bytes).unwrap();
+        bytes[32..].split(|b| *b == b'\n').next().unwrap().to_vec()
+    };
+    assert_ne!(header(APP), header(&APP.replace(" persist", "")));
 }

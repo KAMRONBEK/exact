@@ -573,6 +573,16 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     {
         return Err("use a lowercase dotted app id and a single-line app name".into());
     }
+    // The .json suffix must fit in the same 255-byte file name.
+    for slot in p.slots.iter().filter(|s| s.persist) {
+        let name = p.str(slot.name);
+        if name.len() > 250 || name.contains(['/', '\0']) {
+            return Err(
+                "Use a Linux persist state name of at most 250 bytes without a slash or NUL."
+                    .into(),
+            );
+        }
+    }
     app.images.check(p)?;
     #[cfg(feature = "transfers")]
     app.images.photos.check(p)?;
@@ -1264,6 +1274,8 @@ struct Header<A = App> {
     protocol: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     field_groups: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    settings: bool,
     app: A,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     files: Vec<(String, usize)>,
@@ -1279,6 +1291,7 @@ pub fn encode(app: &App, plan: &Plan) -> Result<Vec<u8>, String> {
         &Header {
             protocol: package_protocol(app, plan),
             field_groups: field_groups(plan),
+            settings: plan.root_settings_required(),
             schema: app
                 .regions
                 .map(|p| p.digest().to_string())
@@ -1395,6 +1408,7 @@ fn validate_header<const MOTION: bool, const DATA: bool>(
 ) -> Result<App, String> {
     if header.protocol != package_protocol(&header.app, p)
         || header.field_groups != field_groups(p)
+        || header.settings != p.root_settings_required()
         || header.schema != header.app.binding.as_ref().map(Binding::fingerprint)
     {
         return Err("incompatible Linux application".into());

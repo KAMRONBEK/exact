@@ -2,67 +2,111 @@
 use exact_core_plan::RootSettings;
 use exact_plan::{Plan, SlotsId, Value};
 use exact_plan_observe::{decode, encode, PERSIST_LIMIT};
+use rustix::fs::{openat, renameat, unlinkat, AtFlags, Mode, OFlags};
 use std::{
-    fs::{self, DirBuilder, File},
-    io::{self, ErrorKind, Read},
-    os::unix::fs::DirBuilderExt,
+    fs::{DirBuilder, File, TryLockError},
+    io::{self, ErrorKind, Read, Write},
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 
-pub(crate) type Store = Arc<dyn RootSettings>;
+pub(crate) type Store = Arc<Files>;
 
-struct Files {
-    dir: PathBuf,
-    /// Held until the process ends. Without it, the settings are only read.
-    lease: Option<File>,
+pub(crate) struct Files {
+    path: PathBuf,
+    // The first worker opens the directory. All windows keep the same lease.
+    folder: OnceLock<Option<Folder>>,
 }
 
-/// The store for a plan that persists root state, below the app's data directory.
-/// An app that cannot keep its settings still opens.
-pub(crate) fn open(plan: &Plan, data: Result<PathBuf, String>) -> Option<Store> {
+struct Folder {
+    dir: File,
+    writable: bool,
+}
+
+pub(crate) fn open(plan: &Plan, data: impl FnOnce() -> Result<PathBuf, String>) -> Option<Store> {
     if !plan.root_settings_required() {
         return None;
     }
-    let report = |error: &String| eprintln!("This app cannot save its settings: {error}");
-    let dir = data.inspect_err(report).ok()?.join("settings");
-    let lease = lease(&dir).inspect_err(report).ok();
-    Some(Arc::new(Files { dir, lease }))
+    let path = data()
+        .inspect_err(|e| eprintln!("This app cannot save its settings: {e}"))
+        .ok()?
+        .join("settings");
+    Some(Arc::new(Files {
+        path,
+        folder: OnceLock::new(),
+    }))
 }
 
-/// A second copy of the app would write over values that it has not read.
-fn lease(dir: &Path) -> Result<File, String> {
-    let take = || {
-        DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-        let lock = File::create(dir.join("lock"))?;
-        lock.try_lock()?;
-        Ok(lock)
-    };
-    take().map_err(|e: io::Error| match e.kind() {
-        ErrorKind::WouldBlock => "another copy of it is open".into(),
-        _ => format!("{}: {e}", dir.display()),
-    })
-}
-
-impl Files {
-    fn path(&self, name: &str) -> PathBuf {
-        self.dir.join(format!("{name}.json"))
+impl Folder {
+    fn open(path: &Path) -> io::Result<Self> {
+        DirBuilder::new().recursive(true).mode(0o700).create(path)?;
+        let flags = OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let dir = File::from(rustix::fs::open(path, flags, Mode::empty())?);
+        if dir.metadata()?.permissions().mode() & 0o077 != 0 {
+            return Err(io::Error::other(
+                "make the settings directory private (0700)",
+            ));
+        }
+        let writable = match dir.try_lock() {
+            Ok(()) => true,
+            Err(TryLockError::WouldBlock) => {
+                eprintln!("Only the first open copy of this app can save settings.");
+                false
+            }
+            Err(TryLockError::Error(e)) => return Err(e),
+        };
+        Ok(Self { dir, writable })
     }
 
-    /// Read at most one byte past the limit, so a damaged file cannot fill memory.
     fn read(&self, name: &str) -> io::Result<Vec<u8>> {
+        let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        let file = File::from(openat(
+            &self.dir,
+            format!("{name}.json"),
+            flags,
+            Mode::empty(),
+        )?);
         let mut text = Vec::new();
-        File::open(self.path(name))?
-            .take(PERSIST_LIMIT as u64 + 1)
-            .read_to_end(&mut text)?;
+        file.take(PERSIST_LIMIT as u64 + 1).read_to_end(&mut text)?;
         Ok(text)
     }
 
-    /// A reader sees the previous value or the new one, never part of either.
     fn write(&self, name: &str, text: &str) -> io::Result<()> {
-        let next = self.dir.join(format!("{name}.new"));
-        fs::write(&next, text)?;
-        fs::rename(next, self.path(name))
+        let next = format!("{name}.new");
+        // Discard an interrupted save without following or truncating a link.
+        let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC;
+        let create = || openat(&self.dir, &next, flags, Mode::RUSR | Mode::WUSR);
+        let file = match create() {
+            Err(rustix::io::Errno::EXIST) => {
+                unlinkat(&self.dir, &next, AtFlags::empty())?;
+                create()?
+            }
+            other => other?,
+        };
+        File::from(file).write_all(text.as_bytes())?;
+        Ok(renameat(
+            &self.dir,
+            next,
+            &self.dir,
+            format!("{name}.json"),
+        )?)
+    }
+}
+
+impl Files {
+    fn folder(&self) -> Option<&Folder> {
+        self.folder
+            .get_or_init(|| {
+                Folder::open(&self.path)
+                    .inspect_err(|e| eprintln!("Could not open {}: {e}", self.path.display()))
+                    .ok()
+            })
+            .as_ref()
+    }
+
+    pub(crate) fn writable(&self) -> bool {
+        self.folder().is_some_and(|f| f.writable)
     }
 }
 
@@ -70,7 +114,7 @@ impl RootSettings for Files {
     fn load(&self, plan: &Plan, id: SlotsId) -> Option<Value> {
         let slot = plan.slot(id);
         let name = plan.str(slot.name);
-        match self.read(name) {
+        match self.folder()?.read(name) {
             Ok(text) if text.len() <= PERSIST_LIMIT => decode(plan, slot.ty, &text),
             Err(error) if error.kind() != ErrorKind::NotFound => {
                 eprintln!("Could not read the saved {name}: {error}");
@@ -81,13 +125,15 @@ impl RootSettings for Files {
     }
 
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
+        let Some(folder) = self.folder().filter(|f| f.writable) else {
+            return;
+        };
+        let name = plan.str(plan.slot(id).name);
         let mut text = String::new();
         encode(value, &mut text);
-        if self.lease.is_none() || text.len() > PERSIST_LIMIT {
-            return;
-        }
-        let name = plan.str(plan.slot(id).name);
-        if let Err(error) = self.write(name, &text) {
+        if text.len() > PERSIST_LIMIT {
+            eprintln!("Could not save {name}: the encoded setting exceeds {PERSIST_LIMIT} bytes.");
+        } else if let Err(error) = folder.write(name, &text) {
             eprintln!("Could not save {name}: {error}");
         }
     }

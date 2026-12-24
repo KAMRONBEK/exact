@@ -20,7 +20,7 @@ impl Window {
 
     fn launch(source: &str, scale: u32, data: Option<&std::path::Path>) -> Self {
         let plan = contract::compile(source).unwrap();
-        let settings = data.and_then(|dir| settings::open(&plan, Ok(dir.into())));
+        let settings = data.and_then(|dir| settings::open(&plan, || Ok(dir.into())));
         assert!(supports(&plan));
         let (wake, woken) = UnixStream::pair().unwrap();
         let waker = Arc::new(Signal(wake)).into();
@@ -37,6 +37,7 @@ impl Window {
             scale: 1,
             whole: true,
             drain_on_close: false,
+            settings,
             system: Default::default(),
             entry: LaunchUrl::default(),
             #[cfg(feature = "commands")]
@@ -47,10 +48,9 @@ impl Window {
             input: input.clone(),
             events,
         };
-        let start =
-            worker::work::<false, (), ()>(plan, settings, false, Default::default(), |_| {
-                Ok(Default::default())
-            });
+        let start = worker::work::<false, (), ()>(plan, false, Default::default(), |_| {
+            Ok(Default::default())
+        });
         let mut host = Model::new("Test", desk, pages, input, (woken, waker));
         host.resize(SIZE.0, SIZE.1, scale).unwrap();
         let mut window = Self {

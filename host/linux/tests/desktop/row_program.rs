@@ -669,6 +669,7 @@ fn assert_replay(make: fn() -> Host) {
                 open_web: Box::new(|_| panic!("unexpected web link")),
                 scale: 1,
                 drain_on_close: false,
+                settings: None,
                 system: Default::default(),
                 entry: Default::default(),
                 #[cfg(feature = "commands")]

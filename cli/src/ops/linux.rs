@@ -355,7 +355,8 @@ fn stamp(
     .map_err(|e| format!("{}: {e}", output.display()))?;
     let extended_origin = provider == api::Provider::Origin
         && (plan.router.is_some() || api::origin::field_actions(plan));
-    if signed || needs_verification(provider, extended_origin) || api::field_groups(plan) {
+    let keeps = plan.root_settings_required();
+    if signed || keeps || needs_verification(provider, extended_origin) || api::field_groups(plan) {
         let result = Command::new(dir.path().join("app"))
             .arg("--verify")
             .output()
@@ -375,7 +376,7 @@ fn stamp(
         dir,
         package,
         provider,
-        keeps: plan.root_settings_required(),
+        keeps,
     })
 }
 

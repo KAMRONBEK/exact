@@ -232,7 +232,7 @@ fn seeded_a_setting_saved_in_one_window_reaches_the_others() {
     // Waiting for a sibling's whole turn is the price of a sign-out only.
     assert!(group.lane.is_none());
     let data = tempfile::tempdir().unwrap();
-    let store = settings::open(&plan, Ok(data.path().into())).unwrap();
+    let store = settings::open(&plan, || Ok(data.path().into())).unwrap();
     let (updates, _events) = unbounded();
     let (input, woken) = mpsc::channel();
     let open = |id, url: &str| {
@@ -282,8 +282,13 @@ fn seeded_a_setting_saved_in_one_window_reaches_the_others() {
     assert_eq!(open(1, "/").text("count").as_deref(), Some("Edits 2"));
 }
 
-/// One launch in a process of its own: press the button, close once it is saved.
-fn press_and_close(file: std::path::PathBuf, count: &str, windows: bool) {
+fn setting(home: &std::path::Path, space: &str) -> std::path::PathBuf {
+    home.join("exact")
+        .join(space)
+        .join("dev.exact.kept/settings/n.json")
+}
+
+fn press_and_close(space: &str, count: &str, windows: bool) {
     use std::time::{Duration, Instant};
     let source = "component App:
   state n = 0 persist
@@ -296,12 +301,21 @@ fn press_and_close(file: std::path::PathBuf, count: &str, windows: bool) {
     let root = tempfile::tempdir().unwrap();
     let id = r#"{"app": {"id": "dev.exact.kept", "name": "Kept"}}"#;
     std::fs::write(root.path().join("app.json"), id).unwrap();
-    let app = api::describe(root.path(), &plan, file.iter().any(|s| s == "dev")).unwrap();
+    let app = api::describe(root.path(), &plan, space == "dev").unwrap();
+    let home = std::env::var_os("XDG_DATA_HOME").unwrap();
+    let file = setting(home.as_ref(), space);
     let count = count.to_owned();
     let mut pressed = false;
     let start = Instant::now();
     glib::timeout_add_local(Duration::from_millis(20), move || {
-        assert!(start.elapsed() < Duration::from_secs(30), "nothing saved");
+        if start.elapsed() >= Duration::from_secs(30) {
+            for window in Window::list_toplevels() {
+                if let Ok(window) = window.downcast::<Window>() {
+                    window.close();
+                }
+            }
+            return glib::ControlFlow::Break;
+        }
         let Some(window) = Window::list_toplevels().pop().and_downcast::<Window>() else {
             return glib::ControlFlow::Continue;
         };
@@ -335,7 +349,7 @@ fn seeded_each_presenter_opens_the_app_with_its_own_saved_state() {
     if let Ok(launch) = std::env::var("EXACT_TEST_LAUNCH") {
         let mut launch = launch.split(' ');
         let mut next = || launch.next().unwrap();
-        return press_and_close(next().into(), next(), next() == "windows");
+        return press_and_close(next(), next(), next() == "windows");
     }
     let name =
         "desktop::windows::tests::seeded_each_presenter_opens_the_app_with_its_own_saved_state";
@@ -348,15 +362,11 @@ fn seeded_each_presenter_opens_the_app_with_its_own_saved_state() {
         ("dev", 1, "windows"),
         ("dev", 2, "single"),
     ] {
-        let file = home.path().join("exact").join(space);
-        let file = file.join("dev.exact.kept/settings/n.json");
+        let file = setting(home.path(), space);
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args([name, "--exact", "--ignored", "--nocapture"])
             .env("XDG_DATA_HOME", home.path())
-            .env(
-                "EXACT_TEST_LAUNCH",
-                format!("{} {count} {presenter}", file.display()),
-            )
+            .env("EXACT_TEST_LAUNCH", format!("{space} {count} {presenter}"))
             .status()
             .unwrap();
         assert!(status.success(), "{space} {count} {presenter}");

@@ -616,8 +616,7 @@ fn with_sends(
     options.drain_on_close = true;
     options.notices = Some(notices);
     let name = app.name.clone();
-    let settings = settings::open(&plan, data_dir(&app));
-    let start = worker::work::<false, _, _>(plan, settings, false, catalogue, move |plan| {
+    let start = worker::work::<false, _, _>(plan, false, catalogue, move |plan| {
         let path = data_dir(&app)?.join("submissions");
         let http = crate::sends::Service::open(&path, plan)?.window(
             1,
@@ -692,8 +691,8 @@ pub fn run_providers(
         return Ok(());
     }
     use api::providers::Transport;
-    let settings = settings::open(&plan, data_dir(&app));
     let options = Options {
+        settings: settings::open(&plan, || data_dir(&app)),
         views,
         editors,
         entry,
@@ -702,14 +701,14 @@ pub fn run_providers(
     };
     match api::providers::transport(&app, &plan) {
         Transport::Offline => {
-            let start = worker::work::<false, _, _>(plan, settings, false, catalogue, move |_| {
+            let start = worker::work::<false, _, _>(plan, false, catalogue, move |_| {
                 Ok((app.images, calls, ()))
             });
             window(app.name, options, start)
         }
         #[cfg(feature = "reads")]
         Transport::Reads => {
-            let start = worker::work::<false, _, _>(plan, settings, false, catalogue, move |_| {
+            let start = worker::work::<false, _, _>(plan, false, catalogue, move |_| {
                 let reads = crate::reads::Reads::open()?;
                 Ok((app.images, calls, reads))
             });
@@ -758,7 +757,6 @@ fn show<const MOTION: bool, H: Http + 'static>(
     let catalogue = vector::decode(&app)?;
     let mut options = Options::single(&app, &plan, entry, dev);
     options.motion::<MOTION>(&plan);
-    let settings = settings::open(&plan, data_dir(&app));
     #[cfg(feature = "wayland-desktop")]
     if direct::try_root::<MOTION>(&options.entry, dev) {
         options.prepare_direct(&plan, &app.id);
@@ -766,8 +764,7 @@ fn show<const MOTION: bool, H: Http + 'static>(
         options.first = id.and_then(|_| direct::First::lower(&plan));
     }
     let name = app.name.clone();
-    let reorder = options.reorder;
-    let start = worker::work::<MOTION, _, H>(plan, settings, reorder, catalogue, move |_| {
+    let start = worker::work::<MOTION, _, H>(plan, options.reorder, catalogue, move |_| {
         let http = open(&app)?;
         Ok((app.images, (), http))
     });
@@ -815,6 +812,7 @@ struct Options {
     gesture: Option<Gesture>,
     reorder: bool,
     drain_on_close: bool,
+    settings: Option<settings::Store>,
     #[cfg(feature = "showcase")]
     sample_failure: Option<futures_channel::oneshot::Receiver<()>>,
     #[cfg(feature = "sends")]
@@ -856,6 +854,7 @@ impl Options {
             dev,
             #[cfg(feature = "transfers")]
             photos: app.images.photos.clone(),
+            settings: settings::open(plan, || data_dir(app)),
             system_titlebar: entry::system_titlebar(plan),
             skip_theme_row: plan.nodes.iter().all(visual),
             drain_on_close: cfg!(feature = "local") && app.binding.is_some(),
@@ -1051,6 +1050,7 @@ async fn session(
     let observer = std::cell::OnceCell::new();
     #[cfg(feature = "commands")]
     let ticket = windows::Ticket::for_port(port.as_ref());
+    let drain_on_close = options.drain_on_close || options.settings.is_some();
     let channels = worker::Channels {
         opening: None,
         open_web: Box::new(|url| {
@@ -1058,7 +1058,8 @@ async fn session(
         }),
         scale: window.scale_factor(),
         whole: false,
-        drain_on_close: options.drain_on_close,
+        drain_on_close,
+        settings: options.settings,
         system,
         entry: options.entry,
         #[cfg(feature = "commands")]
@@ -1275,7 +1276,7 @@ async fn session(
     let _ = state.input.send(Action::End);
     state.ground.imp().pending.take();
     gtk4::prelude::GtkWindowExt::set_focus(&window, None::<&Widget>);
-    if options.drain_on_close {
+    if drain_on_close {
         window.set_sensitive(false);
         // The sender lives until the writer has drained, regardless of display receipts.
         while let Some(page) = frames.next().await {

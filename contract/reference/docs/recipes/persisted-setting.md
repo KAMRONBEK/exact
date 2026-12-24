@@ -75,9 +75,10 @@ What to know:
 - **Where.** The page's `localStorage` on the web, app preferences (`UserDefaults`, keyed
   by `app.id`) on Apple, private `SharedPreferences` (`exact.state`) on Android, and
   one file per state in `$XDG_DATA_HOME/exact/apps/<app.id>/settings` on Linux
-  (`exact/dev` under `exact dev linux`). Linux requires an `app.id`, and only the first open
-  copy of an app saves. A Linux app with a `collection`, a `canvas` or signed updates does
-  not save it. Renaming a state forgets its saved value.
+  (`exact/dev/<app.id>/settings` under `exact dev linux`). Linux requires an
+  `app.id` and state names of at most 250 bytes. Only the first open copy
+  of an app saves. A Linux app with a `collection`, a `canvas` drawer or
+  signed updates starts with the declared value on each launch. Renaming a state forgets its saved value.
 - **Only small settings.** A number, string, bool, string enum (`enum<"low", "high">`),
   or an option or list of one. Keep each encoded value within 256 KiB on iOS, Android,
   macOS and Linux, 65,536 UTF-16 code units on the web by default, or 16 KiB of UTF-8 JSON
