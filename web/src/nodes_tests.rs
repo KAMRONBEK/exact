@@ -167,11 +167,7 @@ fn prop_values(printer: props::Printer, id: P) -> Vec<(String, String)> {
             .map(|v| (serde_json::to_string(v).unwrap(), v.to_string()))
             .collect();
     }
-    let values = match id {
-        P::ColSpan => vec![("2", "2"), ("1000", "1000")],
-        _ => prop_literal_values(printer, id),
-    };
-    values
+    prop_literal_values(printer, id)
         .into_iter()
         .map(|(a, b)| (a.into(), b.into()))
         .collect()
@@ -180,6 +176,7 @@ fn prop_literal_values(printer: props::Printer, id: P) -> Vec<(&'static str, &'s
     use props::Printer::*;
     match printer {
         Presence | InversePresence | Boolean => vec![("true", "true"), ("false", "false")],
+        Number if id == P::ColSpan => vec![("2", "2"), ("1000", "1000")],
         Number => vec![("2", "2"), ("0", "0")],
         Reference | References => vec![("\"target\"", "target"), ("\"\"", "")],
         Image => vec![("\"/image.svg\"", "/image.svg")],
@@ -863,8 +860,8 @@ mod core_engine;
 
 const DESCRIPTIONS: &str = include_str!("../tests/descriptions.contract");
 
-/// The runner's boxes for the named elements before `rows`, first and after each of two presses.
-/// It has no margins for a description that a `for` makes, so the browser test states those boxes.
+/// The runner refuses a `dd` directly inside a `for`. The browser test checks
+/// those rows separately, after the boxes shared with the runner.
 fn description_frames() -> Value {
     let viewport = exact_plan_analysis::viewport::Viewport {
         width: 800.into(),
@@ -878,34 +875,28 @@ fn description_frames() -> Value {
         if change {
             runner.act("change", vec![]).unwrap();
         }
-        // A scene node is placed in its parent.
         let scene = runner.scene();
-        let mut places = std::collections::HashMap::new();
-        let mut nodes: Vec<_> = scene.tables().roots.iter().map(|&n| (n, 0., 0.)).collect();
+        let snapshot = runner.snapshot();
+        let page = snapshot.find_by_test_id("page").unwrap();
+        let mut frames = serde_json::Map::new();
+        // Scene positions are relative to the parent. Compare in page coordinates.
+        let mut nodes: Vec<_> = scene
+            .item(page)
+            .unwrap()
+            .children
+            .iter()
+            .map(|&n| (n, 0., 0.))
+            .collect();
         while let Some((id, x, y)) = nodes.pop() {
             let item = scene.item(id).unwrap();
             let (x, y) = (x + item.node.x, y + item.node.y);
-            places.insert(id, [x, y, item.node.width, item.node.height]);
-            nodes.extend(item.children.iter().map(|&n| (n, x, y)));
-        }
-        let place = |name: &str| {
-            let key = runner.kernel().find_first_by_test_id(name)?;
-            let view = runner.kernel().node_by_key(key).unwrap().id;
-            Some(places[&runner.core_node(view)])
-        };
-        let page = place("page").unwrap();
-        let mut frames = serde_json::Map::new();
-        for line in source.lines() {
-            let Some((_, name)) = line.split_once("testId=") else {
-                continue;
-            };
-            let name = &name[1..name[1..].find(['"', '`']).unwrap() + 1];
-            for day in ["Mon", "Tue", "Wed"] {
-                let name = name.replace("${day}", day);
-                if let Some([x, y, width, height]) = place(&name) {
-                    frames.insert(name, json!([x - page[0], y - page[1], width, height]));
-                }
+            if let Some(name) = snapshot.node(id).and_then(|n| n.props.str(P::TestId)) {
+                frames.insert(
+                    name.into(),
+                    json!([x, y, item.node.width, item.node.height]),
+                );
             }
+            nodes.extend(item.children.iter().map(|&n| (n, x, y)));
         }
         Value::Object(frames)
     };

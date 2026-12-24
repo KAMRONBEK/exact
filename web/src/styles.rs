@@ -573,7 +573,7 @@ impl super::Page {
     }
 }
 
-/// An unset margin gives a description list and its descriptions back their own.
+/// Clearing a margin restores the list's spacing or the description's indentation.
 pub(crate) fn implied_margin(tag: &str, id: StyleId, css: String) -> String {
     match css.strip_suffix(":unset;") {
         Some(name) if matches!(tag, "dl" | "dd") && crate::bindings::styles::margin(id) => {
@@ -600,6 +600,7 @@ impl LayoutDefaults {
         self.heading |= other.heading;
         self.button |= other.button;
         self.rule |= other.rule;
+        self.description |= other.description;
     }
 
     pub fn mark(

@@ -119,7 +119,9 @@ impl Target {
             Target::Button => matches!(tag, "button" | "input"),
             Target::HtmlButton => tag == "button" && namespace == HTML,
             Target::Dialog => tag == "dialog",
-            Target::Html(tags) => namespace == HTML && tags.split(' ').any(|t| t == tag),
+            Target::Html(tags) => {
+                namespace == HTML && tags.split_ascii_whitespace().any(|t| t == tag)
+            }
             Target::Image => tag == "img",
             Target::Media => matches!(tag, "video" | "audio") && namespace == HTML,
             Target::Video => tag == "video" && namespace == HTML,

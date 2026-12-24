@@ -54,7 +54,9 @@ async function mount(cases, seed = '') {
         const host=document.createElement('div');host.style.cssText='position:relative;width:320px;height:180px;';
         document.body.append(host);const shadow=host.attachShadow({mode:'open'});
         if(mode==='live'){const k='';patch(shadow,eval(c.live));}else shadow.innerHTML=c[mode];
-        const cell=['scope','colspan','rowspan'].includes(c.attribute),e=cell?shadow.querySelector('th'):shadow.firstElementChild.firstElementChild;
+        const cell = ['scope', 'colspan', 'rowspan'].includes(c.attribute);
+        const element = () => cell ? shadow.querySelector('th') : shadow.firstElementChild.firstElementChild;
+        const e = element();
         if(mode!=='reference'){
           if(seed==='namespace'&&e.localName==='path'){const wrong=document.createElement('path');for(const a of e.attributes)wrong.setAttribute(a.name,a.value);e.replaceWith(wrong);}
           if(seed==='reference'&&c.attribute==='aria-controls')e.setAttribute('aria-controls','absent');
@@ -62,7 +64,7 @@ async function mount(cases, seed = '') {
           if(seed==='scope'&&c.attribute==='scope')e.setAttribute('scope',e.scope==='row'?'col':'row');
           if(seed==='element'&&c.attribute==='placeholder'){e.removeAttribute('placeholder');shadow.firstElementChild.setAttribute('placeholder','sample');}
         }
-        samples.push(cell?shadow.querySelector('th'):shadow.firstElementChild.firstElementChild);
+        samples.push(element());
       }
       window.samples.push(samples);
     }
@@ -160,8 +162,9 @@ test('static vectors, browser-loaded image and live list elements match the plat
 test('description lists and spanning cells keep the runner’s boxes', async () => {
   await navigate(`http://127.0.0.1:${server.port}/descriptions`);
   const read = () => evaluate(`(() => {
-    const page = document.querySelector('[data-testid=page]').getBoundingClientRect();
-    return Object.fromEntries([...document.querySelectorAll('[data-testid]')].map(e => {
+    const root = document.querySelector('[data-testid=page]');
+    const page = root.getBoundingClientRect();
+    return Object.fromEntries([...root.querySelectorAll('[data-testid]')].map(e => {
       const box = e.getBoundingClientRect();
       return [e.dataset.testid, [box.x - page.x, box.y - page.y, box.width, box.height]];
     }));
@@ -171,7 +174,6 @@ test('description lists and spanning cells keep the runner’s boxes', async () 
     const boxes = await read(), {rows: [, top], groups: [, start]} = boxes;
     const days = presses ? ['Mon', 'Tue', 'Wed'] : ['Mon', 'Tue'];
     Object.assign(expected, {
-      page: boxes.page,
       rows: [0, top, 400, 32 * days.length],
       groups: [0, start, 400, 16 * days.length],
     });
@@ -184,6 +186,14 @@ test('description lists and spanning cells keep the runner’s boxes', async () 
     expect(start - top, 'the lists’ margins collapse').toBe(32 * days.length + 16);
     expect(boxes, `after ${presses} presses`).toEqual(expected);
   }
+  const resize = width => send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
+  try {
+    await resize(500);
+    expect((await read())['rtl-description'][2]).toBe(392);
+  } finally {
+    await resize(1200);
+  }
+  expect((await read())['rtl-description'][2]).toBe(360);
   await evaluate("samples=[['list','term','description'].map(id=>document.querySelector('[data-testid='+id+']'))];true");
   const roles = [];
   for (const mode of [0, 1, 2]) roles.push((await ax(0, mode))[0].role);

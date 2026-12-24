@@ -1,4 +1,4 @@
-type Window = { pointer: string }
+type Window = { pointer: string, width: number }
 component App:
   resource viewport = exactViewport() as shape Window
   state days = ["Mon", "Tue"]
@@ -41,7 +41,7 @@ component App:
         dl testId="rtl":
           dt:
             view height=16
-          dd testId="rtl-description":
+          dd testId="rtl-description" margin-right=(viewport.width < 600 ? "8px" : "unset"):
             view height=16
       table testId="table":
         tbody:
@@ -51,7 +51,7 @@ component App:
             th testId="last":
               view width=30 height=16
           tr:
-            td testId="tall" rowspan=0:
+            td testId="tall" rowspan=(clear ? 2 : 0):
               view width=20 height=16
             td testId="middle":
               view width=20 height=16
