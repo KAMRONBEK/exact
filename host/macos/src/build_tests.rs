@@ -134,6 +134,64 @@ fn video_controls_require_a_dedicated_development_host() {
 }
 
 #[test]
+fn seeded_workspace_row_readers_match_the_release_archive() {
+    let words = include_str!("../tests/words/app.contract");
+    let config =
+        super::MacosAppConfig::parse_json(include_str!("../tests/words/app.json"), "Words")
+            .unwrap();
+    let hello = super::MacosAppConfig::defaults_for("Hello");
+    let no_action = words.replace(" dblclick=edit(w.id)", "");
+    let reading = " -exact-type-select=w.reading";
+    for (source, settings, activation, type_select) in [
+        (
+            include_str!("../../../apps/hello/app.contract"),
+            &hello,
+            false,
+            false,
+        ),
+        (&no_action.replace(reading, ""), &config, false, false),
+        (&words.replace(reading, ""), &config, true, false),
+        (&no_action, &config, false, true),
+        (words, &config, true, true),
+    ] {
+        let plan = contract::compile(source).unwrap();
+        let (selected, args) = super::preview_recipe_args(&plan, settings, true).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let work = tmp.path();
+        let links = crate::links::emit_with_updates(&selected, true, false, true);
+        super::write_host_headers(work, &selected, links, false).unwrap();
+        let read = |file| fs::read_to_string(work.join(file)).unwrap();
+        let workspace = settings.workspace.is_some();
+        assert_eq!(work.join("Workspace.swift").exists(), workspace);
+        if workspace {
+            let table = read("Workspace.swift");
+            assert_eq!(table.contains("func activateRow("), activation);
+            assert_eq!(table.contains("typeSelectStringFor"), type_select);
+            let links = read("Links.swift");
+            assert!(links.contains(&format!("macTableActivation = {activation}")));
+            assert!(links.contains(&format!("macTableTypeSelect = {type_select}")));
+        }
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_mac_type_select")),
+            type_select
+        );
+        assert_eq!(
+            read("Bridge.h").contains("#define EXACT_MAC_TYPE_SELECT"),
+            type_select
+        );
+        let scene = read("Scene.h");
+        if let Some((before, guarded)) = scene.split_once("#ifdef EXACT_MAC_TYPE_SELECT") {
+            assert!(!before.contains("type_select_offset"));
+            let (extended, plain) = guarded.split_once("#else").unwrap();
+            assert!(extended.contains("type_select_offset"));
+            assert!(!plain.contains("type_select_offset"));
+        } else {
+            assert!(!type_select && !scene.contains("type_select_offset"));
+        }
+    }
+}
+
+#[test]
 fn origin_build_reports_unsupported_media_and_field_submits() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
@@ -438,6 +496,10 @@ fn delivery_records_the_host_features_a_plan_selects() {
         assert!(!has(&text, build) && !has(&tooltip, build), "{build}");
     }
 
+    // An installed app without the code would drop the text, so the plan must ask for it.
+    let subtitle = features(include_str!("../tests/subtitle/app.contract"), &config);
+    assert!(has(&subtitle, "header_subtitle") && !has(&text, "header_subtitle"));
+
     // A pan handler needs the engine's presentation table, which pointer input alone lacks.
     let pointer = |event: &str, arguments: &str| {
         let source = format!(
@@ -736,6 +798,8 @@ fn missing_native_features_prevent_reuse() {
         missing,
         ["core.clipboard_writer", "core.mac_table", "prepare_editor"]
     );
+    app.reader_navigations.push(1);
+    assert!(app.capabilities().contains("reader"));
 }
 
 #[test]

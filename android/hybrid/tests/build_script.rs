@@ -527,7 +527,7 @@ has_tier2=0
 force_tier2=0
 has_markdown=0
 host_tool() {{ :; }}
-printf '%s\n' single_line_inputs=0 keyboard=0 child_order=0 "$1" "$2" "$4" > "$stage/providers.meta"
+printf '%s\n' single_line_inputs=0 keyboard=0 child_order=0 field_length=0 "$1" "$2" "$4" > "$stage/providers.meta"
 {metadata}
 if [ "$3" = font ]; then
     mkdir -p "$stage/assets/fonts"
@@ -555,26 +555,31 @@ echo "$stub_gestures $rustflags"
             "release",
             "",
             plain,
-            [true, true, true, false, false, false, false],
+            [true, true, true, false, false, false, false, false],
         ),
-        ("host-dev", "", plain, [false; 7]),
+        (
+            "host-dev",
+            "",
+            plain,
+            [false, false, false, false, false, false, false, true],
+        ),
         (
             "release",
             "font",
             plain,
-            [false, true, true, true, false, false, false],
+            [false, true, true, true, false, false, false, false],
         ),
         (
             "release",
             "caret",
             plain,
-            [true, true, true, false, false, true, true],
+            [true, true, true, false, false, true, true, false],
         ),
         (
             "host-dev",
             "",
             glass,
-            [false, false, false, false, true, false, false],
+            [false, false, false, false, true, false, false, true],
         ),
     ] {
         let out = select(profile, "text_root=1", "gestures=0", assets, backdrop);
@@ -593,6 +598,7 @@ echo "$stub_gestures $rustflags"
             "exact_material_backdrop",
             "exact_scene_admission",
             "exact_caret_color",
+            "exact_field_length",
         ];
         assert_eq!(
             names.map(|name| flags.split_whitespace().any(|arg| arg == name)),

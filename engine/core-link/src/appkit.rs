@@ -3,6 +3,32 @@ use exact_core_plan::{vocab::NodeType, AdmissionSite};
 use exact_plan::{BindingsRow, EventKind, Plan};
 use std::collections::BTreeSet;
 
+pub fn appkit_workspace_refusal(
+    plan: &Plan,
+    table: &exact_core_plan::native_tables::WorkspaceTable,
+) -> Option<PresenterRefusal> {
+    if let Some(id) = table.unsupported_type_select(plan, true) {
+        return Some(PresenterRefusal {
+            sites: [AdmissionSite::Node(id)].into(),
+            key: "prop.typeSelect".into(),
+            message: "`-exact-type-select` needs the selection button in the workspace table."
+                .into(),
+            repair: "Use a row selection button with `press` and without `href`, or remove `-exact-type-select` and use visible search text.".into(),
+        });
+    }
+    if table.columns.is_empty() {
+        return None;
+    }
+    let id = table.unsupported_double_click(plan, true)?;
+    Some(PresenterRefusal {
+        sites: [AdmissionSite::Node(id)].into(),
+        key: "handlers.event.dblclick".into(),
+        message: "On macOS, `dblclick` needs the selection button in the workspace table.".into(),
+        repair: "Use a row selection button with `press` and without `href`, or add an Open button outside the table."
+            .into(),
+    })
+}
+
 fn admitted_keyframes(plan: &Plan, binding: &BindingsRow) -> bool {
     use exact_core_plan::Declaration;
     let supported = |d: &Declaration| match d {

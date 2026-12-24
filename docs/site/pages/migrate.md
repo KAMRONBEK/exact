@@ -90,18 +90,19 @@ Then check the app for each platform you ship. A check without a host can pass e
 cargo run --locked -p exact-cli --bin exact -- check ios ../my-app/app.contract
 ```
 
-Exact 3 has 14 `@exact/*` packages: `auth-session`, `background`, `clipboard`, `device`, `keyboard`, `local-auth`, `local-server`, `maps`, `media`, `notifications`, `oauth`, `photos`, `sign-in` and `webview`.
+Exact 3 has 15 `@exact/*` packages: `auth-session`, `background`, `clipboard`, `device`, `in-app-browser`, `keyboard`, `local-auth`, `local-server`, `maps`, `media`, `notifications`, `oauth`, `photos`, `sign-in` and `webview`.
 
 Check [which operations run on each host](../../@main/modules/PACKAGES.md#where-packages-run) before porting a package call. The web runs selected operations. iOS, Android, macOS and Linux support `writeText` from `@exact/clipboard` as a statement. Standalone iOS builds also support audio recording through `@exact/media`. Standalone iOS and macOS apps without collections support `scheduleLocal`. Adding a grant cannot enable a missing operation.
 
 For an iOS voice meter, publish the peak from the [app-owned module](../../@main/modules/AUTHORING.md#choose-the-public-interface) that records the audio. Declare `stream levels: AudioLevel latest-value` with `type AudioLevel = { audioLevel: number, levels: number[] }`. Bound the history, clear it on each recording and stop publishing when the subscription ends. The stream needs the recorder's samples, which `@exact/media` keeps private.
 
-For a dismissible source link on iOS, declare `present openBrowser(url: string) -> BrowserResult` with `type BrowserResult = { dismissed: boolean }`. From a button press, send that operation to a mutation. In Swift, use `self.context.present` to show `SFSafariViewController` from the calling screen. Reply on dismissal and dismiss the controller on cancellation. Use `openURL` when leaving the app is acceptable.
+For a dismissible source link, add [`@exact/in-app-browser`](../../@main/modules/PACKAGES.md#exactin-app-browser) to `packages` in `app.json`. Import `openBrowser` and `BrowserResult` from that package. Send `openBrowser(url=link)` to a mutation from a press. iOS presents Safari, Android presents a Custom Tab and the web opens a new tab. On macOS the default browser takes over and the call returns `dismissed: false`.
 
 ## Move test steps
 
 | Exact 2 step | How to exercise the behavior |
 | --- | --- |
+| `tap "@browser" dismissed` | Put `answer call "openBrowser" with {"dismissed":true}` before the tap that opens the link. |
 | `answer source` | For a declared URL, use [`answer fetch`](testing.md#answer-requests). For a named app source, use [`answer source "load" with "Ready"`](testing.md#answer-a-source-or-module) or run the export in `app.ts`. Use `fail call "load" as unavailable times 1` to exercise a failure. |
 | `scroll` | Trigger the app's `scrollIntoView` action with `tap` and assert `expect layout "row" top == 80`. A wheel or touch gesture needs a host. |
 | `hold fetch` | In `exact test`, omit the reply and check `expect request` to leave a read pending. A later `answer fetch` applies only to future requests. For a late success, use the session commands below. |

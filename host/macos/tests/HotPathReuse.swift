@@ -4,6 +4,7 @@ struct MacFades {
   func apply(_ h: SessionView, _ s: Snapshot, _ u: [UInt32]) {}
 }
 
+func syncMacSubtitles(_ host: SessionView, _ snapshot: Snapshot) {}
 func trimMacDialogCaches(_ host: SessionView) {}
 func trimMacWorkspaceCaches(_ host: SessionView) {}
 func trimMacFontCaches(_ host: SessionView) {}

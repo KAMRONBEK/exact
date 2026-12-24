@@ -411,6 +411,19 @@ reject `path("item", code)` because `code` could be `"new"`. If any two
 patterns with captures overlap, the app checks dynamic values when it builds
 the path, even for fully literal reservations.
 
+### Request rendering
+
+A Rust server can send an anonymous `render=request` page with its HTTP data already visible.
+Use [the request fixture](tests/route-requests/app.contract) for a detail page with two reads
+and a link back to the list. Publish the static files as usual. Call
+`exact_static_web::request::prepare` once with the app directory. Pass that server, the encoded
+path and query, `Limits` and a fetch function to `request::render_compiled` for each page request.
+
+- The function receives a single `Get` and returns an `Upstream` with status, headers and a readable body. Send only the supplied headers. Disable redirects and cookies. Apply `Get::deadline` to connection setup and each read. Independent GETs can run concurrently. A fetch timeout gives the page a failure with code `timeout`. The server returns 504 if the whole render runs out of time.
+- For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Keep `answer.refusal` in server logs. For `None`, use the published route, including the shell for a guard that needs browser state.
+- Request documents contain no activation script. Use ordinary links. A request view with button handlers needs the published shell. A guard that reads persisted state or an account runs in the browser. The renderer refuses a request graph with app calls, account data, persisted state, timers, viewport or clock reads even when the page does not display them.
+- Handle an unavailable answer on the page you send with `failed(first) ? "Unavailable" : first.value` to keep the page status. For details, match `failure(first)` and read its `code` and `reason` fields. If only a covered page or an unselected tab handles the failure, the server returns 502.
+
 ### URL snapshots
 
 `apps/web-fixture/products` keeps the product list and filters, excluding cart

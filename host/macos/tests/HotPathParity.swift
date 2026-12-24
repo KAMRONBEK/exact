@@ -658,7 +658,7 @@ func macHeaderCovered(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func postAppNativeEvent(
   _ s: UnsafeMutableRawPointer, _ t: ExactSceneTarget, _ k: Int32, _ m: String, _ snap: Snapshot
 ) -> Bool { false }
-func macTabRanksChanged(_ r: Revision) -> Bool { false }
+func macTabRanksChanged(_ r: Revision, _ before: Snapshot) -> Bool { false }
 func restoreMacCovers(_ h: SessionView, _ s: Snapshot, _ r: Revision, _ i: inout [UInt32]) {}
 func refreshShownAuthority(_ s: UnsafeMutableRawPointer, _ snap: Snapshot) {}
 func syncAppDialogs(_ h: SessionView, _ s: Snapshot, _ r: Revision) {}

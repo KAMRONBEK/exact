@@ -636,3 +636,113 @@ fn android_refuses_system_colours_in_caret_color_and_reads_open_values() {
         assert_eq!(out.exit_code, 0, "{source}: {:?}", out.findings);
     }
 }
+
+#[test]
+fn mobile_paragraphs_admit_text_runs_and_locate_a_non_text_arm() {
+    let source = r#"component App:
+  state names = ["Hel", "Bay"]
+  state edited = true
+  view:
+    column:
+      text line-clamp=2:
+        for name in names key=name:
+          text name href=("https://example.com/" + name)
+        if edited:
+          text "(edited)" font-weight=700
+"#;
+    let bad = format!(
+        r#"{source}        else:
+          image "https://example.com/icon.png" width=16 height=16
+          image "https://example.com/flag.png" width=16 height=16
+"#
+    );
+    for command in ["exact check ios", "exact check android"] {
+        let check = |src: &str| run(command, &[("app.contract", src.as_bytes())]).0;
+        let rejected = check(&bad);
+        let key = "regions.container";
+        assert_eq!(
+            finding_sites(&rejected, key),
+            [("app.contract", 12), ("app.contract", 13)]
+        );
+        let issue = finding(&rejected, key).unwrap();
+        assert!(issue.message.contains("2 occurrences"), "{issue:?}");
+        assert!(issue.message.contains("paragraph"));
+        let accepted = check(source);
+        assert_eq!(accepted.exit_code, 0, "{accepted:?}");
+    }
+}
+
+#[test]
+fn a_refused_paragraph_run_keeps_the_sibling_region_binding_error() {
+    let source = br#"component App:
+  state on = false
+  view:
+    column:
+      text:
+        if on:
+          image "https://example.com/icon.png" width=16 height=16
+      if on:
+        text "Lake" filter=(on ? "none" : "blur(65px)")
+"#;
+    let (out, _) = run("exact check android", &[("app.contract", source)]);
+    assert_eq!(
+        finding_sites(&out, "regions.container"),
+        [("app.contract", 7)]
+    );
+    assert!(
+        finding(&out, "regions.style-binding.computed").is_some(),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn android_checks_animation_strings_before_a_hidden_view_can_mount() {
+    let source = r#"keyframes wiggle:
+  from rotate="0deg"
+  to rotate="10deg"
+
+component App:
+  state open = false
+  state delay = 1200
+  action show:
+    open = true
+  view:
+    main:
+      button "Show" press=show
+      if open:
+        view animation=VALUE
+"#;
+    let focus = source.replace("component App:", "type Page = { hasFocus: bool }\ncomponent App:\n  resource page = exactPage() as shape Page");
+    for guard in ["page.hasFocus", "!page.hasFocus"] {
+        let src = focus.replace("VALUE", &format!(r#"({guard} ? "wiggle 5s" : "none")"#));
+        let out = run_app("exact check android", &src);
+        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    }
+    for parent in ["main:", "main opacity=(delay / 2000):"] {
+        let source = source.replace("main:", parent);
+        for command in [
+            "exact check android",
+            "exact build android --profile app-drop --plan",
+        ] {
+            for value in [
+                "`wiggle 5s ${delay}ms infinite`",
+                r#"(open ? `wiggle 5s ${delay}ms` : "none")"#,
+            ] {
+                let src = source.replace("VALUE", value);
+                let out = run_app(command, &src);
+                assert_eq!(out.exit_code, 1, "{command} {src}");
+                let issue = finding(&out, "host.android.animation").unwrap();
+                let site = issue.range.as_ref().unwrap();
+                assert_eq!(&src[site.start..site.end], "animation");
+                assert!(issue.expected.as_deref().unwrap().contains("literal"));
+            }
+            for value in [
+                r#""wiggle 5s 1200ms infinite""#,
+                r#"(delay == 1200 ? "wiggle 5s 1200ms" : "none")"#,
+            ] {
+                let out = run_app(command, &source.replace("VALUE", value));
+                assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+            }
+        }
+    }
+}

@@ -241,10 +241,10 @@ fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
     "ImageEventsStubKt images/ImageResultsStubKt images/ImageSizesStubKt images/ImageSizesStub
         InlineControlsStubKt ExactControlsStubKt RoundedClipsStubKt VirtualHitTestStubKt
         StatusBarStubKt BoxShadowStubKt
-        SettingsStubKt ScrollSnapStubKt LayoutPanStubKt PopoverStubKt TextBoxStubKt TextDecorationStubKt TextDecorationKt
+        SettingsStubKt WheelScrollStubKt ScrollSnapStubKt LayoutPanStubKt PopoverStubKt TextBoxStubKt TextDecorationStubKt TextDecorationKt
         orientation/ScreenActivityStubKt power/WakeActivityStubKt OpenUrlStubKt ExactGradientsStubKt
          ExactBackdropBlurStubKt CanvasEffectsKt
-         ExactPickerHostStubKt CaretStubKt FieldCommandsStubKt ChildOrderStubKt MaterialBackdropStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
+         ExactPickerHostStubKt CaretStubKt FieldLengthStubKt FieldCommandsStubKt ProgressStubKt ChildOrderStubKt MaterialBackdropStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
          ExactLocalCallsStubKt ExactWallClockStubKt OffsetWakeStubKt ExactPageStubKt MotionPreferenceStubKt KeyboardMotionStubKt
          ExactNativeViewHostStubKt GrowingFieldStubKt InputEditTextStubKt"
         .split_whitespace()

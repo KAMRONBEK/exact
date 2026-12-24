@@ -47,7 +47,7 @@ pub(super) struct Selected {
     /// The manifest declares `background_tasks`: the app links `ExactBackgroundAdapter` and
     /// `apple/background/BackgroundHost.swift` (`LLP 1266.003`).
     pub(super) background_tasks: bool,
-    links: Option<String>,
+    pub(super) links: Option<String>,
     pub(super) bodies: Option<Vec<Vec<u8>>>,
 }
 
@@ -734,6 +734,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.grouped_rows, "exact_grouped_rows"),
         (plan.button_hints, "exact_advisory"),
         (plan.root_settings, "exact_root_settings"),
+        (plan.localized, "exact_localized"),
         (plan.wall_clock, "exact_wall_clock"),
         (plan.bundle_version, "exact_bundle_version"),
     ]));
@@ -770,6 +771,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.slider_text, "exact_slider_text"),
             (plan.bound_path, "exact_bound_path"),
             (plan.date_picker, "exact_date_input"),
+            (plan.field_length, "exact_field_length"),
             (plan.orientationlock, "exact_orientationlock"),
             (plan.audio, "exact_audio"),
             (plan.wakelock, "exact_wakelock"),
@@ -807,6 +809,7 @@ fn dynamic_recipe(
         (true, "exact_bar_menus"),
         (true, "exact_arrangement"),
         (true, "exact_date_input"),
+        (true, "exact_field_length"),
         (true, "exact_wall_clock"),
         (catalogue.starts_with("rust-vectors"), "exact_bound_path"),
         (ios, IOS_DEVELOPMENT),
@@ -899,9 +902,12 @@ pub struct CoreArchivePlan {
     pub appkit_host: bool,
     /// A virtualized AppKit list presents a local WebKit document on the worker.
     pub mac_reader: bool,
+    pub reader_links: bool,
     pub mac_table: bool,
+    pub mac_type_select: bool,
     pub selection_events: bool,
     pub composition: bool,
+    pub field_length: bool,
     pub mac_replacements: bool,
     pub mac_text_export: bool,
     pub mac_export_check: bool,
@@ -940,6 +946,7 @@ pub struct CoreArchivePlan {
     pub select_control: bool,
     pub switch_control: bool,
     pub grouped_rows: bool,
+    pub localized: bool,
     pub wall_clock: bool,
     pub bundle_version: bool,
     pub button_metrics: bool,
@@ -1076,7 +1083,9 @@ fn host_cfgs(
         (mac && plan.mac_text_export, "exact_mac_text_export"),
         (mac && plan.mac_export_check, "exact_mac_export_check"),
         (mac && plan.mac_reader, "exact_mac_reader"),
+        (mac && plan.reader_links, "exact_reader_links"),
         (mac && plan.mac_table, "exact_mac_table"),
+        (mac && plan.mac_type_select, "exact_mac_type_select"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
         (mac && calls && plan.data_actor.is_none(), "exact_mac_calls"),
     ])

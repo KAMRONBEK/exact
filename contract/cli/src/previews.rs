@@ -478,7 +478,7 @@ fn build_preview_file(base_file: &File, base_types: Option<&Types>, p: &PreviewD
         }
     }
     synth.components.retain(|c| needed.contains(&c.name));
-    synth.routes = None;
+    let routes = synth.routes.take();
     synth.tests.clear();
     synth.properties.clear();
 
@@ -513,6 +513,24 @@ fn build_preview_file(base_file: &File, base_types: Option<&Types>, p: &PreviewD
         span: p.span,
     };
     synth.components.insert(0, root);
+    // Keep the previewed screen's router binding and split rules. The app's
+    // shell, guards and other screens are outside this preview.
+    if let Some(mut routes) = routes.filter(|_| {
+        !synth.fns.iter().any(|f| f.name == "splitCollapsed")
+            && contract_syntax::scope::calls(&mut synth).contains("splitCollapsed")
+    }) {
+        routes.fields.clear();
+        for row in &mut routes.rows {
+            row.guard = None;
+            row.fields.retain(|f| {
+                matches!(
+                    f.name.as_str(),
+                    "width" | "minWidth" | "minPane" | "maxPane"
+                )
+            });
+        }
+        synth.routes = Some(routes);
+    }
     synth
 }
 

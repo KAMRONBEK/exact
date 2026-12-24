@@ -18,7 +18,7 @@ Follow [Pinned Bun](#pinned-bun) and [A new game](#a-new-game) to set up, then r
 10. [Clips and tracks](#10-clips-and-tracks): animation in saved time, markers and crossfades.
 11. [What leaves a tick](#11-what-leaves-a-tick): messages, cues and sound.
 12. [Saves, checkpoints, and replays](#12-saves-checkpoints-and-replays): durable saves, rollback and capsules.
-13. [Testing a game](#13-testing-a-game): scenarios, drives and proofs.
+13. [Testing a game](#13-testing-a-game): scenarios, drives and proofs. If a game builds but acts wrong, see [Game pitfalls](../docs/site/pages/game-pitfalls.md).
 14. [A page](#14-a-page): build a game for the web.
 15. [A window](#15-a-window): run it in a native window or a held run.
 16. [When it is slow or large](#16-when-it-is-slow-or-large): measure and reduce the work.

@@ -35,6 +35,12 @@ Without one of the two, a reviewer refuses the change.
   watchOS counter and tvOS scorekeeper to use the shared runtime without a shipping app,
   plus their focused checks. Other work and checks specific to these hosts remain deferred.
   The macOS and Windows waivers below cover staged app-host work.
+  - **Pending watchOS request, 2026-12-23.** The watch host lane requests an owner
+    waiver under LLP 1207 D8 for the companion app and its focused checks in
+    [LLP 1126.002 §4](../llp/1126.002-the-watch-app-and-its-live-driver.rfc.md#4-stages).
+    The proposed consumers are the watch entries of `apps/caltrain` and an
+    authenticator app. The target for iOS `apps/hello` is +0 B (P9). The request
+    grants no new scope and leaves tvOS and the beta release criteria unchanged.
 - **Linux desktop alpha.** An owner waiver on 2026-12-14 admits staged Linux desktop
   work and its focused checks. The first target is Ubuntu x86-64 with `apps/notes`
   ([LLP 1231 §5](../llp/1231-linux-host-on-the-flipper-one-panel.rfc.md)).
@@ -62,10 +68,9 @@ Without one of the two, a reviewer refuses the change.
   `host/web/`, `host/web-capabilities/`, `markdown/editor/`, and exact2-only `tools/browser/`
   scripts): `8f99fc310` (shared `web/serve/`, `web/motion/`, `store/collection-host/typed-slab.js`,
   `modules/web/`, and `tools/browser/` browser/schema/test helpers remain).
-- **Server rendering of web routes at request time** (LLP 1153.004, LLP 1207 D8).
-  No shipping app needs it. Reopen when a shipping app declares a `render=request` route
-  and names its serving entry point and a delivery date. Static publication keeps serving
-  the route's shell.
+- **Client adoption of server-rendered documents** (LLP 1153.004, LLP 1207 D8).
+  The owner waiver of 2026-12-23 covers anonymous, script-free request documents.
+  Reusing the server answers in an interactive client remains deferred.
 - **Further investment in Thin Hermes** (`js/hermes`, `js/hermes-sys`, `tools/hermes-thin`). Retired
   in favor of `ibex3` behind `js/api` (LLP 1207 D3, LLP 1208).
 - **The earlier custom JavaScript prototype** (`js/vm`, `js/builtins`, LLP 1189) and W3 interim
@@ -102,6 +107,13 @@ Without one of the two, a reviewer refuses the change.
 
 ## Authoring and verification
 
+- **Kept secrets from stateless TypeScript** (LLP 1172.009.000 D1–D6,
+  LLP 1209.001 D1). The beta waiver requested on 2026-12-23 is pending.
+  The watch host team proposes `exact:secrets` for the phone and watch
+  entries of an authenticator app. Stateless calls could read declared
+  `secret.keep` names. Only a one-shot `send` could write or remove them.
+  Sign-in and header credentials stay with the account door. The proposal
+  allows only reads on watchOS and excludes the web.
 - **Refusing unnamed dialogs on non-web hosts** (LLP 1172.024 V11).
   Web admission checks `dialog` elements and literal `dialog` and `alertdialog`
   roles (LLP 1172.011 E6). Extend the check to each other host once its
@@ -124,12 +136,13 @@ Without one of the two, a reviewer refuses the change.
 ## Packages
 
 - **Push registration events for app-owned modules** are deferred to 1.0. Until then, iOS, macOS and Android refuse `requires notifications.push` on selected app-owned modules (LLP 1209.003 D2).
-- **More than the beta's packages.** The beta ships the locked 13 consumer-derived packages
+- **More than the beta's packages.** The beta ships the locked 14 consumer-derived packages
   ([LLP 1209.003](../llp/1209.003-beta-packages-lifecycle-and-external-distribution.rfc.md) D1,
   amending LLP 1207 D5), each qualified on the web, iOS and Android on a device (or an explicit
   schema-declared refusal on the web). Any additional beta package requires a recorded trade or
   waiver. A package directory that is a schema and a reducer double with no native code is not a
-  package. Last commit holding the 49 retired schema-only stub package directories: `700ac3ab9`.
+  package. The owner waiver of 2026-12-23 admits `@exact/in-app-browser` for
+  the food log's source links. Last commit holding the 49 retired schema-only stub package directories: `700ac3ab9`.
 
 ## Recorded beta waivers (2026-12-04, amended 2026-12-23)
 
@@ -279,7 +292,7 @@ Without one of the two, a reviewer refuses the change.
 
 - **App-owned native modules** (owner waiver 2026-12-14, LLP 1172.008.003).
   Shop item lookup may use app-local packages on web, iOS and Android.
-  Qualify macOS independently. Keep the thirteen standard packages locked
+  Qualify macOS independently. Keep the standard package roster locked
   and require separate service and view evidence on each app host.
 
 - **Native Windows app host and its checks** ([LLP 1197](../llp/1197-the-windows-host-in-exact3.rfc.md),

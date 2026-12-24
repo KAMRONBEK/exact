@@ -48,6 +48,12 @@ pub(super) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &
     let motion = exact_core_link::plan_uses_reduced_motion(plan);
     // These bridges use the JNI short name. No identifier needs escaping.
     let classes: &[(&str, bool, &[&str])] = &[
+        (
+            "ProgressKt",
+            exact_core_link::plan_uses_android_progress(plan),
+            &[],
+        ),
+        ("ProgressStubKt", false, &[]),
         ("ExactPickerHost", needs_date_picker(plan), &[]),
         ("ExactPickerHostStubKt", false, &[]),
         ("PlacementNative", placement, &["scale", "answer", "scroll"]),

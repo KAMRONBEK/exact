@@ -121,6 +121,9 @@ impl VisitSpans for VNextSyntax {
         for expr in self.prop_defaults.values_mut() {
             expr.visit_spans(visit);
         }
+        for value in self.field_defaults.values_mut() {
+            visit(&mut value.span);
+        }
         for v in self.enum_vocabs.values_mut() {
             v.span.visit_spans(visit);
         }
@@ -325,6 +328,7 @@ record_variants! {
         ExpectSound { src, present, at, gain, ends, playback_rate, pan, by, span },
         ExpectMediaSession { field, value, span }, ExpectMediaSessionAction { action, present, span },
         Midi { step, span }, ExpectWakelock { held, span },
+        Burst { steps, span },
         Perf { steps, span }, ExpectPerf { subject, target, at_most, value, span }, ExpectFetch { assertion, span },
         ExpectRequest { method, url, body, span }, ExpectNoRequests { span }, ExpectNoFailures { span },
     }
@@ -593,7 +597,8 @@ impl Step {
     /// Where: the step's line.
     pub fn span(&self) -> Span {
         match self {
-            Step::Tap { span, .. }
+            Step::Burst { span, .. }
+            | Step::Tap { span, .. }
             | Step::TapRefusal { span, .. }
             | Step::Drag { span, .. }
             | Step::Size { span, .. }

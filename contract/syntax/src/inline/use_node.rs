@@ -689,12 +689,6 @@ fn prepare_use<'a>(
             ),
             String::new(),
         ));
-        let local: BTreeSet<_> = c
-            .states
-            .iter()
-            .map(|s| lifted(&s.name, n))
-            .chain(data_resources.iter().map(|r| lifted(&r.name, n)))
-            .collect();
         for r in &data_resources {
             if r.pages.is_some() {
                 ctx.refuse(
@@ -714,25 +708,8 @@ fn prepare_use<'a>(
                 ), r.span);
                 continue;
             }
-            let mut reads = BTreeSet::new();
-            for e in r_args.iter().chain(&r_gate) {
-                subst::SubstitutionValue::free_names(e, &mut reads);
-            }
-            if let Some(name) = reads.iter().find(|name| {
-                local.contains(*name)
-                    || (name.contains('#')
-                        && ctx.extra_states.iter().any(|(s, owner, _)| {
-                            matches!(owner, Owner::Arm { .. }) && &s.name == *name
-                        }))
-            }) {
-                let authored = name.split('#').next().unwrap_or(name);
-                ctx.refuse(
-                    "syntax-child-request-state",
-                    format!("route resource `{}` reads visit-local `{authored}`: pass a route parameter or a value available at the root", r.name),
-                    r.span,
-                );
-                continue;
-            }
+            ctx.visits
+                .insert(lifted_name.clone(), (owner, entry_var.clone()));
             ctx.extra_resources.push(ResourceDecl {
                 name: lifted_name.clone(),
                 source: r.source.clone(),

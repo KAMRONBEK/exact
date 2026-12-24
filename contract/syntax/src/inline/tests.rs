@@ -1204,3 +1204,31 @@ component Label(shown: bool)
     .unwrap();
     assert!(!super::expand(&file).unwrap().decided_arms);
 }
+
+#[test]
+fn a_refused_visit_request_keeps_no_partial_inputs() {
+    let file = crate::parse(
+        r#"routes nav:
+  search "/" Search
+component App:
+  view:
+    main:
+      outlet
+component Search:
+  state query = ""
+  resource first = read() as shape string
+  resource hits = lookup(query, first) as shape string
+  view:
+    text hits
+"#,
+    )
+    .unwrap();
+    let (expanded, errors) = super::expand_typed(&file);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].id, "syntax-child-request-state");
+    assert!(
+        expanded.visit_inputs.is_empty(),
+        "{:?}",
+        expanded.visit_inputs
+    );
+}

@@ -1126,7 +1126,6 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
     fun exposedAccessibilityIds(): Set<Int> = exposedIdsForTest
     var nativeTouch: (Int, android.view.MotionEvent) -> Boolean = { _, _ -> false }
     fun dispatchNativeViewHandoffTouch(origin: Int, event: android.view.MotionEvent) = nativeTouch(origin, event)
-    internal fun handleNativeGenericMotion(event: android.view.MotionEvent): Boolean = false
     companion object {
         const val PUNCH_SKIP_HIDDEN = -2
         const val SCROLL_AXIS_NONE = 0
@@ -1157,11 +1156,13 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/ExactControlsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactPickerHostStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScrollSnapStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/WheelScrollStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneMetadata.kt"))
             .arg(root.join("app/src/main/java/exact/android/CaretStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/MaterialBackdropStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/BoxShadowStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/StatusBarStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/FieldLengthStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneCommands.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneOcclusion.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasTouchMath.kt"))

@@ -133,7 +133,10 @@ final class AppRouteSheets {
       host.keyViewLoopDirty = true
     }
     chromeChanged = false
-    if !windows.isEmpty { syncRouteToolbars(host, snapshot) }
+    if !windows.isEmpty {
+      syncRouteToolbars(host, snapshot)
+      syncMacSubtitles(host, snapshot)
+    }
   }
 
   @MainActor func ended(_ sheet: MacRouteSheet, _ host: SessionView) {

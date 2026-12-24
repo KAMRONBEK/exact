@@ -11,6 +11,15 @@ use std::{
     fmt::Write,
 };
 
+/// The declarations of a computed style that the product's own parser reads.
+pub(super) fn product_forms(
+    plan: &Plan,
+    binding: &BindingsRow,
+    links: super::Links,
+) -> Option<Vec<(exact_plan::Value, exact_core_plan::Declaration)>> {
+    exact_core_plan::guarded_forms::<{ super::STYLE_CHOICES }>(plan, binding, links.styles?.parse)
+}
+
 /// A Rust expression for the plan's runtime links. Matching the complete
 /// wire body prevents a different plan's operand from selecting stale code.
 pub fn emit(p: &Plan) -> Result<String, String> {
@@ -348,10 +357,8 @@ pub fn admit_ios_with_sites(
     account: bool,
     sites: &mut ProductGaps,
 ) -> Result<Admission, String> {
-    let mut links = DYNAMIC_LITERAL_COLOURS.in_column(StyleColumn::Ios);
-    if account {
-        links.data = Some(&super::development::ACCOUNT_SOURCES);
-    }
+    let links = DYNAMIC_LITERAL_COLOURS.in_column(StyleColumn::Ios);
+    let links = super::split_readers(links, account);
     admit_product(plan, AdmissionHost::UIKit, links, with_images, sites)
         .map(|(admission, _)| admission)
 }
@@ -525,7 +532,14 @@ pub fn paint_refusal(p: &Plan, gaps: &[PaintGap]) -> (String, &'static str) {
         .iter()
         .any(|g| matches!(g, &(FILTER_VALUE, NodeBinding(..))))
     {
-        let hint = "Apply filter to a standalone text label or image. Move the background and border to a wrapper.";
+        let hint = if gaps.iter().any(|gap| {
+            matches!(gap, &(FILTER_VALUE, NodeBinding(id, _))
+                if p.node(id).node_type == exact_core_plan::vocab::NodeType::View as u8)
+        }) {
+            "Use a literal blur on a childless box without borders. Limit other styles to width, height, background-color, align-self, opacity and one literal radius such as `border-radius=15`. Put margins and positioning on the parent."
+        } else {
+            "Apply filter to a standalone text label or image. Move the background and border to a wrapper."
+        };
         let message = format!("UIKit cannot draw this foreground blur ({FILTER_VALUE}). {hint}");
         return (message, hint);
     }
@@ -719,10 +733,12 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     enum Gap {
         Transition(Property),
         OpenTransition,
+        OpenAnimation,
         BorderPattern,
         CaretRole,
         Range,
         PullToRefresh,
+        FrameNavigation,
     }
 
     let mut gaps = BTreeMap::<Gap, BTreeSet<_>>::new();
@@ -733,6 +749,12 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     for site in super::refresh_sites(p) {
         record(Gap::PullToRefresh, site);
     }
+    for (id, node) in exact_core_plan::native_tables::listeners(p, exact_plan::EventKind::Navigate)
+    {
+        if node.node_type == exact_core_plan::vocab::NodeType::WebView as u8 {
+            record(Gap::FrameNavigation, AdmissionSite::Node(id));
+        }
+    }
     let mut border_pattern = super::predicates::border_pattern(p);
     // The canvas receives final translations, rotations and opacity, and the width and colour of each edge.
     for (index, b) in p.bindings.iter().enumerate() {
@@ -740,7 +762,13 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             continue;
         }
         let site = AdmissionSite::Binding(BindingsId(index as u32));
-        if b.id == StyleId::Transition as u16 {
+        if b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation) {
+            if super::literal_value(p, &b).is_none()
+                && product_forms(p, &b, super::ANDROID_STYLES).is_none()
+            {
+                record(Gap::OpenAnimation, site);
+            }
+        } else if b.id == StyleId::Transition as u16 {
             let known = binding_closed_values(p, &b, |value| {
                 let rows = Transitions::parse(transition_text(&value)?).ok()?;
                 for property in [Property::Translate, Property::Opacity, Property::Rotate] {
@@ -769,6 +797,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                     format!("Omit `transition` for an immediate `{name}` change. For a scale animation, keep only the `scale` entry."),
                 )
             }
+            Gap::OpenAnimation => (
+                "host.android.animation".into(),
+                "Android cannot read every value of this animation.".into(),
+                "Write a complete animation string as a literal or choose between complete literal strings.".into(),
+            ),
             Gap::OpenTransition => (
                 "host.android.transition".into(),
                 "Android cannot check every property in this transition.".into(),
@@ -793,6 +826,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "host.android.pull-to-refresh".into(),
                 "Android has no pull-to-refresh control for a `scroll` or `list`.".into(),
                 REFRESH_REPAIR.into(),
+            ),
+            Gap::FrameNavigation => (
+                "host.android.iframe-navigate".into(),
+                "Android cannot deliver `navigate=` on an `iframe`.".into(),
+                "Use a Contract link to open the destination.".into(),
             ),
         };
         PresenterRefusal { key, message, repair, sites }

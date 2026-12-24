@@ -377,6 +377,20 @@ mod domain {
 
     mod keywords;
 
+    pub(crate) fn scheme_match(p: &Plan, b: &BindingsRow) -> Option<Value> {
+        if !b.is_style(StyleId::ColorScheme) {
+            return None;
+        }
+        let (steps, ret) = decode(&p.code_at(value_expr(p, b)?))?;
+        let (_, yes, no) = keywords::arms(&steps, ret)?;
+        let word = match (yes, no) {
+            ((_, Opcode::Str, id), (_, Opcode::None, _))
+            | ((_, Opcode::None, _), (_, Opcode::Str, id)) => id,
+            _ => return None,
+        };
+        literal(p, Opcode::Str, word)
+    }
+
     fn display(b: &BindingsRow) -> bool {
         b.is_style(crate::vocab::StyleId::Display)
     }
@@ -821,7 +835,9 @@ mod domain {
 pub use domain::{
     display_toggles, literal_numbers, literal_values, optional_displays, plain_list_border,
 };
-pub(crate) use domain::{external_slot, local_display_guard, value_expr, values as binding_values};
+pub(crate) use domain::{
+    external_slot, local_display_guard, scheme_match, value_expr, values as binding_values,
+};
 
 pub(crate) use scalar::{boolean_choice, filter_choice};
 #[cfg(not(exact_core_no_std))]

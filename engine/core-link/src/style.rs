@@ -502,6 +502,13 @@ fn set(
             return None;
         }
     }
+    if id == K::FontFamily
+        && value
+            .as_str()
+            .is_some_and(|s| exact_core_plan::inherits_family(binding, s))
+    {
+        return Some(Declaration::Set(StyleValue::Auto));
+    }
     // A branch that leaves no value removes the declaration, as an authored clear does.
     if matches!(value, Value::Option(None)) || unsets(binding.id, value) {
         return Some(Declaration::Clear);

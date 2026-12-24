@@ -95,6 +95,7 @@ fn preview_and_product_select_layout_pan_listeners() {
                 .env("has_markdown", "0")
                 .env("text_root", "0")
                 .env("gestures", "0")
+                .env("field_length", "0")
                 .env("installed", "1")
                 .env("export_kit", "")
                 .env("rustflags", "")
@@ -219,6 +220,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/CaretTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ListRevealsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ScrollSnapTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/WheelScrollTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/Wave3AccessibilityTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/DatePickerTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GlyphBackgroundTest.kt"));
@@ -354,6 +356,7 @@ object PlainStubParityTest {
         check(!EXACT_WALL_CLOCK) { "stub build must compile with EXACT_WALL_CLOCK=false" }
         check(!SCROLL_SNAP)
         check(!LIST_REVEALS && !FIELD_COMMANDS)
+        check(!CANVAS_SCROLL)
         val measurer = TextMeasurer(1f)
         val price = SceneNode(1).apply { kind = KIND_TEXT }
         val plain = measurer.drawPaintFor(price, -1)
@@ -514,7 +517,9 @@ object PlainStubParityTest {
     fs::remove_file(stub_classes.join("exact/android/ExactPickerHostStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/ListRevealsStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/SceneOverflowStubKt.class")).unwrap();
+    fs::remove_file(stub_classes.join("exact/android/WheelScrollStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/ChildOrderStubKt.class")).unwrap();
+    fs::remove_file(stub_classes.join("exact/android/ProgressStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/MaterialBackdropStubKt.class")).unwrap();
     for class in ["PlacementStubKt", "PlacementStub", "PlacementNative"] {
         fs::remove_file(stub_classes.join(format!("exact/android/{class}.class"))).unwrap();
@@ -550,6 +555,11 @@ object PlainStubParityTest {
                 "getTextCursorDrawable",
                 "nativeCursorFilter",
                 "caretColor",
+                "ProgressStubKt",
+                "drawProgress",
+                "ProgressKt",
+                "prepareRings",
+                "trackRing",
                 "ExactGradientsStubKt",
                 "StatusBarStubKt",
                 "BoxShadowStubKt",
@@ -563,6 +573,10 @@ object PlainStubParityTest {
                 "TRACK_OVERFLOW",
                 "SceneOverflowStubKt",
                 "SceneOverflowIndex",
+                // Kotlin keeps the inline stub file name in its source map.
+                "dispatchWheel",
+                "holdForWheel",
+                "getScaledVerticalScrollFactor",
                 "windowedScroll",
                 "ExactControlsStubKt",
                 "nativeControl",
@@ -581,6 +595,9 @@ object PlainStubParityTest {
     );
     for (classes, selected) in [(&full_classes, true), (&stub_classes, false)] {
         let host = classes.join("exact/android");
+        for class in ["ProgressOwner.class", "ProgressKt.class"] {
+            assert_eq!(host.join(class).exists(), selected, "{class}");
+        }
         let controller = fs::read(host.join("GestureController.class")).unwrap();
         let create = b"gestureCreate";
         assert_eq!(
@@ -597,6 +614,8 @@ object PlainStubParityTest {
             "ChildOrder.class",
             "MaterialBackdrop.class",
             "GrowingEditText.class",
+            "ScrollCanvas.class",
+            "WheelStep.class",
             "OpenUrlNative.class",
             "PageNative.class",
             "MotionNative.class",
@@ -824,6 +843,7 @@ object PlainStubParityTest {
     fs::remove_file(stub_video_classes.join("exact/android/ListRevealsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SceneOverflowStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ChildOrderStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/ProgressStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/MaterialBackdropStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/FieldCommandsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SceneCommandsKt.class")).unwrap();

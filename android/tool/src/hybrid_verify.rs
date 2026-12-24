@@ -106,7 +106,7 @@ impl HybridVerifyOptions {
         Self {
             precompiled_host: true,
             expected_plan: plan.map(exact_plan::Plan::encode),
-            expect_dynamic_colours: plan.is_some_and(exact_core_link::plan_uses_colour_roles),
+            expect_dynamic_colours: plan.is_some_and(exact_core_link::plan_uses_android_palette),
             expect_native_views: Some(false),
             ..Self::default()
         }
@@ -851,7 +851,7 @@ pub(crate) fn verify_hybrid_with(
     let local_ids = decoded_plan
         .package_extensions()
         .into_values()
-        .filter(|id| id.starts_with("local/"))
+        .filter(|id| local::app_owned(id))
         .collect::<BTreeSet<_>>();
     let mut routes = BTreeMap::new();
     let mut local_calls = false;

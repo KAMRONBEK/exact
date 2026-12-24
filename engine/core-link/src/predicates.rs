@@ -165,6 +165,27 @@ pub fn plan_uses_button_face(p: &Plan) -> bool {
     })
 }
 
+pub fn plan_uses_android_progress(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| {
+        n.node_type == NodeType::Control as u8
+            && node_bindings(p, &n)
+                .any(|b| b.is_prop(PropId::Type) && b.direct_text(p) == Some("progress"))
+    })
+}
+
+/// Native control defaults read the same palette as authored colour roles.
+pub fn plan_uses_android_palette(p: &Plan) -> bool {
+    plan_uses_colour_roles(p)
+        || plan_uses_android_progress(p)
+        || p.bindings.iter().any(|b| {
+            b.is_prop(PropId::ButtonStyle)
+                && word_binding_active(p, &b, |name| {
+                    exact_kernel_style::generated::button_style(name)
+                        .is_some_and(|style| matches!(style.look, "fill" | "soft" | "ua"))
+                })
+        })
+}
+
 /// A clip and its corners must belong to the same node. A bound overflow can change at runtime.
 pub fn plan_uses_android_rounded_clips(plan: &Plan) -> bool {
     use crate::paint::PaintValue::{Em, Percent, Points, Rem};

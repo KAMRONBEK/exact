@@ -83,7 +83,7 @@ Keep route paths, redirect sources and `web_entries` outside the directories and
 
 ## Routes with parameters
 
-A route with a parameter without static `pages=` publishes one HTML shell for the entire pattern. For a matching address such as `/entries/one`, use `routes.json` to find the shell and serve it with HTTP status 200. The browser uses the requested address to render the route.
+A parameterized route without static `pages=` publishes one HTML shell for the entire pattern. For a matching address such as `/entries/one`, use `routes.json` to find the shell and serve it with HTTP status 200. The browser uses the requested address to render the route. A Rust server can instead [send an anonymous page with its HTTP data already visible](REFERENCE.md#request-rendering).
 
 ```contract
 routes nav:
