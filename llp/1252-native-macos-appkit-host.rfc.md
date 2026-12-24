@@ -2728,6 +2728,13 @@ needs 20 by 10. Keep the original pixels for unscaled images. AppKit
 can fall back to the original frame if ImageIO cannot make a thumbnail.
 Only hosts with images include this code.
 
+For remote SVG images, use AppKit’s SVG decoder on the same decode
+queue. Keep the intrinsic size for layout. Rasterize for the requested
+fit and backing scale, with a limit of 4,096 pixels on the longer edge.
+At its natural size a drawing takes two pixels a point.
+The image extension test checks one response at three sizes and samples
+the opaque and transparent parts of the drawing.
+
 Configure a recycled image with the incoming frame before AppKit places
 the view. Recheck the required pixels on placement, fit changes and
 display scale changes. Keep the current bitmap when it supplies enough

@@ -348,5 +348,9 @@ pub fn main(args: Vec<OsString>) -> i32 {
     }));
     let cwd = std::env::current_dir().unwrap_or_else(|_| Path::new(".").to_path_buf());
     let envelope = run_os(&args, &cwd);
+    // A successful language server has already written its last framed response.
+    if !json && envelope.verb.as_deref() == Some("lsp") && envelope.exit_code == 0 {
+        return 0;
+    }
     emit_std(&envelope, json)
 }

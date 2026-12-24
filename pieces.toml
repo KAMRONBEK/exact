@@ -492,6 +492,15 @@ grow = [
   [7, "params(nav, name) lists a path parameter over the navigation stack on the web, as on the native hosts."],
   [65, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
   [181, "A form keeps its own properties beside a field whose id is one of them: the publisher follows each field's id through the source, publishes a clashing one with an ending, and gives the app the authored id."],
+  [3, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
+  [571, "A web page can be scrolled by the window itself, so Page Down works from the first moment, a phone's browser hides its toolbar, and a header stays in place."],
+  [18, "A weekly activity grid can step Gregorian day keys across clock changes and shorter months on every host and in published pages."],
+  [49, "Keyed lists keep their published buttons, replay early presses and reuse unchanged rows across selections, filters and refused edits when CSS handles every viewport read."],
+  [1, "Stop windows with a refused tab from resetting each other for ever. A guard that refuses the first page of a tab resets the session, and every reset tells the other windows."],
+  [123, "An app shares a text with an HTML version from the toolbar button that was clicked, learns whether the host can share a picture, and reads the HTML of a paste on the Mac."],
+  [12, "Keep the records that `each` joins into a list. A page that caches its lists keeps an equal record of a new answer, so that the caches find the same objects."],
+  [123, "Web pages resolve the reader’s command key for buttons, links and shortcut hints and apply the same chords in text editors and on held keys."],
+  [13, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
 ]
 
 [[piece]]
@@ -674,6 +683,9 @@ grow = [
   [22, "Take the app's folder in `exact check` and `exact verify` as `exact test` does, refuse a folder without an app by name, and say where the replay commands of a false claim run."],
   [13, "The iOS builder requests HealthKit only for selected providers with approved health grants and validates and bundles named Home Screen icons before signing."],
   [312, "An app with native modules for Windows gets one program of its own: the check reads the modules, the build compiles and stamps the program, and the plan names a missing tool."],
+  [1, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
+  [684, "The editor checks unsaved Contract files together and uses compiler bindings to navigate and rename symbols across the app."],
+  [13, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
 ]
 
 [[piece]]
@@ -816,6 +828,7 @@ grow = [
   [25, "Apps catch custom links their router cannot open before installation and reserve Apple authentication callbacks for selected providers."],
   [11, "The iOS development host accepts `overflow-wrap=\"anywhere\"` on the text that owns a paragraph and refuses it where a run would need its own wrapping."],
   [135, "The iOS builder requests HealthKit only for selected providers with approved health grants and validates and bundles named Home Screen icons before signing."],
+  [15, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
 ]
 
 [[piece]]
@@ -1729,6 +1742,9 @@ grow = [
   [21, "UIKit charts use the original series for accessibility and the displayed positions for scrubbing while leaving vertical drags to the scroll view."],
   [2, "The AppKit window report passes on whether a screen reader runs."],
   [46, "A label in a list measured off the main thread wraps at the longest piece of text that cannot break, as on the main thread, with the break hints that UIKit draws in pre-wrapped text."],
+  [325, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
+  [132, "These lines tell a development session when an app on live time releases a Rust-backed call, and answer a live read at the revision it saw. session: these lines collect those calls without a command, refuse a value read after the bound of a wait, and stop a live host whose navigation or first open failed."],
+  [73, "An app shares a text with an HTML version from the toolbar button that was clicked, learns whether the host can share a picture, and reads the HTML of a paste on the Mac."],
 ]
 
 [[piece]]
@@ -1811,6 +1827,8 @@ grow = [
   [187, "Browser tests can compare a visible region before and after an interaction at a fixed scale, and native development hosts direct authors to the browser for pixel checks."],
   [1, "Compile state waits inside the root component. Place the temporary derives for `exact wait --state` at the start of the root body, using the indentation of its first member."],
   [20, "`exact verify` walks with the settings of the command that asks and finds the app in the folder it is given, and a test says when its target is in the source but not on screen."],
+  [288, "Apple: these lines tell a development session when an app on live time releases a Rust-backed call, and answer a live read at the revision it saw. session: these lines collect those calls without a command, refuse a value read after the bound of a wait, and stop a live host whose navigation or first open failed."],
+  [10, "Hostless tests can set ranges, checkboxes, switches, radios and selects to values the controls can report, distinguish repeats from missing handlers and check both actions when an edit commits."],
 ]
 
 [[piece]]
@@ -2680,6 +2698,11 @@ grow = [
   [1, "Read a popover's side only in builds that can hold it. `PaintOp::popover_side` exists only when an app selects the side of a popover, but the row reader in `core-link` always called it."],
   [4, "The viewport keeps the last report of a screen reader."],
   [21, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
+  [41, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
+  [39, "A weekly activity grid can step Gregorian day keys across clock changes and shorter months on every host and in published pages."],
+  [219, "Hostless tests can set ranges, checkboxes, switches, radios and selects to values the controls can report, distinguish repeats from missing handlers and check both actions when an edit commits."],
+  [78, "An app shares a text with an HTML version from the toolbar button that was clicked, learns whether the host can share a picture, and reads the HTML of a paste on the Mac."],
+  [56, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
 ]
 
 [[piece]]
@@ -2710,6 +2733,7 @@ grow = [
   [115, "Key gate receipts by symlink targets and blocking package directories (unit-inputs-v21), enforce per-unit undeclared-input paths, purge leaked ignored files in queue integration, pass -ww to ps, harden file:// and // comment privacy scanning, and decode diff-tree lossily."],
   [9, "Distinguish unavailable external privacy categories from stale rows while requiring the full list in the queue (LLP 1172.025 B4)."],
   [11, "Simulator checks for apps with worker calls or HTTP grants compile each app’s generated core links and archive in a private directory isolated from other builds."],
+  [1, "Repair daily checks that fail on a sound tree. Five daily rows failed for reasons of their own:"],
 ]
 
 [[piece]]
@@ -3001,6 +3025,7 @@ grow = [
   [4, "Carry a changed border pattern through the painted display list without altering solid paint rows."],
   [50, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
   [4, "If the TypeScript tools cannot be installed or started, a web check or build says so and exits with the code for the environment, whether app data, a module or an account page needed them."],
+  [3, "Repair daily checks that fail on a sound tree. Five daily rows failed for reasons of their own:"],
 ]
 
 [[piece]]
@@ -3801,6 +3826,8 @@ grow = [
   [3, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
   [10, "Keyed lists keep timers with each mounted child, run simultaneous callbacks in mount order and present the results in one frame."],
   [24, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
+  [12, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
+  [51, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
 ]
 
 [[piece]]
@@ -3891,6 +3918,8 @@ grow = [
   [116, "A Contract resource can repeat a local query when inputs change or a page advances, discard stale replies and reject a provider that would repeat a write."],
   [206, "The optional audio provider lets apps schedule overlapping samples on one playback clock and read the current take on standalone iOS, Android and web."],
   [59, "The generator writes the Windows interface of a module from the same declaration as the Linux one, and refuses what Windows cannot run yet."],
+  [151, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
+  [21, "A capture can hand its result to a callback, so that an app answers its page without waiting for the worker."],
 ]
 
 [[piece]]
@@ -4383,7 +4412,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1089
+ceiling = 1095
 
 [[piece]]
 path = "host/windows/app"
@@ -4565,6 +4594,7 @@ grow = [
   [4, "Leave hidden text out of names and button captions. On Windows, a list row takes its name from the text inside it when it has no label."],
   [7, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
   [10, "The Windows host passes an app's calls to native modules, and cancels one that the page no longer waits for."],
+  [132, "Koma takes one consented still of every display from a global shortcut or a button, keeps the picture in its session, and checks its own question on a private desktop."],
 ]
 
 [[piece]]
@@ -4869,6 +4899,7 @@ grow = [
   [198, "Linux apps with the delivery grant can post, replace and withdraw session reminders through the desktop portal while other apps keep their existing presenter and dependencies."],
   [74, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
   [29, "Linux and Windows run an app's native modules with the same code, and a call that its own action cancels never starts."],
+  [2, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
 ]
 
 [[piece]]
@@ -4952,6 +4983,7 @@ grow = [
   [13, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
   [12, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
   [13, "Linux apps with the delivery grant can post, replace and withdraw session reminders through the desktop portal while other apps keep their existing presenter and dependencies."],
+  [1, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
 ]
 
 [[piece]]
@@ -5391,6 +5423,9 @@ grow = [
   [168, "Follows the texts of live regions through dialogs and covered pages, asks VoiceOver to speak what changed, and reports whether VoiceOver runs."],
   [13, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
   [9, "A label on macOS wraps between words when its column gives it the narrowest width, instead of breaking inside them."],
+  [56, "Draws and edits the text of a bare field at its authored inset, and brings the caret back when the field narrows."],
+  [56, "Draw remote SVG images on macOS. A remote SVG left its box empty, because ImageIO cannot read one."],
+  [99, "An app shares a text with an HTML version from the toolbar button that was clicked, learns whether the host can share a picture, and reads the HTML of a paste on the Mac."],
 ]
 
 [[piece]]

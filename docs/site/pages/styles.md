@@ -38,6 +38,36 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 
 `exact check` refuses a `class=` that names no style in the file or its imports (`lower-unknown-class`), a parameterized style without arguments or a plain one with parentheses (`syntax-style-args`), a computed row in a style without parameters (`contract-style-literal`), a row written as CSS, such as `padding: 8` (`syntax-expected-attr`), `@media (prefers-color-scheme: dark)` in place of `light-dark()` (`syntax-media-unsupported`), and an attribute in `with style(...)` that children do not inherit (`syntax-with-style-non-inherited`).
 
+### Size a component where it is used
+
+A component can let each use set its size. It declares `style: sizing?` and writes `style=[style]` on its one outer element. The use passes a named style.
+
+```contract
+style Grow:
+  flex=1  min-width=0
+
+component App:
+  view:
+    column:
+      row:
+        Title(value="Japanese", style=[Grow])
+        text "128"
+      Title(value="Japanese")
+
+component Title(value: string, style: sizing?):
+  view:
+    text value style=[style] white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+```
+
+The first title fills the space beside the count and ends in an ellipsis when it does not fit. The second has its natural width. No element is added around either.
+
+- The style may set `width`, `height`, their `min-` and `max-` forms, `aspect-ratio`, `flex`, `flex-grow`, `flex-shrink`, `flex-basis`, `align-self`, `grid-column` and `grid-row`. Any other property is refused (`syntax-sizing-style`): set it inside the component.
+- Conditions work as on an element: `style=[wide ? Grow : none]`. A parameterized style may compute a number, as in `style=[Column(width)]`. A percentage or a keyword is a literal or a choice between literals.
+- In the component, a later style in the list wins over an earlier one, and the element's own attributes win over the style from the use. Write `style=[Default, style]` for a size that a use may replace.
+- A component that starts with another component passes the style on: `Title(value=name, style=[style])`.
+- No style of the app can be named `style` (`syntax-sizing-name`).
+- `style` goes on one element that is always there (`syntax-sizing-place`). Put a `column` around a view that starts with an `if`, a loop or several elements.
+
 ### Choose a style from state
 
 Use `class=(selected ? Selected : Plain)` to choose between two styles. For more choices, nest conditions in either arm. Each arm names a style or uses `none` to leave the element unstyled. An element's own attributes still apply.
@@ -260,6 +290,22 @@ component App:
 ```
 
 From the default to the largest text size on iOS 27.3, the `1em` badge grows from 17 to 53 points with `-exact-headline` and from 12 to 43 with `-exact-caption1`.
+
+## Spacing that follows text direction
+
+Use `padding-inline` and `margin-inline` to give both sides one value or to set the start and end separately. Start is left in `ltr` and right in `rtl`. Each element inherits `direction` unless it sets its own.
+
+```contract
+component App:
+  view:
+    column direction="rtl":
+      column padding-inline="12px 4px" margin-inline-start=8:
+        text "Account"
+```
+
+The inner column has 12px of padding and 8px of margin on the right, with 4px of padding on the left. Changing the outer column to `direction="ltr"` swaps the sides.
+
+To set one side, use `padding-inline-start`, `padding-inline-end`, `margin-inline-start` or `margin-inline-end`. For a positioned element, use `inset-inline-start` or `inset-inline-end`. Keep each pair in one coordinate system. For example, `margin-inline-start` can share an element with `margin-top`, but either `margin-left` or `margin-right` could address the same edge.
 
 ## Calculated sizes, padding and offsets
 

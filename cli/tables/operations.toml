@@ -84,7 +84,7 @@ refusals = [
 # Raised by the hostless verify (LLP 1172.025 A8): one verb, `verify`, its page, its two
 # bounded arguments and its line in the list, inside the help-byte budget's reserve.
 [budget]
-verbs = 56 # Inspect and prune native build products (LLP 1172.008.002).
+verbs = 57 # Serve editor sessions over LSP (LLP 1209.009 D3).
 # +1428 buys scroll and clock: two input pages, arguments, named refusals and list entries.
 # +1000 reserves the provenance page and inspection fields.
 # +36 buys `requests` saying it lists app calls (LLP 1172.005 E20).
@@ -118,7 +118,8 @@ verbs = 56 # Inspect and prune native build products (LLP 1172.008.002).
 # +19 lists the module inspection refusal (LLP 1172.008.003 D6).
 # Native cache management and build tracing guidance (LLP 1172.008.002).
 # +51 covers the app folder that `check`, `test` and `verify` take.
-help_bytes = 50830
+# The LSP command adds 435 bytes for its help page and list entry (LLP 1209.009 D3).
+help_bytes = 51265
 
 [[flag]]
 name = "json"
@@ -148,7 +149,7 @@ verbs = ["setup", "update", "dev", "module", "migrate"]
 
 [[section]]
 title = "Check, format and fix"
-verbs = ["check", "fmt", "fix"]
+verbs = ["check", "fmt", "fix", "lsp"]
 
 [[section]]
 title = "Drive a session"
@@ -2329,6 +2330,18 @@ output = '''
   }
 }
 '''
+
+[[operation]]
+verb = "lsp"
+summary = "Serve Contract editors over standard input and output."
+description = "Speaks the Language Server Protocol. Use --json for capabilities."
+handler = "crate::ops::lsp::run"
+hosts = []
+side_effects = []
+progress = "none"
+cancellation = "instant"
+refusals = []
+output = '{"type":"object","required":["capabilities"],"properties":{"capabilities":{"type":"object"}}}'
 
 [[operation]]
 verb = "check"

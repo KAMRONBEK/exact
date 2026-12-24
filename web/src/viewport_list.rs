@@ -1,4 +1,4 @@
-//! Platform turns retain list regions as DOM ranges; no element wraps their rows.
+//! Retain list regions as DOM ranges without wrapping their rows.
 use crate::active::{placement, reads_resource, view_inputs};
 use crate::control_emission::{choose, optional, pick};
 use crate::events::Template;
@@ -179,8 +179,12 @@ impl Adoption {
     }
 }
 
+pub(crate) fn ranges(plan: &Plan) -> bool {
+    crate::resource::sources::platforms(plan) || crate::resource::range_rows::indexed_lists(plan)
+}
+
 pub(crate) fn enabled(plan: &Plan) -> bool {
-    crate::resource::sources::platforms(plan)
+    ranges(plan)
         && plan
             .regions
             .iter()
@@ -209,7 +213,7 @@ pub(crate) fn nested_each(plan: &Plan, id: usize) -> bool {
     false
 }
 pub(crate) fn retained(plan: &Plan, id: usize) -> bool {
-    crate::resource::sources::platforms(plan) && retained_region(plan, id)
+    ranges(plan) && retained_region(plan, id)
 }
 // These rows retain the element and its dispatch function. The patch
 // can update the current action without reinstalling that function.
@@ -416,11 +420,22 @@ pub(crate) fn rollback(bindings: &str) -> Checked<String> {
     )
 }
 
+pub(crate) fn journal(plan: &Plan, runtime: &mut String) -> Checked<()> {
+    runtime.after("const saved=snapshot();", "viewportBegin();")?;
+    // A drawing turn closes the journal in its finally block.
+    if !plan.facts.drawings.enabled() {
+        runtime.patch("}return verdict;", "}viewportEnd();return verdict;")?;
+    }
+    Ok(())
+}
+
 pub(crate) fn preserve(plan: &Plan, source: String, retire: &str, window: bool) -> Checked<String> {
     let platforms = crate::resource::sources::platforms(plan);
     // Retire the old branch before placing its siblings. Otherwise the cursor
     // still points at it and every editor before the focused one moves.
+    let reuse = !plan.facts.compared_rows.borrow().is_empty();
     let prune = platforms
+        || reuse
         || plan.facts.adoption.get().is_some_and(|a| a.structural)
             && source.contains(crate::control_emission::FOCUSED_CURSOR);
     if !prune && !window {
@@ -448,7 +463,6 @@ pub(crate) fn preserve(plan: &Plan, source: String, retire: &str, window: bool) 
         plan.facts.development && platforms,
         "$work.patchRows+=rows.length;$work.domScans+=old.size;",
     );
-    let reuse = platforms && !plan.facts.compared_rows.borrow().is_empty();
     let (open, close) = if reuse {
         ("if(!ordered&&old.size){", "}")
     } else if prune {
@@ -562,7 +576,7 @@ pub(crate) fn adopt_rows(plan: &Plan, development: bool, startup: bool) -> &'sta
         .adoption
         .get()
         .is_some_and(|a| !a.defaults.is_empty());
-    if startup || !enabled(plan) && restored {
+    if (startup || restored) && !enabled(plan) {
         if development {
             "const children=parent===r?Array.from(parent.children).filter(n=>n.dataset.k!==undefined):parent.children;if(children.length!==rows.length){hostAdoptionAgrees=false;return;}rows.forEach((row,i)=>{const node=children[i];"
         } else {

@@ -38,18 +38,29 @@ pub(crate) fn live_choice(plan: &Plan, b: &BindingsRow) -> bool {
 
 pub(crate) fn margin(id: StyleId) -> bool {
     use StyleId::*;
-    matches!(id, MarginTop | MarginRight | MarginBottom | MarginLeft)
+    matches!(
+        id,
+        MarginTop | MarginRight | MarginBottom | MarginLeft | MarginInlineStart | MarginInlineEnd
+    )
+}
+
+pub(crate) fn inset(id: StyleId) -> bool {
+    use StyleId::*;
+    matches!(
+        id,
+        Left | Right | Top | Bottom | InsetInlineStart | InsetInlineEnd
+    )
 }
 
 pub(crate) fn numeric(b: &BindingsRow) -> Option<StyleId> {
     use StyleId::*;
     let id = StyleId::from_bit(b.id.into())?;
+    if inset(id) {
+        return Some(id);
+    }
     matches!(
         id,
-        Left | Right
-            | Top
-            | Bottom
-            | Width
+        Width
             | Height
             | MinWidth
             | MinHeight
@@ -323,15 +334,9 @@ impl Site<'_> {
         } else {
             None
         };
-        // Direct slot writers still need finite stops. Computed insets use
-        // the same number and unit checks as computed dimensions.
-        use StyleId::{PaddingBottom, PaddingLeft, PaddingRight, PaddingTop};
-        if margin(style)
-            || matches!(
-                style,
-                PaddingTop | PaddingRight | PaddingBottom | PaddingLeft
-            )
-        {
+        // A direct padding or margin slot needs finite stops. A computed length
+        // can use the numeric printer after that check.
+        if margin(style) || exact_kernel_style::style::sides::is_padding(style) {
             style_scope.numeric_style = Some(style);
         }
         if plan.facts.motion.enabled()

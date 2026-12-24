@@ -4,6 +4,7 @@ import CryptoKit
 import Foundation
 import ImageIO
 import QuartzCore
+import UniformTypeIdentifiers
 
 // Each loader owns one session. Its delegate limits encoded bytes before decode (LLP 1240.003).
 final class MacImageSessionDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
@@ -79,7 +80,9 @@ final class MacLoadedImage {
   let cgImage: CGImage
   let natural: CGSize
   let decodedOnMain = Thread.isMainThread
-  init(cgImage: CGImage, natural: CGSize) {
+  let vector: Bool
+  init(cgImage: CGImage, natural: CGSize, vector: Bool = false) {
+    self.vector = vector
     self.cgImage = cgImage
     self.natural = natural
   }
@@ -432,6 +435,51 @@ final class MacImageLoader {
       raw, expectedURL: url.absoluteString, nowWallMs: Int64(Date().timeIntervalSince1970 * 1000))
   }
 
+  // A vector has no source pixel limit. Give the shared fit calculation a
+  // bounded canvas with the same aspect ratio. At its natural size a drawing
+  // takes two pixels a point, enough for a Retina display.
+  static func vectorEdge(_ natural: CGSize, pixels: CGSize, fit: UInt32) -> CGFloat {
+    let longest = max(natural.width, natural.height)
+    let limit = fit == 4 || fit == 5 ? min(longest * 2, 4096) : 4096
+    let canvas = CGSize(
+      width: natural.width / longest * limit, height: natural.height / longest * limit)
+    return ImagePixels.longestEdge(canvas, pixels: pixels, fit: fit)
+  }
+
+  private static func decodeRemote(_ data: Data, pixels: CGSize, fit: UInt32) throws
+    -> MacLoadedImage
+  {
+    let source = ImagePixels.source(data)
+    guard source.flatMap(CGImageSourceGetType) == nil,
+      let svg = NSImageRep.class(forType: UTType.svg.identifier),
+      NSImageRep.class(for: data) === svg
+    else { return try decodeCGImage(source, pixels: pixels, fit: fit) }
+
+    return try autoreleasepool {
+      guard let image = NSImage(data: data), image.isValid else {
+        throw CocoaError(.fileReadCorruptFile)
+      }
+      let natural = image.size
+      let longest = max(natural.width, natural.height)
+      guard natural.width > 0, natural.height > 0, longest.isFinite else {
+        throw CocoaError(.fileReadCorruptFile)
+      }
+      let edge = vectorEdge(natural, pixels: pixels, fit: fit)
+      let size = CGSize(
+        width: max(1, ceil(natural.width / longest * edge)),
+        height: max(1, ceil(natural.height / longest * edge)))
+      guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        let bitmap = macDrawBitmap(
+          size, 1, space,
+          draw: { _ in
+            image.draw(
+              in: NSRect(origin: .zero, size: size), from: .zero, operation: .copy, fraction: 1)
+          })
+      else { throw CocoaError(.fileReadCorruptFile) }
+      return MacLoadedImage(cgImage: bitmap, natural: natural, vector: true)
+    }
+  }
+
   @discardableResult
   func loadRemote(
     _ rawURL: URL, kind: UInt32 = 0, pixels: CGSize, fit: UInt32,
@@ -473,7 +521,7 @@ final class MacImageLoader {
         guard let self, let flight else { return }
         let code = resp?.statusCode ?? 0
         if err == nil, let data, !data.isEmpty, (200..<300).contains(code) {
-          // Defer EXIC disk persistence until `decodeCGImage` succeeds so corrupt HTTP 200 bytes
+          // Defer EXIC disk persistence until decoding succeeds so corrupt HTTP 200 bytes
           // can never poison `ImageDiskCache` across relaunches (`LLP 1240.003`, `Wave 6b Bug #1`).
           let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
           if let meta = Self.parseDiskMeta(
@@ -534,7 +582,7 @@ final class MacImageLoader {
     decodeQueue.async { [weak self, weak flight] in
       guard let self, let flight else { return }
       let result = Result {
-        try Self.decodeCGImage(ImagePixels.source(data), pixels: first.pixels, fit: targetKey.fit)
+        try Self.decodeRemote(data, pixels: first.pixels, fit: targetKey.fit)
       }
       if case .success = result {
         let (meta, file) = flight.lock.withLock { () -> (DiskMeta?, URL?) in
@@ -640,6 +688,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   private var source = "", axLabel = ""
   private var kind: UInt32 = 0, fit: UInt32 = 0, imageGeneration: UInt32 = 0
   private var natural = CGSize.zero
+  private var vector = false
   private(set) var currentImage: CGImage? {
     didSet { if currentImage !== oldValue { renderedTint = nil } }
   }
@@ -817,7 +866,10 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   private func loadRaster() {
     guard !loadingRaster, let target = rasterTarget, let loader else { return }
     if let currentImage {
-      let edge = ImagePixels.longestEdge(natural, pixels: target.pixels, fit: target.fit)
+      let edge =
+        vector
+        ? MacImageLoader.vectorEdge(natural, pixels: target.pixels, fit: target.fit)
+        : ImagePixels.longestEdge(natural, pixels: target.pixels, fit: target.fit)
       let current = max(currentImage.width, currentImage.height)
       guard !inLiveResize, CGFloat(current) < edge else { return }
     }
@@ -828,6 +880,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       (self.interest, self.loadingRaster) = (nil, false)
       switch result {
       case .success(let loaded):
+        self.vector = loaded.vector
         self.currentImage = loaded.cgImage
         self.displayImage(loaded.natural)
         // Collapse intervening resizes into at most one follow-up request.
@@ -1014,7 +1067,10 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       fit == 4
       || (fit == 5 && natural.width <= bounds.width && natural.height <= bounds.height)
     // At natural size each raster pixel occupies one point, including on Retina.
-    let nextScale = usesCenter && kind != 2 ? 1.0 : displayScale
+    var nextScale = usesCenter && kind != 2 ? 1.0 : displayScale
+    if usesCenter, vector, let cg = currentImage {
+      nextScale = CGFloat(max(cg.width, cg.height)) / max(natural.width, natural.height)
+    }
     if layerScale != nextScale {
       imageLayer.contentsScale = nextScale
       layerScale = nextScale

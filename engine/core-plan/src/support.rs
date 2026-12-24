@@ -196,6 +196,19 @@ pub(crate) fn binding(kind: exact_plan::BindingKind, id: u16) -> Option<Lower> {
     SUPPORT.get(*rows.get(id as usize)? as usize).map(|r| r.1)
 }
 
+/// A style index past SUPPORT names a missing rule by its byte offset in UNLINKED_STYLES.
+/// This keeps one copy of the names already present in admission keys.
+pub(crate) fn style_name(id: u16) -> Option<&'static str> {
+    let index = *STYLE_RULES.get(id as usize)? as usize;
+    if let Some(row) = SUPPORT.get(index) {
+        return row.0.strip_prefix("style.");
+    }
+    UNLINKED_STYLES
+        .get(index - SUPPORT.len()..)?
+        .split_once('\0')
+        .map(|(name, _)| name)
+}
+
 pub(crate) fn node(id: u8) -> Option<Lower> {
     SUPPORT
         .get(*NODE_RULES.get(id as usize)? as usize)

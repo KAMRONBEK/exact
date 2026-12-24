@@ -592,6 +592,7 @@ component ContactRow(contact: Contact, toggle: action(string), compact: bool = f
 ```
 
 - A `props:` block inside the component is the other spelling of the same parameters.
+- A component that declares `style: sizing?` lets each use set its size: `Title(value=name, style=[Grow])`. See [Size a component where it is used](styles.md#size-a-component-where-it-is-used).
 - A child can have its own `state`, `derive` and `action`. Under a `for`, each row has its own copy, which stays with the row's key when the list changes order and goes away with the row.
 - To show one card at a time, write `Card(id=selected, title=title) key=selected`. Editing the title keeps the child's state and the deadline of a `mount` task. Changing `selected` starts the whole subtree afresh, even when you return to a previous card. Use a string, finite number or Boolean for the key.
 
@@ -1152,6 +1153,7 @@ The middle line shows “Today” because `formatDay` compares `shown` with itse
 
 | Function | Result |
 | --- | --- |
+| `calendarAdd(day, n, unit)` | Shift a `YYYY-MM-DD` key by a signed whole number of `"days"`, `"months"` or `"years"` without a time zone. A missing day becomes the target month's last day. An invalid key, a fractional or non-finite count, or a result outside years 0000–9999 gives `none`. |
 | `calendarDiff(from, to, unit)` | Count whole `"days"`, `"months"` or `"years"` between two day keys. The count is negative for an earlier end date. An invalid key gives `none`. |
 | `formatDate(msOrDayKey, offset, style)` | A timestamp uses the offset. A `YYYY-MM-DD` key keeps its day. Choose `"medium"`, `"month-year"`, `"month-day"` or `"iso"` (the day key). For a chart, `"weekday-narrow"` gives `T` and `"weekday"` gives `Thursday` for `2026-09-03` in en-US. |
 | `formatDay(then, now, offset, style)` | "Today", "Yesterday", "Tomorrow" or the date. Styles: `"day"`, `"day-time"`, `"list"` and `"section"`. |

@@ -76,6 +76,9 @@ fn an_answer_that_can_come_again_keeps_the_records_it_repeats() {
     let fixed = "state kind = \"all\"\n  resource rows = load(kind) as shape Row[]";
     let words = format!("{declared}source word(id: string) -> string:\n  url \"https://rows.example/word/{{id}}\"\n");
     let each = format!("{list}\n  state ids = [\"a\", \"b\"]\n  resource texts = word(id) for id in ids as shape string");
+    let each_one = format!(
+        "{list}\n  state ids = [\"a\", \"b\"]\n  resource records = one(id) for id in ids as shape Row"
+    );
     let sized = format!("type Facts = {{ width: number }}\n{declared}");
     let window = format!("{list}\n  resource window = exactViewport() as shape Facts\n  derive wide = window.width > 600");
     let refresh = "refresh rows";
@@ -102,6 +105,14 @@ fn an_answer_that_can_come_again_keeps_the_records_it_repeats() {
         ),
         (declared, "", fixed, none, ""),
         (&words, "", &each, "refresh texts", ""),
+        (
+            &single,
+            "",
+            &each_one,
+            "refresh records",
+            "row.value,row.decode(parsed)",
+        ),
+        (&single, "", &each_one, none, ""),
         (&sized, "", &window, "refresh window", ""),
         (graphql, "", list, refresh, "row.value,row.decode("),
         (declared, "", pages, "refresh pages", ""),
@@ -213,9 +224,20 @@ fn an_app_answer_calls_the_function_only_where_it_repeats_records() {
       button \"Again\" press=again
       text total";
     let parsed = "resource quote = load(\"a\") as shape Quote
+  action again:
+    refresh quote
   view:
     column:
+      button \"Again\" press=again
       text (parseNumber(quote.price) ?? 0)";
+    let parsed_rows = "resource quotes = load(\"a\") as shape Quote[]
+  action again:
+    refresh quotes
+  view:
+    column:
+      button \"Again\" press=again
+      for quote in quotes key=quote.price:
+        text (parseNumber(quote.price) ?? 0)";
     let mixed = "resource rows = one(\"a\") as shape Quote[]
   resource word = load(query) as shape string
   state query = \"a\"
@@ -233,11 +255,13 @@ fn an_app_answer_calls_the_function_only_where_it_repeats_records() {
         text row.price";
     let one = "source one(kind: string) -> Quote[]:\n  url \"https://rows.example/{kind}\"\n";
     let price = r#"export const load = (kind: string) => ({price: "12.50"})"#;
+    let prices = r#"export const load = (kind: string) => [{price: "12.50"}]"#;
     let word = "export const load = (kind: string) => kind";
-    for (source, module, app, defined) in [
-        ("", price, timer, false),
-        ("", price, parsed, true),
-        (one, word, mixed, true),
+    for (source, module, app, defined, called) in [
+        ("", price, timer, false, false),
+        ("", price, parsed, false, false),
+        ("", prices, parsed_rows, true, true),
+        (one, word, mixed, true, false),
     ] {
         let (_dir, request) =
             crate::regressions_tests::fixture(&format!("{quote}{source}component App:\n  {app}\n"));
@@ -245,8 +269,13 @@ fn an_app_answer_calls_the_function_only_where_it_repeats_records() {
         let site = crate::prepare(&request).unwrap();
         let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
         assert_eq!(html.contains("function $retain("), defined, "{app}");
-        for direct in ["{row.value=row.decode(out)", "{cur.value=cur.decode(val)"] {
-            assert!(html.contains(direct), "{direct}: {app}");
+        for (row, value) in [("row", "out"), ("cur", "val")] {
+            let mut answer = format!("{row}.decode({value})");
+            if called {
+                answer = format!("$retain({row}.value,{answer})");
+            }
+            let answer = format!("{{{row}.value={answer}");
+            assert!(html.contains(&answer), "{answer}: {app}");
         }
     }
 }

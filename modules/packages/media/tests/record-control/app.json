@@ -1,0 +1,11 @@
+{
+  "app": {"name": "Voice", "id": "dev.exact.recordcontrol"},
+  "packages": ["@exact/media"],
+  "grants": ["media.microphone"],
+  "apple": {"permissions": {"NSMicrophoneUsageDescription": "Record a voice note."}},
+  "host": {"ios": {"minimumOS": "18.0", "backgroundModes": ["audio"]}},
+  "controls": [
+    {"kind": "record", "title": "Record an idea", "symbol": "mic.fill",
+     "tool": "startAudioRecording", "authentication": "always"}
+  ]
+}

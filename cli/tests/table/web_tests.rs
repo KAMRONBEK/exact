@@ -537,18 +537,15 @@ component Badge:
             out.findings
         );
     }
-    let logical = "component App:\n  view:\n    box position=\"relative\" inset-inline-start=8\n";
-    for (source, why) in [
-        (guarded, "drawn on the web only"),
-        (logical, "style.inset_inline_start"),
-    ] {
-        let native = check("ios", source);
-        assert!(
-            native.findings.iter().any(|f| f.message.contains(why)),
-            "{:?}",
-            native.findings
-        );
-    }
+    let native = check("ios", guarded);
+    assert!(
+        native
+            .findings
+            .iter()
+            .any(|f| f.message.contains("drawn on the web only")),
+        "{:?}",
+        native.findings
+    );
     let open = r#"component App:
   state place: string = "absolute"
   action set(s: string):

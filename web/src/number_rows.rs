@@ -6,7 +6,11 @@ use exact_plan::{bytecode::is_literal, Opcode, ResourcesId, ResourcesRow, TypeKi
 /// by content, and equal records compare at once only when they are the same objects.
 fn retained(plan: &Plan) -> bool {
     let facts = &plan.facts;
-    !plan.resources.is_empty() && crate::expr::Helper::Parsed.needed(plan)
+    crate::expr::Helper::Parsed.needed(plan)
+        && plan
+            .resources
+            .iter()
+            .any(|resource| has_rows(plan, resource))
         || (facts.binding_graph.get() || facts.derive_cache.get()) && repeats(plan, |_| true)
 }
 
@@ -28,27 +32,37 @@ pub(crate) fn repeats(plan: &Plan, reads: impl Fn(&ResourcesRow) -> bool) -> boo
                 || crate::active::resource_inputs(plan, resource).any(|input| {
                     !is_literal(plan, plan.code(input))
                         && crate::bindings::fixed_value(plan, input).is_none()
+                        && !(!resource.each.is_empty() && reads_item(plan, input))
                 }))
     })
 }
 
-/// Whether one answer holds a list. A record without a list has a fixed number of fields, so a
-/// comparison by content stays short. A resource with `each` gets an answer per item.
+/// Whether an input reads the item of `each` and nothing else. The items themselves are an input.
+fn reads_item(plan: &Plan, input: exact_plan::Code) -> bool {
+    use Opcode::{Field, LoadParam, Return};
+    let ops = crate::active::walk(plan, vec![input]);
+    ops.iter()
+        .all(|i| matches!(i.op, LoadParam | Field | Return))
+}
+
+/// Whether an answer holds a list, or `each` joins the records of its answers into one. Any other
+/// record has a fixed number of fields, so comparing and parsing it again stays short.
 fn has_rows(plan: &Plan, resource: &ResourcesRow) -> bool {
-    fn holds_list(plan: &Plan, ty: TypesId) -> bool {
+    fn holds(plan: &Plan, ty: TypesId, joined: bool) -> bool {
         let row = plan.type_(ty);
         match row.kind {
             TypeKind::List => true,
-            TypeKind::Option => row.elem.is_some_and(|some| holds_list(plan, some)),
+            TypeKind::Option => row.elem.is_some_and(|some| holds(plan, some, joined)),
             TypeKind::Record => {
                 let mut fields = row.fields.iter();
-                fields.any(|field| holds_list(plan, plan.field(field).ty))
+                joined || fields.any(|field| holds(plan, plan.field(field).ty, joined))
             }
             _ => false,
         }
     }
+    let joined = !resource.each.is_empty();
     crate::resource::sources::family_member(plan, resource)
-        .is_ok_and(|member| holds_list(plan, member.ty))
+        .is_ok_and(|member| holds(plan, member.ty, joined))
 }
 
 pub(crate) fn wire(plan: &Plan, source: String, transaction: bool) -> Result<String, String> {

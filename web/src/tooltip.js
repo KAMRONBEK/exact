@@ -21,7 +21,7 @@
   /*chord{*/function shortcutLabel(anchor) {
     const chords = anchor.getAttribute('aria-keyshortcuts')?.trim().split(/\s+/);
     if (!chords?.length) return '';
-    const apple = /Mac|iPad|iPhone|iPod/i.test(navigator.platform);
+    const apple = /*apple*/false;
     const modifier = apple ? 'Meta' : 'Control';
     const chord = chords.find(c => c.split('+').includes(modifier)) ?? chords[0];
     const names = new Map(apple ? [['Meta','⌘'],['Control','⌃'],['Shift','⇧'],['Alt','⌥']] : [['Control','Ctrl']]);

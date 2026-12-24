@@ -22,13 +22,14 @@ pub fn shortcut_findings(path: &Path) -> Result<Vec<CompileError>, Vec<CompileEr
 }
 
 fn shortcut_warnings(file: &contract_syntax::File, app_root: &Path) -> Vec<CompileError> {
-    shortcut_warnings_with_manifest(file, app_root, None)
+    shortcut_warnings_with_manifest(file, app_root, None, None)
 }
 
 pub(super) fn shortcut_warnings_with_manifest(
     file: &contract_syntax::File,
     app_root: &Path,
     manifest: Option<&Manifest>,
+    host: Option<&str>,
 ) -> Vec<CompileError> {
     if !contract_analyze::declares_shortcuts(file) {
         return Vec::new();
@@ -43,7 +44,7 @@ pub(super) fn shortcut_warnings_with_manifest(
             .collect(),
         false => Vec::new(),
     };
-    out.extend(game_shortcut_warnings(file, app_root));
+    out.extend(game_shortcut_warnings(file, app_root, host));
     out
 }
 
@@ -57,7 +58,11 @@ fn windows_host(app_root: &Path, manifest: Option<&Manifest>) -> bool {
         )
 }
 
-fn game_shortcut_warnings(file: &contract_syntax::File, app_root: &Path) -> Vec<CompileError> {
+fn game_shortcut_warnings(
+    file: &contract_syntax::File,
+    app_root: &Path,
+    host: Option<&str>,
+) -> Vec<CompileError> {
     let keys = app_root.join(".shells/keys.json");
     let stale = |message: String| CompileError {
         pass: "warning",
@@ -76,7 +81,7 @@ fn game_shortcut_warnings(file: &contract_syntax::File, app_root: &Path) -> Vec<
         };
     }
     let mut out: Vec<CompileError> =
-        contract_analyze::check_shortcut_keys(file, &surface::keys(app_root))
+        contract_analyze::check_shortcut_keys(file, &surface::keys(app_root), host)
             .into_iter()
             .map(|e| CompileError {
                 pass: "warning",

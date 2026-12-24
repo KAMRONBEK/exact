@@ -247,6 +247,16 @@ fn link_product<const EMIT: bool>(
     if module_development || plan_uses_family_headings(p) {
         out.push_str(exact_plan::code_links::FAMILY_HEADINGS);
     }
+    if module_development
+        || p.bindings.iter().any(|b| {
+            use exact_core_plan::BindingKey;
+            b.style_id()
+                .and_then(style_operand)
+                .is_some_and(|p| p.physical(Direction::Ltr) != p)
+        })
+    {
+        out.push_str(exact_plan::code_links::INLINE_SIDES);
+    }
     if !EMIT {
         return Ok((out, false, 0));
     }

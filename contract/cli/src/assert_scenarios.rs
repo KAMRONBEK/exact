@@ -292,56 +292,33 @@ fn eval_one(checked: &Checked<'_>, sc: &AssertScenarioDecl) -> Result<(), Compil
     // 2. Synthesize canonical 1-use throwaway wrapper root and compile via canonical pipeline.
     let (wrapper, req_counts) = build_wrapper_file(checked, target_idx, sc);
     let strings = checked.types.shapes.strings.clone();
-    let wchecked = contract_types::check_all(&wrapper, false, contract_lower::tags::style, strings)
-        .map_err(|errs| {
-            let msg = errs
-                .into_iter()
-                .map(|e| e.message)
-                .collect::<Vec<_>>()
-                .join("; ");
-            assert_err(
-                "assert-eval",
-                format!(
-                    "failed to typecheck `assert {}` scenario wrapper: {msg}",
-                    sc.component
-                ),
-                sc.span,
-            )
-        })?;
-    let wanalysis = contract_analyze::check_all(&wchecked).map_err(|errs| {
-        let msg = errs
-            .into_iter()
-            .map(|e| e.message)
-            .collect::<Vec<_>>()
-            .join("; ");
+    fn all<E: Into<CompileError>>(errors: Vec<E>) -> Vec<CompileError> {
+        errors.into_iter().map(Into::into).collect()
+    }
+    let plan = crate::lowered::or_keyed(&wrapper, |file| {
+        let style = contract_lower::tags::style;
+        let checked =
+            contract_types::check_all(file, false, style, strings.clone()).map_err(all)?;
+        let analysis = contract_analyze::check_all(&checked).map_err(all)?;
+        let sites = contract_lower::CaptureSites::None;
+        let web = contract_lower::Profile::Web;
+        contract_lower::lower_all(&checked, &analysis, None, sites, web, None)
+            .map(|(plan, _)| plan)
+            .map_err(all)
+    })
+    .map_err(|errors| {
+        let step = match errors.first().map(|e| e.pass) {
+            Some("types") => "typecheck",
+            Some("analyze") => "analyze",
+            _ => "lower",
+        };
+        let errors: Vec<_> = errors.into_iter().map(|e| e.message).collect();
         assert_err(
             "assert-eval",
             format!(
-                "failed to analyze `assert {}` scenario wrapper: {msg}",
-                sc.component
-            ),
-            sc.span,
-        )
-    })?;
-    let (plan, _) = contract_lower::lower_all(
-        &wchecked,
-        &wanalysis,
-        None,
-        contract_lower::CaptureSites::None,
-        contract_lower::Profile::Web,
-        None,
-    )
-    .map_err(|errs| {
-        let msg = errs
-            .into_iter()
-            .map(|e| e.message)
-            .collect::<Vec<_>>()
-            .join("; ");
-        assert_err(
-            "assert-eval",
-            format!(
-                "failed to lower `assert {}` scenario wrapper: {msg}",
-                sc.component
+                "failed to {step} `assert {}` scenario wrapper: {}",
+                sc.component,
+                errors.join("; ")
             ),
             sc.span,
         )

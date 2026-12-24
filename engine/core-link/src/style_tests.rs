@@ -56,6 +56,7 @@ fn lower_rem_and_em_match_property_sign_and_acceptance_rules() {
         (P::MAX_HEIGHT, StyleId::MaxHeight),
         (P::FLEX_BASIS, StyleId::FlexBasis),
         (P::PAD_LEFT, StyleId::PaddingLeft),
+        (P::PAD_INLINE_END, StyleId::PaddingInlineEnd),
         (P::ROW_GAP, StyleId::RowGap),
         (P::COLUMN_GAP, StyleId::ColumnGap),
         (P::SCROLL_PADDING[0], StyleId::ScrollPaddingTop),
@@ -85,6 +86,8 @@ fn lower_rem_and_em_match_property_sign_and_acceptance_rules() {
         (P::MARGIN_TOP, StyleId::MarginTop),
         (P::TOP, StyleId::Top),
         (P::LEFT, StyleId::Left),
+        (P::MARGIN_INLINE_START, StyleId::MarginInlineStart),
+        (P::INSET_INLINE_END, StyleId::InsetInlineEnd),
         (P::SCROLL_MARGIN[0], StyleId::ScrollMarginTop),
     ] {
         for n in [-0.25f32, 0.0, 1.5] {

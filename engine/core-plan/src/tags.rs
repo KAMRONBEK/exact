@@ -60,11 +60,20 @@ pub(super) fn conditional_scope(p: &Plan, n: &NodesRow, word: &str) -> bool {
 
 // The generated row can restore a margin only for values covered by its declarations.
 fn known_margin(p: &Plan, b: &BindingsRow) -> bool {
-    use StyleId::{MarginBottom, MarginLeft, MarginRight, MarginTop};
+    use StyleId::{
+        MarginBottom, MarginInlineEnd, MarginInlineStart, MarginLeft, MarginRight, MarginTop,
+    };
     if b.kind != BindingKind::Style
         || !matches!(
             StyleId::from_bit(u32::from(b.id)),
-            Some(MarginTop | MarginRight | MarginBottom | MarginLeft)
+            Some(
+                MarginTop
+                    | MarginRight
+                    | MarginBottom
+                    | MarginLeft
+                    | MarginInlineStart
+                    | MarginInlineEnd
+            )
         )
     {
         return true;

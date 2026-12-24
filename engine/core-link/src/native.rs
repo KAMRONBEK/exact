@@ -287,14 +287,16 @@ pub fn emit_module_development(p: &Plan, images: bool, tier2: bool) -> Result<St
 
 /// Select the reader for replacement plans before compiling the product.
 pub fn enable_plan_updates(links: &mut String) {
-    use exact_plan::code_links::{header, FAMILY_HEADINGS};
+    use exact_plan::code_links::{header, FAMILY_HEADINGS, INLINE_SIDES};
     if links.starts_with(header(false)) {
         links.replace_range(..header(false).len(), header(true));
     } else {
         assert!(links.starts_with(header(true)), "regenerate the core links");
     }
-    if !links.contains(FAMILY_HEADINGS) {
-        links.insert_str(header(true).len(), FAMILY_HEADINGS);
+    for marker in [FAMILY_HEADINGS, INLINE_SIDES] {
+        if !links.contains(marker) {
+            links.insert_str(header(true).len(), marker);
+        }
     }
 }
 
@@ -1014,7 +1016,10 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
             return b.direct_text(plan).is_some() || interactive::local_read(plan, b.expr);
         }
         let style = match b.style_id() {
-            Some(Width | Height | PaddingTop | PaddingRight | PaddingBottom | PaddingLeft) => true,
+            Some(
+                Width | Height | PaddingTop | PaddingRight | PaddingBottom | PaddingLeft
+                | PaddingInlineStart | PaddingInlineEnd,
+            ) => true,
             Some(Display | FlexDirection | AlignItems | JustifyContent) => true,
             Some(RowGap | ColumnGap) => true,
             Some(AccentColor | ColorScheme | BackgroundColor) => true,

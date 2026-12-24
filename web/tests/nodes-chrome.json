@@ -386,10 +386,6 @@
    "reason": "document metadata needs its supported head field projection"
   },
   {
-   "property": "scrollDocument",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
    "property": "headStatus",
    "reason": "document metadata needs its supported head field projection"
   },

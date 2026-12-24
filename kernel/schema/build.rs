@@ -563,7 +563,7 @@ fn generate(schema: &Schema, digest: u64) -> String {
     writeln!(w, "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]").unwrap();
     writeln!(w, "pub enum StyleCodec {{ Dimension, LineHeight, F32, U8, U16, U32, I32, AutoI32, ColorValue, KeywordColor, Vec2, Tracks, Placement, Transitions, Animations, ClipPath, ShapeOutside, AspectRatio, Paint, DashArray, Transform, TransformOrigin, PaintOrder, Marker, Filter, BackgroundImage, BackdropFilter, BoxShadow, TextShadow, FontVariations, FontFeatures, MaskImage, CornerShape, RotateAxis, SymbolPalette, DragTimeline, AnimationTimeline, AnimationRange, TimelineScope, TimelineName, ViewTimelineInset, PositionTryFallbacks, Enum }}").unwrap();
     writeln!(w, "/// One style row; the discriminant is the mask bit.").unwrap();
-    writeln!(w, "#[repr(u8)]").unwrap();
+    writeln!(w, "#[repr(u16)]").unwrap();
     writeln!(
         w,
         "#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]"
@@ -598,7 +598,19 @@ fn generate(schema: &Schema, digest: u64) -> String {
     )
     .unwrap();
     writeln!(w, "    pub fn from_bit(bit: u32) -> Option<Self> {{").unwrap();
-    writeln!(w, "        if (bit as usize) < Self::COUNT {{ Some(Self::ALL[bit as usize]) }} else {{ None }}").unwrap();
+    // A dense match compiles to a range check without shipping the ALL table.
+    writeln!(w, "        match bit {{").unwrap();
+    for row in &schema.styles {
+        writeln!(
+            w,
+            "            {} => Some(Self::{}),",
+            row.bit,
+            pascal(&row.field)
+        )
+        .unwrap();
+    }
+    writeln!(w, "            _ => None,").unwrap();
+    writeln!(w, "        }}").unwrap();
     writeln!(w, "    }}").unwrap();
     writeln!(w, "    /// The field name.").unwrap();
     let rows: Vec<(u64, &str)> = schema
@@ -619,7 +631,7 @@ fn generate(schema: &Schema, digest: u64) -> String {
     writeln!(w, "    pub fn from_name(name: &str) -> Option<Self> {{").unwrap();
     writeln!(
         w,
-        "        packed_find(Self::NAMES, Self::ENDS, name).map(|i| Self::ALL[i])"
+        "        packed_find(Self::NAMES, Self::ENDS, name).and_then(|i| Self::from_bit(i as u32))"
     )
     .unwrap();
     writeln!(w, "    }}").unwrap();

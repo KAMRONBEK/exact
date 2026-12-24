@@ -62,6 +62,7 @@ mod state;
 pub mod test_driver;
 mod test_faults;
 mod test_value;
+mod waiting;
 
 pub use carried::{
     built as built_carrier, AppCarriers, CarrierChannel, CarrierStarts, Carrying, Starts,
@@ -73,6 +74,7 @@ pub use start_deferred as start_web;
 use startup::{app_calls, start_chosen};
 pub use startup::{start_app, start_app_verifying, start_app_with_data, start_deferred};
 use test_driver::CompileMode;
+use waiting::{admission_answer, missed, next_live_reading, Waiting};
 /// The verifier receives only the app directory and request so the walk cannot
 /// move the session's checkpoint (LLP 1172.025 A8).
 pub type Verifier = Arc<dyn Fn(&Path, api::VerifyRequest) -> api::OpenVerdict + Send + Sync>;
@@ -905,19 +907,6 @@ fn close_connection(seq: u64, mut out: UnixStream, stream: UnixStream, calls: &m
     }
 }
 
-/// A wait not yet satisfied: woken by each turn, or each record to a host, and refused
-/// when its bound passes.
-struct Waiting {
-    seq: u64,
-    /// The host it reads; `None` for the engine.
-    host: Option<String>,
-    /// Next observation if no driver or carrier record arrives first.
-    next: Instant,
-    until: api::Until,
-    by: Instant,
-    tell: mpsc::Sender<Reply>,
-}
-
 /// How long a reply waits for the carrier to answer the calls its request released.
 const HOLD: Duration = Duration::from_secs(30);
 
@@ -1062,7 +1051,7 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
                     state.wake(wake);
                 }
             }
-            Ok(Msg::Hosted(name, key)) => hosts.hear(&name, &key),
+            Ok(Msg::Hosted(name, key)) => hosts.hear(&name, &key, &mut waiting),
             Ok(Msg::CheckHostJournal(name, index, sample, tell)) => {
                 let _ = tell.send(hosts.check_host_journal(&name, index, &sample));
             }
@@ -1083,19 +1072,30 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
                 let bound = Duration::from_millis(within_ms);
                 let by =
                     (within_ms <= api::LONGEST_WAIT_MS).then(|| Instant::now().checked_add(bound));
+                let mut next = Instant::now();
                 let admitted = match host.as_deref() {
                     Some(name) => hosts.admit_wait(name, &mut until),
-                    None => local.as_mut().expect("engine wait").admit_wait(&until),
+                    None => {
+                        let engine = local.as_mut().expect("engine wait");
+                        engine.admit_wait(&until).map(|()| None)
+                    }
                 };
                 let checkpoint = || {
                     host.as_deref()
                         .map_or_else(|| engine_checkpoint(&local), |h| hosts.checkpoint(h))
                 };
-                match (admitted, by.flatten()) {
-                    (Err(why), _) => {
-                        let _ = tell.send(reply(checkpoint(), seq, Err(why)));
+                let once = within_ms == 0;
+                let by = by.flatten();
+                let first = match (admitted, by) {
+                    (Err(why), _) => Some(Err(why)),
+                    (Ok(Some(first)), Some(by)) => admission_answer(first, once, by, &mut next),
+                    _ => None,
+                };
+                match (first, by) {
+                    (Some(answer), _) => {
+                        let _ = tell.send(reply(checkpoint(), seq, answer));
                     }
-                    (Ok(()), Some(by)) => {
+                    (None, Some(by)) => {
                         if let Some(faults) = &begun.test_faults {
                             local
                                 .as_mut()
@@ -1105,9 +1105,10 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
                         waiting.push(Waiting {
                             seq,
                             host,
-                            next: Instant::now(),
+                            next,
                             until,
                             by,
+                            once,
                             tell,
                         });
                     }
@@ -1147,7 +1148,7 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
                         Ok(api::Answer::Why(hosts.why_build(&subject).map(Box::new))),
                         subject
                             .strip_suffix("/publication")
-                            .filter(|h| is_web(h))
+                            .filter(|h| is_web(h) || is_ios(h))
                             .map(str::to_owned),
                     ),
                     Ok(Op::Selection {
@@ -1236,28 +1237,29 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
                 if !moved && !data_ready && w.next > now {
                     return true;
                 }
-                // Native wakes have no socket notification. Poll only while a
-                // client is waiting on a live host.
-                w.next = if w.host.as_deref().is_some_and(|host| hosts.live(host)) {
-                    w.by.min(now + Duration::from_millis(50))
-                } else {
-                    w.by
-                };
+                let began = Instant::now();
                 let held = match &w.host {
                     None => match local.as_mut().expect("engine wait").holds(&w.until) {
                         Ok(seen) => hosts::Hold::Met(seen),
                         Err(last) => hosts::Hold::Pending(last),
                     },
-                    Some(host) => hosts.holds(host, &w.until),
+                    Some(host) => hosts.holds(host, &w.until, (!w.once).then_some(w.by)),
                 };
+                // On live time a reading that ends after the bound is the last one.
+                let live = w.host.as_deref().is_some_and(|host| hosts.live(host));
+                let now = if live { Instant::now() } else { now };
                 let answer = match held {
                     hosts::Hold::Met(seen) => Ok(api::Answer::Held(seen)),
                     hosts::Hold::Refused(refused) => Err(refused),
-                    hosts::Hold::Pending(last) if w.by <= now => {
-                        let message = format!("not within the bound; last seen: {last}");
-                        Err(Refused::new(Code::Missed, message))
+                    hosts::Hold::Pending(last) if w.by <= now => Err(missed(&last)),
+                    hosts::Hold::Pending(_) => {
+                        w.next = if live {
+                            next_live_reading(began, now, w.by)
+                        } else {
+                            w.by
+                        };
+                        return true;
                     }
-                    hosts::Hold::Pending(_) => return true,
                 };
                 let checkpoint = (w.host.as_deref())
                     .map_or_else(|| engine_checkpoint(&local), |h| hosts.checkpoint(h));

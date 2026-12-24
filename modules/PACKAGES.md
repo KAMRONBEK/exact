@@ -438,6 +438,23 @@ deletes any remaining clips when it ends.
 `CameraUnavailable` when the browser refuses camera access or finds no
 camera.
 
+#### Offer a recording control on iOS
+
+For a standalone, single-window development build from source, copy the
+[recording example](packages/media/tests/record-control/app.json). Set
+`host.ios.minimumOS` to `"18.0"` or later and include `"audio"` in
+`host.ios.backgroundModes`. The `controls` entry adds a WidgetKit button,
+a recording intent and a Live Activity with elapsed time. With
+`"authentication": "always"` the intent requests no unlock.
+
+Use [both recording actions](packages/media/tests/record-control/app.contract).
+Run `exact build ios --sdk simulator` in the app directory. Record and stop
+once in the app to grant microphone access and clear the first take. A press
+without permission fails. Collect a control recording with the same Stop
+action. It stays available if iOS closes the window in the background. An
+`audioLevel()` reader can join a take in progress or follow the next press.
+Recording while locked still needs verification on a signed phone.
+
 #### Show a live recording level
 
 Add `@exact/media` to `packages` and `media.microphone` to `grants`.

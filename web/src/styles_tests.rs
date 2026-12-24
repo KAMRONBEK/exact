@@ -48,7 +48,7 @@ impl Case {
         }
         if self.css != "display"
             && !self.css.starts_with("column-")
-            && self.style != StyleId::TextBoxTrim
+            && !matches!(self.style, StyleId::TextBoxTrim | StyleId::WritingMode)
         {
             base.push(("display".into(), "\"flex\"".into()));
         }
@@ -339,7 +339,7 @@ pub(crate) fn lower(cases: &[Case]) -> (Vec<Outcome>, String) {
                         "image \"/image.svg\" alt=\"\""
                     }
                     StyleId::BorderSpacing => "table",
-                    StyleId::TextBoxTrim => "text \"Ag gA\"",
+                    StyleId::TextBoxTrim | StyleId::WritingMode => "text \"Ag gA\"",
                     _ => "view",
                 };
                 source.push_str(&format!("      {tag}{base} {attr} testId=\"c{index}\"\n"));
@@ -505,6 +505,12 @@ fn every_row_the_web_does_not_print_says_why() {
 /// The retained seeds: each mutates a printed declaration as a wrong table row would,
 /// and the recorded verdict refuses it. The browser comparison runs the same seeds.
 pub(crate) const SEEDS: &[(&str, &str, &str, &str)] = &[
+    (
+        "vertical text runs horizontally",
+        r#"writing_mode="vertical-rl""#,
+        "writing-mode:vertical-rl",
+        "writing-mode:horizontal-tb",
+    ),
     (
         "lost percentage clip",
         "clip_path=\"inset(50%)\"",
@@ -820,11 +826,7 @@ fn guide_examples_publish_logical_insets_and_a_script_free_grid() {
         .unwrap();
     let badge = actions.split_once("aria-label=\"Open updates\"").unwrap().1;
     let badge = badge.split_once('>').unwrap().0;
-    for declaration in [
-        "position:absolute;",
-        "inset-block-start:0px;",
-        "inset-inline-end:8px;",
-    ] {
+    for declaration in ["position:absolute;", "top:0px;", "inset-inline-end:8px;"] {
         assert!(badge.contains(declaration), "{badge}");
     }
 

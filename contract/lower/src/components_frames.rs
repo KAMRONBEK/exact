@@ -140,7 +140,7 @@ pub(crate) fn framed_candidate<'a>(
     c: &'a Component,
     ct: &ComponentTypes,
     classes: Option<&BTreeSet<&str>>,
-    keyed: bool,
+    (keyed, strict): (bool, bool),
 ) -> Result<(bool, BTreeSet<&'a str>), &'static str> {
     if ct.actions.iter().any(|params| Ty::list_action(params))
         || ct
@@ -198,8 +198,9 @@ pub(crate) fn framed_candidate<'a>(
             }
             // The caller lowers `children` without the body's `with style`.
             Node::WithStyle { body, .. }
-                if Node::walk(body)
-                    .any(|n| matches!(n, Node::Children { .. } | Node::Slot { .. })) =>
+                if strict
+                    && Node::walk(body)
+                        .any(|n| matches!(n, Node::Children { .. } | Node::Slot { .. })) =>
             {
                 return Err("styled-children")
             }

@@ -98,6 +98,7 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
     // The Web Share API's members, `stopSounds`' group and `setSounds`'
     // options, in a fixed order, `none` where the author gave none.
     let order: &[&str] = match name {
+        "share" if named("html").is_some() => &["title", "text", "url", "files", "html"],
         "share" => &["title", "text", "url", "files"],
         "stopSounds" => &["group"],
         "setSounds" => &["group", "gain", "playbackRate", "pan", "ramp"],
@@ -199,6 +200,7 @@ const MAX_FN_STEPS: u32 = 32_768;
 
 #[path = "functions.rs"]
 mod functions;
+pub(crate) use functions::reads_paste_html;
 
 // A shared read can compile its own body. Reserve the emitter's frame only
 // once the expression will be emitted here.

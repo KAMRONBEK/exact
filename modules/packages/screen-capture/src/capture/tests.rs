@@ -15,11 +15,51 @@ fn seeded_missing_grant_never_prompts_and_only_yes_authorizes() {
         assert_eq!(declined.err().unwrap().code(), E_ACCESSDENIED);
     }
     let consent = Consent::authorize(&allowed, || IDYES).unwrap();
-    let revoked = consent.start(&grants("record"), |_| panic!("unexpected capture"));
+    let revoked = consent.start(
+        &grants("record"),
+        |_| panic!("unexpected capture"),
+        std::convert::identity,
+    );
     assert_eq!(revoked.err().unwrap().code(), E_ACCESSDENIED);
     let consent = Consent::authorize(&allowed, || IDYES).unwrap();
-    let capture = consent.start(&allowed, |_| Ok(empty())).unwrap();
+    let capture = consent
+        .start(&allowed, |_| Ok(empty()), std::convert::identity)
+        .unwrap();
     assert!(capture.join().is_ok());
+
+    let consent = Consent::authorize(&allowed, || IDYES).unwrap();
+    let capture = consent
+        .start(
+            &allowed,
+            |_| Ok(empty()),
+            |result| result.map(|s| s.pointer),
+        )
+        .unwrap();
+    assert_eq!(capture.join().unwrap(), empty().pointer);
+}
+
+#[test]
+fn seeded_delivery_may_end_its_own_capture_and_hears_a_failure() {
+    use std::{sync::mpsc::channel, time::Duration};
+    let policy = r#"{"version":1,"app":[{"cap":"native.module","module":"screen-capture","ops":["captureScreens"]}],"packages":{}}"#;
+    let grants = AppGrantPolicy::parse_json(policy).unwrap().app;
+    for fails in [false, true] {
+        let (hand, handle) = channel::<Capture<()>>();
+        let (send, delivered) = channel();
+        let consent = Consent::authorize(&grants, || IDYES).unwrap();
+        let worker = move |_: &Request| match fails {
+            true => Err(Error::new(E_FAIL, "Display disconnected")),
+            false => Ok(empty()),
+        };
+        let deliver = move |result: Result<Snapshot>| {
+            // This waits forever if the worker still holds the lock that teardown takes.
+            drop(handle.recv().unwrap());
+            send.send(result.is_err()).unwrap();
+        };
+        hand.send(consent.tell(&grants, worker, deliver).unwrap())
+            .unwrap();
+        assert_eq!(delivered.recv_timeout(Duration::from_secs(10)), Ok(fails));
+    }
 }
 
 // Consent covers one capture, so a capture uses it up.
@@ -46,7 +86,7 @@ fn empty() -> Snapshot {
 fn seeded_teardown_waits_for_a_start_under_way_and_allows_no_other() {
     use std::sync::mpsc::channel;
     let request = Request::default();
-    let session = Capture {
+    let session: Capture = Capture {
         request: request.clone(),
         worker: None,
     };
@@ -85,7 +125,7 @@ fn seeded_teardown_waits_for_a_start_under_way_and_allows_no_other() {
 #[test]
 fn seeded_a_session_that_ends_during_a_capture_gets_no_picture() {
     let request = Request::default();
-    let session = Capture {
+    let session: Capture = Capture {
         request: request.clone(),
         worker: None,
     };

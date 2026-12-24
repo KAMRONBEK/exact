@@ -196,6 +196,8 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "AVKit",
     "Accelerate",
     "Accessibility",
+    "ActivityKit",
+    "AppIntents",
     "AppKit",
     "AuthenticationServices",
     "BackgroundTasks",
@@ -213,6 +215,7 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "ExactBackgroundAdapter",
     "ExactClipboardAdapter",
     "ExactClipboardFFI",
+    "ExactMedia",
     "ExactModules",
     "ExactRegistration",
     "ExactTransport",
@@ -230,8 +233,10 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "SafariServices",
     "Security",
     "Swift",
+    "SwiftUI",
     "UIKit",
     "UniformTypeIdentifiers",
+    "WidgetKit",
     "XCTest",
     "_Concurrency",
     "_StringProcessing",
@@ -391,6 +396,7 @@ pub struct PlistOptions {
     pub asset_icon: Option<String>,
     pub alternate_icons: Vec<String>,
     pub app_fonts: Vec<String>,
+    pub live_activities: bool,
     pub background_modes: Vec<String>,
     pub background_task_identifiers: Vec<String>,
     pub sdk: Option<SdkMetadata>,
@@ -697,6 +703,9 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
     }
     w.str_array("LSApplicationQueriesSchemes", &opts.query_schemes);
     w.str_array("UIAppFonts", &opts.app_fonts);
+    if opts.live_activities {
+        w.bool_entry("NSSupportsLiveActivities", true);
+    }
     w.str_array("UIBackgroundModes", &opts.background_modes);
     w.str_array(
         "BGTaskSchedulerPermittedIdentifiers",
@@ -830,11 +839,19 @@ impl Entitlements {
 
     /// The extension can deliver text but cannot use the app's account or push grants.
     pub fn share_extension(&self) -> Self {
+        self.extension("share", self.application_groups.clone())
+    }
+
+    pub fn widget_extension(&self) -> Self {
+        self.extension("widgets", Vec::new())
+    }
+
+    fn extension(&self, suffix: &str, application_groups: Vec<String>) -> Self {
         Self {
-            application_identifier: format!("{}.share", self.application_identifier),
+            application_identifier: format!("{}.{suffix}", self.application_identifier),
             team: self.team.clone(),
             get_task_allow: self.get_task_allow,
-            application_groups: self.application_groups.clone(),
+            application_groups,
             associated_domains: Vec::new(),
             apple_sign_in: Vec::new(),
             healthkit: false,

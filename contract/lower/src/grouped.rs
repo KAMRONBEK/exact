@@ -278,6 +278,10 @@ pub(crate) fn side_rows(attrs: &[Attr], class: &[Attr], span: Span) -> Vec<Attr>
     let mut sheet = Vec::new();
     // Leaving both sides to scroll insets gives full-width rows sideways travel.
     let rows: Vec<_> = attrs.iter().chain(class).flat_map(tags::rows).collect();
+    // Either inline edge can occupy either side after a direction change.
+    if rows.contains(&StyleId::PaddingInlineStart) || rows.contains(&StyleId::PaddingInlineEnd) {
+        return sheet;
+    }
     let left = !rows.contains(&StyleId::PaddingLeft);
     let right = !rows.contains(&StyleId::PaddingRight);
     let sized = rows

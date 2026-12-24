@@ -55,7 +55,7 @@ pub fn check(
             }
             // A tap with no handler can otherwise satisfy a negative request assertion.
             if requests {
-                for turn in &turns {
+                for turn in turns.iter().filter(|t| !t.repeated_control) {
                     require_handler(&turn.input, &turn.handler)?;
                 }
             }

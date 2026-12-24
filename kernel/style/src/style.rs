@@ -1055,20 +1055,17 @@ impl StyleProps {
     #[doc(hidden)]
     pub fn unpadded(&self, env: &Env) -> bool {
         let (down, across) = (cells::ROW, cells::COLUMN);
-        [
-            (&self.padding_top, down),
-            (&self.padding_right, across),
-            (&self.padding_bottom, down),
-            (&self.padding_left, across),
-        ]
-        .into_iter()
-        .all(|(p, step)| match p.spaced(env, step).resolve(env) {
-            Dimension::Auto => true,
-            Dimension::Points(v) => v <= 0.0,
-            Dimension::Percent(v) => v / 100.0 <= 0.0,
-            Dimension::Intrinsic(_) | Dimension::Calc(..) | Dimension::Compare(_) => false,
-            _ => unreachable!("resolved above"),
-        }) && self.border_widths().into_iter().all(|w| w.to_bits() == 0)
+        self.padding_rows(self.direction)
+            .into_iter()
+            .zip([down, across, down, across])
+            .all(|(p, step)| match p.spaced(env, step).resolve(env) {
+                Dimension::Auto => true,
+                Dimension::Points(v) => v <= 0.0,
+                Dimension::Percent(v) => v / 100.0 <= 0.0,
+                Dimension::Intrinsic(_) | Dimension::Calc(..) | Dimension::Compare(_) => false,
+                _ => unreachable!("resolved above"),
+            })
+            && self.border_widths().into_iter().all(|w| w.to_bits() == 0)
     }
 
     /// This style with every segment length `env` does not define replaced

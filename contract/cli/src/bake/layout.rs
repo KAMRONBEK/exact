@@ -253,7 +253,7 @@ fn lower_style(node: &StyleNodeRef<'_>, env: &Env, calc: &mut el::CalcTable) -> 
         .preferred()
         .filter(|r| r.is_finite() && *r > 0.0)
         .map(|r| el::AspectRatio::new(r, 1.0));
-    BoxStyle {
+    let mut out = BoxStyle {
         display,
         position,
         contains_fixed: exact_core_plan::FIXED_EFFECTS.iter().any(|&id| {
@@ -289,18 +289,12 @@ fn lower_style(node: &StyleNodeRef<'_>, env: &Env, calc: &mut el::CalcTable) -> 
             BoxSizing::ContentBox => el::BoxSizing::ContentBox,
             BoxSizing::BorderBox => el::BoxSizing::BorderBox,
         },
-        padding: [
-            lower_dim(&s.padding_top, env, calc, LengthValue::Px(0.0)),
-            lower_dim(&s.padding_right, env, calc, LengthValue::Px(0.0)),
-            lower_dim(&s.padding_bottom, env, calc, LengthValue::Px(0.0)),
-            lower_dim(&s.padding_left, env, calc, LengthValue::Px(0.0)),
-        ],
-        margin: [
-            lower_dim(&s.margin_top, env, calc, LengthValue::Px(0.0)),
-            lower_dim(&s.margin_right, env, calc, LengthValue::Px(0.0)),
-            lower_dim(&s.margin_bottom, env, calc, LengthValue::Px(0.0)),
-            lower_dim(&s.margin_left, env, calc, LengthValue::Px(0.0)),
-        ],
+        padding: s
+            .padding_rows(direction)
+            .map(|d| lower_dim(d, env, calc, LengthValue::Px(0.0))),
+        margin: s
+            .margin_rows(direction)
+            .map(|d| lower_dim(d, env, calc, LengthValue::Px(0.0))),
         border: el::LayoutSides {
             top: border_side(s.border_width_top, s.border_style_top),
             right: border_side(s.border_width_right, s.border_style_right),
@@ -365,7 +359,13 @@ fn lower_style(node: &StyleNodeRef<'_>, env: &Env, calc: &mut el::CalcTable) -> 
         },
         leaf_sizing,
         ..Default::default()
+    };
+    if node.node_type == NodeType::Text
+        && s.writing_mode == exact_kernel_style::WritingMode::VerticalRl
+    {
+        out.set_vertical_text();
     }
+    out
 }
 
 fn collect_text_runs(tree: &StyleTree, id: u32, out: &mut String) {

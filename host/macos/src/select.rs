@@ -178,6 +178,8 @@ selection_flags! {
             && plan.nodes.iter().any(|node| exact_core_plan::paragraph_context_menu(plan, &node))),
         composition: true [shown] from handles(plan, &[Compositionend]),
         mac_paste: true [shown] derived(base.field && handles(plan, &[Paste])),
+        mac_paste_html: true [shown] derived(base.field && handles(plan, &[Paste])
+            && exact_core_plan::paste_html_required(plan)),
         field_length: false,
         popover_side: true from selection::mac_popover_side(plan),
         mac_replacements: false,
@@ -229,6 +231,7 @@ selection_flags! {
         button_metrics: false,
         sheet_return: false,
         modal_blur: false,
+        share_html: true from exact_core_plan::share_html_required(plan),
         root_settings: false from plan.root_settings_required(),
         watch_state: false,
         shared_settings: false derived(base.multi_window && base.archive_plan.root_settings),

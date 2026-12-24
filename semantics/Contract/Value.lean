@@ -385,6 +385,14 @@ def calendarDiff (a b unit : String) : Option Int :=
       .some (if dateLt y x then -periods y x months else periods x y months)
   | _, _ => .none
 
+/-- Move directly to the target month, keeping the day when it exists. -/
+def addMonths (date : Nat × Nat × Nat) (months : Int) : Int × Nat × Nat :=
+  let (y, m, d) := date
+  let index := (y : Int) * 12 + m - 1 + months
+  let year := index / 12
+  let month := (index % 12).toNat + 1
+  (year, month, min d (monthDays year.toNat month))
+
 end Str
 
 /-- `toString(v)` and template interpolation: numbers as JavaScript prints

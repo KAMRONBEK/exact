@@ -101,8 +101,8 @@ pub fn requests_background_audio(manifest: &Value) -> bool {
         .any(|mode| mode == "audio")
 }
 
-/// Standard Swift providers also use the local/ prefix. Only an app-owned
-/// package or an element of the app can play for its background audio request.
+/// Standard Swift providers also use the local/ prefix. A recording control
+/// needs background audio even if the app has no playback element.
 pub fn ios_background_audio<'a>(
     manifest: &Value,
     providers: impl IntoIterator<Item = &'a str>,
@@ -118,7 +118,13 @@ pub fn ios_background_audio<'a>(
         location_keys(manifest)?;
         return Err(format!("Remove {other} from host.ios.backgroundModes. Only audio can be set here. Declare scheduled work in background_tasks."));
     }
-    if !elements && !providers.into_iter().any(app_owned) {
+    if !elements
+        && !providers.into_iter().any(|id| {
+            app_owned(id)
+                || (manifest.get("controls").is_some()
+                    && provider_interface(id) == media::PACKAGE_ID)
+        })
+    {
         return Err("Remove audio from host.ios.backgroundModes, link a local/ package that plays audio, or use audio or a video with audiovisualBackgroundPlaybackPolicy.".into());
     }
     Ok(true)
@@ -311,10 +317,14 @@ pub fn apple_provider(
     let (schema, folder, sources) = if recording {
         let schema = recording_schema(plan, id, media_schema(), target)?;
         let folder = root.join("modules/packages/media/swift");
-        let mut sources = vec![
-            folder.join("ExactMedia.swift"),
-            folder.join("RecordingProvider.swift"),
-        ];
+        let control =
+            target == Target::Ios && release::read_manifest(app)?.get("controls").is_some();
+        let mut sources = vec![folder.join("ExactMedia.swift")];
+        sources.push(folder.join(if control {
+            "ControlProvider.swift"
+        } else {
+            "RecordingProvider.swift"
+        }));
         let audio = schema.slice(media::AUDIO).is_some();
         if audio {
             sources.push(folder.join("Voice.swift"));
@@ -326,7 +336,7 @@ pub fn apple_provider(
             if !audio {
                 sources.push(folder.join("MovieProvider.swift"));
             }
-        } else {
+        } else if !control {
             sources.push(folder.join("AudioProvider.swift"));
         }
         if !schema.streams.is_empty() {

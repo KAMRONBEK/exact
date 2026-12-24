@@ -41,6 +41,7 @@ view.isEditable = false
 view.undo(nil)
 precondition(view.string == "one!", "read-only undo")
 view.isEditable = true
+selections = []
 view.undo(nil)
 precondition(view.string == "one" && host.changes == ["one!", "one"], "undo once")
 precondition(selections == [view.selectedRange()], "undo selection")

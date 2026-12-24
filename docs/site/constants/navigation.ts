@@ -59,6 +59,12 @@ export const sections: NavSection[] = [
         description: 'Create pages, define routes and choose which parts of a website need JavaScript.',
       },
       {
+        route: 'editors',
+        path: '/docs/editors',
+        source: 'site/pages/editors.md',
+        description: 'Set up Zed, Neovim, Helix or VS Code to check unsaved Contract files and navigate between declarations and uses.',
+      },
+      {
         route: 'migration',
         path: '/docs/migrate',
         source: 'site/pages/migrate.md',

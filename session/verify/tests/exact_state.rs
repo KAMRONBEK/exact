@@ -225,6 +225,34 @@ fn an_after_property_is_read_at_an_input_that_leads_back_to_a_known_state() {
 }
 
 #[test]
+fn an_after_property_checks_both_actions_of_a_radio_press() {
+    let _case = hostless_case();
+    let app = TempApp::new(
+        "after-radio",
+        r#"component App:
+  state color = ""
+  after "preview" "preview rejects blue":
+    expect color != "blue"
+  after "commit" "commit rejects blue":
+    expect color != "blue"
+  action preview(value: string):
+    color = value
+  action commit(value: string):
+    color = value
+  view:
+    column:
+      input type="radio" name="color" value="blue" input=preview change=commit aria-label="Blue" testId="blue"
+      input type="radio" name="color" value="red" change=commit aria-label="Red" testId="red"
+"#,
+    );
+    let r = verify(app.path(), &exact_options(None), exact_session::built_carrier(), None).unwrap();
+    assert_eq!(r.properties().len(), 2);
+    for property in r.properties() {
+        assert_eq!(property.verdict(), "false", "{property}");
+    }
+}
+
+#[test]
 fn a_timer_can_reach_the_same_state_as_a_press() {
     let _case = hostless_case();
     let app = TempApp::new(

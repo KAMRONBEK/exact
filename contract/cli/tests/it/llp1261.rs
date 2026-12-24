@@ -1,5 +1,5 @@
 //! Integration tests for LLP 1261.000 (contrast-safe on_accent_fill, light-dark(X, X),
-//! implied bare button in lower-flex-on-block) and LLP 1261.001 (symmetric logical box shorthands).
+//! implied bare button in lower-flex-on-block) and LLP 1261.001 (logical box shorthands).
 
 fn warnings_of(src: &str) -> Vec<(String, String)> {
     let (res, warnings) = contract::compile_warned(src);
@@ -91,7 +91,6 @@ fn llp1261_styling_flex_on_block_implied_bare_button() {
 
 #[test]
 fn llp1261_logical_shorthands() {
-    // 1. Single-value numeric, "auto", calc(...), and dynamic numeric expression all compile.
     let ok_src = r#"component App:
   state pad = 12
   view:
@@ -100,16 +99,31 @@ fn llp1261_logical_shorthands() {
 "#;
     contract::compile(ok_src).expect("symmetric logical box shorthands must compile");
 
-    // 2. Asymmetric 2-value logical shorthand fails closed (RTL safety, P13).
-    let asym = r#"component App:
-  view:
-    column padding-inline="8px 16px":
-      text "Bad"
-"#;
-    let err = contract::compile(asym).unwrap_err();
-    assert_eq!(err.id, "lower-css-shorthand", "{err:?}");
+    for name in ["padding", "margin"] {
+        let source = |attrs: &str| format!("component App:\n  view:\n    column {attrs}\n");
+        contract::compile(&source(&format!(r#"{name}-inline="8px 16px""#))).unwrap();
+        for side in ["start", "end"] {
+            let row = format!("{name}-inline-{side}");
+            contract::compile(&source(&format!("{row}=8 {name}-top=4"))).unwrap();
+            for physical in [
+                name.to_owned(),
+                format!("{name}-left"),
+                format!("{name}-right"),
+            ] {
+                let error =
+                    contract::compile(&source(&format!("{row}=8 {physical}=4"))).unwrap_err();
+                assert_eq!(error.id, "lower-attr-value");
+                assert!(error.message.contains(&row) && error.message.contains(&physical));
+            }
+            let hover =
+                format!("component App:\n  view:\n    column:\n      :hover:\n        {row}=8\n");
+            assert_eq!(contract::compile(&hover).unwrap_err().id, "lower-state-row");
+        }
+        for (axis, values) in [("block", "8px 16px"), ("inline", "2px 4px 8px")] {
+            assert!(contract::compile(&source(&format!(r#"{name}-{axis}="{values}""#))).is_err());
+        }
+    }
 
-    // 3. Inline physical + logical conflict fails closed with lower-attr-value.
     let inline_conflict = r#"component App:
   view:
     column padding-inline=12 padding-left=8:
@@ -118,9 +132,8 @@ fn llp1261_logical_shorthands() {
     let err = contract::compile(inline_conflict).unwrap_err();
     assert_eq!(err.id, "lower-attr-value", "{err:?}");
 
-    // 4. Class + inline physical + logical conflict also fails closed (W1).
     let class_conflict = r#"style Card:
-  margin-inline="auto"
+  margin-inline-end="auto"
 component App:
   view:
     column class=Card margin-left=4:

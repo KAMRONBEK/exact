@@ -5,6 +5,6 @@ readings_ms = [1976, 1938, 2095, 2050, 1946]
 
 gate = true
 
-paths = ["web", "apps/web-fixture", "contract/corpus", "contract/reference/docs/recipes/corner-overlay.md", "engine", "model", "bun.lock", "contract", "kernel", "location", "modules/packages", "modules/web", "package.json", "plan", "route", "toolchain/web-bake", "tools/browser", "semantics/corpus/timers/reconnect.contract", "semantics/corpus/views/labelled-controls.contract"]
+paths = ["web", "apps/web-fixture", "contract/corpus", "contract/reference/docs/recipes/corner-overlay.md", "engine", "model", "bun.lock", "contract", "kernel", "location", "modules/packages", "modules/web", "package.json", "plan", "route", "toolchain/web-bake", "tools/browser", "semantics/corpus/timers/reconnect.contract", "semantics/corpus/text/calendar-add.contract", "semantics/corpus/views/labelled-controls.contract"]
 
 reason = "The website guide budget, admission and binding work block with an unmount seed. Output, route and regression checks block as units of their own. static-web-lib runs every library test that is not ignored hourly, including publication matrices, component scaling, paginated requests, list maximums and computed lengths."

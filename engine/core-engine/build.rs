@@ -31,6 +31,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_popovers)");
     println!("cargo:rustc-check-cfg=cfg(exact_selection_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_paste)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_paste_html)");
     println!("cargo:rustc-check-cfg=cfg(exact_composition)");
     println!("cargo:rustc-check-cfg=cfg(exact_audio_reports)");
     println!("cargo:rustc-check-cfg=cfg(exact_slider_text)");
@@ -38,6 +39,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
+    println!("cargo:rustc-check-cfg=cfg(exact_share_html)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_focus)");
     println!("cargo:rustc-check-cfg=cfg(exact_reader_links)");
     println!("cargo:rustc-check-cfg=cfg(exact_literal_timers)");
@@ -82,6 +84,7 @@ fn main() {
         && env::var_os("EXACT_ORIGIN_CODE").is_none()
     {
         println!("cargo:rustc-cfg=exact_mac_paste");
+        println!("cargo:rustc-cfg=exact_mac_paste_html");
     }
     if general {
         println!("cargo:rustc-cfg=exact_dynamic_host");

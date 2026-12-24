@@ -48,6 +48,26 @@ extension SessionView {
   }
 }
 
+func listenerAddress(_ path: String) throws -> sockaddr_un {
+  var address = sockaddr_un()
+  address.sun_family = sa_family_t(AF_UNIX)
+  guard path.utf8.count < MemoryLayout.size(ofValue: address.sun_path) else {
+    throw NSError(domain: "shorten the listener socket path", code: 1)
+  }
+  withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(path.utf8) + [0]) }
+  return address
+}
+
+func withListenerAddress<T>(
+  _ address: inout sockaddr_un, _ body: (UnsafePointer<sockaddr>, socklen_t) -> T
+) -> T {
+  withUnsafePointer(to: &address) { p in
+    p.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+      body($0, socklen_t(MemoryLayout<sockaddr_un>.size))
+    }
+  }
+}
+
 final class HostListener {
   let host: SessionView
   let state = exact_host_create()!
@@ -69,19 +89,8 @@ final class HostListener {
     try sizeOpeningScene(host)
     server = socket(AF_UNIX, SOCK_STREAM, 0)
     guard server >= 0 else { throw NSError(domain: "create listener socket", code: Int(errno)) }
-    var address = sockaddr_un()
-    address.sun_family = sa_family_t(AF_UNIX)
-    guard path.utf8.count < MemoryLayout.size(ofValue: address.sun_path) else {
-      throw NSError(domain: "shorten the listener socket path", code: 1)
-    }
-    withUnsafeMutableBytes(of: &address.sun_path) { bytes in
-      bytes.copyBytes(from: Array(path.utf8) + [0])
-    }
-    let bound = withUnsafePointer(to: &address) { p in
-      p.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-        Darwin.bind(server, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
-      }
-    }
+    var address = try listenerAddress(path)
+    let bound = withListenerAddress(&address) { Darwin.bind(server, $0, $1) }
     guard bound == 0, listen(server, 1) == 0 else {
       throw NSError(domain: "bind listener socket", code: Int(errno))
     }
@@ -200,8 +209,12 @@ final class HostListener {
       // An answer settled after its client left is dropped, never written to the next client.
       let answering = connection
       func reply(_ value: [String: Any]) { if connection == answering { send(value) } }
+      // A timer can run while an answer settles. On live time a read therefore answers in the
+      // turn that captured it, from the presentation this record already waited for.
+      let reads = host.wake.live && action["reads"] as? Bool == true
+      func settle(_ done: @escaping () -> Void) { if reads { done() } else { settled(done) } }
       func finish() {
-        settled { [self] in
+        settle { [self] in
           if let scroll = scrolled {
             let at = mainAxis(scroll)
             shown = ["offset": at.offset, "maximum": at.maximum]
@@ -266,7 +279,7 @@ final class HostListener {
               }
             #endif
           }
-          settled { [self] in
+          settle { [self] in
             do {
               if let attempt {
                 guard let end = attempt.end else {
@@ -395,6 +408,9 @@ final class HostListener {
                 value["textStyle"] = try platformTextStyle(host, node.uint32Value, reference)
               }
               reply(value)
+              // Taking the released work can deliver a cached response, and no settled turn
+              // follows here. Present the change and arm its timers.
+              if reads { host.take() }
             } catch { reply(["error": String(describing: error)]) }
           }
         }

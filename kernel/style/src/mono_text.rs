@@ -113,7 +113,8 @@ impl TextRows {
     }
 }
 
-const PARAGRAPH_ROWS: [StyleId; 11] = [
+const PARAGRAPH_ROWS: [StyleId; 12] = [
+    StyleId::WritingMode,
     StyleId::Direction,
     StyleId::TextAlign,
     StyleId::LineClamp,
@@ -134,6 +135,7 @@ struct ParagraphRows {
     text_overflow: crate::TextOverflow,
     overflow_wrap: OverflowWrap,
     white_space: WhiteSpace,
+    writing_mode: crate::WritingMode,
     text_wrap_style: crate::TextWrapStyle,
     text_indent: f32,
     hyphens: crate::Hyphens,
@@ -150,6 +152,7 @@ impl ParagraphRows {
             text_overflow: s.text_overflow,
             overflow_wrap: s.overflow_wrap,
             white_space: s.white_space,
+            writing_mode: s.writing_mode,
             text_wrap_style: s.text_wrap_style,
             text_indent: s.text_indent,
             hyphens: s.hyphens,
@@ -176,6 +179,9 @@ impl ParagraphRows {
         }
         if mask.has(StyleId::WhiteSpace) {
             self.white_space = s.white_space;
+        }
+        if mask.has(StyleId::WritingMode) {
+            self.writing_mode = s.writing_mode;
         }
         if mask.has(StyleId::TextWrapStyle) {
             self.text_wrap_style = s.text_wrap_style;
@@ -246,6 +252,7 @@ impl FromStyleRows for Paragraph {
             text_overflow: p.text_overflow,
             overflow_wrap: p.overflow_wrap,
             white_space: p.white_space,
+            writing_mode: p.writing_mode,
             text_wrap_style: p.text_wrap_style,
             text_indent: p.text_indent,
             hyphens: p.hyphens,
@@ -264,6 +271,7 @@ impl FromStyleRows for Paragraph {
             text_overflow: s.text_overflow,
             overflow_wrap: s.overflow_wrap,
             white_space: s.white_space,
+            writing_mode: s.writing_mode,
             text_wrap_style: s.text_wrap_style,
             text_indent: s.text_indent,
             hyphens: s.hyphens,

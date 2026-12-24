@@ -241,6 +241,21 @@ def formatMonthDay (epoch offset : F64) : String :=
     let (_, month, day) := civil (floorInt (wall / 86400000))
     String.ofList ((months.getD (month - 1) "").toList.take 3) ++ " " ++ toString day
 
+def dayKey (year month day : Nat) : String :=
+  let pad (n w : Nat) : String := let s := toString n; String.ofList (zeros (w - s.length)) ++ s
+  pad year 4 ++ "-" ++ pad month 2 ++ "-" ++ pad day 2
+
+/-- Add a whole number of calendar periods in years 0000 through 9999. -/
+def calendarAdd (key : String) (n : F64) (unit : String) : Option String := do
+  let date ← Str.isoDate key
+  if !n.isFinite || n != n.floor then .none
+  else
+    let count := floorInt n
+    let (year, month, day) := if unit = "days" then
+        civil ((Str.dayNumber date : Int) - Str.dayNumber (1970, 1, 1) + count)
+      else Str.addMonths date (if unit = "years" then count * 12 else count)
+    if year < 0 ∨ year > 9999 then .none else return dayKey year.toNat month day
+
 /-- `formatDate(epochMs, utcOffset, "iso")`: `YYYY-MM-DD`, the date part of
 `toISOString` at that wall time (LLP 1102 §3.4), `""` when invalid. Years
 are 1–9999 (`wallMs`), so four digits. -/
@@ -249,8 +264,7 @@ def formatIsoDate (epoch offset : F64) : String :=
   | .none => ""
   | .some wall =>
     let (year, month, day) := civil (floorInt (wall / 86400000))
-    let pad (n w : Nat) : String := let s := toString n; String.ofList (zeros (w - s.length)) ++ s
-    pad year.toNat 4 ++ "-" ++ pad month 2 ++ "-" ++ pad day 2
+    dayKey year.toNat month day
 
 def weekdays : List String :=
   ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]

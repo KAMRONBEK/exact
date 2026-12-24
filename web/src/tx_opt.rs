@@ -349,6 +349,8 @@ pub(crate) fn cold_patch_eligible(plan: &Plan, census: &crate::census::Census) -
         && !crate::projection::nodes::scoped_ids(plan)
         && !crate::web_persist::has_persisted_slots(plan)
         && !crate::leaf_updates::enabled(plan)
+        // Adoption moves the window to the page's bound offset.
+        && !crate::page_scroll::offset(plan)
 }
 
 /// Whether a cold `tx_split` document can leave out the rows of its static subtrees.

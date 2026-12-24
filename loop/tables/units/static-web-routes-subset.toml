@@ -5,6 +5,6 @@ readings_ms = [3417, 3118, 3260, 3134, 3440]
 
 gate = true
 
-paths = ["web", "apps/web-fixture", "contract/corpus", "contract/reference/docs/recipes/corner-overlay.md", "engine", "model", "bun.lock", "contract", "kernel", "location", "modules/packages", "modules/web", "package.json", "plan", "route", "toolchain/web-bake", "tools/browser", "semantics/corpus/timers/reconnect.contract", "semantics/corpus/views/labelled-controls.contract"]
+paths = ["web", "apps/web-fixture", "contract/corpus", "contract/reference/docs/recipes/corner-overlay.md", "engine", "model", "bun.lock", "contract", "kernel", "location", "modules/packages", "modules/web", "package.json", "plan", "route", "toolchain/web-bake", "tools/browser", "semantics/corpus/timers/reconnect.contract", "semantics/corpus/text/calendar-add.contract", "semantics/corpus/views/labelled-controls.contract"]
 
 reason = "Route patterns, parameters and the documents published for them. static-web-output-subset covers the work of publishing. The projection matrices on workers run hourly in static-web-lib."

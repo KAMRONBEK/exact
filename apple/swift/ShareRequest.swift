@@ -8,9 +8,10 @@ struct AppleShareDecoder {
     var text = ""
     var url = ""
     var pictures: [UInt32] = []
+    var excerpt = ShareExcerpt()
     func initialItems() -> [Any]? {
       var items: [Any] = []
-      if !text.isEmpty { items.append(text) }
+      if !text.isEmpty { items.append(excerpt.item(text)) }
       if !url.isEmpty {
         guard let address = URL(string: url), address.scheme != nil, !address.isFileURL else {
           return nil
@@ -44,7 +45,7 @@ struct AppleShareDecoder {
       let next = request
       request = nil
       return arg == 1 ? next : nil
-    default: break
+    default: request?.excerpt.read(kind, arg)
     }
     return nil
   }

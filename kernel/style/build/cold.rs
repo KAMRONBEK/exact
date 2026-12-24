@@ -6,8 +6,8 @@ fn emit_cold(w: &mut String, schema: &Schema) {
     let cold: Vec<&StyleRow> = schema.styles.iter().filter(|r| r.cold).collect();
     for row in &cold {
         assert!(
-            !row.inherited && !row.rare,
-            "schema.json: cold row {} overlaps inherited or rare storage",
+            !row.rare,
+            "schema.json: cold row {} overlaps rare storage",
             row.field
         );
     }

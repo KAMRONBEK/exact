@@ -118,10 +118,13 @@ impl Lowerer<'_> {
         let mut class_choices = std::collections::BTreeMap::new();
         let (class_label, mut expanded) = if attrs.iter().any(|a| a.name == "class") {
             // A class choice's side that sets no row leaves it as the node has
-            // it unwritten: its tag's fixed rows, then a link's colour.
+            // it unwritten: its tag's fixed rows, the width of a range or a determinate
+            // `progress`, then a link's colour.
+            let full = controls::full_width(tag, attrs).then_some(controls::FULL_WIDTH);
             let unwritten: Vec<(exact_kernel_style::StyleId, Expr)> = t
                 .fixed_styles
                 .iter()
+                .chain(full.into_iter().flatten())
                 .map(|(id, v)| (*id, Expr::Str(v.to_string(), *span)))
                 .chain(
                     self.link_colour(tag, parent_tag, attrs, children)
@@ -308,7 +311,22 @@ impl Lowerer<'_> {
         };
         let expanded = boxed.as_deref().unwrap_or(expanded);
         self.check_svg(tag, parent_tag, expanded)?;
-        shorthands::check_text_box(tag, parent_tag, expanded)?;
+        let in_text = matches!(parent_tag, Some("text" | "p" | "strong" | "em" | "time"));
+        let vertical =
+            shorthands::check_writing_mode(expanded, tag == "text" && !in_text && !in_svg)?;
+        if vertical.is_some() {
+            shorthands::check_vertical_spacing(expanded)?;
+            // A class choice can already have split logical pairs into physical sides.
+            if let Some(class) = attrs.iter().find(|a| a.name == "class") {
+                let tree = contract_syntax::class::fold_expr(&class.value);
+                for (name, _) in contract_syntax::class::style_names(&tree) {
+                    if let Some(rows) = self.styles.get(name) {
+                        shorthands::check_vertical_spacing(rows)?;
+                    }
+                }
+            }
+        }
+        shorthands::check_text_box(tag, parent_tag, expanded, vertical.is_some())?;
         // @ref LLP 1011.002 D3 — the one box `vertical-align` moves.
         let inline_image = tag == "image" && parent_tag.is_some_and(tags::paragraph);
         crate::images::check_tag(tag, expanded)?;
@@ -326,7 +344,6 @@ impl Lowerer<'_> {
                 );
             }
         }
-        let in_text = matches!(parent_tag, Some("text" | "p" | "strong" | "em" | "time"));
         // @ref LLP 1034 §8 — an inline run paints in its paragraph's
         // scheme: no host gives a run an appearance of its own.
         if in_text && matches!(tag.as_str(), "text" | "strong" | "em" | "time") {
@@ -644,10 +661,7 @@ impl Lowerer<'_> {
         // @ref LLP 1115.000 D10.2 — a determinate one is full width, as a
         // range is; the indicator keeps its 20 by 20.
         if tag == "progress" {
-            if expanded
-                .iter()
-                .any(|a| matches!(a.name.as_str(), "value" | "start"))
-            {
+            if controls::full_width(tag, expanded) {
                 for (style, value) in controls::FULL_WIDTH {
                     bindings.push(style_row(*style, self.fixed(true, value), IMPLIED));
                 }
@@ -1007,10 +1021,19 @@ impl Lowerer<'_> {
                     region => region.children().any(has_image),
                 }
             }
-            let columns = expanded
-                .iter()
-                .find(|a| matches!(a.name.as_str(), "columns" | "column-count" | "column-width"));
-            if let (Some(a), true) = (columns, children.iter().any(has_image)) {
+            let columns = vertical.or_else(|| {
+                expanded.iter().find(|a| {
+                    matches!(a.name.as_str(), "columns" | "column-count" | "column-width")
+                })
+            });
+            if let Some(a) = columns.filter(|_| children.iter().any(has_image)) {
+                if a.name == "writing-mode" {
+                    return err(
+                        "lower-attr-tag",
+                        "Move the inline `image` outside the `text` or remove `writing-mode`.",
+                        a.span,
+                    );
+                }
                 return err(
                     "lower-attr-tag",
                     format!(

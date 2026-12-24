@@ -412,6 +412,7 @@ pub fn value_in(
             ],
         ),
         (P::TEXT_WRAP_STYLE, Literal::Str(s)) => keyword(s, &["auto", "balance"]),
+        (P::WRITING_MODE, Literal::Str(s)) => keyword(s, &["horizontal-tb", "vertical-rl"]),
         (P::TEXT_TRANSFORM, Literal::Str(s)) => {
             keyword(s, &["none", "uppercase", "lowercase", "capitalize"])
         }

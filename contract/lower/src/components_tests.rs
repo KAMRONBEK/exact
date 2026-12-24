@@ -1287,3 +1287,29 @@ preview "List":
         assert!(contract_types::check(&file, crate::is_module_tag).is_err());
     }
 }
+
+#[test]
+fn a_call_around_the_page_scroller_stays_inline() {
+    for (word, shared) in [("document", 2), ("document=true", 2), ("document=false", 3)] {
+        let source = format!(
+            r#"component App:
+  view:
+    column height="100%":
+      Frame():
+        scroll {word} flex=1 min-height=0:
+          column:
+            Frame():
+              text "One"
+            Frame():
+              text "Two"
+component Frame:
+  slot
+  view:
+    column flex=1 min-height=0:
+      children
+"#
+        );
+        let (plan, _) = lower_with_census(&source, None, crate::ComponentTier::Frames, false);
+        assert_eq!(plan.component_uses.len(), shared, "{word}");
+    }
+}

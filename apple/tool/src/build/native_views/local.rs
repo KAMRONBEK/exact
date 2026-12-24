@@ -267,9 +267,15 @@ fn resolve_packages(
         local::check_operation_modes(plan, &schema)?;
         if cfg!(test)
             && schema.package_id == local::media::PACKAGE_ID
-            && app == root().join("modules/packages/media/tests/ios")
+            && ["ios", "record-control"]
+                .iter()
+                .any(|name| app == root().join("modules/packages/media/tests").join(name))
         {
-            provider.sources.push(app.join("AudioInput.swift"));
+            provider
+                .sources
+                .push(root().join("modules/packages/media/tests/ios/AudioInput.swift"));
+            // The test reads its clips as an app's own provider would.
+            provider.picked_files = true;
         }
         let module = codegen::pascal_slug(&schema.package_id);
         let mut provider_type = codegen::swift_provider(&module);

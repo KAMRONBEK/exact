@@ -628,7 +628,12 @@ impl Gen<'_> {
             };
             let (a, b) = (date(self), date(self));
             let unit = *self.rng.pick(&["\"years\"", "\"months\"", "\"days\""]);
-            format!("calendarDiff({a}, {b}, {unit})")
+            if self.calendar.chance(1, 2) {
+                let n = self.calendar.pick(&[-31, -7, -1, 0, 1, 7, 31]);
+                format!(r#"calendarDiff({a}, calendarAdd({b}, {n}, {unit}) ?? "", {unit})"#)
+            } else {
+                format!("calendarDiff({a}, {b}, {unit})")
+            }
         }
     }
 

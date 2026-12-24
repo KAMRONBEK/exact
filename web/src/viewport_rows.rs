@@ -206,6 +206,7 @@ fn page_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String>
                 ("document.pictureInPictureEnabled===true", "false")
             }
             ("canShare", TypeKind::Bool) => ("typeof navigator.share==='function'", "false"),
+            ("canSharePictures", TypeKind::Bool) => ("false", "false"),
             ("hasFocus", TypeKind::Bool) => ("document.hasFocus()", "true"),
             ("onLine", TypeKind::Bool) => ("navigator.onLine", "true"),
             _ => return Err(format!("Unsupported exactPage() field or type: {name}")),
@@ -429,17 +430,11 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         runtime.push_str("let awaitingSample=true;");
         runtime.after("commitView();", "awaitingSample=false;")?;
     }
-    let lists = crate::viewport_list::enabled(plan);
-    if lists || transactional_sample {
-        let mut save = String::from("const saved=snapshot();");
-        save.push_if(lists, "viewportBegin();");
-        save.push_if(
-            transactional_sample,
-            "const savedProjection=platformNeedsProjection;",
-        );
-        runtime.patch("const saved=snapshot();", &save)?;
-    }
     if transactional_sample {
+        runtime.after(
+            "const saved=snapshot();",
+            "const savedProjection=platformNeedsProjection;",
+        )?;
         runtime.after("commitView();", "platformTurnFacts=undefined;")?;
         runtime.before(
             "putBack(saved);forced.clear();",

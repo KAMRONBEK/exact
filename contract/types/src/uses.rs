@@ -3,7 +3,7 @@
 //! rather than inside the component it was substituted into.
 
 use super::{checks, err, infer, ComponentTypes, Ref, Scope, Sink, Ty, TypeError, Types};
-use contract_syntax::{Component, Expr, File, Node, Param, Span, TypeExpr};
+use contract_syntax::{Attr, Component, Expr, File, Node, Param, Span, TypeExpr};
 use std::collections::{BTreeSet, HashMap};
 
 /// The declaration applies even if every caller supplies both props explicitly.
@@ -55,7 +55,7 @@ fn check_prop_names(file: &File, index: &HashMap<&str, usize>, sink: &mut Sink) 
             .iter()
             .find(|a| !target.props.iter().any(|p| p.name == a.name))
         {
-            sink.push(checks::unknown_props(target, args, a.span));
+            sink.push(unknown_props(file, target, args, a.span));
             let unknown: Vec<_> = args
                 .iter()
                 .filter(|a| !target.props.iter().any(|p| p.name == a.name))
@@ -63,7 +63,7 @@ fn check_prop_names(file: &File, index: &HashMap<&str, usize>, sink: &mut Sink) 
             let missing: Vec<&str> = target
                 .props
                 .iter()
-                .filter(|p| !args.iter().any(|a| a.name == p.name))
+                .filter(|p| p.is_authored() && !args.iter().any(|a| a.name == p.name))
                 .map(|p| p.name.as_str())
                 .collect();
             if let ([given], [meant]) = (unknown.as_slice(), missing.as_slice()) {
@@ -74,6 +74,58 @@ fn check_prop_names(file: &File, index: &HashMap<&str, usize>, sink: &mut Sink) 
         }
     }
     explained
+}
+
+/// Describe unknown props and declared choices after the first unknown is found.
+fn unknown_props(file: &File, component: &Component, args: &[Attr], span: Span) -> TypeError {
+    let mut seen = BTreeSet::new();
+    let unknown = args
+        .iter()
+        .filter(|arg| !component.props.iter().any(|prop| prop.name == arg.name))
+        .filter(|arg| seen.insert(arg.name.as_str()))
+        .map(|arg| format!("`{}`", arg.name))
+        .collect::<Vec<_>>();
+    let noun = if unknown.len() == 1 { "prop" } else { "props" };
+    let names = file
+        .prop_names(component)
+        .map(|name| format!("`{name}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let choices = if names.is_empty() {
+        "this component declares no props".to_owned()
+    } else {
+        format!("available props: {names}")
+    };
+    // One misspelling of one prop the call leaves out is named outright.
+    let hint = match unknown.as_slice() {
+        [_] => {
+            let given = args
+                .iter()
+                .find(|a| !component.props.iter().any(|p| p.name == a.name));
+            let missing = file
+                .prop_names(component)
+                .filter(|name| !args.iter().any(|a| a.name == *name));
+            given
+                .and_then(|a| contract_syntax::suggestion(&a.name, missing))
+                .map(|name| format!("; did you mean `{name}`?"))
+                .unwrap_or_default()
+        }
+        _ => String::new(),
+    };
+    let hint = if seen.contains("style") {
+        format!("{hint}. A call sizes a component that agrees to it: declare `style: sizing?` in `{0}` and write `style=[style]` on its outer element", component.declared_name())
+    } else {
+        hint
+    };
+    TypeError::new(
+        "type-unknown-prop",
+        format!(
+            "`{}` has no {noun} {}; {choices}{hint}",
+            component.name,
+            unknown.join(", ")
+        ),
+        span,
+    )
 }
 
 /// The root's scope as far as its declarations alone type it, for checking
@@ -323,6 +375,10 @@ fn walk_use_node(
             e
         })?;
         if !checks::accepts_expr(&target_t.props[i], &arg.value, &t, scope, &types.shapes) {
+            if let Some(property) = p.name.strip_prefix(contract_syntax::COMPUTED_SIZE) {
+                let message = format!("a computed `{property}` in a call's style is a number, given `{t}`; write a percentage or a keyword as a literal, or choose between literals: `cond ? \"100%\" : \"50%\"`");
+                return crate::err_for_type(&t, "type-prop", message, arg.span);
+            }
             return crate::err_for_type(
                 &t,
                 "type-prop",
@@ -339,7 +395,7 @@ fn walk_use_node(
     }
     for a in args {
         if !target_c.props.iter().any(|p| p.name == a.name) {
-            return Err(checks::unknown_props(target_c, args, a.span));
+            return Err(unknown_props(file, target_c, args, a.span));
         }
     }
     Ok(())

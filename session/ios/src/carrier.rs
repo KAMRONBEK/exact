@@ -28,6 +28,18 @@ enum Pump {
     Notice,
 }
 
+impl Pump {
+    /// How long to wait for the answers to released calls.
+    fn within(self, session_owned: bool, live: bool, pending: bool) -> Duration {
+        match self {
+            Pump::Record => Duration::from_secs(2),
+            // On live time a notice collects each answer, so a read does not wait for one.
+            Pump::Read if !session_owned || !(live || pending) => Duration::from_secs(2),
+            Pump::Read | Pump::Notice => Duration::ZERO,
+        }
+    }
+}
+
 pub(super) struct Carrier {
     channel: CarrierChannel,
     waiting: BTreeMap<Ticket, Call<CapabilityInfo>>,
@@ -67,6 +79,10 @@ impl Carrier {
 
     pub(super) fn pending(&self) -> bool {
         !self.waiting.is_empty() || self.failure.is_some()
+    }
+
+    pub(super) fn release_notice(&self) -> HostWake {
+        self.channel.release_notice()
     }
 
     pub(super) fn arm(&mut self) {
@@ -126,6 +142,15 @@ fn decode_call_response(name: &str, line: &[u8]) -> std::io::Result<CallResponse
             format!("invalid app-call response for {name}: {error}"),
         )
     })
+}
+
+#[cfg(test)]
+#[test]
+fn a_live_read_waits_for_no_answer() {
+    let read = |live, pending| Pump::Read.within(true, live, pending).as_secs();
+    assert_eq!([read(true, false), read(true, true)], [0, 0]);
+    // A replayable host has no release notice, so its read collects the first answers.
+    assert_eq!([read(false, false), read(false, true)], [2, 0]);
 }
 
 #[cfg(test)]
@@ -394,8 +419,9 @@ impl Ios {
         let result = if let Some(failure) = &carrier.failure {
             Err(refused(failure))
         } else {
-            carrier.channel.begin_pump(matches!(pump, Pump::Notice));
-            match self.pump_calls(&mut carrier, pump, reached) {
+            let notified = matches!(pump, Pump::Notice);
+            let released = carrier.channel.begin_pump(notified);
+            match self.pump_calls(&mut carrier, pump, released || !notified, reached) {
                 Ok(()) => {
                     carrier.arm();
                     Ok(())
@@ -426,19 +452,15 @@ impl Ios {
         &mut self,
         carrier: &mut Carrier,
         pump: Pump,
+        take: bool,
         reached: impl Fn(&Carrier) -> bool,
     ) -> Result<(), Box<Diagnostic>> {
         // The Mac session takes released calls after the listener answers the input.
         // Replies return in separate listener requests.
-        let within = match pump {
-            Pump::Record => Duration::from_secs(2),
-            Pump::Read if !carrier.channel.is_pending() || !carrier.channel.session_owned() => {
-                Duration::from_secs(2)
-            }
-            Pump::Read | Pump::Notice => Duration::ZERO,
-        };
+        let channel = &carrier.channel;
+        let within = pump.within(channel.session_owned(), self.live, channel.is_pending());
         let until = Instant::now() + within;
-        if !matches!(pump, Pump::Notice)
+        if take
             && !matches!(
                 self.call_cursor.pending,
                 Some(AppCallRequest::Deliver { .. })

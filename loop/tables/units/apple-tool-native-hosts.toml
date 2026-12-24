@@ -1,7 +1,7 @@
 check = '''
 set -e
 cargo test -p exact-apple-tool --test image_load --test ios_keyboard_resize --test native_views --test button_face_size -- --ignored --test-threads=1
-cargo test -p exact-apple-tool --lib -- --ignored --exact build::native_views::local::tests::macos_recording_level_rejects_a_late_start
+cargo test -p exact-apple-tool --lib -- --ignored --exact build::native_views::local::tests::macos_recording_level_rejects_a_late_start build::launch_link_tests::recording_control_packages_the_button_and_activity
 '''
 
 builds = "Compile the Swift probes and link the native view fixtures for the simulator."
@@ -16,4 +16,4 @@ package = "exact-apple-tool"
 paths = ["apple", "scene", "engine", "modules/apple-runtime", "modules/packages/in-app-browser", "modules/packages/maps", "modules/packages/translation", "modules/schema/src/local", "modules/packages/media/swift", "modules/packages/media/tests", "modules/schema"]
 requires = ["xcrun --find simctl"]
 
-reason = "Exercise image delivery, whole-face UIButton measurement, and keyboard resizing in UIKit, then check the controls and accessibility tree of a native view in a running app. Check a delayed recording start on macOS."
+reason = "Exercise image delivery, whole-face UIButton measurement, and keyboard resizing in UIKit, then check the controls and accessibility tree of a native view in a running app. Check a delayed recording start on macOS. Run the recording intent in an installed app with a recording control."

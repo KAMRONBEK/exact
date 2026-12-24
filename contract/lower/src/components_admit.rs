@@ -5,7 +5,7 @@ use crate::components::{
     component_inputs, component_reads, reads_resource, ContextKey, SiteContexts,
 };
 use crate::components_frames::{bundled_family, style_prop_reads, style_results, SVG_INNER_TAGS};
-use contract_syntax::{Attr, Component, Expr, Node, Span, VisitSpans};
+use contract_syntax::{is_scroll_document, Attr, Component, Expr, Node, Span, VisitSpans};
 #[cfg(test)]
 use contract_types::Checked;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -109,10 +109,13 @@ fn display_only(c: &Component, classes: bool) -> bool {
     })
 }
 
-/// Each candidate's style attribute: its component, its rows, and whether it is a shorthand,
-/// whose only admission check is a colour chosen by the system's scheme.
-type StyleRows<'a> =
-    BTreeMap<contract_syntax::Span, (&'a str, &'static [exact_kernel_style::StyleId], bool)>;
+/// Each candidate's style attribute, by its place and name: its component, its rows, and whether
+/// it is a shorthand, whose only admission check is a colour chosen by the system's scheme.
+/// The sizes that calls give an element share the place of its `style`.
+type StyleRows<'a> = BTreeMap<
+    (contract_syntax::Span, &'a str),
+    (&'a str, &'static [exact_kernel_style::StyleId], bool),
+>;
 
 /// The design's family tokens, folded only when a shared component's font needs them.
 type FamilyTokens<'f> = dyn Fn() -> &'f BTreeMap<String, Vec<String>> + 'f;
@@ -126,13 +129,39 @@ struct SharedInputs<'a> {
     number_within: bool,
 }
 
+/// Whether AppKit decides from the caller's action to show the menu of a text in `c`.
+fn text_menu_needs_caller(
+    c: &Component,
+    types: &contract_types::ComponentTypes,
+    styles: &BTreeMap<&str, &[Attr]>,
+) -> bool {
+    let action = |ty| matches!(ty, &contract_types::Ty::Action(_));
+    types.props.iter().any(action)
+        && Node::walk(&c.view).any(|n| {
+            let Node::Element { tag, attrs, .. } = n else {
+                return false;
+            };
+            if tag != "text" || !attrs.iter().any(|a| a.name == "contextmenu") {
+                return false;
+            }
+            let style = |name: &str| styles.get(name).copied();
+            let Ok(class) = crate::class::rows(attrs, &style, &[]) else {
+                return true;
+            };
+            let rows = class.as_ref().map_or(&[][..], |(_, rows)| rows.as_slice());
+            attrs.iter().chain(rows).any(|row| {
+                row.name == "user-select" && !matches!(&row.value, Expr::Str(s, _) if s == "none")
+            })
+        })
+}
+
 fn shared_inputs<'a>(
     c: &'a Component,
     types: &contract_types::ComponentTypes,
     all: &contract_types::Types,
     file: &contract_syntax::File,
     family_tokens: &FamilyTokens<'_>,
-    keep_ids: bool,
+    (keep_ids, strict): (bool, bool),
     styles: &BTreeMap<&str, &[Attr]>,
 ) -> Option<SharedInputs<'a>> {
     use crate::{
@@ -140,6 +169,9 @@ fn shared_inputs<'a>(
         values::{self, PropSyntax},
     };
     use contract_types::Ty;
+    if text_menu_needs_caller(c, types, styles) {
+        return None;
+    }
     let mut inputs = SharedInputs::default();
     let props: BTreeMap<_, _> = component_inputs(c)
         .zip(&types.props)
@@ -161,7 +193,7 @@ fn shared_inputs<'a>(
                 attrs,
                 ..
             } => (tag, positional, attrs),
-            Node::WithStyle { attrs, .. } => ("", &[], attrs),
+            Node::WithStyle { attrs, .. } if strict => ("", &[], attrs),
             _ => continue,
         };
         let reads_input = |value: &Expr| value.walk().any(|e| matches!(e, Expr::Ident(..)));
@@ -180,21 +212,6 @@ fn shared_inputs<'a>(
             return None;
         }
         for a in attrs {
-            // AppKit decides whether to show the text menu from the caller's action.
-            if a.name == "contextmenu"
-                && tag == "text"
-                && props.values().any(|ty| matches!(ty, Ty::Action(_)))
-            {
-                let style = |name: &str| styles.get(name).copied();
-                let class = crate::class::rows(attrs, &style, &[]).ok()?;
-                let rows = class.as_ref().map_or(&[][..], |(_, rows)| rows.as_slice());
-                if attrs.iter().chain(rows).any(|row| {
-                    row.name == "user-select"
-                        && !matches!(&row.value, Expr::Str(s, _) if s == "none")
-                }) {
-                    return None;
-                }
-            }
             // The web publisher counts literal targets after substituting the caller's props.
             // A shared declaration would hide repeated IDs from that check.
             if keep_ids && a.name == "id" {
@@ -303,14 +320,18 @@ fn shared_inputs<'a>(
                 {
                     return None;
                 }
-                inputs.styles.insert(a.span, (&c.name, rows, false));
+                inputs
+                    .styles
+                    .insert((a.span, a.name.as_str()), (&c.name, rows, false));
             }
             // Inline lowering checks each part of a shorthand chosen by a branch; a branch on
             // the system's scheme is refused there as it is for a longhand colour.
             if let (AttrTarget::Shorthand, Expr::Ternary(..)) = (target, &a.value) {
                 let rows = crate::shorthands::rows(name);
                 if values::scheme_colours(rows) {
-                    inputs.styles.insert(a.span, (&c.name, rows, true));
+                    inputs
+                        .styles
+                        .insert((a.span, a.name.as_str()), (&c.name, rows, true));
                 }
             }
         }
@@ -433,7 +454,7 @@ fn expanded_style_refusals<'a>(
         (*first_ty == ty).then_some(first.as_str())
     };
     let mut leaves = HashSet::new();
-    let mut expressions: HashMap<(Span, u64), Vec<Expr>> = HashMap::new();
+    let mut expressions: HashMap<(Span, &str, u64), Vec<Expr>> = HashMap::new();
     for node in Node::walk(&root.view) {
         #[cfg(test)]
         {
@@ -443,7 +464,8 @@ fn expanded_style_refusals<'a>(
             continue;
         };
         for a in attrs {
-            let Some(&(name, rows, shorthand)) = candidates.get(&a.span) else {
+            let attr = a.name.as_str();
+            let Some(&(name, rows, shorthand)) = candidates.get(&(a.span, attr)) else {
                 continue;
             };
             if refused.contains(name) {
@@ -457,7 +479,7 @@ fn expanded_style_refusals<'a>(
                 _ => None,
             };
             if let Some(leaf) = leaf {
-                if !leaves.insert((a.span, leaf)) {
+                if !leaves.insert((a.span, attr, leaf)) {
                     continue;
                 }
             } else {
@@ -467,7 +489,7 @@ fn expanded_style_refusals<'a>(
                     normalize_lifted_idents(&mut value, &mut lifted);
                 }
                 let seen = expressions
-                    .entry((a.span, style_bucket(&value)))
+                    .entry((a.span, attr, style_bucket(&value)))
                     .or_default();
                 #[cfg(test)]
                 {
@@ -559,6 +581,26 @@ fn attr_is_literal(
         .is_some_and(|a| matches!(&a.value, Expr::Str(s, _) if s == expected))
 }
 
+/// Whether a call's children hold the page's own scroll. The boxes around that scroller decide
+/// whether the window can scroll it, so the call stays inline and the plan has them all.
+fn holds_page(children: &[Node]) -> bool {
+    Node::walk(children).any(|n| {
+        let Node::Element {
+            tag,
+            positional,
+            attrs,
+            ..
+        } = n
+        else {
+            return false;
+        };
+        positional.iter().any(|word| is_scroll_document(tag, word))
+            || attrs
+                .iter()
+                .any(|a| a.name == "document" && !matches!(a.value, Expr::Bool(false, _)))
+    })
+}
+
 type UseContexts<'a> = BTreeMap<&'a str, Vec<(Span, Option<ContextKey>, Option<&'static str>)>>;
 
 /// Each retained use site's context in an expanded view: `Some(ContextKey)` when its
@@ -570,6 +612,7 @@ fn use_contexts<'a>(
     styles: &BTreeMap<&str, &[Attr]>,
     svg_tint_props: &BTreeMap<String, BTreeSet<String>>,
     untyped_actions: &BTreeMap<&str, BTreeSet<&str>>,
+    strict: bool,
 ) -> UseContexts<'a> {
     let scoped = |v: &Expr| matches!(v, Expr::Str(r, _) if r == "alertdialog");
     let mut out = UseContexts::new();
@@ -612,6 +655,8 @@ fn use_contexts<'a>(
                     (None, Some("unproved_action"))
                 } else if !tint_ok {
                     (None, Some("unproved_tint"))
+                } else if holds_page(children) {
+                    (None, Some("page_scroll"))
                 } else if plain && !bad && (!cell || task_frames.contains_key(name)) {
                     (
                         Some(ContextKey {
@@ -637,7 +682,7 @@ fn use_contexts<'a>(
                 }
                 continue;
             }
-            Node::WithStyle { .. } => (plain, pop, merged, true, cell),
+            Node::WithStyle { .. } => (plain, pop, merged, bad || strict, cell),
             Node::Element { tag, attrs, .. } => {
                 let bad_button =
                     tag == "button" && !attr_is_literal(attrs, styles, "appearance", "none");
@@ -828,6 +873,9 @@ pub(crate) fn prepare_with_expanded_tier(
     mut census: Option<&mut crate::FramingCensus>,
     #[cfg(test)] work: &mut AdmissionWork,
 ) -> Option<Prepared> {
+    // Without the checks that `keep_keyed_calls` leaves out, a shared body can lose a style or
+    // a native look of its caller.
+    let strict = !allow_frames || !file.vnext().is_some_and(|v| v.keep_keyed_calls);
     let anchored = |c: &Component| {
         Node::walk(&c.view).any(|n| {
             matches!(n, Node::Element { attrs, .. } if attrs.iter().any(|a| a.name == "contextTarget"))
@@ -870,7 +918,7 @@ pub(crate) fn prepare_with_expanded_tier(
     let native = file
         .styles
         .iter()
-        .filter(|s| s.attrs.iter().any(crate::components_frames::native_look));
+        .filter(|s| strict && s.attrs.iter().any(crate::components_frames::native_look));
     let native: BTreeSet<&str> = native.map(|s| s.name.as_str()).collect();
     let classes = (!file.styles.iter().any(|s| s.attrs.iter().any(placed))).then_some(&native);
     let style_map: BTreeMap<&str, &[Attr]> = file
@@ -959,7 +1007,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 c,
                 ct,
                 classes,
-                keyed.contains(c.name.as_str()),
+                (keyed.contains(c.name.as_str()), strict),
             )
         } else if !typed {
             Err("incomplete-or-action-prop-types")
@@ -972,9 +1020,17 @@ pub(crate) fn prepare_with_expanded_tier(
             }
             // A negative size stops a shared page as it starts, and an expanded page ignores
             // it. Admission can refuse a constant one only if the prop is the number.
-            let inputs = shared_inputs(c, ct, types, file, &family_tokens, keep_ids, &style_map)
-                .filter(|inputs| !inputs.number_within)
-                .ok_or("literal-input")?;
+            let inputs = shared_inputs(
+                c,
+                ct,
+                types,
+                file,
+                &family_tokens,
+                (keep_ids, strict),
+                &style_map,
+            )
+            .filter(|inputs| !inputs.number_within)
+            .ok_or("literal-input")?;
             Ok((framed, untyped, inputs))
         });
         match admission {
@@ -1004,7 +1060,7 @@ pub(crate) fn prepare_with_expanded_tier(
     // A shared body can hold a copy of a child that is not shared. The copy lowers without
     // the caller's values, so its inputs pass the same check.
     let mut copied = BTreeSet::new();
-    if allow_frames {
+    if allow_frames && strict {
         let kept = file.components.iter().filter(|c| keep.contains(&c.name));
         let held: BTreeSet<&str> = kept
             .flat_map(crate::components_frames::direct_use_targets)
@@ -1021,9 +1077,15 @@ pub(crate) fn prepare_with_expanded_tier(
             {
                 continue;
             }
-            if let Some(mut inputs) =
-                shared_inputs(c, ct, types, file, &family_tokens, keep_ids, &style_map)
-            {
+            if let Some(mut inputs) = shared_inputs(
+                c,
+                ct,
+                types,
+                file,
+                &family_tokens,
+                (keep_ids, strict),
+                &style_map,
+            ) {
                 // The body's label would include text that the caller's value hides.
                 if !inputs.hidden_prop {
                     copied.insert(c.name.as_str());
@@ -1047,6 +1109,16 @@ pub(crate) fn prepare_with_expanded_tier(
                 cs.drop_candidate(refused, "expanded-style-refusal");
             }
         }
+    }
+    if !strict {
+        // A wheel veto depends on the caller's action, even through a wrapper.
+        let wheel = |a: &Attr| a.name == "wheel";
+        let wheel = |n: &Node| matches!(n, Node::Element { attrs, .. } if attrs.iter().any(wheel));
+        let bodies = file.components.iter().zip(&types.components);
+        let plain = bodies.filter(|(c, ct)| {
+            !Node::walk(&c.view).any(wheel) && !text_menu_needs_caller(c, ct, &style_map)
+        });
+        copied = plain.map(|(c, _)| c.name.as_str()).collect();
     }
     if allow_frames {
         let before = census.is_some().then(|| keep.clone());
@@ -1108,6 +1180,7 @@ pub(crate) fn prepare_with_expanded_tier(
             &style_map,
             &svg_tint_props,
             &untyped_actions,
+            strict,
         );
         let mut body_called: BTreeSet<&str> = BTreeSet::new();
         let mut body_sites = Vec::new();
@@ -1120,6 +1193,7 @@ pub(crate) fn prepare_with_expanded_tier(
                         &style_map,
                         &svg_tint_props,
                         &untyped_actions,
+                        strict,
                     );
                     for (name, list) in body_ctxs {
                         body_called.insert(name);

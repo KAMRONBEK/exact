@@ -85,4 +85,6 @@
 # An action refuses a number from arithmetic that is not finite before a visit stores it (+32 lines).
 # The end of a composition carries text that the address check follows (+1 line).
 # A box can keep its place out of Back and Forward, and any other word for it is refused (+40 lines).
-lines = 6366
+# A session places the window for a page that scrolls the document, under its pinned header (+52 lines).
+# Changes land side by side, so the limit keeps room for about thirty lines.
+lines = 6450

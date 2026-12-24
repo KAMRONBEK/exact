@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "app": [
+    { "cap": "native.module", "module": "screen-capture", "ops": ["captureScreens"] }
+  ],
+  "packages": {}
+}

@@ -254,6 +254,8 @@ fn foreground_surface<'p, const COMPONENTS: bool>(
                         | S::MinWidth
                         | S::MinHeight
                         | S::AlignSelf
+                        | S::MarginInlineStart
+                        | S::MarginInlineEnd
                         | S::MarginLeft
                         | S::MarginRight
                         | S::MarginTop
@@ -465,6 +467,8 @@ fn face_geometry(id: StyleId) -> bool {
             StyleId::PaddingTop
                 | StyleId::PaddingRight
                 | StyleId::PaddingBottom
+                | StyleId::PaddingInlineStart
+                | StyleId::PaddingInlineEnd
                 | StyleId::PaddingLeft
                 | StyleId::RowGap
                 | StyleId::ColumnGap

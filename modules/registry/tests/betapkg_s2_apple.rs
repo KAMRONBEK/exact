@@ -143,6 +143,21 @@ pub const SLICES: &[Slice] = &[
     },
 ];
 
+// This standalone audio variant replaces RecordingProvider. Linking both
+// providers in the all-slices module would define the same types twice.
+const CONTROL: Slice = Slice {
+    dir: "media",
+    slice: "audio",
+    schema: exact_pkg_media::schema,
+    swift: &[
+        "swift/ExactMedia.swift",
+        "swift/Voice.swift",
+        "swift/VoiceProvider.swift",
+        "swift/ControlProvider.swift",
+        "swift/RecordingLevel.swift",
+    ],
+};
+
 /// The Swift sources `slice` declares. The WebView slices name theirs in the shipped
 /// declaration (`declarations/webview.json`, `slices.<slice>.adapterSources.ios`).
 pub fn declared_sources(slice: &Slice) -> Vec<String> {
@@ -238,7 +253,7 @@ fn typecheck(
 fn every_swift_slice_typechecks_alone_and_with_its_package() {
     let mut failures = Vec::new();
     let mut passed = 0;
-    for slice in SLICES {
+    for slice in SLICES.iter().chain([&CONTROL]) {
         let tag = format!("{}-{}", slice.dir, slice.slice);
         match typecheck(&[slice], &tag, &|_, s| s) {
             Ok(()) => passed += 1,
@@ -256,8 +271,8 @@ fn every_swift_slice_typechecks_alone_and_with_its_package() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-    // Seventeen slices alone, and media, sign-in and webview with all their slices.
-    assert_eq!(passed, 20);
+    // Seventeen slices, the recording control and three combined packages.
+    assert_eq!(passed, 21);
     assert_eq!(packages().len(), 13);
     println!("Swift 6 typecheck against iphonesimulator: {passed} modules");
 }
@@ -509,7 +524,7 @@ fn process_wide_state(source: &str, types: &[String]) -> Vec<String> {
 #[test]
 fn no_adapter_declares_process_wide_mutable_state() {
     let mut sources = Vec::new();
-    for slice in SLICES {
+    for slice in SLICES.iter().chain([&CONTROL]) {
         for rel in declared_sources(slice) {
             let path = modules_root().join("packages").join(slice.dir).join(&rel);
             let named = format!("{}/{rel}", slice.dir);
@@ -548,6 +563,7 @@ fn no_adapter_declares_process_wide_mutable_state() {
     for name in [
         "ExactMediaAudioSessions",
         "RecordingProvider",
+        "RecordingControl",
         "MovieCapture",
     ] {
         assert!(types.iter().any(|t| t == name), "missing adapter {name}");

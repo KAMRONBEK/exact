@@ -267,12 +267,13 @@ impl<C> Carried<C> {
         wake.tell = tell;
     }
 
-    pub fn begin_pump(&self, notified: bool) {
+    pub fn begin_pump(&self, notified: bool) -> bool {
         let mut wake = self.inbox.lock();
         wake.armed = false;
         if notified {
             wake.posted = false;
         }
+        std::mem::take(&mut wake.released)
     }
 
     pub fn arm(&self, ready: bool) {
@@ -318,6 +319,8 @@ struct Wake {
     ended: bool,
     armed: bool,
     posted: bool,
+    /// The app has released a call that the owner has not been asked to take.
+    released: bool,
     #[cfg(test)]
     admit_unmatched: bool,
 }
@@ -339,7 +342,7 @@ impl Wake {
     }
 
     fn post(&mut self, ready: bool) -> Option<HostWake> {
-        if self.armed && !self.posted && (ready || !self.notices.is_empty()) {
+        if self.armed && !self.posted && (ready || self.released || !self.notices.is_empty()) {
             let tell = self.tell.clone()?;
             self.posted = true;
             return Some(tell);
@@ -381,6 +384,17 @@ impl Inbox {
             wake.serial += 1;
             wake.notices.insert(serial, heard);
             self.available.notify_one();
+            wake.post(false)
+        };
+        if let Some(tell) = tell {
+            tell();
+        }
+    }
+
+    fn release(&self) {
+        let tell = {
+            let mut wake = self.lock();
+            wake.released = true;
             wake.post(false)
         };
         if let Some(tell) = tell {
@@ -450,8 +464,16 @@ impl CarrierChannel {
     }
 
     /// A record waits on the mailbox itself. An owner notice also consumes its posted signal.
-    pub fn begin_pump(&mut self, notified: bool) {
-        self.carried.begin_pump(notified);
+    /// Whether [`Self::release_notice`] was called since the last pump.
+    pub fn begin_pump(&mut self, notified: bool) -> bool {
+        self.carried.begin_pump(notified)
+    }
+
+    /// Call this when the app releases a call outside a record. The owner is woken to take
+    /// it once no pump runs.
+    pub fn release_notice(&self) -> HostWake {
+        let inbox = self.carried.inbox.clone();
+        Arc::new(move || inbox.release())
     }
 
     /// Rearm after leaving the pump. The lock covers the race with a notice sent just

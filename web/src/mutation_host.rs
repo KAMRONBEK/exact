@@ -867,7 +867,13 @@ pub(super) fn push_host_style_schema(plan: &Plan, js: &mut String) {
         }
     }
     js.push_str("const hostStyleSchema={");
-    for (idx, (id, val, css)) in entries.iter().enumerate() {
+    let rows = entries.iter().filter(|(id, ..)| match id {
+        PaddingInlineStart | PaddingInlineEnd | MarginInlineStart | MarginInlineEnd => {
+            bound.has(*id)
+        }
+        _ => true,
+    });
+    for (idx, (id, val, css)) in rows.enumerate() {
         let name = id.name();
         let sep = if idx > 0 { "," } else { "" };
         let ok = match *id {
@@ -875,11 +881,15 @@ pub(super) fn push_host_style_schema(plan: &Plan, js: &mut String) {
             id if GATED.contains(&id) => bound.has(id),
             _ => true,
         };
-        let _ = write!(js, "{sep}\"{name}\":[{val}");
+        let _ = write!(js, "{sep}\"{name}\":[");
         if let Some(c) = css.as_deref().filter(|_| ok) {
-            let _ = write!(js, ",{c}");
-        } else if id.inherited() {
-            js.push_str(",null");
+            // The inspector reads a projected row from computed CSS and never uses its fallback.
+            let _ = write!(js, "null,{c}");
+        } else {
+            js.push_str(val);
+            if id.inherited() {
+                js.push_str(",null");
+            }
         }
         js.push_str(if id.inherited() { ",true]" } else { "]" });
     }

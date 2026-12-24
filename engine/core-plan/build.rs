@@ -37,6 +37,7 @@ macro_rules! admission {
         scene_readers { $(($scene_bit:literal, [$($scene_reader:ident),*]),)* }
         native_tables { $($shown:ident,)* }
         scene_nodes { $($node:ident => $kind:ident,)* }
+        inline_sides { $($side:ident => $edge:ident,)* }
         constructs { $(($key:literal, $lower:expr),)* }
         unread { $($unread:ident,)* }
         plain_text_none { $($none:ident $(=> uikit($uikit_node:ident))?,)* }
@@ -49,7 +50,18 @@ macro_rules! admission {
         appkit_selection { $($selection:literal,)* }
         field_events { $($field:literal,)* }
     ) => {
-        fn admission(image_nodes: bool, native: bool, field_events: bool, metadata: bool) -> String {
+        fn styles() -> Vec<StyleId> {
+            let inline = product::inline_sides();
+            println!("cargo:rustc-check-cfg=cfg(exact_inline_sides)");
+            if inline {
+                println!("cargo:rustc-cfg=exact_inline_sides");
+            }
+            StyleId::ALL.into_iter()
+                .filter(|id| inline || ![$(StyleId::$side),*].contains(id))
+                .collect()
+        }
+
+        fn admission(styles: &[StyleId], image_nodes: bool, native: bool, field_events: bool, metadata: bool) -> String {
             let mut out = String::from("pub(crate) const SUPPORT: &[(&str, Lower)] = &[\n");
             let mut keys = Vec::new();
             let mut emit = |key: &str, rule: &str| {
@@ -91,9 +103,10 @@ macro_rules! admission {
             } else {
                 paint_field::field::<false>
             };
-            for id in StyleId::ALL {
+            for &id in styles {
                 let name = id.name();
                 let text = match id {
+                    $(StyleId::$side => Some(stringify!($edge)),)*
                     StyleId::LineHeight => Some("LINE_HEIGHT"),
                     StyleId::FontStyle => Some("FONT_STYLE"),
                     StyleId::FontVariantNumeric => Some("FONT_VARIANT_NUMERIC"),
@@ -123,7 +136,8 @@ macro_rules! admission {
             out.push_str("];\n");
             let props: Vec<_> = properties().map(|v| (v as u16, v.name())).collect();
             binding_index(&mut out, &keys, "prop", &props);
-            binding_index(&mut out, &keys, "style", &StyleId::ALL.map(|v| (v as u16, v.name())));
+            let rows: Vec<_> = styles.iter().map(|&v| (v as u16, v.name())).collect();
+            binding_index(&mut out, &keys, "style", &rows);
             binding_index(&mut out, &keys, "node", &NodeType::ALL.map(|v| (v as u16, v.name())));
             writeln!(out, "pub(crate) const VISIBILITY_ID: u16 = {};\npub(crate) const VISIBILITY_KEY: &str = \"style.{}\";",
                 HIDDEN_TEXT_STYLE as u16, HIDDEN_TEXT_STYLE.name()).unwrap();
@@ -186,9 +200,19 @@ fn binding_index(out: &mut String, keys: &[String], kind: &str, rows: &[(u16, &s
     let missing = keys.len();
     let len = rows.iter().map(|r| usize::from(r.0) + 1).max().unwrap_or(0);
     let mut index = vec![missing; len];
+    let mut unlinked = String::new();
     for &(id, name) in rows {
         let key = format!("{kind}.{name}");
-        index[id as usize] = keys.iter().position(|k| k == &key).unwrap_or(missing);
+        if let Some(rule) = keys.iter().position(|k| k == &key) {
+            index[id as usize] = rule;
+        } else if kind == "style" {
+            index[id as usize] = missing + unlinked.len();
+            unlinked.push_str(name);
+            unlinked.push('\0');
+        }
+    }
+    if kind == "style" {
+        writeln!(out, "const UNLINKED_STYLES: &str = {unlinked:?};").unwrap();
     }
     let table = kind.to_uppercase();
     writeln!(out, "const {table}_RULES: &[u16] = &{index:?};").unwrap();
@@ -260,9 +284,10 @@ fn main() {
     let vectors = env::var_os("CARGO_CFG_EXACT_VECTORS").is_some();
     let image_nodes =
         images && (!vectors || env::var_os("CARGO_CFG_EXACT_VECTOR_IMAGES").is_some());
+    let styles = styles();
     fs::write(
         output.join("admission.rs"),
-        admission(image_nodes, native, field_events, metadata),
+        admission(&styles, image_nodes, native, field_events, metadata),
     )
     .unwrap();
     writeln!(out, "pub const IMAGE_NODES: bool = {image_nodes};").unwrap();
@@ -321,10 +346,12 @@ fn main() {
         "PROPS",
         properties().map(|v| (v as u16, v.name())),
     );
+    // Tests compare the product's admission keys with every schema row.
+    out.push_str("#[cfg(test)]\n");
     names(
         &mut out,
         "STYLES",
-        StyleId::ALL.map(|v| (v as u16, v.name())),
+        styles.into_iter().map(|v| (v as u16, v.name())),
     );
     let tables = format["tables"].as_array_mut().unwrap();
     let selected = product::selected("../../plan");

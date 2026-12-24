@@ -871,6 +871,7 @@ name = "contract-syntax"
 version = "0.1.0"
 dependencies = [
  "exact-motion",
+ "exact-num",
 ]
 
 [[package]]
@@ -2058,6 +2059,7 @@ dependencies = [
  "syn 2.0.119",
  "tempfile",
  "toml",
+ "url",
  "zlib-rs",
 ]
 

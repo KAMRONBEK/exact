@@ -98,7 +98,7 @@ pub(super) type RefusedStyle = core::cell::Cell<Option<BindingsId>>;
 #[cold]
 pub fn style_refusal(plan: &Plan, binding: u32) -> String {
     let b = plan.binding(BindingsId(binding));
-    let name = crate::catalog::name(crate::catalog::STYLES, b.id)
+    let name = crate::support::style_name(b.id)
         .unwrap_or("style")
         .replace('_', "-");
     let target = plan

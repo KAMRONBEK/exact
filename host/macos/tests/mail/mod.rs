@@ -1264,6 +1264,30 @@ fn list_share_on_main() {
     exercise_list_share(false);
 }
 
+#[test]
+#[ignore = "clicks toolbar items in two windows and a sheet"]
+fn list_share_toolbar_on_appkit() {
+    exercise_share_toolbar(true);
+}
+
+#[test]
+#[ignore = "clicks toolbar items in two windows and a sheet"]
+fn list_share_toolbar_on_main() {
+    exercise_share_toolbar(false);
+}
+
+fn exercise_share_toolbar(worker: bool) {
+    // Both probes record the picker in place of the system's.
+    let picker = include_str!("ShareWindow.swift");
+    let picker = &picker[..picker.find("extension ExactMacAppDelegate").unwrap()];
+    exercise_list_fixture(
+        worker,
+        "ShareToolbar",
+        include_str!("share-toolbar.contract"),
+        &format!("{picker}{}", include_str!("ShareToolbar.swift")),
+    );
+}
+
 fn exercise_list_share(worker: bool) {
     exercise_list_fixture(
         worker,

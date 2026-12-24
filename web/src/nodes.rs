@@ -478,6 +478,7 @@ pub(crate) struct LiveRows {
     pub image: bool,
     pub media: bool,
     pub needs_href: bool,
+    pub shortcuts: bool,
     pub motion: bool,
     pub symbols: bool,
     pub artwork: bool,
@@ -506,6 +507,7 @@ impl LiveRows {
             image: self.has_image() && other.has_image(),
             media: self.media && other.media,
             needs_href: self.needs_href && other.needs_href,
+            shortcuts: self.shortcuts && other.shortcuts,
             motion: self.motion && other.motion,
             symbols: self.symbols && other.symbols,
             artwork: self.has_artwork() && other.has_artwork(),
@@ -537,6 +539,9 @@ impl LiveRows {
         }
         if self.needs_href && !shared.needs_href {
             helpers.push_str(&crate::sanitize::href_runtime_js(&[]));
+        }
+        if self.shortcuts && !shared.shortcuts {
+            helpers.push_str(&crate::shortcuts::runtime());
         }
         if self.motion && !shared.motion {
             helpers.push_str(crate::motion::DYNAMIC_STYLE_HELPER_JS);

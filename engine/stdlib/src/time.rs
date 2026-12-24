@@ -1,5 +1,4 @@
-//! Calendar dates and wall times: `calendarDiff`, the wall time every date and time entry
-//! formats, and `formatTime` in `en-US`.
+//! Calendar arithmetic, wall times and `formatTime` in `en-US`.
 use alloc::string::String;
 
 /// A `YYYY-MM-DD` date (years 0 through 9999, a real day of the month).
@@ -15,14 +14,17 @@ pub fn iso_date(s: &str) -> Option<(i64, i64, i64)> {
     let y = digit(0)? * 1000 + digit(1)? * 100 + digit(2)? * 10 + digit(3)?;
     let m = digit(5)? * 10 + digit(6)?;
     let d = digit(8)? * 10 + digit(9)?;
+    (d >= 1 && d <= month_days(y, m)?).then_some((y, m, d))
+}
+
+fn month_days(y: i64, m: i64) -> Option<i64> {
     let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
-    let max_day = match m {
+    Some(match m {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
         2 => 28 + i64::from(leap),
         _ => return None,
-    };
-    (d >= 1 && d <= max_day).then_some((y, m, d))
+    })
 }
 
 /// Whole days since 1970-01-01 for a calendar date in years 1 through 9999.
@@ -58,6 +60,37 @@ pub fn calendar_diff(from: &str, to: &str, unit: CalendarUnit) -> Option<i64> {
         CalendarUnit::Years => years - i64::from((late.1, late.2) < (early.1, early.2)),
     };
     Some(sign * n)
+}
+
+/// Shift a day key, constraining a missing day to the end of the target month.
+pub fn calendar_add(key: &str, n: f64, unit: CalendarUnit) -> Option<String> {
+    // Every in-range shift fits in i32. Round-trip before doing integer arithmetic.
+    let count = n as i32;
+    if f64::from(count) != n {
+        return None;
+    }
+    let n = i64::from(count);
+    let (year, month, day) = iso_date(key)?;
+    let (y, m, d) = match unit {
+        CalendarUnit::Days => {
+            let days = day_number((year, month, day)) + n;
+            let (y, m, d) = exact_num::date::civil(days);
+            (y, i64::from(m), i64::from(d))
+        }
+        CalendarUnit::Years | CalendarUnit::Months => {
+            let shift = if matches!(unit, CalendarUnit::Years) {
+                12 * n
+            } else {
+                n
+            };
+            let index = year * 12 + month - 1 + shift;
+            let (y, m) = (index.div_euclid(12), index.rem_euclid(12) + 1);
+            (y, m, day.min(month_days(y, m)?))
+        }
+    };
+    (0..=9999)
+        .contains(&y)
+        .then(|| alloc::format!("{y:04}-{m:02}-{d:02}"))
 }
 
 /// The first and last wall times a date or time is formatted at:

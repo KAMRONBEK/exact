@@ -76,8 +76,9 @@ extension ExactMacAppDelegate {
     }
     check(50)
     guard let prompt = area.subviews.compactMap({ $0 as? NSTextField }).first,
-      !prompt.isHidden, prompt.frame.origin == area.textContainerOrigin,
-      prompt.frame.width == 220, prompt.frame.height == 40
+      !prompt.isHidden,
+      prompt.alignmentRect(forFrame: prompt.frame)
+        == NSRect(origin: area.textContainerOrigin, size: NSSize(width: 220, height: 40))
     else { fatalError("placeholder rectangle") }
     replace("One")
     check(30)

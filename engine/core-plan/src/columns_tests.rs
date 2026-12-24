@@ -112,6 +112,7 @@ fn binding_ordinals_select_the_named_rules_without_allocating() {
             }
             if kind == BindingKind::Style {
                 if let Some(style) = crate::vocab::StyleId::from_bit(id.into()) {
+                    assert_eq!(support::style_name(id), Some(style.name()));
                     let mut operand = None;
                     let count = allocations(|| operand = crate::style_operand(style));
                     assert_eq!(operand, expected.and_then(Lower::style), "{key}");

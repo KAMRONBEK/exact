@@ -10,6 +10,7 @@ routes nav:
   home "/" render=build
   startHere "/docs/start" render=build
   startHereSite "/docs/start-site" render=build
+  editors "/docs/editors" render=build
   migration "/docs/migrate" render=build
   porting "/docs/learn/porting-from-mobile" render=build
   contractForHumans "/docs/learn/contract-for-humans" render=build

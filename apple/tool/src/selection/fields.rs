@@ -1,5 +1,6 @@
 use super::{handles, literal_string, native};
 use exact_core_plan::{node_bindings, BindingKey};
+use exact_kernel_style::style::sides::is_padding;
 use exact_plan::{BindingsRow, EventKind, NodesRow, Plan};
 use exact_schema::{NodeType, PropId};
 
@@ -31,10 +32,8 @@ pub(crate) fn field_insets(plan: &Plan) -> bool {
 }
 
 pub(super) fn content_insets(plan: &Plan, kind: NodeType) -> bool {
-    use exact_schema::StyleId::*;
-    let padding = [PaddingTop, PaddingRight, PaddingBottom, PaddingLeft];
     bindings_for(plan, kind)
-        .any(|b| super::border_width(&b) || padding.iter().any(|&edge| b.is_style(edge)))
+        .any(|b| super::border_width(&b) || b.style_id().is_some_and(is_padding))
 }
 
 fn bindings_for(plan: &Plan, kind: NodeType) -> impl Iterator<Item = BindingsRow> + '_ {

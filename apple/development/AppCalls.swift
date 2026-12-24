@@ -6,14 +6,44 @@ final class AppCallListener {
   private let calls: UnsafeMutableRawPointer
   private var droppedDelivery = false
   private var tapped = false
+  private let notices = socket(AF_UNIX, SOCK_DGRAM, 0)
+  private var noticed: CFRunLoopObserver?
+  private var noticeDue = false, retrying = false
 
   init(_ host: SessionView, _ path: String) throws {
     listener = try HostListener(host, path)
     calls = exact_app_calls_create()!
+    guard notices >= 0 else { throw NSError(domain: "create notice socket", code: Int(errno)) }
     listener.accepting?.setEventHandler { [weak self] in self?.acceptConnection() }
+    let beside = (path as NSString).deletingPathExtension + ".wake"
+    var address = try listenerAddress(beside)
+    // On live time a timer can release a call with no record to carry it. Look when the run
+    // loop is about to wait, after the turn, and tell the session to take it.
+    noticed = CFRunLoopObserverCreateWithHandler(
+      nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0
+    ) { [weak self] _, _ in
+      guard let self, listener.host.wake.live, listener.client >= 0,
+        let session = listener.host.session,
+        exact_app_calls_released(calls, session) || noticeDue
+      else { return }
+      noticeDue = withListenerAddress(&address) {
+        sendto(self.notices, "r", 1, MSG_DONTWAIT, $0, $1) != 1
+      }
+      // An idle run loop would not come back here to send it again.
+      guard noticeDue, !retrying else { return }
+      retrying = true
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+        self?.retrying = false
+      }
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), noticed, .commonModes)
   }
 
-  deinit { exact_app_calls_free(calls) }
+  deinit {
+    if let noticed { CFRunLoopRemoveObserver(CFRunLoopGetMain(), noticed, .commonModes) }
+    Darwin.close(notices)
+    exact_app_calls_free(calls)
+  }
 
   private func acceptConnection() {
     guard listener.client < 0 else {

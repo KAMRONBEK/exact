@@ -119,10 +119,10 @@ pub fn standalone_root(src: &str) -> Result<Option<String>, CompileError> {
     let Some(root) = file.components.first() else {
         return Ok(None);
     };
-    let Some(first) = root.props.first() else {
+    let props: Vec<String> = file.prop_names(root).map(|p| format!("`{p}`")).collect();
+    if props.is_empty() {
         return Ok(Some(root.name.clone()));
-    };
-    let props: Vec<String> = root.props.iter().map(|p| format!("`{}`", p.name)).collect();
+    }
     Err(CompileError {
         pass: "analyze",
         id: "analyze-root-props".into(),
@@ -131,7 +131,7 @@ pub fn standalone_root(src: &str) -> Result<Option<String>, CompileError> {
             root.name,
             props.join(", ")
         ),
-        span: first.span,
+        span: root.props.first().map_or(root.span, |p| p.span),
         file: None,
         related: Box::new([]),
     })

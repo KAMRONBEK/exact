@@ -128,7 +128,7 @@ def roster : List String :=
    "encodeURIComponent", "encodeRouteSegment", "includes", "trim", "first", "t", "map",
    "filter", "join", "formatDate", "formatNumber", "frame", "measure", "at", "startsWith",
    "endsWith", "slice", "replaceAll", "toLowerCase", "concat", "indexOf", "split",
-   "elementFromPoint", "parseNumber", "ceil", "round", "calendarDiff",
+   "elementFromPoint", "parseNumber", "ceil", "round", "calendarDiff", "calendarAdd",
    "toFixed", "formatDecimal", "formatDay", "sin", "cos", "sum", "sortBy", "toUpperCase", "range",
    "flat"]
 
@@ -158,6 +158,7 @@ def rosterTy (f : String) (args : List STy) : STy :=
     | .list a :: .list b :: _ => .list (STy.join a b)
     | _ => .top
   else if f = "elementFromPoint" then .option .string
+  else if f = "calendarAdd" then .option .string
   else if f = "parseNumber" ∨ f = "calendarDiff" then .option .number
   else if f = "first" ∨ f = "at" then
     match args with

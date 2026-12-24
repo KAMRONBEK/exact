@@ -38,6 +38,7 @@ others are called as functions.
 | `ceil(n)` | Number; `Math.ceil` | `ceil(2.1)` is `3` |
 | `round(n)` | Number; JavaScript's `Math.round`: a half rounds up (`round(2.5)` is 3, `round(-2.5)` is -2), not away from zero. Two decimals is `round(v * 100) / 100` | `round(2.5)` is `3` |
 | `parseNumber(text)` | `option<number>`; `some` for a decimal numeral in the text, trimmed as `trim` does: an optional sign, digits with an optional fraction or a fraction alone, an optional exponent (`" 12.5 "`, `"-3"`, `".5"`, `"1e3"`), the nearest double as `Number()` reads it; `none` for anything else (`""`, `"12px"`, `"0x1F"`, `"1_000"`, `"Infinity"`), past the largest finite, or a nonzero numeral that rounds to zero | `parseNumber(" 12.5 ")` is `some(12.5)` |
+| `calendarAdd(day, n, "days" or "months" or "years")` | `option<string>` holding the Gregorian `YYYY-MM-DD` key after moving `day` by `n` whole units. A negative count moves back. If the target month lacks the day, the result is its last day. An invalid key, a fractional or non-finite count, or a result outside years 0000–9999 gives `none`. | `calendarAdd("2027-01-31", 1, "months")` is `some("2027-02-28")` |
 | `calendarDiff(from, to, "years" or "months" or "days")` | `option<number>` counting whole periods between two Gregorian `YYYY-MM-DD` dates in years 0000–9999. Days count date boundaries regardless of clock changes. A month completes when the later day reaches the earlier day, a year when the month and day do. A Feb 29 start completes a year on Mar 1 of a common year. Reversing the keys negates the result. An invalid key gives `none`. | `calendarDiff("2026-03-07", "2026-03-09", "days")` is `some(2)` |
 | `max(a, b)` | Number | `max(3, 7)` is `7` |
 | `min(a, b)` | Number | `min(3, 7)` is `3` |
@@ -300,12 +301,15 @@ Exact 3 runtimes do not yet execute all of them:
   table on macOS. Other native targets accept only the default `en-US` format
   locale.
 - **Static web compiler (`web/`)** — For expressions that run in the browser,
-  the compiler refuses `sin`, `cos`, `depth`, `params`,
-  `formatDecimal`, `elementFromPoint`,
-  `elementsFromPoint`, and `sharedFiles`.
+  the compiler refuses `sin`, `cos`, `formatDecimal`, `elementFromPoint`,
+  `elementsFromPoint` and `sharedFiles`. For `params`, pass the literal name
+  of a path parameter, as in `params(nav, "id")`.
   Live `formatNumber` calls support all four styles, including an optional
   fraction digit count for `"decimal"` and `"percent"`. Like `formatTime`, `formatDate` and
   `formatDay`, they require the default `en-US` format locale.
+
+`calendarAdd` and `calendarDiff` work on every host and in published pages.
+Both operate on day keys without reading a clock, time zone or locale.
 
 ### Formatting by locale
 

@@ -880,7 +880,7 @@ effective_wrapper() {
   else
    case "$value" in
     build.rustc-wrapper=*) device=1; wrapper=$value;;
-    build.build-dir=*|build.rustflags=*|build.fingerprint=*) ;;
+    build.build-dir=*|build.rustflags=*|'build.fingerprint="content"') ;;
     *) if config_names_build "$value"; then device=1; wrapper=; fi;;
    esac
   fi
@@ -947,6 +947,7 @@ check_private_config() {
   env.EXACT_ANDROID_PLAN.value=*|env.EXACT_ANDROID_PLAN.force=true|env.EXACT_ANDROID_PLAN.relative=false)
    [ "${EXACT_HOURLY_DEVICE_RECIPE-}" = 1 ];;
   build.rustflags=*) [ "${EXACT_HOURLY_NATIVE_CACHE-}" = 1 ];;
+  'build.fingerprint="content"') ;;
   *) return 1;;
  esac
 }
@@ -1010,7 +1011,7 @@ record_config_output() {
    else
     require_own_config_check
    fi;;
-  build.rustflags=*) ;;
+  build.rustflags=*|'build.fingerprint="content"') ;;
   build.rustc-wrapper=*)
    if directory=$(wrapper_snapshot_directory "$1"); then
     record_checkout_path "$directory"

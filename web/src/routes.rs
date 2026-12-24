@@ -681,6 +681,7 @@ fn moving_stack(plan: &Plan) -> bool {
 
 pub(crate) fn stateful(plan: &Plan) -> bool {
     session_state(plan)
+        || crate::page_scroll::offset(plan)
         || enabled(plan) && {
             let reads = reached(plan);
             reads.alias_top || only_router(plan) && (reads.stack || reads.tab || reads.record)
@@ -945,14 +946,19 @@ pub(crate) fn call(
     })
 }
 
-// A direct load can include a parent visit even when no action moves the stack.
+/// Whether the stack can hold two visits. A direct load can include a parent visit even when no
+/// action moves the stack.
+pub(crate) fn layered(plan: &Plan) -> bool {
+    let parent = stack_parent(plan);
+    reached(plan).moves || plan.routes.iter().any(|r| parent(r).is_some())
+}
+
 fn keyed_stack(plan: &Plan) -> bool {
     *plan.facts.keyed_stack.get_or_init(|| {
-        let parent = stack_parent(plan);
         plan.router.is_some()
             && !(plan.handlers.is_empty() && plan.timers.is_empty())
             && crate::resource::outlet_key(plan).is_some()
-            && (reached(plan).moves || plan.routes.iter().any(|r| parent(r).is_some()))
+            && layered(plan)
             && crate::resource::shows_visits(plan)
     })
 }

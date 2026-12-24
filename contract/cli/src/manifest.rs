@@ -138,7 +138,8 @@ impl Manifest {
         let ios_development = host == "ios" && !release;
         match manifest {
             Ok(m) => {
-                m.data_actor().is_some()
+                m.json.get("controls").is_some()
+                    || m.data_actor().is_some()
                     || (ios_development && m.frame_health_core())
                     || ((ios_development || matches!(host, "macos" | "linux" | "windows"))
                         && m.json.get("share_target").is_some())

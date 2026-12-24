@@ -1,0 +1,531 @@
+//! `scroll document`: the box is the page's own scroll (LLP 1172.011.001).
+//! Style puts its content in the document's flow, so the window scrolls it. The session only
+//! reads which box is the page.
+use crate::census::Census;
+use crate::control_emission::{pick, select_template};
+use crate::mode::{ancestry, dom_parent, parent};
+use crate::plan::{bindings, first_prop, first_style, scalar_literal, Plan};
+use crate::projection::{nodes::plan_element, Page};
+use crate::viewport_pointer::Sheet;
+use exact_kernel_style::{NodeType, PropId, StyleId};
+use exact_plan::bytecode::Instruction;
+use exact_plan::{
+    ArmsId, BindingKind, BindingsRow, ComponentUsesRow, EventKind, NodesId, NodesRow, Opcode,
+    RegionKind, StrId, Value,
+};
+
+/// A document scroller that no other visit covers. In a modal visit it stays a box.
+macro_rules! page {
+    () => {
+        "[data-exact-scroll-document]:not([data-route-pane=\"\"][inert] *,[data-route-modal] *)"
+    };
+}
+const PAGE: &str = page!();
+
+// The boxes around the page grow with it. A covered page keeps the window's size, so that it adds
+// nothing to the document and its own boxes keep their places.
+// A bar without a colour takes the one behind it, or the text would show through.
+// A plain box or the body stacks as a column does, so that a short page fills the window.
+const CSS: &str = concat!(
+    "html{scrollbar-gutter:stable}",
+    "@layer{body{background-color:Canvas}body :has(", page!(), "),:has(>", page!(), ")>header{background-color:inherit}:has(>", page!(), "):not([hidden]){display:flex;flex-direction:column}}",
+    page!(), "{overflow:clip visible!important;z-index:auto!important;height:auto!important;max-height:none!important;flex:1 0 auto!important;isolation:isolate}",
+    "body :has(", page!(), "){position:relative!important;inset:auto!important;width:100%!important;height:auto!important;min-height:100dvh!important;flex:1 0 auto!important;box-sizing:border-box!important;isolation:isolate}",
+    "html:has(", page!(), ") :is([data-route-pane=\"\"][inert],[role=tabpanel]:not([data-exact-scroll-document] *)):not(:has(", page!(), ")){max-height:100dvh!important}",
+);
+// Focus moves into an open dialog, which would scroll the page to one that stands at its top.
+const DIALOG_CSS: &str = concat!(
+    "html:has(",
+    page!(),
+    "):has(dialog:modal){overflow:hidden}",
+    "html:has(",
+    page!(),
+    ") dialog:modal{position:fixed!important}",
+);
+
+/// Links to a part, focus and Page Down keep clear of the bar. The scroll margin puts the bar's own
+/// controls inside that area too, or focus on one of them would move the page.
+const HEADER_CSS: &str = concat!(
+    ":has(>",
+    page!(),
+    ")>header{position:sticky!important;top:0!important;z-index:1!important}",
+    "html{scroll-padding-top:var(--exact-page-bar,auto)}",
+    ":has(>",
+    page!(),
+    ")>header *{scroll-margin:calc(-1*var(--exact-page-bar,0px)) 0 var(--exact-page-bar,0px)}",
+);
+/// Measures the bar again when a page or a header changes its size, which it also does when it is
+/// hidden or shown. The session says when another page covers it. It measures in the next frame,
+/// because an observer that starts to watch a box from its own callback reports an error to the page.
+const HEADER_SCRIPT: &str = include_str!("page-header.js");
+/// A document with a session can add a page or a header.
+const ADDED: &str = "new MutationObserver(later).observe(document.currentScript.parentElement,{childList:true,subtree:true});";
+
+fn sites<'a>(plan: &'a Plan) -> impl Iterator<Item = (usize, NodesRow)> + 'a {
+    plan.nodes.iter().enumerate().filter(move |(_, node)| {
+        first_prop(plan, node, PropId::ScrollDocument)
+            .is_some_and(|b| scalar_literal(plan, b.expr) == Some(Value::Bool(true)))
+    })
+}
+
+/// Whether the window scrolls a page of the app, and whether one has a header.
+pub(crate) type Facts = (bool, bool);
+
+pub(crate) fn facts(plan: &Plan) -> Facts {
+    *plan.facts.view.page_scroll.get_or_init(|| {
+        let headed = |(site, node)| header(plan, site, &node).is_some();
+        (sites(plan).next().is_some(), sites(plan).any(headed))
+    })
+}
+
+pub(crate) fn selected(plan: &Plan) -> bool {
+    facts(plan).0
+}
+
+/// Whether a page can open at an offset of its own. The session places it.
+pub(crate) fn offset(plan: &Plan) -> bool {
+    let placed = |node: &NodesRow| {
+        let mut ids = [PropId::ScrollTop, PropId::ScrollLeft].into_iter();
+        ids.any(|id| first_prop(plan, node, id).is_some())
+            && crate::regions::included(plan, node.parent, node.arm)
+    };
+    selected(plan) && sites(plan).any(|(_, node)| placed(&node))
+}
+
+pub(crate) fn css(plan: &Plan) -> String {
+    if !selected(plan) {
+        return String::new();
+    }
+    let dialog = |(_, node)| plan_element(plan, &node).is_ok_and(|(tag, _)| tag == "dialog");
+    let dialogs = plan.nodes.iter().enumerate().any(dialog);
+    let header = pick(headed(plan), HEADER_CSS);
+    format!("{CSS}{header}{}", pick(dialogs, DIALOG_CSS))
+}
+
+/// The part of a script that a plan with a page needs.
+pub(crate) fn select(plan: &Plan, choice: &str, source: &str) -> String {
+    select_template(source, choice, selected(plan)).replace("$page", PAGE)
+}
+
+fn headed(plan: &Plan) -> bool {
+    facts(plan).1
+}
+
+/// What the session's scroll code reads of the page.
+pub(crate) fn session(plan: &Plan, source: &str) -> String {
+    // The header's choice stands inside the document's.
+    let source = select_template(source, "page-header", headed(plan));
+    select(plan, "document-scroll", &source)
+}
+
+/// The script that measures the bar, in each document that shows one or can come to show one.
+pub(crate) fn publish(plan: &Plan, page: &mut Page) {
+    let live = !page.activation.is_empty();
+    let shown = |part| page.html.contains(part);
+    if !headed(plan) || !live && !(shown("<header") && shown("data-exact-scroll-document")) {
+        return;
+    }
+    let script = HEADER_SCRIPT
+        .replace("$page", PAGE)
+        .replace("/*added*/", pick(live, ADDED))
+        // The session adopts the page's boxes by their places, so it may not find a script there.
+        + pick(live && !page.adopts, "document.currentScript.remove();");
+    let other = page.has_inline_script;
+    page.run_once(&script);
+    (page.has_inline_script, page.measures_bar) = (other, true);
+}
+
+/// A box that is always fixed to the window. It takes no space beside the page.
+fn pinned(plan: &Plan, node: &NodesRow) -> bool {
+    first_style(plan, node, StyleId::PositionType)
+        .and_then(|b| scalar_literal(plan, b.expr))
+        .is_some_and(|v| v.as_str() == Some("fixed"))
+}
+
+fn says_header(plan: &Plan, node: &NodesRow) -> bool {
+    plan_element(plan, node).is_ok_and(|(tag, _)| tag == "header")
+}
+
+fn is_header(plan: &Plan, node: &NodesRow) -> bool {
+    !pinned(plan, node) && says_header(plan, node)
+}
+
+fn header(plan: &Plan, site: usize, node: &NodesRow) -> Option<usize> {
+    let owner = parent(plan, node)?;
+    plan.nodes
+        .iter()
+        .enumerate()
+        .take(site)
+        .find_map(|(at, bar)| {
+            (parent(plan, &bar) == Some(owner)
+                && is_header(plan, &bar)
+                && !exclusive(plan, node.arm, bar.arm))
+            .then_some(at)
+        })
+}
+
+/// Two boxes that never show together: the arms of one condition, or conditions that compare one
+/// value with different texts, as the pages of a site compare the route's name.
+fn exclusive(plan: &Plan, a: Option<ArmsId>, b: Option<ArmsId>) -> bool {
+    let regions = |arm| plan.arm_path(arm).collect::<Vec<_>>();
+    let other = regions(b);
+    regions(a).iter().any(|&(arm, region)| {
+        plan.region(region).kind != RegionKind::Each
+            && other.iter().any(|&(against, r)| {
+                if r == region {
+                    return against != arm;
+                }
+                let (Some((left, x, on)), Some((right, y, off))) =
+                    (compared(plan, arm), compared(plan, against))
+                else {
+                    return false;
+                };
+                left == right && if x == y { on != off } else { on && off }
+            })
+    })
+}
+
+/// The value and the text that an arm's condition compares, and whether the arm shows when they
+/// are equal. The value is read where the condition stands.
+fn compared(plan: &Plan, arm: ArmsId) -> Option<((Option<ArmsId>, Vec<Instruction>), u64, bool)> {
+    let region = plan.region(plan.arm(arm).region);
+    (region.kind == RegionKind::When).then_some(())?;
+    let mut value = crate::plan::decode(plan, region.subject).ok()?;
+    let [.., text, compare, _] = value[..] else {
+        return None;
+    };
+    let equal = match (text.op, compare.op) {
+        (Opcode::Str, Opcode::Eq) => true,
+        (Opcode::Str, Opcode::Ne) => false,
+        _ => return None,
+    };
+    value.truncate(value.len() - 3);
+    let first = region.arms.iter().next() == Some(arm);
+    Some(((region.arm, value), text.args[0], first == equal))
+}
+
+const BESIDE: &str = "a box beside the page's scroller would scroll away: move it into a `header` before the scroller, or into the scroller, where `position=\"sticky\"` and `bottom=0` pin it";
+
+pub(crate) fn admit(plan: &Plan, census: &mut Census, standalone: bool, snapshot: bool) {
+    for (site, node) in plan.nodes.iter().enumerate() {
+        let Some(word) = first_prop(plan, &node, PropId::ScrollDocument) else {
+            continue;
+        };
+        let refusal = match scalar_literal(plan, word.expr) {
+            Some(Value::Bool(false)) => continue,
+            Some(_) if snapshot && offset(plan) => Err((site, "a page from `web.url_states` has no session that could place it: leave out `scrollTop` and `scrollLeft`".into())),
+            Some(_) if standalone => check(plan, &census.pointer, site),
+            Some(_) => Err((site, "the document belongs to the page that embeds this app, so its scroller stays a box: write `document=false`".into())),
+            None => Err((site, "`document` is written `true` or `false`: a page cannot move its scroll between a box and the window".into())),
+        };
+        if let Err((at, why)) = refusal {
+            census.refuse(format!("node:{at}"), format!("scroll document: {why}"));
+        }
+    }
+}
+
+/// The styles of a box around the page whose value `check` reads.
+const READ: [StyleId; 12] = [
+    StyleId::Width,
+    StyleId::Height,
+    StyleId::MaxHeight,
+    StyleId::Display,
+    StyleId::FlexDirection,
+    StyleId::OverflowX,
+    StyleId::OverflowY,
+    StyleId::PositionType,
+    StyleId::Top,
+    StyleId::Right,
+    StyleId::Bottom,
+    StyleId::Left,
+];
+
+/// The styles that a box around the page can have with any value: they change neither the page's
+/// height nor where a bar can stay.
+fn free(id: StyleId) -> bool {
+    use StyleId::*;
+    matches!(
+        id,
+        MaxWidth
+            | MinHeight
+            | FlexGrow
+            | FlexShrink
+            | FlexBasis
+            | BoxSizing
+            | PaddingLeft
+            | PaddingRight
+            | RowGap
+            | ColumnGap
+            | JustifyContent
+            | AlignItems
+            | AlignSelf
+            | Direction
+            | ZIndex
+            | PointerEvents
+            | BackgroundColor
+            | BackgroundImage
+            | TextColor
+            | Opacity
+            | ColorScheme
+            | AccentColor
+            | FontFamily
+            | FontSize
+            | FontStyle
+            | FontWeight
+            | LetterSpacing
+            | LineHeight
+            | TextAlign
+            | Transition
+            | Animation
+            | Mode
+    )
+}
+
+fn percent(plan: &Plan, binding: &BindingsRow) -> bool {
+    let mut found = crate::plan::decode(plan, binding.expr).is_ok_and(|ops| {
+        ops.iter()
+            .any(|op| op.op == Opcode::Str && plan.str(StrId(op.args[0] as u32)).contains('%'))
+    });
+    // Also through a derived value.
+    let _ = exact_core_plan::binding_closed_values(plan, binding, |value| {
+        found |= value.as_str().is_some_and(|v| v.contains('%'));
+        Some(())
+    });
+    found
+}
+
+/// Whether a place is in the page's scroller, or directly in it. The body of a component is in each
+/// place that calls it, and the children of a call are where the call is.
+fn within(
+    plan: &Plan,
+    site: usize,
+    mut parent: Option<NodesId>,
+    mut arm: Option<ArmsId>,
+    deep: bool,
+) -> bool {
+    while let Some(id) = dom_parent(plan, parent, arm) {
+        if id.0 as usize == site {
+            return true;
+        }
+        if !deep {
+            return false;
+        }
+        let node = plan.node(id);
+        (parent, arm) = (node.parent, node.arm);
+    }
+    let Some((root, _)) = plan.arm_path(arm).last() else {
+        return false;
+    };
+    let body = |call: &&ComponentUsesRow| plan.component_defs[call.def.0 as usize].arm == root;
+    let mut calls = plan
+        .component_uses
+        .iter()
+        .filter(body)
+        .chain(deep.then(|| plan.fill_call(root)).flatten());
+    calls.any(|call| within(plan, site, call.parent, call.arm, deep))
+}
+
+fn check(plan: &Plan, pointer: &Sheet, site: usize) -> Result<(), (usize, String)> {
+    use StyleId::*;
+    let node = &plan.node(NodesId(site as u32));
+    // A style that depends on the pointer has a media rule and no single value.
+    let style = |at: usize, id| {
+        first_style(plan, &plan.node(NodesId(at as u32)), id)
+            .map(|b| scalar_literal(plan, b.expr).filter(|_| !pointer.style(at as u32, id)))
+    };
+    let word = |at: usize, id, words: &[&str]| match style(at, id) {
+        None => true,
+        Some(value) => value.is_some_and(|v| v.as_str().is_some_and(|v| words.contains(&v))),
+    };
+    let zero = |at: usize, id| {
+        style(at, id).flatten().is_some_and(|v| {
+            matches!(v, Value::Number(0.0)) || matches!(v.as_str(), Some("0" | "0px"))
+        })
+    };
+    let refuse = |at: usize, why: &str| Err((at, why.to_owned()));
+    let edges = [Top, Right, Bottom, Left];
+    let logical = [
+        InsetBlockStart,
+        InsetBlockEnd,
+        InsetInlineStart,
+        InsetInlineEnd,
+    ];
+    let placed = |at: usize, ids: &[StyleId]| ids.iter().any(|&id| style(at, id).is_some());
+    let flows = |at: usize| {
+        word(at, PositionType, &["static", "relative"])
+            && !placed(at, &edges)
+            && !placed(at, &logical)
+    };
+    // Auto margins centre a box, and it gets no wider.
+    let centred = |at: usize, id| {
+        matches!(id, MarginLeft | MarginRight) && style(at, id).is_some() && word(at, id, &["auto"])
+    };
+    let pane = |site| crate::routes::split::pane(plan, site);
+    let panel = |site| crate::output::is_tabpanel(plan, site);
+    if node.node_type != NodeType::ScrollView as u8 {
+        return refuse(site, "only a `scroll` can be the page's own scroll");
+    }
+    let boxed = [
+        ScrollSnapType,
+        ScrollPaddingTop,
+        ScrollPaddingRight,
+        ScrollPaddingBottom,
+        ScrollPaddingLeft,
+        ScrollBehavior,
+        ScrollbarWidth,
+        ScrollTimelineName,
+        OverscrollBehaviorX,
+        OverscrollBehaviorY,
+    ];
+    if !word(site, OverflowX, &["visible", "hidden", "clip"])
+        || !word(site, OverflowY, &["auto", "scroll"])
+        || placed(site, &boxed)
+    {
+        return refuse(site, "the window scrolls the page, up and down: leave out the styles of a box that scrolls, such as `overflow-x`, `overflow-y=\"hidden\"`, `scroll-padding` and `scrollbar-width`, or put a `scroll` with them inside the page");
+    }
+    let kept = first_prop(plan, node, PropId::ScrollRestoration)
+        .is_none_or(|b| scalar_literal(plan, b.expr).is_some_and(|v| v.as_str() == Some("auto")));
+    if !kept {
+        return refuse(site, "the window's place belongs to the browser's history: leave out `scroll-restoration`, or write `document=false`");
+    }
+    if placed(site, &[Order, AspectRatio, ContentVisibility]) {
+        return refuse(site, "the page is as tall as its content and stands below its header: put `order`, `aspect-ratio` and `content-visibility` on a box inside it");
+    }
+    if !flows(site) || pane(site) || panel(site) {
+        return refuse(site, "a position, `navigationKey` and `role=\"tabpanel\"` belong on a box around the page's scroller: give the scroller `flex=1 min-height=0` inside it");
+    }
+    let widens = |sides: &[StyleId]| {
+        let mut sides = sides.iter();
+        sides.any(|&id| style(site, id).is_some() && !zero(site, id) && !centred(site, id))
+    };
+    let wide = |words: &[&str]| {
+        let mut ids = [Width, MinWidth].into_iter();
+        ids.any(|id| !word(site, id, words) && !zero(site, id))
+    };
+    let bordered = placed(site, &[BoxSizing]) && word(site, BoxSizing, &["border-box"]);
+    let inner = [PaddingLeft, PaddingRight, BorderWidthLeft, BorderWidthRight];
+    let around = widens(&[MarginLeft, MarginRight]) || !bordered && widens(&inner);
+    // A page that is not stretched takes the width of its widest row.
+    let shrinks = centred(site, MarginLeft)
+        || centred(site, MarginRight)
+        || !word(site, AlignSelf, &["auto", "stretch"])
+        || parent(plan, node).is_some_and(|id| !word(id.0 as usize, AlignItems, &["stretch"]));
+    let loose = shrinks && word(site, Width, &["auto"]);
+    if wide(&["auto", "100%"]) || wide(&["auto"]) && around || loose {
+        return refuse(site, "the page could be wider than the window: write `max-width` for a narrower page, and `width=\"100%\"` for one that is centred or aligned, with `box-sizing=\"border-box\"` and no side margins but `auto`");
+    }
+    for event in plan.events(node) {
+        let name = match event {
+            EventKind::Scroll => "scroll",
+            EventKind::Scrollend => "scrollend",
+            EventKind::Refresh => "refresh",
+            _ => continue,
+        };
+        return Err((site, format!("the window scrolls the page, so the box reports no `{name}`: write `document=false` to keep the box")));
+    }
+    if crate::routes::split::selected(plan) || crate::routes::split::sheet_selector(plan).is_some()
+    {
+        return refuse(site, "a site with `navigationSplit` or `navigationDetent` shows two visits at once, and the window can scroll only one: write `document=false`");
+    }
+    let bar = header(plan, site, node);
+    if let Some(at) = bar.filter(|&at| placed(at, &[Order])) {
+        return refuse(
+            at,
+            "the page's header stands above the page: leave out `order`",
+        );
+    }
+    let mut child = (site, node.clone());
+    for id in ancestry(plan, parent(plan, node)) {
+        let (at, owner) = (id.0 as usize, plan.node(id));
+        let view = NodeType::from_wire(owner.node_type) == Some(NodeType::View)
+            && !crate::routes::dialog_or_popover(plan, at);
+        if !view {
+            return refuse(at, "only plain boxes can stand around the page's scroller");
+        }
+        let fills = flows(at)
+            || word(at, PositionType, &["absolute"]) && edges.iter().all(|&id| zero(at, id));
+        let sized = word(at, Height, &["auto", "100%", "100vh", "100dvh"])
+            && word(at, Width, &["auto", "100%"])
+            && word(at, MaxHeight, &["none"]);
+        if !fills || !sized {
+            return refuse(at, "a box around the page's scroller fills the window: give it `height=\"100%\"`, `flex=1 min-height=0`, or `position=\"absolute\" inset=0`");
+        }
+        let rows = style(at, FlexDirection).is_none() && !word(at, Display, &["block"]);
+        if rows || !word(at, FlexDirection, &["column"]) {
+            return refuse(
+                at,
+                "a box around the page's scroller stacks its header and the page: write `column`",
+            );
+        }
+        let bare = bindings(plan, &owner)
+            .filter(|b| b.kind == BindingKind::Style)
+            .filter_map(|b| StyleId::from_bit(b.id.into()))
+            .all(|id| free(id) || READ.contains(&id) || centred(at, id) || zero(at, id));
+        if !bare || !word(at, OverflowX, &["visible"]) || !word(at, OverflowY, &["visible"]) {
+            return refuse(at, "a box around the page's scroller has only width, colour, text style, inline padding and `auto` margins, and no block padding, border, overflow or transform: move the other styles into the scroller");
+        }
+        for (other, sibling) in plan.nodes.iter().enumerate() {
+            if other == child.0 || Some(other) == bar || parent(plan, &sibling) != Some(id) {
+                continue;
+            }
+            let fixed = pinned(plan, &sibling);
+            if fixed && headed(plan) && says_header(plan, &sibling) {
+                return refuse(other, "one rule keeps the headers of all pages at the top: write `position=\"fixed\"` on the `header` of each page, or on none");
+            }
+            let apart = fixed
+                || exclusive(plan, child.1.arm, sibling.arm)
+                || pane(other) && pane(child.0)
+                || panel(other) && panel(child.0)
+                || crate::routes::dialog_or_popover(plan, other)
+                || sibling.node_type == NodeType::Head as u8;
+            if !apart {
+                return refuse(other, BESIDE);
+            }
+        }
+        // A header is never in a body that calls share.
+        let mut calls = plan.component_uses.iter();
+        if calls.any(|call| {
+            dom_parent(plan, call.parent, call.arm) == Some(id)
+                && !exclusive(plan, child.1.arm, call.arm)
+        }) {
+            return refuse(at, BESIDE);
+        }
+        child = (at, owner);
+    }
+    // The covered one of two mounted visits may not stay in the flow, so the build must know them.
+    let boxes: Vec<_> = ancestry(plan, parent(plan, node))
+        .map(|id| id.0 as usize)
+        .collect();
+    let mut regions = plan.arm_path(node.arm);
+    let looped = regions.any(|(_, id)| plan.region(id).kind == RegionKind::Each)
+        && !boxes.iter().any(|&at| panel(at));
+    let marked = crate::routes::joined(plan) && boxes.iter().any(|&at| pane(at));
+    if looped && crate::routes::layered(plan) && !marked {
+        return refuse(site, "the web build cannot tell when another page covers this one: write the pages in `for e in stack(nav)`, each in a box with a `navigationKey`, inside a box with `navigate=`");
+    }
+    for (at, inner) in plan.nodes.iter().enumerate() {
+        let part = [Height, MinHeight, MaxHeight]
+            .into_iter()
+            .filter_map(|id| first_style(plan, &inner, id))
+            .any(|b| percent(plan, &b));
+        if part && within(plan, site, inner.parent, inner.arm, false) {
+            return refuse(at, "the page is as tall as its content, so a height in percent has nothing to measure: use `100dvh` or no height");
+        }
+        let stuck = bar.is_some()
+            && !pinned(plan, &inner)
+            && !word(at, PositionType, &["static", "relative", "absolute"])
+            && placed(at, &[Top, InsetBlockStart])
+            && within(plan, site, inner.parent, inner.arm, true);
+        if stuck {
+            return refuse(
+                at,
+                "a box that sticks to the top would hide under the page's `header`: put it in the header",
+            );
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "page_scroll_tests.rs"]
+mod tests;

@@ -764,7 +764,9 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         S::Width | S::Height | S::MinWidth | S::MinHeight | S::MaxWidth | S::MaxHeight | S::FlexBasis | S::Top
         | S::Right | S::Bottom | S::Left | S::InsetBlockStart | S::InsetBlockEnd | S::InsetInlineStart | S::InsetInlineEnd
         | S::PaddingTop | S::PaddingRight | S::PaddingBottom | S::PaddingLeft
-        | S::MarginTop | S::MarginRight | S::MarginBottom | S::MarginLeft | S::BorderRadiusTopLeft
+        | S::PaddingInlineStart | S::PaddingInlineEnd
+        | S::MarginTop | S::MarginRight | S::MarginBottom | S::MarginLeft
+        | S::MarginInlineStart | S::MarginInlineEnd | S::BorderRadiusTopLeft
         | S::BorderRadiusTopRight | S::BorderRadiusBottomRight | S::BorderRadiusBottomLeft => Print(Length),
         S::LineHeight => Print(LineHeight),
         S::FontVariantNumeric => Print(Bits),
@@ -812,7 +814,7 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         | S::TextTransform | S::BackgroundClip | S::BackfaceVisibility | S::BackgroundAttachment
         | S::Cursor | S::Resize | S::UserSelect | S::ColumnFill | S::ColumnRuleStyle | S::BreakBefore
         | S::BreakAfter | S::BreakInside | S::DynamicRangeLimit | S::TextBoxTrim | S::TextBoxEdge
-        | S::OutlineStyle | S::TextWrapStyle | S::FontOpticalSizing
+        | S::OutlineStyle | S::WritingMode | S::TextWrapStyle | S::FontOpticalSizing
         | S::ScrollTimelineAxis | S::ViewTimelineAxis | S::ScrollSnapStop | S::ImageRendering => Print(Keyword),
         S::WrapFlow => Behaviour("absolute exclusions need layout integration; Chrome does not implement wrap-flow"),
         S::Fit => Behaviour("text shrinking needs measured font scaling; CSS has no equivalent property"),

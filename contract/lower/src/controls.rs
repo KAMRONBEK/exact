@@ -547,6 +547,13 @@ fn valid_filter(token: &str) -> bool {
 /// progress (`kernel/src/control.rs`). No host widens either itself.
 pub(crate) const FULL_WIDTH: &[(StyleId, &str)] = &[(StyleId::Width, "100%")];
 
+/// Whether the element is a range, or a `progress` that shows how far it is.
+pub(crate) fn full_width(tag: &str, attrs: &[contract_syntax::Attr]) -> bool {
+    let shows = |a: &contract_syntax::Attr| matches!(a.name.as_str(), "value" | "start");
+    contract_syntax::input_control(tag, attrs) == Some("range")
+        || tag == "progress" && attrs.iter().any(shows)
+}
+
 /// A `select` is no wider than what holds it (LLP 1115.000 D10.4).
 pub(crate) const CONTAINED: &[(StyleId, &str)] = &[(StyleId::MaxWidth, "100%")];
 
@@ -1193,15 +1200,35 @@ fn face_counts(
                 }
                 let omitted = lower.without_inherited(attrs);
                 let attrs = omitted.as_deref().unwrap_or(attrs);
-                let class = lower.class_rows(attrs)?.map(|(_, rows)| rows).unwrap_or_default();
+                let class = lower
+                    .class_rows(attrs)?
+                    .map(|(_, rows)| rows)
+                    .unwrap_or_default();
                 for a in class.iter().chain(attrs) {
-                    if matches!(a.name.as_str(), "class" | "testId") { continue; }
+                    if matches!(a.name.as_str(), "class" | "testId") {
+                        continue;
+                    }
                     let allowed = match crate::tags::attr(&a.name) {
                         Some(crate::tags::AttrTarget::Styles(rows)) => rows.iter().all(|r| {
                             if tag == "text" {
-                                matches!(r, StyleId::FontSize | StyleId::FontWeight | StyleId::TextColor | StyleId::WhiteSpace | StyleId::LineClamp | StyleId::TextAlign)
+                                matches!(
+                                    r,
+                                    StyleId::FontSize
+                                        | StyleId::FontWeight
+                                        | StyleId::TextColor
+                                        | StyleId::WhiteSpace
+                                        | StyleId::LineClamp
+                                        | StyleId::TextAlign
+                                )
                             } else {
-                                matches!(r, StyleId::TintColor | StyleId::FontSize | StyleId::FontWeight | StyleId::SymbolRendering | StyleId::SymbolPalette)
+                                matches!(
+                                    r,
+                                    StyleId::TintColor
+                                        | StyleId::FontSize
+                                        | StyleId::FontWeight
+                                        | StyleId::SymbolRendering
+                                        | StyleId::SymbolPalette
+                                )
                             }
                         }),
                         _ => false,
@@ -1350,6 +1377,8 @@ pub(crate) fn check_zero_size(
         "padding-bottom",
         "padding-left",
         "padding-inline",
+        "padding-inline-start",
+        "padding-inline-end",
         "padding-block",
         "min-width",
         "min-height",

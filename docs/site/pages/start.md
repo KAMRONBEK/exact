@@ -154,6 +154,8 @@ To start on one platform, name it. Use `exact dev web` for the browser or `exact
 
 ## Edit, check and test
 
+To see errors as you type, [set up the Contract language server](editors.md).
+
 Give the greeting a test ID in `app.contract` so a test can find it.
 
 ```contract

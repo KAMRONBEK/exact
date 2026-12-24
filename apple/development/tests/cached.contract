@@ -1,0 +1,20 @@
+type Message = {
+  text: string,
+}
+
+source message(id: string) -> Message:
+  url "https://fixture.example/message/{id}"
+
+component App:
+  state id = 0
+  resource message = message(`${id}`) as shape Message
+  action other:
+    id = 1 - id
+  view:
+    column:
+      button press=other testId="other":
+        text "Other"
+      if pending(message):
+        text "Waiting" testId="message"
+      else:
+        text message.text testId="message"

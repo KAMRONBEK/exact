@@ -125,6 +125,7 @@ pub mod prebuilt;
 mod publication;
 mod scene_headers;
 mod session_archive;
+pub(crate) mod widgets;
 use session_archive::SessionArchive;
 pub(crate) mod share_target;
 pub(crate) mod sharing;
@@ -483,6 +484,7 @@ fn build_at(
         let commands = sharing::select(&plan, canvas, origin.is_some(), reloadable)
             .map_err(|(_, message)| Failure::check(message))?;
         own.config.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
+        own.config.share_html = commands.share_html;
         hooks.field = commands.field;
         keyboard_host = hooks.field || fold_env || hooks.native_views;
         hooks.padded_fields = hooks.field && enabled(selection::field_insets);
