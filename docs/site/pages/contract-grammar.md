@@ -1439,8 +1439,8 @@ These events end a drag that resizes or moves an element:
 | --- | --- | --- |
 | `heightrelease` | `height: number`, `velocity: number` | All five, with `heightDragFor` |
 | `detentrelease` | `target: number`, `velocity: number` | All five. The web and iOS need a matching `gesture` (`detents(translate, …)`). Linux needs `gesture="detents(translate, …, scroll=handoff)"` on a container. |
-| `transformgeometry` | `bw: number`, `bh: number`, `pw: number`, `ph: number` (the size of the box and its parent) | All five. Use it with `transformrelease`. The web and iOS need `transformDragFor`. |
-| `transformrelease` | `x`, `y`, `scale`, `vx`, `vy`, `vscale`, all `number` | The same as `transformgeometry` |
+| `transformgeometry` | `bw: number`, `bh: number`, `pw: number`, `ph: number` (the size of the box and its parent) | All five. Use it with `transformrelease`. The web and iOS need `transformDragFor`. On the web, omit `gesture` on the handle. |
+| `transformrelease` | `x`, `y`, `scale`, `vx`, `vy`, `vscale`, all `number` | All five with `transformDragFor`. For release alone, the web, iOS and Android also accept `gesture="photo-transform(...)"`. |
 
 `heightDragFor` needs a target whose `height` is a number in state on the web, and a `border-box` container with a numeric `height` on Linux.
 

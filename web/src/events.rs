@@ -437,13 +437,6 @@ pub(crate) fn selects_source(plan: &Plan) -> bool {
         && plan.nodes.iter().any(|node| source_selection(plan, &node))
 }
 
-/// Whether `node` carries a compiler-lowered `gesture="..."` dataset binding.
-pub(crate) fn node_has_gesture(plan: &Plan, node: &NodesRow) -> bool {
-    node.bindings
-        .iter()
-        .any(|id| dataset_mentions(plan, &plan.binding(id), "exact-gesture"))
-}
-
 pub(crate) fn dataset(binding: &BindingsRow) -> bool {
     binding.kind == exact_plan::BindingKind::Prop
         && binding.id == exact_kernel_style::PropId::Dataset as u16
@@ -466,7 +459,8 @@ pub(crate) fn layout_pan(plan: &Plan) -> bool {
     has(EventKind::Pan)
         || (has(EventKind::Panrelease)
             && plan.nodes.iter().any(|node| {
-                handles(plan, &node, EventKind::Panrelease) && !node_has_gesture(plan, &node)
+                handles(plan, &node, EventKind::Panrelease)
+                    && !exact_core_plan::presentation::has_gesture(plan, &node)
             }))
 }
 pub(crate) fn keyboard(kind: EventKind) -> bool {
