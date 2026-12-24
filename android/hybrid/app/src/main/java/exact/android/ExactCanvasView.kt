@@ -514,7 +514,7 @@ class ExactCanvasView(
             if (report && owner != null) reports.offer(owner, true)
             else if (downHit?.owns(scene.nodes[activeScrollId]) == true) reports.discardDeferred(activeScrollId)
         }
-        scroller.abortAnimation()
+        if (SCROLL_SNAP) scroller.forceFinished(true) else scroller.abortAnimation()
         removeCallbacks(flingRunnable)
         reportVelocity(0f)
         if (LIST_PLACEMENT) scene.placements.rest(scene, activeScrollId, downHit)
@@ -571,6 +571,7 @@ class ExactCanvasView(
 
     private fun applyScrollStep(node: SceneNode, step: ScrollStepResult, syncOverlays: Boolean = true) {
         if (!LIST_PLACEMENT || node.id == activeScrollId) stopFling()
+        if (SCROLL_SNAP) scene.cancelSnapSettle(node, step.nextX != node.scrollX, step.nextY != node.scrollY)
         val report = node.moveScroll(step.nextX, step.nextY)
         scrolledLocally(node, syncOverlays)
         if (report) reports.offer(node, force = true)
@@ -1169,6 +1170,7 @@ class ExactCanvasView(
         }
         when (action) {
             MotionEvent.ACTION_DOWN -> {
+                if (SCROLL_SNAP && (!flinging || LIST_REVEALS && downHit?.landing != null)) scene.cancelSnapSettle()
                 stopScroll()
                 downX = event.x
                 downY = event.y
@@ -1176,9 +1178,7 @@ class ExactCanvasView(
                 lastY = y
                 dragging = false
                 activeScrollAxis = SCROLL_AXIS_NONE
-                val hitX = event.x / density
-                val hitY = event.y / density
-                val hits = handoffHit ?: hitTest(hitX, hitY)
+                val hits = handoffHit ?: hitTest(event.x / density, event.y / density)
                 if ((nativeViewsEnabled || EXACT_VIDEO_CONTROLS_ENABLED) && handoffHit == null && hits.nativeViewId != 0) {
                     downTargetId = 0
                     downTargetGen = 0
@@ -1256,6 +1256,7 @@ class ExactCanvasView(
                     val node = scene.nodes[activeScrollId]
                     if (node != null) {
                         val across = activeScrollAxis == SCROLL_AXIS_X
+                        if (SCROLL_SNAP && starting) scene.beginSnap(node, across, scroller, density)
                         val delta = if (across) canvasScrollDelta(x, lastX, downX, touchSlop, starting)
                             else canvasScrollDelta(y, lastY, downY, touchSlop, starting)
                         val prev = if (across) node.scrollX else node.scrollY

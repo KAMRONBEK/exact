@@ -260,7 +260,9 @@ pub(crate) struct TxnState {
     /// A box known to be isolated, if it is the next one read. Its walk to the root is the
     /// rest of the walk made for the box below it. That box's run wrote no record above
     /// itself, and the epoch the edit gave this box is read only in the step from below.
-    walked: Option<NodeKey>,
+    /// With `true` its height follows the box below, which changed its own: it is not laid
+    /// out alone, and the box above it is next.
+    walked: Option<(NodeKey, bool)>,
     /// Transient partial multi-question prefix matches during one revalidation pass.
     pub(crate) pending_obs: crate::no_std_collections::HashMap<NodeKey, (Epoch, u64, u8)>,
     /// The last run before the turn.
