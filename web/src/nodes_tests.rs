@@ -269,6 +269,20 @@ fn cases() -> Value {
                 props::Target::Any => (N::View, "div"),
             };
             for (authored, text) in prop_values(printer, id) {
+                if id == P::Loading && text == "only-if-cached" {
+                    // The projector fixture bypasses target admission. Check the refusal here.
+                    let source = format!(
+                        r#"component App:
+  view:
+    image "/image.svg" loading={authored} alt="Card"
+"#
+                    );
+                    let plan = contract::compile(&source).unwrap();
+                    let errors =
+                        contract::check_plan_target(&plan, "web", None, &root()).unwrap_err();
+                    assert!(errors.iter().any(|e| e.message.contains(&text)));
+                    continue;
+                }
                 let svg = kind.is_svg_element();
                 // A dialog's semantic tag is fixed by the element table. Supply it
                 // through the same plan path rather than a browser-created twin.

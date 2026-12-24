@@ -57,3 +57,53 @@ fn scroll_restoration_takes_one_of_two_words() {
         }
     }
 }
+
+#[test]
+fn a_page_notes_what_its_scroll_commands_move() {
+    for (command, scrolls) in [
+        ("scrollIntoView(\"field\", block=\"start\")", true),
+        ("scrollBy(\"box\", 0, 90)", true),
+        ("focus(\"field\")", true),
+        ("selectText(\"field\")", true),
+        ("blur()", false),
+    ] {
+        for (body, boxes) in [
+            ("column id=\"box\" height=120 overflow-y=\"auto\"", true),
+            ("column", false),
+        ] {
+            if !boxes && command.starts_with("scrollBy") {
+                continue;
+            }
+            let source = format!(
+                r#"routes nav
+  home "/"
+    render=build
+  far "/far"
+    render=build
+component App
+  state note = ""
+  action write(next: string)
+    note = next
+  action open
+    nav = push(nav, path("far"))
+    {command}
+  view
+    main navigationKey=`${{top(nav).id}}`
+      button "Open" press=open
+      {body}
+        input id="field" aria-label="Note" value=note input=write
+"#
+            );
+            for development in [false, true] {
+                let (_temp, mut request) = fixture(&source);
+                request.development = development;
+                let site = crate::prepare(&request).unwrap();
+                let noted = site.files.iter().any(|(name, file)| {
+                    (name.ends_with(".html") || name.ends_with(".js"))
+                        && String::from_utf8_lossy(file).contains("_kept")
+                });
+                assert_eq!(noted, scrolls && boxes, "{command}, {body}");
+            }
+        }
+    }
+}

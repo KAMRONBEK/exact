@@ -826,7 +826,7 @@ component Detail:
     assert!(control_srv.contains("setCancelHandler"));
     assert!(control_srv.contains("queue: ioQueue"));
     assert!(!control_srv.contains("makeReadSource(fileDescriptor: fd, queue: .main)"));
-    assert!(images.contains("self.flights[url] === flight"));
+    assert!(images.contains("self.flights[request] === flight"));
     assert!(images.contains("decodeNextWaiterGroup"));
     assert!(images.contains("evictDiskCacheIfNeeded"));
     assert!(images.contains("parseDiskMeta"));

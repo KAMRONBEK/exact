@@ -1542,7 +1542,6 @@ dependencies = [
  "dunce",
  "exact-core-link",
  "exact-core-plan",
- "exact-core-route",
  "exact-delivery",
  "exact-js-ibex",
  "exact-js-ibex-compile",

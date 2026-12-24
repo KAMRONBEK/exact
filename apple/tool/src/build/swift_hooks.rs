@@ -128,6 +128,7 @@ pub(super) fn account_delivery_hooks() -> &'static str {
 pub fn emit_image_loader_hooks(source: &mut String) {
     SwiftHooks {
         image_data: true,
+        image_cache_only: true,
         ..Default::default()
     }
     .emit_image_loader(source);
@@ -135,7 +136,10 @@ pub fn emit_image_loader_hooks(source: &mut String) {
 
 impl SwiftHooks {
     fn emit_image_loader(&self, out: &mut String) {
-        out.push_str(&super::image_data_swift(self.image_data));
+        out.push_str(&super::image_loader_swift(
+            self.image_data,
+            self.image_cache_only,
+        ));
         out.push_str("extension SceneImageView {\n");
         methods! { out, "@inline(__always) ";
             self.image_acceptance, "notifyImageMountRemoved(cancelled: Bool)" =>
@@ -363,6 +367,7 @@ pub(super) struct SwiftHooks {
     pub image_companion: bool,
     pub image_events: super::images::ImageEvents,
     pub image_data: bool,
+    pub image_cache_only: bool,
     pub image_edges: bool,
     pub symbol_paint: bool,
     pub video: bool,

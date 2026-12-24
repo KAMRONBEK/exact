@@ -131,6 +131,15 @@ pub(super) fn emit_row_raster_hooks(out: &mut String, hooks: &SwiftHooks) {
              }\n",
         );
     }
+    if hooks.image_cache_only {
+        out.push_str(
+            r#"func rowRasterNeedsImageView(_ view: SessionView, _ scene: Snapshot, _ id: UInt32) -> Bool {
+  let source: ExactSceneImageSource? = scene.row(id, .imagesource)
+  return cacheOnlyImage(source?.kind ?? 0) || cacheOnlyImage((view.views[id] as? SceneImageView)?.loadedKind ?? 0)
+}
+"#,
+        );
+    }
     if hooks.images {
         out.push_str(include_str!("../../../row-raster/RowRasterImages.swift"));
         out.push_str(

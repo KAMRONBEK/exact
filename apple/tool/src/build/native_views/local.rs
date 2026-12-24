@@ -3,6 +3,7 @@ use crate::build::swift_link::{self, SimulatorJobs};
 use crate::{root, run_swift, strings};
 pub use exact_apple_stamp::plist::APPLE_SIGN_IN;
 use exact_apple_stamp::{plist::Entitlements, SdkTarget};
+pub use exact_module_schema::local::protocol_routes;
 use exact_module_schema::{codegen, local, Target};
 use exact_plan::Plan;
 use std::collections::{BTreeMap, BTreeSet};
@@ -148,6 +149,7 @@ pub struct ViewRefusal {
 pub(crate) enum RefusalCause {
     MissingProvider,
     MissingPurpose(&'static str),
+    ProtocolHandler,
     Configuration,
 }
 
@@ -193,7 +195,7 @@ pub(crate) fn check_with_requests(
     let general = |message: String| vec![ViewRefusal::from(message)];
     let mut result = Packages {
         calls: has_calls(plan),
-        routes: local::protocol_routes(app).map_err(general)?,
+        routes: protocol_routes(app).map_err(general)?,
         lock: app.join("modules/Package.resolved"),
         views: has_views(plan) || !uses.is_empty(),
         ..Packages::default()
@@ -386,6 +388,13 @@ fn resolve_packages(
     result
         .routes
         .retain(|scheme, _| !result.callbacks.contains(scheme));
+    contract::native::check_protocol_routes(plan, &result.routes).map_err(|message| {
+        ViewRefusal {
+            node: None,
+            message,
+            cause: RefusalCause::ProtocolHandler,
+        }
+    })?;
     if result.background_modes.contains("voip") {
         exact_apple_stamp::classify::check_call_audio(plan)?;
     }

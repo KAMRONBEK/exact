@@ -835,12 +835,13 @@ fn saved_requirements(
         })
         .collect();
     if role == "app" {
-        check_target_with(plan, "web", None, input, |pkg, digest| {
+        let target = check_target_with(plan, "web", None, input, |pkg, digest| {
             selected.iter().find_map(|(row, declaration)| {
                 let declaration = declaration.as_ref()?;
                 (row.name == pkg && declaration.digest == digest).then(|| declaration.json.clone())
             })
-        })?;
+        });
+        crate::map::check_saved_host_support(plan, "web", input, target)?;
     }
 
     let mut packages = Vec::new();

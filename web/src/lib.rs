@@ -569,7 +569,7 @@ fn prepare_inner(
         let grouped = grouped::pointer_checks(&compiled);
         census.pointer = viewport_pointer::lower(&mut compiled);
         if !options.development && census.embed.is_none() {
-            census.pointer.lower_sizes(&mut compiled);
+            census.pointer.lower_media_styles(&mut compiled);
         }
         grouped
     } else {

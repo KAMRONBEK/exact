@@ -316,3 +316,33 @@ fn inset_feedback_names_the_wrapping_reader_after_rollback() {
         .is_none());
     assert!(host.has_publication());
 }
+
+#[test]
+fn cache_only_changes_the_request_without_changing_the_image_url() {
+    let source = include_str!("../../tool/tests/images/offline.contract");
+    // The portable image session has no native error dispatcher.
+    let plan = contract::compile(&source.replace(" error=missing", "")).unwrap();
+    let mut host = Host::new(&plan.encode(), 1);
+    let find = |host: &mut Host, id: &str| {
+        let engine = host.session().base.engine().unwrap();
+        let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id: id.into() })
+        else {
+            panic!("missing {id}");
+        };
+        node
+    };
+    let card = find(&mut host, "card");
+    for kind in [3, 0] {
+        if kind == 0 {
+            let node = find(&mut host, "open");
+            let session = host.session();
+            assert!(session.post_pending(Event::Press { node }, Pending::Engine));
+            session.run::<0>(&mut false).unwrap();
+            host.acknowledge(1);
+        }
+        let shown = host.session().images.producer.snapshot();
+        let (row, url) = shown.row::<scene::ImageSource>(card).unwrap();
+        assert_eq!(row.kind, kind);
+        assert_eq!(url, "https://cards.example/cover.png");
+    }
+}

@@ -62,7 +62,7 @@ extension ExactMacAppDelegate {
     send(link)
     until("open in front duplicate") { text(3, "deliveries") == "1 opens empty" }
     send("unhandled://ok")
-    send("invalid://bad")
+    send("/missing/invalid%3A%2F%2Fbad")
     precondition(windows.liveCount == 3 && front(3))
     precondition(text(2, "deliveries") == "1 opens empty")
     precondition(

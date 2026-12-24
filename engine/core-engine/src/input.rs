@@ -608,6 +608,8 @@ where
                 }
                 self.deliver_action(id, kind, payload, writes)
             }
+            #[cfg(exact_engine_development)]
+            Event::Back if let Some(verdict) = self.authored_back(writes) => verdict,
             Event::Back if self.plan.router.is_none() => Verdict::Accepted,
             #[cfg(all(exact_native, exact_host_appkit))]
             Event::Back if self.view.sites.history_policy && self.back_withheld() => {

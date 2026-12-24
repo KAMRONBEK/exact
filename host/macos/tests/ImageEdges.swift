@@ -1,3 +1,18 @@
+private final class CardResponse: URLProtocol {
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func startLoading() {
+    precondition(request.url?.path == "/absent.png")
+    let response = HTTPURLResponse(
+      url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+    client!.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    client!.urlProtocol(
+      self, didLoad: try! Data(contentsOf: URL(fileURLWithPath: "tests/mail/assets/sender.png")))
+    client!.urlProtocolDidFinishLoading(self)
+  }
+  override func stopLoading() {}
+}
+
 extension MacImageLoader {
   static func checkCancelledStart() {
     let session = URLSession(configuration: .ephemeral)
@@ -557,7 +572,7 @@ extension MacImageLoader {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: dir) }
-    let source = dir.appendingPathComponent("original.png")
+    let source = URL(string: "https://cards.example/original.png")!
     let png = try Data(contentsOf: URL(fileURLWithPath: "tests/mail/assets/sender.png"))
     func metadata(_ control: String, vary: String = "Accept") -> DiskMeta? {
       let response = HTTPURLResponse(
@@ -631,7 +646,64 @@ extension MacImageLoader {
       _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
     }
     precondition(reports == [2], "Only the current generation owns the pending result")
+    trimDecoded(to: 0)
+    let size = CGSize(width: 128, height: 128)
+    func show(_ url: URL, _ kind: UInt32, hit: Bool) {
+      var finished = false
+      view.configure(
+        source: url.absoluteString, kind: kind, fit: 2, tint: nil,
+        label: "Card", hintSize: size, scale: 1, loader: self
+      ) { measured in
+        precondition((measured != nil) == hit)
+        finished = true
+      }
+      while hasPendingLoads && Date() < deadline {
+        _ = RunLoop.main.run(mode: .default, before: deadline)
+      }
+      precondition(finished && !hasPendingLoads && (view.currentImage != nil) == hit)
+    }
+    show(source, 3, hit: true)
+    let key = CacheKey(source.absoluteString, size, 2)
+    precondition(cachedImage(key)?.cgImage === view.currentImage)
+    let absent = URL(string: "https://cards.example/absent.png")!
+    view.configure(
+      source: absent.absoluteString, kind: 3, fit: 2, tint: nil, label: "Leaving", scale: 1,
+      loader: self
+    ) { _ in fatalError("Recycled row received a cache miss") }
+    view.resetForRecycle(newId: 3)
+    precondition(!hasPendingLoads)
+    var failures = 0
+    for _ in 0..<2 {
+      loadRemote(absent, kind: 3, pixels: size, fit: 2) { result in
+        guard case .failure = result else { fatalError("Expected a cache miss") }
+        failures += 1
+      }
+    }
+    let failed = flights.values.first!
+    show(absent, 3, hit: false)
+    precondition(failures == 2 && failed.waiters.isEmpty, "A failed flight retained its waiters")
     expectNoNetwork()
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [CardResponse.self]
+    session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+    show(absent, 0, hit: true)
+    let downloaded = view.currentImage
+    show(absent, 3, hit: true)
+    precondition(view.currentImage === downloaded)
+
+    // The small thumbnail survives in memory after the disk entry is evicted.
+    let small = CGSize(width: 64, height: 64)
+    let thumb = MacLoadedImage(cgImage: downloaded!, natural: CGSize(width: 512, height: 256))
+    remember(thumb, CacheKey(source.absoluteString, small, 2))
+    try diskQueue.sync { try FileManager.default.removeItem(at: diskFile(for: source)) }
+    evict(decoded[key]!)
+    view.configure(
+      source: source.absoluteString, kind: 3, fit: 2, tint: nil, label: "Small", hintSize: small,
+      scale: 1, loader: self
+    ) { precondition($0 == thumb.natural) }
+    precondition(view.currentImage === thumb.cgImage)
+    show(source, 3, hit: false)
+    precondition(view.layer!.sublayers!.first!.contents == nil)
   }
 
   func expectNoNetwork() {

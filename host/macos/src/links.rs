@@ -5,7 +5,8 @@ pub(crate) mod updates;
 
 use crate::build::SelectedPlan;
 use exact_apple_tool::build::{
-    appkit, carrier_bindings, image_data_swift, link_wall_clock, LinkSelection, TIER2_TEXT_C_HEADER,
+    appkit, carrier_bindings, image_loader_swift, link_wall_clock, LinkSelection,
+    TIER2_TEXT_C_HEADER,
 };
 use exact_apple_tool::swift_sources;
 use exact_scene::state::{DISPLAYNONE, VALUED};
@@ -904,7 +905,7 @@ const IMAGE_LOAD: &str = include_str!("../../../apple/swift/ImageLoad.swift");
 pub(crate) fn hash_shared_images(hash: &mut sha2::Sha256) {
     use sha2::Digest;
     hash.update(IMAGE_PIXELS);
-    hash.update(image_data_swift(true));
+    hash.update(image_loader_swift(true, true));
     hash.update(IMAGE_LOAD);
 }
 
@@ -943,7 +944,10 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
     if selected.archive_plan.images {
         swift_sources!(swift; selected.image_edges => [include_str!("../../../apple/image-pipeline/ImageEdges.swift")]);
         swift.push_str(IMAGE_PIXELS);
-        swift.push_str(&image_data_swift(selected.image_data));
+        swift.push_str(&image_loader_swift(
+            selected.image_data,
+            selected.image_cache_only,
+        ));
         swift.push_str(include_str!("../swift/ImageReports.swift"));
 
         let status_image = optional(

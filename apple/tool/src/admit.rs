@@ -505,8 +505,15 @@ pub fn check_ios_plan(
             message,
             None,
         ));
+        // Package resolution would report the invalid mode again. Check links
+        // with the same provider declarations as the iOS build plan.
+        if let Err(message) = exact_apple_stamp::classify::check_protocols(app_dir, &manifest, plan)
+        {
+            refusals.push(app_error(Some("protocol_handlers".into()), message, None));
+        }
     } else if !requests.hatches.is_empty()
         || !requests.uses.is_empty()
+        || manifest.json.get("protocol_handlers").is_some()
         || (!is_origin
             && (link::plan_uses_native_views(plan)
                 || local::has_calls(plan)
@@ -808,6 +815,7 @@ impl From<local::ViewRefusal> for IosAdmissionRefusal {
                 );
                 (key, Some(hint))
             }
+            RefusalCause::ProtocolHandler => ("protocol_handlers".into(), None),
             RefusalCause::Configuration => ("host.ios.native-views.configuration".into(), None),
         };
         Self {

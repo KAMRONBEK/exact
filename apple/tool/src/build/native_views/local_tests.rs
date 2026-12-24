@@ -230,6 +230,9 @@ fn permission_requires_an_app_declared_purpose_for_the_selected_grant() {
     fs::write(
         &entry,
         r#"use scan from "local/camera"
+routes nav:
+  home "/"
+  scanLink "/p" ?source: string = ""
 component App:
   mutation answer as shape string
   action capture:
@@ -285,7 +288,7 @@ component App:
     let package = resolve(&plan, root, Target::Ios).unwrap();
     assert!(package.callbacks.contains("appauth") && package.purposes.is_empty());
     manifest["protocol_handlers"] = serde_json::json!([
-        {"protocol":"sample","url":"/p/%s"},
+        {"protocol":"sample","url":"/p?source=%s"},
         {"protocol":"appauth","url":"/unexpected/%s"}
     ]);
     fs::create_dir_all(dir.join("macos")).unwrap();
@@ -294,6 +297,23 @@ component App:
     let ios = resolve(&plan, root, Target::Ios).unwrap();
     assert_eq!(ios.url_schemes(), ["sample", "appauth"]);
     assert!(!ios.routes.contains_key("appauth"));
+    let sdk = SdkTarget::Simulator;
+    use exact_apple_stamp::{
+        classify::{classify, ClassifyRequest, DevelopmentHost},
+        host_manifest::HostPackManifest,
+    };
+    classify(&ClassifyRequest {
+        app_dir: root,
+        sdk,
+        overrides: Default::default(),
+        host_target: exact_apple_stamp::classify::Target::MacArm64,
+        host_env: Default::default(),
+        development_host: Some(DevelopmentHost {
+            manifest: &HostPackManifest::default_for(sdk),
+            part_pin: None,
+        }),
+    })
+    .unwrap();
     let fallback = resolve(&plan, root, Target::Macos).unwrap();
     assert_eq!(fallback.callbacks.len(), 2);
     assert!(fallback.routes.is_empty());

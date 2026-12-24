@@ -13,13 +13,7 @@ pub(super) fn literal(s: &str) -> Result<String> {
 
 /// Check the routes and report whether new windows need a separate document activity.
 pub(crate) fn validate(plan: &exact_plan::Plan, routes: &BTreeMap<String, String>) -> Result<bool> {
-    for (scheme, template) in routes {
-        // The activity percent-encodes the complete external URI before opening the app URL.
-        let url = template.replace("%s", &format!("{scheme}%3A%2F%2Fexample%2Fitem%3Fx%3D1"));
-        exact_core_route::canonical_url(plan, Some(&url)).map_err(|e| {
-            format!("app.json protocol_handlers: {scheme} cannot open {template}: {e}. Declare the destination route and its query parameters in the app.")
-        })?;
-    }
+    contract::native::check_protocol_routes(plan, routes)?;
     Ok(!routes.is_empty()
         && (!plan.route_windows.is_empty()
             || exact_core_link::plan_uses_open_window(plan)

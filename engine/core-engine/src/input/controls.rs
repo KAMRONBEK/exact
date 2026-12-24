@@ -303,6 +303,27 @@ where
         exact_engine_development,
         all(feature = "form-controls", exact_dynamic_host, not(exact_native))
     ))]
+    pub(crate) fn dialog_target(&self, props: &Properties, dismissal: bool) -> bool {
+        use exact_core::scene_delta::StringProperty::{RoleTokens, SemanticTag};
+        let dialog = props.string(SemanticTag).is_some_and(|v| v == "dialog");
+        if dialog || !dismissal || !self.authored_test() {
+            return dialog;
+        }
+        exact_core::DialogTarget::Modal.accepts(
+            dialog,
+            props
+                .string(RoleTokens)
+                .is_some_and(|v| v.with_str(exact_core_plan::native_tables::is_alertdialog_role)),
+            props
+                .carried()
+                .is_some_and(|set| set.get(PropId::Popover as u16).is_some()),
+        )
+    }
+
+    #[cfg(any(
+        exact_engine_development,
+        all(feature = "form-controls", exact_dynamic_host, not(exact_native))
+    ))]
     pub(crate) fn dispatch_dialog(
         &mut self,
         invoker: SlotId,
@@ -310,7 +331,7 @@ where
         writes: &mut Vec<Write>,
         stale: impl Fn(&Self) -> bool,
     ) -> Verdict {
-        use exact_core::scene_delta::StringProperty::{Id, SemanticTag};
+        use exact_core::scene_delta::StringProperty::Id;
         use EventKind::{Cancel, Close, Press};
         use Verdict::{Accepted, Dropped};
         let command = input.command.as_deref().unwrap_or("request-close");
@@ -333,14 +354,17 @@ where
                 || s.commands()
                     .iter()
                     .any(|(k, _)| matches!(k.as_str(), "close" | "showModal"))
-                || !props.string(SemanticTag).is_some_and(|v| v == "dialog")
+                || !engine.dialog_target(&props, input.command.is_none())
                 || !props.string(Id).is_some_and(|v| v == input.name.as_str())
                 || engine.view.slot_inert(&reader, invoker)
-                || engine.view.slot_disabled(&reader, invoker)
             {
                 return None;
             }
             if let Some(expected) = &input.command {
+                // `disabled` applies to the button. It has no meaning on a dialog.
+                if engine.view.slot_disabled(&reader, invoker) {
+                    return None;
+                }
                 let (action, name) = crate::carried::dialog_command_of(s, invoker)?;
                 if &action != expected || name != input.name {
                     return None;

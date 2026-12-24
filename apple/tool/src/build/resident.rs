@@ -286,7 +286,9 @@ pub(super) fn check_swift(
 ) -> Result<()> {
     use exact_apple_stamp::plist::{bundle_id_override, sanitize_bundle_stem};
     let packages = plan.package_extensions();
-    if packages.values().any(|id| id.starts_with("local/")) {
+    if manifest.json.get("protocol_handlers").is_some()
+        || packages.values().any(|id| id.starts_with("local/"))
+    {
         let selected = native_views::local::ios(plan, app)?;
         if let Some(provider) = selected.first_ios_provider(app) {
             return Err(Failure::ResidentSwift {
