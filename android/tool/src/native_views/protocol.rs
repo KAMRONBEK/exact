@@ -54,7 +54,7 @@ pub(super) fn stage(
     let missing = "Android protocol handlers require one launch activity";
     let (start, activity) = manifest.split_once("<activity").ok_or(missing)?;
     let (body, end) = activity.split_once("        </activity>").ok_or(missing)?;
-    if end.contains("<activity") {
+    if end.contains(r#"android:name="exact.android.ExactActivity""#) {
         return Err(missing.into());
     }
     let mut xml = format!(

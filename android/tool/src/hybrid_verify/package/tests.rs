@@ -919,6 +919,28 @@ fn decorations_select_the_encoder_and_drawing_paint_together() {
 }
 
 #[test]
+fn caret_selects_the_scope_and_cursor_but_only_a_role_needs_the_palette() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (style, caret, dynamic) in [
+        ("", false, false),
+        (r##" caret-color="#123456""##, true, false),
+        (r#" caret-color="AccentColor""#, true, true),
+    ] {
+        let body = format!(r#"input aria-label="Name"{style}"#);
+        let features = Features::for_plan(&hello_plan(dir.path(), &body));
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("fields/Caret.kt"), caret, "{body}");
+        assert_eq!(has("CaretStub.kt"), !caret, "{body}");
+        assert_eq!(has("colours/ExactDynamicPalette.kt"), dynamic, "{body}");
+        for flag in ["--cfg=exact_caret_color", "--cfg=exact_scene_admission"] {
+            assert_eq!(features.link_flags.contains(&flag), caret, "{body}");
+        }
+    }
+}
+
+#[test]
 fn a_link_selects_inline_geometry_only_inside_the_paragraph() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);

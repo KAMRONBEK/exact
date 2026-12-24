@@ -499,13 +499,12 @@ More: docs/recipes/persisted-setting.md
 ## swipe: a list row's swipe actions
 names: delete, swipe-actions, swipeActions, swipe-to-delete, swipeleft, swipeContent, swipeLeading, swipeTrailing, swipe actions
 
-`delete=action` on a list row is its swipe to delete: a red Delete beside the row, which a
-full swipe performs. On iOS it is UIKit's own swipe action; on the web and the Mac the row
-scrolls to show it. `disabled` beside it keeps that row from deleting, and the row still
-opens. The swipe deletes without asking, as iOS does where a deletion is routine or
-recoverable (Mail, Notes, Reminders); an irreversible loss confirms, as a detail screen's
-Delete or a bulk clear does, its action opening an alert (`contract vocab confirm`). In tests, `tap "item-Milk-delete"` presses it (the row's `testId` and
-`-delete`).
+`delete=action` adds a red Delete button beside a list row. On iOS a full
+swipe on a grouped row runs the action. Set `disabled=true` beside `delete=`
+to disable deletion while keeping the row available. If the action needs
+confirmation, open an alert in the handler (`contract vocab confirm`).
+In tests, `tap "item-Milk-delete"` presses the generated button. Its test
+identifier is the row's `testId` followed by `-delete`.
 
 ```contract
 component App
@@ -528,44 +527,35 @@ component App
   finger and the one action runs when it lifts past 64 points, with no button revealed
   (a message's swipe to reply; `contract vocab swipeleft`). A row that shows Delete is
   `delete=`.
-- Other actions than Delete (Pin, Flag, a leading action, several) are the long form: a
-  horizontal snap `scroll` laid out as a row (`display="flex"`), naming its content
-  (`swipeContent`) and its actions (`swipeTrailing`, `swipeLeading`: buttons' `id`s, inside
-  the scroll after the content), each button with a `press` and a name. Or put them in the
-  long-press menu (`contract vocab menu`). A Delete that the platform draws is `delete=`,
-  not the long form; the long form is for a Delete you paint (below) or word otherwise, a
-  handler that reads the press's event (`delete=` passes none), or a scroll you drive.
+
+On iOS and macOS, name the actions on each edge of a horizontal snap
+scroll. Give the content and each button a distinct literal `id` inside
+the row. You can reuse those names in the next row. Each group lists
+the outermost button first. The edges follow the row's writing direction.
 
 ```contract
-component App
-  state items = ["Milk", "Eggs"]
-  state pinned = ""
-  action pin(item: string)
-    pinned = item
-  view
-    list listStyle="inset-grouped" flex=1
-      section
-        for i in items key=i
-          scroll swipeContent="row" swipeTrailing="pin" display="flex" padding-right=0
-            overflow-x="scroll" overflow-y="hidden" scrollbar-width="none" scroll-snap-type="x mandatory"
-            row id="row" width="100%" flex-shrink=0 scroll-snap-align="start" padding-right=16
-              box-sizing="border-box"
-              text i
-            button id="pin" press=pin(i) aria-label="Pin" flex-shrink=0
-              scroll-snap-align="start"
-              image "symbol:pin"
+component App:
+  state result = "Word"
+  action choose(name: string):
+    result = name
+  view:
+    list listStyle="inset-grouped" flex=1:
+      section:
+        scroll swipeContent="row"
+          swipeLeading=SwipeActions(ids=["pin"], allowsFullSwipe=true)
+          swipeTrailing=SwipeActions(ids=["reset", "delete"], allowsFullSwipe=false)
+          row id="row" width="100%" flex-shrink=0 scroll-snap-align="start":
+            text result
+          button "Pin" id="pin" press=choose("Pinned") flex-shrink=0
+          button "Reset" id="reset" press=choose("Reset") flex-shrink=0
+          button "Delete" id="delete" press=choose("Deleted") flex-shrink=0
 ```
 
-- An action is UIKit's grey unless you colour it: `accent-color` on its button (Flag's
-  `-exact-system-orange`, Archive's `-exact-system-indigo`; `destructive=true` is red). Its
-  visible text is the label UIKit draws under the glyph: `image` then `text "Flag"` shows
-  both, as Mail does; an image with only `aria-label` shows no label.
-- UIKit draws its swipe actions itself (rounded on iOS 26 and later), whatever you paint.
-  To keep painted actions (flush 76-point rectangles of your own colours), write
-  `appearance="none"` on every control the row names: on iOS the row then swipes by its own
-  scroll, as on the web, and keeps the swipe's behaviours: one row open at a time, a full
-  swipe (past half the row) presses the outermost action, and VoiceOver reads each action as
-  a custom action of the row's content.
+A full swipe on the leading edge presses Pin. A swipe on the trailing
+edge reveals both buttons and waits for a choice. Omitting `allowsFullSwipe`
+also waits for a choice. A string such as `swipeTrailing="reset delete"`
+keeps its reveal-only behavior. VoiceOver offers each enabled button as a
+custom action on the content.
 
 More: docs/recipes/list-rows.md (search, filter, the long-press menu)
 

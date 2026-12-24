@@ -19,7 +19,7 @@ Write `app.json` and `app.contract` in a new directory:
 
 After each page, run `exact check web` and fix every error. For an example of an error, find its ID's prefix, such as `type-`, in https://exact.expo.dev/docs/reference/compiler-diagnostics.md. On macOS or Linux, add a test to `app.test.contract` that opens the page at its own path (for example, `at "/about"`) and checks its heading, then run `exact test`.
 
-At the end, run `exact fmt --canonical` (and `exact verify` on macOS or Linux), then `exact --static-web build . --out dist`. Use a new output directory for each build. Confirm that each page's HTML in `dist` holds its text, title and description. Report what each command printed, and show me the files to open and edit.
+At the end, run `exact fmt --canonical` (and `exact verify` on macOS or Linux), then `exact --static-web build . --out dist`. To rebuild after you edit the app, run the same build command again. Do not add, change or remove files in `dist`, or the build can refuse. Confirm that each page's HTML in `dist` holds its text, title and description. Report what each command printed, and show me the files to open and edit.
 ```
 
 ## Start with one page
@@ -44,7 +44,7 @@ component App:
     text "Welcome"
 ```
 
-Run `exact --static-web build . --out dist` beside `app.json` and `app.contract`. Use a new output directory. After the build succeeds, open `dist/index.html`. While you edit, `exact dev web` serves a development build on loopback HTTP, opens it in your browser and rebuilds after each saved change. To open it from another device on a trusted private IPv4 network, run `exact dev web --lan` and replace `127.0.0.1` in the printed URL with this computer's LAN IPv4 address.
+Run `exact --static-web build . --out dist` beside `app.json` and `app.contract`. `dist` must not exist before the first build. After the build succeeds, open `dist/index.html`. Run the same command again after an edit to replace `dist`. Do not add, change or remove files there, or the build can refuse. While you edit, `exact dev web` serves a development build on loopback HTTP, opens it in your browser and rebuilds after each saved change. To open it from another device on a trusted private IPv4 network, run `exact dev web --lan` and replace `127.0.0.1` in the printed URL with this computer's LAN IPv4 address.
 
 ## Add pages
 

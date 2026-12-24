@@ -49,6 +49,23 @@ the corresponding target. Press Read to see the result. A missing implementation
 is a build error. Check `failed(answer)` to display a refused request.
 The mutation's `then` action runs on a successful reply.
 
+On a Mac with Xcode, run `exact dev ios` to try the example in Simulator.
+Change “Read” to “Read again” and save. Exact reuses the executable,
+reinstalls the bundle and relaunches the app. Press Read again to see
+“ready”. Edit the return value in `modules/meter/ios/Meter.swift` and
+save. Exact names the file and links a new executable.
+
+Reuse lasts for one run of `exact dev` and covers plain Swift providers,
+including shared Apple sources. If the app also links a provider from the
+toolchain, a Swift package, a framework or a resource bundle, Exact links
+again on every save. Check the [simulator build plan](#build-for-a-phone)
+if a feature prevents linking.
+
+The installed CLI uses the simulator SDK pinned by the toolchain.
+If you built the CLI from source, keep Git and the Exact checkout available.
+Each invocation prepares the SDK from that checkout, including `--once`.
+Keep `exact dev ios` open to share that work across saves.
+
 Use lowercase words separated by hyphens for the slug.
 Keep the directory under the app root. Provider files must be regular files.
 
@@ -682,6 +699,38 @@ Only requested declarations enter the app. A module’s own manifest
 cannot approve a library or add components. Its only allowed query is
 the `android.intent.action.TTS_SERVICE` intent.
 
+For a provider, copy its authority, export and enablement settings,
+permissions, metadata and intent filters. Keep `${applicationId}` in
+authorities and callback hosts so a package override also changes them.
+It can stand alone or precede a suffix such as `.sync`. Each provider
+needs a distinct authority after substitution.
+Copy `android:supportsRtl="true"` on the application if the library requests it.
+
+```xml
+<application>
+  <provider android:name="example.SyncProvider"
+            android:authorities="${applicationId}.sync"
+            android:exported="false">
+    <meta-data android:name="example.mode" android:value="local"/>
+  </provider>
+</application>
+```
+
+An enabled, exported provider needs an explicit permission. Receivers and
+activity aliases also need a permission. Approve the alias target as an
+activity. An exported activity must have an intent filter. Copy its actions,
+categories and any scheme and host pairs. If the activity declares a theme,
+copy the full reference, such as `@style/Auth` or
+`@android:style/Theme.Translucent.NoTitleBar`. Keep library callback schemes
+out of the app’s `protocol_handlers` so each link has one recipient.
+
+Use literal metadata values under `androidx.startup.InitializationProvider`.
+The value `androidx.startup` identifies an initializer by its class name.
+Providers, receivers and initializers need a public no-argument constructor.
+To omit Profile Installer, remove its provider contribution and receiver with
+`tools:selector="androidx.profileinstaller"`. Remove the provider from
+`androidx.startup` only if no other selected library still declares it.
+
 A removal must match one declaration. Copies of the same AAR count once.
 Use the library manifest’s package as `tools:selector` to distinguish
 libraries. Omit the selector for a unique match in an AAR without a
@@ -698,8 +747,8 @@ operation.
 Run `exact check android` or `exact build android --plan` to check selected
 module manifests and adjacent AARs. Neither runs Gradle. A full build also
 checks the libraries Gradle produces and resolves any remaining removals.
-Choose libraries without exported components, providers, native shared
-objects, embedded assets, consumer shrinker rules or Prefab files.
+Choose libraries without native shared objects, embedded assets, consumer
+shrinker rules or Prefab files.
 
 ### Lock a Gradle library
 
@@ -1102,8 +1151,10 @@ the framework when the query or its dependencies change.
 ## Build for a phone
 
 Start with the toolchain pinned by the app. Use Xcode on a Mac for iOS
-modules or the Android SDK, NDK, Kotlin and JDK 17 for Android. The first
-build fetches the matching platform part. Later builds reuse verified files.
+modules or the Android SDK, NDK, Kotlin and JDK 17 for Android. On macOS
+and Linux, Android builds also need `python3` and `zip` on your `PATH`.
+Run `exact setup --check` to check these Android tools. The first build
+fetches the matching platform part. Later builds reuse verified files.
 
 ```sh
 exact build ios --profile app-drop --unsigned
@@ -2050,6 +2101,50 @@ modal GTK dialog, `WriteText` for `clipboard.write` or `RequestCamera` for
 granted, the module's view calls `events.camera(mode, receive)` to stream
 frames or scan barcodes. A second presentation while one is pending returns
 a busy error.
+
+### Bring a call transport to iOS
+
+If your Swift provider handles calls while the app is running, declare
+both requirements in its `module.contract`. For example, a calling app
+can expose a button to start a call.
+
+```text
+module:
+  requires media.microphone
+  requires device.calls
+  present start() -> bool
+```
+
+Approve both capabilities in `app.json`. Put the microphone explanation
+in `apple.permissions`. Use the bare grant names in both files.
+
+```json
+{
+  "packages": ["local/transport"],
+  "grants": ["media.microphone", "device.calls"],
+  "apple": {
+    "permissions": {
+      "NSMicrophoneUsageDescription": "Let the other caller hear you."
+    }
+  }
+}
+```
+
+Use the provider in the app and run `exact check ios`. Rebuild the binary.
+Exact adds `audio` and `voip` to
+[`UIBackgroundModes`](https://developer.apple.com/documentation/bundleresources/information-property-list/uibackgroundmodes).
+Leave both out of `host.ios.backgroundModes`. The transport already supplies
+both modes. Microphone access alone adds neither.
+
+Keep call handling in one provider. It owns microphone authorization, audio
+and call teardown. UIKit video, the `@exact/media` recorder and a separate
+provider that requires both `speech.recognize` and `media.microphone` can
+replace the call's audio session. Exact refuses to link them alongside the
+transport. This includes the installed `local/speech` provider.
+
+This grant adds no launch code. A stopped app still needs
+[PushKit registration at launch](https://developer.apple.com/documentation/pushkit/pkpushregistry)
+and a host that reports the call to CallKit. Exact 3 refuses `device.calls-push`.
 
 ### Continue audio playback on iOS
 

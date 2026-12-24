@@ -133,7 +133,7 @@ In `my-app`, build a static copy of Hello.
 exact --static-web build . --out hello-site
 ```
 
-Open `hello-site/index.html` in your browser. You should see **Hello world**. Choose a new output directory each time you run a static build.
+Open `hello-site/index.html` in your browser. You should see **Hello world**. After you edit the app, run the same command again to replace the site.
 
 ## Run the app
 

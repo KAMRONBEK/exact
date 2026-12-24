@@ -831,7 +831,10 @@ pub fn reports(plan: &Plan) -> bool {
         || plan.handlers.iter().any(|handler| {
             matches!(
                 handler.event,
-                EventKind::Scroll | EventKind::Scrollend | EventKind::Scrolldragstart
+                EventKind::Scroll
+                    | EventKind::Scrollend
+                    | EventKind::Scrolldragstart
+                    | EventKind::Intersect
             )
         })
 }
@@ -895,7 +898,9 @@ pub fn image_roots(symbols: &str) -> crate::Result<Vec<&'static str>> {
 /// (LLP 1172.023.000 R11). The scene can also infer the link role from
 /// href without a role binding.
 pub fn accessibility(plan: &Plan) -> bool {
-    hrefs(plan) || accessibility_rows(plan, None)
+    hrefs(plan)
+        || accessibility_rows(plan, None)
+        || exact_core_plan::presentation::has_swipe_groups(plan)
 }
 
 pub fn landmarks(plan: &Plan) -> bool {

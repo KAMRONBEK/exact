@@ -121,7 +121,9 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         link::check_android_commands(plan, cfg!(exact_field_commands), cfg!(exact_list_reveals))
     {
         error
-    } else if !cfg!(exact_dialogs) && link::plan_uses_dialogs(plan) {
+    } else if !cfg!(exact_dialogs)
+        && (link::plan_uses_dialogs(plan) || link::plan_uses_route_sheets(plan))
+    {
         "Android dialogs require --cfg exact_native --cfg exact_dialogs"
     } else if !cfg!(exact_vectors) && link::plan_uses_vectors(plan) {
         "inline SVG requires --cfg exact_vectors on Android"
@@ -135,6 +137,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android progressive-blur requires --cfg exact_native --cfg exact_backdrop_blur"
     } else if !(native && cfg!(exact_hrefs)) && link::plan_uses_hrefs(plan) {
         "Android external links require --cfg exact_native --cfg exact_hrefs"
+    } else if !(native && cfg!(exact_composition)) && link::plan_uses_composition_end(plan) {
+        "Rebuild the Android host with compositionend or use submit on a single-line input."
     } else if !(native && cfg!(exact_field_sizing)) && link::plan_uses_growing_textarea(plan) {
         "Android field-sizing=\"content\" requires --cfg exact_native --cfg exact_field_sizing"
     } else if cfg!(debug_assertions)
@@ -184,7 +188,7 @@ fn from_plan(
     let mut engine = CoreEngine::product(input.clone(), session_id, host, LINKS)?;
     #[cfg(not(exact_core_product))]
     let mut engine = {
-        let mut links = exact_core_link::dynamic(host.column)
+        let mut links = exact_core_link::ANDROID_STYLES
             .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
             .with_wakelock(cfg!(exact_wakelock));
         #[cfg(exact_local_calls)]

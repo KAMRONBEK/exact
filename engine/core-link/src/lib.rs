@@ -44,7 +44,7 @@ pub use native::{
     emit_uikit_development, enable_plan_updates, length_refusals, linked_styles, paint_refusal,
     refused_filter, uikit_filter_repair, uikit_paint_repair, unlinked_uikit_paint, AppkitGaps,
     IosArchive, PaintGap, PresenterRefusal, PresenterRefusal as AndroidPresenterRefusal,
-    ProductGaps, COMPUTED, FILTER_VALUE, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
+    ProductGaps, ANDROID_STYLES, COMPUTED, FILTER_VALUE, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
 };
 use native::{emit_for, NativeTarget};
 mod post_stream;
@@ -506,8 +506,6 @@ fn link_product<const EMIT: bool>(
     Ok((out, uses_data, property_mask))
 }
 
-const ANDROID_STYLES: Links = dynamic(StyleColumn::Web);
-
 fn style_entries<const EMIT: bool>(
     p: &Plan,
     used_overflows: &[bool],
@@ -739,6 +737,7 @@ fn style_entries<const EMIT: bool>(
                         (F::AccentColor, V::Pair(p)) => {
                             format!("accent_color(exact_core_plan::paint::ScopeColor::Pair({p:?}))")
                         }
+                        (F::CaretColor, V::Role(role)) => format!("caret_role({role})"),
                         (F::CaretColor, V::None) => "caret_color(None)".into(),
                         (F::CaretColor, V::Pair(p)) => format!("caret_color(Some({p:?}))"),
                         (F::GlassTint, V::Pair(p)) => format!("glass_tint({p:?})"),
@@ -926,19 +925,15 @@ fn style_entries<const EMIT: bool>(
                     open_numbers = true;
                     record(index, "open number", None)?;
                 }
-                if id == StyleId::TextColor
-                    || matches!(
-                        field,
-                        Some(
-                            F::Background | F::PressBackgroundColor | F::CaretColor | F::Border(_)
-                        )
-                    )
-                    || host == AdmissionHost::AndroidCanvas
-                        && matches!(field, Some(F::Fill | F::Stroke))
-                {
+                let srgb = native::uses_open_srgb(host, id, field);
+                if srgb {
                     open_srgb = true;
                     record(index, "open sRGB", None)?;
-                    style::open_roles(p, &b, parse_fn, &mut arm)?;
+                }
+                let android = host == AdmissionHost::AndroidCanvas;
+                if srgb || android && matches!(field, Some(F::AccentColor | F::GlassTint | F::Tint))
+                {
+                    style::open_roles(p, &b, parse_fn, &mut arm, android)?;
                 }
                 if native::supports_open_paint(host, id, field) {
                     // Identical alternatives also reach the open reader. Resolve border

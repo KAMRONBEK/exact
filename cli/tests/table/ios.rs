@@ -196,12 +196,14 @@ fn ios_locates_unsupported_overloads_styles_and_events_beside_an_account_filter(
     let source = account_filter()
         .replace(
             "column:",
-            r#"column id="status" intersect=signIn:
+            r#"column id="status" resize=measure:
       input id="query" value=query input=typeTitle aria-label="Colors" caret-color="AccentColor""#,
         )
         .replace(
             "  action signIn:",
-            r#"  action typeTitle(v: string):
+            r#"  action measure(w: number, h: number):
+    query = `${w}x${h}`
+  action typeTitle(v: string):
     query = v
   action signIn:
     openURL("https://example.com/")
@@ -231,7 +233,7 @@ fn ios_locates_unsupported_overloads_styles_and_events_beside_an_account_filter(
             ("command.setSelectionRange.direction", "setSelectionRange"),
             ("style-binding.computed", "filter"),
             ("style.caret_color", "caret-color"),
-            ("handlers.event.intersect", "intersect"),
+            ("handlers.event.resize", "resize"),
         ] {
             let found = findings
                 .iter()
@@ -645,7 +647,7 @@ fn two_finger_world_refusal_points_to_the_undeclared_entry() {
 }
 
 #[test]
-fn intersect_refusal_points_to_an_admitted_list_edge() {
+fn ios_accepts_intersection_list_edges_and_offsets() {
     let source = r#"component App:
   state count = 10
   action loadMore:
@@ -667,14 +669,7 @@ fn intersect_refusal_points_to_an_admitted_list_edge() {
     );
     assert_eq!(web.exit_code, 0, "{:?}", web.findings);
     let (ios, _) = run("exact check ios", &[("app.contract", source.as_bytes())]);
-    let key = "handlers.event.intersect";
-    assert_eq!(ios.exit_code, 1);
-    assert_eq!(finding_sites(&ios, key), [("app.contract", 8)]);
-    let error = finding(&ios, key).unwrap();
-    let hint = error.expected.as_deref().expect("intersect repair");
-    for term in ["`reachend=`", "`list virtualized=true`", "`scroll=`"] {
-        assert!(hint.contains(term), "{error:?}");
-    }
+    assert_eq!(ios.exit_code, 0, "{:?}", ios.findings);
     let fixed = source
         .replace(" intersect=loadMore", "")
         .replace("list virtualized", "list reachend=loadMore virtualized");
@@ -1263,17 +1258,82 @@ component App:",
         for n in notes:
           text n.title
 ";
-    let (out, _) = run(
-        "exact check macos",
-        &[files[0], ("app.contract", collection.as_bytes())],
+    let mut world: serde_json::Value = serde_json::from_slice(manifest).unwrap();
+    world["worlds"] = serde_json::json!({"world":"exact-game-plant-life"});
+    let world = world.to_string();
+    let canvas = format!(
+        "{}      canvas surface=world() width=40 height=32\n",
+        String::from_utf8_lossy(entry)
     );
-    assert!(
-        out.findings
+    fn refuse(command: &str, inputs: super::Files<'_>, reason: &str) {
+        let (out, _) = run(command, inputs);
+        let mut errors = out
+            .findings
             .iter()
-            .any(|f| f.message.contains("openBrowser") && f.message.contains("collections")),
-        "{:?}",
-        out.findings
-    );
+            .filter(|d| d.message.contains("openBrowser"));
+        let error = errors
+            .next()
+            .unwrap_or_else(|| panic!("{command}: {:?}", out.findings));
+        assert!(
+            error.message.contains(reason) && errors.next().is_none(),
+            "{command}: {:?}",
+            out.findings
+        );
+        assert_ne!(out.exit_code, 0);
+    }
+    for host in ["android", "ios", "macos"] {
+        for command in [
+            format!("exact check {host}"),
+            format!("exact build {host} --plan"),
+        ] {
+            refuse(
+                &command,
+                &[files[0], ("app.contract", collection.as_bytes())],
+                "collections",
+            );
+            if host == "android" {
+                refuse(&format!("{command} --host-pack stage"), &files, "host pack");
+            } else {
+                refuse(
+                    &command,
+                    &[
+                        ("app.json", world.as_bytes()),
+                        ("app.contract", canvas.as_bytes()),
+                    ],
+                    "worlds",
+                );
+            }
+        }
+    }
+    let bare = String::from_utf8_lossy(entry).replace("send reader = ", "");
+    let invalid = [files[0], ("app.contract", bare.as_bytes())];
+    for command in [
+        "exact build macos --dmg",
+        "exact build android --host-pack stage --sdk simulator",
+        "exact build android --host-pack stage --release --plan",
+        "exact build ios --profile play",
+        "exact build ios --store-input bad",
+    ] {
+        let (out, _) = run(command, &invalid);
+        assert_eq!(out.exit_code, 2, "{command}: {:?}", out.findings);
+    }
+    let (out, _) = run("exact check web", &invalid);
+    assert!(finding(&out, "[contract-module-kind]")
+        .unwrap()
+        .message
+        .contains("send"));
+
+    for text in ["missingName", "\"Ready\""] {
+        let source = format!("component App:\n  view:\n    text {text}\n");
+        let unused = [files[0], ("app.contract", source.as_bytes())];
+        let (out, _) = run("exact build ios --sdk device", &unused);
+        assert_eq!(out.findings[0].id, "build.signing-unavailable");
+        if !cfg!(windows) {
+            let (out, _) = run("exact build android --host-pack stage", &unused);
+            assert_eq!(out.exit_code, 2, "{:?}", out.findings);
+            assert!(out.findings[0].message.contains("Windows"));
+        }
+    }
 }
 
 #[test]
@@ -1287,12 +1347,9 @@ fn compositionend_requires_an_editor_with_a_commit_signal() {
                 ("app.json", include_bytes!("../../../apps/hello/app.json")),
             ],
         );
-        assert_eq!(
-            report.exit_code,
-            if host == "ios" { 0 } else { 1 },
-            "{host} {report:?}"
-        );
-        if host != "ios" {
+        let admitted = matches!(host, "ios" | "macos" | "web" | "android");
+        assert_eq!(report.exit_code, i32::from(!admitted), "{host} {report:?}");
+        if !admitted {
             assert!(
                 report
                     .findings

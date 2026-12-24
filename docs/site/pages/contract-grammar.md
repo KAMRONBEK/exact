@@ -1303,7 +1303,7 @@ These events end a drag that resizes or moves an element:
 | `reachstart`, `reachend` | A virtualized `list` with one `for` | | | All five |
 | `refresh` | `scroll`, `list` | | | Web, iOS, macOS, Linux |
 | `resize` | Any element | `width: number`, `height: number` | `DOMRectReadOnly` | Web, macOS |
-| `intersect` | Any element | | `IntersectionObserverEntry` | macOS. The web accepts it in a row of a virtualized `list`. |
+| `intersect` | Any element | | `IntersectionObserverEntry` | macOS, standalone iOS. On the web, use a virtualized `list` row or a marker with `intersect-margin`. |
 | `keyboardgeometrychange` | The root `main` | | `KeyboardGeometryEvent` | iOS, macOS, Android, Linux |
 
 ### Drag, drop and reorder

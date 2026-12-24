@@ -293,7 +293,7 @@ fn a_keyed_row_can_share_the_document_with_component_labels() {
     let duplicate = source.replace("[\"other\"]", "[\"front\"]");
     let (_temp, mut request) = crate::regressions_tests::fixture(&duplicate);
     request.development = false;
-    crate::regressions_tests::refused(&request, "matches 2 elements");
+    crate::regressions_tests::refused(&request, "declared more than once");
 }
 
 #[test]

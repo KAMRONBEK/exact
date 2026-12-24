@@ -10,9 +10,8 @@ use crate::ast::vnext::{EnumMatchArm, MatchPattern, OutcomeSubject, ViewMatchArm
 use crate::{Attr, Expr, File, Node, Span, SyntaxError};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Expand any non-compiled `Node::Use` inside compiled component bodies (e.g., an inline
-/// conditional `<svg>` icon like `Icon` inside `ErrorState`) while preserving nested uses of
-/// other compiled components and `Node::Children` (`slot`) yields untouched.
+/// Expand calls excluded by the site filter even if another call shares the target.
+/// A body with a slot must keep its yields for the caller.
 #[inline(never)]
 pub(super) fn inline_non_compiled_body_uses(
     called: &mut File,
@@ -24,13 +23,31 @@ pub(super) fn inline_non_compiled_body_uses(
     let mut instances = BTreeMap::new();
     // Expand each body as the root without injecting the app's router slot.
     let routes = called.routes.take();
+    let needs_expansion = |view: &[Node]| {
+        let mut expand = false;
+        let mut pending = vec![(view, false)];
+        while let Some((nodes, popover)) = pending.pop() {
+            for node in nodes {
+                let child_popover = match node {
+                    Node::Children { .. } | Node::Slot { .. } => return false,
+                    Node::Element { attrs, .. } => is_popover(attrs),
+                    Node::Use { name, span, .. } => {
+                        expand |= !compiled.contains(name)
+                            || sites.is_some_and(|keep| !keep(name, *span, popover));
+                        popover
+                    }
+                    _ => popover,
+                };
+                for list in node.child_lists().filter(|list| !list.is_empty()) {
+                    pending.push((list, child_popover));
+                }
+            }
+        }
+        expand
+    };
     for idx in 1..called.components.len() {
         let c = &called.components[idx];
-        if !compiled.contains(&c.name)
-            || Node::walk(&c.view).any(|n| matches!(n, Node::Children { .. } | Node::Slot { .. }))
-            || !Node::walk(&c.view)
-                .any(|n| matches!(n, Node::Use { name, .. } if !compiled.contains(name)))
-        {
+        if !compiled.contains(&c.name) || !needs_expansion(&c.view) {
             continue;
         }
         let body = c.clone();

@@ -627,6 +627,10 @@ pub(super) fn compile_and_link(
     let per_app = ordinary_resident.is_none();
     if per_app {
         for (enabled, flag) in [
+            (
+                ctx.own.config.geometry_observers,
+                &["-Xcc", "-DEXACT_GEOMETRY_OBSERVERS"][..],
+            ),
             (hooks.images, SWIFT_IMAGES),
             (hooks.vectors, SWIFT_VECTORS),
             (hooks.native_hints, SWIFT_NATIVE_HINTS),
@@ -1161,6 +1165,7 @@ fn link_and_finalize(
         };
     }
     check_hosts! {
+        ctx.own.config.geometry_observers, "intersect", "GeometryObservers.swift" => ["GeometryObservers"];
         ctx.manifest.json.get("share_target").is_some(), "share_target", "Inbox.swift and Receive.swift" => ["ShareInbox", "receiveSharedText"];
         ctx.manifest.frame_health_core(), "frame_health", "FrameHealth.swift" => ["FrameHealthTap", "UIUpdateLink"];
         hooks.select_control, "<select>", "Select.swift" => ["SceneSelect"];

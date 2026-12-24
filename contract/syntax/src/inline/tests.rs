@@ -10,6 +10,47 @@ use std::collections::BTreeMap;
 const NAMES: [&str; 4] = ["a", "b", "o", "p"];
 
 #[test]
+fn shared_bodies_inline_calls_outside_the_retained_context() {
+    use crate::Node;
+    let file = crate::parse(
+        r#"component App
+  view
+    Card()
+component Card
+  view
+    column
+      Label()
+      column popover="auto"
+        Label()
+component Label
+  view
+    text "Label"
+"#,
+    )
+    .unwrap();
+    let compiled = ["Card".into(), "Label".into()].into();
+    for retained in [None, Some(false), Some(true)] {
+        let keep = |name: &str, _, popover| name == "Card" || retained == Some(popover);
+        let (_, bodies, errors) = super::expand_selective_sites(
+            &file,
+            &compiled,
+            Some(&keep),
+            false,
+            &Default::default(),
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        let calls: Vec<_> = Node::walk(&bodies[1].view)
+            .filter_map(|node| match node {
+                Node::Use { name, .. } if name == "Label" => Some(true),
+                Node::Element { tag, .. } if tag == "text" => Some(false),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(calls, [retained == Some(false), retained == Some(true)]);
+    }
+}
+
+#[test]
 fn a_repeated_computed_prop_is_evaluated_once_per_binding() {
     let evaluations = range_calls(
         r#"component App

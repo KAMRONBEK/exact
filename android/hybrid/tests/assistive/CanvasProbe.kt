@@ -248,62 +248,20 @@ class CanvasProbe : Instrumentation() {
         checkNotNull(result).getOrThrow()
     }
 
-    private fun checkStatusBars() {
-        val activity = startActivitySync(
-            Intent(targetContext, Activity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
-        val scene = SceneState()
-        val root = SceneNode(1).apply {
-            width = 100f
-            height = 100f
-        }
-        scene.nodes[1] = root
-        scene.roots = intArrayOf(1)
-        scene.entries.add(SceneEntry(1, 1, 0, 0f, 0f, 0, 0, 0, 0, true, false, false, isBackTop = true))
-        val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-        lateinit var view: ExactCanvasView
-        fun frame(label: String, change: () -> Unit) {
-            val drawn = CountDownLatch(1)
-            onMain {
-                change()
-                view.viewTreeObserver.registerFrameCommitCallback { drawn.countDown() }
-            }
-            check(drawn.await(5, TimeUnit.SECONDS)) { "Missing status frame after $label" }
-        }
-        fun darkIcons() = activity.window.insetsController!!.systemBarsAppearance and mask != 0
-        try {
-            frame("launch") {
-                val window = android.app.Dialog(activity).window!!
-                window.applyEdgeToEdge(Color.WHITE)
-                val controller = window.insetsController!!
-                controller.setSystemBarsAppearance(0, mask)
-                window.applySystemBarAppearance(false)
-                check(controller.systemBarsAppearance and mask != 0) { "Missing light theme before attachment" }
-                view = probeCanvas(activity, scene)
-                // A video suppresses the preview, but Back still owns the icons.
-                view.videoAncestorCheck = { true }
-                activity.setContentView(view)
-            }
-            for (end in listOf("cancel", "unregister", "pause")) {
-                var wasDark = false
-                frame("Back start") {
-                    wasDark = darkIcons()
-                    view.onPredictiveBackStarted(0, 100f, false)
-                    scene.readStatus(root, ByteBuffer.wrap(byteArrayOf(if (wasDark) 0x41 else 0x40)))
-                    view.invalidate()
-                }
-                frame(end) {
-                    check(darkIcons() == wasDark) { "Changed icons while holding Back before $end" }
-                    when (end) {
-                        "cancel" -> view.onPredictiveBackCancelled()
-                        "unregister" -> view.onPredictiveBackCallbackUnregistered()
-                        else -> view.cancelPredictiveBackImmediate(clearGestureFence = true)
-                    }
-                }
-                onMain { check(darkIcons() != wasDark) { "Stale icons after $end" } }
-            }
-        } finally {
-            onMain { activity.finish() }
+    internal fun checkThemeBars(window: android.view.Window, attached: Boolean) {
+        check(window.decorView.isAttachedToWindow == attached)
+        val status = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+        val navigation = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        val both = status or navigation
+        val controller = checkNotNull(window.insetsController)
+        for (dark in listOf(false, true)) {
+            controller.setSystemBarsAppearance(if (dark) both else 0, both)
+            window.applySystemBarAppearance(dark)
+            val expected = if (attached) {
+                if (dark) status else navigation
+            } else if (dark) 0 else both
+            val actual = controller.systemBarsAppearance and both
+            check(actual == expected) { "Bar flags $actual, expected $expected for dark=$dark attached=$attached" }
         }
     }
 
@@ -408,6 +366,7 @@ class CanvasProbe : Instrumentation() {
                 }
             }
             checkGlassPixels(activity)
+            checkInk(activity)
         } finally {
             onMain { activity.finish() }
         }
@@ -755,8 +714,23 @@ private fun checkBoxClips(context: Context) {
     check(light() == true) // The rounded corner clips the whole badge.
     badge.x = 28f
     check(light() == false)
+    val tail = ByteBuffer.allocate(37).putInt(0x45585446)
+        .put(1).putInt(0).putInt(1).putInt(badge.id)
+        .putFloat(0f).putFloat(24f).putFloat(0f).putFloat(0f).putFloat(0f)
+    tail.flip()
+    check(scene.transforms.applyTail(tail, scene))
+    check(light() == true) { "Translated badge still controls the status bar" }
+    scene.transforms.clear()
+
+    view.offsetTopAndBottom(px(16))
+    check(light() == false) { "Missed the first safe pixel" }
+    badge.y = 2f
+    check(light() == true) { "Counted the status inset twice" }
+    view.offsetTopAndBottom(-px(16))
+    check(light() == false)
+    badge.y = 0f
     root.flags = FLAG_SCROLLS
-    // Supply only the height sample normally delivered by the native gesture engine.
+    // Supply the samples normally delivered by the native gesture engine.
     fun field(owner: Any, name: String) =
         owner.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(owner)
     val gestures = checkNotNull(field(view, "gestures"))
@@ -770,6 +744,12 @@ private fun checkBoxClips(context: Context) {
         check(light() == (if (id == root.id) null else true)) { "Ignored height override on $id" }
         heights.clear()
     }
+    @Suppress("UNCHECKED_CAST")
+    val photos = field(gestures, "photos") as MutableMap<Int, Int>
+    photos[badge.id] = 99
+    samples[99] = GestureController.TransformState().apply { ty = 24f }
+    check(light() == true) { "Dragged badge still controls the status bar" }
+    photos.clear()
     samples.clear()
     root.scrollY = 12f
     check(light() == true)
@@ -810,14 +790,20 @@ private fun checkBoxClips(context: Context) {
     expectPixel(214, 10, Color.RED)
     expectPixel(220, 4, Color.TRANSPARENT)
 
-    // The caster is beyond the usual 64 dp scroll margin. Its shadow is in the viewport.
     scene.removeShadow(root)
     root.radiusTL = 0f
     root.radiusTR = 0f
     root.children = intArrayOf(badge.id)
+    root.clipEnabled = false
+    root.opacity = 0.5f
+    drawShadow(0f, x = 40f, y = 28f, box = badge)
+    check(scene.shadowBranch(root)) { "A bounded layer would clip the child shadow" }
+    check(shadowAlpha() in 127..128) { "Translucent parent clipped the child shadow" }
+    root.opacity = 1f
     root.flags = FLAG_SCROLLS
     root.scrollY = 0f
     root.contentHeight = 160f
+    // The caster is beyond the usual 64 dp scroll margin. Its shadow is in the viewport.
     badge.y = 140f
     drawShadow(0f, x = 0f, y = -128f, box = badge)
     expectPixel(32, 16, Color.RED)

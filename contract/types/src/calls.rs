@@ -64,8 +64,11 @@ pub(super) fn infer_call(
     scope: &Scope,
     shapes: &Shapes,
 ) -> Result<Ty, TypeError> {
-    if name == contract_syntax::COMPOSITE_KEY {
-        // Written by the parser, never authored: its two fields, made one text.
+    if matches!(
+        name,
+        contract_syntax::COMPOSITE_KEY | contract_syntax::LOCAL_ID_KEY
+    ) {
+        // Compiler-generated key expressions always produce text.
         for arg in args {
             crate::infer(arg, scope, shapes)?;
         }
@@ -129,6 +132,13 @@ pub(super) fn infer_call(
             }
         }
         return Ok(ret.clone());
+    }
+    if name == "localId" {
+        return err(
+            "type-argument",
+            r#"Declare a private target with `derive fieldID = localId("field")`, then use `id=fieldID` and `focus(fieldID)` in that component."#,
+            span,
+        );
     }
     if let Some(f) = Stdlib::from_name(name).filter(|f| lists::is_list_op(*f)) {
         lists::infer_call(f, args, span, scope, shapes)

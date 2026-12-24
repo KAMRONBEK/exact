@@ -166,7 +166,12 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
              @inline(__always) func macMarkdownText(_: NSTextView, _: NSPasteboard) -> String? { nil }\n",
         );
     }
+    if !selected.field || !selected.archive_plan.composition {
+        swift.push_str("struct MacPendingCompletions { @inline(__always) func retry(_ host: SessionView) {} }\n");
+    }
     if selected.field {
+        swift_sources!(swift; selected.archive_plan.composition => [include_str!("../swift/Composition.swift")]
+            else include_str!("../swift/CompositionStub.swift"));
         let area = if selected.markdown_editor {
             "MacMarkdownArea"
         } else {
@@ -199,7 +204,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         swift_sources!(swift; selected.worker_engine && !selected.origin => ["func geometryCanDefer(_ scene: Snapshot) -> Bool { scene.authority != nil }\n"]
             else "func geometryCanDefer(_ scene: Snapshot) -> Bool { false }\n");
     }
-    swift_sources!(swift; observers => [include_str!("../swift/GeometryObservers.swift")]
+    swift_sources!(swift; observers => [include_str!("../swift/GeometryObservers.swift"), include_str!("../../../apple/scene/GeometryObservers.swift")]
         else r#"
 typealias SessionViewBase = NSView
 extension SessionView {
@@ -304,6 +309,7 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
                 companion: false,
                 accessible: false,
                 navigation: !selected.worker_engine && (selected.router || selected.multi_window),
+                back_history: false,
                 live_routes: false,
                 dialog_owner: selected.dialog_sheets && !selected.worker_engine,
                 core_in_app: !selected.worker_engine && selected.multi_window,
@@ -632,6 +638,19 @@ extension MacTextBox {
 struct ScrollPositionWrites {
   @inline(__always) init(_ revision: Revision, _ snapshot: Snapshot) {}
   @inline(__always) func apply(_ host: SessionView, _ revision: Revision, _ touched: Set<UInt32>) {}
+}
+"#);
+    swift_sources!(swift; selected.swipe_actions && selected.scroll => [
+        include_str!("../../../apple/list-placement/SwipeRow.swift"),
+        include_str!("../swift/Swipe.swift")
+    ] else r#"struct MacSwipe {
+  struct Presentation {}
+  @inline(__always) static func needsPlacement(_ view: NSView) -> Bool { false }
+  @inline(__always) func close(_ scroll: NSView) {}
+  @inline(__always) static func applyAccessibility(_ host: SessionView, _ scene: Snapshot, _ ids: [UInt32]) {}
+  @inline(__always) func reset(_ scroll: NSView) {}
+  @inline(__always) func place(_ scroll: NSView) {}
+  @inline(__always) func wheel(_ scroll: NSView, _ event: NSEvent) -> Bool { false }
 }
 "#);
     swift_sources!(swift; selected.snap && selected.scroll => [

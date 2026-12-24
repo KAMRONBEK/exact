@@ -122,6 +122,248 @@ fn a_second_document_binds_its_own_stack_and_tab() {
 }
 
 #[test]
+fn local_actions_can_run_as_turns_on_both_build_routes() {
+    let counter = "state count = 0";
+    let conditional = "action run:\n    if count < 3:\n      count = count + 1";
+    let pair = "action run(a: number, b: number):\n    count = a + b";
+    let record = "action run:\n    p = p with { n: p.n + 1 }";
+    for (state, action, call, value, values) in [
+        (counter, conditional, "run", "count", "[1,2,3,3]"),
+        (counter, pair, "run(1, 2)", "count", "[3]"),
+        ("state p = P(n=0)", record, "run", "p.n", "[1,2]"),
+    ] {
+        let app = format!(
+            r#"type P = {{ n: number }}
+routes nav:
+  home "/" render=build
+  about "/about" render=build
+component App:
+  {state}
+  {action}
+  view:
+    column:
+      button "Run" press={call}
+      text {value}.toString()
+"#
+        );
+        for path in ["/", "/about/"] {
+            component_dom::run(
+                &page(&app, path, false),
+                &format!(
+                    r#"
+const assert = require('node:assert/strict');
+assert.deepEqual(walk(root), ['Run', '0']);
+for (const value of {values}) {{
+    buttons(root)[0].onclick(ev());
+    assert.deepEqual(walk(root), ['Run', String(value)]);
+}}
+"#
+                ),
+            );
+        }
+    }
+}
+
+const MIXED: &str = r#"routes nav:
+  home "/" render=build
+  counter "/counter" render=build
+  about "/about" render=build
+component App:
+  state count = 0
+  action run:
+    if count < 3:
+      count = count + 1
+  action add:
+    count = count + 1
+  view:
+    column:
+      if top(nav).name == "home":
+        button "Run" press=run
+        text count.toString()
+      elif top(nav).name == "counter":
+        button "Add" press=add
+        text count.toString()
+      else:
+        text "About"
+"#;
+
+#[test]
+fn a_local_turn_only_ships_on_the_route_that_needs_it() {
+    component_dom::run(
+        &page(MIXED, "/", false),
+        r#"
+buttons(root)[0].onclick(ev());
+require('node:assert/strict').deepEqual(walk(root), ['Run', '1']);
+"#,
+    );
+    assert!(script(MIXED, "/about/", false).is_empty());
+    let simple = MIXED.replace("if count < 3:\n      ", "");
+    assert_eq!(
+        script(MIXED, "/counter/", false),
+        script(&simple, "/counter/", false)
+    );
+}
+
+fn sibling_read(init: &str, action: &str, label: &str) -> String {
+    let source = MIXED
+        .replace(
+            "  action run:",
+            &format!("  state other = {init}\n  action run:"),
+        )
+        .replace("if count < 3:\n      count = count + 1", action)
+        .replace("      else:", &format!("        text {label}\n      else:"));
+    format!("type P = {{ n: number }}\n{source}")
+}
+
+fn check_fixed_label(app: &str) {
+    let (_temp, mut request) = fixture(app);
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["counter/index.html"]).unwrap();
+    assert!(html.contains(">7<"));
+    assert_eq!(
+        component_dom::extract_scripts(html),
+        script(MIXED, "/counter/", false)
+    );
+}
+
+const RECORD_WRITE: &str = "other = other with { n: other.n + 1 }";
+
+#[test]
+fn a_direct_sibling_keeps_a_record_field_in_markup() {
+    check_fixed_label(&sibling_read("P(n=7)", RECORD_WRITE, "other.n.toString()"));
+}
+
+#[test]
+fn a_direct_sibling_keeps_a_scalar_written_elsewhere_in_markup() {
+    check_fixed_label(&sibling_read(
+        "7",
+        "if other < 9:\n      other = other + 1",
+        "other.toString()",
+    ));
+}
+
+#[test]
+fn a_sibling_can_need_turns_for_its_label() {
+    for (app, before, after) in [
+        (
+            MIXED.replace("      else:", "        text count.toFixed(2)\n      else:"),
+            "0.00",
+            "1.00",
+        ),
+        (
+            sibling_read("P(n=7)", RECORD_WRITE, "(other.n + count).toString()"),
+            "7",
+            "8",
+        ),
+    ] {
+        component_dom::run(
+            &page(&app, "/counter/", false),
+            &format!(
+                r#"
+const assert = require('node:assert/strict');
+assert.deepEqual(walk(root), ['Add', '0', '{before}']);
+buttons(root)[0].onclick(ev());
+assert.deepEqual(walk(root), ['Add', '1', '{after}']);
+"#
+            ),
+        );
+    }
+}
+
+#[test]
+fn direct_siblings_still_refuse_repeated_buttons() {
+    let button = r#"button "Add" press=add"#;
+    let app = MIXED.replace(
+        button,
+        &format!("for i in [1, 2] key=i:\n          {button}"),
+    );
+    let (_temp, mut request) = fixture(&app);
+    request.development = false;
+    let errors = crate::prepare(&request)
+        .err()
+        .expect("two buttons share one site");
+    assert_eq!(errors[0].id, "web.repeated-active-site");
+    let range = errors[0].range.as_ref().unwrap();
+    assert_eq!(&app[range.start..range.end], button);
+}
+
+#[test]
+fn direct_siblings_still_check_route_lengths() {
+    let app = MIXED
+        .replace("about \"/about\"", "auto \"/about\"")
+        .replace("text \"About\"", "box width=top(nav).name");
+    let (_temp, mut request) = fixture(&app);
+    request.development = false;
+    let error = crate::regressions_tests::refused(&request, "finite constant alternatives");
+    let range = error.range.unwrap();
+    assert_eq!(&app[range.start..range.end], "width");
+}
+
+#[test]
+fn an_unreachable_fallback_does_not_block_local_actions() {
+    let app = MIXED
+        .replace("  about \"/about\" render=build\n", "")
+        .replace("press=add", "press=run")
+        .replace("text \"About\"", "button \"Fallback\" press=run");
+    for app in [
+        app.replace("column:", "column:\n      box width=count"),
+        app,
+    ] {
+        let (_temp, mut request) = fixture(&app);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        for (file, label) in [("index.html", "Run"), ("counter/index.html", "Add")] {
+            let html = std::str::from_utf8(&site.files[file]).unwrap();
+            assert!(html.contains(label));
+            assert!(!html.contains(">Fallback<"));
+        }
+    }
+}
+
+#[test]
+fn a_route_name_predicate_keeps_local_actions_on_their_own_page() {
+    let counter = script(MIXED, "/counter/", false);
+    for test in [r#"name.startsWith("ho")"#, r#"name.endsWith("me")"#] {
+        let app = MIXED.replace(r#"name == "home""#, test);
+        assert!(script(&app, "/about/", false).is_empty());
+        assert_eq!(script(&app, "/counter/", false), counter);
+    }
+}
+
+#[test]
+fn a_read_only_sibling_keeps_the_initial_value_in_markup() {
+    let app = MIXED
+        .replace(r#"name == "home""#, r#"name.startsWith("home")"#)
+        .replace(r#"text "About""#, "text count.toString()");
+    let record = format!(
+        "type P = {{ n: number }}\n{}",
+        app.replace("count = 0", "count = P(n=0)")
+            .replace("count < 3", "count.n < 3")
+            .replace("count + 1", "count with { n: count.n + 1 }")
+            .replace("count.toString()", "count.n.toString()")
+    );
+    for app in [app, record] {
+        let (_temp, mut request) = fixture(&app);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["about/index.html"]).unwrap();
+        assert!(html.contains(">0<"));
+        assert!(!html.contains("<script"));
+    }
+}
+
+#[test]
+fn an_unsupported_local_action_identifies_its_button() {
+    let app = MIXED.replacen("count + 1", "sin(count)", 1);
+    let (_temp, mut request) = fixture(&app);
+    request.development = false;
+    let error = crate::regressions_tests::refused(&request, "Sin");
+    let range = error.range.unwrap();
+    assert_eq!(&app[range.start..range.end], r#"button "Run" press=run"#);
+}
+
+#[test]
 fn unused_router_reads_and_moves_do_not_change_a_local_script() {
     let baseline = source("\"visible\"");
     let dead = baseline.replace(

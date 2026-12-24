@@ -153,7 +153,9 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         )),
         "style.transition" if !apple => Some(Metadata),
         #[cfg(any(not(exact_core_product), exact_geometry_observers))]
-        "handlers.event.resize" | "handlers.event.intersect" if !appkit => None,
+        "handlers.event.resize" if !appkit => None,
+        #[cfg(any(not(exact_core_product), exact_geometry_observers))]
+        "handlers.event.intersect" if !appkit && host != crate::AdmissionHost::UIKit => None,
         "handlers.event.toggle" if !appkit => None,
         "command.showPopover" | "command.hidePopover" if !apple => None,
         "style.resize" if !appkit => None,

@@ -168,6 +168,26 @@ fn worker_engine_disqualifies_incompatible_companion_features() {
         ..list()
     };
     assert!(!worker(&hinted));
+    let face = contract::compile(
+        r#"component App:
+  state inside = false
+  action seen(e: IntersectionObserverEntry):
+    inside = e.isIntersecting
+  view:
+    scroll height=200:
+      column intersect=seen
+      button "More" padding=6
+"#,
+    )
+    .unwrap();
+    assert!(!crate::selection::native_hints(&face));
+    assert!(!crate::build::button_metrics::sized(&face));
+    let observes = exact_apple_stamp::classify::unlinked_intersect(&face).is_some();
+    let mut observed = list();
+    assert!(observed.select_native_hints(false, observes));
+    assert!(worker(&observed));
+    assert!(observed.select_native_hints(exact_core_link::plan_uses_button_face(&face), observes));
+    assert!(!worker(&observed));
     assert!(hinted.worker_engine_enabled(std::path::Path::new("."), true, true, false));
     assert!(!worker(&SwiftHooks {
         window_host: true,

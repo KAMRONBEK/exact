@@ -58,6 +58,7 @@ pub fn generate(table: &Value, rust: &mut String, swift: &mut String) {
     if list(&table["tables"]).iter().any(|r| r["feature"] == "admission") {
         enumeration(rust, swift, "ScopeScheme", list(&table["scope_schemes"]));
         enumeration(rust, swift, "ScopeAccent", list(&table["scope_accents"]));
+        enumeration(rust, swift, "ScopeCaret", list(&table["scope_carets"]));
     }
     if let Some(events) = table["native_events"].as_array() {
         let mut events = numbered_events(events).collect::<Vec<_>>();

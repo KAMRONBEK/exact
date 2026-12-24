@@ -15,6 +15,7 @@ use crate::ast::{
 };
 use crate::notfound::{implicit_notfound, implicit_notfound_view};
 use crate::parser::SyntaxError;
+use crate::scope::local_ids;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use use_node::Provided;
@@ -539,6 +540,7 @@ fn expand_once(
         fill: None,
         arms: Vec::new(),
         gates: Vec::new(),
+        slot_keys: Vec::new(),
         row: None,
         row_blocked: false,
         binders: Vec::new(),
@@ -670,6 +672,8 @@ struct Ctx<'a> {
     /// What fills `children` here: `Some` inside a slot view that can render
     /// the supplied nodes, `None` elsewhere.
     fill: Option<Rc<Fill>>,
+    /// Keys of rows in slot receivers, in the receivers' substituted scopes.
+    slot_keys: Vec<Expr>,
     /// The region arms enclosing the current site, outermost first.
     arms: Vec<Owner>,
     /// One gate per enclosing arm, in the same order as `arms`.
@@ -748,6 +752,7 @@ struct RouteVisit {
 /// A slot fill expands at each yield in its caller's scope. Each copy
 /// inherits the arm around that yield, including its state lifetime.
 struct Fill {
+    local_ids: bool,
     nodes: Vec<Node>,
     named: BTreeMap<String, Vec<Node>>,
     subst: BTreeMap<String, Expr>,
@@ -842,6 +847,14 @@ fn inline_fill(
     let mut site = Subst::new(&fill.subst, ctx.records)
         .with_value_only(&fill.value_only)
         .with_resources(&fill.resources);
+    let mut copy;
+    let nodes = if fill.local_ids {
+        copy = nodes.clone();
+        local_ids::qualify_fill(&mut copy, ctx.instances.len(), &ctx.slot_keys);
+        &copy
+    } else {
+        nodes
+    };
     let body = inline_nodes(nodes, &mut site, ctx);
     ctx.provides.truncate(fill.provider_depth);
     ctx.provides.extend(hidden);
@@ -954,7 +967,10 @@ fn inline_nodes(
                 args,
                 children,
                 span,
-            } if ctx.retained(name, *span, ctx.popover_child) && !ctx.lifts_state(children) => {
+            } if ctx.retained(name, *span, ctx.popover_child)
+                && !(Node::has_local_id_calls(children) && ctx.parts_fill(name))
+                && !ctx.lifts_state(children) =>
+            {
                 vnext::inline_compiled_use(name, args, children, *span, subst, ctx, &mut out)
             }
             Node::Use { .. } => {

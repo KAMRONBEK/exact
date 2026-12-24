@@ -58,7 +58,13 @@ extension SessionView {
     guard let s = snapshot, let port: ExactSceneSnapPort = s.row(id, .snapport) else {
       return
     }
-    defer { finishDeleteSwipe(self, scroll, &target.pointee.x) }
+    defer {
+      finishAuthoredSwipe(self, scroll, &target.pointee.x)
+      finishDeleteSwipe(self, scroll, &target.pointee.x)
+      if view?.snapDragOrigin != nil {
+        view?.snapSettle = (scroll.contentOffset, target.pointee)
+      }
+    }
     // UIKit projects from the interrupted destination. A second clamp
     // from the fractional drag origin would consume the previous page twice.
     #if !os(tvOS)
@@ -78,11 +84,9 @@ extension SessionView {
       height: max(0, size.height - inset.top - inset.bottom - credit.top - credit.bottom))
     target.pointee = s.snapAreas.target(
       id, port, target.pointee, range: range, visible: visible, dragOrigin: view?.snapDragOrigin)
-    if view?.snapDragOrigin != nil {
-      view?.snapSettle = (scroll.contentOffset, target.pointee)
-    }
   }
 }
 
+private func finishAuthoredSwipe(_: some UIView, _: UIScrollView, _: inout CGFloat) {}
 private func scrollBorder<T>(_: T?) -> CGFloat { 0 }
 private func finishDeleteSwipe(_: some UIView, _: UIScrollView, _: inout CGFloat) {}

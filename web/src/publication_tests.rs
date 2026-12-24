@@ -5,6 +5,7 @@ fn appending_tab_keys_does_not_double_a_large_document() {
     let script = crate::tab_keys::Script {
         keys: Some(crate::tab_keys::Keys::Tabs),
         menu: false,
+        fieldset: false,
     };
     crate::tab_keys::emit(&mut html, None, script);
     html.extend_from_slice(super::DOCUMENT_END.as_bytes());
@@ -746,6 +747,61 @@ component App:
         assert!(page.contains("@media (pointer: coarse)"));
         assert_eq!(page.contains("body{background-color:"), follows, "{props}");
     }
+}
+
+/// The page can hold both branches of a pointer condition and hide the boxes of one. A component or
+/// a fill at the top of a branch has no box to hide and would show in both.
+#[test]
+fn a_pointer_condition_draws_a_component_in_its_own_branch_only() {
+    for (branch, held, drawn) in [
+        ("text \"Tap\"", true, 2),
+        ("column:\n          Dot()", true, 3),
+        ("column:\n          if true:\n            Dot()", true, 3),
+        ("Dot()", false, 2),
+    ] {
+        let page = crate::expr_tests::build(&format!(
+            r#"type Device = {{ pointer: string }}
+component App:
+  resource device = exactViewport() as shape Device
+  view:
+    column:
+      Dot()
+      Dot()
+      if device.pointer == "coarse":
+        {branch}
+      else:
+        text "Click"
+component Dot:
+  view:
+    text "dot"
+"#
+        ))
+        .unwrap();
+        assert_eq!(page.contains("@media (pointer: coarse)"), held, "{branch}");
+        assert_eq!(page.matches(">dot<").count(), drawn, "{branch}");
+    }
+    let page = crate::expr_tests::build(
+        r#"type Device = { pointer: string }
+component App:
+  view:
+    column:
+      Touch():
+        text "first"
+      Touch():
+        text "second"
+component Touch:
+  slot
+  resource device = exactViewport() as shape Device
+  view:
+    column:
+      if device.pointer == "coarse":
+        children
+      else:
+        text "Click"
+"#,
+    )
+    .unwrap();
+    assert!(!page.contains(">first<") && !page.contains(">second<"));
 }
 
 #[test]

@@ -917,9 +917,22 @@ fn check_preview_nodes(nodes: &[Node], scope: &Scope, types: &Types, file: &File
                 check_preview_nodes(then, scope, types, file, sink);
                 check_preview_nodes(otherwise, scope, types, file, sink);
             }
-            Node::Each { list, body, .. } => {
-                sink.keep(infer(list, scope, &types.shapes));
-                check_preview_nodes(body, scope, types, file, sink);
+            Node::Each {
+                var,
+                index,
+                list,
+                key,
+                body,
+                ..
+            } => {
+                let mut inner = scope.clone();
+                inner.push_each_of(
+                    var,
+                    index.as_deref(),
+                    sink.keep(infer(list, scope, &types.shapes)),
+                );
+                crate::match_arms::check_each_key(key, &inner, &types.shapes, sink);
+                check_preview_nodes(body, &inner, types, file, sink);
             }
             Node::Match {
                 subject,

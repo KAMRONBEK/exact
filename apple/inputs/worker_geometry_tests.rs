@@ -1,17 +1,18 @@
 use super::*;
 
-#[cfg(exact_host_appkit)]
 #[test]
 fn geometry_retries_the_second_listener_after_publication_between_posts() {
     use exact_scene::NativeEvent;
-    let bytes = contract::compile(
-        r#"component App:
+    let source = r#"component App:
   state count = 0
   state seen = 0
   action measure(w: number, h: number):
     count = count + 1
   action see(e: IntersectionObserverEntry):
-    seen = seen + e.intersectionRatio
+    if e.isIntersecting:
+      seen = seen + e.intersectionRatio
+    else:
+      count = count + 1
   action press:
     count = count + 1
   view:
@@ -20,12 +21,34 @@ fn geometry_retries_the_second_listener_after_publication_between_posts() {
       view intersect=see width=80 height=20
       button "Press" press=press
       text `${count}:${seen}`
-"#,
-    )
-    .unwrap()
-    .encode();
+"#;
+    let (source, initial) = if cfg!(exact_host_appkit) {
+        (source.to_owned(), (NativeEvent::Resize, ""))
+    } else {
+        (
+            source.replace(" resize=measure", ""),
+            (NativeEvent::Intersect, "0,0"),
+        )
+    };
     unsafe {
-        let raw = grid_worker(&bytes, 12, 16.);
+        #[cfg(any(exact_host_appkit, target_os = "ios"))]
+        let raw = grid_worker(&contract::compile(&source).unwrap().encode(), 12, 16.);
+        // The portable host needs the verifier's UIKit admission for intersect.
+        #[cfg(not(any(exact_host_appkit, target_os = "ios")))]
+        let raw = {
+            let worker = WorkerSession::start(
+                move |_| {
+                    let (plan, map) =
+                        contract::compile_path_source_mapped("app.contract".as_ref(), &source)
+                            .map_err(|e| e.to_string())?;
+                    let app = exact_core_engine::Compiled::mapped(plan, &map, ".")?;
+                    CoreEngine::compiled_for_verification(&app, 12)
+                },
+                true,
+                700.,
+            );
+            Box::into_raw(Box::new(worker)).cast()
+        };
         let wake = attach_wake(raw);
         let first = wait_revision(raw, &wake);
         let post = |revision: u64, kind: NativeEvent, value: &str| {
@@ -41,7 +64,7 @@ fn geometry_retries_the_second_listener_after_publication_between_posts() {
             let target = Target::new(revision, node.node, node.generation);
             let shown = (*raw.cast::<WorkerSession>()).shown().unwrap();
             let mut queued = false;
-            let ok = mac::exact_worker_native(
+            let ok = exact_worker_native(
                 raw,
                 &target,
                 &shown,
@@ -63,7 +86,7 @@ fn geometry_retries_the_second_listener_after_publication_between_posts() {
                 .unwrap()
         };
         barrier();
-        assert!(post(first.header.revision, NativeEvent::Resize, ""));
+        assert!(post(first.header.revision, initial.0, initial.1));
         // The first barrier may itself postpone the take until its turn.
         barrier();
         barrier();
@@ -125,35 +148,40 @@ fn a_full_queue_defers_geometry_observations_but_refuses_other_input() {
         };
         session.worker.as_ref().unwrap().resize(viewport).unwrap();
         session.take_waiting_ms(5000).expect("resize publication");
-        let observe = |kind| Event::Native {
-            target,
-            kind,
-            request: 0,
-            value: String::new(),
-        };
         let mut deferred = Vec::new();
         for kind in [
-            exact_scene::NativeEvent::Resize,
             exact_scene::NativeEvent::Intersect,
+            exact_scene::NativeEvent::Resize,
         ] {
             let mut admitted = 0;
-            while session.queue_input(target, &identity, observe(kind), ptr::null_mut()) {
+            let mut queued = false;
+            while exact_worker_native(
+                raw,
+                &target,
+                &identity,
+                kind as u32,
+                0,
+                b"1,1".as_ptr(),
+                3,
+                &mut queued,
+            ) {
+                assert!(queued);
                 admitted += 1;
                 assert!(admitted <= 2 * WORKER_QUEUE_CAPACITY, "queue never filled");
             }
-            deferred.push(session.error.clone());
+            deferred.push((admitted, queued, take_worker_error(raw)));
         }
-        let pressed = session.queue_input(
-            target,
-            &identity,
-            Event::Press { node: target.node },
-            ptr::null_mut(),
-        );
-        let error = session.error.clone();
+        let mut queued = false;
+        let pressed = exact_worker_press(raw, &target, &identity, &mut queued);
+        let error = take_worker_error(raw);
         drop(hold);
         exact_worker_free(raw);
-        assert_eq!(deferred, ["", ""], "a geometry reading failed the session");
-        assert!(!pressed);
+        assert!(deferred[0].0 > 0, "the bridge accepted no intersections");
+        assert_eq!(deferred[1].0, 0);
+        for (_, queued, error) in deferred {
+            assert!(!queued && error.is_empty(), "{error}");
+        }
+        assert!(!pressed && !queued);
         assert_eq!(error, "worker input QueueFull");
     }
 }

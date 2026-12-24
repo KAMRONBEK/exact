@@ -39,6 +39,13 @@ fn enabled(app_dir: &Path, variable: &str, pointer: &str, default: bool) -> bool
 }
 
 impl SwiftHooks {
+    // Intersection posts need the native catalogue but no synchronous session queries.
+    pub(crate) fn select_native_hints(&mut self, other: bool, geometry: bool) -> bool {
+        self.geometry_only = geometry && !other;
+        self.native_hints = other || geometry;
+        self.native_hints
+    }
+
     /// Returns whether a list, measured button or animated app should run the off-main `CoreEngine` worker (`LLP 1250.001`).
     ///
     /// Automatically enabled on release Core products with lists or button measurements,
@@ -54,7 +61,8 @@ impl SwiftHooks {
         simulator: bool,
     ) -> bool {
         let animated = self.uses_transform && self.clock;
-        let unsupported_hints = self.native_hints && !self.uses_transform && !button_metrics;
+        let unsupported_hints =
+            self.native_hints && !self.geometry_only && !self.uses_transform && !button_metrics;
         core && self.text_styles
             && (self.row_recycle || button_metrics || animated)
             && !self.window_host

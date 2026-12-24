@@ -49,7 +49,7 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
         || file.components.iter().any(component_needs_normalization);
     if !has_vnext {
         crate::inline::routes::normalize_stack_splits(file);
-        return Ok(());
+        return crate::scope::local_ids::expand(file);
     }
 
     // 1. Explicit `app RootComponent uses [...]` reorders the root to index 0.
@@ -167,7 +167,7 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
 
     crate::scope::fill_shape_field_defaults(file);
     crate::inline::routes::normalize_stack_splits(file);
-    Ok(())
+    crate::scope::local_ids::expand(file)
 }
 
 fn style_needs_normalization(s: &StyleDecl) -> bool {

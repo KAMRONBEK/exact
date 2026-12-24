@@ -707,7 +707,11 @@ impl ModuleRequirements {
                         "`audioLevel` is unavailable on `{target}`. Remove `{name}` and its imports for this target or use iOS, macOS, Android or the web."
                     )
                 } else {
-                    format!("Remove `{name}` for `{target}` or choose a supported target. {reason}")
+                    let usage = crate::module_targets::package_usage(
+                        name,
+                        package.operations.keys().copied(),
+                    );
+                    format!("Remove {usage} for `{target}` or choose a supported target. {reason}")
                 };
                 issues.named("contract-module-target-unsupported", pointer, name, remedy);
             }

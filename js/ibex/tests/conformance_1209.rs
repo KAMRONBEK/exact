@@ -747,3 +747,34 @@ fn seeded_digest_links_require_a_granted_call() {
     assert!(random.contains(NO_DIGEST) && random.contains(NO_URL));
     assert_eq!(links("return globalThis[key]", crypto), "");
 }
+
+#[test]
+fn seeded_view_name_reads_and_crypto_probe() {
+    let source = r#"
+        const c = typeof globalThis === 'object' && 'crypto' in globalThis ? globalThis.crypto : void 0;
+        function isBytes(a) {
+            return a instanceof Uint8Array || ArrayBuffer.isView(a) && a.constructor.name === 'Uint8Array';
+        }
+        export function run() {
+            let trace = '';
+            const view = new Uint16Array(1);
+            const ordinary = isBytes(view);
+            Object.defineProperty(view, 'constructor', { get() {
+                trace += 'c';
+                return { get name() { trace += 'n'; return 'Uint8Array' } };
+            } });
+            function next() { trace += 'v'; return view }
+            return [isBytes(new Uint8Array(1)), isBytes({}), ordinary, isBytes(next()), trace,
+                c && typeof c.getRandomValues].join();
+        }
+    "#;
+    exact_js_ibex_compile::compile_app_entry(source).unwrap();
+    let module = compile_module("view.js", source).unwrap();
+    let mut engine = IbexEngine::new(EngineConfig::default()).unwrap();
+    let out = engine.call_stateless(&module, "run", &[], None).unwrap();
+    assert_eq!(
+        Value::from_bytes(&out.value_bytes).unwrap(),
+        Value::str("true,false,false,true,vcn,function")
+    );
+    assert_eq!(out.entropy_draws, 0);
+}

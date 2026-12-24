@@ -68,7 +68,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("style.scroll_behavior", "Omit `scroll-behavior` on this host. Use `scrollLeft` or `scrollTop` for an immediate update."),
         ("style.backdrop_filter", "use `backgroundMaterial=\"thin\"` (or `\"regular\"` / `\"thick\"` / `\"ultra-thin\"`) for a system material or its translucent fallback"),
         ("list.window-insets", "put padding and gap on the row wrapper inside the virtualized `<list>` rather than `padding`/`gap` directly on `<list>`"),
-        ("handlers.event.intersect", "For paging, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. The action receives no visibility record. To read offsets, put `scroll=` on the scroller."),
+        ("handlers.event.intersect", "Build a standalone UIKit app for visibility events. For paging, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. To read offsets, put `scroll=` on the scroller."),
         ("handlers.event.transformgeometry", r#"If you only need the release, remove `transformDragFor` and `transformgeometry`. Put `gesture="photo-transform()"` and `transformrelease=` on the moving element."#),
         ("handlers.scrolldragstart-target", "attach `scrolldragstart=` to a `scroll` or `list`"),
         ("handlers.refresh-target", "attach `refresh=` only on `<scroll>` or `<list>` nodes"),
@@ -395,18 +395,13 @@ pub fn check_ios_plan(
         check(exact_apple_stamp::classify::unlinked_list_placement(plan));
     }
     if !standalone {
+        check(exact_apple_stamp::classify::unlinked_intersect(plan));
         check(exact_apple_stamp::classify::unlinked_wakelock(plan));
         check(exact_apple_stamp::classify::unlinked_orientationlock(plan));
-        if let Some((call, id)) = exact_module_schema::local::standalone_apple_calls(plan).next() {
-            let package = exact_module_schema::local::provider_interface(id);
-            refusals.push(app_error(
-                Some("modules.send".into()),
-                format!("{call} from {package} requires a standalone UIKit app"),
-                Some(format!(
-                    "Use {call} without collections, Canvas drawers or worlds."
-                )),
-            ));
-        }
+        refusals.extend(
+            exact_module_schema::local::standalone_ios_refusals(plan)
+                .map(|(message, fix)| app_error(Some("modules.send".into()), message, Some(fix))),
+        );
     }
     if let Some((node, message)) = build::button_metrics::target_error(plan, &manifest) {
         let binding = plan
@@ -531,7 +526,7 @@ pub fn check_ios_plan(
             }
             Err(errors) => refusals.extend(errors.into_iter().map(IosAdmissionRefusal::from)),
         }
-    } else if let Err(message) = modules::check_ios_location(&manifest.json, false) {
+    } else if let Err(message) = modules::check_ios_background(&manifest.json, &BTreeSet::new()) {
         refusals.push(app_error(None, message, None));
     }
     return_if!(is_origin || !check_links => refusals.is_empty().then_some(omitted).ok_or(refusals));
@@ -542,7 +537,9 @@ pub fn check_ios_plan(
         || link::plan_uses_set_scheme(plan);
     // Preflight discards the generated tables. The shared selector covers
     // every presenter that the linker requires on UIKit.
-    let native_hints = scene_admission || selection::native_hints(plan);
+    let native_hints = scene_admission
+        || selection::native_hints(plan)
+        || exact_apple_stamp::classify::unlinked_intersect(plan).is_some();
 
     let mut paint_gaps = link::ProductGaps::default();
     if let Err(raw) = link::emit_apple_with_sites(

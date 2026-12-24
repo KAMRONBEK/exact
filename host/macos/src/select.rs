@@ -174,8 +174,8 @@ selection_flags! {
         list_selection: false [input] from exact_core_plan::lists::uses_selection(plan),
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
         selection_events: true,
+        composition: true [shown] from handles(plan, &[Compositionend]),
         mac_paste: true [shown] derived(base.field && handles(plan, &[Paste])),
-        composition: false,
         field_length: false,
         mac_replacements: false,
         mac_focus: true derived(base.focus_events),
@@ -246,6 +246,7 @@ selection_flags! {
         caret_color: true derived(base.field && has_style(plan, StyleId::CaretColor)),
         appearance: true from selection::appearance(plan),
         visual_effects: true [hint] => "macosHasVisualEffects" from selection::visual_effects(plan),
+        swipe_actions: true [hint] from presentation::has_swipe_groups(plan),
         snap: true [hint] => "macosHasSnap" from selection::snap(plan),
         scroll_indicators: true => "macosHasScrollIndicators" from selection::scroll_indicators(plan),
         scroll_policy: true [hint] from selection::native_property(plan, &exact_schema::safe_area::SCROLL_PROPERTIES),
@@ -344,6 +345,11 @@ selection_flags! {
         header_subtitle: true from selection::header_subtitle(plan),
         search_controls: true [hint] from selection::search_controls(plan),
         header_search: true derived(base.nav_chrome && base.field && selection::header_search(plan)),
+        first_click: true from plan.bindings.iter()
+            .any(|b| b.is_prop(PropId::Href) && b.direct_text(plan) != Some(""))
+            || ["Button", "Pressable"].iter().any(|kind| selection::native(plan, kind))
+            || exact_core_plan::native_tables::listeners(plan, Press)
+                .any(|(_, node)| [NodeType::View as u8, NodeType::Text as u8].contains(&node.node_type)),
         hrefs: true [shown] => "macosHasHrefs" from selection::hrefs(plan),
         drag_links: true from selection::drag_links(plan),
         local_drops: true from selection::local_drops(plan),

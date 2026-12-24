@@ -24,8 +24,12 @@ pub(crate) fn heading_tag(props: &exact_kernel_style::PropList) -> Result<Option
     Ok(level.map(|n| format!("h{n}")))
 }
 
-pub(crate) fn default_css(kind: NodeType, explicit_overflow: bool) -> &'static str {
+pub(crate) fn default_css(kind: NodeType, tag: &str, explicit_overflow: bool) -> &'static str {
     match (kind, explicit_overflow) {
+        (NodeType::View, _) if tag == "fieldset" => {
+            "margin:0;padding:0;border:0;min-inline-size:0;"
+        }
+        (NodeType::View, _) if tag == "legend" => "padding:0;",
         (NodeType::List | NodeType::ScrollView, false) => "overflow-y:auto;",
         (NodeType::Canvas, _) => crate::drawing::WRAPPER,
         _ => "",
@@ -105,7 +109,10 @@ impl Target {
                 matches!(tag, "input" | "textarea" | "button" | "select")
             }
             Target::Disableable => {
-                matches!(tag, "input" | "textarea" | "button" | "select" | "option")
+                matches!(
+                    tag,
+                    "input" | "textarea" | "button" | "select" | "option" | "fieldset"
+                )
             }
             Target::Field => matches!(tag, "input" | "textarea" | "select"),
             Target::Value => matches!(tag, "input" | "textarea" | "select" | "option" | "progress"),
@@ -269,6 +276,8 @@ pub(crate) fn element(kind: NodeType, props: &PropList) -> Result<(&str, &'stati
                     | "table"
                     | "caption"
                     | "form"
+                    | "fieldset"
+                    | "legend"
                     | "thead"
                     | "tbody"
                     | "tfoot"

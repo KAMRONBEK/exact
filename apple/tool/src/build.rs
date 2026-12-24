@@ -641,7 +641,7 @@ fn build_at(
         sources.swift(hooks.hrefs, "swift/Href");
         sources.swift(hooks.viewport, "swift/Viewport");
         if fold_env {
-            sources.push(root().join("apple/swift/FoldHost.swift"));
+            sources.push(root().join("apple/fold/FoldHost.swift"));
             sources.swift(
                 selection::viewport_preferences(&plan),
                 "swift/ViewportPreferences",
@@ -755,7 +755,6 @@ fn build_at(
             || hooks.scroll_edge
             || image_events.any();
         let shortcuts = selection::shortcuts(&plan);
-        let buttons = shortcuts || own.config.button_hints;
         native_hints |= main_thread_host
             || selection::uikit_native_hints(&plan, origin.is_none() || account)
             || markdown
@@ -766,7 +765,8 @@ fn build_at(
             || own.config.hatches
             || hooks.material
             || hooks.transform
-            || (dedicated && !own.is_core() && buttons);
+            || (dedicated && !own.is_core() && (shortcuts || own.config.button_hints));
+        native_hints = hooks.select_native_hints(native_hints, own.config.geometry_observers);
         own.config.shortcut_rows = !native_hints && shortcuts;
         if hooks.alerts {
             sources.push(root().join("apple/swift/Dialogs.swift"));
@@ -894,7 +894,6 @@ fn build_at(
         hooks = swift_hooks::SwiftHooks {
             owner,
             text_styles,
-            native_hints,
             row_recycle: reports,
             clock,
             worlds: !app_worlds.is_empty(),
@@ -986,13 +985,14 @@ fn build_at(
                 &mut header,
                 &mut registry,
                 captured_inputs::LinkSelection {
-                    native: native_hints && !worker_engine,
+                    native: own.native_inputs(native_hints, worker_engine),
                     reports,
                     development,
                     inspect: simulator,
                     companion,
                     accessible: hooks.accessibility,
                     navigation,
+                    back_history: hooks.back_history,
                     live_routes: hooks.live_routes(),
                     dialog_owner,
                     core_in_app: navigation && own.is_core(),
@@ -1298,6 +1298,7 @@ fn build_at(
         if own.config.clipboard_writer {
             clipboard::link(prefix, &mut header, &mut registry, &mut sources);
         }
+        own.link_intersections(&mut registry, worker_engine);
         own.link_screen_requests(prefix, &mut header, &mut registry, &mut sources)?;
         let press_feedback = haptics::link_press(&plan, reloadable, &mut registry, &mut sources);
         haptics.link(

@@ -245,6 +245,7 @@ impl super::SwiftHooks {
         let root = crate::root();
         if self.window_host {
             sources.group("swift", &["Navigation", "ModalPresent"]);
+            sources.swift(self.back_history, "swift/HistoryPop");
             sources.swift(!self.account_view, "swift/WindowHost");
             sources.swift(self.route_split, "swift/SplitHost");
         }
@@ -956,6 +957,10 @@ impl super::SwiftHooks {
             self.appearance && (dynamic || exact_core_plan::presentation::has_grouped_rows(plan));
         sources.swift(self.pinned_headers, "list-placement/SectionPinning");
         sources.swift(self.pinned_headers, "swift/SectionHeaders");
+        self.swipe_actions =
+            self.snap && (dynamic || exact_core_plan::presentation::has_swipe_groups(plan));
+        sources.swift(self.swipe_actions, "list-placement/SwipeRow");
+        sources.swift(self.swipe_actions, "swift/SwipeActions");
         if self.grouped_rows {
             sources.push(crate::root().join("apple/swift/GroupedLines.swift"));
             self.delete_rows =
@@ -1024,6 +1029,7 @@ public func exactUIKitGroupedInsets(
         let mut base = scroll;
         for (name, selected) in [
             ("DeleteScroll", self.delete_rows),
+            ("SwipeScroll", self.swipe_actions),
             ("SectionScroll", self.pinned_headers),
         ] {
             if selected {

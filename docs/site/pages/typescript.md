@@ -85,7 +85,7 @@ The view reads `summary.words` and `summary.longest` from the record that `summa
 
 ### Run the example
 
-After [building the CLI](start.md), run these commands from the checkout. Replace `words` with the folder's path. The build needs a new output directory.
+After [building the CLI](start.md), run these commands from the checkout. Replace `words` with the folder's path.
 
 ```sh
 mkdir -p target/site

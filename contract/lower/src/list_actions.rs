@@ -225,6 +225,9 @@ impl Lowerer<'_> {
         let Some(content) = attrs.iter().rfind(|a| a.name == "swipeContent") else {
             return Ok(None);
         };
+        if crate::swipe_rows::closes_on_press(attrs) {
+            return Ok(None);
+        }
         let is_content = crate::swipe_rows::content_matcher(&content.value);
         let mut actions = BTreeMap::new();
         let mut stack: Vec<_> = children.iter().collect();

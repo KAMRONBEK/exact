@@ -782,6 +782,63 @@ where
             .map(|i| i.source)
     }
 
+    #[cfg(all(not(exact_core_no_std), any(exact_native, target_os = "ios")))]
+    pub(super) fn traverse(
+        &mut self,
+        shown: Acknowledgement,
+        outlet: u32,
+        source: u64,
+        destination: u64,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        if !ROUTES || outlet == 0 || self.view.status.recovering() || self.view.status.routed() {
+            return Verdict::Dropped;
+        }
+        let Some(session) = self.session.as_ref() else {
+            return Verdict::Dropped;
+        };
+        // Two edits can cancel without publishing a revision. Check for an actual delta.
+        let base = session.core().scene_base();
+        if base.head != base.frozen.unwrap_or(base.acknowledged)
+            && session.core().visit_pending(|_| false) != Some(true)
+        {
+            return Verdict::Dropped;
+        }
+        // The outlet can own a shared Back control outside every keyed page.
+        #[cfg(any(exact_native, not(exact_core_product)))]
+        if self.view.sites.back_guards && self.find_active_back_guard().is_some() {
+            return Verdict::Dropped;
+        }
+        let Some((routes, current)) = session.route() else {
+            return Verdict::Dropped;
+        };
+        let mut router = routes.router(current).expect("settled router");
+        {
+            let scene = self.view.scene.snapshot();
+            let Some(target) = scene.entry(destination) else {
+                return Verdict::Dropped;
+            };
+            let h = scene.header;
+            if shown != Acknowledgement::new(h.session, h.revision, h.generation)
+                || target.outlet != outlet
+                || !router.traverse_back(source, destination, |id| {
+                    scene.entry(id).is_some_and(|row| {
+                        row.outlet == outlet
+                            && row.column == target.column
+                            && row.modal_group == target.modal_group
+                            && row.presented_stack == target.presented_stack
+                            && !row.back_guarded()
+                    })
+                })
+            {
+                return Verdict::Dropped;
+            }
+        }
+        let value = routes.value(&router);
+        let sample = self.sample_turn_clock();
+        self.commit_router(value, sample, writes, false)
+    }
+
     /// Pop the selected stack, leaving a root unchanged.
     pub(super) fn back(&mut self, writes: &mut Vec<Write>) -> Verdict {
         #[cfg(test)]

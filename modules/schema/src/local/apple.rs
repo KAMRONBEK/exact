@@ -25,28 +25,38 @@ impl From<String> for AppleAccessError {
     }
 }
 
+pub(super) const CALLS: &str = "device.calls";
+pub(super) const PUSH: &str = "device.calls-push";
+pub(super) const NO_PUSH: &str =
+    "Remove device.calls-push. Exact cannot wake the app for a VoIP push. \
+    On iOS, use device.calls only for calls while the app is running.";
 const RECORDING: &str = "geolocation.background-updates";
 const PURPOSE: &str = "NSLocationWhenInUseUsageDescription";
 
-pub(super) fn check_recording(grants: &[GrantSpec], target: Target) -> Result<(), String> {
+pub(super) fn check_background_requirements(
+    grants: &[GrantSpec],
+    target: Target,
+) -> Result<(), String> {
     let requires = |key| {
         grants
             .iter()
             .any(|grant| matches!(grant, GrantSpec::Capability { name } if name == key))
     };
-    if !requires(RECORDING) {
-        return Ok(());
-    }
-    if target != Target::Ios {
-        return Err(format!(
-            "{RECORDING} is iOS only. Select a foreground provider on {}.",
-            target.as_str()
-        ));
-    }
-    if !requires("geolocation") {
-        return Err(format!(
-            "Declare requires geolocation alongside requires {RECORDING} in module.contract."
-        ));
+    for (capability, base) in [(RECORDING, "geolocation"), (CALLS, "media.microphone")] {
+        if !requires(capability) {
+            continue;
+        }
+        if target != Target::Ios {
+            return Err(format!(
+                "{capability} is iOS only. Select a provider without {capability} on {}.",
+                target.as_str()
+            ));
+        }
+        if !requires(base) {
+            return Err(format!(
+                "Declare requires {base} alongside requires {capability} in module.contract."
+            ));
+        }
     }
     Ok(())
 }
@@ -114,15 +124,63 @@ pub fn ios_background_audio<'a>(
     Ok(true)
 }
 
-/// App approvals cover the union of selected providers, including an empty selection.
-pub fn check_ios_location(manifest: &Value, recording: bool) -> Result<(), String> {
-    location_keys(manifest)?;
-    if !recording
-        && manifest["grants"]
-            .as_array()
-            .is_some_and(|items| items.iter().any(|v| v == RECORDING))
+fn call_modes() -> &'static [&'static str] {
+    exact_plan_analysis::device::DEVICES
+        .iter()
+        .find(|device| device.name == "calls")
+        .expect("calls device row")
+        .ios_modes
+}
+
+pub fn ios_calls_requested(manifest: &Value) -> Result<bool, String> {
+    let mut requested = false;
+    for line in manifest["grants"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
     {
-        return Err(format!("Remove {RECORDING} from app.json grants or select a provider that requires it alongside geolocation."));
+        let Some(name) = line.split_whitespace().next() else {
+            continue;
+        };
+        if name == PUSH {
+            return Err(NO_PUSH.into());
+        }
+        if name == CALLS && line != CALLS {
+            return Err(format!(
+                "Use {CALLS} without a purpose key. Explain microphone use in \
+                 apple.permissions.NSMicrophoneUsageDescription."
+            ));
+        }
+        requested |= name == CALLS;
+    }
+    if requested && requests_background_audio(manifest) {
+        return Err("Remove audio from host.ios.backgroundModes. The device.calls provider already supplies audio and voip.".into());
+    }
+    Ok(requested)
+}
+
+/// App approvals cover the union of selected providers, including an empty selection.
+pub fn check_ios_background(
+    manifest: &Value,
+    selected: &BTreeSet<GrantSpec>,
+) -> Result<(), String> {
+    location_keys(manifest)?;
+    if background_modes(manifest).iter().any(|mode| mode == "voip") {
+        return Err("Remove voip from host.ios.backgroundModes. Require media.microphone and device.calls in the iOS provider and approve both in app.json grants.".into());
+    }
+    let recording = manifest["grants"]
+        .as_array()
+        .is_some_and(|grants| grants.iter().any(|grant| grant == RECORDING));
+    for (name, requested) in [
+        (RECORDING, recording),
+        (CALLS, ios_calls_requested(manifest)?),
+    ] {
+        if requested && !selected.contains(&GrantSpec::Capability { name: name.into() }) {
+            return Err(format!(
+                "Remove {name} from app.json grants or select a provider that requires it."
+            ));
+        }
     }
     Ok(())
 }
@@ -137,6 +195,7 @@ pub fn apple_access(
     if required.is_empty() {
         return Ok(result);
     }
+    check_background_requirements(required, target)?;
     let manifest = release::read_manifest(app)?;
     let permissions = &manifest["apple"]["permissions"];
     for grant in required {
@@ -188,8 +247,13 @@ pub fn apple_access(
                 location_keys(&manifest)?;
                 PURPOSE
             }
+            CALLS => {
+                result
+                    .background_modes
+                    .extend(call_modes().iter().copied().map(String::from));
+                continue;
+            }
             RECORDING => {
-                check_recording(required, target)?;
                 result.background_modes.insert("location".into());
                 continue;
             }
@@ -244,12 +308,26 @@ pub fn apple_provider(
     let recording = matches!(target, Target::Ios | Target::Macos)
         && provider_interface(id) == media::PACKAGE_ID;
     let (schema, folder, sources) = if recording {
-        let schema = recording_schema(plan, id, media_schema())?;
+        let schema = recording_schema(plan, id, media_schema(), target)?;
         let folder = root.join("modules/packages/media/swift");
         let mut sources = vec![
             folder.join("ExactMedia.swift"),
             folder.join("RecordingProvider.swift"),
         ];
+        let audio = schema.slice(media::AUDIO).is_some();
+        if audio {
+            sources.push(folder.join("Voice.swift"));
+            sources.push(folder.join("VoiceProvider.swift"));
+        }
+        if schema.slice(media::VIDEO).is_some() {
+            sources.push(folder.join("Movie.swift"));
+            sources.push(folder.join("VideoProvider.swift"));
+            if !audio {
+                sources.push(folder.join("MovieProvider.swift"));
+            }
+        } else {
+            sources.push(folder.join("AudioProvider.swift"));
+        }
         if !schema.streams.is_empty() {
             sources.push(folder.join("RecordingLevel.swift"));
         }
@@ -257,6 +335,13 @@ pub fn apple_provider(
     } else if provider_interface(id) == browser::PACKAGE_ID {
         let schema = browser_provider(plan, id, browser_schema())?;
         let folder = root.join("modules/packages/in-app-browser");
+        if fs::read(folder.join("swift/Browser.swift")).as_deref().ok()
+            != Some(
+                include_bytes!("../../../packages/in-app-browser/swift/Browser.swift").as_slice(),
+            )
+        {
+            return Err(format!("openBrowser needs the matching Browser.swift. Reinstall the Apple toolchain with {}.", browser::PACKAGE_ID).into());
+        }
         let paths = schema.slices[0]
             .adapter_sources(target)
             .ok_or_else(|| format!("No browser provider for {}", target.as_str()))?;

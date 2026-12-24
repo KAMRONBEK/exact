@@ -1,8 +1,6 @@
-import { number, pairSchema, string, parsePair } from "tiny-schema";
-
-const ItemSchema = pairSchema("id", string(), "count", number());
-
-export function parseItem(raw: string): { id: string; count: number } {
-  const parsed = parsePair(ItemSchema, JSON.parse(raw));
+export async function parseItem(raw: string): Promise<{ id: string; count: number }> {
+  const { number, pairSchema, string, parsePair } = await import("tiny-schema");
+  const schema = pairSchema("id", string(), "count", number());
+  const parsed = parsePair(schema, JSON.parse(raw));
   return { id: parsed.first, count: parsed.second };
 }

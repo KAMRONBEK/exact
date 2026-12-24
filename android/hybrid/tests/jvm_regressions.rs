@@ -553,6 +553,8 @@ object PlainStubParityTest {
     fs::remove_file(android.join("StatusBarStubKt.class")).unwrap();
     fs::remove_file(android.join("BoxShadowStubKt.class")).unwrap();
     fs::remove_file(android.join("CaretStubKt.class")).unwrap();
+    fs::remove_file(android.join("CompositionStubKt.class")).unwrap();
+    assert!(!android.join("CompositionNative.class").exists());
     fs::remove_file(android.join("FieldSchemeStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactDynamicPaletteStubKt.class")).unwrap();
     fs::remove_file(android.join("RoundedClipsStubKt.class")).unwrap();
@@ -597,6 +599,9 @@ object PlainStubParityTest {
                 "StatusBarStubKt",
                 "BoxShadowStubKt",
                 "FieldCommandsStubKt",
+                "CompositionStubKt",
+                "CompositionNative",
+                "sampleComposition",
                 "ListRevealsStubKt",
                 "MaterialBackdropStubKt",
                 "RoundedClipsStubKt",
@@ -1285,6 +1290,41 @@ fn app_files_resolve_like_apple_and_refuse_each_seed() {
     );
     let receipt = format!("AppFilesTest passed; refused {} seeds", seeds.len());
     assert!(stdout.lines().any(|line| line == receipt), "{stdout}");
+}
+
+#[test]
+#[ignore = "runs the browser provider and local presentation host against Android doubles"]
+fn custom_tab_selection_and_cancellation() {
+    let jdk = tools::Jdk::resolve(&["java"]);
+    let android = tools::android_jar(36, false);
+    let (kotlinc, stdlib) = tools::kotlin(&jdk);
+    let root = repo_root();
+    let module = root.join("modules/packages/in-app-browser");
+    let host = root.join("android/hybrid/app/src/main/java/exact/android");
+    let out = TempDir(std::env::temp_dir().join(format!("exact-browser-{}", std::process::id())));
+    fs::create_dir(&out.0).unwrap();
+    let mut sources = vec![
+        module.join("android/Browser.kt"),
+        host.join("nativeviews/ExactNativeApi.kt"),
+        host.join("localcalls/ExactLocalCalls.kt"),
+    ];
+    collect_files(&module.join("tests/android"), "kt", None, &mut sources);
+    run_checked(
+        kotlinc()
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+            .arg(std::env::join_paths([&android, &stdlib]).unwrap())
+            .args(sources)
+            .arg("-d")
+            .arg(&out.0),
+        "kotlinc Browser",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(std::env::join_paths([&out.0, &android, &stdlib]).unwrap())
+            .arg("exact.modules.exact_in_app_browser.BrowserTestKt"),
+        "java Browser",
+    );
 }
 
 #[test]

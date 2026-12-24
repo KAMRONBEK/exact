@@ -104,6 +104,8 @@ pub fn tag(name: &str) -> Option<Tag> {
         "header" => view(&[], &[(PropId::SemanticTag, "header")]),
         "nav" => view(&[], &[(PropId::SemanticTag, "nav")]),
         "section" => view(&[], &[(PropId::SemanticTag, "section")]),
+        "fieldset" => view(&[], &[(PropId::SemanticTag, "fieldset")]),
+        "legend" => view(&[], &[(PropId::SemanticTag, "legend")]),
         "footer" => view(&[], &[(PropId::SemanticTag, "footer")]),
         "article" => view(&[], &[(PropId::SemanticTag, "article")]),
         "aside" => view(&[], &[(PropId::SemanticTag, "aside")]),

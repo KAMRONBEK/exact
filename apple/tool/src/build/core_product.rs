@@ -237,6 +237,10 @@ impl Selected {
             reject_if!(!per_app => message.into());
             self.config.orientationlock = true;
         }
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_intersect(plan) {
+            reject_if!(!per_app => message.into());
+            self.config.geometry_observers = true;
+        }
         let hatches = self.packages.has_hatches() || selection::scroll_edge_bar(plan);
         self.config.hatches = hatches;
         reject_if!(hatches && !per_app =>
@@ -248,6 +252,7 @@ impl Selected {
             && !local
             && !hatches
             && !(standalone && self.config.clipboard_writer)
+            && !self.config.geometry_observers
             && !screen
             && !(per_app && self.config.timer_delays)
             && !self.config.button_metrics
@@ -281,6 +286,26 @@ impl Selected {
         let standalone = !resident && !origin && !has_canvas && !self.config.worlds;
         self.select_app_providers(plan, manifest, standalone)
             .map_err(Into::into)
+    }
+
+    pub(super) fn native_inputs(&self, native_hints: bool, worker: bool) -> bool {
+        self.config.geometry_observers || (native_hints && !worker)
+    }
+
+    pub(super) fn link_intersections(&self, swift: &mut String, worker: bool) {
+        if self.config.geometry_observers {
+            swift.push_str(&format!(
+                "let observerDisplayNoneMask: UInt32 = {}\n",
+                exact_scene::state::DISPLAYNONE
+            ));
+            swift.push_str(include_str!("../../../scene/GeometryObservers.swift"));
+            swift.push_str(include_str!("../../../swift/Intersections.swift"));
+            swift.push_str(if worker {
+                "func geometryCanDefer(_ scene: Snapshot) -> Bool { scene.authority != nil }\n"
+            } else {
+                "func geometryCanDefer(_ scene: Snapshot) -> Bool { false }\n"
+            });
+        }
     }
 
     pub(super) fn select_session_archive(
@@ -859,7 +884,7 @@ fn dynamic_recipe(
         (ios, "exact_advisory"),
         (ios, "exact_file_input"),
         (ios, "exact_file_cancel"),
-        (ios, "exact_composition"),
+        (true, "exact_composition"),
         (ios, "exact_switch_control"),
         (ios, "exact_grouped_rows"),
         (ios, "exact_section_reorder"),
@@ -1129,7 +1154,7 @@ fn host_cfgs(
         (mac && dynamic, DYNAMIC),
         (mac && plan.shared_settings, SHARED_SETTINGS),
         (mac && plan.interest, "exact_interest"),
-        (mac && plan.geometry_observers, "exact_geometry_observers"),
+        (plan.geometry_observers, "exact_geometry_observers"),
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.selection_events, "exact_selection_events"),
         (plan.composition, "exact_composition"),

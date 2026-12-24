@@ -49,6 +49,8 @@ mod measure;
 pub mod native_views;
 #[cfg(all(exact_native, exact_android_placement))]
 mod placement;
+#[cfg(all(exact_native, exact_dialogs))]
+mod route_sheets;
 #[cfg(exact_canvas_images)]
 pub mod symbols;
 #[cfg(all(feature = "tier2-text", exact_tier2_text))]
@@ -542,6 +544,11 @@ impl Session {
 
     pub fn last_error(&self) -> &str {
         &self.error
+    }
+
+    #[cfg(any(test, target_os = "android", exact_android_open_url))]
+    pub(crate) fn take_error(&mut self) -> String {
+        std::mem::take(&mut self.error)
     }
 
     pub fn snapshot(&self) -> &Snapshot {

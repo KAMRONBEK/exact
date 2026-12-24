@@ -233,6 +233,10 @@ fn corpus_in_tree_schema_library_tracks_origin_and_rewrites_lazy_trap() {
     .expect("library bundle must build");
 
     assert_eq!(built.manifest.exports, vec!["parseItem"]);
+    for lookup in ["all[name]", "fn[__getOwnPropNames(fn)[0]]"] {
+        assert!(built.bundle_mjs.contains(lookup), "missing {lookup}");
+    }
+    exact_js_ts_build::compile_to_ibc(&built).unwrap();
     assert!(built
         .manifest
         .modules

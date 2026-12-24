@@ -1200,70 +1200,9 @@ fn names_function(text: &str) -> bool {
     })
 }
 
-/// A computed colour can return a system role through an optional argument
-/// or its fallback. Resolve those names before the product's sRGB reader runs.
-pub(super) fn open_roles(
-    plan: &Plan,
-    binding: &BindingsRow,
-    parse: exact_core_plan::StyleLink,
-    arm: &mut impl FnMut(&Value, Declaration) -> Option<()>,
-) -> Option<()> {
-    use exact_plan::{bytecode, Opcode, StrId};
-    let mut word = None;
-    for step in bytecode::transitive_instructions(plan, &plan.code_at(binding.expr)) {
-        let step = step.ok()?;
-        if let Some(id) = word.take() {
-            if matches!(
-                step.op,
-                Opcode::Return | Opcode::Jump | Opcode::DropLocal | Opcode::Some
-            ) {
-                let name = plan.str(id);
-                if roles::role(name).is_some() {
-                    let value = Value::str(name);
-                    arm(&value, parse(plan, binding, &value)?)?;
-                }
-            }
-        }
-        if step.op == Opcode::Str {
-            word = Some(StrId(step.args[0] as u32));
-        }
-    }
-    Some(())
-}
-
-/// Whether a caret can name a colour that the device chooses. A theme can fix it for a literal.
-/// The reader of an open value knows no such name.
-pub(super) fn caret_follows_host(plan: &Plan, binding: &BindingsRow, index: usize) -> bool {
-    let mut found = false;
-    let literal = exact_core_plan::binding_literal_value(plan, binding).is_some();
-    let mut read = |value: &Value| {
-        found |= !literal
-            && value
-                .as_str()
-                .is_some_and(|word| roles::role(word).is_some());
-        let mut patch = StyleProps::default();
-        found |= set_binding_style(&mut patch, binding, value, plan).is_ok()
-            && match patch.caret_color {
-                Some(ColorValue::Role(id)) => {
-                    roles::role_of(id).is_none_or(|r| fixed_role_pair(plan, r.name).is_none())
-                }
-                Some(ColorValue::Platform(_)) => true,
-                _ => false,
-            };
-    };
-    let closed = exact_core_plan::binding_closed_values(plan, binding, |value| {
-        read(&value);
-        Some(())
-    });
-    if closed.is_none() {
-        for (source, _) in open_results(plan, binding.expr, index, StyleId::CaretColor) {
-            if let Source::Literal(id) = source {
-                read(&Value::str(plan.str(id)));
-            }
-        }
-    }
-    found
-}
+#[path = "open_colours.rs"]
+mod open_colours;
+pub(super) use open_colours::{android, caret_follows_host, invalid_initial_colour, open_roles};
 
 pub(super) fn is_length(id: StyleId) -> bool {
     super::style_operand(id).is_some_and(|p| {

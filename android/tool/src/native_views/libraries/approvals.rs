@@ -1,12 +1,14 @@
 use super::{Requests, ANDROID};
+use exact_module_schema::android::Component;
 use exact_module_schema::BundleContribution::{
-    self, AndroidActivity, AndroidFeature, AndroidMetadata, AndroidPermission, AndroidQueryAction,
-    AndroidQueryPackage,
+    self, AndroidActivity, AndroidComponent, AndroidFeature, AndroidMetadata, AndroidPermission,
+    AndroidQueryAction, AndroidQueryPackage, AndroidSupportsRtl,
 };
 use roxmltree::Node;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const APP: &str = "android/AndroidManifest.xml";
+pub(super) const STARTUP: &str = "androidx.startup.InitializationProvider";
 const TOOLS: &str = "http://schemas.android.com/tools";
 
 // A declaration is identified by its archive digest and position, even across providers.
@@ -17,12 +19,72 @@ pub(super) struct Approvals {
     allowed: BTreeMap<String, BundleContribution>,
     removals: BTreeMap<(String, Option<String>), Matches>,
     packages: BTreeSet<String>,
+    removed_startup: bool,
+    startup: Option<Component>,
+    pub(super) protocols: BTreeSet<String>,
     pub(super) selected: BTreeSet<BundleContribution>,
     pub(super) pending_sdk: bool,
 }
 
 impl Approvals {
-    pub(super) fn check(&self, errors: &mut Vec<String>) {
+    pub(super) fn rtl(&mut self, source: &str) -> Result<(), String> {
+        let key = "application/supportsRtl";
+        if source == APP {
+            self.allowed.insert(key.into(), AndroidSupportsRtl);
+        } else if self.allowed.contains_key(key) {
+            self.selected.insert(AndroidSupportsRtl);
+        } else {
+            return Err(format!(
+                "Approve {key} with android:supportsRtl=\"true\" in {APP}."
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn has_components(&self) -> bool {
+        self.startup.is_some()
+            || self
+                .selected
+                .iter()
+                .any(|item| matches!(item, AndroidComponent(_) | AndroidSupportsRtl))
+    }
+
+    pub(super) fn check(&mut self, package: &str, errors: &mut Vec<String>) {
+        self.selected
+            .extend(self.startup.take().map(AndroidComponent));
+        let mut activities = BTreeSet::new();
+        let mut aliases = Vec::new();
+        let mut authorities = BTreeSet::new();
+        for item in &self.selected {
+            match item {
+                AndroidActivity { name, .. } => {
+                    activities.insert(name);
+                }
+                AndroidComponent(c) => match c.element.as_str() {
+                    "activity" => {
+                        activities.insert(&c.name);
+                    }
+                    "activity-alias" => aliases.push((&c.name, &c.attributes["targetActivity"])),
+                    "provider" => {
+                        let authority =
+                            c.attributes["authorities"].replace("${applicationId}", package);
+                        if !authorities.insert(authority.clone()) {
+                            errors.push(format!("Duplicate provider authority {authority}. Use distinct authorities."));
+                        }
+                        if c.name == STARTUP && self.removed_startup {
+                            errors.push(format!("Keep {STARTUP} from androidx.startup or remove every library declaration of this provider."));
+                        }
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        for (alias, target) in aliases {
+            if activities.contains(alias) || (!self.pending_sdk && !activities.contains(target)) {
+                errors.push(format!("Give activity-alias {alias} a distinct name and select its target activity {target}."));
+            }
+        }
         for ((key, selector), matches) in &self.removals {
             let count = matches.len();
             if count != 1 && !(count == 0 && self.pending_sdk) {
@@ -73,27 +135,22 @@ impl Approvals {
         let unsupported = || {
             format!("unsupported Android contribution {key}. Remove this element or use a library without it (LLP 1172.008.003 D2–D3).")
         };
-        if tag.namespace().is_some()
-            || node.first_element_child().is_some()
-            || name.len() < 2
-            || !name.split('.').all(|part| {
-                part.as_bytes()
-                    .first()
-                    .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
-                    && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            })
-        {
+        if tag.namespace().is_some() || !identifier(name) {
             return Err(unsupported());
         }
         let kind = (parent, tag.name());
         if app && node.attribute((TOOLS, "node")) == Some("remove") {
             let selector = node.attribute((TOOLS, "selector"));
-            if node.attributes().len() != 2 + usize::from(selector.is_some())
+            if node.first_element_child().is_some()
+                || node.attributes().len() != 2 + usize::from(selector.is_some())
                 || selector == Some("")
                 || !matches!(
                     kind,
                     ("", "uses-permission" | "uses-feature")
-                        | ("application/", "activity" | "meta-data")
+                        | (
+                            "application/",
+                            "activity" | "meta-data" | "provider" | "receiver" | "activity-alias"
+                        )
                         | ("queries/", "action" | "package")
                 )
             {
@@ -130,23 +187,106 @@ impl Approvals {
                     return Err(format!("Cannot remove {key}. Keep required features and use at most one matching marker."));
                 }
                 matches.insert((digest.into(), node.range().start));
+                self.removed_startup |=
+                    name == STARTUP && package == "androidx.startup" && tag.name() == "provider";
                 remove = true;
             }
         }
         if !remove {
+            if let AndroidComponent(c) = &contribution {
+                if c.element == "provider" && c.name == STARTUP {
+                    for (entry, value) in &c.metadata {
+                        if value.starts_with('@') {
+                            return Err(format!("{STARTUP} metadata {entry} uses {value}. In the library and its approval, write the literal value."));
+                        }
+                    }
+                }
+                if matches!(c.element.as_str(), "activity" | "activity-alias") {
+                    self.check_routes(node, name)?;
+                }
+            }
             if let AndroidPermission { name } = contribution {
                 requests.insert((name, source.into()));
-            } else if self.allowed.get(&key) == Some(&contribution) {
-                self.selected.insert(contribution);
-            } else {
+            } else if !self.select(&key, contribution) {
                 return Err(format!("Approve {key} with matching attributes in the app's {APP}. Use a library without it if it is unwanted."));
             }
         }
         Ok(())
     }
+
+    fn check_routes(&self, node: Node, name: &str) -> Result<(), String> {
+        for filter in node.children().filter(|n| n.has_tag_name("intent-filter")) {
+            if !filter.children().any(|n| {
+                n.has_tag_name("action")
+                    && n.attribute((ANDROID, "name")) == Some("android.intent.action.VIEW")
+            }) {
+                continue;
+            }
+            for scheme in filter
+                .children()
+                .filter_map(|n| n.attribute((ANDROID, "scheme")))
+            {
+                if self.protocols.contains(&scheme.to_ascii_lowercase()) {
+                    return Err(format!("{name} and app.json protocol_handlers both handle {scheme}. Choose a distinct app scheme or remove the library activity."));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn select(&mut self, key: &str, item: BundleContribution) -> bool {
+        let Some(allowed) = self.allowed.get(key) else {
+            return false;
+        };
+        match (item, allowed) {
+            (AndroidComponent(c), AndroidComponent(approved))
+                if c.name == STARTUP && c.element == "provider" =>
+            {
+                // Each library requests a subset of the approved initializers.
+                let mut expected = approved.clone();
+                expected
+                    .metadata
+                    .retain(|key, _| c.metadata.contains_key(key));
+                if c != expected {
+                    return false;
+                }
+                if let Some(provider) = &mut self.startup {
+                    provider.metadata.extend(c.metadata);
+                } else {
+                    self.startup = Some(c);
+                }
+            }
+            (item, allowed) if &item == allowed => {
+                self.selected.insert(item);
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
+fn identifier(name: &str) -> bool {
+    !matches!(name, "EXACT_PACKAGE" | "EXACT_APP_NAME")
+        && name.len() >= 2
+        && name.split('.').all(|part| {
+            part.as_bytes()
+                .first()
+                .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+                && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })
 }
 
 fn parse(node: Node, kind: (&str, &str)) -> Option<BundleContribution> {
+    let nested = node.first_element_child().is_some();
+    if kind.0 == "application/"
+        && (matches!(kind.1, "provider" | "activity-alias" | "receiver")
+            || kind.1 == "activity" && nested)
+    {
+        return component(node, kind.1);
+    }
+    if nested {
+        return None;
+    }
     let mut attrs = BTreeMap::new();
     for attr in node.attributes() {
         if attr.namespace() != Some(ANDROID)
@@ -176,9 +316,7 @@ fn parse(node: Node, kind: (&str, &str)) -> Option<BundleContribution> {
             value: attrs.remove("value")?,
         },
         ("application/", "activity")
-            if attrs.remove("exported").as_deref() == Some("false")
-                && name.contains('.')
-                && name != "exact.android.ExactActivity" =>
+            if attrs.remove("exported").as_deref() == Some("false") && component_name(&name) =>
         {
             AndroidActivity {
                 name,
@@ -190,4 +328,146 @@ fn parse(node: Node, kind: (&str, &str)) -> Option<BundleContribution> {
         _ => return None,
     };
     attrs.is_empty().then_some(contribution)
+}
+
+fn address(value: &str) -> bool {
+    if value == "${applicationId}" {
+        return true;
+    }
+    if matches!(value, "EXACT_PACKAGE" | "EXACT_APP_NAME") {
+        return false;
+    }
+    let host = value.strip_prefix("${applicationId}.").unwrap_or(value);
+    host.split('.').all(|part| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    })
+}
+
+fn component_name(name: &str) -> bool {
+    name.contains('.')
+        && !matches!(
+            name,
+            crate::hybrid_verify::HYBRID_ACTIVITY | crate::native_views::protocol::DOCUMENT
+        )
+}
+
+fn component(node: Node, tag: &str) -> Option<BundleContribution> {
+    let name = node.attribute((ANDROID, "name"))?;
+    if !component_name(name) {
+        return None;
+    }
+    let mut attributes = BTreeMap::new();
+    for a in node.attributes() {
+        let value = a.value();
+        let valid = match (a.namespace()?, a.name()) {
+            (TOOLS, "node") if tag == "provider" && value == "merge" => continue,
+            (TOOLS, "ignore") if tag == "provider" && value == "ExportedContentProvider" => {
+                continue
+            }
+            (ANDROID, "name") => continue,
+            (ANDROID, "exported" | "enabled") => matches!(value, "true" | "false"),
+            (ANDROID, "permission") => identifier(value) && value.contains('.'),
+            (ANDROID, "directBootAware") if tag == "receiver" => value == "false",
+            (ANDROID, "grantUriPermissions") if tag == "provider" => value == "false",
+            (ANDROID, "authorities") if tag == "provider" => address(value),
+            (ANDROID, "targetActivity") if tag == "activity-alias" => identifier(value),
+            (ANDROID, "theme") if tag == "activity" => identifier(
+                value
+                    .strip_prefix("@style/")
+                    .or_else(|| value.strip_prefix("@android:style/"))?,
+            ),
+            _ => false,
+        };
+        if !valid {
+            return None;
+        }
+        attributes.insert(a.name().to_owned(), value.to_owned());
+    }
+    let exported = attributes.get("exported")? == "true";
+    if tag == "provider" {
+        attributes.get("authorities")?;
+        if exported
+            && !attributes.contains_key("permission")
+            && node.attribute((ANDROID, "enabled")) != Some("false")
+        {
+            return None;
+        }
+    } else if tag != "activity" && !attributes.contains_key("permission") {
+        return None;
+    }
+    if tag == "activity-alias" {
+        attributes.get("targetActivity")?;
+    }
+    let mut metadata = BTreeMap::new();
+    let mut filters = Vec::new();
+    for child in node.children().filter(Node::is_element) {
+        if child.tag_name() == "intent-filter".into() {
+            filters.push(filter(child)?);
+        } else if child.tag_name() == "meta-data".into() {
+            let AndroidMetadata { name, value } = parse(child, ("application/", "meta-data"))?
+            else {
+                return None;
+            };
+            if !identifier(&name) || metadata.insert(name, value).is_some() {
+                return None;
+            }
+        } else {
+            return None;
+        }
+    }
+    if tag == "activity" && (!exported || filters.is_empty()) {
+        return None;
+    }
+    Some(AndroidComponent(Component {
+        element: tag.into(),
+        name: name.into(),
+        attributes,
+        metadata,
+        filters,
+    }))
+}
+
+fn filter(node: Node) -> Option<String> {
+    if node.attributes().len() != 0 {
+        return None;
+    }
+    let mut xml = String::from("<intent-filter>");
+    let mut action = false;
+    for child in node.children().filter(Node::is_element) {
+        if child.first_element_child().is_some() || child.tag_name().namespace().is_some() {
+            return None;
+        }
+        let tag = child.tag_name().name();
+        match tag {
+            "action" | "category" if child.attributes().len() == 1 => {
+                let name = child.attribute((ANDROID, "name"))?;
+                if !identifier(name)
+                    || matches!(
+                        name,
+                        "android.intent.action.MAIN" | "android.intent.category.LAUNCHER"
+                    )
+                {
+                    return None;
+                }
+                action |= tag == "action";
+                xml.push_str(&format!(r#"<{tag} android:name="{name}"/>"#));
+            }
+            "data" if child.attributes().len() == 2 => {
+                let scheme = child.attribute((ANDROID, "scheme"))?;
+                let host = child.attribute((ANDROID, "host"))?;
+                if !exact_module_schema::local::valid_scheme(scheme) || !address(host) {
+                    return None;
+                }
+                xml.push_str(&format!(
+                    r#"<data android:scheme="{scheme}" android:host="{host}"/>"#
+                ));
+            }
+            _ => return None,
+        }
+    }
+    xml.push_str("</intent-filter>");
+    action.then_some(xml)
 }

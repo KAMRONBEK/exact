@@ -24,6 +24,7 @@ pub(crate) struct Script {
     pub(crate) keys: Option<Keys>,
     /// Close an automatic menu popover when Tab leaves it.
     pub(crate) menu: bool,
+    pub(crate) fieldset: bool,
 }
 
 impl Selection {
@@ -63,6 +64,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         return Selection::default();
     }
     let mut lists = BTreeMap::new();
+    let mut fieldsets = BTreeSet::new();
     let mut panel_sites = BTreeSet::new();
     let mut mounted_ids = BTreeSet::new();
     let mut members = Vec::new();
@@ -73,6 +75,12 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let mut guarded = plan.unselected();
     guarded.facts.route_arms = (!arms.is_empty()).then_some(arms);
     for (id, node) in plan.nodes.iter().enumerate() {
+        if node.node_type == NodeType::View as u8
+            && props::has_prop(plan, id, PropId::Disabled)
+            && props::literal(plan, id, PropId::SemanticTag).as_deref() == Some("fieldset")
+        {
+            fieldsets.insert(id as u32);
+        }
         let button = node.node_type == NodeType::Control as u8
             || node.node_type == NodeType::Pressable as u8;
         let focusable = button
@@ -121,6 +129,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let mut panels = BTreeSet::new();
     let mut roving = BTreeSet::new();
     let mut held = BTreeSet::new();
+    let mut fieldset = false;
     // A single fixed menu item has no arrow destination.
     let mut seen_menus = BTreeSet::new();
     for (id, roles, handles_keys, button) in members {
@@ -128,8 +137,12 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         let mut owned = !button;
         let has = |prop| props::binding(plan, id, prop).is_some();
         let indexed = has(PropId::TabIndex);
-        let mut changing = indexed || has(PropId::Disabled) || has(PropId::AccessibilityDisabled);
         let mut node = plan.node(exact_plan::NodesId(id as u32));
+        let in_fieldset = !fieldsets.is_empty()
+            && crate::mode::ancestry(plan, crate::mode::parent(plan, &node))
+                .any(|p| fieldsets.contains(&p.0));
+        let mut changing =
+            in_fieldset || indexed || has(PropId::Disabled) || has(PropId::AccessibilityDisabled);
         while let Some(parent) = crate::mode::parent(plan, &node) {
             let child = node;
             node = plan.node(parent);
@@ -140,6 +153,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             let tab = groups.contains("tablist") && roles.contains("tab");
             let radio = groups.contains("radiogroup") && roles.contains("radio");
             let menu = groups.contains("menu");
+            fieldset |= in_fieldset;
             held.insert(parent.0);
             if owned {
                 continue;
@@ -183,7 +197,11 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             });
         }
     }
-    let script = (keys.is_some() || menu).then_some(Script { keys, menu });
+    let script = (keys.is_some() || menu).then_some(Script {
+        keys,
+        menu,
+        fieldset,
+    });
     Selection { script, authored }
 }
 
@@ -252,6 +270,7 @@ fn install(script: Script, fragment: bool) -> String {
             "panels",
             selected == Keys::Panels,
         );
+        let recovery = crate::routes::select_template(&recovery, "fieldset", script.fieldset);
         out.extend(recovery.lines().map(str::trim));
     }
     let mut keys = include_str!("tab-keys.js").to_owned();

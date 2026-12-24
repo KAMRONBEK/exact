@@ -640,12 +640,14 @@ fn linear_background_uses_native_paint_and_refuses_unrepresented_stops() {
 #[test]
 fn textarea_selection_links_only_for_an_observed_editor() {
     let config = MacosAppConfig::defaults_for("Draft");
-    for (handler, observed) in [("", false), ("selectionchange=moved", true)] {
+    for handler in ["", "selectionchange=moved", "compositionend=confirmed"] {
         let plan = contract::compile(&format!(
             r#"component App:
   state report = ""
   action moved(e: InputEvent):
     report = e.value
+  action confirmed(value: string, e: CompositionEvent):
+    report = e.data
   view:
     textarea aria-label="Draft" {handler}
 "#
@@ -653,8 +655,15 @@ fn textarea_selection_links_only_for_an_observed_editor() {
         .unwrap();
         exact_core_link::admit_ios(&plan, false).unwrap();
         let selected = select_for_plan(&plan, &config, true);
-        assert_eq!(selected.field_selection, observed);
-        if observed {
+        let (_, links) = emit_links(&selected);
+        let completion = handler.starts_with("compositionend");
+        assert_eq!(links.contains("class MacComposition:"), completion);
+        assert_eq!(links.contains("struct MacComposition"), !completion);
+        assert_eq!(
+            selected.field_selection,
+            handler.starts_with("selectionchange")
+        );
+        if !handler.is_empty() {
             assert!(selected.native_hints && selected.captured.is_some_and(|c| c.shown));
         }
     }
@@ -971,6 +980,27 @@ fn seeded_appkit_sheet_check_and_build_agree_on_every_branch() {
     let (_, swift) = emit_links(&selected);
     assert!(!swift.contains("dialogAttributes("));
     assert!(!swift.contains("MacSheetHeight"));
+}
+
+#[test]
+fn only_an_app_with_controls_links_the_first_click() {
+    let config = MacosAppConfig::defaults_for("Click");
+    for (view, linked) in [
+        ("text \"Hello\"", false),
+        ("column cursor=\"pointer\" width=10 height=10", false),
+        ("button \"Go\"", true),
+        ("text \"Go\" href=\"\"", false),
+        ("text \"Go\" href=\"https://example.test/\"", true),
+        ("text \"Go\" role=\"button\" press=go", true),
+        ("column role=\"button\" aria-label=\"Go\" press=go", true),
+    ] {
+        let source = format!(
+            "component App:\n  state n = 0\n  action go:\n    n = 1\n  view:\n    {view}\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let (_, links) = emit_links(&select_for_plan(&plan, &config, true));
+        assert_eq!(links.contains("acceptsFirstMouse"), linked, "{view}");
+    }
 }
 
 #[test]

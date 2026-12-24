@@ -1231,8 +1231,8 @@ fn scroll_observation_uses_active_dialog_generation() {
     assert_eq!(turns.last().unwrap().verdict, Verdict::Accepted);
     unsafe { exact_session_free(raw) };
 
-    // 2. Plain exact_session_scrolled with dialog commands selected on Session
-    #[cfg(not(exact_apple_canvas))]
+    // The plain reference entry is absent from standalone iOS builds.
+    #[cfg(not(any(exact_apple_canvas, target_os = "ios")))]
     {
         let mut engine = exact_apple_session::core_engine(
             &plan,

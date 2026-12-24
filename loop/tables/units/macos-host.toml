@@ -27,6 +27,7 @@ gate = true
 package = "exact-macos"
 paths = [
     "host/macos",
+    "apple/scene/GeometryObservers.swift",
     "contract/tests/fixtures/tap-positions.contract",
     "apple/wakelock/WakeCombiner.swift",
     "apple/clipboard/ClipboardCommands.swift",
@@ -36,6 +37,7 @@ paths = [
     "apple/native-views/NativeViewHost.swift",
     "apple/list-placement/AppliedPlacement.swift",
     "apple/list-placement/SectionPinning.swift",
+    "apple/list-placement/SwipeRow.swift",
     "apple/gradient/NativeGradient.swift",
     "apple/selection/ParagraphLinks.swift",
     "apple/selection/NoParagraphLinks.swift",
