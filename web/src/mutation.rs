@@ -303,6 +303,7 @@ pub(crate) fn script(
             plan,
             &persisted_slots,
             census.settings.as_ref(),
+            census.app_id.as_deref(),
         )?);
     }
     let adoption_inputs =
@@ -1001,6 +1002,7 @@ pub(crate) fn script(
     row_hooks.focus_path = plan.shared_focus_path();
     row_hooks.client_shell = plan.facts.route_options.client_shell;
     row_hooks.menu_pointer = plan.view_handlers().any(|h| events::menu_record(plan, &h));
+    row_hooks.character = plan.names_character();
     row_hooks.route_blur = route_blur;
     row_hooks.early_media = page.cold.sent();
     // A lone input handler normally uses the control writer, which skips files.

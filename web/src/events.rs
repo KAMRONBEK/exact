@@ -54,6 +54,7 @@ pub(crate) enum Disposition {
 }
 
 const POINTER_ARGS: &[&str] = &["pointerPayload(e)"];
+const TEXT_POINTER_ARGS: &[&str] = &["pointerPayload(e,true)"];
 const INTERSECTION_ARGS: &[&str] = &["[e.isIntersecting,e.intersectionRatio]"];
 const TRANSFORM_RELEASE_ARGS: &[&str] = &[
     "e.detail[0]",
@@ -201,6 +202,12 @@ pub(crate) fn on_control(mut row: Lowered, kind: &str) -> Lowered {
             "range" => Carried::Number,
             _ => Carried::Text,
         };
+    }
+    row
+}
+pub(crate) fn on_text(plan: &Plan, mut row: Lowered) -> Lowered {
+    if row.carried == Carried::Fixed(POINTER_ARGS) && plan.names_character() {
+        row.carried = Carried::Fixed(TEXT_POINTER_ARGS);
     }
     row
 }
@@ -545,6 +552,7 @@ pub(crate) fn runtime_for_plan(
             fieldset,
             source_selection: selects_source(plan),
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
+            character: plan.names_character(),
             early_media: early,
             settle_cancelled_input: plan.router.is_none(),
             ..RowHooks::plain()
@@ -587,7 +595,9 @@ fn runtime_for(
     removal.push_if(resize, include_str!("resize.js"));
     if pointers || (hooks.menu_pointer && kinds.contains(&EventKind::Contextmenu)) {
         let owner = pick(pointers, "e.currentTarget===window?activePointer.node:");
-        removal.push_str(&include_str!("pointer-payload.js").replace("/*pointer.owner*/", owner));
+        let payload = include_str!("pointer-payload.js").replace("/*pointer.owner*/", owner);
+        removal.push_str(&select_template(&payload, "character", hooks.character));
+        removal.push_if(hooks.character, include_str!("character-range.js"));
     }
     removal.push_if(pointers, include_str!("pointer.js"));
     let ownership = retire && (routed || owned);
@@ -835,7 +845,8 @@ fn runtime_for(
              n.addEventListener('compositionend',end);return;}",
         ));
     }
-    if kinds.contains(&EventKind::Selectionchange) || kinds.contains(&EventKind::Select) {
+    let selects = kinds.contains(&EventKind::Selectionchange) || kinds.contains(&EventKind::Select);
+    if selects {
         removal.push_if(hooks.source_selection, include_str!("source-selection.js"));
         removal.push_str(&select_template(
             include_str!("selection.js"),
@@ -844,6 +855,10 @@ fn runtime_for(
         ));
         out.push_str("if(row.event[0]==='selectionchange'||row.event[0]==='select'){attachSelection(n,row.event[0],run);return;}");
     }
+    removal.push_if(
+        selects || hooks.character,
+        include_str!("reader-selection.js"),
+    );
     out.push_if(
         resize,
         "if(row.event[1]==='Resize'){observeElement(n,run);return;}",

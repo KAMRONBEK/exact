@@ -18,8 +18,8 @@ mod analysis;
 mod calls;
 #[path = "expr_finite.rs"]
 mod finite_eval;
-pub(crate) use finite_eval::StyleFacts;
 use finite_eval::StyleType;
+pub(crate) use finite_eval::{StyleFacts, Swatch};
 #[path = "expr_print.rs"]
 mod printer;
 #[path = "expr_script.rs"]
@@ -77,7 +77,7 @@ pub(crate) struct Scope {
     pub(crate) page: bool,
     pub(crate) timer_clock: bool,
     pub(crate) root_background: bool,
-    pub(crate) swatch: Option<(exact_kernel_style::StyleId, String)>,
+    pub(crate) swatch: Option<Swatch>,
     pub(crate) svg_length: Option<exact_kernel_style::StyleId>,
     pub(crate) numeric_style: Option<exact_kernel_style::StyleId>,
     pub(crate) flat: bool,

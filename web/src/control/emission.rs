@@ -122,6 +122,7 @@ row_hooks! {
     focus_path: bool = false,
     client_shell: bool = false,
     menu_pointer: bool = false,
+    character: bool = false,
     /// Delivers the document's early media events, where no log of early presses does.
     early_media: String = String::new(),
     layout_pan: bool = false,

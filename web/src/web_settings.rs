@@ -1,4 +1,4 @@
-//! Standalone web pages persist root slots by plan digest or a declared settings key.
+//! Standalone web pages persist root slots under the app ID or a declared settings key.
 use super::{slot_decoder, Plan};
 use crate::control_emission::optional;
 use crate::resource::quote;
@@ -45,6 +45,7 @@ pub(crate) fn runtime(
     plan: &Plan,
     persisted: &[(usize, u32)],
     settings: Option<&Settings>,
+    app_id: Option<&str>,
 ) -> Result<String, String> {
     let account = crate::admission::auth::declared(plan);
     let mut plain = 0;
@@ -74,8 +75,9 @@ pub(crate) fn runtime(
         rows.push(format!("[{index},{key},{decode},{imports}{window}]"));
     }
     let prefix = optional(plain > 0, || {
-        let digest = crate::web_keep::plan_digest12(plan);
-        format!("PERSIST_PRE='exact:persist:v1:{digest}:',")
+        // A publication reads what the one before it kept.
+        let prefix = format!("exact:persist:v1:{}:", app_id.unwrap_or_default());
+        format!("PERSIST_PRE={},", quote(&prefix))
     });
     // A legacy value has no confirmed owner.
     let script = select_template(include_str!("web-settings.js"), "account", account);

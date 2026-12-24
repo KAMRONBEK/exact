@@ -904,6 +904,7 @@ impl<'a> NodeContext<'a> {
                 Ok(event) if node.node_type == NodeType::Video as u8 => {
                     census.media.recorded.player_event(event)
                 }
+                Ok(event) if node.node_type == NodeType::Text as u8 => events::on_text(plan, event),
                 Ok(event) if node.node_type == NodeType::Control as u8 => {
                     let kind = props::literal(plan, node_site, PropId::Type).unwrap_or_default();
                     crate::active::events::on_control(event, &kind)

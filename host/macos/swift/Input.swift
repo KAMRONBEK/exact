@@ -166,7 +166,7 @@ extension SessionView {
     while let hit = view {
       if let id = (hit as? SceneBoxView)?.nodeId ?? macFieldNodeId(hit) ?? macFormControlNodeId(hit)
       {
-        if triggerContextMenu(for: id, at: convert(point, from: nil)) { return }
+        if triggerContextMenu(for: id, at: convert(point, from: nil), event) { return }
         break
       }
       view = hit.superview
@@ -175,8 +175,10 @@ extension SessionView {
   }
 
   @discardableResult
-  func triggerContextMenu(for nodeId: UInt32, at localPoint: NSPoint) -> Bool {
-    requestAppContextMenu(self, nodeId, localPoint)
+  func triggerContextMenu(
+    for nodeId: UInt32, at localPoint: NSPoint, _ event: NSEvent? = nil
+  ) -> Bool {
+    requestAppContextMenu(self, nodeId, localPoint, event)
   }
 
   override func keyDown(with event: NSEvent) {

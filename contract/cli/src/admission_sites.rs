@@ -276,6 +276,12 @@ impl SourceMap {
                 format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web, macOS, iOS or Android."),
             ));
         }
+        if let Some(read) = sites.event_fields.get("PointerEvent.characterRange") {
+            errors.push(refusal(
+                "character-range-target", read.first,
+                format!("`{target}` does not report the character under the pointer. Omit `characterRange` or target web."),
+            ));
+        }
         if let Some(read) = sites.event_fields.get("FocusEvent.within") {
             errors.push(refusal(
                 "focus-within-target", read.first,

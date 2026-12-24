@@ -823,7 +823,7 @@ component App:
 - `Card(id=selected) key=selected` gives one child a string, finite number or Boolean key. While the key stays equal, the child receives new props and keeps its state. Changing the key starts the child and its descendants afresh. Inside the parentheses, `key` is an ordinary prop.
 - `for` needs `key=`, a value that no two items share, so that each row keeps its state. A loop over a collection takes no `key=`.
 - `empty:` follows a `for` at the same indentation, and draws when the list has no items.
-- `match` draws one case of an option, an enum or a resource. A resource's cases are `Ok(value)`, `Pending`, `Failed(e)` and `Idle`.
+- `match` draws one case of an option, an enum, a string or the outcome of a resource or mutation. The outcome cases are `Ok(value)`, `Pending` and `Failed(e)`. Every mutation also has an `Idle` case. A resource has one only if it declares `when`.
 
 ### Local defaults
 
@@ -1011,7 +1011,7 @@ A program can follow the grammar and still be refused. These rules cover names, 
 | `persist`, `tool` | The root component (`type-persist-child`, `tool-root`). |
 | `routes`, `app` | Once in an app. |
 | A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. An option `match` arm or a tab panel cannot own it. |
-| A child's `mutation` | At a fixed use or, except in a static web build, under `if` and view `match` arms. A row, an option `match` arm, a tab panel, a route screen or a component `key=` cannot own it (`syntax-child-request-place`). |
+| A child's `mutation` | At a fixed use or under `if` and view `match` arms. A row, an option `match` arm, a tab panel, a route screen or a component `key=` cannot own it (`syntax-child-request-place`). |
 | A child's `task` | At a fixed use or under `if` and view `match` arms. In a keyed `for` row, a child that keeps its own state in a component frame can own `after`, `every` or `every(frame)` without scheduling options. A virtualized list accepts the call directly. On hosts that accept `listStyle="none"` (all except Windows), a non-virtualized list with that style can wrap the call in a `column`, `row` or `view`. Keep tasks outside option `match` arms, tab panels and route screens. |
 | `chrome` | A component that a route draws (`lower-chrome-non-route`). |
 
@@ -1328,13 +1328,28 @@ Native hosts always supply `none` for `relatedTarget` and refuse reads of `withi
 | --- | --- | --- | --- | --- |
 | `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS |
 | `hover` | Any element | `hovered: bool` | | All five |
-| `contextmenu` | Any element | | `PointerEvent` | All five |
+| `contextmenu` | Any element | | `PointerEvent` (web, macOS) | All five |
 | `dblclick`, `longpress` | Any element | | | All five. iOS needs a matching `gesture`. |
 | `swipeleft`, `swiperight` | Any element | | | All five. iOS needs a matching `gesture`. |
 | `wheel` | Any element | | `WheelEvent` | Web, macOS |
 | `pan` | Any element | `dx: number`, `dy: number` | | Web, iOS, macOS |
 | `pancancel` | An element with `pan` | | | Web, iOS, macOS |
 | `panrelease` | Any element | `vx: number`, `vy: number` | | All five. iOS needs `pan` too. |
+
+On the web, `characterRange` says which character of a `text` the pointer is on:
+
+```contract
+component App:
+  state start = -1
+  action inspect(e: PointerEvent):
+    start = e.characterRange?.start ?? -1
+  view:
+    column:
+      text "🍵生の声を生かす" contextmenu=inspect
+      text `${start}`
+```
+
+`start` and `end` are the offsets that `selectionchange` gives: UTF-16 units of the string, with `end` after the character. The first 生 is 2 to 3 and the second is 6 to 7. Both halves of a glyph give the same range, and 👨‍👩‍👧 is one character. The field is `none` when the pointer is not on a character, when the menu came from the keyboard, and when the element with the handler is not a `text`. The other hosts refuse it.
 
 For iOS, add `gesture="tap(taps=2)"`, `gesture="long-press(…)"`, `gesture="swipe(left)"` or `gesture="swipe(right)"`. Linux refuses the first two, so check both hosts.
 
@@ -1440,7 +1455,8 @@ The fields of each record, in order. A field is a `number` unless the table says
 | Record | Fields |
 | --- | --- |
 | `MouseEvent` | `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (bool), `clientX`, `clientY`, `detail` |
-| `PointerEvent` | `offsetX`, `offsetY`, `button`, `buttons`, `pressure`, `pointerType` (string), `pointerId`, `clientX`, `clientY`, `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (bool) |
+| `PointerEvent` | `offsetX`, `offsetY`, `button`, `buttons`, `pressure`, `pointerType` (string), `pointerId`, `clientX`, `clientY`, `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (bool), `characterRange` (`CharacterRange?`, [web only](#pointer)) |
+| `CharacterRange` | `start`, `end` |
 | `WheelEvent` | `offsetX`, `offsetY`, `deltaX`, `deltaY`, `deltaMode` (0 pixels, 1 lines, 2 pages), `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (bool), `phase` (string), `momentum` (bool) |
 | `KeyboardEvent` | `key` (string), `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (bool), `code` (string), `repeat`, `isComposing` (bool) |
 | `InputEvent` | `value` (string), `checked` (bool), `selectionStart`, `selectionEnd`, `selectionDirection` (`"forward"`, `"backward"` or `"none"`), `inputType` (string), `data` (`string?`), `cancelable`, `isComposing` (bool) |

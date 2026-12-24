@@ -41,6 +41,7 @@ final class SessionView: SessionViewBase {
   weak var lastContentStop: NSView?
   var fieldFocus: (node: UInt32, generation: UInt32, ending: Bool)?
   let interest = MacInterest()
+  var liveRegions = MacLiveRegions()
   var hoveredNode: UInt32?
   var currentCursor: NSCursor = .arrow
   let pointerInput = AppPointerInput()
@@ -471,6 +472,7 @@ final class SessionView: SessionViewBase {
         routeSheets.settle(self)
         pointerInput.revalidate(self)
         if accepted {
+          liveRegions.applied(self, revision)
           scrollGeometry.schedule(self)
           drainAppHostCommands(self, session, ack)
           refreshAppSelection(self)

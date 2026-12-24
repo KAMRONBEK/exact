@@ -487,6 +487,10 @@ grow = [
   [13, "Bring the byte checks of routed pages back under their limits. Keep the records that an answer repeats only if the answer holds a list."],
   [13, "Refresh a list after its pending save is cancelled. Setting a mutation's value while its newest send is pending cancels the send."],
   [151, "Web apps can press focused widgets with the keyboard, also in embeds, across routes, beside app shortcuts and before a deferred page has started."],
+  [21, "A background read from a record or a state shows every colour the app writes there, and the check refuses a string that is not one."],
+  [4, "A new publication of a web app keeps the values that people saved in it."],
+  [7, "params(nav, name) lists a path parameter over the navigation stack on the web, as on the native hosts."],
+  [65, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
 ]
 
 [[piece]]
@@ -1722,6 +1726,7 @@ grow = [
   [51, "The iOS builder requests HealthKit only for selected providers with approved health grants and validates and bundles named Home Screen icons before signing."],
   [26, "UIKit apps keep the current page usable after a refused turn, honor taps outside painted dialogs and adaptive sheets, and keep focus out of hidden editors."],
   [21, "UIKit charts use the original series for accessibility and the displayed positions for scrubbing while leaving vertical drags to the scroll view."],
+  [2, "The AppKit window report passes on whether a screen reader runs."],
 ]
 
 [[piece]]
@@ -1804,7 +1809,6 @@ grow = [
   [187, "Browser tests can compare a visible region before and after an interaction at a fixed scale, and native development hosts direct authors to the browser for pixel checks."],
   [1, "Compile state waits inside the root component. Place the temporary derives for `exact wait --state` at the start of the root body, using the indentation of its first member."],
   [20, "`exact verify` walks with the settings of the command that asks and finds the app in the folder it is given, and a test says when its target is in the source but not on screen."],
-  [10, "Hostless tests can set ranges, checkboxes, switches, radios and selects to values the controls can report, distinguish repeats from missing handlers and check both actions when an edit commits."],
 ]
 
 [[piece]]
@@ -2672,7 +2676,8 @@ grow = [
   [20, "Android panels and cards play layout transitions with their children inside."],
   [7, "Android refuses a hit slop that its scene cannot carry, and an app without one builds without the reader."],
   [1, "Read a popover's side only in builds that can hold it. `PaintOp::popover_side` exists only when an app selects the side of a popover, but the row reader in `core-link` always called it."],
-  [219, "Hostless tests can set ranges, checkboxes, switches, radios and selects to values the controls can report, distinguish repeats from missing handlers and check both actions when an edit commits."],
+  [4, "The viewport keeps the last report of a screen reader."],
+  [21, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
 ]
 
 [[piece]]
@@ -5380,6 +5385,9 @@ grow = [
   [54, "An anchored popover can open beside a word and keep its full width when the available space changes."],
   [9, "Clip macOS box shadows at the border and drop them downward. An outer shadow with a positive vertical offset rose above its box, and a negative spread left a faint shape inside a translucent box."],
   [104, "Mac apps can keep their opening colors and window buttons in place across navigation and reopening, register fallback preferences before launch and give a pending save time to finish after quit approval."],
+  [23, "Let a macOS text area's handler own Return and the suggestion keys. AppKit could insert a line or move the focus before a worker answered a key."],
+  [168, "Follows the texts of live regions through dialogs and covered pages, asks VoiceOver to speak what changed, and reports whether VoiceOver runs."],
+  [13, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
 ]
 
 [[piece]]

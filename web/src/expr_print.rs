@@ -580,6 +580,13 @@ pub(super) fn call(
             Helper::SelectIds.require(plan);
             Ok(entry(print("$selectIds(r,{0})", &args), false))
         }
+        Disposition::Elsewhere(_) if f == Stdlib::Params => {
+            let names = crate::routes::codec::CodecSpec::from_plan(plan).param_names();
+            let index = text(1).and_then(|name| names.iter().position(|n| n == name));
+            let index = index.ok_or("params() needs the literal name of a path parameter")?;
+            let list = format!("{}.stack.flatMap(e=>e[4][{index}]||[])", args[0].js);
+            Ok(entry(list, false))
+        }
         Disposition::Elsewhere(_) if plan.router.is_some() && f != Stdlib::PerformanceNow => {
             if f == Stdlib::EncodeRouteSegment && (args[0].number_text || args[0].bool_text) {
                 let mut e = args.into_iter().next().unwrap();

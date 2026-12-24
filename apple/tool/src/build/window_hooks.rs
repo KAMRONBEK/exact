@@ -934,7 +934,7 @@ impl super::SwiftHooks {
             && self.button
             && self.button_face
             && (reloadable || selection::prominent_header_button(plan));
-        self.chrome_readouts = chrome && (reloadable || selection::status_role(plan));
+        self.chrome_readouts = chrome && (reloadable || selection::has_role(plan, &["status"]));
         sources.swift(self.chrome_readouts, "swift/ChromeReadout");
     }
 

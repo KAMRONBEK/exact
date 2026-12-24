@@ -958,7 +958,7 @@ impl Reached {
                             prev.op == O::LoadSlot && prev.args[0] == u64::from(router.0)
                         });
                     }
-                    Some(Stdlib::Stack) => self.stack = true,
+                    Some(Stdlib::Stack | Stdlib::Params) => self.stack = true,
                     Some(Stdlib::Depth) => self.depth = true,
                     _ => {}
                 }

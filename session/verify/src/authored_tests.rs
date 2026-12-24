@@ -270,3 +270,26 @@ test "focus only":
     };
     assert!(obligation.contains("press title did not run its input handler"), "{focus}");
 }
+
+#[test]
+fn a_touch_reaches_an_action_that_reads_the_character_under_it() {
+    let dir = crate::replay::Dir(crate::replay::fresh().unwrap());
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"component App:
+  state start = 0
+  action inspect(e: PointerEvent):
+    start = e.characterRange?.start ?? -1
+  view:
+    text "生" testId="word" pointerdown=inspect
+"#,
+    )
+    .unwrap();
+    let tests =
+        contract::tests("test \"touch\":\n  tap \"word\" drag 0 -80\n  expect state start == -1\n")
+            .unwrap();
+    let carrier = exact_session::built_carrier();
+    let app = super::TestApp::new(&dir.0, &carrier);
+    let claim = super::check(&tests[0], app, false, &super::Journal::default());
+    assert!(matches!(claim.outcome(), super::Outcome::Held { .. }), "{claim}");
+}

@@ -511,7 +511,7 @@
           }
         }
       },
-      "description": "Root persisted settings with stable same-origin storage keys. The namespace defaults to app.id.",
+      "description": "Root persisted settings to import, share with another app on the origin or restart with a new version. The namespace defaults to app.id.",
       "x-ios-impact": "metadata-only"
     },
     "web_worlds": {

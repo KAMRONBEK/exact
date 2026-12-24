@@ -1047,7 +1047,7 @@ for (const mode of ['release','development']) {
           try {
             await page.goto(origin.url, {waitUntil:'commit'});
             await page.getByLabel('Tail').waitFor();
-            const key = windowed ? readFileSync(join(dir, 'index.html'), 'utf8').match(/exact:persist:v1:\w+:/)[0] + 'ready' : null;
+            const key = windowed ? readFileSync(join(dir, 'index.html'), 'utf8').match(/exact:persist:v1:[^:]+:/)[0] + 'ready' : null;
             const labels = await page.evaluate(({key, focus}) => {
               if (key) localStorage.setItem(key, 'true');
               window.editors = [...document.querySelectorAll('input')];
