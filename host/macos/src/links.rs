@@ -94,7 +94,7 @@ func workerTextFrame(
 ) -> CTFrame {
   macTextFrame(text as NSAttributedString, width: width, clamp: clamp).0
 }
-"#]);
+"#, optional(selected.inline_paragraphs, include_str!("../swift/WorkerFirstLine.swift"))]);
     }
     updates::emit(&mut swift, delivery, ibex, framed);
     if delivery && selected.archive_plan.mac_table {

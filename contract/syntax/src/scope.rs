@@ -482,6 +482,7 @@ impl<'a> Rewriter<'a> {
         let Component {
             name,
             props,
+            binding: _,
             injects,
             provides,
             exposes,

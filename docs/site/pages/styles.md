@@ -184,6 +184,43 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 
 Declare the TTF or OTF file even if you have a WOFF2 copy. The web build encodes each face as WOFF2 and loads it with `@font-face` and `font-display: swap`. iOS and macOS register the files with Core Text. Keep font files in `assets/fonts/` so macOS (`ATSApplicationFontsPath`) and Android bundle them. Android takes up to 8 MiB a face and 24 MiB in all. Linux accepts the declaration, but does not load bundled font files yet.
 
+## Reserve space for changing text
+
+### Show a loading placeholder
+
+Keep the title visible. Give each sample its final font and put the fill on the surrounding column. Hiding the column would hide the fill too.
+
+```contract
+row align-items="baseline" gap=6:
+  text "Distance"
+  if loading:
+    column background-color="-exact-tertiary-fill" border-radius=4:
+      text "888" font="-exact-large-title" visibility="hidden"
+    column background-color="-exact-tertiary-fill" border-radius=4:
+      text "km" font="-exact-body" visibility="hidden"
+  else:
+    text value font="-exact-large-title"
+    text "km" font="-exact-body"
+```
+
+On the web, iOS, Android and macOS, each sample keeps its width and baseline while staying out of the accessibility tree. The [numeric readout](../../@main/contract/reference/docs/recipes/numeric-readout.md#show-a-loading-placeholder) replaces both samples with readable text. On Linux and Windows, use `progress aria-label="Loading distance"` in the loading branch.
+
+### Keep a button as wide as its longer title
+
+On iOS, put both titles in a column between the other buttons. Give both buttons the same native style and control size so their widths include the same content insets.
+
+```contract
+column align-items="stretch":
+  button (revealed ? "Reveal character" : "Hide")
+    buttonStyle="bordered" -exact-control-size="regular"
+    height=0 opacity=0 inert=true aria-hidden=true
+  button (revealed ? "Hide" : "Reveal character")
+    buttonStyle="bordered" -exact-control-size="regular"
+    press=toggle
+```
+
+The alternate button contributes width without taking height, receiving taps or exposing its title to VoiceOver. The [exercise row](../../@main/contract/reference/docs/recipes/content-design.md#keep-the-next-button-in-place) stretches the current button to that width. If it can take all the remaining space in a full-width row, use a single button with `flex=1 min-width=0`.
+
 ## Icons and symbols
 
 `image "symbol:<name>"` draws an icon. `color` paints it, and `font` sets its natural size: `font="-exact-title1"` follows the reader's text size. `width` and `height` size its box. A symbol comes from one of three sources:
@@ -223,6 +260,24 @@ component App:
 ```
 
 From the default to the largest text size on iOS 27.3, the `1em` badge grows from 17 to 53 points with `-exact-headline` and from 12 to 43 with `-exact-caption1`.
+
+## Calculated sizes, padding and offsets
+
+On iOS, macOS and Android, use one changing number followed by `px` in a `calc()`, `min()` or `max()` template. This works for width, height, their minimum and maximum values, padding and the four offsets. You can pass the result through a component prop or return it from a helper.
+
+```contract
+component App:
+  state gap = 2
+  view:
+    column width=320:
+      view width=`calc(50% - ${gap}px)` height=12
+```
+
+The view is 158px wide. For a lower bound of zero, write `` width=`max(0px, ${gap}px)` ``. A bare `0` inside the comparison needs a unit.
+
+To leave a changing gap below the safe area, write `` padding-top=`calc(env(safe-area-inset-top) + ${gap}px)` ``. With a 34px inset and a 7px gap, the scroll view has 41px of top padding. Only 34px counts toward safe-area clearance.
+
+**Limits.** Keep the percentage fixed. If two pixel values change, combine them inside one slot, as in `` width=`calc(50% - ${gap + inset}px)` ``. Return the template directly. A string operation such as `.trim()` on the result can hide the calculation from the native linker. The app can then pass `exact check` and fail to open.
 
 ## Safe areas and layout regions
 

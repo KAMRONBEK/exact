@@ -797,3 +797,69 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     } finally { await page.context().close().finally(origin.close); }
   });
 }
+
+const form = readFileSync(join(import.meta.dir, '../../../apps/web-fixture/form/app.contract'), 'utf8');
+for (const engine of ['chromium','firefox']) for (const [kind, field, condition] of [
+  ['viewport', 'resource vp = exactViewport() as shape VP', 'current(vp) && vp.width < 1000'],
+  ['preference', 'state ready = false persist', '!ready'],
+]) test(`${engine} opening the form keeps both editors across a ${kind} branch`, async () => {
+  const source = 'type VP = { width: number }\n' + form
+    .replace('component App:', `component App:
+  ${field}
+  state count = 0
+  action add:
+    count = count + 1`)
+    .replace('    main:', '    main display="block" height=80 overflow-y="auto":')
+    .replace('      h1 "Contact"', `      text count.toString() testId="count"
+      if ${condition}:
+        text "Waiting" testId="branch"
+        text "Before" testId="label"
+      else:
+        button "Add" press=add testId="branch"
+        text "After" testId="label"
+      for i in [1, 2] key=i:
+        input aria-label=\`Note \${i}\``);
+  const fixture = publications({form:source});
+  const browser = await browserFor(engine);
+  try {
+    for (const [mode, dir] of fixture.dirs) {
+      const server = site(dir, 'script');
+      const page = await browser.newPage({viewport:{width:1280, height:800}});
+      try {
+        await page.goto(server.url, {waitUntil:'commit'});
+        await page.getByLabel('Note 1').fill('first');
+        await page.getByLabel('Note 2').fill('second');
+        const prefix = readFileSync(join(dir, 'index.html'), 'utf8').match(/exact:persist:v1:\w+:/)?.[0];
+        expect(await page.evaluate(prefix => {
+          if (prefix) localStorage.setItem(prefix + 'ready', 'true');
+          const pane = document.querySelector('main');
+          pane.scrollTop = 13;
+          const branch = pane.querySelector('[data-testid=branch]');
+          const label = pane.querySelector('[data-testid=label]');
+          const notes = [...pane.querySelectorAll('input[aria-label^=Note]')];
+          const focused = notes[1];
+          focused.setSelectionRange(1, 4, 'backward');
+          const detached = [];
+          new MutationObserver(records => {
+            for (const record of records) for (const node of record.removedNodes)
+              for (const note of notes) if (node.contains(note)) detached.push(note.ariaLabel);
+          }).observe(document.body, {subtree:true, childList:true});
+          window.formState = () => [
+            branch.isConnected, label.isConnected, detached, pane.scrollTop,
+            ...notes.map(n => [n.isConnected, n.parentElement === pane, n.ariaLabel, n.value]),
+            document.activeElement === focused, focused.selectionStart, focused.selectionEnd, focused.selectionDirection,
+          ];
+          return [branch.localName, branch.innerText, label.innerText, pane.scrollTop];
+        }, prefix), mode).toEqual(['div', 'Waiting', 'Before', 13]);
+        server.release();
+        await page.waitForLoadState();
+        const expected = [false, false, [], 13, [true, true, 'Note 1', 'first'], [true, true, 'Note 2', 'second'], true, 1, 4, 'backward'];
+        expect(await page.evaluate(() => formState()), mode).toEqual(expected);
+        expect(await page.getByTestId('label').innerText()).toBe('After');
+        expect(await page.getByTestId('branch').evaluate(n => { n.click(); return n.localName; })).toBe('button');
+        expect(await page.getByTestId('count').innerText()).toBe('1');
+        expect(await page.evaluate(() => formState()), mode).toEqual(expected);
+      } finally { server.close(); await page.close(); }
+    }
+  } finally { fixture.close(); }
+}, 15000);

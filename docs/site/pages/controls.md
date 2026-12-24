@@ -65,6 +65,30 @@ On Android, `filled` and `bordered-prominent` use the accent with a contrasting 
 
 The web accepts `buttonStyle` and ignores it, and Linux refuses it. A `buttonStyle` with a `background-color` is refused on every host (`lower-button-style`).
 
+## Edit a record field
+
+Use `bind=draft.front` on an input to edit one field of a record in the current component's state. For a reusable control, declare which prop supplies its value and which action accepts an edit. Both inputs below update the same draft.
+
+```contract
+type Draft = { front: string, back: string }
+
+component App:
+  state draft = Draft(front="cat", back="猫")
+  view:
+    column:
+      WordField(bind=draft.front)
+      input bind=draft.back aria-label="Back"
+
+component WordField(value: string, edit: action(string)):
+  bind value = edit
+  view:
+    input value=value input=edit aria-label="Front"
+```
+
+`bind value = edit` pairs a prop of type `T` with an `action(T)`. The caller owns the state. Editing the front runs the equivalent of `draft = draft with { front: s }` in the caller, so an earlier edit to the back survives.
+
+A component can declare one pair. To validate an edit or handle an optional record, pass the value and setter explicitly, as in `WordField(value=draft.front, edit=editFront)`.
+
 ## Switches, pickers and radio buttons
 
 Use a switch for a setting that is on or off. iOS refuses a plain checkbox. For one choice among several, use a `select`. The web, iOS, macOS and Linux refuse `input type="radio"`. Android accepts it but does not draw it yet.

@@ -527,7 +527,7 @@ component App
 }
 
 #[test]
-fn the_small_emitter_names_every_refused_operation_on_the_same_node() {
+fn turns_name_every_refused_operation_on_the_same_node() {
     let scratch = tempfile::tempdir().unwrap();
     let app = scratch.path();
     std::fs::copy(fixture().join("app.json"), app.join("app.json")).unwrap();
@@ -547,18 +547,14 @@ fn the_small_emitter_names_every_refused_operation_on_the_same_node() {
     let result = build(&options(app, &out, false));
     assert_eq!(result.exit_code, 1, "{:#?}", result.findings);
     let reasons: Vec<_> = result.findings.iter().map(|d| d.message.as_str()).collect();
-    assert!(
-        reasons
-            .iter()
-            .any(|reason| reason.contains("Call lowering (Sin)")),
-        "{reasons:?}"
-    );
-    assert!(
-        reasons
-            .iter()
-            .any(|reason| reason.contains("Call lowering (Cos)")),
-        "{reasons:?}"
-    );
+    for name in ["Sin", "Cos"] {
+        assert!(
+            reasons
+                .iter()
+                .any(|reason| reason.contains(&format!("resource standard function:{name}"))),
+            "{reasons:?}"
+        );
+    }
     assert!(!out.exists());
 }
 

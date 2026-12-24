@@ -184,8 +184,10 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
         "use opacity, scale, translate or rotate keyframes with fixed timing choices or target iOS",
     );
     if !is_origin {
-        let styles = crate::APPKIT_LITERAL_COLOURS.styles.unwrap();
-        out.extend(crate::native::length_refusals(plan, styles.parse));
+        out.extend(crate::native::length_refusals(
+            plan,
+            crate::APPKIT_LITERAL_COLOURS,
+        ));
     }
     (out, presses || animations)
 }

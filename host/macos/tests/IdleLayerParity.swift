@@ -302,7 +302,7 @@ private func renderUncroppedTextRGBA(
     var desc: CGFloat = 0
     var lead: CGFloat = 0
     _ = CTLineGetTypographicBounds(lines[i], &asc, &desc, &lead)
-    let yFromTop = CGFloat(i) * lineHeight + (lineHeight - (asc + desc)) * 0.5 + asc
+    let yFromTop = CGFloat(i) * lineHeight + macLineBaseline(asc, desc, lineHeight)
     ctx.textPosition = CGPoint(x: origins[i].x, y: bounds.height - yFromTop)
     CTLineDraw(lines[i], ctx)
   }

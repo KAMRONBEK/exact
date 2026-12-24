@@ -91,7 +91,7 @@ pub(crate) fn instances(
         }
         // Kept visits and early input replay refer to init by name. With only
         // delayed locals, the fallback is always null (sources::initial).
-        let shared = own || crate::viewport_list::adoption(plan).locals;
+        let shared = own || plan.facts.adoption.get().is_some_and(|a| a.locals);
         let (signature, value) = if shared || local_slots.any(|s| sources::constant(plan, s)) {
             (
                 "function routeLocal(slot,key,init){",

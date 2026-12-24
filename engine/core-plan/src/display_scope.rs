@@ -179,6 +179,16 @@ pub(super) fn input_type<const COMPONENTS: bool>(
     }
 }
 
+/// The subject supplying a value to a style binding in a list or match arm.
+pub fn guard_source<const COMPONENTS: bool>(
+    p: &Plan,
+    arm: Option<ArmsId>,
+    depth: u64,
+    op: Opcode,
+) -> Option<&exact_plan::RegionsRow> {
+    guard_payload::<COMPONENTS, false>(p, None, arm, depth as usize, op)
+}
+
 // A scalar comparison needs one unambiguous subject. A display guard can use
 // a shared fill when every path carries the requested kind of payload.
 pub(super) fn guard_payload<'p, const COMPONENTS: bool, const SHARED: bool>(

@@ -157,7 +157,7 @@ impl ActivationCache {
                 page.window_baked,
                 // A control writer already removes the script on every document.
                 page.stamp_keys && !crate::projection::nodes::controlled(plan),
-                plan.facts.live_style_choice,
+                plan.facts.mounted_turn,
                 plan.facts.live_length,
                 census.row_markup.is_some(),
                 plan.facts.tx_split,

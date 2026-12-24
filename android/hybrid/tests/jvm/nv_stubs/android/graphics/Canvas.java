@@ -46,6 +46,8 @@ public class Canvas {
         return (x instanceof PorterDuffXfermode) && ((PorterDuffXfermode) x).mode == PorterDuff.Mode.CLEAR;
     }
 
+    public void drawRenderNode(RenderNode node) {}
+
     public int save() {
         int id = saveCount++;
         ops.add(new DrawOp("save", 0, 0, 0, 0, 0, 255, false, false));
@@ -99,6 +101,10 @@ public class Canvas {
 
     public void translate(float dx, float dy) {
         ops.add(new DrawOp("translate", dx, dy, 0, 0, 0, 255, false, false));
+    }
+
+    public void rotate(float degrees) {
+        rotate(degrees, 0, 0);
     }
 
     public void rotate(float degrees, float px, float py) {

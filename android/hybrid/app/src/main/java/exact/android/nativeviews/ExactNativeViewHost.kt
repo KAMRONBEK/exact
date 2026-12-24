@@ -109,6 +109,7 @@ internal class ExactNativeViewHost private constructor(
         canvasView.nativeViewPreLayerPunch = ::punchNativeViewDescendants
         canvasView.nativeViewPunchClipOut = ::applyCanvasPunchClipOut
         canvasView.hasVisibleNativeViewAt = ::hasVisibleNativeViewAt
+        canvasView.edges.behind += ::staysBehind
         try {
             val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
             accessibilityManager = am
@@ -221,7 +222,25 @@ internal class ExactNativeViewHost private constructor(
     ): Int {
         val b = bindings[nodeId] ?: return ExactCanvasView.PUNCH_SKIP_HIDDEN
         if (b.isHidden || b.instance == null) return ExactCanvasView.PUNCH_SKIP_HIDDEN
+        b.viewport.inRow = canvasView.edges.recording
+        if (b.viewport.inRow) {
+            val gesture = canvasView.gestureTransform(nodeId)?.opacity ?: 1f
+            b.drawInRow(canvas, (scene.nodes[nodeId]?.opacity ?: 1f) * gesture)
+            return ExactCanvasView.PUNCH_SKIP_HIDDEN
+        }
         return punchClipScratch.clipOutAll(canvas, b.canvasPunchExclusions, density, wPx, hPx)
+    }
+
+    /**
+     * Whether [scroller] shows a view with a surface of its own, which no recording holds, or one
+     * that lies under a view outside the scroller. That view shows only what is behind the canvas.
+     */
+    private fun staysBehind(scroller: Int): Boolean {
+        val (inside, outside) = bindings.values.filter { !it.isHidden && it.instance != null }
+            .partition { scene.isWithin(it.nodeId, scroller) }
+        return inside.any { row ->
+            resolveFactory(row.tag).requiresSeparateSurface() || outside.any(row::liesUnder)
+        }
     }
 
     private fun isVisibleNativeView(nodeId: Int): Boolean {
@@ -946,6 +965,7 @@ internal class ExactNativeViewHost private constructor(
         val topPx = (projection.topDp * density).roundToInt()
         val widthPx = (projection.widthDp * density).roundToInt().coerceAtLeast(1)
         val heightPx = (projection.heightDp * density).roundToInt().coerceAtLeast(1)
+        binding.shown = projection
         binding.leftPx = leftPx
         binding.topPx = topPx
         binding.widthPx = widthPx

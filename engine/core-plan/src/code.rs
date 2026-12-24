@@ -520,6 +520,40 @@ mod domain {
         Some(values)
     }
 
+    /// The literals that can be the result, whatever the conditions between them compute.
+    /// A result of any other kind has no such list.
+    pub fn result_literals(p: &Plan, result: exact_plan::Code) -> Option<Vec<Value>> {
+        use Opcode::{DropLocal, Filter, Jump, JumpIfFalse, JumpIfNone, LoadDerive, Map, Return};
+        let (mut values, mut seen) = (Vec::new(), BTreeSet::new());
+        let mut codes = Vec::from([result]);
+        while let Some(code) = codes.pop() {
+            let (steps, ret) = decode(&p.code_at(code))?;
+            // A place is reached from the step before it and from each jump to it.
+            let mut ends = Vec::from([ret]);
+            while let Some(end) = ends.pop() {
+                let before = steps.partition_point(|step| step.0 < end);
+                for (index, &(pc, op, arg)) in steps[..before].iter().enumerate() {
+                    let last = index + 1 == before;
+                    match op {
+                        Return => return None,
+                        Jump if arg == end => ends.push(pc),
+                        JumpIfFalse | JumpIfNone | Filter | Map if arg == end => return None,
+                        Jump => (),
+                        DropLocal if last => ends.push(pc),
+                        LoadDerive if last => {
+                            if seen.insert(arg) {
+                                codes.push(alternative_body(p, arg.try_into().ok()?)?);
+                            }
+                        }
+                        _ if last => values.push(literal(p, op, arg)?),
+                        _ => (),
+                    }
+                }
+            }
+        }
+        Some(values)
+    }
+
     pub(super) fn alternative_body(p: &Plan, id: u32) -> Option<exact_plan::Code> {
         let row = p.derives.get(id as usize)?;
         // The evaluator substitutes the caller's argument for a component prop.
@@ -856,6 +890,7 @@ mod domain {
 
 pub use domain::{
     display_toggles, literal_numbers, literal_values, optional_displays, plain_list_border,
+    result_literals,
 };
 pub(crate) use domain::{
     external_slot, local_display_guard, scheme_match, value_expr, values as binding_values,

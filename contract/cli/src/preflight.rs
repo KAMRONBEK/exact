@@ -296,9 +296,12 @@ impl PackageRequirements {
 
 pub(crate) fn admits_source(package: &str, group: &str, name: &str) -> bool {
     package.starts_with("local/")
-        || (package == local::media::PACKAGE_ID
-            && group == "streams"
-            && name == local::media::LEVEL)
+        || group == "streams"
+            && matches!(
+                (package, name),
+                (local::media::PACKAGE_ID, local::media::LEVEL)
+                    | (local::NOTIFICATIONS, local::PUSH_EVENTS)
+            )
 }
 
 impl ModuleRequirements {
@@ -762,6 +765,27 @@ impl ModuleRequirements {
             }
         }
         let config_path = format!("/config/{}", segment(name));
+        if name == local::NOTIFICATIONS {
+            let key = local::WEB_VAPID;
+            let required =
+                targets.contains(&"web") && self.web_config_keys(&reached).any(|k| k == key);
+            let error = match manifest["config"][name].get(key) {
+                Some(v) if !v.as_str().is_some_and(local::vapid_encoding) => Some("manifest-value"),
+                None if required => Some("manifest-config-missing"),
+                _ => None,
+            };
+            if let Some(code) = error {
+                issues.named(
+                    code,
+                    format!("{config_path}/{}", segment(key)),
+                    key,
+                    format!(
+                        r#"Set config["{name}"]["{key}"] to {}."#,
+                        local::VAPID_FORMAT
+                    ),
+                );
+            }
+        }
         if let Some(config) = manifest["config"][name].as_object() {
             let known: BTreeSet<_> = self
                 .slices
@@ -791,6 +815,9 @@ impl ModuleRequirements {
         let android = targets.is_empty() || targets.contains(&"android");
         for row in self.rows(active_reached.into_iter(), targets) {
             for key in &row.required_config_keys {
+                if name == local::NOTIFICATIONS && key == local::WEB_VAPID {
+                    continue;
+                }
                 if nonempty(&manifest["config"][name][key]).is_none() {
                     issues.named(
                         "manifest-config-missing",

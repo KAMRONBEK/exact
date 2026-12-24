@@ -374,6 +374,7 @@ object PlainStubParityTest {
         check(!LAYOUT_PANS)
         check(!EXACT_NATIVE_VIEWS_ENABLED) { "stub build must compile with EXACT_NATIVE_VIEWS_ENABLED=false" }
         check(!EXACT_FIELD_SIZING_ENABLED) { "stub build must compile with EXACT_FIELD_SIZING_ENABLED=false" }
+        check(!EXACT_HOLES_ENABLED) { "an app without video or native views has nothing behind its canvas" }
         check(!MATERIAL_BACKDROPS)
         check(!EXACT_PAGE)
         check(!EXACT_WALL_CLOCK) { "stub build must compile with EXACT_WALL_CLOCK=false" }
@@ -559,6 +560,8 @@ object PlainStubParityTest {
     fs::remove_file(android.join("SettingsStubKt.class")).unwrap();
     fs::remove_file(android.join("HapticsStubKt.class")).unwrap();
     fs::remove_file(android.join("OpenUrlStubKt.class")).unwrap();
+    fs::remove_file(android.join("PressDetailStubKt.class")).unwrap();
+    fs::remove_file(android.join("ExactExternalLinkStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactGradientsStubKt.class")).unwrap();
     fs::remove_file(android.join("ScrollSnapStubKt.class")).unwrap();
     fs::remove_file(android.join("TextDecorationStubKt.class")).unwrap();
@@ -694,6 +697,8 @@ object PlainStubParityTest {
         assert!(!activity.contains("HapticsStubKt."));
         assert_eq!(activity.contains("OpenUrlKt.drainActions:"), selected);
         assert!(!activity.contains("OpenUrlStubKt."));
+        assert!(!activity.contains("PressDetailStubKt."));
+        assert!(!activity.contains("ExactExternalLinkStubKt."));
         assert_eq!(activity.contains("exact.android.HapticActivity"), selected);
         assert_eq!(activity.contains("Method bindMotion"), selected);
         assert!(!activity.contains("java.lang.Object motion;"));

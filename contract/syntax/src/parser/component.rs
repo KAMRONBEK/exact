@@ -65,6 +65,7 @@ impl Parser<'_> {
         let mut c = Component {
             name,
             props: inline_props,
+            binding: None,
             injects: Vec::new(),
             provides: Vec::new(),
             slot: has_inline_slots,
@@ -91,6 +92,7 @@ impl Parser<'_> {
             return self.err("syntax-empty-component", "a component needs a body");
         }
         self.bump();
+        let mut binding = None;
         let mut sections: Vec<(&'static str, Span)> = Vec::new();
         loop {
             match self.peek_kind() {
@@ -147,6 +149,7 @@ impl Parser<'_> {
                 }
                 TokenKind::Ident(w) => {
                     let section_kind: Option<&'static str> = match w.as_str() {
+                        "bind" => Some("bind"),
                         "props" => Some("props"),
                         "inject" => Some("inject"),
                         "provide" => Some("provide"),
@@ -175,6 +178,14 @@ impl Parser<'_> {
                         sections.push((sec, section_span));
                     }
                     match w.as_str() {
+                        "bind" => {
+                            let span = self.bump();
+                            let (value, _) = self.ident()?;
+                            self.expect_punct("=")?;
+                            let (edit, _) = self.ident()?;
+                            self.newline()?;
+                            binding = Some((value, edit, span));
+                        }
                         "props" | "inject" => {
                             let is_props = w == "props";
                             self.bump();
@@ -406,6 +417,9 @@ impl Parser<'_> {
                     );
                 }
             }
+        }
+        if let Some((value, edit, span)) = binding {
+            c.binding = Some(Box::new(c.binding_pair(&value, &edit, span)?));
         }
         self.finish(cm, crate::cst::SyntaxKind::ComponentDecl);
         Ok(c)

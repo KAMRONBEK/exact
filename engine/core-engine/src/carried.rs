@@ -221,12 +221,16 @@ fn video_flags(set: &dyn Set, src: &str) -> u32 {
         Some(Value::Bool(v)) => *v,
         _ => !enabled(PropId::Autoplay),
     };
+    let continues = cfg!(any(test, exact_video_policy))
+        && column_text(set, PropId::AudiovisualBackgroundPlaybackPolicy)
+            .is_some_and(|word| word == &"continuesIfPossible");
     u32::from(paused)
         | (u32::from(enabled(PropId::Loop)) << 1)
         | (u32::from(enabled(PropId::Muted)) << 2)
         | (u32::from(enabled(PropId::Playsinline)) << 3)
         | (u32::from(!src.is_empty() && !has_scheme) << 4)
         | (u32::from(enabled(PropId::Controls)) << 5)
+        | (u32::from(continues) << 6)
 }
 
 #[cfg(test)]
@@ -669,6 +673,9 @@ pub(super) fn form_control_row(
 ) -> Option<exact_scene::FormControl> {
     use exact_scene::{FormControl, Kind};
     match kind {
+        Kind::Select if crate::native::search_control(properties.carried().as_deref()) => {
+            Some(FormControl::new(node, 1 << 8, 0., 0., 0., 0.))
+        }
         Kind::Checkbox | Kind::Switch => {
             let crate::forms::FormState::Toggle { checked, mixed } =
                 crate::forms::FormState::read(kind, properties)?
@@ -1027,7 +1034,12 @@ pub(super) fn keyboard_hints(
         }),
         _ => 0,
     };
-    let flags = explicit | (u32::from(retain) << 1) | (activation << 2) | (u32::from(paste) << 4);
+    let search = crate::native::search_control(carried);
+    let flags = explicit
+        | (u32::from(search) << 5)
+        | (u32::from(retain) << 1)
+        | (activation << 2)
+        | (u32::from(paste) << 4);
     let hints = exact_scene::KeyboardHints::new(node, flags, rank);
     #[cfg(exact_mac_type_select)]
     if let Some(reading) = carried

@@ -187,6 +187,10 @@ than the beta still needs that reason answered.
   verification is pending. Account access, automatic provisioning, device
   registration and installation remain outside this waiver.
 
+- **Settings row reordering** (LLP 1215.004 D3). The owner waiver of
+  2026-12-23 covers moving a string-keyed row within one grouped section
+  on iOS and the web. Other sections stay fixed.
+
 - **HTTP from a stateless TypeScript mutation** (LLP 1209.001 D1).
   The owner waiver of 2026-12-23 covers text, headers and binary bodies
   on iOS and macOS. A Contract action may `send` a
@@ -285,11 +289,9 @@ than the beta still needs that reason answered.
   setting before its first launch to reproduce a value the app can no
   longer write. The waiver covers only the test driver and its syntax.
 
-- **Press click counts on web and AppKit** (LLP 1190 C10, LLP 1252 D3).
-  Granted on 2026-12-18 under the owner’s delegation for the backlog run,
-  pending the owner’s ratification. Expose numeric `MouseEvent.detail` on
-  `press`. Refuse reads on UIKit and Android until they can distinguish
-  pointer clicks from keyboard and assistive activation.
+- **Press click counts** (LLP 1190 C10, LLP 1252 D3). The owner waiver
+  of 2026-12-23 covers `MouseEvent.detail` on web, AppKit, UIKit and
+  Android. A press without a pointer sequence has a click count of zero.
 
 - **Beta Notes voice notes on iOS and the web** (LLP 1209.003 D1, LLP 1172.008.000 §3.5).
   Granted on 2026-12-18 under the owner's delegation for the backlog run,

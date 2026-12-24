@@ -798,11 +798,11 @@ where
         let mask = cfg!(exact_native) && secure;
         for (old, write) in detail.old.iter_mut().zip(&turn.writes) {
             if let Some((_, value)) = old_slots.iter().find(|(slot, _)| *slot == write.slot) {
-                *old = Some(if mask {
-                    "\"•••\"".into()
-                } else {
-                    value.clone()
-                });
+                #[cfg_attr(not(exact_native), allow(unused_mut))]
+                let mut value = value.clone();
+                #[cfg(exact_native)]
+                input::fields::hide(&self.log.passwords, &mut value);
+                *old = Some(if mask { "\"•••\"".into() } else { value });
             }
         }
         if mask && detail.refusal.is_some() {

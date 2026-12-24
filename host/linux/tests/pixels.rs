@@ -121,6 +121,9 @@ fn seeded_joined_runs_break_and_scale_like_one_label() {
                 == label("ab", "font-size=16")
         );
     }
+    // A hidden first run gives neither its font nor its line height.
+    let hidden = ("big", "font-size=32 display=\"none\"");
+    assert!(joined("", &[hidden, ("ab", "font-size=16")]) == label("ab", "font-size=16"));
 }
 
 #[test]
@@ -587,6 +590,26 @@ fn seeded_compact_fill_matches_full_pixels_on_read_and_partial_paint() {
     compact.invert(sub, round, all);
     full.invert(sub, round, all);
     assert_eq!(compact, full);
+}
+
+/// Painting starts from one word for the whole surface. A finished frame holds each
+/// pixel, whether nothing, only a background or a partial fill was drawn over it.
+#[test]
+fn seeded_a_frame_of_one_colour_holds_every_pixel() {
+    let size = (24, 16);
+    for (style, corner) in [
+        ("width=24 height=16", 0xffffffff),
+        (
+            "width=24 height=16 background-color=\"#123456\"",
+            0xff123456,
+        ),
+        ("width=12 height=8 background-color=\"#123456\"", 0xffffffff),
+    ] {
+        let source = format!("component App:\n  view:\n    column {style}:\n      view\n");
+        let frame = painted(&source, size);
+        assert_eq!(frame.pixels.len(), 24 * 16, "{style}");
+        assert_eq!(*frame.pixels.last().unwrap(), corner, "{style}");
+    }
 }
 
 #[test]

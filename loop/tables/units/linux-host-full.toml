@@ -1,0 +1,7 @@
+check = "cargo test -p exact-linux"
+
+gate = false
+
+package = "exact-linux"
+
+reason = "Run every default Linux host test. linux-host and linux-desktop name their test programs in the gate, so a new program runs here until one of them names it."

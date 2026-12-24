@@ -81,7 +81,7 @@ fn seeded_apply_chord_uses_the_focused_draft_once() {
 }
 
 #[test]
-fn seeded_apply_chord_leaves_clear_and_expansion_explicit() {
+fn hourly_seeded_apply_chord_leaves_clear_and_expansion_explicit() {
     for value in ["\n", "\t", "1\t2\n3", "7\t8\t9", "7\t\n3\t4\n"] {
         let (mut app, wake) = open_with_wake("1\t2\n3\t4");
         let (face, shown) = app.input_face().unwrap();
@@ -124,7 +124,7 @@ fn extend_to(app: &mut Display<Table>, address: &str) {
 }
 
 #[test]
-fn seeded_selection_summarizes_values_without_writing_a_formula() {
+fn hourly_seeded_selection_summarizes_values_without_writing_a_formula() {
     let mut app = open("Price\tItem\n0.1\tTea\n=A2*2\t\n0\tCake\n\t=1/0");
     let summary = |app: &Display<Table>| app.host.text("selection-summary");
     assert_eq!(summary(&app), None);
@@ -206,7 +206,7 @@ fn seeded_shift_click_and_arrows_keep_the_same_corner_and_copy_in_reading_order(
 }
 
 #[test]
-fn seeded_go_to_reveals_an_offscreen_range_without_redirecting_the_draft() {
+fn hourly_seeded_go_to_reveals_an_offscreen_range_without_redirecting_the_draft() {
     let mut app = open(&"1\t2\t3\t4\t5\t6\n".repeat(1024));
     let (draft, frame) = app.input_face().unwrap();
     let mut doc = Document::new(draft.field, frame, "").unwrap();
@@ -300,7 +300,7 @@ fn seeded_sum_requires_a_new_press_to_grow_the_table() {
 }
 
 #[test]
-fn seeded_append_extends_the_table_once_and_reopens_with_the_new_dimensions() {
+fn hourly_seeded_append_extends_the_table_once_and_reopens_with_the_new_dimensions() {
     for (button, target, edge, saved) in [
         ("add-row", "B3", "B2", "2\t=A1+1\n4\t\n\t"),
         ("add-column", "C2", "B2", "2\t=A1+1\t\n4\t\t"),
@@ -334,7 +334,7 @@ fn seeded_append_extends_the_table_once_and_reopens_with_the_new_dimensions() {
 }
 
 #[test]
-fn seeded_append_reveals_the_far_edge_and_stops_at_each_limit() {
+fn hourly_seeded_append_reveals_the_far_edge_and_stops_at_each_limit() {
     for (source, button, cell) in [
         ("7\n".repeat(4095), "add-row", "A4096"),
         ("7\t".repeat(24) + "7", "add-column", "Z1"),
@@ -377,7 +377,7 @@ fn seeded_append_never_redirects_a_press_or_a_draft() {
 }
 
 #[test]
-fn seeded_total_reveals_an_added_edge_and_respects_all_three_limits() {
+fn hourly_seeded_total_reveals_an_added_edge_and_respects_all_three_limits() {
     for (data, header, target, sum) in [
         ("2\n".repeat(4095), "column-A", "A4096", "8190"),
         ("2\t".repeat(24) + "2", "row-1", "Z1", "50"),
@@ -407,7 +407,7 @@ fn seeded_total_reveals_an_added_edge_and_respects_all_three_limits() {
 }
 
 #[test]
-fn seeded_tall_table_finds_a_total_beyond_three_digit_rows() {
+fn hourly_seeded_tall_table_finds_a_total_beyond_three_digit_rows() {
     let mut text = "1\t2\t3\t4\t5\t6\n".repeat(1023);
     text.push_str("1\t2\t3\t4\t5\t=SUM(A1:A1024)");
     let mut app = open(&text);
@@ -425,7 +425,7 @@ fn seeded_tall_table_finds_a_total_beyond_three_digit_rows() {
 }
 
 #[test]
-fn seeded_find_errors_skips_literal_labels_and_returns_to_the_draft() {
+fn hourly_seeded_find_errors_skips_literal_labels_and_returns_to_the_draft() {
     let mut rows = vec![vec![""; 12]; 512];
     rows[0][1] = "#DIV/0!";
     rows[1][0] = "=IF(0,1/0,7)";
@@ -475,7 +475,7 @@ fn seeded_find_errors_refreshes_after_recalculation_and_undo() {
 }
 
 #[test]
-fn seeded_find_reveals_both_axes_wraps_and_returns_to_the_draft() {
+fn hourly_seeded_find_reveals_both_axes_wraps_and_returns_to_the_draft() {
     let mut rows = vec![vec![""; 12]; 512];
     rows[510][11] = "Joanna";
     rows[511][1] = "ANN";
@@ -523,7 +523,7 @@ fn seeded_miss_keeps_focus_and_does_not_dirty_the_sheet() {
 }
 
 #[test]
-fn seeded_search_refreshes_after_recalculation_and_formula_view_changes() {
+fn hourly_seeded_search_refreshes_after_recalculation_and_formula_view_changes() {
     let (mut app, wake) = open_with_wake("2\t=A1*3");
     search(&mut app, "6");
     at(&app, "B1", "1 of 1");
@@ -650,7 +650,7 @@ fn seeded_find_from_the_draft_and_escape_from_a_miss() {
 }
 
 #[test]
-fn seeded_column_totals_share_one_edit_and_require_every_destination() {
+fn hourly_seeded_column_totals_share_one_edit_and_require_every_destination() {
     let data = "Day\tSales\tCosts\nMon\t12\t5\nTue\t9\t4";
     for last in ["", "\nTotal\t\t", "\nTotal\t\t0", "\nTotal\t=1-1\t"] {
         let source = format!("{data}{last}");
@@ -682,7 +682,7 @@ fn seeded_column_totals_share_one_edit_and_require_every_destination() {
 }
 
 #[test]
-fn seeded_column_totals_reach_offscreen_columns_but_skip_single_cells() {
+fn hourly_seeded_column_totals_reach_offscreen_columns_but_skip_single_cells() {
     let mut single = open("2");
     click(&mut single, "column-A");
     assert!(single.host.find("sum").is_none());
@@ -704,7 +704,7 @@ fn seeded_column_totals_reach_offscreen_columns_but_skip_single_cells() {
 }
 
 #[test]
-fn seeded_headings_follow_the_first_row_past_the_viewport() {
+fn hourly_seeded_headings_follow_the_first_row_past_the_viewport() {
     let text = "Date\tSite\tLights\tHeat\t\t=A2+2\t売上\n".to_owned()
         + &"3\tSouth\t12\t18\t23\t53\t67\n".repeat(119);
     let (mut app, wake) = open_with_wake(text.trim_end());
@@ -738,7 +738,7 @@ fn seeded_headings_follow_the_first_row_past_the_viewport() {
 }
 
 #[test]
-fn seeded_six_rows_fit_without_scrolling_or_reducing_hit_targets() {
+fn hourly_seeded_six_rows_fit_without_scrolling_or_reducing_hit_targets() {
     let mut app = open(include_str!("../../../../apps/sheet/Expenses.tsv"));
     let show = |f, _| Ok(f);
     for dpi in [96, 120, 144, 192] {
@@ -769,7 +769,7 @@ fn seeded_six_rows_fit_without_scrolling_or_reducing_hit_targets() {
 }
 
 #[test]
-fn seeded_grid_tracks_logical_width_and_keeps_the_active_column() {
+fn hourly_seeded_grid_tracks_logical_width_and_keeps_the_active_column() {
     let row = "1\t2\t3\t4\t5\t6\t7\t8\t9\t10\t11\t=K1+1";
     let mut app = open(&vec![row; 512].join("\n"));
     let resize = |app: &mut Display<Table>, width: u32, dpi: u32| {
@@ -811,7 +811,7 @@ fn seeded_grid_tracks_logical_width_and_keeps_the_active_column() {
 }
 
 #[test]
-fn seeded_paging_keeps_the_column_and_extends_by_the_visible_rows() {
+fn hourly_seeded_paging_keeps_the_column_and_extends_by_the_visible_rows() {
     let mut app = open(&"x\ty\tz\n".repeat(60));
     let address = |app: &Display<Table>, cell: &str| {
         assert_eq!(app.host.text("address").as_deref(), Some(cell));

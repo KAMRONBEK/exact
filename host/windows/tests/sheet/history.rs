@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn seeded_blank_starts_without_a_path_and_round_trips_all_cells() {
+fn hourly_seeded_blank_starts_without_a_path_and_round_trips_all_cells() {
     let args = std::iter::empty;
     assert!(table(args(), || Ok(DocumentChoice::Cancel))
         .unwrap()
@@ -88,7 +88,7 @@ fn seeded_hold_copy_during_navigation_or_save_during_an_edit() {
 }
 
 #[test]
-fn seeded_fill_translates_four_digit_references_on_both_axes() {
+fn hourly_seeded_fill_translates_four_digit_references_on_both_axes() {
     let mut rows = vec!["\t\t\t"; 1024];
     rows[0] = "=b1000+$B1000+C$1024+$B$1024\t\t\t";
     rows[999] = "\t1\t2\t";
@@ -141,7 +141,7 @@ fn seeded_copy_keeps_the_last_blank_when_pasting_a_column() {
 }
 
 #[test]
-fn seeded_copy_counts_the_last_blank_at_the_byte_limit() {
+fn hourly_seeded_copy_counts_the_last_blank_at_the_byte_limit() {
     let rows = format!("{}x\n", "茶".repeat(85)).repeat(254);
     for length in [241, 242] {
         let input = format!("{rows}{}\n=1/3\n\n", "x".repeat(length));
@@ -166,7 +166,7 @@ fn seeded_copy_counts_the_last_blank_at_the_byte_limit() {
 }
 
 #[test]
-fn seeded_expand_to_four_digit_rows_checks_the_draft_and_preserves_undo() {
+fn hourly_seeded_expand_to_four_digit_rows_checks_the_draft_and_preserves_undo() {
     for data in ["1\n".repeat(1025), "100\n".repeat(1024), "\n".repeat(4096)] {
         let (mut app, rx) = open_with_wake("start\nend");
         let (face, frame) = app.input_face().unwrap();
@@ -195,7 +195,7 @@ fn seeded_expand_to_four_digit_rows_checks_the_draft_and_preserves_undo() {
 }
 
 #[test]
-fn seeded_column_paste_keeps_the_last_row_and_one_undo_step() {
+fn hourly_seeded_column_paste_keeps_the_last_row_and_one_undo_step() {
     let source = format!("0\t=SUM(A1:A512)\n{}", "0\t\n".repeat(511));
     let (mut app, rx) = open_with_wake(&source);
     click(&mut app, "column-A");
@@ -227,7 +227,7 @@ fn seeded_column_paste_keeps_the_last_row_and_one_undo_step() {
 }
 
 #[test]
-fn seeded_large_drafts_check_cells_and_the_applied_prefix_before_recording() {
+fn hourly_seeded_large_drafts_check_cells_and_the_applied_prefix_before_recording() {
     let (mut app, rx) = open_with_wake(&"1\n".repeat(16));
     let (face, frame) = app.input_face().unwrap();
     let mut field = exact_windows_editor::Document::new(face.field, frame, "").unwrap();
@@ -281,7 +281,7 @@ fn seeded_large_drafts_check_cells_and_the_applied_prefix_before_recording() {
 }
 
 #[test]
-fn seeded_overlapping_fills_keep_the_last_source_at_the_edit_limit() {
+fn hourly_seeded_overlapping_fills_keep_the_last_source_at_the_edit_limit() {
     let mut edits = Vec::new();
     for n in 1..=64 {
         edits.push(format!(
@@ -329,7 +329,7 @@ fn seeded_a_covering_fill_in_the_other_direction_needs_the_previous_edge() {
 }
 
 #[test]
-fn seeded_total_can_append_one_row_or_column_and_undo_the_growth() {
+fn hourly_seeded_total_can_append_one_row_or_column_and_undo_the_growth() {
     let shift = Held {
         shift: true,
         ..Held::default()
@@ -381,7 +381,7 @@ fn seeded_total_can_append_one_row_or_column_and_undo_the_growth() {
 }
 
 #[test]
-fn seeded_sum_writes_one_live_formula_only_after_an_explicit_range() {
+fn hourly_seeded_sum_writes_one_live_formula_only_after_an_explicit_range() {
     let source = "2\t=A1*3\t\n8\t1\t4\n\t5\t=C4\n0\t0\t";
     let (mut app, rx) = open_with_wake(source);
     let shift = Held {
@@ -465,7 +465,7 @@ fn counted_rows(text: &str, csv: bool) -> (Display<Table>, mpsc::Receiver<()>) {
 }
 
 #[test]
-fn seeded_unrelated_forward_references_do_not_rebuild_the_table() {
+fn hourly_seeded_unrelated_forward_references_do_not_rebuild_the_table() {
     let source = "1\t=A2\n2\t\n3\t=A4\n=A5*2\t=A5\n5\t6\n7\t=B3+B4";
     let (mut app, rx) = counted_rows(source, false);
     let check = |app: &Display<Table>, reply: &str, sum: &str| {
@@ -487,7 +487,7 @@ fn seeded_unrelated_forward_references_do_not_rebuild_the_table() {
 }
 
 #[test]
-fn seeded_separate_pairs_keep_the_last_reply_to_two_rows() {
+fn hourly_seeded_separate_pairs_keep_the_last_reply_to_two_rows() {
     let source = (1..=2048)
         .map(|i| format!("=A{}\n{i}\n", 2 * i))
         .collect::<String>();
@@ -503,7 +503,7 @@ fn seeded_separate_pairs_keep_the_last_reply_to_two_rows() {
 }
 
 #[test]
-fn seeded_sheet_returns_rows_from_the_first_change_or_forward_reference() {
+fn hourly_seeded_sheet_returns_rows_from_the_first_change_or_forward_reference() {
     let source = "Item,Price,Qty\n\"朝,茶\",4,7\n🦊,6,2\nSum,3,=B2*B3\nEnd,8,9";
     let (mut app, rx) = counted_rows(source, true);
     let check = |app: &Display<Table>, expected: &str| {
@@ -573,7 +573,7 @@ fn seeded_sheet_returns_rows_from_the_first_change_or_forward_reference() {
 }
 
 #[test]
-fn seeded_last_row_edit_counts_the_retained_utf8_bytes_for_copy_and_export() {
+fn hourly_seeded_last_row_edit_counts_the_retained_utf8_bytes_for_copy_and_export() {
     let row = format!("{}xy{}\n", "茶".repeat(38), "\t".repeat(11));
     let source = format!("{}{}1", row.repeat(511), "\t".repeat(11));
     let (mut app, rx) = open_with_wake(&source);
@@ -637,7 +637,7 @@ fn burst(app: &mut Display<Table>, names: &[&'static str]) -> usize {
 }
 
 #[test]
-fn seeded_grid_moves_from_launch_match_separate_presses() {
+fn hourly_seeded_grid_moves_from_launch_match_separate_presses() {
     let right = "ArrowRight";
     let down = "ArrowDown";
     let data = "1\t2\t3\t4\t5\t6\t7\t8\t9\t10\t4\t=K512*2\n".repeat(512);
@@ -683,7 +683,7 @@ fn seeded_grid_moves_from_launch_match_separate_presses() {
 }
 
 #[test]
-fn seeded_grid_stops_when_the_second_move_changes_the_route() {
+fn hourly_seeded_grid_stops_when_the_second_move_changes_the_route() {
     let source = include_str!("../../../../apps/sheet/app.contract");
     let target = source.find(r#"testId="selection""#).unwrap();
     let offset = source[..target].rfind('\n').unwrap() + 1;
@@ -725,7 +725,7 @@ fn seeded_grid_stops_when_the_second_move_changes_the_route() {
 }
 
 #[test]
-fn seeded_grid_takes_end_and_left_from_one_frame() {
+fn hourly_seeded_grid_takes_end_and_left_from_one_frame() {
     let data = "1\t2\t3\t4\t5\t6\t7\t8\t9\t10\t4\t=K512*2\n".repeat(512);
     let mut app = open(&data);
     click(&mut app, "B2");
@@ -764,7 +764,7 @@ fn seeded_grid_takes_end_and_left_from_one_frame() {
 }
 
 #[test]
-fn seeded_grid_respects_the_focused_owner_and_other_shortcuts() {
+fn hourly_seeded_grid_respects_the_focused_owner_and_other_shortcuts() {
     let source = include_str!("../../../../apps/sheet/app.contract");
     let left = || Input::Stroke("ArrowLeft", Held::default(), false);
     for plan in [
@@ -800,7 +800,7 @@ fn seeded_grid_respects_the_focused_owner_and_other_shortcuts() {
 }
 
 #[test]
-fn seeded_set_range_needs_a_fresh_press_and_undo_restores_the_fill() {
+fn hourly_seeded_set_range_needs_a_fresh_press_and_undo_restores_the_fill() {
     let (mut app, rx) = open_with_wake("2\t3\t=SUM(A1:B2)\n7");
     let shift = Held {
         shift: true,
@@ -850,7 +850,7 @@ fn seeded_set_range_needs_a_fresh_press_and_undo_restores_the_fill() {
 }
 
 #[test]
-fn seeded_set_column_stores_one_value_and_pads_short_rows() {
+fn hourly_seeded_set_column_stores_one_value_and_pads_short_rows() {
     let source = format!("=SUM(C1:C2048)\t\t\n{}", "A\n".repeat(2047));
     let (mut app, rx) = open_with_wake(&source);
     click(&mut app, "column-C");

@@ -354,6 +354,11 @@ args() {{ compile_kotlin "$1" -classpath 'library path' 'App file.kt'; }}
 common='<-jvm-target><17><-no-stdlib><-no-reflect><-classpath><library path><App file.kt>'
 test "$(args java)" = "<kotlinc>$common"
 test "$(args app_java)" = "<kotlinc>$common"
+# Bash runs a launcher that lacks the executable bit.
+launcher=$(mktemp)
+echo '[ -n "$BASH_VERSION" ] && printf "<%s>" kotlinc "$@"' > "$launcher"
+test "$(kotlinc=$launcher; args java)" = "<kotlinc>$common"
+rm "$launcher"
 
 kotlin_compiler_jar='compiler path'
 kotlin_compiler_cp="$kotlin_compiler_jar:library path"
@@ -389,8 +394,13 @@ fn android_build_selects_matching_tools_or_reports_the_install_command() {
     let start = script.find("require_build_tools() {").expect("tool checks");
     let end = start + script[start..].find("\nrequire_build_tools\n").unwrap();
     let checks = &script[start..end];
-    let selection = script[script.find("\nkotlinc=").unwrap()..start]
-        .replace("/Applications/Android Studio.app", "$root/Studio");
+    let selection =
+        include_str!("../kotlin.sh").replace("/Applications/Android Studio.app", "$root/Studio");
+    let tools = script.find("\nrequire_kotlin\n").expect("Kotlin check");
+    assert!(
+        tools < script.find("\nhost_tool exact").unwrap(),
+        "check Kotlin before Cargo compiles anything"
+    );
     let tmp = std::env::temp_dir().join(format!("exact-hybrid-tools-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
@@ -463,7 +473,7 @@ cached_jar "$compiler" 2.3.0 "-sources"
 cached_jar kotlin-stdlib 2.2.10 "-sources"
 cached_jar kotlin-stdlib 2.3.0 ""
 mkdir bin
-for tool in sort head grep mkdir touch dirname; do
+for tool in sort head grep mkdir touch chmod; do
     ln -s "$(command -v "$tool")" "bin/$tool"
 done
 PATH="$root/bin"
@@ -488,6 +498,20 @@ for PATH in "$root/bin" "$root/tools:$root/bin"; do
     test "$kotlin_stdlib" = "$cache/kotlin-stdlib/2.2.9/hash/kotlin-stdlib-2.2.9.jar"
     test "$kotlin_compiler_cp" = "$kotlin_compiler_jar:$kotlin_stdlib"
 done
+# Android Studio's launcher needs no executable bit. An executable one still comes first.
+(
+    unset KOTLINC KOTLIN_STDLIB
+    chmod -x "$studio/bin/kotlinc"
+    PATH="$root/bin"
+    select_kotlin
+    require_kotlin
+    test "$kotlinc" = "$studio/bin/kotlinc"
+    test "$kotlin_stdlib" = "$studio/lib/kotlin-stdlib.jar"
+    test -z "$kotlin_compiler_jar"
+    PATH="$pinned/bin:$root/bin"
+    select_kotlin
+    test "$kotlinc" = "$pinned/bin/kotlinc"
+)
 # A shim can redirect compilation to a cache shared with older projects.
 cached_jar kotlin-script-runtime 1.6.10 ""
 cached_jar kotlin-reflect 1.0.0 ""

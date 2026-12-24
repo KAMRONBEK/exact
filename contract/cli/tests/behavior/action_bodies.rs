@@ -358,3 +358,259 @@ component Leaf:
     }
     assert_eq!(runner.slot("count#1"), Some(&Value::Number(4.0)));
 }
+
+const LIST_ACTION: &str = r#"component App:
+  state cards = ["A", "B"]
+  state count = 0
+  mutation saved as shape string
+  action archive(e: ListActionEvent):
+    send saved = archiveCards(e.keys)
+  view:
+    list:
+      for card in cards key=card:
+        button "Archive" id="archive" press=archive
+"#;
+
+#[test]
+fn saved_list_actions_need_an_apple_target() {
+    let path = Path::new("app.plan");
+    for source in [
+        LIST_ACTION.to_owned(),
+        LIST_ACTION.replace("send saved = archiveCards(e.keys)", "count = e.keys.length"),
+    ] {
+        let bytes = contract::compile(&source).unwrap().encode();
+        let plan = Plan::decode(&bytes).unwrap();
+        for host in ["ios", "macos", "android", "linux", "windows", "web"] {
+            let result = contract::check_plan_target(&plan, host, None, path);
+            if matches!(host, "ios" | "macos") {
+                result.unwrap();
+            } else {
+                let errors = result.expect_err(host);
+                assert!(
+                    errors.iter().any(|e| e.message.contains("ListActionEvent")),
+                    "{errors:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn web_reports_both_unsupported_declarations() {
+    let path = Path::new("app.contract");
+    let mut session = contract::CompileSession::new();
+    let source = LIST_ACTION
+        .replace("  state count = 0", "  state note = \"\"")
+        .replace(
+            "    list:",
+            r#"    list:
+      textarea bind=note keyboardDismissMode="interactive" aria-label="Note""#,
+        );
+    session.set_contract_overlay(path, source);
+    let errors = session
+        .check_target(path, Some("web"), &mut Default::default())
+        .err()
+        .unwrap();
+    for name in ["ListActionEvent", "keyboardDismissMode"] {
+        assert!(
+            errors.iter().any(|e| e.message.contains(name)),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn repeated_list_buttons_keep_the_callers_row() {
+    let source = LIST_ACTION
+        .replace("    list:", "    list listStyle=\"none\":")
+        .replace(
+            r#"        button "Archive" id="archive" press=archive"#,
+            r#"        row:
+          Cell(onArchive=archive)
+          Cell(onArchive=archive)
+component Cell:
+  props:
+    onArchive: action(ListActionEvent)
+  view:
+    button "Archive" press=onArchive"#,
+        );
+    let local = source.replace("onArchive=archive", "").replace(
+        "props:\n    onArchive: action(ListActionEvent)",
+        "state count = 0\n  action onArchive(e: ListActionEvent):\n    count = e.keys.length",
+    );
+    for app in [source, local] {
+        contract::compile_at_tier(&app, contract::ComponentTier::Frames).unwrap();
+    }
+}
+
+#[test]
+fn list_action_requires_a_direct_send() {
+    let source = LIST_ACTION.replace(
+        "send saved = archiveCards(e.keys)",
+        "save(e.keys)\n  action save(keys: string[]):\n    send saved = archiveCards(keys)",
+    );
+    let error = contract::compile(&source).unwrap_err();
+    assert!(error.message.contains("directly"), "{error}");
+}
+
+#[test]
+fn list_action_requires_a_keyed_button_and_one_completion() {
+    let path = std::path::Path::new("app.contract");
+    let mut session = contract::CompileSession::new();
+    let source = LIST_ACTION;
+    session.set_contract_overlay(path, source);
+    for host in ["ios", "macos", "web", "android", "windows", "linux"] {
+        let result = session.check_target(path, Some(host), &mut Default::default());
+        if matches!(host, "ios" | "macos") {
+            result.unwrap();
+        } else {
+            let errors = result.err().expect("unsupported host");
+            assert!(
+                errors.iter().any(|e| e.message.contains("ListActionEvent")
+                    && e.message.contains("press=archive(card.id)")),
+                "{host} {errors:?}"
+            );
+        }
+    }
+    let send = "send saved = archiveCards(e.keys)";
+    for body in [
+        format!("if count == 0:\n      {send}"),
+        format!("{send}\n    count = 1"),
+    ] {
+        let error = contract::compile(&source.replace(send, &body)).unwrap_err();
+        assert!(
+            error.message.contains("one terminal") && error.message.contains("synchronous"),
+            "{error}"
+        );
+    }
+    for mode in ["queue", "parallel"] {
+        let error =
+            contract::compile(&source.replace("shape string", &format!("shape string {mode}")))
+                .unwrap_err();
+        assert!(error.message.contains("one terminal"), "{error}");
+    }
+    let shared = source.replace(
+        "  view:",
+        "  action other:\n    send saved = archiveCards(cards)\n  view:",
+    );
+    assert!(contract::compile(&shared)
+        .unwrap_err()
+        .message
+        .contains("own mutation"));
+    let unkeyed = source.replace("list:\n      for card in cards key=card:\n        ", "");
+    assert!(contract::compile(&unkeyed)
+        .unwrap_err()
+        .message
+        .contains("keyed list row"));
+    contract::compile(&source.replace(send, "count = e.keys.length")).unwrap();
+    for assigning in [
+        source.replace(
+            send,
+            &format!("if count == 0:\n      saved = none\n    {send}"),
+        ),
+        source.replace("  view:", "  action clear:\n    saved = none\n  view:"),
+    ] {
+        let error = contract::compile(&assigning).unwrap_err();
+        assert!(error.message.contains("own mutation"), "{error}");
+    }
+    session.set_contract_overlay(path, source.replace(" press=archive", ""));
+    let errors = session
+        .check_target(path, Some("android"), &mut Default::default())
+        .err()
+        .expect("unused list action");
+    assert!(errors.iter().any(|e| e.message.contains("ListActionEvent")));
+    let styled = source.replace("        button", "        row:\n          button").trim_end().to_owned() + " background-color=\"-exact-system-red\":\n            :disabled:\n              opacity=0.5\n";
+    session.set_contract_overlay(path, styled.clone());
+    session
+        .check_target(path, Some("ios"), &mut Default::default())
+        .unwrap();
+    assert!(!contract::compile_warned(&styled)
+        .1
+        .iter()
+        .any(|w| w.id == "lower-state-dead"));
+    let nested = source.replace(
+        "        button",
+        r#"        scroll height=68 swipeContent="row" swipeTrailing="archive":
+          row id="row"
+          for item in cards key=item:
+            button"#,
+    );
+    assert!(contract::compile(&nested)
+        .unwrap_err()
+        .message
+        .contains("keyed list row"));
+}
+
+#[test]
+fn a_forwarded_list_action_withdraws_and_renews_the_delete_request() {
+    use exact_engine_api::{Engine, Reply, Verdict, Viewport};
+    use exact_kernel_style::PropId;
+    let source = r#"source archiveCards(keys: string[]) -> string:
+  url "https://example.invalid/archive"
+  method "POST"
+  body json
+component App:
+  mutation saved as shape string
+  action archive(e: ListActionEvent):
+    send saved = archiveCards(e.keys)
+  view:
+    list listStyle="inset-grouped" height=200:
+      for sectionKey in ["S"] key=sectionKey:
+        section:
+          for card in ["B"] key=card:
+            Card(onDelete=archive)
+component Card:
+  props:
+    onDelete: action
+  view:
+    row delete=onDelete testId="card":
+      text "B"
+      button "Also" press=onDelete testId="also"
+"#;
+    let unkeyed = source.replace("          for card in [\"B\"] key=card:\n  ", "");
+    assert!(contract::compile(&unkeyed)
+        .unwrap_err()
+        .message
+        .contains("keyed list row"));
+    let plan = contract::compile(source).unwrap();
+    let close = plan
+        .bindings
+        .iter()
+        .find(|b| b.kind == exact_plan::BindingKind::Prop && b.id == PropId::ScrollLeft as u16)
+        .unwrap()
+        .expr;
+    let mut engine = super::exact_runner::from_plan_viewport(
+        plan,
+        1,
+        Viewport {
+            width: 390.,
+            height: 600.,
+            font: 16.,
+        },
+    )
+    .unwrap();
+    engine.open("/").unwrap();
+    let closed = |engine: &exact_core_engine::CoreEngine| {
+        let styles = engine.style_snapshot().unwrap();
+        let row = styles
+            .view_node(styles.find_views_by_test_id("card")[0])
+            .unwrap();
+        styles.eval_at_view(row.parent.unwrap(), close).unwrap()
+    };
+    for button in ["card-delete", "also"] {
+        assert_eq!(closed(&engine), Value::some(Value::Number(0.)));
+        engine
+            .dispatch_test_id_event(button, exact_plan::EventKind::Press, None)
+            .unwrap();
+        assert_eq!(closed(&engine), Value::Option(None));
+        let [work] = engine.take_work().try_into().ok().expect("one request");
+        assert_eq!(work.body, br#"{"keys":["B"]}"#);
+        let failed = Reply::Response {
+            status: 500,
+            headers: vec![],
+            body: vec![],
+        };
+        assert_eq!(engine.deliver(&work.capability, failed), Verdict::Accepted);
+        assert_eq!(closed(&engine), Value::some(Value::Number(0.)));
+    }
+}

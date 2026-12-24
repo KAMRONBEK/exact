@@ -184,7 +184,7 @@ pub(super) fn product_styles(
 
 pub(super) fn math_source(d: &super::Declaration) -> Option<super::style::math::Source> {
     if let super::Declaration::Set(super::StyleValue::Math(id)) = d {
-        Some(super::style::math::Source::Dimension(*id, None))
+        Some(super::style::math::Source::Dimension(*id))
     } else {
         None
     }
@@ -233,8 +233,8 @@ pub fn each_uikit_style(p: &Plan, visit: &mut dyn FnMut(BindingsId, &str)) -> Re
     use super::{style::math, style_entries};
     let mut gaps = Vec::new();
     let links = product_styles(false, true, AdmissionHost::UIKit);
-    if let Some(styles) = links.styles {
-        require_lengths(p, styles.parse, &mut gaps)?;
+    if let Some(issue) = length_refusals(p, links).next() {
+        return Err(format!("{} {}", issue.message, issue.repair));
     }
     let result = style_entries::<false>(
         p,
@@ -296,7 +296,7 @@ pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<S
     ));
     let mut bodies = BTreeSet::new();
     if session {
-        p.each_code(&mut |row| {
+        p.each_step_body(&mut |row| {
             if row.len > 0 {
                 bodies.insert(p.code_at(row));
             }
@@ -400,6 +400,26 @@ fn capped_bodies(
     Ok(())
 }
 
+pub(super) fn decoder_link(p: &Plan, property_mask: u32) -> String {
+    let failures = !p.mutation_failures.is_empty();
+    let mut decoder = if !p.has_timer_delays() {
+        let name = if failures { "with_failures" } else { "new" };
+        format!("{name}({property_mask}, PAGED_CODE)")
+    } else {
+        format!("with_timer_delays({property_mask}, PAGED_CODE, {failures})")
+    };
+    if !p.declared_defaults().is_empty() {
+        decoder.push_str(exact_plan::code_links::FIELD_DEFAULTS);
+    }
+    if p.populated_tables_mask() & exact_plan::table_id::FUNCTION_MASK != 0 {
+        decoder.push_str(exact_plan::code_links::FUNCTIONS);
+    }
+    if !p.refusals.is_empty() {
+        decoder.push_str(".with_refusals()");
+    }
+    decoder
+}
+
 pub(super) fn clipboard_admission_link(plan: &Plan) -> &'static str {
     if plan
         .modules
@@ -458,27 +478,51 @@ pub(super) fn app_manifest(path: &std::path::Path) -> Result<serde_json::Value, 
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum IosArchive {
+    Origin,
+    Account,
+    Standalone,
+}
+
 /// Use the archive's iOS column and literal colours even on macOS (P13).
 pub fn admit_ios(plan: &Plan, with_images: bool) -> Result<Admission, String> {
-    admit_ios_with_sites(plan, with_images, false, &mut ProductGaps::default())
+    admit_ios_with_sites(
+        plan,
+        with_images,
+        IosArchive::Origin,
+        &mut ProductGaps::default(),
+    )
 }
 
 /// The account archive opens its engine with the account door's sources (LLP 1172.026.006 §8).
 pub fn admit_ios_account(plan: &Plan) -> Result<Admission, String> {
     let images = super::plan_uses_images(plan);
-    admit_ios_with_sites(plan, images, true, &mut ProductGaps::default())
+    admit_ios_with_sites(
+        plan,
+        images,
+        IosArchive::Account,
+        &mut ProductGaps::default(),
+    )
 }
 
 pub fn admit_ios_with_sites(
     plan: &Plan,
     with_images: bool,
-    account: bool,
+    archive: IosArchive,
     sites: &mut ProductGaps,
 ) -> Result<Admission, String> {
     let links = DYNAMIC_LITERAL_COLOURS.in_column(StyleColumn::Ios);
-    let links = super::split_readers(links, account);
-    admit_product(plan, AdmissionHost::UIKit, links, with_images, sites)
-        .map(|(admission, _)| admission)
+    let links = super::split_readers(links, archive == IosArchive::Account);
+    admit_product(
+        plan,
+        AdmissionHost::UIKit,
+        links,
+        with_images,
+        archive != IosArchive::Origin,
+        sites,
+    )
+    .map(|(admission, _)| admission)
 }
 
 pub(super) fn admit_product(
@@ -486,9 +530,13 @@ pub(super) fn admit_product(
     target: AdmissionHost,
     mut links: super::Links,
     with_images: bool,
+    product: bool,
     sites: &mut ProductGaps,
 ) -> Result<(Admission, u32), String> {
     *sites = ProductGaps::default();
+    if product {
+        sites.calculations.extend(length_refusals(plan, links));
+    }
     let host = target.presenter();
     let providers = provider_mask(host, plan);
     links.property_mask |= providers;
@@ -512,13 +560,18 @@ pub(super) fn admit_product(
                 .map(|(key, (_, ids))| (key, ids))
                 .collect(),
         }));
-    } else if refused_filter(plan, |key| reported.get(key).map(|(_, sites)| sites)) {
+    } else if host == AdmissionHost::UIKit && !sites.calculations.is_empty()
+        || refused_filter(plan, |key| reported.get(key).map(|(_, sites)| sites))
+    {
         sites.collect(plan, &admission.missing, reported);
-        if sites.other.is_empty() {
+        if !sites.paint.is_empty() && sites.other.is_empty() {
             return Err(paint_refusal(plan, &sites.paint).0);
         }
     }
     exact_core_plan::require_supported::<{ u32::MAX }>(&admission)?;
+    if let Some(issue) = sites.calculations.first() {
+        return Err(format!("{} {}", issue.message, issue.repair));
+    }
     Ok((admission, providers))
 }
 
@@ -564,6 +617,7 @@ pub struct AppkitGaps {
 
 #[derive(Default)]
 pub struct ProductGaps {
+    pub calculations: Vec<PresenterRefusal>,
     pub appkit: Option<Box<AppkitGaps>>,
     pub paint: Vec<PaintGap>,
     pub other: Vec<(String, Option<AdmissionSite>)>,
@@ -647,136 +701,156 @@ pub fn unlinked_uikit_paint<'a>(
 
 const LENGTH_REPAIR: &str = "Use a pixel length such as `24px`, or choose between literal lengths.";
 
-/// The text on each side of a live value that `b` links, or a whole text and nothing.
-fn linked_lengths(
-    p: &Plan,
-    b: &BindingsRow,
-    parse: exact_core_plan::StyleLink,
-) -> Vec<(String, String)> {
-    use super::style::{fixed_length, open_lengths, open_literals};
-    let mut out = Vec::new();
-    let mut whole =
-        |v: &exact_plan::Value| out.extend(v.as_str().map(|text| (text.into(), String::new())));
-    if let Some((value, _)) = fixed_length(p, b, parse) {
-        whole(&value);
-        return out;
-    }
-    if b.is_style(StyleId::LineHeight) {
-        if let Some(value) = exact_core_plan::literal_value(p, b) {
-            whole(&value);
-        } else if let Some((known, _)) = exact_core_plan::LineHeights::known(p, b) {
-            for (v, _) in known {
-                if super::style::metric(p, b, &v, StyleColumn::Web)
-                    .or_else(|| parse(p, b, &v))
-                    .as_ref()
-                    .is_some_and(super::style::lowers)
-                {
-                    whole(&v);
-                }
-            }
-        }
-    }
-    open_literals(p, b, parse, &mut |v, _| Some(whole(v)));
-    let terms = open_lengths(p, b, parse).unwrap_or_default();
-    out.extend((terms.iter()).map(|term| (term.prefix.into(), term.suffix.into())));
-    out
-}
-
-/// Each computed length that can return a text its product has no reader for. The
-/// longhands of one shorthand share their code and their authored declaration.
-pub(super) fn length_refusals(
-    p: &Plan,
-    parse: exact_core_plan::StyleLink,
-) -> impl Iterator<Item = PresenterRefusal> {
+/// Check the same whole values and live templates that the product emits.
+/// A reader serves every node with the same property and written bit.
+pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = PresenterRefusal> {
+    use super::style::{is_length, lowers, open_lengths, Missing};
+    use exact_kernel_style::style::calc::math_function;
     let _batch = super::style::theme_batch::enter(p);
-    // An app that reads its platform can keep a web calculation from this host at run time.
     let by_platform = p.resources.iter().any(|row| {
         p.str(row.source) == exact_plan::page::SOURCE && p.field_index(row.ty, "platform").is_some()
     });
-    let length = |b: &BindingsRow| b.style_id().is_some_and(super::style::is_length);
-    // A reader compares the property and whether the author wrote it, so it serves every node.
-    // Whole texts from other declarations can cover each result of a template.
     let mut readers = BTreeMap::<_, Vec<_>>::new();
-    for b in p.bindings.iter().filter(length) {
-        let linked = linked_lengths(p, &b, parse).into_iter();
-        let readers = readers.entry((b.id, b.written)).or_default();
-        readers.extend(linked.map(|(prefix, suffix)| (b.expr.offset, prefix, suffix)));
-    }
-    let unread = |b: &BindingsRow| {
-        // A product starts only if it links each value of a closed choice.
-        if let Some(value) = exact_core_plan::literal_value(p, b) {
-            return parse(p, b, &value).is_some_and(|value| !super::style::lowers(&value));
-        }
-        let forms = exact_core_plan::guarded_forms::<{ super::STYLE_CHOICES }>;
-        if let Some(forms) = forms(p, b, parse) {
-            return !forms.iter().all(|(_, value)| super::style::lowers(value));
-        }
-        let texts = super::style::open_texts(p, b);
-        let joined = std::cell::LazyCell::new(|| {
-            b.is_style(StyleId::LineHeight) && exact_core_plan::LineHeights::covers_fragments(p, b)
-        });
-        !by_platform
-            && super::style::fixed_length(p, b, parse).is_none()
-            && texts.iter().any(|(text, whole, kept)| {
-                // The app can hold another text while the length reads the value.
-                !kept
-                    && super::style::text_needs_link(p, b, parse, text, *whole)
-                    && !readers[&(b.id, b.written)]
-                        .iter()
-                        .any(|(owner, prefix, suffix)| {
-                            // A linked template also reads a negative number.
-                            text.trim_end_matches('-') == prefix
-                                || suffix.contains(text.as_str())
-                                || (*owner != b.expr.offset || !whole && *joined)
-                                    && prefix.contains(text.trim())
-                        })
-            })
-    };
-    let mut refused = BTreeMap::<_, (String, BTreeSet<_>)>::new();
-    for (index, node) in (0..).zip(p.nodes.iter()) {
-        for id in node.bindings.iter() {
-            let b = p.binding(id);
-            if length(&b) && unread(&b) {
-                let entry = refused.entry((index, b.expr.offset, b.expr.len));
-                let (_, sites) = entry.or_insert_with(|| (length_message(p, &node, &b), [].into()));
-                sites.insert(AdmissionSite::NodeBinding(exact_plan::NodesId(index), id));
+    let mut pending = Vec::new();
+    let mut unread = BTreeMap::new();
+    for (index, b) in p.bindings.iter().enumerate() {
+        let Some(id) = b.style_id().filter(|&id| is_length(id)) else {
+            continue;
+        };
+        let Some(styles) = links.styles else { continue };
+        let parse = styles.parse;
+        let key = BindingsId(index as u32);
+        let words = readers.entry((b.id, b.written)).or_default();
+        // A closed choice must link every alternative, even on an inactive arm.
+        if let Some(value) = super::literal_value(p, &b) {
+            if parse(p, &b, &value).is_some_and(|decl| !lowers(&decl)) {
+                unread.insert(key, value.as_str().and_then(math_function));
+            } else if let (StyleId::LineHeight, Some(word)) = (id, value.as_str()) {
+                words.push((key, word.to_owned(), ""));
+            }
+        } else if let Some(forms) = product_forms(p, &b, links) {
+            for (value, decl) in forms {
+                if !lowers(&decl) {
+                    unread.insert(key, value.as_str().and_then(math_function));
+                }
+            }
+        } else {
+            // A helper can choose a line height that no single template spells.
+            let known = (id == StyleId::LineHeight)
+                .then(|| exact_core_plan::LineHeights::known(p, &b))
+                .flatten();
+            for (v, _) in known.map(|(values, _)| values).unwrap_or_default() {
+                let decl =
+                    super::style::metric(p, &b, &v, StyleColumn::Web).or_else(|| parse(p, &b, &v));
+                if let (Some(text), true) = (v.as_str(), decl.as_ref().is_some_and(lowers)) {
+                    words.push((key, text.into(), ""));
+                }
+            }
+            let lengths = open_lengths(p, &b, index, parse);
+            for (v, _) in lengths.fixed {
+                if let Some(text) = v.as_str() {
+                    words.push((key, text.into(), ""));
+                }
+            }
+            for (head, tail, _) in lengths.terms {
+                words.push((key, head.into(), tail));
+            }
+            if !by_platform && !lengths.unread.is_empty() {
+                pending.push((key, b, lengths.unread));
             }
         }
     }
-    refused
-        .into_values()
-        .map(|(message, sites)| PresenterRefusal {
-            key: COMPUTED.into(),
-            message,
-            repair: LENGTH_REPAIR.into(),
-            sites,
-        })
-}
-
-/// Name every length of `node` that shares the code of `b`, as the longhands of a shorthand do.
-fn length_message(p: &Plan, node: &exact_plan::NodesRow, b: &BindingsRow) -> String {
-    let shared = node.bindings.iter().map(|id| p.binding(id));
-    let names: BTreeSet<_> = shared
-        .filter(|other| other.expr == b.expr)
-        .filter_map(|other| Some(other.style_id()?.name().replace('_', "-")))
-        .collect();
-    let names = names.into_iter().collect::<Vec<_>>().join(", ");
-    format!("The product cannot read a length computed for {names}.")
-}
-
-/// Check that the product can read every computed length.
-pub(super) fn require_lengths(
-    p: &Plan,
-    parse: exact_core_plan::StyleLink,
-    gaps: &mut Vec<PaintGap>,
-) -> Result<(), String> {
-    let mut unread = Vec::new();
-    for refusal in length_refusals(p, parse) {
-        // `paint_refusal` names the other properties of the declaration.
-        gaps.extend(refusal.sites.first().map(|site| (COMPUTED, *site)));
-        unread.push(format!("{} {}", refusal.message, refusal.repair));
+    for (key, b, texts) in pending {
+        // The values that shared writers assemble for this line height cover its parts.
+        let joined = std::cell::LazyCell::new(|| {
+            b.is_style(StyleId::LineHeight) && exact_core_plan::LineHeights::covers_fragments(p, &b)
+        });
+        for (text, tail) in texts {
+            let linked = readers[&(b.id, b.written)]
+                .iter()
+                .any(|(owner, prefix, suffix)| {
+                    let head = text.trim_end_matches('-') == prefix;
+                    let whole = |tail| {
+                        suffix.is_empty() && prefix.starts_with(text) && prefix.contains(tail)
+                    };
+                    match tail {
+                        Missing::Invalid => false,
+                        Missing::Template(tail) => {
+                            head && *suffix == tail || *joined && whole(tail)
+                        }
+                        Missing::Partial(tail) => {
+                            head && suffix.starts_with(tail)
+                                || (*owner != key || *joined) && whole(tail)
+                        }
+                        Missing::Whole | Missing::Part => {
+                            let covered = *owner != key || matches!(tail, Missing::Part) && *joined;
+                            head || suffix.contains(text) || covered && prefix.contains(text.trim())
+                        }
+                    }
+                });
+            if !linked {
+                unread.insert(key, math_function(text));
+                break;
+            }
+        }
     }
-    unread.is_empty().then_some(()).ok_or(unread.join(" "))
+    let mut refused = Vec::new();
+    for (index, node) in (0..).zip(p.nodes.iter()) {
+        for id in node.bindings.iter() {
+            let Some(&name) = unread.get(&id) else {
+                continue;
+            };
+            let b = p.binding(id);
+            let Some(property) = b.style_id() else {
+                continue;
+            };
+            let mut names = property.name().replace('_', "-");
+            // A shorthand expands to one binding per side at the same site.
+            if let Some((group, count)) = shorthand(property) {
+                let mut sides = node.bindings.iter().filter(|&other| {
+                    let row = p.binding(other);
+                    row.expr == b.expr && row.style_id().and_then(shorthand) == Some((group, count))
+                });
+                let first = sides.next();
+                if sides.count() + 1 == count {
+                    if first != Some(id) {
+                        continue;
+                    }
+                    names = group.into();
+                }
+            }
+            let live = super::style_operand(property).is_some_and(|p| p.accepts_math_input());
+            let (key, message, repair) = match name {
+                Some(name) if live => (
+                    format!("style.{names}"),
+                    format!("The product cannot link this computed `{name}()` for {names}."),
+                    "Use one numeric pixel term, as in `calc(50% - ${gap}px)`. Write a zero length as 0px.",
+                ),
+                _ => (COMPUTED.into(), format!("The product cannot read a length computed for {names}."), LENGTH_REPAIR),
+            };
+            refused.push(PresenterRefusal {
+                key,
+                message,
+                repair: repair.into(),
+                sites: [AdmissionSite::NodeBinding(exact_plan::NodesId(index), id)].into(),
+            });
+        }
+    }
+    refused.into_iter()
+}
+
+fn shorthand(id: StyleId) -> Option<(&'static str, usize)> {
+    if matches!(id, StyleId::RowGap | StyleId::ColumnGap) {
+        return Some(("column-gap, row-gap", 2));
+    }
+    let field = super::style_operand(id)?;
+    if field.padding_side().is_some() {
+        Some(("padding", 4))
+    } else if field.margin_side().is_some() {
+        Some(("margin", 4))
+    } else {
+        None
+    }
 }
 
 pub fn uikit_paint_repair(binding: &BindingsRow) -> &'static str {
@@ -815,14 +889,6 @@ pub fn paint_refusal(p: &Plan, gaps: &[PaintGap]) -> (String, &'static str) {
     if !gaps.is_empty() && gaps.iter().all(|(key, _)| *key == FILTER_VALUE) {
         let message = format!("UIKit received an unsupported filter value. {UIKIT_FILTER_REPAIR}");
         return (message, UIKIT_FILTER_REPAIR);
-    }
-    if let [(COMPUTED, NodeBinding(node, id))] = gaps {
-        let (node, b) = (p.nodes.get(node.0 as usize), p.binding(*id));
-        let length = b.style_id().is_some_and(super::style::is_length);
-        if let Some(node) = node.filter(|_| length) {
-            let message = length_message(p, &node, &b);
-            return (format!("{message} {LENGTH_REPAIR}"), LENGTH_REPAIR);
-        }
     }
     let fields = gaps
         .iter()
@@ -1089,7 +1155,8 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             }
         } else if border_pattern(b) {
             record(Gap::BorderPattern, site);
-        } else if b.is_style(StyleId::CaretColor) && super::style::caret_follows_host(p, &b) {
+        } else if b.is_style(StyleId::CaretColor) && super::style::caret_follows_host(p, &b, index)
+        {
             record(Gap::CaretRole, site);
         }
     }
@@ -1141,7 +1208,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         };
         PresenterRefusal { key, message, repair, sites }
     })
-    .chain(length_refusals(p, super::dynamic(StyleColumn::Web).styles.unwrap().parse))
+    .chain(length_refusals(p, super::ANDROID_STYLES))
 }
 
 /// Check that the selected native target can present every admitted style and control.

@@ -940,8 +940,11 @@ extension SessionView {
   }
 }
 
-@MainActor func prepareAppFieldPress(_ host: SessionView, _ valid: () -> Bool) -> Bool {
+@MainActor func prepareAppFieldPress(
+  _ host: SessionView, action: UInt32? = nil, _ valid: () -> Bool
+) -> Bool {
   guard macInputWindow(host)?.firstResponder is NSTextView else { return true }
+  if let action, ownsSearchEdit(host, action) { return true }
   if finishAppFieldComposition(host), !valid() { return false }
   return host.commitActiveFieldDraft() && valid()
 }

@@ -266,6 +266,17 @@ impl<M: AndroidMeasure> CachedMeasure<M> {
 }
 
 impl<M: AndroidMeasure> StyledPlatform for CachedMeasure<M> {
+    // Android editors draw without the font's line gap. A negative height asks for their line.
+    fn measure_field(&self, r: &Measurement<'_>) -> Metrics {
+        let [run] = r.runs else {
+            return self.measure(r);
+        };
+        let mut style = run.style;
+        style.line_height = style.line_height.or(Some(-1.));
+        let runs = [exact_scene::text::TextRun::new(run.text.as_ref(), style)];
+        self.measure(&Measurement { runs: &runs, ..*r })
+    }
+
     fn measure(&self, r: &Measurement<'_>) -> Metrics {
         // A clamp limits the displayed lines but leaves min-content breakable.
         let p = &r.paragraph;

@@ -1116,6 +1116,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
             }
         }
+        if turn_did_reset && !self.plan.route_guards.is_empty() {
+            self.discard_launches();
+        }
         Ok(self.rested(written))
     }
 }

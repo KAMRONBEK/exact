@@ -28,7 +28,8 @@ private fun glyphBackgrounds(
         advances.toFloatArray(), starts.toIntArray(), ends.toIntArray(),
     )
     val line = ExglWire.DecodedLine(10f, 5.2f, 13f, used, 20f, listOf(glyphs))
-    val doc = ExglWire.DecodedDocument(3, listOf(line), runs.joinToString("") { it.first }, false)
+    val source = runs.filterIndexed { i, _ -> i + 2 != covered }.joinToString("") { it.first }
+    val doc = ExglWire.DecodedDocument(3, listOf(line), source, false)
     val bitmap = Bitmap.createBitmap(80, 30, Bitmap.Config.ARGB_8888)
     val canvas = object : Canvas(bitmap) {
         override fun drawRect(left: Float, top: Float, right: Float, bottom: Float, paint: Paint) {
@@ -64,11 +65,9 @@ internal fun testGlyphBackgrounds() {
         check((spaced(4) + spaced(26)).all { it == 0 }) { "nothing above or below the line" }
 
         val covered = glyphBackgrounds(
-            listOf("H" to 0, "B" to BLUE), listOf(10f, 20f), listOf(10f, 10f), listOf(0, 1), listOf(1, 2),
-            used = 20f, covered = 2,
+            listOf("H" to RED, "B" to BLUE), listOf(10f), listOf(10f), listOf(0), listOf(1), used = 10f, covered = 2,
         )
-        requireHybridEquals(0, covered[15], "a covered run keeps its place in the glyphs' source")
-        requireHybridEquals(BLUE, covered[25], "the run after a covered run")
+        requireHybridEquals(BLUE, covered[15], "a covered run has no place in the glyphs' source")
 
         // Letter spacing of -2 leaves each letter 8 of its 10, and a mark precedes the blue letter it marks.
         val tight = glyphBackgrounds(

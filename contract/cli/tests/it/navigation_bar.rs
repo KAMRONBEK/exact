@@ -172,6 +172,21 @@ fn route(header: &str) -> String {
 }
 
 #[test]
+fn a_scope_selector_belongs_to_its_header_search() {
+    let app = route(
+        r#"  h2 "Find"
+  input type="search" id="q" aria-label="Search"
+  select value="all" change=choose aria-controls="q" aria-label="Scope" toolbarPlacement="search"
+    option "All" value="all""#,
+    )
+    .replace(
+        "  action go",
+        "  action choose(value: string)\n    n = n + 1\n  action go",
+    );
+    assert_eq!(crate::warnings::warned(&app), []);
+}
+
+#[test]
 fn a_hidden_measurement_box_leaves_the_button_and_subtitle_in_the_bar() {
     let spacer = "  column visibility=\"hidden\"\n    text \"Space\"";
     for header in [

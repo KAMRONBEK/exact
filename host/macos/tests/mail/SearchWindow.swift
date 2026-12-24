@@ -64,7 +64,23 @@ extension ExactMacAppDelegate {
     check(host.focusMacNodeById(id, notifyEngine: true))
     until("native focus") { text("events") == "FBF" && field.currentEditor() != nil }
     guard let editor = field.currentEditor() as? NSTextView else { fatalError("missing editor") }
-    editor.insertText("fuji", replacementRange: NSRange(location: 0, length: 0))
+    func scope() -> NSButton? {
+      window.toolbar?.items.first { $0.label == "All decks" }?.view as? NSButton
+    }
+    editor.setMarkedText(
+      "かな", selectedRange: NSRange(location: 2, length: 0),
+      replacementRange: NSRange(location: 0, length: 0))
+    let candidate = editor.markedRange()
+    let action = window.toolbar!.items.first { $0.label == "All decks" }
+    check(action?.image != nil || scope()?.image != nil)
+    check(candidate.length == 2 && scope()?.state == .off)
+    scope()?.performClick(nil)
+    until("search all decks") { scope()?.state == .on }
+    check(field.currentEditor() === editor && editor.markedRange() == candidate)
+    check(text("searches") == "" && text("events") == "FBF")
+    editor.insertText("仮名", replacementRange: candidate)
+    until("apply converted query once") { text("searches") == "all仮名" }
+    editor.insertText("fuji", replacementRange: NSRange(location: 0, length: 2))
     until("results") { text("echo") == "Query: fuji" }
     let original = host.additionalSafeAreaInsets
     func checkSplit(_ width: Int, _ left: Int, _ right: Int) {
@@ -174,6 +190,50 @@ extension ExactMacAppDelegate {
     until("active detail search") { search()?.searchField.placeholderString == "Find page" }
     check(!host.focusMacNodeById(id, notifyEngine: true))
     check(text("echo") == "Query: fuji" && host.fieldFocus == nil)
+    func scopes() -> NSSegmentedControl? {
+      window.toolbar?.items.compactMap { $0.view as? NSSegmentedControl }.first
+    }
+    check(scope() == nil)
+    guard let choices = scopes(), choices.segmentCount == 2 else {
+      let items = window.toolbar!.items.map { ($0.label, String(describing: $0.view)) }
+      fatalError("expected one native selector with two segments in \(items)")
+    }
+    check(choices.label(forSegment: 1) == "All Collections")
+    check(choices.selectedSegment == 0)
+    check(choices.accessibilityLabel() == "Search in")
+    let control = window.toolbar!.items.first { $0.view === choices }
+    guard control?.label == "Search in", control?.toolTip == "Search in" else {
+      fatalError("scope label \(control?.label ?? "-") tooltip \(control?.toolTip ?? "-")")
+    }
+    until("mounted page search") { search()?.searchField.window === window }
+    guard let local = find("local"), let page = search()?.searchField else {
+      fatalError("page search")
+    }
+    check(host.focusMacNodeById(local, notifyEngine: true))
+    guard let edit = page.currentEditor() as? NSTextView else { fatalError("missing page editor") }
+    edit.setMarkedText(
+      "かな", selectedRange: NSRange(location: 2, length: 0),
+      replacementRange: NSRange(location: 0, length: 0))
+    guard let mounted = scopes(), mounted.window === window, mounted.isEnabled else {
+      fatalError("missing active scopes")
+    }
+    mounted.selectedSegment = 1
+    check(mounted.sendAction(mounted.action, to: mounted.target))
+    until("selected scope") { text("chosen") == "all" }
+    check(find("pending") != nil)
+    check(scopes()?.selectedSegment == 1 && page.currentEditor() === edit)
+    check(edit.hasMarkedText() && edit.markedRange().length == 2)
+    edit.insertText("仮名", replacementRange: edit.markedRange())
+    until("settled query") { host.snapshot?.text(local) == "仮名" }
+    check(find("clear") == nil && find("add") == nil)
+    press("finish")
+    until("no matches") { find("clear") != nil && find("add") == nil }
+    press("clear")
+    until("empty collection") { find("add") != nil && find("clear") == nil }
+    check(page.stringValue == "" && scopes()?.selectedSegment == 1)
+    press("add")
+    until("first item") { find("added") != nil && find("add") == nil }
+    check(text("chosen") == "current" && scopes()?.selectedSegment == 0)
     press("swap")
     until("sidebar search") {
       search()?.searchField.window === window

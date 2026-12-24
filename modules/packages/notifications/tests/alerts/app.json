@@ -1,0 +1,10 @@
+{
+  "app": {"id": "dev.exact.alerts", "name": "Alerts"},
+  "packages": ["@exact/notifications"],
+  "grants": ["notifications.push"],
+  "config": {
+    "@exact/notifications": {
+      "web.vapidPublicKey": "BNj1Q993P3FhM9zTUFTQqfv7yY_lSuyR7s2phas9QOlP6fiemC3CI5TYV1zRZMalNh9Y1UoOfktMdBcszZKInpo"
+    }
+  }
+}

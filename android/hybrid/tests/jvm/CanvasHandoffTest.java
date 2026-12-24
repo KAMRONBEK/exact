@@ -2,6 +2,8 @@ package exact.android;
 
 import android.content.Context;
 import android.content.res.AssetManager;
+import android.graphics.Canvas;
+import android.graphics.RenderNode;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -28,7 +30,7 @@ final class CanvasHandoffTest {
     private final List<Float> reports = new ArrayList<>();
     private final List<Float> moves = new ArrayList<>();
     private final List<Integer> commits = new ArrayList<>();
-    private int presses;
+    private final List<String> presses = new ArrayList<>();
     private long time;
 
     private CanvasHandoffTest() {
@@ -56,9 +58,13 @@ final class CanvasHandoffTest {
         if (sheetGesture) scene.getGestureNodeIds().add(1);
         canvas = new ExactCanvasView(context, scene, new TextMeasurer(1, null, null),
                 new ImageStore(), new ExactVectorRenderer(new AssetManager()), new ExactThemeState(),
-                (revision, id, generation) -> { presses++; return Unit.INSTANCE; },
+                (revision, id, generation) -> { presses.add(""); return Unit.INSTANCE; },
                 (id, y) -> { reports.add(y); return Unit.INSTANCE; },
-                (rev, id, gen, kind, value) -> { commits.add(kind); return Unit.INSTANCE; },
+                (rev, id, gen, kind, value) -> {
+                    if (kind == 0) presses.add(value);
+                    else commits.add(kind);
+                    return Unit.INSTANCE;
+                },
                 () -> { moves.add(list.getReportOffset()); return Unit.INSTANCE; });
         canvas.setSizeForTest(400, 700);
         canvas.syncGesturesFromScene$main();
@@ -103,10 +109,20 @@ final class CanvasHandoffTest {
     }
 
     private void freshTap() {
-        expect(presses == 0, "contact leaked a press");
+        expect(presses.isEmpty(), "contact leaked a press");
         owner(ACTION_DOWN, 300);
         owner(ACTION_UP, 300);
-        expect(presses == 1, "next tap");
+        expect(presses.size() == 1, "next tap");
+    }
+
+    private void detachBreaksClickCount() {
+        freshTap();
+        owner(ACTION_DOWN, 300);
+        owner(ACTION_UP, 300);
+        canvas.detachForTest();
+        owner(ACTION_DOWN, 300);
+        owner(ACTION_UP, 300);
+        expect(presses.equals(List.of("0,0,0,1", "0,0,0,2", "0,0,0,1")), "detach " + presses);
     }
 
     private void settled(float at) {
@@ -1088,6 +1104,52 @@ final class CanvasHandoffTest {
         expect(video.equals(List.of(60f, 120f)), "video missed the endpoint");
     }
 
+    /** The holes in the page, then in each recording, for a view in a faded row of a list on a faded page. */
+    private List<Long> holesOfFadedPage(boolean stretched, boolean still) {
+        var view = new SceneNode(4);
+        view.setKind(KIND_NATIVE_VIEW);
+        view.setParentId(5);
+        view.setWidth(100);
+        view.setHeight(40);
+        var row = new SceneNode(5);
+        row.setParentId(3);
+        row.setWidth(100);
+        row.setHeight(40);
+        row.setOpacity(0.5f);
+        row.setChildren(new int[]{4});
+        scene.getNodes().put(4, view);
+        scene.getNodes().put(5, row);
+        list.setChildren(new int[]{5});
+        scene.getNodes().get(1).setOpacity(0.5f);
+        canvas.setNativeViewAncestorCheck$main(id -> id == 1 || id == 3 || id == 5);
+        canvas.setNativeViewPunchClipOut$main((target, id, density, w, h) -> -1);
+        canvas.setNativeViewPreLayerPunch$main((target, node, w, h, density, height, lifted, transform, punch) -> {
+            punch.invoke(target, view, 100f, 40f);
+            return Unit.INSTANCE;
+        });
+        if (still) canvas.getEdges$main().setBehind(List.of(id -> id == 3));
+        drag();
+        context.edgeStretched = stretched;
+        var frame = new ArrayList<Canvas>();
+        frame.add(new Canvas() {
+            @Override public boolean isHardwareAccelerated() { return true; }
+            @Override public void drawRenderNode(RenderNode node) { frame.add(node.recorded); }
+        });
+        SdkLevel.at(31, () -> canvas.draw(frame.get(0)));
+        return frame.stream().map(c -> c.ops.stream().filter(op -> op.isClear).count()).toList();
+    }
+
+    private static void stretchedList() {
+        // One hole before the page's layer opens, one before the row's, and one for the view.
+        expectHoles(List.of(3L), new CanvasHandoffTest().holesOfFadedPage(false, false), "at rest");
+        expectHoles(List.of(0L, 1L), new CanvasHandoffTest().holesOfFadedPage(true, false), "stretched");
+        expectHoles(List.of(3L), new CanvasHandoffTest().holesOfFadedPage(true, true), "a list that stays still");
+    }
+
+    private static void expectHoles(List<Long> expected, List<Long> actual, String when) {
+        if (!expected.equals(actual)) throw new AssertionError(when + ": holes " + actual + ", expected " + expected);
+    }
+
     // Run this subset against the canvas built without list placement.
     static final class PlainFling {
         public static void main(String[] args) {
@@ -1109,10 +1171,12 @@ final class CanvasHandoffTest {
     }
 
     static void run() {
+        new CanvasHandoffTest().detachBreaksClickCount();
         rippleHostReportsItsFrames();
         ScaledField.run();
         new CanvasHandoffTest(false).fadeOverlay(KIND_NATIVE_VIEW, true);
         new CanvasHandoffTest(false).fadeOverlay(KIND_NATIVE_VIEW, false);
+        stretchedList();
         for (var change : DragChange.values()) new CanvasHandoffTest().changedDuringDrag(change);
         for (boolean cancel : new boolean[]{false, true}) {
             new CanvasHandoffTest().fadeDuringDrag(false, cancel);
@@ -1125,7 +1189,7 @@ final class CanvasHandoffTest {
         var pending = new CanvasHandoffTest();
         pending.registerSheet(false);
         LayoutPanTestKt.testScrollFlagBeforeSlop(pending.canvas, pending.scene);
-        pending.expect(pending.presses == 1, "lost tap or accidental press on scroll loss");
+        pending.expect(pending.presses.equals(List.of("0,0,0,1")), "lost tap or accidental press on scroll loss");
         pending.expect(pending.commits.equals(List.of(29, 37, 29, 16)), "lost layout pan " + pending.commits);
         new CanvasHandoffTest().topListRetiresBeforeSlop(false);
         new CanvasHandoffTest().topListRetiresBeforeSlop(true);

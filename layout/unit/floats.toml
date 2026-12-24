@@ -56,10 +56,11 @@ reason = "An authored decimal percentage of a typed basis: raw_units is exact to
 
 ["layout/api/src/calculation.rs"]
 class = "conversion"
-reason = "A comparison (min, max, clamp) evaluates each term in single precision as pixels + percent / 100 * basis, as the pinned browser does, and its selected value is truncated to units once (LLP 1186 §1.2). An entry's operator code is held in its pixel field. CalcTable::find compares terms bit for bit with the entries already stored."
+reason = "A comparison (min, max, clamp) evaluates each term in single precision as pixels + percent / 100 * basis, as the pinned browser does, and its selected value is truncated to units once (LLP 1186 §1.2). The pixel field stores an operator code or an exact index into the table for a released edge. Apply the edge offset after clamping the size. CalcTable::find compares terms bit for bit with the entries already stored."
 "CalcValue" = "stored 1"
-"add_to_comparison" = "named 1, local 1, call 1"
-"at" = "named 8, local 2, arithmetic 6, cast 5, call 6, constant 2, field 5"
+"add_to_comparison" = "named 2, local 2, arithmetic 3, call 5, constant 2"
+"adjustment" = "named 4, arithmetic 1, comparison 1, cast 1, constant 4, field 4"
+"at" = "named 8, local 5, arithmetic 7, cast 5, call 9, constant 2, field 5"
 "calculation_result" = "named 2, local 1, call 4, constant 1"
 "clone" = "local 1, call 1"
 "eq" = "local 2, call 1"
@@ -74,7 +75,7 @@ reason = "A comparison (min, max, clamp) evaluates each term in single precision
 "is_header" = "comparison 1, call 1, constant 1, field 2"
 "resolve_comparison" = "named 2, call 2, constant 1"
 "scalar" = "named 4, local 2, arithmetic 4, call 4, constant 1"
-"upper_bound" = "named 12, local 6, arithmetic 3, comparison 2, call 15, constant 8, field 5"
+"upper_bound" = "named 12, local 9, arithmetic 4, comparison 2, call 17, constant 8, field 5"
 "walk" = "cast 1, field 1"
 
 ["layout/api/src/style.rs"]
@@ -284,7 +285,7 @@ reason = "A polygon edge's position at a band and its reach under a shape margin
 ["layout/api/src/incremental.rs"]
 class = "style"
 reason = "An amount in layout units is added to an authored pixel length in layout units, and to the pixel term of a calc() in binary64 before its one resolution. A sum that binary32 does not hold exactly is kept in binary64."
-"add_length" = "named 1, arithmetic 1, cast 1, call 6, field 4"
+"add_length" = "named 1, arithmetic 1, cast 1, call 4, field 4"
 "txn_set_text_style" = "call 1, field 1"
 
 ["layout/block/src/button_scope.rs"]

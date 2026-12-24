@@ -56,6 +56,8 @@ pub(super) struct WindowState {
     pub(super) app: Option<alloc::sync::Arc<app::ExactApp>>,
     #[cfg(not(exact_core_no_std))]
     pub(super) seen_auth_epoch: u64,
+    #[cfg(exact_android_open_url)]
+    pub(super) android_launches: Vec<String>,
     #[cfg(all(not(exact_core_no_std), any(exact_data_actor, not(exact_core_product))))]
     pub(super) navigation_epoch: u64,
     #[cfg(not(exact_core_no_std))]
@@ -319,6 +321,8 @@ pub(super) struct TurnLog {
     pub(super) refused: Vec<(u64, refusal::Reason)>,
     /// The solver's refusal of the last resize, if one refused it.
     pub(super) resize_refused: Option<LayoutRefusalKey>,
+    #[cfg(exact_native)]
+    pub(super) passwords: input::fields::Texts,
 }
 
 impl TurnLog {

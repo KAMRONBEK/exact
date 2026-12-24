@@ -992,8 +992,13 @@ where
             &session.style_reader(),
             &session.reader(),
             &self.view.numbers,
-            |slot| self.is_list(session, slot),
-            |part| out.push(part),
+            |slot| {
+                self.view
+                    .sites
+                    .site(session.core(), slot)
+                    .map(|(_, site)| site)
+            },
+            |part, _| out.push(part),
         );
         out
     }
@@ -1040,6 +1045,9 @@ where
     }
 
     pub fn terminal_change(&mut self, node: u32, text: &str) -> Result<(), String> {
+        if (self.mounted_node(node)).is_some_and(|(_, id)| self.locked_field(id)) {
+            return Ok(());
+        }
         self.companion_event(node, EventKind::Change, Some(Value::str(text)))
     }
 

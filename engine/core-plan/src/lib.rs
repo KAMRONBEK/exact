@@ -42,6 +42,7 @@ pub use code::{
     active_press_cue, binding_closed_values, binding_closed_values_with, binding_literal_value,
     closed_string_words, closed_values, closed_words, display_toggles, fixed_template,
     has_press_action, literal_numbers, literal_values, optional_displays, plain_list_border,
+    result_literals,
 };
 mod computed;
 pub mod paint;
@@ -124,9 +125,9 @@ pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use mounts::{ancestor_nodes, ComponentCache, Mounts};
 pub use sites::{
-    bound_overflow, bound_overflows, button_box, clock_minutes, enclosing_row, file_inputs,
-    handles, mount_parents, needs_clips, needs_date_picker, needs_slider_text, needs_switch,
-    node_bindings, permanent_title, range_input, range_inputs, BindingKey, Site,
+    alert_checkboxes, bound_overflow, bound_overflows, button_box, clock_minutes, enclosing_row,
+    file_inputs, handles, mount_parents, needs_clips, needs_date_picker, needs_slider_text,
+    needs_switch, node_bindings, permanent_title, range_input, range_inputs, BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -280,6 +281,8 @@ impl Decoder {
             refusals: false,
             #[cfg(exact_field_defaults)]
             field_defaults: false,
+            #[cfg(exact_functions)]
+            functions: false,
         };
         Self {
             validate: tables.validator(),
@@ -305,6 +308,18 @@ impl Decoder {
         {
             self
         }
+    }
+
+    pub const fn with_functions(self) -> Self {
+        #[cfg(exact_functions)]
+        {
+            let mut reader = self;
+            reader.tables.functions = true;
+            reader.validate = reader.tables.validator();
+            reader
+        }
+        #[cfg(not(exact_functions))]
+        self
     }
 
     pub const fn with_refusals(mut self) -> Self {
@@ -613,6 +628,10 @@ impl Links {
             {
                 return Some(Lower::Metadata);
             }
+            #[cfg(exact_functions)]
+            if self.decoder.tables.functions && key == "table.functions" {
+                return Some(Lower::Metadata);
+            }
             let terminal = self.style_column == Some(StyleColumn::Terminal);
             if cfg!(exact_localized) && support::LOCALIZED.contains(&key) {
                 return metadata(
@@ -797,7 +816,9 @@ pub(crate) use terminal::style as terminal_style;
 mod display_scope;
 #[cfg(not(exact_core_no_std))]
 pub use display_scope::filter_row_reader;
-pub use display_scope::{display_in_scope, inputs_in_scope, style_in_scope, DisplayScope};
+pub use display_scope::{
+    display_in_scope, guard_source, inputs_in_scope, style_in_scope, DisplayScope,
+};
 mod inspection;
 pub use native_tables::{is_refresh_owner, node_binds_refreshing};
 mod admission_support;

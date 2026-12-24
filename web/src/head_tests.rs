@@ -276,3 +276,97 @@ fn head_urls_follow_the_web_url_rules_before_publication() {
     assert!(html.contains(r#"<meta name="robots" content="noindex">"#));
     assert!(!html.contains("<script"));
 }
+
+fn publish_head(source: &str, fragment: Option<&str>) -> tempfile::TempDir {
+    let (dir, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    request.fragment = fragment.map(str::to_owned);
+    let result = crate::build_unmeasured(&request);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    dir
+}
+
+const ROUTES: &str = "routes nav:\n  home \"/\" render=build\n  about \"/about\" render=build\n\n";
+
+#[test]
+fn changing_metadata_only_activates_the_document_with_the_field_and_its_writer() {
+    let app = r#"component App:
+  state n = 0
+  action change:
+    n = n + 1
+  view:
+    main:
+      if top(nav).name == "home":
+        text "Home"
+      else:
+        head canonical=`/counts/${n}`
+        button press=change:
+          text `${n}`
+"#;
+    let head = "head canonical=`/counts/${n}`";
+    let shared = app
+        .replace(&format!("        {head}\n"), "")
+        .replace("    main:", &format!("    main:\n      {head}"));
+    for source in [app, &shared] {
+        let dir = publish_head(&format!("{ROUTES}{source}"), None);
+        let read = |file| fs::read_to_string(dir.path().join("site").join(file)).unwrap();
+        assert!(
+            !read("index.html").contains("<script"),
+            "the home page is static"
+        );
+        assert!(read("about/index.html").contains("documentHead"));
+    }
+}
+
+#[test]
+fn standalone_pages_update_a_changing_head() {
+    let publish = |source: &str, fragment: Option<&str>| {
+        let dir = publish_head(source, fragment);
+        fs::read_to_string(dir.path().join("site/index.html")).unwrap()
+    };
+    let source = include_str!("../tests/standalone-head.contract");
+    assert!(publish(source, None).contains("if(parent===r)documentHead();"));
+    let lone = include_str!("../tests/counter-head.contract");
+    let formatted = lone.replace("`Count ${count}`", "count.toFixed(1)");
+    let list = lone
+        .replace("  state count", "  state names = [\"zero\"]\n  state count")
+        .replace("Count ${count}", "Count ${count} ${names.length}");
+    assert!(publish(&list, None).contains("if(parent===r)documentHead();"));
+    for app in [lone, &formatted, &format!("{ROUTES}{lone}")] {
+        let html = publish(app, None);
+        assert!(html.contains("document.head"), "missing the title update");
+        assert!(!html.contains("$fits"), "a numeric title has a known bound");
+        assert!(
+            !html.contains("documentHead"),
+            "the action script can write a title directly"
+        );
+    }
+    let fixed = lone.replace("Count ${count}", "Count");
+    let html = publish(&fixed, None);
+    assert!(!html.contains("document.head") && !html.contains("documentHead"));
+    let hidden = lone.replace("      head", "      if false:\n        head");
+    assert_eq!(
+        publish(&hidden, None),
+        publish(&hidden.replace("Count ${count}", "Count"), None),
+    );
+    let mounted = |source: &str| publish(source, Some("embed"));
+    assert_eq!(
+        mounted(lone),
+        mounted(&fixed),
+        "a mounted fragment pays nothing for a head it never writes"
+    );
+}
+
+#[test]
+fn embedded_counters_leave_the_host_head_alone() {
+    let embed = |source: &str| {
+        let (_dir, mut request) = crate::regressions_tests::fixture(source);
+        request.development = false;
+        let result = crate::build_embed(&request, &Default::default());
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        fs::read_to_string(request.out.join("index.js")).unwrap()
+    };
+    let lone = include_str!("../tests/counter-head.contract");
+    assert_eq!(embed(lone), embed(&lone.replace("Count ${count}", "Count")));
+    assert!(!embed(include_str!("../tests/standalone-head.contract")).contains("documentHead"));
+}

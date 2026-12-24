@@ -577,6 +577,8 @@ or a gesture.
 
 When a header has a search field, use the field’s own scene identity and generation for the toolbar editor (LLP 1263.002 D1). A field alone warrants a toolbar. A split window can retain the search from the leading column while Back and other actions follow the detail. Keep the item in place across button changes so AppKit keeps its field editor. In a sheet use only the sheet’s own search. Keep results where the app declared them.
 
+Keep the search control with the toolbar’s chosen search, including a search from the leading column. Name a scope selector with its accessible label. A search button shows its pressed state with a symbol or a title. When the editor owns the pressed control, leave composition open. An ordinary button or command still finishes composition, even when it retains focus.
+
 The scene accepts the field through its own header cover. Keep that exception local to the installed item. A disabled field, inert ancestor, blocking modal or detached editor cannot use it. Reuse the single-line field’s composition and draft handling. A covered input has no second editor in the document.
 
 #### The subtitle in a native header
@@ -777,6 +779,16 @@ the app’s links. Select a dedicated development host when the shared
 template lacks the table (LLP 1258.002 D2). A route without detents
 keeps its opening size until AppKit resizes it.
 
+For a form with a preferred width, limit the opening width to the
+presenter’s content frame in window points. A zoomed document can have
+different bounds. Resolve the original request again when the
+presenter changes width, even while a pushed page occupies the sheet.
+A manual resize sets the width until dismissal. In `mail::dialog::route_heights`, narrow
+the presenter to 420 points and restore it. Require the 640-point form
+to fit a wrapping caption and recover its width and height, then keep
+the user's 560-point resize. Open it again over a scaled content view
+and check the width in window points.
+
 While the declared height governs the sheet, observe changes in the
 immediate presenter’s `contentLayoutRect` height. Resolve the same detent
 in the next pane measurement. This keeps a large inspector below the
@@ -790,9 +802,9 @@ origin includes the page’s top margin and any top clearance it uses.
 Before the first sheet sample, leave out the document origin. Add the
 nonnegative part of the bottom inset unless the route takes that edge
 (LLP 1123 D4). A covering page uses the full pane.
-Round once to the backing grid. Keep the native width and stop fitting
-if AppKit or the user has chosen another height. Leave the window alone
-while another page occupies the sheet.
+Round once to the backing grid. Stop fitting the height if AppKit or
+the user has chosen another height. Keep the height while another
+page occupies the sheet.
 
 In `mail::dialog::route_heights` exercise both engine placements. Give a
 240-point form 9 points of clearance above and 17 below. Take only
@@ -3493,7 +3505,9 @@ room AppKit needs to tighten the title and place the ellipsis.
 
 Measure height and baseline from the visible lines. A fallback font in
 the first line can change both, while one beyond the clamp must change
-neither. For one-line titles, try a frame first if the first 64 UTF-8
+neither. Publish the baseline on the whole point where AppKit and Core
+Text draw the line: round the ascent and descent, then center them in
+the line height with a half point upwards. For one-line titles, try a frame first if the first 64 UTF-8
 bytes contain non-ASCII text. This bounds the cost of choosing which
 measurement to try. On the line path reuse an overflowing line only
 when it has one glyph run. For mixed runs use the visible frame.

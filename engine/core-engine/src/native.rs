@@ -31,6 +31,12 @@ pub(super) fn modal_target(
         .then_some(inv.target)
 }
 
+pub(super) fn search_control(columns: Option<&dyn exact_core::scene_delta::columns::Set>) -> bool {
+    columns.is_some_and(
+        |c| matches!(c.get(PropId::ToolbarPlacement as u16), Some(Value::Str(s)) if *s == "search"),
+    )
+}
+
 pub(super) fn content_scroll_bar(bar: &Chrome) -> Option<bool> {
     (bar.bar != Bar::Hidden as u32 && bar.scroll != 0).then_some(bar.mode == 2)
 }
@@ -43,6 +49,7 @@ pub(super) struct NavProps {
     pub(super) facts: u32,
     pub(super) name: Option<String>,
     pub(super) bottom_toolbar: bool,
+    search_control: bool,
     scrolls: bool,
     implicit_background: bool,
     disabled: bool,
@@ -200,6 +207,7 @@ impl Navigation {
         } else {
             NodeType::from_wire(site.node_type).expect("admitted node kind")
         };
+        let search_control = search_control(props_read.carried().as_deref());
         let facts = fact::from_attrs(fact::BarAttrs {
             node_type: Some(node_type),
             role: role.as_deref(),
@@ -214,7 +222,7 @@ impl Navigation {
             authored_appearance_none: row.layout.is_some_and(|l| l.appearance & 0x0b == 10),
             disabled,
             press: site.press,
-            opens,
+            opens: opens || search_control,
             back: None,
         });
         let leading_title = LEADING_TITLES
@@ -248,6 +256,7 @@ impl Navigation {
             props: NavProps {
                 facts,
                 name,
+                search_control,
                 bottom_toolbar: cfg!(target_os = "ios") && role.as_deref() == Some("toolbar")
                     && props_read.carried().is_some_and(|c| {
                         matches!(c.get(PropId::ToolbarPlacement as u16), Some(Value::Str(s)) if s.with_str(|word| word == "bottom"))
@@ -849,8 +858,19 @@ impl Dialogs {
         Some(ContextMenu::new(node, target))
     }
 
-    /// A dialog's title and parts read its entire subtree. Outside it, a changed
-    /// id can retarget a command or menu on a node absent from the delta.
+    // An alert's direct checkbox publishes its state on the control alone.
+    fn suppression_checkbox(&self, scene: &Snapshot, node: u32) -> bool {
+        scene
+            .item(node)
+            .is_some_and(|i| i.node.kind == Kind::Checkbox as u32)
+            && scene
+                .parent(node)
+                .and_then(|p| self.roots.get(&p))
+                .is_some_and(|r| r.kind == 0)
+    }
+
+    /// A dialog's title and actions can depend on any other descendant.
+    /// A changed id can retarget a command or menu outside the delta.
     pub fn independent(&self, scene: &Snapshot, node: u32, next: Option<&DialogEntry>) -> bool {
         if UIKIT_BAR_MENUS
             && next
@@ -868,6 +888,7 @@ impl Dialogs {
         if self.ids.get(&node) != next.and_then(|e| e.id.as_ref())
             || next.is_some_and(|e| e.root.is_some())
             || self.in_dialog(scene, node)
+                && (next.is_none() || !self.suppression_checkbox(scene, node))
         {
             return false;
         }

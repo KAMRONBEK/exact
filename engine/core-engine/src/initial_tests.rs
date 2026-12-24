@@ -576,6 +576,59 @@ fn selection_replacement_publishes_the_final_input_once() {
     );
 }
 
+/// The replacement can be sent before the lock reaches the screen.
+#[cfg(all(exact_native, exact_host_appkit))]
+#[test]
+fn a_replacement_for_a_field_that_became_read_only_is_dropped() {
+    use super::*;
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  state draft = "kept"
+  state locked = false
+  action edit(value: string):
+    draft = value
+  action lock:
+    locked = true
+  view:
+    column:
+      input testId="draft" value=draft readonly=locked input=edit aria-label="Draft"
+      button "Lock" press=lock testId="lock"
+"#,
+    )
+    .unwrap();
+    for (lock, verdict, draft) in [
+        (false, Verdict::Accepted, "late"),
+        (true, Verdict::Dropped, "kept"),
+    ] {
+        let mut host = Host::new(&plan);
+        host.engine.open("/").unwrap();
+        host.apply(&Op::Present);
+        let node = host.node("draft");
+        let target = Target {
+            node,
+            generation: host.scene.item(node).unwrap().node.generation,
+            revision: host.scene.header.revision,
+        };
+        if lock {
+            assert_eq!(host.apply(&Op::Press("lock")), "(Queued, Accepted)");
+        }
+        let event = Event::Native {
+            target,
+            kind: exact_scene::NativeEvent::RangeReplacement,
+            request: 1,
+            value: "4\nkept1 3 none measure\nlate".into(),
+        };
+        assert_eq!(host.engine.post(event), Verdict::Queued);
+        assert_eq!(host.engine.run(), verdict);
+        let session = host.engine.session.as_ref().unwrap();
+        assert_eq!(
+            session.slot(exact_plan::SlotsId(0)),
+            Some(&exact_plan::Value::str(draft))
+        );
+    }
+}
+
 #[cfg(all(exact_native, exact_host_appkit))]
 #[test]
 fn change_only_text_uses_the_commit_handlers_arity() {

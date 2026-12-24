@@ -506,6 +506,8 @@ pub struct Component {
     pub name: String,
     /// `props` (empty for the root).
     pub props: Vec<Param>,
+    /// The optional value and action props supplied by one `bind=` argument.
+    pub binding: Option<Box<BindingPair>>,
     /// `inject` declarations: typed names a use site does not pass — the
     /// nearest enclosing component's `provide` section fills them (LLP 1017
     /// P4a, LLP 1035.005.000 D9).
@@ -1415,6 +1417,9 @@ impl Expr {
     pub fn span(&self) -> Span {
         self.site().token()
     }
+
+    /// `$` avoids authored names. An `@` prefix would exempt the payload from argument checks.
+    pub const BIND_PARAM: &str = "__bind$";
 
     /// Generated option binders contain `$`, which cannot occur in an authored
     /// identifier. Inlining can append a suffix without losing this distinction.

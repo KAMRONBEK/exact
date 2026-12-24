@@ -76,6 +76,7 @@ paths = [
     "apple/motion/LocalDrop.swift",
     "apple/scene/MarkdownWire.swift",
     "apple/scene/PickerValue.swift",
+    "apple/scene/SearchOptions.swift",
     "apple/selection/GlyphLayout.swift",
     "apple/vectors/swift/VectorRecord.swift",
     "apple/swift/ScrollPositionAxes.swift",

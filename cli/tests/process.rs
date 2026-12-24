@@ -1015,6 +1015,22 @@ fn android_builder_prerequisites(
         #[cfg(unix)]
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
+    #[cfg(unix)]
+    for (file, fix) in [
+        ("kotlin/bin/kotlinc", "put kotlinc on PATH"),
+        (
+            "kotlin/lib/kotlin-stdlib.jar",
+            "set KOTLINC and KOTLIN_STDLIB",
+        ),
+        ("bin/python3", "install python3"),
+    ] {
+        let path = root.join(file);
+        std::fs::rename(&path, path.with_extension("off")).unwrap();
+        let missing = remedy();
+        assert!(missing.contains(fix), "{missing}");
+        assert_android_blocked(run, &missing);
+        std::fs::rename(path.with_extension("off"), path).unwrap();
+    }
 }
 
 fn assert_android_blocked(run: &dyn Fn(&[&str]) -> (i32, serde_json::Value), missing: &str) {

@@ -188,16 +188,11 @@ where
         self.navigation = navigation;
         self.project_panes();
         self.navigation.back = self.engine.back_top_visit().is_some();
-        if self.editor.as_ref().is_some_and(|e| {
-            let field = e.field;
-            self.inert(field.node)
-                || self
-                    .snapshot
-                    .item(field.node)
-                    .is_none_or(|i| i.node.generation != field.generation)
-        }) {
-            self.editor = None;
-        }
+        self.editor = self.editor.take().filter(|e| {
+            let item = self.snapshot.item(e.field.node);
+            !self.inert(e.field.node)
+                && item.is_some_and(|i| i.node.generation == e.field.generation)
+        });
     }
 
     pub(super) fn command(&mut self, name: &str, arguments: &[Value]) {
@@ -397,18 +392,19 @@ where
         }
     }
 
-    /// Register this session with the app before opening its URL.
+    /// Register this session with the app before opening its URL. `admitted` comes from
+    /// [`Host::admit`] and holds the app's own plan.
     pub fn boot_window_measured(
-        app: &Arc<ExactApp>,
+        (app, admitted): (&Arc<ExactApp>, &Admitted<DATA, SELECT>),
         (id, url): (u64, &str),
         backends: (C, H),
         size: (u32, u32),
-        links: Links,
         wake: impl Fn() + Send + Sync + 'static,
-        platform: Box<dyn exact_scene::text::StyledPlatform>,
+        platform: Box<dyn StyledPlatform>,
     ) -> Result<Self, String> {
-        #[cfg(feature = "saved-state")]
-        let settings = backends.0.settings();
+        let (plan, links) = admitted.selection();
+        assert!(Arc::ptr_eq(app.plan(), &plan));
+        assert!(links.routes.is_none_or(|r| r.location.is_some()));
         #[cfg(feature = "place")]
         let mut backends = backends;
         #[cfg(feature = "place")]
@@ -417,32 +413,24 @@ where
             .flatten()
             .map(crate::place::Clock::start)
             .transpose()?;
-        let mut host = Self::start_measured(
-            app.plan(),
-            (id, url, |engine| {
-                #[cfg(feature = "saved-state")]
-                if let Some(settings) = settings {
-                    engine.set_root_settings(settings);
-                }
-                #[cfg(feature = "place")]
-                if let Some(clock) = &place {
-                    let seed = std::hash::RandomState::new();
-                    let seed = std::hash::BuildHasher::hash_one(&seed, id) as u32;
-                    engine.update_host_facts(|facts| {
-                        clock.apply(facts);
-                        facts.seed = seed.into();
-                    });
-                }
-                #[cfg(feature = "list-seek")]
-                engine.deliver_list_seeks();
-                engine.attach_app(app.clone(), id == 1, wake)
-            }),
-            backends.0,
-            backends.1,
-            size,
-            links,
-            platform,
-        )?;
+        let inputs = mount::inputs(size, platform);
+        let mut engine = CoreEngine::with_admission(|| Ok(admitted.clone()), id, inputs)?;
+        #[cfg(feature = "saved-state")]
+        if let Some(settings) = backends.0.settings() {
+            engine.set_root_settings(settings);
+        }
+        #[cfg(feature = "place")]
+        if let Some(clock) = &place {
+            let seed = std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), id) as u32;
+            engine.update_host_facts(|facts| {
+                clock.apply(facts);
+                facts.seed = seed.into();
+            });
+        }
+        #[cfg(feature = "list-seek")]
+        engine.deliver_list_seeks();
+        engine.attach_app(app.clone(), id == 1, wake);
+        let mut host = Self::opened(engine, url, backends, size)?;
         #[cfg(feature = "place")]
         {
             host.place = place;

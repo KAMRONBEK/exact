@@ -243,7 +243,9 @@ impl CalcExpression {
         raw / 64.
     }
     pub fn reads_basis(&self) -> bool {
-        self.fraction != 0. || !self.percent.is_zero()
+        // An authored 0% still needs a definite basis. Only a missing
+        // percentage has the default representation.
+        self.fraction != 0. || self.percent != AuthoredPercentage::default()
     }
     pub(crate) fn has_nan(self) -> bool {
         self.px.is_nan() || self.fraction.is_nan()

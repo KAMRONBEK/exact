@@ -1,0 +1,55 @@
+check = "cargo test -p exact-linux --test desktop"
+measured_ms = 2512
+budget_ms = 5100
+readings_ms = [2512, 2224, 2182, 2077, 2174]
+
+gate = true
+package = "exact-linux"
+paths = [
+  "host/linux",
+  "delivery/tests/common/mod.rs",
+  "host/macos/tests/menus/app.contract",
+  "host/macos/tests/select/app.contract",
+  "apps/apple-alerts",
+  "apps/apple-appearance",
+  "apps/apple-fields",
+  "apps/apple-gestures",
+  "apps/apple-images",
+  "apps/apple-list",
+  "apps/apple-navigation",
+  "apps/apple-tabs",
+  "apps/apple-text",
+  "apps/apple-vectors",
+  "apps/badge",
+  "apps/caltrain/assets/caltrain.png",
+  "apps/chronobounce",
+  "apps/fieldbook",
+  "apps/forma-starter",
+  "apps/frame",
+  "apps/hello/app.contract",
+  "apps/hello/app.json",
+  "apps/navigation-forms",
+  "apps/notes/fixtures/local",
+  "apps/notes/release",
+  "apps/notes/app.contract",
+  "apps/notes/app.forma",
+  "apps/notes/app.json",
+  "apps/notes/assistant.contract",
+  "apps/notes/assistant.json",
+  "apps/notes/data/notes.json",
+  "apps/plant-life",
+  "apps/product-tabs",
+  "apps/sdui-demo/app.contract",
+  "apps/sdui-demo/app.json",
+  "apps/shop",
+  "apps/stocktake",
+  "apps/studio",
+  "apps/tier2-text",
+  "apps/vector-swarm",
+  "apps/web-fixture/app.contract",
+  "apps/web-fixture/app.json",
+  "apps/web-fixture/data",
+  "apps/web-fixture/article.contract",
+  "apps/web-fixture/assets",
+]
+reason = "Linux desktop packages: what an app's package holds, which runner opens it and what it refuses, on the example apps, and the scene a desktop window shows."

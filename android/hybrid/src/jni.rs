@@ -886,12 +886,13 @@ session_jni!(Java_exact_android_HrefNative_pressOrExternalHref(
     node: JInt,
     generation: JInt,
     now_ms: JLong,
+    mouse: JString,
 ) -> JString, fallback(ptr::null_mut()) {
-    match session.press_or_external_href(
-        revision as u64,
-        node as u32,
-        generation as u32,
+    let mouse = if cfg!(exact_press_detail) { read_jstring(env, mouse) } else { String::new() };
+    match session.press_or_href(
+        exact_scene::Target::new(revision as u64, node as u32, generation as u32),
         now_ms.max(0) as u64,
+        mouse,
     ) {
         Some(url) => new_jstring(env, &url),
         None => ptr::null_mut(),
@@ -1255,9 +1256,10 @@ pub unsafe extern "system" fn Java_exact_android_OpenUrlNative_take(
     let Some(session) = (handle as *mut Session).as_mut() else {
         return ptr::null_mut();
     };
-    let (issued, urls) = &mut session.open_urls;
+    let current = session.engine.seen_auth_epoch() == epoch as u64;
+    let urls = session.engine.android_launches();
     let mut result = ptr::null_mut();
-    if *issued == epoch as u64 && !urls.is_empty() {
+    if current && !urls.is_empty() {
         result = new_string_array(env, urls);
     }
     urls.clear();

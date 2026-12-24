@@ -146,6 +146,8 @@ pub(crate) fn keep_style(tag: &str, id: u16, written: bool) -> bool {
     match (tag, written) {
         (_, true) => true,
         ("option", false) => id != exact_kernel_style::StyleId::Display as u16,
+        // The browser fixes an open modal dialog to the viewport.
+        ("dialog", false) => id != exact_kernel_style::StyleId::PositionType as u16,
         ("hr", false) => false,
         _ => true,
     }

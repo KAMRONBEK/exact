@@ -701,15 +701,15 @@ component App:
         "{links}"
     );
     assert!(
-        links.contains("Op::LocalInset(0)") && links.contains("Op::Env(1,"),
+        links.contains("Op::LocalInset(0)") && links.contains("Op::EnvInset(1)"),
         "{links}"
     );
     assert_eq!(links.matches("Op::InputPx").count(), 2);
-    assert!(!links.contains("Op::Env(2,"));
+    assert!(!links.contains("Op::EnvInset(2)"));
 }
 
 #[test]
-fn a_partial_position_calculation_cannot_supply_the_returned_length() {
+fn native_products_refuse_a_partial_position_calculation() {
     let source = r#"
 component App:
   state gap = 12
@@ -717,20 +717,33 @@ component App:
   view:
     view position="absolute" top=`calc(env(safe-area-inset-top) + ${gap}px)${suffix}`
 "#;
-    let error = exact_core_link::emit_tier2(&contract::compile(source).unwrap()).unwrap_err();
-    assert!(error.contains("top") && error.contains("pixel"), "{error}");
+    let plan = contract::compile(source).unwrap();
+    for result in [
+        exact_core_link::emit_tier2(&plan),
+        exact_core_link::emit_android(&plan),
+        exact_core_link::emit_uikit(&plan, false, false, true, false),
+        exact_core_link::emit_appkit(&plan, false, false, true, false),
+    ] {
+        let problem = result.unwrap_err();
+        assert!(
+            problem.contains("top")
+                && problem.contains("calc()")
+                && problem.contains("px")
+                && problem.contains("pixel")
+        );
+    }
 }
 
 #[test]
 fn pull_offset_accepts_one_finite_css_number_only() {
     let term = |text: &str| {
-        exact_core_plan::math_px(&exact_plan::Value::str(text), "calc(50cqh - ", "px)", true)
+        exact_core_plan::math_px(&exact_plan::Value::str(text), "calc(50cqh - ", "px)")
             .map(f64::from_le_bytes)
     };
     assert_eq!(term("calc(50cqh - 0px)").map(f64::to_bits), Some(0));
     assert_eq!(term("calc(50cqh - -0px)").map(f64::to_bits), Some(0));
-    assert_eq!(term("calc(50cqh - -.125px)"), Some(0.125));
-    assert_eq!(term("calc(50cqh - 1.234567891e1px)"), Some(-12.34567891));
+    assert_eq!(term("calc(50cqh - -.125px)"), Some(-0.125));
+    assert_eq!(term("calc(50cqh - 1.234567891e1px)"), Some(12.34567891));
     for invalid in ["1.", "NaN", "inf", "1e500", "", "1px + 2", " 12", "1e"] {
         assert_eq!(term(&format!("calc(50cqh - {invalid}px)")), None);
     }
@@ -820,95 +833,6 @@ component App:
         }
         assert!(!links.contains("clamp(12px, calc(100vh - 16rem - 160px), 48px)"));
     }
-}
-
-#[test]
-fn title_bar_area_lengths_keep_their_style_unit() {
-    let plan = contract::compile(
-        r#"
-component App
-  view
-    column
-      view width="10px" height="env(titlebar-area-height, 0px)"
-      view height="calc(env(titlebar-area-height, 0px) + 8px)"
-      view width="env(titlebar-area-width, 100%)"
-      view width="env(titlebar-area-width)" height="env(titlebar-area-y, 0)"
-"#,
-    )
-    .unwrap();
-    let decoded = exact_plan::Plan::decode(&plan.encode()).unwrap();
-    for emitted in [
-        exact_core_link::emit(&decoded),
-        exact_core_link::emit_appkit(&decoded, false, false, true, false),
-        exact_core_link::emit_uikit(&decoded, false, false, true, false),
-    ] {
-        let links = emitted.unwrap();
-        assert!(links.contains("Some(&exact_core_plan::StyleUnit {"));
-        assert!(links.contains("Op::TitleBar(2, None)"));
-        for var in [1, 2, 3] {
-            assert!(links.contains(&format!("Op::TitleBar({var}, Some(")));
-        }
-        assert!(links.contains("enable_insets"));
-    }
-}
-
-#[test]
-fn title_bar_area_reads_the_reported_area_or_the_authored_fallback() {
-    use exact_core::layout_seam::{Constraints, LayoutEnv};
-    use exact_core_plan::{viewport_data::Sample, StyleColumn};
-
-    let plan = contract::compile(
-        r#"
-component App
-  view
-    view testId="root" width="100%"
-      view width=900
-        view testId="bar" width="env(titlebar-area-width, 50%)" height="calc(env(titlebar-area-height, 0px) + 8px)"
-        view testId="offset" width="env(titlebar-area-x, 12px)" height="env(titlebar-area-y, 17px)"
-        view testId="bare" width="env(titlebar-area-width)" height="env(titlebar-area-height, 0)"
-        view testId="sum" width="calc(env(titlebar-area-x) + env(titlebar-area-width))" height=10
-        view testId="mixed" width="calc(env(titlebar-area-x, 0px) + env(viewport-segment-width 1 0, 17px))" height=10
-"#,
-    )
-    .unwrap();
-    let space = Constraints::from_points(1024., 600.).unwrap();
-    let mut session = exact_core_link::boot(plan, 1, space, StyleColumn::Web).unwrap();
-    let root = session.target("root").unwrap();
-    let mut update = |titlebar_area| {
-        let env = LayoutEnv {
-            viewport: [1024., 600.],
-            titlebar_area,
-            ..Default::default()
-        };
-        session.resize_env_sample(
-            &[root],
-            space,
-            Default::default(),
-            Sample::from_env(&env),
-            Some(env),
-            None,
-        )?;
-        let size = |name| {
-            let node = session.target(name).unwrap();
-            let [_, _, width, height] = session.reader().get(node).unwrap().frame();
-            (width, height)
-        };
-        Ok::<_, exact_core_plan::ActionError>(["bar", "offset", "bare", "sum", "mixed"].map(size))
-    };
-    let absent = [(450., 8.), (12., 17.), (900., 0.), (900., 10.), (17., 10.)];
-    assert_eq!(update(None).unwrap(), absent);
-    assert_eq!(
-        update(Some([78., 0., 822., 32.])).unwrap(),
-        [(822., 40.), (78., 0.), (822., 32.), (900., 10.), (95., 10.)]
-    );
-    for invalid in [-1., f32::NAN, f32::MAX] {
-        assert!(update(Some([0., 0., invalid, 0.])).is_err());
-    }
-    assert_eq!(
-        update(Some([0., 4.5, 0., 0.])).unwrap(),
-        [(0., 8.), (0., 4.5), (0., 0.), (0., 10.), (17., 10.)]
-    );
-    assert_eq!(update(None).unwrap(), absent);
 }
 
 #[test]
@@ -1195,6 +1119,8 @@ component App
 
 #[path = "../../../layout/api/tests/support/allocations.rs"]
 mod allocations;
+#[path = "tier2_selected/title_bar.rs"]
+mod title_bar;
 
 #[test]
 fn custom_font_stacks_write_escaped_names_and_faces_into_one_buffer() {
@@ -1262,6 +1188,41 @@ component App:
             assert!(code.contains(&padding), "{choice} missing {padding}");
         }
         exact_core_link::emit(&plan).unwrap();
+    }
+}
+
+#[test]
+fn only_returned_lengths_select_native_calculations() {
+    let source = r#"
+type Item = { gap: number, flag: bool }
+fn pick(msg: string) -> string = msg == "a" ? "10px" : "20px"
+component App:
+  state item = Item(gap=2, flag=false)
+  state values = [5]
+  view:
+    column:
+      view width=pick(`calc(${item.gap}% - ${item.gap}px)`)
+      view width=(item.flag ? "calc(25% + 8px)" : `${item.gap}px`)
+      view width=(item.flag ? "calc(100% - space.md)" : "auto")
+      for v in values key=v:
+        view width=`min(${v}px, 40%)` height=`max(${item.gap}px, 5px)`
+"#;
+    let plan = contract::compile(source).unwrap();
+    for result in [
+        exact_core_link::emit_android(&plan),
+        exact_core_link::emit_uikit(&plan, false, false, true, false),
+        exact_core_link::emit_appkit(&plan, false, false, true, false),
+    ] {
+        assert_eq!(result.unwrap().matches("Op::InputPx").count(), 2);
+    }
+    for bad in [
+        source.replace("msg == \"a\" ? \"10px\" : \"20px\"", "msg"),
+        source.replace("max(${item.gap}px", "max(${item.flag}px"),
+    ] {
+        let plan = contract::compile(&bad).unwrap();
+        assert!(exact_core_link::emit_android(&plan)
+            .unwrap_err()
+            .contains("cannot link"));
     }
 }
 

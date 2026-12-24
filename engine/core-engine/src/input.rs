@@ -3,6 +3,7 @@ use exact_core_plan::WINDOWS;
 use exact_scene::Snapshot;
 #[cfg(exact_native)]
 use exact_scene::{NativeDecision, Observed};
+pub(crate) mod fields;
 mod host_commands;
 #[cfg(exact_native)]
 mod kinds;
@@ -522,6 +523,9 @@ where
                         }
                         self.authored_kind(id, kind)
                     };
+                    if self.locked_field(id) {
+                        return Verdict::Dropped;
+                    }
                     if paste {
                         return Verdict::AppRefused;
                     }
@@ -841,6 +845,9 @@ where
                 if event_kind == EventKind::Compositionend {
                     return self.composition_end(id, request, value, writes);
                 }
+                if self.locked_field(id) {
+                    return Verdict::Dropped;
+                }
                 #[cfg(exact_selection_events)]
                 self.session.as_mut().unwrap().forget_selection_frame();
                 let sample = self.prepare_input();
@@ -1009,10 +1016,19 @@ where
         let session = self.session.as_mut().expect("displayed document");
         let has = session.handler(id, event).is_some();
         let (payload, prior_commands, dialog_cmds_before) = match event {
-            EventKind::Press if cfg!(exact_host_appkit) && !value.is_empty() => {
+            EventKind::Press
+                if cfg!(any(exact_host_appkit, exact_press_detail)) && !value.is_empty() =>
+            {
                 let Some(record) = gesture_commit::mouse(value) else {
                     return Verdict::AppRefused;
                 };
+                // The host applies a published invocation. Links and other defaults still need Press.
+                if cfg!(exact_press_detail) && !has {
+                    let scene = self.view.scene.snapshot();
+                    if scene.row::<exact_scene::Invocation>(target.node).is_none() {
+                        return self.dispatch(&mut Event::Press { node: target.node }, writes);
+                    }
+                }
                 (Some(record), None, 0)
             }
             EventKind::Press | EventKind::Close => (None, None, 0),
@@ -1173,12 +1189,6 @@ where
                 }
             }
         }
-        let reset = session.take_did_reset() && self.window.record_reset(&self.plan);
-        // A later timer in this clock batch can already open a URL for the new account.
-        #[cfg(not(exact_core_no_std))]
-        if reset {
-            Self::discard_android_urls(Some(session), &mut self.window);
-        }
         let commands = session.drain_named_commands("openWindow");
         let mut opened = Vec::new();
         for args in commands {
@@ -1197,7 +1207,7 @@ where
         }
         WindowCommit {
             routed,
-            reset,
+            reset: session.take_did_reset() && self.record_reset(),
             opened,
         }
     }

@@ -1,15 +1,24 @@
 package exact.android
 
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Outline
+import android.graphics.Path
 import android.graphics.Rect
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.FrameLayout
 import java.util.IdentityHashMap
+import kotlin.math.roundToInt
+
+private val OUTSIDE = object : ViewOutlineProvider() {
+    override fun getOutline(view: View, outline: Outline) = outline.setRect(-2, -2, -1, -1)
+}
 
 // ViewRootImpl draws the focus outline of a real view using its ancestors' layout
 // bounds. A canvas clip or a smaller AccessibilityNodeInfo alone leaves the outline
@@ -19,6 +28,19 @@ internal class NativeViewport(val container: ExactNativeContainer) : FrameLayout
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         addView(container, LayoutParams(1, 1))
     }
+
+    /**
+     * Whether a stretched scroller draws the view with its rows, so that it does not show behind the
+     * canvas too. An outline beside the box hides it in the same frame, and leaves the view visible to
+     * accessibility services.
+     */
+    var inRow = false
+        set(value) {
+            if (field == value) return
+            field = value
+            outlineProvider = if (value) OUTSIDE else ViewOutlineProvider.BACKGROUND
+            clipToOutline = value
+        }
 
     fun place(x: Int, y: Int, width: Int, height: Int, clip: Rect?) {
         val dx = clip?.left ?: 0
@@ -131,6 +153,7 @@ internal class NativeBinding(
     var instance: ExactNativeInstance? = null
     var mountedView: View? = null
     var nonce: Long = 0L
+    var shown: NativeViewProjection? = null
     var leftPx: Int = Int.MIN_VALUE
     var topPx: Int = Int.MIN_VALUE
     var widthPx: Int = -1
@@ -167,6 +190,31 @@ internal class NativeBinding(
             commandId = id
             commandToken = id?.let { Any() }
         }
+    }
+
+    /** Whether [over] shows through the canvas above a visible part of this view. */
+    fun liesUnder(over: NativeBinding): Boolean {
+        val own = shown ?: return false
+        val other = over.shown ?: return false
+        return viewport.z < over.viewport.z &&
+            own.visLeft < other.visRight && other.visLeft < own.visRight &&
+            own.visTop < other.visBottom && other.visTop < own.visBottom
+    }
+
+    /** Draw the view in its scroller's recording, which already holds what lies behind it. */
+    fun drawInRow(canvas: Canvas, opacity: Float) {
+        val w = widthPx.toFloat()
+        val h = heightPx.toFloat()
+        val alpha = (opacity * 255f).roundToInt().coerceIn(0, 255)
+        val save = if (alpha < 255) canvas.saveLayerAlpha(0f, 0f, w, h, alpha) else canvas.save()
+        if (maxOf(rTLPx, rTRPx, rBRPx, rBLPx) > 0.5f) {
+            val radii = floatArrayOf(rTLPx, rTLPx, rTRPx, rTRPx, rBRPx, rBRPx, rBLPx, rBLPx)
+            canvas.clipPath(Path().apply { addRoundRect(0f, 0f, w, h, radii, Path.Direction.CW) })
+        } else {
+            canvas.clipRect(0f, 0f, w, h)
+        }
+        container.drawContent(canvas)
+        canvas.restoreToCount(save)
     }
 
     // The platform reports the child's entire box even when a scrolling parent clips it.

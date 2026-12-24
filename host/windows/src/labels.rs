@@ -645,6 +645,7 @@ impl Software {
 
     fn paint(&mut self, frame: &mut Frame, label: &Ink) -> Result<()> {
         let ink = label.bounds;
+        frame.materialize();
         label.dye(&self.target)?;
         unsafe {
             for y in (ink.y..ink.y + ink.h).step_by(TILE_HEIGHT as usize) {

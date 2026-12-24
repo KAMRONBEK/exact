@@ -125,6 +125,8 @@ pub enum Detail {
     Constant(u32),
     /// An upper bound on a count, such as the length of a bounded list.
     Upper(u32),
+    /// Byte offset of a string producer in a traced body.
+    Source(usize),
 }
 
 /// A literal has to belong to the destination enum.
@@ -383,7 +385,45 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
         mode: Expression,
         expected: Option<TypesId>,
         resume: Option<&mut Resume>,
+        resolve: impl FnMut(super::Instruction, Option<Operand>, usize) -> Option<Input>,
+    ) -> Option<Operand> {
+        self.walk::<PRODUCERS, false>(plan, code, mode, expected, resume, resolve, |_, _| {})
+    }
+
+    /// Inspect the inputs to each instruction of a lowered body. String
+    /// origins survive local reads and joins. Only this walk admits writes.
+    pub fn trace(
+        &mut self,
+        plan: &Plan,
+        code: &[u8],
+        mut read: impl FnMut(super::Instruction) -> Option<Input>,
+        inspect: impl FnMut(super::Instruction, &[Operand]),
+    ) -> Option<Operand> {
+        self.walk::<true, true>(
+            plan,
+            code,
+            Expression::Producer,
+            None,
+            None,
+            |step, _, _| read(step),
+            inspect,
+        )
+    }
+
+    /// Both alternatives of a string choice made by this walk.
+    pub fn choice(&self, index: usize) -> (Detail, Detail) {
+        self.choices[index]
+    }
+
+    fn walk<const PRODUCERS: bool, const TRACE: bool>(
+        &mut self,
+        plan: &Plan,
+        code: &[u8],
+        mode: Expression,
+        expected: Option<TypesId>,
+        resume: Option<&mut Resume>,
         mut resolve: impl FnMut(super::Instruction, Option<Operand>, usize) -> Option<Input>,
+        mut inspect: impl FnMut(super::Instruction, &[Operand]),
     ) -> Option<Operand> {
         let producer = match mode {
             Expression::Producer if PRODUCERS => true,
@@ -438,7 +478,7 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
                     target = true;
                     if falls_through {
                         (incoming.locals == locals).then_some(())?;
-                        self.join::<PRODUCERS>(plan, &mut stack, &incoming.stack, producer)?;
+                        self.join::<PRODUCERS, TRACE>(plan, &mut stack, &incoming.stack, producer)?;
                     } else {
                         stack = incoming.stack;
                         locals = incoming.locals;
@@ -482,7 +522,24 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
                     _ => None,
                 };
             }
-            let value = match step.op {
+            if TRACE {
+                inspect(step, &stack);
+            }
+            let mut value = match step.op {
+                Op::StoreSlot | Op::Command | Op::CallActionProp | Op::Send if TRACE => {
+                    let n = match step.op {
+                        Op::StoreSlot => 1,
+                        Op::Send => step.args[2],
+                        _ => step.args[1],
+                    };
+                    stack.truncate(stack.len().checked_sub(n as usize)?);
+                    continue;
+                }
+                Op::Refresh | Op::RetryResource | Op::MoreResource if TRACE => continue,
+                Op::NativeProps if TRACE => {
+                    stack.truncate(stack.len().checked_sub(2 * arg as usize)?);
+                    (String, Plain)
+                }
                 Op::Bool => (Bool, Plain),
                 Op::Unit if producer => (Kind::Unit, Plain),
                 Op::Str => {
@@ -578,6 +635,16 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
                     });
                     continue;
                 }
+                #[cfg(exact_functions)]
+                Op::CallFn if matches!(mode, Expression::Arithmetic | Expression::Producer) => {
+                    let row = plan.functions.get(arg as usize)?;
+                    for _ in 0..row.arity {
+                        if !fits_kind(stack.pop()?, Number) {
+                            return None;
+                        }
+                    }
+                    (Number, Plain)
+                }
                 Op::Call if producer => {
                     let call = Stdlib::from_wire(arg as u8)?;
                     match call {
@@ -647,6 +714,9 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
                     continue;
                 }
                 Op::Return => {
+                    if TRACE && stack.is_empty() {
+                        stack.push((Kind::Unit, Plain));
+                    }
                     let [mut value] = stack[..] else { return None };
                     // An empty result has no element to inspect. Its declaration
                     // supplies the item type but cannot encode a zero maximum.
@@ -726,6 +796,15 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
                 && matches!(value, (List | Optional, _) | (Record, Plain))
             {
                 return None;
+            }
+            if TRACE {
+                match value {
+                    (String, Plain | Typed(_)) => value.1 = Detail::Source(step.pc),
+                    (Optional, Scalar(String)) => {
+                        value.1 = self.payload((String, Detail::Source(step.pc)))
+                    }
+                    _ => {}
+                }
             }
             stack.push(value);
         }
@@ -861,7 +940,7 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
     }
 
     /// Both arms must supply the same stack shape at a branch target.
-    fn join<const PRODUCERS: bool>(
+    fn join<const PRODUCERS: bool, const TRACE: bool>(
         &mut self,
         p: &Plan,
         stack: &mut [Operand],
@@ -870,7 +949,13 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
     ) -> Option<()> {
         (stack.len() == other.len()).then_some(())?;
         for (value, &incoming) in stack.iter_mut().zip(other) {
-            *value = self.common::<PRODUCERS>(p, *value, incoming, producer)?;
+            // An implied style can choose between a number and a named length.
+            // Only the string arm has an origin for the linker to follow.
+            *value = match (TRACE, value.0, incoming.0) {
+                (true, String, Number) => *value,
+                (true, Number, String) => incoming,
+                _ => self.common::<PRODUCERS>(p, *value, incoming, producer)?,
+            };
         }
         Some(())
     }

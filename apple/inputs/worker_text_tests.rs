@@ -86,7 +86,7 @@ fn worker_preserves_field_height_and_intrinsic_width_requests() {
     ) {
         unsafe {
             (*out).width = width;
-            (*out).height = (*paragraph).single_line_field as f32;
+            (*out).height = (*paragraph).field as f32;
         }
     }
     unsafe extern "C" fn unused(_: *mut c_void) {

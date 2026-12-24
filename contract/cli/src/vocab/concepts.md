@@ -1220,10 +1220,11 @@ component App
 
 More: docs/recipes/tabs.md
 
-## menubar: adding commands to the Mac menu bar
+## menubar: adding commands to the Mac and iPad menu bars
 names: -exact-menu, -exact-menu-remove, -exact-menu-keys
 
-Use `-exact-menu` on a button to place a command in the key window's Mac menu bar.
+Use `-exact-menu` on a button to place a command in the menu bar on macOS and
+iPadOS 26 or later. The front window supplies the button and its state.
 Choose `app`, `about`, `file`, `edit`, `view`, `go`, `window` or `help`. Use
 `none` to keep a shortcut without a menu item. A custom menu takes its literal
 title from `-exact-menu="menu(Move To…)"`. Custom menus appear before Window
@@ -1246,12 +1247,21 @@ buttons receives events from its fields only. Put a listener on each
 pane for a separate check of its targets. Windows rejects both events.
 
 The button's accessible label or text names its item. A shortcut is optional.
-The first valid `aria-keyshortcuts` chord appears beside the item. A text editor
-keeps ordinary typing and undo or redo. A disabled or inert button cannot run.
+The first available `aria-keyshortcuts` chord appears beside the item. On Mac,
+a text editor keeps ordinary typing and undo or redo. A disabled or inert button
+cannot run.
 A true `aria-selected`, `aria-pressed` or `aria-checked` checks the item.
-The placement also accepts `dock` beside a menu id or alone. A `status` hint
-must stand alone (`lower-menu-status`, LLP 1133.025). Other hosts keep the ordinary button
-and ignore the hint. The agent taps the button. A root
+On iPad, `button "Grade" -exact-menu="menu(Study)" disabled=(!revealed) press=grade`
+keeps Grade dimmed in Study until Reveal enables it. Add
+`aria-keyshortcuts="Meta+Shift+K"` for ⇧⌘K. Additional available chords work from the
+keyboard without adding menu items. The system keeps its shortcuts.
+When Find Next owns ⌘G, Grade with `aria-keyshortcuts="Meta+G"` has no key
+equivalent. Earlier UIKit, iPhone and web keep the ordinary button and any
+supported shortcut.
+
+On Mac, the placement also accepts `dock` beside a menu id or alone. A `status` hint
+must stand alone (`lower-menu-status`, LLP 1133.025). iPad ignores these hints.
+The agent taps the button. On Mac a root
 `-exact-menu-remove="show-tab-bar autofill close-all"` removes selected
 standard items and their menu equivalents. The fixed ids are `close-all`, `autofill`, `show-tab-bar`, `show-all-tabs`, `enter-full-screen`,
 `minimize`, `zoom`, `bring-all-to-front`, `show-previous-tab`, `show-next-tab`,

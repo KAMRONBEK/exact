@@ -21,6 +21,7 @@ pub(crate) enum Expr {
     Slot(u32),
     Op(Opcode, Args),
     Function(Stdlib, Args),
+    ArithmeticFn(String, Args),
     Choose(Rc<Expr>, Rc<Expr>, Rc<Expr>),
     Option(Option<Rc<Expr>>),
     All(Args),
@@ -39,6 +40,7 @@ impl Expr {
         match self {
             Self::Op(_, args)
             | Self::Function(_, args)
+            | Self::ArithmeticFn(_, args)
             | Self::All(args)
             | Self::Fits(args)
             | Self::CheckedConcat(args)
@@ -78,6 +80,7 @@ impl Expr {
 
     pub fn arithmetic(&self) -> bool {
         match self {
+            Self::ArithmeticFn(..) => true,
             Self::Op(Opcode::Add | Opcode::Sub | Opcode::Mul | Opcode::Div | Opcode::Rem, _) => {
                 true
             }
@@ -119,36 +122,57 @@ impl Expr {
         }
     }
 
-    fn extent_check(&self) -> Option<Rc<Self>> {
+    /// Routed locals check every join. For a head field we also know the
+    /// slot types and can omit checks for bounded interpolations.
+    pub(crate) fn extent_check(&self, head: Option<&Plan>) -> Option<Rc<Self>> {
+        let check = |arg: &Rc<Self>| arg.extent_check(head);
         match self {
-            Self::Op(_, args) | Self::Function(_, args) => {
-                let mut checks = args
-                    .iter()
-                    .filter_map(|arg| arg.extent_check())
-                    .collect::<Args>();
-                if matches!(self, Self::Op(Opcode::Concat, _)) {
+            Self::Op(_, args) | Self::Function(_, args) | Self::ArithmeticFn(_, args) => {
+                let mut checks = args.iter().filter_map(check).collect::<Args>();
+                if matches!(self, Self::Op(Opcode::Concat, _))
+                    && (head.is_none()
+                        || self
+                            .text_bound(head)
+                            .is_none_or(|n| n > exact_plan::strings::MAX_STRING))
+                {
                     checks.push(Rc::new(Self::Fits(args.clone())));
+                }
+                if head.is_some()
+                    && matches!(self, Self::Function(f, _) if expr::call_check(*f) == expr::CallCheck::StringExtent)
+                {
+                    checks.push(Rc::new(Self::Fits(vec![
+                        Rc::new(self.clone()),
+                        Rc::new(Self::Text(String::new())),
+                    ])));
                 }
                 all(checks)
             }
-            Self::Choose(test, yes, no) => all(test
-                .extent_check()
+            Self::Choose(test, yes, no) => all(check(test)
                 .into_iter()
-                .chain(branch_check(test, yes.extent_check(), no.extent_check()))
+                .chain(branch_check(test, check(yes), check(no)))
                 .collect()),
-            Self::Option(Some(value)) => value.extent_check(),
+            Self::Option(Some(value)) => check(value),
             _ => None,
         }
     }
 
-    fn text_bound(&self) -> Option<usize> {
+    fn text_bound(&self, head: Option<&Plan>) -> Option<usize> {
         match self {
             Self::Text(value) => Some(value.len()),
-            Self::Temporary(_, value) => value.text_bound(),
-            Self::Choose(_, yes, no) => Some(yes.text_bound()?.max(no.text_bound()?)),
-            Self::Op(Opcode::Concat, args) => {
-                args[0].text_bound()?.checked_add(args[1].text_bound()?)
+            // A numeric or boolean counter fits in 32 bytes, as in the region writer.
+            Self::Function(Stdlib::ToString, args) => {
+                let plan = head?;
+                let Self::Slot(id) = *args[0] else {
+                    return None;
+                };
+                let ty = plan.type_(plan.slots[id as usize].ty);
+                matches!(ty.kind, TypeKind::Number | TypeKind::Bool).then_some(32)
             }
+            Self::Temporary(_, value) => value.text_bound(head),
+            Self::Choose(_, yes, no) => Some(yes.text_bound(head)?.max(no.text_bound(head)?)),
+            Self::Op(Opcode::Concat, args) => args[0]
+                .text_bound(head)?
+                .checked_add(args[1].text_bound(head)?),
             _ => None,
         }
     }
@@ -230,6 +254,9 @@ impl Expr {
                     *last = format!("({last})");
                 }
                 expr::primitive(*op, &operands, true)
+            }
+            Self::ArithmeticFn(form, args) => {
+                expr::arithmetic_call(form, args.iter().map(js).collect())
             }
             Self::Function(f, args) => {
                 let (Disposition::Lowered(form), _) =
@@ -441,6 +468,7 @@ fn known_refusal(plan: &Plan, i: &Instruction, live: bool) -> Option<String> {
         | Opcode::LoadParam
         | Opcode::LoadDerive
         | Opcode::StoreSlot
+        | Opcode::CallFn
         | Opcode::BindLocal
         | Opcode::LoadLocal
         | Opcode::DropLocal
@@ -640,7 +668,7 @@ fn lower_at(
                 let value = pop(&mut frame.stack)?;
                 if routed {
                     // Routed snapshots keep their existing local extent checks.
-                    frame.checks.extend(value.extent_check());
+                    frame.checks.extend(value.extent_check(None));
                 }
                 frame.locals.push(value);
                 continue;
@@ -679,6 +707,11 @@ fn lower_at(
                 ));
                 continue;
             }
+            Opcode::CallFn => {
+                let row = plan.functions.get(id as usize).ok_or("function index")?;
+                let args = operands(&mut frame.stack, usize::from(row.arity))?;
+                Expr::ArithmeticFn(expr::arithmetic_fn(plan, row)?, args)
+            }
             Opcode::Call => {
                 let f = Stdlib::from_wire(id as u8).ok_or("unknown standard function")?;
                 let args = operands(&mut frame.stack, f.arity())?;
@@ -702,8 +735,8 @@ fn lower_at(
                 let args = operands(&mut frame.stack, arity)?;
                 let unbounded = op == Opcode::Concat
                     && args[0]
-                        .text_bound()
-                        .zip(args[1].text_bound())
+                        .text_bound(None)
+                        .zip(args[1].text_bound(None))
                         .and_then(|(a, b)| a.checked_add(b))
                         .is_none_or(|bytes| bytes > exact_plan::strings::MAX_STRING);
                 if checked && unbounded {
@@ -716,7 +749,7 @@ fn lower_at(
                 }
             }
         };
-        let stage = matches!(i.op, Opcode::Div | Opcode::Rem)
+        let stage = matches!(i.op, Opcode::CallFn | Opcode::Div | Opcode::Rem)
             || matches!(value, Expr::CheckedConcat(_))
             || matches!(value, Expr::Function(Stdlib::EscapeHtml, _));
         if checked && stage {

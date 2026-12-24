@@ -517,12 +517,11 @@ pub(crate) fn parse_translate_parts_open(text: &str) -> Option<([f32; 2], [f32; 
 }
 
 /// Read one px term between the exact delimiters linked for this declaration.
-pub fn math_px(value: &Value, prefix: &str, suffix: &str, subtract: bool) -> Option<[u8; 8]> {
+pub fn math_px(value: &Value, prefix: &str, suffix: &str) -> Option<[u8; 8]> {
     let word = value.as_str()?.strip_prefix(prefix)?.strip_suffix(suffix)?;
     let px = parse_css_number_open(word)?;
-    let offset = if subtract { -px } else { px };
     // Both spellings of zero must compare equal in the retained style.
-    Some((offset + 0.).to_le_bytes())
+    Some((px + 0.).to_le_bytes())
 }
 
 // Keep the kernel and the wide-colour machinery out of generated products.

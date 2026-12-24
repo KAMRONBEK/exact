@@ -355,10 +355,11 @@ impl Lowerer<'_> {
         let mut sections = None;
         let (expanded, children) = match grouped {
             Some(list) => {
+                let reorder = self.reorder_sections(expanded, children, scope)?;
                 listed = grouped::list_rows(list.style, *span, cover, expanded);
                 sections = Some(grouped::sections(
                     list,
-                    children,
+                    reorder.as_deref().unwrap_or(children),
                     grouped::ClassRows {
                         rows: &|a| self.class_rows(a),
                         without_inherited: &|a| self.without_inherited(a),
@@ -513,6 +514,12 @@ impl Lowerer<'_> {
                 a.span,
             );
         }
+        let disabled = if tag == "button" && !self.list_actions.actions.is_empty() {
+            self.list_disabled(expanded)
+        } else {
+            None
+        };
+        let expanded = disabled.as_deref().unwrap_or(expanded);
         let states = if has_state_part {
             let mut implied: Vec<(&str, Expr)> = t
                 .fixed_styles
@@ -915,6 +922,14 @@ impl Lowerer<'_> {
             }
             if let Some(origins) = &mut origins {
                 origins.resize(bindings.len(), Origin::Own(None));
+            }
+        }
+        if tag == "scroll" && !self.list_actions.actions.is_empty() {
+            if let Some(binding) = self.list_binding(expanded, children, scope, locals)? {
+                bindings.push(binding);
+                if let Some(origins) = &mut origins {
+                    origins.push(Origin::Own(None));
+                }
             }
         }
         self.data_row(tag, expanded, scope, locals, &mut bindings, &mut origins);

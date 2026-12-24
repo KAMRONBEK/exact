@@ -305,6 +305,8 @@ fn raises(table: &Value, rust: &mut String, swift: &mut String) {
         named_bit("ContextMenu"),
         named_bit("PointerTarget"),
     );
+    let display_none = list(&table["states"]).iter().position(|st| s(st) == "displayNone");
+    let display_none = display_none.expect("the `displayNone` state");
     for (idx, t) in all_tables.iter().enumerate().filter(|(_, t)| raises_tier(t)) {
         let (name, rows, r) = (s(t), s(&t["rows"]), &t["raises"]);
         let (low, up) = (name.to_lowercase(), s(&r["uikit"]).to_lowercase());
@@ -390,6 +392,8 @@ fn raises(table: &Value, rust: &mut String, swift: &mut String) {
         static let contextMenuBit: UInt64 = 0x{menu_bit:x}\n    \
         static let pointerTargetBit: UInt64 = 0x{pointer_bit:x}\n    \
         @inline(__always)\n    func raisesTier(_ raw: UnsafeRawPointer?) -> Bool {{\n        guard let raw else {{ return false }}\n        switch self {{\n{conditions}        default: return false\n        }}\n    }}\n}}\n\
+        extension ExactSceneAuthored {{\n    /// The `state` bit of a `display: none` node, for apps without `SceneState`.\n    \
+        static let displayNone: UInt32 = 1 << {display_none}\n}}\n\
         extension ExactSceneNode {{\n    /// The node's UIKit tier, raised by its active rows.\n    @inline(__always)\n    func tier(_ has: (SceneTable) -> Bool) -> SceneTier {{\n        {tier_bind}\n        if t == .view {{ return .view }}\n{uikit}        return t\n    }}\n    \
         /// The node's UIKit tier, probing only tables present in `activeTables`.\n    @inline(__always)\n    func tier(activeTables: UInt64, row: (SceneTable) -> UnsafeRawPointer?) -> SceneTier {{\n{active_tier_body}    }}\n}}\n");
 }

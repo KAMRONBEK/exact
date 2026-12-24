@@ -284,6 +284,7 @@ fn build_at(
     let shared_host = resident.is_some() || options.reference || own.is_shared_host();
     let frame_health = swift_link::frame_health(&manifest, shared_host)?;
     let manifest_id = publication::manifest_id(&action, &manifest, options)?;
+    own.select_watch_state(&action, &manifest)?;
     let versions = manifest_id
         .as_ref()
         .map(|_| exact_apple_stamp::plist::BundleOverrides::default().versions(&manifest))
@@ -715,10 +716,13 @@ fn build_at(
         let separator_keys = resident_submit || selection::separator_keys(&plan);
         sources.swift(separator_keys, "swift/Separator");
         let keys = hooks.field_keys || separator_keys;
-        let media = hooks.video || own.config.audio;
+        let media = hooks.video || own.config.playback.audio;
         let input_controls =
             hooks.slider || hooks.switch_control || hooks.file_picker || hooks.date_picker.any();
-        let direct_input = hooks.alerts || hooks.hrefs || hooks.hover || hooks.refresh;
+        hooks.press_detail = reloadable || plan.takes_mouse_record();
+        own.config.press_detail = hooks.press_detail;
+        let direct_input =
+            hooks.press_detail || hooks.alerts || hooks.hrefs || hooks.hover || hooks.refresh;
         let native_interactions =
             direct_input || keys || hooks.gesture_commits || search || own.config.composition;
         captured_inputs::add_event_sources(
@@ -914,7 +918,7 @@ fn build_at(
         );
         let worker_engine = hooks.worker_engine_enabled(
             app_dir,
-            own.is_core(),
+            own.is_core() && own.watch_state.is_none(),
             own.config.button_metrics,
             simulator,
         ) && !is_resident
@@ -1023,14 +1027,12 @@ fn build_at(
             (false, None, true) => "exact_session_create_styled".to_owned(),
             (false, None, false) => "exact_session_create".to_owned(),
         };
-        if account && native_interactions {
-            header.push_str("bool exact_account_view_native(void *, const ExactSceneTarget *, uint32_t, uint64_t, const uint8_t *, size_t);\nbool exact_account_view_native_decision(void *, ExactSceneNativeDecision *);\n");
-            registry.push_str("let exact_session_native = exact_account_view_native\nlet exact_session_native_decision = exact_account_view_native_decision\n");
+        let origin_prefix = origin.as_ref().map(origin::Origin::view_prefix);
+        if let Some(prefix) = origin_prefix.filter(|_| native_interactions) {
+            origin::native_entries(prefix, &mut header, &mut registry);
         }
         if let Some(mut dialogs) = dialogs {
-            if let Some(origin) = &origin {
-                dialogs.prefix = origin.view_prefix();
-            }
+            dialogs.prefix = origin_prefix.unwrap_or(dialogs.prefix);
             dialogs.emit(&mut create, &mut header, &mut registry);
         }
         sources.swift(
@@ -1113,10 +1115,7 @@ fn build_at(
         sharing::emit(
             selected_inputs,
             sharing::Commands {
-                origin: origin
-                    .as_ref()
-                    .filter(|_| account)
-                    .map(origin::Origin::view_prefix),
+                origin: origin_prefix.filter(|_| account),
                 companion,
                 reveal: owner.element_scroll,
                 scheme: (scheme || reloadable) && !canvas && origin.is_none(),
@@ -1139,7 +1138,7 @@ fn build_at(
                 &mut header,
                 &mut registry,
                 captured_inputs::FieldEntries {
-                    origin: origin.as_ref().map(origin::Origin::view_prefix),
+                    origin: origin_prefix,
                     canvas,
                     selected: selected_inputs,
                     companion,
@@ -1241,7 +1240,6 @@ fn build_at(
             image_edges: images && (reloadable || images::uses_edges(&plan)),
             symbol_paint: images && (reloadable || images::uses_symbol_paint(&plan)),
             image_events,
-            audio: own.config.audio,
             app_modules: own.packages.calls,
             background_calls: own.packages.background_calls,
             scene_content: navigation || hooks.alerts,
@@ -1290,6 +1288,7 @@ fn build_at(
             sources.push(root().join("modules/packages/notifications/swift/PushDelegate.swift"));
         }
         hooks.emit(&mut registry);
+        own.link_watch_state(&mut registry, &mut sources);
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);
         let prefix = haptics::action_prefix(origin.as_ref(), selected_inputs, worker_engine);
         if own.config.delivery_check {

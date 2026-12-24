@@ -88,9 +88,15 @@ impl Navigation {
             || (!readout
                 && facts & (fact::PRESS | fact::OPENS) == 0
                 && !sides.hrefs.contains_key(&u64::from(id)));
-        Some((
-            item((u32::from(disabled) << 1) | (u32::from(readout) << 5)),
-            encode_chrome_spec(&title, &symbol, &label),
-        ))
+        let mut row = item((u32::from(disabled) << 1) | (u32::from(readout) << 5));
+        if node.props.search_control {
+            let pressed = sides
+                .roles
+                .get(&u64::from(id))
+                .is_some_and(|(a, _)| a.state & exact_scene::state::PRESSED != 0);
+            let selector = facts & fact::PRESS == 0;
+            row.flags |= (1 << 11) | (u32::from(pressed) << 9) | (u32::from(selector) << 10);
+        }
+        Some((row, encode_chrome_spec(&title, &symbol, &label)))
     }
 }

@@ -82,7 +82,7 @@ pub(crate) struct Census {
     pub development: bool,
     pub(crate) session_selection: bool,
     pub emitted_live: bool,
-    pub live_style: bool,
+    pub local_turn: bool,
     pub(crate) image_sites: Vec<usize>,
     pub(crate) decorative_images: BTreeMap<usize, bool>,
     pub(crate) unmapped_images: BTreeSet<(String, usize)>,
@@ -91,6 +91,8 @@ pub(crate) struct Census {
     pub fragment_mode: Option<String>,
     pub title: String,
     pub app_id: Option<String>,
+    /// The document language app.json names.
+    pub(crate) lang: Option<String>,
     pub(crate) mounted_refs: bool,
     pub(crate) settings: Option<crate::web_persist::Settings>,
     /// The manifest's `auth.web`, with its issuer, for a page with web sign-in (`auth.rs`).
@@ -157,7 +159,7 @@ pub(crate) struct WorkerCensusDelta {
     css_sheet: crate::css_sheet::Sheet,
     mixed: bool,
     emitted_live: bool,
-    live_style: bool,
+    local_turn: bool,
     input: bool,
     events_multiple: bool,
     mode_children: bool,
@@ -193,6 +195,7 @@ impl Census {
             length_stops: self.length_stops.clone(),
             row_markup: self.row_markup.clone(),
             scheme_cookie: self.scheme_cookie.clone(),
+            lang: self.lang.clone(),
             control_paint: self.control_paint.clone(),
             frame_sizing: self.frame_sizing.clone(),
             pointer: self.pointer.clone(),
@@ -268,6 +271,7 @@ impl Census {
             development,
             session_selection,
             title,
+            lang,
             app_id,
             mounted_refs,
             settings,
@@ -301,7 +305,7 @@ impl Census {
             css_sheet: self.css_sheet,
             mixed: self.mixed,
             emitted_live: self.emitted_live,
-            live_style: self.live_style,
+            local_turn: self.local_turn,
             input: self.input,
             events_multiple: self.events_multiple,
             mode_children: self.mode_children,
@@ -332,7 +336,7 @@ impl Census {
         self.css_sheet.merge(other.css_sheet, offset);
         self.mixed |= other.mixed;
         self.emitted_live |= other.emitted_live;
-        self.live_style |= other.live_style;
+        self.local_turn |= other.local_turn;
         self.input |= other.input;
         self.events_multiple |= other.events_multiple;
         self.mode_children |= other.mode_children;
@@ -645,11 +649,15 @@ impl Census {
     }
     pub fn finish(&mut self, plan: &Plan, live: bool) -> Result<(), Box<exact_diag::Diagnostic>> {
         if !live || self.mixed {
-            for id in plan.nodes.iter().flat_map(|node| node.bindings.iter()) {
-                let key = format!("binding {}", id.0);
-                if !self.emitted.contains_key(&key) && !active::depends(plan, plan.binding(id).expr)
-                {
-                    self.record(key, "build");
+            for (site, node) in plan.nodes.iter().enumerate() {
+                for id in node.bindings.iter() {
+                    let key = format!("binding {}", id.0);
+                    if !self.emitted.contains_key(&key)
+                        && (!active::depends(plan, plan.binding(id).expr)
+                            || !crate::focus::reachable(plan, site))
+                    {
+                        self.record(key, "build");
+                    }
                 }
             }
         }

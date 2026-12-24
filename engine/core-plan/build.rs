@@ -226,6 +226,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_button_metrics)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_product)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_dynamic)");
+    println!("cargo:rustc-check-cfg=cfg(exact_section_reorder)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_length)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_table)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");
@@ -307,7 +308,10 @@ fn main() {
         StyleId::ALL.map(|v| (v as u16, v.name())),
     );
     let tables = format["tables"].as_array_mut().unwrap();
-    let (_, _, _, _, field_defaults) = product::selected("../../plan");
+    let (_, _, _, _, field_defaults, functions) = product::selected("../../plan");
+    if !functions {
+        tables.retain(|t| t["function_extension"] != true);
+    }
     if !field_defaults {
         tables.retain(|t| t["default_extension"] != true);
     }

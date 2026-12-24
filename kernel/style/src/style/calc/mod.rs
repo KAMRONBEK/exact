@@ -16,8 +16,8 @@ mod text;
 mod wire;
 
 pub(crate) use owner::substitutes;
+pub use parse::{box_template, font_size_template, math_function, nonnegative_row};
 pub(crate) use parse::{font_length, grid, is_env, names_math, refusal, signed};
-pub use parse::{font_size_template, nonnegative_row};
 #[doc(hidden)]
 pub use parse::{parse, Refused};
 

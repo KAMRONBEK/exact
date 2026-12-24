@@ -408,9 +408,22 @@ pub fn native_hints(plan: &Plan) -> bool {
 /// The local origin archive reports scroll offsets without the native list placement table.
 pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
     shared_hints(plan, list_placement)
+        || menu_commands(plan)
         || marked_input(plan)
         || composition_end(plan)
         || exact_core_link::plan_paints_accent(plan)
+}
+
+// MenuCommand is in the native catalogue. A shortcut alone has a standalone row.
+pub(crate) fn menu_commands(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.is_prop(PropId::MenuPlacement)
+            && literal_string(plan, b.expr).is_none_or(|value| {
+                value
+                    .split_whitespace()
+                    .any(|word| !matches!(word, "none" | "dock" | "status"))
+            })
+    })
 }
 
 pub(crate) fn shortcuts(plan: &Plan) -> bool {
@@ -781,6 +794,30 @@ pub(crate) fn style_refusals_for_product(
         .filter(|&(id, _)| !crate::admit::inactive_site(plan, NodesId(id)))
         .chain(presentation::invalid_handles(plan))
         .collect()
+}
+
+/// Element reveals end with three literal options in block, inline, behavior order.
+/// A keyed list seek has its own window placement.
+pub(crate) fn smooth_end_reveal(plan: &Plan) -> bool {
+    use exact_plan::{Opcode, StrId};
+    if !plan.strings.iter().any(|s| s == "smooth") {
+        return false;
+    }
+    plan.actions.iter().any(|action| {
+        let mut options = [None; 3];
+        instructions_of(plan.read_code_at(action.body).0)
+            .flatten()
+            .any(|ins| {
+                let word = || plan.str(StrId(ins.args[0] as u32));
+                let matched = ins.op == Opcode::Command
+                    && ins.args[1] == 4
+                    && word() == "scrollIntoView"
+                    && options[0] == Some("end")
+                    && options[2] == Some("smooth");
+                options = [options[1], options[2], (ins.op == Opcode::Str).then(word)];
+                matched
+            })
+    })
 }
 
 pub(crate) fn scroll_drag_start(plan: &Plan) -> bool {
@@ -1179,6 +1216,11 @@ fn in_header(plan: &Plan, mut nodes: impl Iterator<Item = NodesRow>, bar: bool) 
             is_header(plan, &header) && (!bar || projects_bar(plan, &header))
         })
     })
+}
+
+pub fn search_controls(plan: &Plan) -> bool {
+    property_values(plan, PropId::ToolbarPlacement)
+        .any(|code| literal_string(plan, code) == Some("search"))
 }
 
 pub fn header_search(plan: &Plan) -> bool {

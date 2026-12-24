@@ -5,6 +5,7 @@ Run `make -f host/trials/watchos/Makefile observe` from the checkout root. It ne
 simulators and deletes them."""
 
 import json
+import pathlib
 import subprocess
 import sys
 import time
@@ -18,6 +19,10 @@ WATCHES = ("Apple Watch SE 3 (40mm)", "Apple Watch Ultra 4 (49mm)")
 FIRST = {"Set 1 · 8 reps": True, "Done": True, "Restart": False}
 SECOND = {"Set 2 · 12 reps": True, "Done": True, "Restart": True}
 COMPLETE = {"Complete": True, "Done": False, "Restart": True}
+SENT = {"Set 1 · 10 reps": True, "Done": True, "Restart": False}
+RUNNING = {"Set 2 · 14 reps": True, "Done": True, "Restart": True}
+SENT_LATER = {"Set 1 · 12 reps": True, "Done": True, "Restart": False}
+LAST = {"Set 2 · 16 reps": True, "Done": True, "Restart": True}
 
 
 def run(*args, timeout=60):
@@ -27,6 +32,21 @@ def run(*args, timeout=60):
 
 def simctl(*args):
     return run("xcrun", "simctl", *args, timeout=600)
+
+
+def axe(udid, *args):
+    """`axe` can time out on a busy Mac. A tap sent twice would show in the next state."""
+    deadline = time.monotonic() + 180
+    while True:
+        try:
+            return run("axe", *args, "--udid", udid)
+        except subprocess.SubprocessError:
+            if time.monotonic() > deadline:
+                raise
+
+
+def press(udid, label):
+    axe(udid, "tap", "--label", label)
 
 
 class Watch:
@@ -43,7 +63,7 @@ class Watch:
             for child in node.get("children") or []:
                 visit(child)
 
-        self.screen, = json.loads(run("axe", "describe-ui", "--udid", self.udid))
+        self.screen, = json.loads(axe(self.udid, "describe-ui"))
         visit(self.screen)
         return found
 
@@ -60,10 +80,17 @@ class Watch:
             time.sleep(0.5)
 
     def press(self, label):
-        run("axe", "tap", "--label", label, "--udid", self.udid)
+        press(self.udid, label)
 
     def launch(self):
         simctl("launch", "--terminate-running-process", self.udid, WATCH_ID)
+
+    def reinstall(self):
+        simctl("uninstall", self.udid, WATCH_ID)
+        # The phone hears of a removal only when the app stays away for a while.
+        time.sleep(10)
+        simctl("install", self.udid, WATCH_APP)
+        self.launch()
 
 
 def check_layout(screen, controls):
@@ -85,6 +112,38 @@ def check_layout(screen, controls):
         end = frame["y"] + frame["height"]
 
 
+def connect(*devices):
+    """Wait until the phone and the watch see each other."""
+    deadline = time.monotonic() + 180
+    while True:
+        pairs = json.loads(simctl("list", "pairs", "-j"))["pairs"].values()
+        state, = [pair["state"] for pair in pairs if pair["watch"]["udid"] == devices[0]]
+        if state == "(active, connected)":
+            return
+        if time.monotonic() > deadline:
+            sys.exit(f"The phone and the watch did not connect: {state}.")
+        time.sleep(1)
+
+
+def introduce(watch, phone):
+    """Wait until the phone knows of the watch app. It asks for the watch's apps when it starts,
+    and gives up when a watch is slow to answer, as a new or busy one is. Then it must restart."""
+    for remaining in (4, 3, 2, 1, 0):
+        simctl("launch", phone, PHONE_ID)
+        data = simctl("get_app_container", phone, PHONE_ID, "data")
+        # The phone keeps `watchDirectoryURL` here while the watch app is installed.
+        kept = pathlib.Path(data, "Library/Application Support/com.apple.watchconnectivity", watch)
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            if (kept / "WatchContent").exists():
+                return
+            time.sleep(1)
+        if remaining:
+            simctl("shutdown", phone)
+            simctl("bootstatus", phone, "-b")
+    sys.exit("The phone did not find the watch app.")
+
+
 def observe(watch, phone):
     watch.launch()
     watch.expect(FIRST)
@@ -94,15 +153,41 @@ def observe(watch, phone):
     watch.expect(COMPLETE)
     watch.press("Restart")
     watch.expect(FIRST)
-    watch.press("Done")
-    watch.expect(SECOND)
+    observe_sync(watch, phone)
+    # A new watch app gets the states from a running phone app, or once that app starts.
+    watch.reinstall()
+    watch.expect(SENT_LATER)
+    simctl("terminate", phone, PHONE_ID)
+    watch.reinstall()
+    watch.expect(FIRST)
+    simctl("launch", phone, PHONE_ID)
+    watch.expect(SENT_LATER)
+
+
+def observe_alone(watch, phone):
+    """With the phone off, the watch keeps its routine and its place in the workout."""
     simctl("shutdown", phone)
     watch.launch()
-    watch.expect(SECOND)
+    watch.expect(SENT_LATER)
     watch.press("Done")
-    watch.expect(COMPLETE)
+    watch.expect(LAST)
     watch.launch()
-    watch.expect(COMPLETE)
+    watch.expect(LAST)
+
+
+def observe_sync(watch, phone):
+    """The phone's routine shows at once, or after the workout that is under way."""
+    add = "Add 2 reps to each set"
+    press(phone, add)
+    watch.expect(SENT)
+    watch.press("Done")
+    watch.expect(RUNNING)
+    press(phone, add)
+    # Long enough for the first change to have arrived.
+    time.sleep(10)
+    watch.expect(RUNNING)
+    watch.press("Restart")
+    watch.expect(SENT_LATER)
 
 
 def main():
@@ -114,11 +199,13 @@ def main():
             simctl("pair", *devices)
             for device in devices:
                 simctl("bootstatus", device, "-b")
+            connect(*devices)
             watch, phone = devices
             simctl("install", phone, PHONE_APP)
             simctl("install", watch, WATCH_APP)
-            simctl("launch", phone, PHONE_ID)
+            introduce(watch, phone)
             observe(Watch(watch), phone)
+            observe_alone(Watch(watch), phone)
             print(f"{model} passed")
         finally:
             for device in devices:

@@ -36,6 +36,63 @@ fn ios_once_reports_the_stamped_target_and_discards_the_bundle() {
 }
 
 #[test]
+fn ios_preflight_warns_when_the_resident_omits_a_split() {
+    let temp = tempfile::Builder::new()
+        .prefix("Split Preview ")
+        .tempdir()
+        .unwrap();
+    let dir = temp.path();
+    let entry = dir.join("app.contract");
+    fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"org.example.inbox","name":"Inbox"}}"#,
+    )
+    .unwrap();
+    let split = r#"routes nav:
+  home "/" split List width=290 minWidth=700 empty=Detail:
+    item "/item" Detail
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      outlet
+component List:
+  view:
+    link "Open" href="/item"
+component Detail:
+  view:
+    text "Detail"
+"#;
+    let mut ios = IosRunner::new(dir.to_owned());
+    let mut preview = |source: &str| -> exact_apple_tool::Result<String> {
+        fs::write(&entry, source)?;
+        let mut warnings = Vec::new();
+        ios.preflight(&mut warnings)?;
+        Ok(String::from_utf8(warnings).unwrap())
+    };
+    let plain = split.replace(" split List width=290 minWidth=700 empty=Detail", " List");
+    assert!(preview(&plain).unwrap().is_empty());
+    let message = preview(split).unwrap();
+    assert!(
+        message.contains("split presenter") && message.contains("one column"),
+        "{message}"
+    );
+    let path = exact_diag::render_argv(&[entry.display().to_string()]);
+    let command =
+        format!("cargo run --locked -p exact-apple-tool -- build simulator --app {path} core");
+    assert!(message.lines().any(|line| line == command), "{message}");
+    assert!(preview(split).unwrap().is_empty());
+    assert!(preview(&plain).unwrap().is_empty());
+    assert_eq!(preview(split).unwrap(), message);
+
+    let reader = split.replace(
+        r#"text "Detail""#,
+        r#"text `${splitCollapsed(nav, "home")}`"#,
+    );
+    let err = preview(&reader).unwrap_err();
+    assert!(err.to_string().contains("splitCollapsed"), "{err}");
+}
+
+#[test]
 fn only_interactive_ios_refuses_an_http_source() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

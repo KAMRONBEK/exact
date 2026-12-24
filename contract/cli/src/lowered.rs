@@ -353,6 +353,95 @@ pub(crate) fn compile_loaded_lowered(
     )
 }
 
+fn search_controls(file: &File, host: Option<&str>) -> Result<(), contract_lower::LowerError> {
+    use contract_syntax::{Attr, Expr, Node};
+    fn word<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a str> {
+        match &attrs.iter().rev().find(|a| a.name == name)?.value {
+            Expr::Str(s, _) => Some(s),
+            _ => None,
+        }
+    }
+    fn may_be_search(value: &Expr) -> bool {
+        match value {
+            Expr::Str(s, _) => s == "search",
+            Expr::Ternary(_, yes, no, _) => may_be_search(yes) || may_be_search(no),
+            _ => true,
+        }
+    }
+    for component in &file.components {
+        let root = component.view.as_slice();
+        for siblings in std::iter::once(root).chain(Node::walk(root).flat_map(Node::child_lists)) {
+            let mut placed = false;
+            for node in siblings {
+                let Node::Element {
+                    tag,
+                    attrs,
+                    children,
+                    ..
+                } = node
+                else {
+                    continue;
+                };
+                let Some(request) = attrs.iter().rev().find(|a| a.name == "toolbarPlacement")
+                else {
+                    continue;
+                };
+                let refuse = |fix: &str| contract_lower::LowerError {
+                    id: "lower-attr-value",
+                    message: format!(r#"toolbarPlacement="search" {fix}"#),
+                    span: request.span,
+                };
+                if !may_be_search(&request.value) {
+                    continue;
+                }
+                if !matches!(request.value, Expr::Str(..)) {
+                    return Err(refuse(
+                        "must be literal. Set toolbarPlacement to a fixed string or omit it.",
+                    ));
+                }
+                if !matches!(host, None | Some("ios" | "macos")) {
+                    return Err(refuse("requires iOS or macOS. Omit the placement and put the control beside the field."));
+                }
+                let has = |name| attrs.iter().any(|a| a.name == name);
+                match tag.as_str() {
+                    "button" if has("aria-pressed") && has("press") => {}
+                    "select" if has("value") && has("change") && !has("multiple") => {
+                        let mut values = std::collections::HashSet::new();
+                        if children.is_empty() || !children.iter().all(|child| {
+                            matches!(child, Node::Element {tag, attrs, ..} if tag == "option"
+                                && !attrs.iter().any(|a| a.name == "disabled")
+                                && word(attrs, "value").is_some_and(|v| values.insert(v)))
+                        }) {
+                            return Err(refuse("needs enabled options with distinct literal values. Give each option its own value."));
+                        }
+                    }
+                    _ => return Err(refuse("needs a button with aria-pressed and press or a single select with value and change.")),
+                }
+                let owner = word(attrs, "aria-controls").filter(|id| !id.trim().is_empty());
+                let mut fields = siblings.iter().filter_map(|n| match n {
+                    Node::Element { tag, attrs, .. }
+                        if tag == "input" && word(attrs, "type") == Some("search") =>
+                    {
+                        Some(attrs)
+                    }
+                    _ => None,
+                });
+                if placed
+                    || owner.is_none()
+                    || fields.next().and_then(|a| word(a, "id")) != owner
+                    || fields.next().is_some()
+                {
+                    return Err(refuse(
+                        r#"needs one control beside one input type="search". Set aria-controls to that input's id."#,
+                    ));
+                }
+                placed = true;
+            }
+        }
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn compile_loaded_lowered_with_holes(
     cx: &mut CompileCx<'_>,
@@ -365,6 +454,7 @@ fn compile_loaded_lowered_with_holes(
     holes_out: Option<&mut TypedHoles>,
     refused: &mut sources::Refused,
 ) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
+    search_controls(&file, host).map_err(|e| vec![sources.resolve(e.into())])?;
     if let Some(host) = host.filter(|h| *h != "web") {
         let mut steps = file
             .tests

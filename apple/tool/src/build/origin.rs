@@ -125,11 +125,16 @@ pub(super) fn admit_mapped(
     origin: Option<&Origin>,
     fallback: impl FnOnce(String) -> Failure,
 ) -> Result<()> {
+    use exact_core_link::IosArchive::*;
     let mut gaps = exact_core_link::ProductGaps::default();
-    let account = origin.is_some_and(|o| o.account.is_some());
+    let archive = match origin {
+        None => Standalone,
+        Some(o) if o.account.is_some() => Account,
+        Some(_) => Origin,
+    };
     let images = exact_core_link::plan_uses_images(plan)
-        || !account && crate::selection::native(plan, "Image");
-    exact_core_link::admit_ios_with_sites(plan, images, account, &mut gaps)
+        || archive != Account && crate::selection::native(plan, "Image");
+    exact_core_link::admit_ios_with_sites(plan, images, archive, &mut gaps)
         .map(drop)
         .map_err(|reason| {
             crate::admit::paint_failure(plan, map, &gaps).unwrap_or_else(|| fallback(reason))
@@ -268,6 +273,12 @@ impl Origin {
             diagnostic(source, self.range, message).expected(repair)
         ])
     }
+}
+
+/// The product's own entries for native interactions, under the names that the host calls.
+pub(super) fn native_entries(prefix: &str, header: &mut String, registry: &mut String) {
+    header.push_str(&format!("bool {prefix}native(void *, const ExactSceneTarget *, uint32_t, uint64_t, const uint8_t *, size_t);\nbool {prefix}native_decision(void *, ExactSceneNativeDecision *);\n"));
+    registry.push_str(&format!("let exact_session_native = {prefix}native\nlet exact_session_native_decision = {prefix}native_decision\n"));
 }
 
 /// The range of the collection declaration in the source bytes used for this build.

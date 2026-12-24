@@ -142,14 +142,22 @@ impl Lowerer<'_> {
         body: &[Stmt],
         scope: &Scope,
     ) -> Result<(), LowerError> {
+        let first_detail = self.sites.as_mut().and_then(|s| s.mouse_detail.take());
         let first_write = self.sites.as_ref().map_or(0, |sites| sites.writes.len());
         if let Some(origin) = &mut self.origin {
             origin.set_action(action);
         }
         let mut asm = Asm::new();
+        if let Some(invocation) = self.list_actions.actions.get(&action) {
+            invocation.start(&mut asm);
+        }
         self.block(action, &mut asm, body, scope, &mut 0, None)?;
         let code = self.b.code(asm);
         if let Some(sites) = &mut self.sites {
+            if sites.mouse_detail.is_some() {
+                sites.mouse_detail_actions.push(action);
+            }
+            sites.mouse_detail = first_detail.or(sites.mouse_detail);
             // The runtime identifies a write by its action and instruction offset.
             for (pc, _) in &mut sites.writes[first_write..] {
                 *pc |= u64::from(action.0) << 32;
@@ -250,16 +258,26 @@ impl Lowerer<'_> {
         }
     }
 
-    /// Unit effects share a private receiver. Parallel mode preserves
-    /// multiple sends in one turn, even to the same operation.
-    pub(crate) fn local_write(&mut self, body: &[Stmt], writes: &mut Vec<exact_plan::SlotsId>) {
+    pub(super) fn has_local_effect(&self, body: &[Stmt]) -> bool {
         let plan = self.b.plan();
-        if !plan.modules.iter().any(|m| {
+        plan.modules.iter().any(|m| {
             plan.str(m.package).starts_with("local/")
                 && contract_syntax::inline::commands(body, plan.str(plan.source(m.source).name))
-        }) {
+        })
+    }
+
+    /// Unit effects share a private receiver. Parallel mode preserves
+    /// multiple sends in one turn, even to the same operation.
+    pub(crate) fn local_write(
+        &mut self,
+        action: &contract_syntax::Action,
+        instance: u32,
+        writes: &mut Vec<exact_plan::SlotsId>,
+    ) {
+        if !self.has_local_effect(&action.body) {
             return;
         }
+        let plan = self.b.plan();
         let slot = match plan.mutations.iter().find(|m| plan.str(m.name) == EFFECTS) {
             Some(m) => m.slot,
             None => {
@@ -267,6 +285,14 @@ impl Lowerer<'_> {
                 let ty = self.b.option(unit);
                 let init = self.b.constant(&exact_plan::Value::Option(None));
                 let slot = self.b.slot(EFFECTS, ty, init);
+                if let Some(sites) = &mut self.sites {
+                    sites.slots.push(crate::Declared {
+                        name: EFFECTS.into(),
+                        span: action.span,
+                        instance,
+                        component: None,
+                    });
+                }
                 let mutation = self.b.mutation(EFFECTS, slot, unit);
                 self.b
                     .set_mutation_mode(mutation, exact_plan::MutationMode::Parallel);
