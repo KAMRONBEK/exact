@@ -369,48 +369,53 @@ fn root_document_head_cases() {
             "{history:?} linked the document updater"
         );
     }
-    std::fs::write(
-        dir.path().join("app.contract"),
-        include_str!("standalone-head.contract"),
-    )
-    .unwrap();
-    let plan = contract::compile_path(&dir.path().join("app.contract")).unwrap();
-    let mut runner = core_engine::TestRunner::boot(plan, (), Default::default(), "/").unwrap();
-    let mut presses = vec![frame(&runner, "/", false)];
-    for _ in 0..2 {
-        press_change(&mut runner);
-        presses.push(frame(&runner, "/", true));
-    }
     let source = include_str!("standalone-head.contract");
-    let routed = format!(
-        "routes nav:\n  home \"/\" render=build\n  about \"/about\" render=build\n\n{source}"
-    );
+    let routes = "routes nav:\n  home \"/\" render=build\n  about \"/about\" render=build\n\n";
+    let routed = format!("{routes}{source}");
+    let counter = include_str!("counter-head.contract");
+    let derived = counter
+        .replace("  view:", "  derive label = `Count ${count}`\n  view:")
+        .replace(
+            "title=`Count ${count}`",
+            r#"title=label description=`Total ${count}` robots=(count > 1 ? "noindex" : "all")"#,
+        );
+    let derived = format!("{routes}{derived}");
     let cases = [
         ("release", source, false),
         ("development", source, true),
         ("routed", &routed, false),
+        ("counter", counter, false),
+        ("derived", &derived, false),
     ];
     let standalone = cases.map(|(name, source, development)| {
-        std::fs::write(dir.path().join("app.contract"), source).unwrap();
+        let entry = dir.path().join("app.contract");
+        std::fs::write(&entry, source).unwrap();
+        let plan = contract::compile_path(&entry).unwrap();
+        let mut runner = core_engine::TestRunner::boot(plan, (), Default::default(), "/").unwrap();
+        let mut presses = vec![frame(&runner, "/", false)];
+        for _ in 0..2 {
+            press_change(&mut runner);
+            presses.push(frame(&runner, "/", true));
+        }
         let out = dir.path().join(name);
-        let built = exact_static_web::build(&exact_static_web::Build {
+        let built = exact_static_web::build_unmeasured(&exact_static_web::Build {
             app: dir.path().into(),
             out: out.clone(),
             development,
             fragment: None,
         });
         assert_eq!(built.exit_code, 0, "{:?}", built.findings);
-        std::fs::read_to_string(out.join("index.html")).unwrap()
+        let html = std::fs::read_to_string(out.join("index.html")).unwrap();
+        serde_json::json!({"name": name, "html": html, "presses": presses})
     });
     if let Ok(path) = std::env::var("EXACT_ROOT_HEAD") {
-        std::fs::write(
-            path,
-            serde_json::to_vec(
-                &serde_json::json!({"pages":pages,"frames":frames,"embedded":fragment,"standalone":standalone,"presses":presses}),
-            )
-            .unwrap(),
-        )
-        .unwrap();
+        let data = serde_json::json!({
+            "pages": pages,
+            "frames": frames,
+            "embedded": fragment,
+            "standalone": standalone,
+        });
+        std::fs::write(path, serde_json::to_vec(&data).unwrap()).unwrap();
     }
 }
 

@@ -171,22 +171,29 @@ test('document head follows runner depth, order, navigation and removal in Chrom
         title:'Host',description:'Host description',image:null,canonical:null,robots:null
       });
     });
-    embedding=false;
-    async function comparePresses(html){
-      mutate=()=>html;
-      await page(async p=>{
-        await p.call('Page.navigate',{url:server.url.href});
-        await fixtureReady(p,'standalone head',"document.readyState==='complete'&&!!document.querySelector('[data-testid=change]')");
-        for(const [i,f]of data.presses.entries()){
-          if(i)await p.evaluate("document.querySelector('[data-testid=change]').click()");
-          expect(await readHead(p),`press ${i}`).toEqual(expectedHead(f));
+    embedding = false;
+    async function comparePresses({name, html, presses}) {
+      mutate = () => html;
+      await page(async p => {
+        await p.call('Page.navigate', {url: server.url.href});
+        await fixtureReady(p, name, "document.readyState==='complete'&&!!document.querySelector('[data-testid=change]')");
+        for (const [i, frame] of presses.entries()) {
+          if (i) await p.evaluate("document.querySelector('[data-testid=change]').click()");
+          expect(await readHead(p), `${name} press ${i}`).toEqual(expectedHead(frame));
         }
       });
     }
-    for(const html of data.standalone)await comparePresses(html);
-    const release=data.standalone[0],stale=release.replace('if(parent===r)documentHead();','');expect(stale).not.toBe(release);
-    await expect(comparePresses(stale),'a stale standalone head is refused').rejects.toThrow();
-    console.info('head: 6 runner checkpoints, 4 cold documents, 3 standalone checkpoints; embedded mounts own no head');
+    for (const example of data.standalone) await comparePresses(example);
+    for (const [name, write] of [
+      ['release', 'if(parent===r)documentHead();'],
+      ['counter', 'n.text=v'],
+    ]) {
+      const example = data.standalone.find(entry => entry.name === name);
+      const html = example.html.replace(write, 'void 0');
+      expect(html).not.toBe(example.html);
+      await expect(comparePresses({...example, html})).rejects.toThrow(`${name} press 1`);
+    }
+    console.info('head: 6 navigation checkpoints, 4 cold documents, 15 standalone checkpoints and an embedded mount');
   }finally{await browser?.close();server?.stop(true);rmSync(dir,{recursive:true,force:true});}
 },120000);
 

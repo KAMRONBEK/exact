@@ -327,6 +327,21 @@ impl Active {
         marked
     }
 
+    pub(crate) fn bind_head(
+        &mut self,
+        plan: &Plan,
+        site: NodesId,
+        binding: &exact_plan::BindingsRow,
+    ) -> Option<()> {
+        let (prop, value) = self.binding(plan, &plan.node(site), binding).ok()??;
+        self.bindings.insert((site.0, prop), value);
+        Some(())
+    }
+
+    pub(crate) fn bound(&self, site: NodesId, prop: u16) -> bool {
+        PropId::from_wire(prop).is_some_and(|p| self.bindings.contains_key(&(site.0, p)))
+    }
+
     fn binding(
         &mut self,
         plan: &Plan,
@@ -352,6 +367,9 @@ impl Active {
             | PropId::Src
             | PropId::AccessibilityLabel
             | PropId::Title
+            | PropId::HeadTitle
+            | PropId::HeadDescription
+            | PropId::HeadRobots
             | PropId::AccessibilityInvalid
             | PropId::Refreshing
             | PropId::AccessibilityPressed),
@@ -553,7 +571,9 @@ impl Active {
             }
             if live {
                 reached.extend(reads);
-                nodes.insert(node);
+                if !matches!(disposition(*prop), Disposition::Metadata(_)) {
+                    nodes.insert(node);
+                }
                 images |= *prop == PropId::ImageSource;
             }
         }
@@ -806,7 +826,9 @@ impl Active {
             for ((_, (node, prop)), value) in updates {
                 value.helpers(&mut helpers);
                 let value = value.js();
-                if *prop == PropId::Value && settling_text && node == delivery_node {
+                if let Some((selector, attr)) = crate::head::text_target(*prop) {
+                    js.push_str(&format!("{{const n=document.head.querySelector('{selector}'),v={value};if(n.{attr}!==v)n.{attr}=v}}"));
+                } else if *prop == PropId::Value && settling_text && node == delivery_node {
                     // The input door repairs its own element when this callback returns.
                     js.push_str(&format!("n{node}.model=String({value});"));
                 } else if *prop == PropId::Value {

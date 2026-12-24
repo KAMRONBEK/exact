@@ -29,7 +29,7 @@ pub(crate) struct Shared<'a> {
     pub(crate) drag: bool,
     pub(crate) literal_mode: bool,
     pub(crate) base_live: bool,
-    pub(crate) style_candidate: bool,
+    pub(crate) turn_candidate: bool,
     pub(crate) development_view: bool,
     pub(crate) snapshot_data: bool,
     pub(crate) tx_split: bool,
@@ -391,7 +391,7 @@ pub(crate) fn project(
                     census,
                     (
                         live_page,
-                        shared.style_candidate
+                        shared.turn_candidate
                             && (shared.development_view || activates && snapshot.is_none()),
                     ),
                 )?;

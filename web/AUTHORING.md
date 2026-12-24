@@ -77,7 +77,7 @@ component App:
         text "Open daily at 12:30" color="light-dark(#18202a, #eaeef2)"
 ```
 
-Place a `head` node in a page's view to set its document metadata: `title`, `description`, `image` (the `og:image` preview), `canonical` and `robots`. Exact prints the fields in the page's HTML. When the route or state changes a field or which `head` is shown, Exact updates those fields, restores `app.json`'s `name` when no `head` sets `title`, and removes any omitted metadata tag. If several `head` nodes are shown, the deepest one wins for each field (or the later one at the same depth). `image` and `canonical` accept the same URLs as `image` and `link href`. A relative URL stays relative.
+Place a `head` node in a page's view to set its `title`, `description`, `image` (the `og:image` preview), `canonical` and `robots` fields. Exact prints them in the page's HTML and updates them when state or navigation changes a value or shows a different `head`. If several heads are visible, the deepest one wins for each field. At the same depth, the later one wins. If no head sets a title, Exact uses `name` from `app.json`. It removes other metadata tags when their fields disappear. `image` and `canonical` accept the same URLs as `image` and `link href`. A relative URL stays relative.
 
 Keep route paths, redirect sources and `web_entries` outside the directories and root files Exact generates. The build names the reserved prefix if a URL conflicts. For example, `/regions/map` would share a directory with scripts, while `/regions-map` is available.
 

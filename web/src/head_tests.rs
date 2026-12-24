@@ -277,52 +277,85 @@ fn head_urls_follow_the_web_url_rules_before_publication() {
     assert!(!html.contains("<script"));
 }
 
+fn publish_head(source: &str, fragment: Option<&str>) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.json"),
+        include_str!("../../apps/hello/app.json"),
+    )
+    .unwrap();
+    fs::write(dir.path().join("app.contract"), source).unwrap();
+    let result = crate::build_unmeasured(&crate::Build {
+        app: dir.path().into(),
+        out: dir.path().join("site"),
+        development: false,
+        fragment: fragment.map(str::to_owned),
+    });
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    dir
+}
+
+const ROUTES: &str = "routes nav:\n  home \"/\" render=build\n  about \"/about\" render=build\n\n";
+
+#[test]
+fn changing_metadata_only_activates_the_document_with_the_field_and_its_writer() {
+    let app = r#"component App:
+  state n = 0
+  action change:
+    n = n + 1
+  view:
+    main:
+      if top(nav).name == "home":
+        text "Home"
+      else:
+        head canonical=`/counts/${n}`
+        button press=change:
+          text `${n}`
+"#;
+    let head = "head canonical=`/counts/${n}`";
+    let shared = app
+        .replace(&format!("        {head}\n"), "")
+        .replace("    main:", &format!("    main:\n      {head}"));
+    for source in [app, &shared] {
+        let dir = publish_head(&format!("{ROUTES}{source}"), None);
+        let read = |file| fs::read_to_string(dir.path().join("site").join(file)).unwrap();
+        assert!(
+            !read("index.html").contains("<script"),
+            "the home page is static"
+        );
+        assert!(read("about/index.html").contains("documentHead"));
+    }
+}
+
 #[test]
 fn standalone_pages_update_a_changing_head() {
     let publish = |source: &str, fragment: Option<&str>| {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(
-            dir.path().join("app.json"),
-            include_str!("../../apps/hello/app.json"),
-        )
-        .unwrap();
-        fs::write(dir.path().join("app.contract"), source).unwrap();
-        let out = dir.path().join("site");
-        let result = crate::build_unmeasured(&crate::Build {
-            app: dir.path().into(),
-            out: out.clone(),
-            development: false,
-            fragment: fragment.map(str::to_owned),
-        });
-        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-        fs::read_to_string(out.join("index.html")).unwrap()
+        let dir = publish_head(source, fragment);
+        fs::read_to_string(dir.path().join("site/index.html")).unwrap()
     };
     let source = include_str!("../tests/standalone-head.contract");
     assert!(publish(source, None).contains("if(parent===r)documentHead();"));
-    let lone = r#"component App:
-  state count = 0
-  action change:
-    count = count + 1
-  view:
-    main:
-      head title=`Count ${count}`
-      button press=change:
-        text `${count}`
-"#;
-    assert!(publish(lone, None).contains("if(parent===r)documentHead();"));
-    let fixed = publish(&lone.replace("Count ${count}", "Count"), None);
-    assert!(
-        !fixed.contains("documentHead"),
-        "a fixed head adds no script"
+    let lone = include_str!("../tests/counter-head.contract");
+    for app in [lone, &format!("{ROUTES}{lone}")] {
+        let html = publish(app, None);
+        assert!(html.contains("document.head"), "missing the title update");
+        assert!(
+            !html.contains("documentHead"),
+            "the action script can write a title directly"
+        );
+    }
+    let fixed = lone.replace("Count ${count}", "Count");
+    let html = publish(&fixed, None);
+    assert!(!html.contains("document.head") && !html.contains("documentHead"));
+    let hidden = lone.replace("      head", "      if false:\n        head");
+    assert_eq!(
+        publish(&hidden, None),
+        publish(&hidden.replace("Count ${count}", "Count"), None),
     );
-    let routed = format!(
-        "routes nav:\n  home \"/\" render=build\n  about \"/about\" render=build\n\n{lone}"
-    );
-    assert!(publish(&routed, None).contains("if(parent===r)documentHead();"));
     let mounted = |source: &str| publish(source, Some("embed"));
     assert_eq!(
         mounted(lone),
-        mounted(&lone.replace("Count ${count}", "Count")),
+        mounted(&fixed),
         "a mounted fragment pays nothing for a head it never writes"
     );
 }

@@ -114,7 +114,6 @@ fn independent_turns(plan: &Plan) -> bool {
         || crate::derive::needs_transaction(plan)
         || crate::mode::changing(plan)
         || props::live(plan)
-        || plan.facts.view.live_head.get() == Some(&true)
         || !crate::wall_time::elements(plan).is_empty()
         || crate::projection::nodes::discrete_control(plan)
         || crate::projection::nodes::controlled(plan)
@@ -162,7 +161,7 @@ fn transactional_fact(plan: &Plan) -> bool {
     // Components, mutations and page requests need turns without scanning command roots.
     independent_turns(plan)
         || crate::height_drag::releases(plan)
-        || plan.facts.local_style_turn()
+        || plan.facts.local_turn()
         || crate::window_mode::enabled(plan)
         || extended_events(plan)
         // A live page without turns gets the resource script, which has no writer for a control.

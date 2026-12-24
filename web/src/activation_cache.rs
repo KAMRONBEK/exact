@@ -155,7 +155,7 @@ impl ActivationCache {
                 page.cold_control.is_some(),
                 page.initial_read,
                 page.window_baked,
-                plan.facts.live_style_choice,
+                plan.facts.mounted_turn,
                 plan.facts.live_length,
                 census.row_markup.is_some(),
                 plan.facts.tx_split,
