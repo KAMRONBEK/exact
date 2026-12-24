@@ -31,7 +31,6 @@ extension SessionView {
       // A repair can replace the rows without resolving another refusal.
       guard failure?.text == error else { return }
     }
-    failure?.removeFromSuperview()
     failure = nil
   }
   private func drainImmediateCommands() {

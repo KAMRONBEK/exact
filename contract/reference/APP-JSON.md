@@ -483,6 +483,12 @@ When you reopen a [named window](../../docs/site/pages/windows.md#window-size-an
 
 Unnamed windows do not save their frames. The main window saves its frame only if you set `host.macos.workspace`.
 
+### macOS window appearance
+
+If the app draws its own title bar, set `hiddenTitle` to `true` in `host.macos.window`. The main window and named windows open with the title hidden. An empty toolbar reserves space for the window buttons. Set `compactToolbar` to `true` for the compact style. Neither option changes the requested content size.
+
+To match the page before the first scene appears, set `background` in the same object. Supply both colors in `#rrggbb` form, for example `"background": {"light": "#f8fafc", "dark": "#0f172a"}`. The color follows the window's appearance. Omit `background` for the system window color.
+
 ## Static web build
 
 Switches for `exact --static-web build`. See the [web reference](../../web/REFERENCE.md) for the build itself.

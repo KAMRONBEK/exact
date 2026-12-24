@@ -366,8 +366,8 @@ private fun SceneState.subtreeCovers(
     if (n.isScrollable && (!hasArea || !rectInsideLocalBox(nodeMatrix, scratchInv, scratchPts, 0f, 0f, n.shownWidth, effH, l, t, r, b, 0f))) {
         return false
     }
-    if (!n.isScrollable && n.clipEnabled && ((EXACT_NATIVE_VIEWS_ENABLED && (n.clipW <= 0f || n.clipH <= 0f)) || !rectInsideLocalBox(
-            nodeMatrix, scratchInv, scratchPts, n.clipX, n.clipY, n.clipX + n.clipW, n.clipY + n.clipH, l, t, r, b, 0f,
+    if (!n.isScrollable && n.clipEnabled && ((EXACT_NATIVE_VIEWS_ENABLED && (n.shownClipW <= 0f || n.shownClipH <= 0f)) || !rectInsideLocalBox(
+            nodeMatrix, scratchInv, scratchPts, n.clipX, n.clipY, n.clipX + n.shownClipW, n.clipY + n.shownClipH, l, t, r, b, 0f,
         ))
     ) {
         return false

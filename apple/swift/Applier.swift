@@ -227,7 +227,15 @@ final class SessionView: UIView {
       setNeedsLayout()
     }
   #endif
-  var failure: UILabel?
+  // Share delivery and publication recovery need the refusal even without a visible label.
+  final class Refusal {
+    let text: String?
+    var label: UILabel?
+    init(_ message: String) { text = message }
+  }
+  var failure: Refusal? {
+    didSet { oldValue?.label?.removeFromSuperview() }
+  }
   var orderIndex: [ObjectIdentifier: [ObjectIdentifier: Int]]?
   var orderKeeps: [ObjectIdentifier: Set<ObjectIdentifier>] = [:]
   #if CANVAS
@@ -392,6 +400,7 @@ final class SessionView: UIView {
     }
   }
   #if DEVELOPMENT
+    private static let showDiagnostics = true
     static func installDevelopmentSites(_ raw: UnsafeMutableRawPointer) throws {
       guard let table = Bundle.main.url(forResource: "hello", withExtension: "sites") else {
         throw NSError(domain: "embed the development site table; rebuild the bundle", code: 1)
@@ -422,6 +431,8 @@ final class SessionView: UIView {
         acknowledgement == nil
       #endif
     }
+  #else
+    private static let showDiagnostics = false
   #endif
   #if RESIDENT
     var hostStarted = false, nextOpenFrame: OpenPresentation?, hostWitness = HostWitness()
@@ -797,7 +808,6 @@ final class SessionView: UIView {
     #if VIEWPORT
       if !covered, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }
     #endif
-    failure?.removeFromSuperview()
     failure = nil
     take()
     if let refusal { refuse(refusal) }
@@ -805,12 +815,17 @@ final class SessionView: UIView {
   func refuse(_ message: String) {
     settleBarSelection(self, false)
     NSLog("Exact refused: %@", message)
-    let label = failure ?? UILabel()
-    (label.text, label.textColor, label.font, label.numberOfLines, label.frame) = (
-      message, .label, .preferredFont(forTextStyle: .body), 0, bounds
-    )
+    let refusal = Refusal(message)
+    failure = refusal
+    guard Self.showDiagnostics || snapshot?.header.revision == 0 else { return }
+    let label = UILabel(frame: bounds)
+    label.text = Self.showDiagnostics ? message : "Please try opening the app again."
+    label.textColor = .label
+    label.font = .preferredFont(forTextStyle: .body)
+    label.numberOfLines = 0
+    label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     addSubview(label)
-    failure = label
+    refusal.label = label
   }
   func dispose() {
     guard beginHatchDispose(self) else { return }

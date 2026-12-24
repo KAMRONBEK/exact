@@ -1220,15 +1220,18 @@ fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
         1,
     );
     // Move the same delegate installation past UIKit's adaptation decision.
-    let delegate = "        panel.presentationController?.delegate = self\n";
+    let delegate = "panel.presentationController?.delegate = self";
     let after_present = "      presented[id] = (nextSeq, presentedTarget)\n";
     let without_delegate = dialogs_src.replacen(delegate, "", 1);
     assert_ne!(
         without_delegate, dialogs_src,
         "W1 pre-present delegate seed missed"
     );
-    let delegate_seed =
-        without_delegate.replacen(after_present, &format!("{after_present}      if let panel = controller as? ContentController, panel.modalPresentationStyle != .overFullScreen {{\n{delegate}      }}\n"), 1);
+    let delegate_seed = without_delegate.replacen(
+        after_present,
+        &format!("{after_present}      if let panel = controller as? ContentController {{ {delegate} }}\n"),
+        1,
+    );
     assert_ne!(
         delegate_seed, without_delegate,
         "W1 post-present delegate seed missed"

@@ -705,3 +705,34 @@ where
         Some(store.image.encode())
     }
 }
+
+/// Publication and Back dispatch search one visit or the shared controls of its outlet.
+/// A nested key starts a separate scope, even if it names the same control.
+pub(super) fn back_control<T>(
+    reader: &ReaderProjection,
+    root: SlotId,
+    name: &exact_core::scene_delta::Text,
+    resolve: impl Fn(SlotId, bool) -> Option<T>,
+) -> Option<T> {
+    let mut stack = alloc::vec![root];
+    while let Some(slot) = stack.pop() {
+        let Some(row) = reader.get(slot) else {
+            continue;
+        };
+        let props = &row.properties;
+        if (slot != root && props.string(StringProperty::NavigationKey).is_some())
+            || props.flag(PropId::Inert as u16) == Some(true)
+        {
+            continue;
+        }
+        if props.string(StringProperty::Id).as_ref() == Some(name) {
+            if let Some(control) = resolve(slot, props.flag(PropId::Disabled as u16) == Some(true))
+            {
+                return Some(control);
+            }
+        }
+        let order = reader.child_order(slot);
+        stack.extend((0..order.len()).rev().filter_map(|i| order.get(i)));
+    }
+    None
+}

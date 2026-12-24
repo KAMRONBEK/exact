@@ -5,7 +5,8 @@
 //! `exact vocab` entries, Markdown reference docs, and `buildServer.json` BSP metadata.
 
 use crate::{
-    EnumDecl, ExecutionAffinity, FieldDecl, ModuleSchema, OperationDecl, ShapeDecl, TypeRef,
+    EnumDecl, ExecutionAffinity, FieldDecl, GrantSpec, ModuleSchema, OperationDecl, ShapeDecl,
+    TypeRef,
 };
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -922,6 +923,7 @@ fn rust_bindings(schema: &ModuleSchema, slice: &str, linux: bool) -> Result<Gene
 }
 
 mod linux;
+mod service;
 
 /// Emit the worker and GTK bindings of a Linux package (LLP 1231.000 D29).
 pub fn generate_linux(schema: &ModuleSchema) -> Result<String, String> {
@@ -935,9 +937,47 @@ pub fn generate_linux(schema: &ModuleSchema) -> Result<String, String> {
     let mut out = rust_bindings(schema, "core", true)?.content;
     out.push_str("pub use exact_linux::providers::Context;\n");
     out.push_str("use exact_linux::providers::{Fields, Json, Service};\n");
-    linux::results(schema, &mut out)?;
+    service::results("Linux", schema, &mut out)?;
     linux::emit(schema, &mut out)?;
     linux::operations(schema, &mut out)?;
+    Ok(out)
+}
+
+/// Emit the bindings of a Windows package (LLP 1271.008).
+pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
+    const HOST: &str = "Windows";
+    let id = &schema.package_id;
+    if !schema.views.is_empty() {
+        return Err(format!("Windows cannot show the native views of {id} yet"));
+    }
+    if !schema.streams.is_empty() || !schema.published_values.is_empty() {
+        return Err(format!(
+            "Windows has no streams or published values for {id} yet"
+        ));
+    }
+    for grant in schema.slices.iter().flat_map(|slice| &slice.grants) {
+        if !matches!(grant, GrantSpec::Capability { name } if name == "clipboard.write" || name.starts_with("device."))
+        {
+            return Err(format!(
+                "Windows gives a module only `clipboard.write` and `device` grants. {id} requires {grant:?}"
+            ));
+        }
+    }
+    let operations: Vec<_> = schema.operations.iter().collect();
+    if let Some(op) = operations
+        .iter()
+        .find(|op| op.affinity != ExecutionAffinity::Pool)
+    {
+        return Err(format!(
+            "Windows runs `async` and `read` operations. Change `present {}` of {id}",
+            op.name
+        ));
+    }
+    let mut out = rust_bindings(schema, "core", true)?.content;
+    out.push_str("pub use exact_windows_app::modules::{windows_sys, Context};\n");
+    out.push_str("use exact_windows_app::modules::{Fields, Json, Service};\n");
+    service::results(HOST, schema, &mut out)?;
+    service::operations(HOST, &operations, &mut out)?;
     Ok(out)
 }
 

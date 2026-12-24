@@ -373,7 +373,7 @@ pub(super) fn link(
     {
         return Err("Linux drawing SDK requires a different Rust toolchain.".into());
     }
-    let sdk_id = providers::sdk_identity(&sdk).map_err(io)?;
+    let sdk_id = crate::ops::providers::sdk_identity(&sdk).map_err(io)?;
     let target = root
         .join("target/exact-linux/drawing")
         .join(exact_delivery::encode_hex(sdk_id));
@@ -450,7 +450,7 @@ fn main()->Result<(),String>{{
     }
     if live::selection(root, &receipt.package)? != selected
         || sources(root, projector)? != inputs
-        || providers::sdk_identity(&sdk).map_err(io)? != sdk_id
+        || crate::ops::providers::sdk_identity(&sdk).map_err(io)? != sdk_id
     {
         return Err("Drawing inputs changed during the build. Build again.".into());
     }

@@ -701,8 +701,8 @@ fn popover_light_dismissal_and_w1_negative_controls() -> exact_apple_tool::Resul
         ),
         (
             "any_closedby",
-            "enabled ? configuredSheet?.containerView : nil",
-            "configuredSheet?.containerView",
+            "enabled ? backdrop : nil",
+            "backdrop",
             "a closedby=closerequest pageSheet must not watch outside taps",
         ),
         (

@@ -1046,7 +1046,8 @@ Read the value directly. To show when a read is idle, test its `when` condition 
 
 ### Accessible controls
 
-- `press` needs a control. Use a `button` or a `link`, or give a `view` a role such as `role="button"` (`lower-press-not-control`).
+- Use `press` on a control or give the element a widget role, as in `text "Apple" role="option" press=choose`. A computed role can come from state or data. Each literal arm must name a widget, including `row`, or clear the role with `""` or `"none"`. At least one arm must be able to name a widget (`lower-press-not-control`).
+- A [hidden mark](accessibility.md#focus) with a literal `aria-hidden=true` can also take `press` if the same action is available another way.
 - A field needs a name, such as `aria-label` (`lower-control-unnamed`).
 
 ### Restrictions on the web
@@ -1264,7 +1265,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `press` | A control | | `MouseEvent` | All five. Only the web and macOS accept reads of `detail`, the click count. |
+| `press` | A control or a hidden mark | | `MouseEvent` | All five. Only the web and macOS accept reads of `detail`, the click count. |
 | `input`, `change` | A text field, `textarea` or `select` | `value: string` | `InputEvent` | All five |
 | `input`, `change` | A range `input` | `value: number` | `InputEvent` | Web, iOS, macOS, Linux |
 | `change` | A checkbox or switch | `checked: bool` | `InputEvent` | All five |

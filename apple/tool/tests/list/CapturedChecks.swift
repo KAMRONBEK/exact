@@ -145,7 +145,7 @@ private func checkShown(
   if before.turns != after.turns || before.revision != after.revision {
     failures.append("reopened \(kind) delivered the old callback")
   }
-  if current.failure?.superview != nil { failures.append("reopened \(kind) displayed a refusal") }
+  if current.failure != nil { failures.append("reopened \(kind) displayed a refusal") }
   #if CLOCK
     if current.wake.arm !== held { failures.append("reopened \(kind) replaced the current arm") }
   #endif
@@ -171,7 +171,7 @@ private func checkShown(
     recovered.turns - after.turns, Int(recovered.revision) - Int(after.revision),
   ]
   if recovered.turns != after.turns + 1 || recovered.revision != after.revision + 1
-    || current.failure?.superview != nil
+    || current.failure != nil
   {
     failures.append(
       "current \(kind) did not publish exactly once in the session that refused the stale callback")
@@ -202,6 +202,28 @@ private func checkShown(
   private func checkLinkMenu(in container: UIView, frame: CGRect, failures: inout [String])
     async throws
   {
+    let launch = SessionView(frame: .zero, identity: 2, openAtCreation: false)
+    // A missing plan leaves no session to resize at first layout.
+    let session = launch.session
+    launch.session = nil
+    let message = "turn CommitRefused"
+    launch.refuse(message)
+    #if DEVELOPMENT
+      let expected = message
+    #else
+      let expected = "Please try opening the app again."
+    #endif
+    for size in [frame.size, CGSize(width: frame.height, height: frame.width)] {
+      launch.frame.size = size
+      launch.layoutIfNeeded()
+      let labels = launch.subviews.compactMap { $0 as? UILabel }
+      if labels.map(\.text) != [expected] || labels.first?.frame != launch.bounds {
+        failures.append("launch refusal in \(launch.bounds) showed \(labels)")
+      }
+    }
+    launch.session = session
+    launch.dispose()
+
     let host = testHost(in: container, frame: frame)
     defer {
       host.dispose()
@@ -234,6 +256,7 @@ private func checkShown(
     for transform in [false, true] {
       titles.removeAll()
       let before = try state(host)
+      let prior = host.subviews
       try await open()
       let failed = try state(host)
       if titles != [[]] || failed.revision != before.revision
@@ -241,6 +264,14 @@ private func checkShown(
       {
         failures.append("refused menu returned \(titles) at revision \(failed.revision)")
       }
+      let added = host.subviews.filter { !prior.contains($0) }.compactMap { $0 as? UILabel }
+      #if DEVELOPMENT
+        if added.count != 1 || added.first?.text != host.failure?.text {
+          failures.append("missing menu diagnostic")
+        }
+      #else
+        if !added.isEmpty { failures.append("menu refusal covered the page with \(added)") }
+      #endif
       let other = transform ? "unrelated refusal" : nil
       if let other { host.refuse(other) }
       guard let arm = host.wake.arm else {
@@ -331,7 +362,7 @@ private func checkShown(
       failures.append("equal-time re-arm delivered the old wake")
       return
     }
-    if host.failure?.superview != nil { failures.append("the stale wake displayed a refusal") }
+    if host.failure != nil { failures.append("the stale wake displayed a refusal") }
 
     var ran = false
     guard exact_session_run_shown(session, &ran), ran,
@@ -384,7 +415,7 @@ private func checkShown(
     let after = try state(host)
     observations["live-wake"] = host.wake.wakes - wakes
     if host.wake.wakes != wakes + 1 || after.turns != before.turns + 2
-      || host.wake.timer != nil || host.failure?.superview != nil
+      || host.wake.timer != nil || host.failure != nil
     {
       failures.append("the platform clock did not run a single wake after the edit")
     }

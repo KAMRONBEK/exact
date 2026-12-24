@@ -321,8 +321,10 @@ fn selected_release(
             implementation = crate::digest::sha256_hex(&[implementation.as_bytes(), xml].concat());
         }
         let grants = &unit.schema.slices[0].grants;
-        if target == Target::Linux && !grants.is_empty() {
+        if target == Target::Linux {
             linux_access(&unit.schema)?;
+        }
+        if matches!(target, Target::Linux | Target::Windows) {
             for grant in grants {
                 approved_capability(&manifest, id, grant)?;
             }

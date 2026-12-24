@@ -968,3 +968,90 @@ fn a_page_that_reads_its_address_compares_its_first_values() {
         assert!(!takes_markup(file), "{file}");
     }
 }
+
+/// Only a page that sends and assigns a refreshing mutation carries the code that asks for its
+/// lists again.
+#[test]
+fn a_page_with_a_failure_handler_refreshes_after_a_cancellation() {
+    for (sent, on_failed, cancel, refreshes) in [
+        ("saved", "note = e.message", "note = \"\"", false),
+        ("saved", "note = e.message", "saved = none", true),
+        (
+            "saved",
+            "saved = note == \"\" ? some(1) : none",
+            "note = \"\"",
+            true,
+        ),
+        ("other", "note = e.message", "saved = none", false),
+    ] {
+        let source = format!(
+            r#"source feed() -> number:
+  url "https://example.test/feed"
+source keep(id: number) -> number:
+  method "POST"
+  url "https://example.test/keep/{{id}}"
+component App:
+  state note = ""
+  resource total = feed() as shape number
+  mutation saved as shape number refreshes total
+    on failed(e):
+      {on_failed}
+  mutation other as shape number
+  action send:
+    send {sent} = keep(1)
+  action cancel:
+    {cancel}
+  view:
+    column:
+      button "Send" press=send
+      button "Cancel" press=cancel
+      text `${{total}} ${{pending(saved)}} ${{note}}`
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let helper = super::apply_write(&crate::plan::Plan::new(&compiled), false);
+        assert_eq!(
+            helper.contains("ended.add"),
+            refreshes,
+            "{sent}, {on_failed}, {cancel}"
+        );
+    }
+    // A component that a condition shows keeps its mutations in the arm.
+    for (sent, refreshes) in [("saved", true), ("other", false)] {
+        let source = format!(
+            r#"source feed() -> number:
+  url "https://example.test/feed"
+source keep(id: number) -> number:
+  method "POST"
+  url "https://example.test/keep/{{id}}"
+component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" press=toggle
+      if open:
+        Editor()
+component Editor:
+  resource total = feed() as shape number
+  mutation saved as shape number refreshes total
+  mutation other as shape number
+  action send:
+    send {sent} = keep(1)
+  action cancel:
+    saved = none
+  view:
+    column:
+      button "Send" press=send
+      button "Cancel" press=cancel
+      text `${{total}} ${{pending(saved)}} ${{pending(other)}}`
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let plan = crate::plan::Plan::new(&compiled);
+        assert!(!plan.conditional_mutations().is_empty());
+        let helper = super::apply_write(&plan, false);
+        assert_eq!(helper.contains("ended.add"), refreshes, "{sent}");
+    }
+}

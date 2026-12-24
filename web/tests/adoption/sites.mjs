@@ -194,13 +194,13 @@ export function site(dir, moment, mutate = s => s, policy = false) {
       return Response.json([1,2]);
     }
     if (path.startsWith('/regions/')) {
-      if (!isChunk(path)) return classic.region(path);
-      const source = chunk(path);
-      chunks++;
-      // The continuation can declare its route manifest before its export.
-      if (delayTemplate || (moment === 'chunk' && source.includes('export default function({r,regionState,'))) {
+      const source = isChunk(path) ? chunk(path) : undefined;
+      if (source !== undefined) chunks++;
+      // Activation can arrive as a shared deferred script or a route module.
+      if (delayTemplate || (moment === 'chunk' && source?.includes('export default function({r,regionState,'))) {
         requested.resolve(); await reply.promise;
       }
+      if (source === undefined) return classic.region(path);
       return new Response(source, {headers:{'content-type':'text/javascript'}});
     }
     if (!['/', '/home', '/away', '/detail'].includes(path)) return new Response(null, {status:404});

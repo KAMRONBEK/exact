@@ -4,8 +4,8 @@
 use exact_core_engine::{CoreEngine, HostInputs};
 use exact_core_plan::StyleColumn;
 use exact_engine_api::{
-    Answered, Calls, Engine, Event, Measurement, Metrics, Question, Reply, StyledPlatform, Verdict,
-    DEFAULT_VIEWPORT,
+    Answered, Calls, Deadlines, Engine, Event, Measurement, Metrics, Question, Reply,
+    StyledPlatform, Verdict, DEFAULT_VIEWPORT,
 };
 use exact_plan::{Plan, Value};
 use exact_scene::{Acknowledgement, NativeEvent, NativeViewData, Snapshot, Target};
@@ -375,6 +375,8 @@ fn live_samples_commit_in_order_and_retirement_revokes_the_producer() {
 component App:
   state shown = true
   resource last = samples() when shown as shape string else empty()
+  task limit mount:
+    after(2000, stop)
   action stop:
     shown = false
   view:
@@ -385,19 +387,7 @@ component App:
     )
     .unwrap();
     let plan = contract::compile_path(&app.join("app.contract")).unwrap();
-    let mut engine = CoreEngine::new(
-        plan,
-        4,
-        HostInputs {
-            viewport: DEFAULT_VIEWPORT,
-            platform: Box::new(Fixed),
-            column: StyleColumn::Web,
-        },
-    )
-    .unwrap();
-    engine.open("/").unwrap();
-    let mut snapshot = Snapshot::default();
-    present(&mut engine, &mut snapshot);
+    let (mut engine, mut snapshot) = boot_plan(&plan);
     let cap = &engine.take_calls().remove(0).capability;
     assert_ne!(
         engine.publish_module_value(cap, 1, Value::Bool(true)),
@@ -431,6 +421,157 @@ component App:
         engine.publish_module_value(cap, 3, Value::str("retired")),
         Verdict::Accepted
     );
+
+    let (mut engine, _) = boot_plan(&plan);
+    let cap = &engine.take_calls().remove(0).capability;
+    assert_eq!(engine.live_clock(Box::new(|| 2000.)), Verdict::Accepted);
+    assert_eq!(
+        engine.publish_module_value(cap, 1, Value::str("at cutoff")),
+        Verdict::Cancelled
+    );
+}
+
+#[test]
+fn a_wait_opened_by_a_sample_starts_when_the_sample_arrives() {
+    use std::{cell::Cell, rc::Rc};
+
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let module = root.join("modules/scale");
+    fs::create_dir_all(&module).unwrap();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"sample.scale","name":"Scale"},"packages":["local/scale"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  stream weight: number latest-value\n",
+    )
+    .unwrap();
+    let source = root.join("app.contract");
+    fs::write(
+        &source,
+        r#"use weight from "local/scale"
+component App:
+  state log = ""
+  resource now = weight() as shape number
+  derive steady = now >= 1
+  task hold when steady key=now:
+    after(2000, held)
+  task clock when now < 1:
+    after(4000, waited)
+  action held:
+    log = `${log}held `
+  action waited:
+    log = `${log}waited at ${now} `
+  view:
+    text log testId="log"
+"#,
+    )
+    .unwrap();
+    let plan = contract::compile_path(&source).unwrap();
+    let boot = || {
+        let (mut engine, _) = boot_plan(&plan);
+        let host = Rc::new(Cell::new(0.));
+        let read = host.clone();
+        assert_eq!(
+            engine.live_clock(Box::new(move || read.get())),
+            Verdict::Accepted
+        );
+        let cap = engine.take_calls().remove(0).capability;
+        (engine, host, cap)
+    };
+    let shown = |engine: &mut CoreEngine| {
+        let node = find(engine, "log");
+        engine.sync(Question::Text { node }).unwrap()
+    };
+
+    // A queued wake for the previous key cannot spend the new key's wait.
+    let (mut engine, host, cap) = boot();
+    let sample = |engine: &mut CoreEngine, sequence: u64, at| {
+        host.set(at);
+        assert_eq!(
+            engine.publish_module_value(&cap, sequence, Value::Number(sequence as f64)),
+            Verdict::Accepted
+        );
+        engine.armed_deadline().unwrap()
+    };
+    let first = sample(&mut engine, 1, 1000.);
+    let second = sample(&mut engine, 2, 2000.);
+    host.set(3000.);
+    assert_eq!(engine.post_deadline(first, host.get()), Verdict::OwnerGone);
+    host.set(4000.);
+    assert_eq!(engine.post_deadline(second, host.get()), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(shown(&mut engine), Answered::Texts(vec!["held ".into()]));
+
+    let (mut engine, host, cap) = boot();
+    for (sequence, at, value) in [(1, 10., 0.), (2, 3000., 1.)] {
+        host.set(at);
+        assert_eq!(
+            engine.publish_module_value(&cap, sequence, Value::Number(value)),
+            Verdict::Accepted
+        );
+    }
+    assert_eq!(engine.deadline().unwrap().at_ms, 5000.);
+
+    // A refused sample opens no wait and spends no sequence. A timer due before it runs.
+    for (at, log) in [(3500., ""), (5200., "held ")] {
+        host.set(at);
+        assert_eq!(
+            engine.publish_module_value(&cap, 3, Value::str("heavy")),
+            Verdict::CommitRefused
+        );
+        assert_eq!(shown(&mut engine), Answered::Texts(vec![log.into()]));
+        if at == 3500. {
+            assert_eq!(engine.deadline().unwrap().now_ms, 3000.);
+        }
+    }
+    assert!(engine.deadline().is_none());
+    assert_eq!(
+        engine.publish_module_value(&cap, 3, Value::Number(2.)),
+        Verdict::Accepted
+    );
+
+    // A reading that is not a time, or runs backwards, keeps the session clock.
+    for reading in [f64::NAN, f64::INFINITY, -1., 0., 2999.] {
+        let (mut engine, host, cap) = boot();
+        for (sequence, at, value) in [(1, 3000., 0.), (2, reading, 1.)] {
+            host.set(at);
+            assert_eq!(
+                engine.publish_module_value(&cap, sequence, Value::Number(value)),
+                Verdict::Accepted
+            );
+        }
+        assert_eq!(engine.deadline().unwrap().at_ms, 5000., "{reading}");
+    }
+
+    for lag in [0., 500.] {
+        let (mut engine, host, cap) = boot();
+        host.set(10.);
+        assert_eq!(
+            engine.publish_module_value(&cap, 1, Value::Number(0.)),
+            Verdict::Accepted
+        );
+        let at = engine.deadline().unwrap().at_ms + lag;
+        host.set(at);
+        // A duplicate cannot run a timer. The next sample must let it run first.
+        assert_eq!(
+            engine.publish_module_value(&cap, 1, Value::Number(1.)),
+            Verdict::Dropped
+        );
+        assert_eq!(engine.deadline().unwrap().now_ms, 10.);
+        assert_eq!(
+            engine.publish_module_value(&cap, 2, Value::Number(1.)),
+            Verdict::Accepted
+        );
+        assert_eq!(
+            shown(&mut engine),
+            Answered::Texts(vec!["waited at 0 ".into()])
+        );
+        assert_eq!(engine.deadline().unwrap().at_ms, at + 2000.);
+    }
 }
 
 #[test]

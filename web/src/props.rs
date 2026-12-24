@@ -1053,11 +1053,9 @@ pub(crate) fn expression_scoped(
         retained()?
     };
     let value = value.as_str();
-    if id == PropId::AccessibilityRole && crate::grouped::part(plan, site).wrapper.is_some() {
-        match crate::plan::literal_string(plan, code) {
-            Some("listitem") => return Ok("...{}".into()),
-            None => return Ok(format!("role:(v=>v==='listitem'?null:v)({value})")),
-            _ => {}
+    if id == PropId::AccessibilityRole {
+        if let Some(role) = crate::press_keys::role_props(plan, site, code, value) {
+            return Ok(role);
         }
     }
     let mut out = expression(plan, code, id, value, tag, ns)?;

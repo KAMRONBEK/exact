@@ -8,6 +8,7 @@ mod address_check;
 pub(crate) mod admission;
 mod agent_manifest;
 mod press_haptic;
+mod press_keys;
 mod shortcuts;
 mod tooltip;
 pub use agent_manifest::{build_recorded_with_agent_manifest, build_with_agent_manifest};

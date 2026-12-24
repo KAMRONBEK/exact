@@ -477,6 +477,7 @@ fn parse_row(
             let radius = foreground_blur_radius(filters)?;
             Some(PaintOp::foreground_blur(radius.to_bits()))
         }
+        #[cfg(any(not(exact_core_product), exact_popover_side, exact_core_dynamic))]
         (F::PositionArea, RowValue::Enum(word)) => {
             let side = match word.split_ascii_whitespace().next()? {
                 "top" => 1,

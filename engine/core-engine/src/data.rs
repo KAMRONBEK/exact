@@ -112,31 +112,17 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
     }
     fn deliver_reply(&mut self, cap: &Capability, reply: Reply) -> Verdict {
         #[cfg(not(exact_core_no_std))]
-        let now = if cap.info.session == self.view.scene.session()
-            && self
-                .session
-                .as_ref()
-                .is_some_and(|s| matches!(s.work_state(cap.record), TicketState::Live))
-        {
-            self.read_live_now()
-        } else {
-            None
-        };
+        let arrival = (cap.info.session == self.view.scene.session()
+            && (self.session.as_ref())
+                .is_some_and(|s| matches!(s.work_state(cap.record), TicketState::Live)))
+        .then(|| self.begin_arrival())
+        .flatten();
         #[cfg(exact_core_no_std)]
-        let now = None;
-        let arrival = now.and_then(|t| Arrival::try_from(t).ok()?.with_observation(t).ok());
+        let arrival = None;
+        let verdict = self.record_reply(cap, Some(reply), arrival, false);
         #[cfg(not(exact_core_no_std))]
-        if let Some(now) = now {
-            self.fire_around_reply(now, arrival);
-            if let Some(session) = self.session.as_mut() {
-                clock_arm::advance_to(session, now);
-                session.set_change_key(Some(now));
-            }
-        }
-        let verdict = self.record_reply(cap, Some(reply), now, arrival, false);
-        #[cfg(not(exact_core_no_std))]
-        if let Some(now) = now.filter(|_| verdict == Verdict::Accepted) {
-            self.fire_around_reply(now, arrival);
+        if let Some(at) = arrival.filter(|_| verdict == Verdict::Accepted) {
+            self.fire_around_reply(at);
         }
         verdict
     }
@@ -191,14 +177,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
         reply: Reply,
         arrival: Option<Arrival>,
     ) -> Verdict {
-        let target = arrival.map(|a| a.observed_ms().unwrap_or(a.ms()));
-        if let Some(session) = self.session.as_mut() {
-            if let Some(now) = target {
-                clock_arm::advance_to(session, now);
-            }
-            session.set_change_key(arrival.map(|a| a.ms()));
-        }
-        self.record_reply(cap, Some(reply), target, arrival, true)
+        self.record_reply(cap, Some(reply), arrival, true)
     }
 
     fn released_http(&mut self) -> Vec<Work<Capability>> {
@@ -836,12 +815,22 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .collect()
     }
 
+    /// Timers already due have their own turns, even if the arriving data is refused.
     #[cfg(not(exact_core_no_std))]
-    fn fire_around_reply(&mut self, now: f64, arrival: Option<Arrival>) {
+    fn begin_arrival(&mut self) -> Option<Arrival> {
+        let now = self.read_live_now()?;
+        let arrival = Arrival::try_from(now).ok()?.with_observation(now).ok()?;
+        self.fire_around_reply(arrival);
+        Some(arrival)
+    }
+
+    #[cfg(not(exact_core_no_std))]
+    fn fire_around_reply(&mut self, arrival: Arrival) {
+        let now = arrival.ms();
         let due = self.session.as_ref().and_then(|s| s.due_for_clock(true));
         if due.is_some_and(|(at, due)| at <= now && !due.is_mutation()) {
             if let Some(arm) = self.internal_arm() {
-                self.drive_due_with_live(now, Some((&arm, arrival)), Some(now));
+                self.drive_due_with_live(now, Some((&arm, Some(arrival))), Some(now));
                 self.timing.arm.retire();
             }
         }
@@ -851,10 +840,15 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         &mut self,
         cap: &Capability,
         reply: Option<Reply>,
-        now: Option<f64>,
         arrival: Option<Arrival>,
         _replay: bool,
     ) -> Verdict {
+        let now = arrival.map(|a| a.observed_ms().unwrap_or(a.ms()));
+        #[cfg(not(exact_core_no_std))]
+        if let (Some(now), Some(session)) = (now, self.session.as_mut()) {
+            clock_arm::advance_to(session, now);
+            session.set_change_key(arrival.map(Arrival::ms));
+        }
         #[cfg(exact_engine_development)]
         let old_slots = self.dev_snapshot_slots();
         let (verdict, writes) = self.land_reply(cap, reply, now, true);

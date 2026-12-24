@@ -327,14 +327,14 @@ fn main() {
         StyleId::ALL.map(|v| (v as u16, v.name())),
     );
     let tables = format["tables"].as_array_mut().unwrap();
-    let (_, _, _, _, field_defaults, functions, live) = product::selected("../../plan");
-    if !functions {
+    let selected = product::selected("../../plan");
+    if !selected.functions {
         tables.retain(|t| t["function_extension"] != true);
     }
-    if !field_defaults {
+    if !selected.field_defaults {
         tables.retain(|t| t["default_extension"] != true);
     }
-    if !live {
+    if !selected.live {
         tables.retain(|t| t["live_extension"] != true);
     }
     if env::var_os("CARGO_CFG_EXACT_LITERAL_TIMERS").is_some() {

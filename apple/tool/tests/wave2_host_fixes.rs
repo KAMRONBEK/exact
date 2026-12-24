@@ -914,7 +914,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     let navigation = fs::read_to_string(swift.join("Navigation.swift")).unwrap();
     let start = navigation.find("  func layoutEntries(").unwrap();
     let end = start + navigation[start..].find("\n  }").unwrap() + 4;
-    let commands = include_str!("../../swift/Shortcuts.swift").replace(
+    let commands = include_str!("../../keyboard/Shortcuts.swift").replace(
         "UIDevice.current.userInterfaceIdiom",
         "UIUserInterfaceIdiom.pad",
     );

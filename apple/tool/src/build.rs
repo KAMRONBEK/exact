@@ -988,7 +988,7 @@ fn build_at(
         );
         hooks.fields_acceptance =
             development && matches!(app, "apple-fields" | "phase-field-composition");
-        sources.swift(hooks.field_keys, "swift/FieldKeys");
+        sources.swift(hooks.field_keys, "keyboard/FieldKeys");
         sources.swift(hooks.hover, "swift/Hover");
         sources.swift(hooks.fields_acceptance, "tool/tests/fields/Checks");
         sources.swift(hooks.scroll_touch, "swift/ScrollTouch");

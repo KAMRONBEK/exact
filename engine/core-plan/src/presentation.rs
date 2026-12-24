@@ -188,7 +188,7 @@ fn rotation_on_node_with<const SELECT: u32>(
     }) && axes.next().is_none()
 }
 
-fn slop_edge(id: StyleId) -> Option<usize> {
+pub fn slop_edge(id: StyleId) -> Option<usize> {
     match id {
         StyleId::HitSlopTop => Some(0),
         StyleId::HitSlopRight => Some(1),
@@ -545,11 +545,12 @@ pub(crate) fn android_motion_refusal(
     plan: &Plan,
     b: &BindingsRow,
     painted_leaf: bool,
+    box_moves: impl FnOnce() -> bool,
 ) -> Option<&'static str> {
     let style = b.style_id()?;
     match style {
         StyleId::LayoutTransition => layout_policy(plan, b)
-            .is_none_or(|p| !painted_leaf && p.transitions & 16 != 0)
+            .is_none_or(|p| p.transitions & 16 != 0 && !box_moves())
             .then_some("value.style.layout_transition"),
         // The paint unit checks the choices on a leaf. Other nodes need a fixed identity.
         StyleId::Rotate | StyleId::RotateAxis if !painted_leaf => {

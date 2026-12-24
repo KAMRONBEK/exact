@@ -182,6 +182,7 @@ fn routed_helpers_hold_their_raw_and_brotli_ceilings() {
                 navigate.multiple_handlers(),
                 false,
                 String::new(),
+                crate::press_keys::selected(&navigate),
                 false,
             ),
         ),
