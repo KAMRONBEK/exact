@@ -160,9 +160,10 @@ fn inspect(
 ) -> AdmissionReport {
     let base = range.start;
     let src = &bundle.src[range];
+    let whole_module = src.len() == bundle.src.len();
     let segment = OnceCell::new();
     let locals = || {
-        if src.len() == bundle.src.len() {
+        if whole_module {
             bundle.locals()
         } else {
             segment.get_or_init(|| locals::analyze(src, locals::Scope::Segment))
@@ -182,15 +183,14 @@ fn inspect(
         }
     };
 
-    if src.len() == bundle.src.len() {
-        if bundle.locals.get().is_none() && may_have_ts_type_annotation(&tokens) {
-            if let Some(ts_locals) = locals::parses_as_js_or_analyze_ts(src) {
-                let _ = bundle.locals.set(ts_locals);
-            }
+    if whole_module && bundle.locals.get().is_none() && may_have_ts_type_annotation(&tokens) {
+        if let Some(ts_locals) = locals::parses_as_js_or_analyze_ts(src) {
+            let _ = bundle.locals.set(ts_locals);
         }
-        if let Some(locals) = bundle.locals.get() {
-            locals.erase_types(&mut tokens);
-        }
+    }
+    let parsed = bundle.locals.get().filter(|_| whole_module);
+    if let Some(parsed) = parsed {
+        parsed.erase_types(&mut tokens);
     }
 
     const BRACE_FN: u8 = 1 << 0;
@@ -315,7 +315,8 @@ fn inspect(
                     if flags & BRACE_FN != 0 {
                         fn_depth = fn_depth.saturating_sub(1);
                     }
-                    last_rbrace_was_expr = flags & BRACE_EXPR != 0;
+                    last_rbrace_was_expr = flags & BRACE_EXPR != 0
+                        || parsed.is_some_and(|p| p.object_receivers.contains(&tok.end));
                 } else {
                     last_rbrace_was_expr = false;
                 }
@@ -334,8 +335,9 @@ fn inspect(
         let in_obj_literal = top_brace & BRACE_OBJ != 0;
         let in_class_body = top_brace & BRACE_CLASS != 0;
         let prev_is_member = i > 0 && is_member_op(&tokens[i - 1].kind);
-        let prev_is_typeof =
-            i > 0 && matches!(&tokens[i - 1].kind, TokKind::Ident(id) if id == "typeof");
+        let prev_is_typeof = i > 0
+            && matches!(&tokens[i - 1].kind, TokKind::Ident(id) if id == "typeof")
+            && !parsed.is_some_and(|p| p.asserted_typeof.contains(&tokens[i - 1].start));
         let in_prop_key_pos =
             i > 0 && matches!(tokens[i - 1].kind, TokKind::LBrace | TokKind::Other(','));
 

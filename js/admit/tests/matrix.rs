@@ -816,6 +816,7 @@ fn seeded_typescript_index_needs_a_runtime_proof() {
         "const i = 1 as number; return a[i as any];",
         "let i = 0; i = 2 satisfies number; return a[i!];",
         "return a[<number>(n * 2)];",
+        "return <string[]>{ 0: [] }[0];",
         "return a![a!.length - 1];",
         "return [![k], !![k], ![k]];",
     ] {
@@ -825,6 +826,9 @@ fn seeded_typescript_index_needs_a_runtime_proof() {
         "return a[n];",
         "return a[k as number];",
         "return a[<number>k];",
+        "return <any>{}[k];",
+        "return <string[]>{ rows: [] }[k];",
+        "return typeof <string[]>{ rows: [] }[k];",
         "return a[k!];",
         "return a![k];",
         "return a.b!![k];",
@@ -923,8 +927,11 @@ fn seeded_typescript_entry_needs_no_colon() {
 }
 
 #[test]
-fn seeded_typescript_non_null_preserves_member_reads() {
+fn seeded_typescript_typeof_requires_a_bare_name() {
     for expr in [
+        "typeof window! !== 'undefined' && window!.title",
+        "typeof <any>window",
+        "typeof <any>window.title",
         "typeof window!.title",
         "typeof window!![0]",
         "typeof window !== 'undefined' && window.title!.extra",
@@ -933,7 +940,7 @@ fn seeded_typescript_non_null_preserves_member_reads() {
         let finding = check_standalone(&src, Default::default()).expect_err(expr);
         assert_eq!(finding.symbol, "window", "{expr}");
     }
-    let guarded = "export const read = () => typeof window! !== 'undefined' && window!.title;";
+    let guarded = "export const read = () => typeof window !== 'undefined' && window!.title;";
     check_standalone(guarded, Default::default()).unwrap();
 }
 
@@ -982,6 +989,24 @@ fn seeded_typescript_erased_types_end_their_statement() {
     ] {
         let source = format!("export function read(a: any, k: any) {{ a()\n{next} }}");
         assert_eq!(check_entry(&source), expected, "{next}");
+    }
+}
+
+#[test]
+fn seeded_typescript_assertions_preserve_guards() {
+    for op in ["as", "satisfies"] {
+        let before = format!("const b = a {op} {{ id: string }}\n");
+        let guard = "typeof window !== 'undefined' && window.x";
+        assert_eq!(check_entry(&format!("{before}{guard}")), Ok(()), "{op}");
+        for read in ["window.x", "!typeof window !== 'undefined' && window.x"] {
+            assert_eq!(
+                check_entry(&format!("{before}{read}")),
+                Err("window".into()),
+                "{op} {read}"
+            );
+        }
+        let test = format!("typeof window {op} string !== 'undefined' && window.x");
+        assert_eq!(check_entry(&test), Ok(()), "{op}");
     }
 }
 

@@ -18,7 +18,11 @@ pub(crate) struct Locals {
     pub names: HashSet<(usize, usize)>,
     // Closing brackets of proven numeric members and of arrays, which have no key.
     pub safe_brackets: HashSet<usize>,
-    // Erased spans in source order. A declaration leaves a statement boundary.
+    // Erasing an assertion can leave an object literal looking like a block.
+    pub object_receivers: HashSet<usize>,
+    // Ibex evaluates an asserted operand even in `typeof window!`.
+    pub asserted_typeof: HashSet<usize>,
+    // Erased spans in source order and whether they end a statement.
     types: Vec<(Span, bool)>,
 }
 
@@ -34,7 +38,7 @@ impl Locals {
                 spans.next_if(|(s, _)| s.start as usize <= tok.start)
             {
                 end = end.max(span.end as usize);
-                if statement && span.start as usize == tok.start {
+                if statement && tok.start < span.end as usize {
                     tok.kind = super::TokKind::Other(';');
                     return true;
                 }
@@ -118,20 +122,39 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
         intl_usage(src, &built.semantic, &mut locals);
     }
     let typescript = parsed.program.source_type.is_typescript();
+    let nodes = built.semantic.nodes();
     if typescript {
-        for node in built.semantic.nodes().iter() {
+        for node in nodes.iter() {
+            // An assertion can end a statement without a semicolon, or sit
+            // inside a test such as `typeof window as string !== "undefined"`.
+            let suffix = |operand: Span| {
+                let end = node.span().end;
+                let boundary = nodes
+                    .ancestor_kinds(node.id())
+                    .take_while(|parent| parent.span().end == end)
+                    .any(AstKind::is_statement);
+                (Span::new(operand.end, end), boundary)
+            };
             let erased = match node.kind() {
+                AstKind::UnaryExpression(e)
+                    if e.operator == UnaryOperator::Typeof && e.argument.is_typescript_syntax() =>
+                {
+                    locals.asserted_typeof.insert(e.span.start as usize);
+                    continue;
+                }
                 AstKind::TSTypeAliasDeclaration(_) | AstKind::TSInterfaceDeclaration(_) => {
                     (node.span(), true)
                 }
                 AstKind::TSTypeAnnotation(_)
                 | AstKind::TSTypeParameterDeclaration(_)
                 | AstKind::TSTypeParameterInstantiation(_) => (node.span(), false),
-                AstKind::TSAsExpression(e) => (e.type_annotation.span(), false),
-                AstKind::TSSatisfiesExpression(e) => (e.type_annotation.span(), false),
-                AstKind::TSTypeAssertion(e) => (e.type_annotation.span(), false),
+                AstKind::TSAsExpression(e) => suffix(e.expression.span()),
+                AstKind::TSSatisfiesExpression(e) => suffix(e.expression.span()),
+                AstKind::TSTypeAssertion(e) => {
+                    (Span::new(e.span.start, e.expression.span().start), false)
+                }
                 // In `typeof x!.p`, the member still evaluates x.
-                AstKind::TSNonNullExpression(e) => (Span::new(e.span.end - 1, e.span.end), false),
+                AstKind::TSNonNullExpression(e) => suffix(e.expression.span()),
                 _ => continue,
             };
             locals.types.push(erased);
@@ -147,9 +170,15 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
                 || (runtime_binding(&built.semantic, symbol) && !in_merged(&built.semantic, node))
         })
     };
-    for node in built.semantic.nodes().iter() {
+    for node in nodes.iter() {
         let span = match node.kind() {
             AstKind::ComputedMemberExpression(member) => {
+                if typescript {
+                    if let Expression::ObjectExpression(obj) = member.object.get_inner_expression()
+                    {
+                        locals.object_receivers.insert(obj.span.end as usize);
+                    }
+                }
                 let nums = if typescript && in_merged(&built.semantic, node.id()) {
                     None
                 } else {
