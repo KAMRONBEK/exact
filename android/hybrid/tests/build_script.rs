@@ -639,6 +639,11 @@ has_color_scheme=0
 has_accent_color=0
 has_caret_color=0
 has_images=0
+has_image_events=0
+case "$3" in
+    image) has_images=1 ;;
+    image-events) has_images=1; has_image_events=1 ;;
+esac
 has_fonts=0
 has_font_typography=0
 has_text_box=0
@@ -649,13 +654,19 @@ has_tier2=0
 force_tier2=0
 has_markdown=0
 host_tool() {{ :; }}
-printf '%s\n' single_line_inputs=0 keyboard=0 child_order=0 field_length=0 "$1" "$2" "$4" > "$stage/providers.meta"
+printf '%s\n' single_line_inputs=0 keyboard=0 child_order=0 field_length=0 viewport_scheme=0 "$1" "$2" "$4" > "$stage/providers.meta"
 {metadata}
 if [ "$3" = font ]; then
     mkdir -p "$stage/assets/fonts"
     touch "$stage/assets/fonts/Book.ttf"
 fi
 if [ "$3" = caret ]; then has_caret_color=1; fi
+case "$3" in
+    field|scoped) has_keyboard=1 ;;
+esac
+case "$3" in
+    scheme|scoped) has_color_scheme=1 ;;
+esac
 {fonts}
 links=""
 stub_gestures=0
@@ -727,6 +738,27 @@ echo "$stub_gestures $rustflags"
             expected,
             "{profile} {assets}"
         );
+    }
+    for assets in ["image", "image-events"] {
+        let out = select("release", "text_root=0", "gestures=0", assets, plain);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let flags = String::from_utf8(out.stdout).unwrap();
+        assert!(flags.contains("--cfg exact_core_product "));
+        assert!(flags.contains("--cfg exact_canvas_images "));
+        assert_eq!(
+            flags.contains("--cfg exact_android_image_events "),
+            assets == "image-events"
+        );
+    }
+    for assets in ["field", "scheme", "scoped"] {
+        let out = select("release", "text_root=1", "gestures=0", assets, plain);
+        assert!(out.status.success());
+        let flags = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(flags.contains("exact_field_scheme"), assets == "scoped");
     }
     for (root, gestures, backdrop, key) in [
         ("text_root=1", "", plain, "gestures"),

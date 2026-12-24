@@ -546,6 +546,24 @@ pub(crate) fn node_styles(
     (css, dyn_css)
 }
 
+impl super::Page {
+    pub(super) fn note_popover(&mut self, plan: &crate::plan::Plan, site: usize) {
+        use super::props;
+        use exact_kernel_style::PropId::*;
+        let node = plan.node(exact_plan::NodesId(site as u32));
+        self.tooltip |= props::literal(plan, site, AccessibilityRole).as_deref() == Some("tooltip")
+            && props::literal(plan, site, Popover).as_deref() == Some("manual");
+        self.dialog_popover |= props::direct(plan, site, SemanticTag) == Some("dialog");
+        // Clamped text, windowed rows and preview frames can supply their own display.
+        self.popover_display |= [StyleId::Display, StyleId::LineClamp]
+            .into_iter()
+            .any(|id| crate::plan::first_style(plan, &node, id).is_some())
+            || crate::preview::managed(plan, &node)
+            || super::nodes::plan_element(plan, &node)
+                .is_ok_and(|(tag, _)| crate::list_window::block_row(plan, site, &tag));
+    }
+}
+
 /// Collected from cold elements and live templates for one publication.
 #[derive(Default)]
 pub(crate) struct LayoutDefaults {
@@ -694,8 +712,8 @@ pub(crate) enum Disposition {
     Print(Printer),
     /// Printing it would not reproduce what it does; the reason says what does.
     Behaviour(&'static str),
-    /// Accepted on ordinary elements without playback during the beta.
-    IgnoredMotion,
+    /// Checked by motion admission. The row patcher plays eligible exits.
+    RemovalOrLayout,
     /// Part of the declaration printed by another row.
     MergedInto(StyleId),
     /// Not printed yet; the reason says what printing it waits on.
@@ -738,7 +756,7 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         S::PositionArea => Print(Keyword),
         S::PositionTryFallbacks => Print(Text),
         S::Transition | S::Animation => Print(Text),
-        S::ExitAnimation | S::LayoutTransition => IgnoredMotion,
+        S::ExitAnimation | S::LayoutTransition => RemovalOrLayout,
         S::DragTimeline | S::TranslateVelocity => Behaviour(MOTION),
         S::PressScale | S::PressOpacity | S::PressOpacityTo | S::PressBackgroundColor | S::PressColor | S::PressCursor => Behaviour(PRESS),
         S::PressHaptic => Print(Keyword),
@@ -869,8 +887,8 @@ pub(crate) fn declaration(
     id: StyleId,
     plan: &crate::plan::Plan,
 ) -> Result<String, String> {
-    use Disposition::{IgnoredMotion, MergedInto};
-    if matches!(disposition(id), MergedInto(_) | IgnoredMotion) {
+    use Disposition::{MergedInto, RemovalOrLayout};
+    if matches!(disposition(id), MergedInto(_) | RemovalOrLayout) {
         return Ok(String::new());
     }
     let Disposition::Print(printer) = disposition(id) else {

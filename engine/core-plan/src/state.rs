@@ -131,7 +131,7 @@ struct State {
     settled_guard_resources: BTreeSet<usize>,
     open_modals: Vec<String>,
     commands: Vec<(String, Vec<Value>)>,
-    validate_dialog_commands: bool,
+    dialog_host: Option<crate::AdmissionHost>,
     #[cfg(not(exact_core_product))]
     sent: Option<Box<BTreeMap<u32, (u64, Vec<Value>)>>>,
     last_turn_reset: bool,
@@ -168,6 +168,13 @@ impl State {
         let (routes, link) = self.routes.as_ref()?;
         Some((routes.as_ref().borrow(), *link))
     }
+
+    // A scalar such as `auto` can name a theme token. Let the publisher look it up.
+    fn row_literals<const SELECT: u32>(&self) -> Option<exact_core::keyed::tree::StyleOf<Value>> {
+        let plan = self.plan.as_ref()?;
+        crate::baked::row_literals::<SELECT>().filter(|_| plan.theme.is_empty())
+    }
+
     fn columns<const SELECT: u32>(&self) -> Option<&'static crate::ColumnLink> {
         if SELECT & crate::CARRIED != 0 {
             self.columns
@@ -404,9 +411,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .collect()
     }
     /// Refuse `showModal` / `close` commands whose target is absent or not a dialog/popover.
-    pub fn set_validate_dialog_commands(&mut self, enabled: bool) {
+    pub fn select_dialog_commands(&mut self, links: &crate::Links) {
         if let Some(state) = self.state.as_mut() {
-            state.validate_dialog_commands = enabled;
+            state.dialog_host = Some(links.admission_host());
         }
     }
     /// Whether the most recently committed turn executed a `reset` on `plan.router`
@@ -767,10 +774,7 @@ impl MountedRegion {
         let mut hook = borrowed
             .as_mut()
             .map(|s| &mut **s as &mut dyn exact_core_regions::template::Sole);
-        let (mut nodes, live) = render(source, p, image, previous, locals, &mut hook)?;
-        if let Some(theme) = &image.state.theme {
-            theme.rows(p, &mut nodes);
-        }
+        let (nodes, live) = render(source, p, image, previous, locals, &mut hook)?;
         Ok((nodes, live, None))
     }
 
@@ -826,7 +830,7 @@ impl MountedRegion {
                 &mut live,
                 image.siblings.as_deref(),
                 publish,
-                crate::baked::row_literals::<SELECT>(),
+                image.state.row_literals::<SELECT>(),
             )?;
         }
         let rows = kept.map(|(links, mut rows)| {

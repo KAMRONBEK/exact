@@ -32,6 +32,164 @@ fn web_open_reports_publication_progress_without_measuring_compression() {
 }
 
 #[test]
+fn computed_image_paths_must_reach_published_files() {
+    use std::fs;
+    let source = r#"component App:
+  state name = "red"
+  action swap:
+    name = name == "red" ? "blue" : "red"
+  view:
+    column:
+      image(`assets/${name}.png`, alt="Computed")
+      image("assets/green.png", alt="Literal")
+      button "Swap" press=swap
+"#;
+    let (_dir, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    let entry = request.app.join("app.contract");
+    let assets = request.app.join("assets");
+    fs::create_dir(&assets).unwrap();
+    for color in ["red", "blue", "green"] {
+        fs::write(assets.join(format!("{color}.png")), color).unwrap();
+    }
+    let missing = crate::build_unmeasured(&request);
+    assert_eq!(missing.exit_code, 1, "{:?}", missing.findings);
+    assert!(!request.out.exists());
+    for findings in [missing.findings, crate::check_source(&entry, source)] {
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        let d = &findings[0];
+        assert_eq!(d.id, "web.input-invalid");
+        assert!(d.message.contains("/assets/red.png"), "{d:?}");
+        let at = d.range.as_ref().unwrap();
+        assert!(at.file.ends_with("app.contract"));
+        assert_eq!((at.line, at.column), (7, 7));
+        assert!(d.fixes[0].title.contains("literal"), "{d:?}");
+    }
+
+    let fixed = source.replace(
+        "`assets/${name}.png`",
+        r#"name == "red" ? "assets/red.png" : "assets/blue.png""#,
+    );
+    fs::write(&entry, fixed).unwrap();
+    let built = crate::build_unmeasured(&request);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let paths = fs::read_dir(request.out.join("assets"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect::<Vec<_>>();
+    let file = |stem: &str| paths.iter().find(|f| f.starts_with(stem)).unwrap();
+    let html = fs::read_to_string(request.out.join("index.html")).unwrap();
+    for color in ["red.", "blue."] {
+        assert!(html.contains(file(color)));
+    }
+
+    let routed = format!(
+        r#"routes nav:
+  home "/" render=build
+  page "/:area/assets/red.png" render=build pages=["proxy"]
+  photo "/:dir/{}" render=request
+  redirect "/proxy/:dir/%72ed.png" -> photo
+  redirect "/:dir/%72ed.png" -> photo
+  redirect "/old/../assets/red.png" -> home
+  notfound render=build
+component App:
+  state name = "r%65d"
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      image(`/assets/${{name}}.png?v=1#top`, alt="Computed")
+      image("assets/green.png", alt="Literal")
+"#,
+        file("green.")
+    );
+    fs::write(&entry, &routed).unwrap();
+    request.out.set_file_name("routed");
+    let built = crate::build_unmeasured(&request);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    fs::write(
+        request.out.with_extension("json"),
+        serde_json::to_vec(&built).unwrap(),
+    )
+    .unwrap();
+    let run = crate::tests::bun::run(&format!(
+        r#"import {{staticPublication}} from './serve/static-publication.mjs';
+const serve = staticPublication({});
+if ((await serve('/assets/red.png?v=1')).redirect !== '/?v=1')
+    throw Error('Literal redirect lost priority');
+const {{redirect}} = await serve('/assets/r%65d.png?v=1');
+if (redirect !== '/assets/{}?v=1' || (await serve(redirect)).found.body.toString() !== 'green')
+    throw Error('Image did not reach the published asset');
+const path = '/proxy/assets/r%65d.png';
+if ((await serve(path)).found.route !== '/proxy/assets/red.png/index.html' ||
+    (await serve(path + '?v=1')).redirect !== redirect)
+    throw Error('Only the concrete page URL should shadow the redirect');"#,
+        serde_json::json!(request.out),
+        file("green.")
+    ));
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    // A computed path may name the published file directly.
+    let direct = routed.replace("r%65d", file("green.").strip_suffix(".png").unwrap());
+    assert!(crate::check_source(&entry, &direct).is_empty());
+    let proxy = routed.replace("r%65d", "../proxy/assets/r%65d");
+    assert!(crate::check_source(&entry, &proxy).is_empty());
+    let encoded = proxy.replace("?v=1", "?q=%5C");
+    assert!(crate::check_source(&entry, &encoded).is_empty());
+    fs::write(assets.join("green.html"), "green").unwrap();
+    for broken in [
+        proxy.replace("?v=1", ""),
+        proxy.replace("?v=1", "?q=%00"),
+        proxy.replace("?v=1", r"?q=\\"),
+        direct
+            .replace(".png?v", ".html?v")
+            .replace("green.png", "green.html"),
+        routed.replace("%72ed", "blue"),
+        routed.replace(file("green."), "missing.png"),
+        routed.replace("r%65d", "red"),
+        routed.replace("r%65d", "r%2Fd"),
+    ] {
+        let errors = crate::check_source(&entry, &broken);
+        assert!(
+            errors.iter().any(|d| d.id == "web.input-invalid"
+                && d.message.contains("/assets/")
+                && d.range.as_ref().is_some_and(|at| at.line == 15)),
+            "{errors:?}"
+        );
+    }
+
+    let aliases = r#"routes nav:
+  home "/" render=build
+  photo "/:dir/:file" render=request
+  redirect "/:prefix/alias/:dir/:file" -> photo
+  notfound render=build
+component App:
+  state name = "red"
+  state document = "1.html"
+  state table = "routes"
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      image(`assets/../${name}.png`, alt="Outside")
+      image(`assets/alias/routes/${document}`, alt="Document")
+      image(`assets/../${table}.json`, alt="Table")
+"#;
+    let findings = crate::check_source(&entry, aliases);
+    for path in ["/red.png", "/assets/alias/routes/1.html", "/routes.json"] {
+        assert!(
+            findings
+                .iter()
+                .any(|d| d.id == "web.input-invalid" && d.message.contains(path)),
+            "{path}: {findings:?}"
+        );
+    }
+}
+
+#[test]
 fn identical_artifacts_share_brotli_measurement() {
     use super::{brotli_bytes, publish};
     let output = tempfile::tempdir().unwrap();
@@ -163,23 +321,43 @@ fn hello_and_notes_build_without_a_runtime_on_path() {
 #[test]
 fn an_action_beyond_the_small_script_brings_the_script_with_turns() {
     let scale = "action pick(n: number, by: number):\n    count = n * by";
-    for (action, button, turns) in [
+    let sheet = "if false:\n        column id=\"sheet\" height=width:\n          \
+                 column heightDragFor=\"sheet\" heightrelease=pick\n      \
+                 button `${count}` press=pick(2, 3)";
+    for (column, action, button, turns) in [
         (
+            "column width=width",
             "action pick(n: number):\n    count = n",
             "button `${count}` press=pick(2)",
             false,
         ),
-        (scale, "button `${count}` press=pick(2, 3)", true),
         (
+            "column width=width",
+            scale,
+            "button `${count}` press=pick(2, 3)",
+            true,
+        ),
+        // The page leaves out this sheet, so its drag does not bring the script.
+        ("column", scale, sheet, true),
+        (
+            "column width=width",
             "action pick:\n    if count < 2:\n      count = count + 1",
             "button `${count}` press=pick",
             true,
         ),
         // The page leaves out this arm, and the action with it.
         (
+            "column width=width",
             scale,
             "if false:\n        button `${count}` press=pick(2, 3)",
             false,
+        ),
+        // Without a length bound to state, the action still counts.
+        (
+            "column",
+            scale,
+            "if false:\n        button `${count}` press=pick(2, 3)",
+            true,
         ),
     ] {
         let (_dir, mut request) = crate::regressions_tests::fixture(&format!(
@@ -188,7 +366,7 @@ fn an_action_beyond_the_small_script_brings_the_script_with_turns() {
   state width = 100
   {action}
   view:
-    column width=width:
+    {column}:
       text "Count"
       {button}
 "#
@@ -201,7 +379,7 @@ fn an_action_beyond_the_small_script_brings_the_script_with_turns() {
 }
 
 #[test]
-fn a_record_change_or_an_event_record_alone_brings_the_script_with_turns() {
+fn a_change_to_a_record_or_an_option_or_an_event_record_alone_brings_the_script_with_turns() {
     for app in [
         r#"type Book = { rating: number }
 component App:
@@ -218,6 +396,13 @@ component App:
   view:
     column contextmenu=open:
       text x
+"#,
+        r#"component App:
+  state note: string? = none
+  action mark:
+    note = some("ready")
+  view:
+    button "Mark" press=mark
 "#,
     ] {
         let (_dir, mut request) = crate::regressions_tests::fixture(app);
@@ -576,6 +761,238 @@ fn only_a_markdown_move_command_selects_the_block_editor() {
     assert!(!moves.contains(&editor));
     assert!(moves.contains("move_block"));
     assert!(!moves.contains("fieldCommand"));
+}
+
+#[test]
+fn a_document_records_early_media_events_and_an_embed_does_not() {
+    let image = r#"image "https://example.com/a.svg" alt="" load=hear"#;
+    let video = r#"video src="https://example.com/a.mp4""#;
+    let choice = r#"(heard > 0 ? "https://example.com/b.svg" : "https://example.com/a.svg")"#;
+    let moved = choice.replace("heard", "at");
+    let row = |list: &str| {
+        let card = |url| format!("Photo(card=Card(image={url}), loaded=hear)");
+        format!(
+            r#"if heard > 0:
+        text "Loaded"
+      for url in {list} key=url:
+        {}
+      {}"#,
+            card("url"),
+            card(r#""https://example.com/b.svg""#)
+        )
+    };
+    let still = "Still(start=`https://example.com/${heard}.svg`, loaded=hear)";
+    let plays = format!("{video} paused=true play=hear");
+    let moves = format!("{video} currentTime=at timeupdate=move");
+    let beside = |first: &str, second: &str| format!("{first}\n      {second}");
+    let automatic = format!("{video} autoplay=true paused=true");
+    let replaced = format!("video src={choice} paused=true");
+    // With the types it records, whether an element gets commands and whether its source changes.
+    for (element, types, commands, sources) in [
+        (image, r#""load""#, false, false),
+        (r#"image same alt="" load=hear"#, r#""load""#, false, false),
+        (
+            &format!(r#"image {choice} alt="" load=hear"#),
+            r#""load""#,
+            false,
+            true,
+        ),
+        (
+            &format!("{video} paused=true canplay=hear"),
+            r#""canplay", "pause", "play""#,
+            true,
+            false,
+        ),
+        (&format!("{video} play=hear"), r#""play""#, false, false),
+        (&plays, r#""pause", "play""#, true, false),
+        (
+            &format!("{video} error=fail timeupdate=move durationchange=move"),
+            r#""durationchange", "error", "timeupdate""#,
+            false,
+            false,
+        ),
+        (
+            &format!("{video} autoplay=true paused=true play=hear"),
+            r#""pause", "play""#,
+            true,
+            false,
+        ),
+        (
+            &format!("{video} autoplay=true paused=(heard > 0) play=hear"),
+            r#""pause", "play""#,
+            true,
+            false,
+        ),
+        (
+            &format!("{video} autoplay=true paused=false play=hear"),
+            r#""pause", "play""#,
+            true,
+            false,
+        ),
+        (
+            &format!("{video} autoplay=false paused=true play=hear"),
+            r#""pause", "play""#,
+            true,
+            false,
+        ),
+        (
+            &format!("{video} autoplay=(heard == 0) paused=true play=hear"),
+            r#""pause", "play""#,
+            true,
+            false,
+        ),
+        (
+            &format!("{video} autoplay=(heard > 0) paused=true play=hear"),
+            r#""pause", "play""#,
+            true,
+            false,
+        ),
+        (&moves, r#""seeking", "timeupdate""#, true, false),
+        // An action can also control a player beside the element that reported the event.
+        (
+            &beside(&plays, &automatic),
+            r#""pause", "play""#,
+            true,
+            false,
+        ),
+        (&beside(&plays, &replaced), r#""pause", "play""#, true, true),
+        (
+            &beside(&moves, &format!("video src={moved} currentTime=at")),
+            r#""seeking", "timeupdate""#,
+            true,
+            true,
+        ),
+        (
+            &beside(image, &automatic),
+            r#""load", "pause", "play""#,
+            true,
+            false,
+        ),
+        (
+            &beside(image, &replaced),
+            r#""load", "pause", "play""#,
+            true,
+            true,
+        ),
+        // A row keeps its source when its list does, also behind a component's prop.
+        (
+            &row(r#"["https://example.com/a.svg"]"#),
+            r#""load""#,
+            false,
+            false,
+        ),
+        (&row(&format!("[{choice}]")), r#""load""#, false, true),
+        // A component keeps the source that it starts with.
+        (
+            &format!("if heard > 0:\n        {still}\n      {still}"),
+            r#""load""#,
+            false,
+            false,
+        ),
+        // The document has only the image.
+        (
+            &format!(
+                "{image}\n      if heard > 0:\n        {video} currentTime=at timeupdate=move"
+            ),
+            r#""load""#,
+            false,
+            false,
+        ),
+    ] {
+        let (_dir, request) = crate::regressions_tests::fixture(&format!(
+            r#"type Card = {{ image: string }}
+component App:
+  state heard = 0
+  state at = 0
+  state same = "https://example.com/a.svg"
+  action fail(message: string):
+    heard = heard + 1
+  action hear:
+    heard = heard + 1
+  action move(currentTime: number):
+    at = currentTime
+  view:
+    column:
+      {element}
+      text `${{heard}} ${{at}} ${{same}}`
+component Photo(card: Card, loaded: action()):
+  view:
+    column:
+      image card.image alt="" load=loaded
+component Still(start: string, loaded: action()):
+  state source = start
+  view:
+    image source alt="" load=loaded
+"#
+        ));
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(
+            html.contains("r._media=[];") && html.contains("if(r._media&&!r._media.due)"),
+            "{element}"
+        );
+        assert!(
+            html.contains(&format!("for(const type of [{types}])")),
+            "{element}"
+        );
+        assert_eq!(html.contains("_early"), commands, "{element}");
+        assert_eq!(html.contains("_load"), commands || sources, "{element}");
+        assert_eq!(
+            html.contains("new MutationObserver(renew)"),
+            sources,
+            "{element}"
+        );
+        assert_eq!(html.contains("r._sources=null;"), sources, "{element}");
+        let starts = ["autoplay=true", "heard == 0"].map(|start| element.contains(start));
+        let starts = commands && starts.contains(&true) && !element.contains("paused=false");
+        for part in ["userActivation", "stopImmediatePropagation"] {
+            assert_eq!(html.contains(part), starts, "{element}: {part}");
+        }
+        let built = crate::build_embed(&request, &Default::default());
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let js = std::fs::read_to_string(request.out.join("index.js")).unwrap();
+        for recorder in ["r._media", "e._media", "_early", "_load"] {
+            assert!(!js.contains(recorder), "{element}: {recorder}");
+        }
+    }
+    // Their modules send the `load` of a native view and of a frame, and the `error` of a canvas.
+    let (_dir, request) = crate::regressions_tests::fixture(
+        r#"type Hud = { count: number }
+component App:
+  resource hud = exactSurface("world") as shape Hud
+  state heard = 0
+  action hear:
+    heard = heard + 1
+  action fail(message: string):
+    heard = heard + 1
+  view:
+    column:
+      map-view load=hear
+      iframe src="https://example.com/a" sandbox="" title="A" load=hear
+      canvas surface=world() width=20 height=20 error=fail
+      text `${heard} ${hud.count}`
+"#,
+    );
+    let module = "export const abi = 1, roster = {'map-view': {}}, create = (tag, el) => ({el});";
+    for (file, text) in [
+        (
+            "app.json",
+            r#"{"name": "Map", "app": {"id": "test.map", "name": "Map"}, "modules": ["map-view"], "web_previews": {"origin": "https://example.com"}, "web_worlds": {"world": {"dir": "preview"}}}"#,
+        ),
+        ("modules/web/index.js", module),
+        ("preview/bridge.json", r#"{"files": ["embed.mjs"]}"#),
+        ("preview/embed.mjs", "export const mount = () => ({});"),
+    ] {
+        let path = request.app.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    for sender in ["_modEvents", "gameOpen", "/exact-preview.mjs"] {
+        assert!(html.contains(sender), "{sender}");
+    }
+    assert!(!html.contains("r._media"));
 }
 
 #[test]

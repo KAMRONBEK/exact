@@ -77,9 +77,11 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_text_box)',
   'cfg(exact_scene_admission)',
   'cfg(exact_caret_color)',
+  'cfg(exact_field_scheme)',
   'cfg(exact_canvas_measure)',
   'cfg(exact_canvas_images)',
   'cfg(exact_canvas_pans)',
+  'cfg(exact_android_image_events)',
   'cfg(exact_android_image_sizes)',
   'cfg(exact_core_product)',
   'cfg(exact_tier2_text)',
@@ -119,4 +121,5 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_wall_clock)',
   'cfg(exact_page)',
   'cfg(exact_reduced_motion)',
+  'cfg(exact_viewport_scheme)',
 ] }

@@ -7,6 +7,9 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+#[path = "data_split_media_tests.rs"]
+mod media;
+
 const NOTES: &str = "apps/notes";
 const ROUTED: &str = "apps/web-fixture/routes";
 const READ: &str = "web/tests/route-loading/read-routes";
@@ -28,13 +31,13 @@ fn only_a_moved_view_needs_the_arrival_guard() {
     let label = format!("const label={hook:?};");
     let source = format!("{label}{hook}()=>0;");
     for moved in [false, true] {
-        let read = super::select_waits(&source, moved).unwrap();
+        let read = super::select_parts(&source, moved, &[]).unwrap();
         let prefix = if moved { "turn.receive=" } else { "" };
         assert_eq!(read, format!("{label}{prefix}()=>0;"));
     }
     let broken = source.replace("/*}split-blur*/", "");
     assert_eq!(
-        super::select_waits(&broken, false).unwrap_err(),
+        super::select_parts(&broken, false, &[]).unwrap_err(),
         "Missing end of split-blur"
     );
 }
@@ -45,10 +48,10 @@ fn field_retries_survive_only_in_the_shared_runtime_of_a_moved_view() {
     let body = format!("function turn(){{{entry}}}");
     let plain = crate::routes::split_hooks(&body, false);
     let deferred = crate::routes::split_hooks(&body, true);
-    let inline = super::select_waits(&deferred, false).unwrap();
+    let inline = super::select_parts(&deferred, false, &[]).unwrap();
     assert_eq!(inline, plain);
     assert!(!inline.contains("routeBlur.pending"));
-    let moved = super::select_waits(&deferred, true).unwrap();
+    let moved = super::select_parts(&deferred, true, &[]).unwrap();
     assert!(moved.contains("routeBlur.pending"));
     assert!(moved.contains("routeBlur.steps.push"));
     for source in [inline, moved] {
@@ -141,7 +144,7 @@ fn library_of(runtime: &str) -> Option<&str> {
 
 /// The top-level statements of an activation body.
 fn statements(body: &str) -> Vec<String> {
-    let module = format!("export default function(regionScript){{{body}}}");
+    let module = format!("export default function(){{{body}}}");
     let activation = super::super::data_library::read(&module).unwrap();
     activation
         .statements
@@ -155,7 +158,7 @@ fn statements(body: &str) -> Vec<String> {
 fn unhandled(text: &str) -> String {
     let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
     let mut text = text.to_owned();
-    for handle in ["$c.", "$l.", "$a."] {
+    for handle in ["$c.", "$.", "$a."] {
         // Each name read through the handle, as `(before, name, after)` offsets.
         let reads = |text: &str| -> Vec<(usize, usize, usize)> {
             let mut found = vec![];
@@ -237,7 +240,7 @@ fn data_split_failures(result: &Envelope, out: &Path) -> Result<Reading, Vec<Str
                 let export = if name.starts_with("$group:") {
                     super::super::data_arms::ARM_EXPORT
                 } else {
-                    "export default function(regionScript,regionLibrary){"
+                    "export default function(r,regionLibrary){"
                 };
                 if !module.starts_with(export) {
                     failures.push(format!("{url} does not receive the shared library"));
@@ -348,6 +351,24 @@ fn site(temp: &tempfile::TempDir) -> PathBuf {
     temp.path().join("site")
 }
 
+#[test]
+fn boot_samples_only_opening_field_types() {
+    let boot = |markup| {
+        let drawings = super::Pressed::default();
+        super::boot(
+            "runtime",
+            &[("home", "home")],
+            false,
+            drawings,
+            Default::default(),
+            markup,
+        )
+    };
+    assert!(!boot(b"<p>text</p>").contains("querySelectorAll"));
+    assert!(boot(b"<input><input>").contains("querySelectorAll('input:not([type=file])')"));
+    assert!(boot(b"<textarea></textarea><select>").contains("querySelectorAll('select,textarea')"));
+}
+
 /// Each app's documents share authenticated modules, and each route whose view is worth a
 /// fetch of its own draws it from its module, not the runtime.
 #[test]
@@ -361,6 +382,13 @@ fn routed_data_apps_share_authenticated_modules() {
         let (result, temp) = publish(app, ColdEntries::Automatic, Default::default());
         let reading = data_split_failures(&result, &site(&temp))
             .unwrap_or_else(|failures| panic!("{app}: {}", failures.join("\n")));
+        if app == NOTES {
+            for (file, fields) in [("404.html", false), ("routes/1.html", true)] {
+                let html = std::fs::read_to_string(site(&temp).join(file)).unwrap();
+                let boot = inline_scripts(&html).last().unwrap().1;
+                assert_eq!(boot.contains("querySelectorAll"), fields, "{file}");
+            }
+        }
         assert!(
             reading.documents >= documents && reading.modules >= 2,
             "{app}: {reading:?}"
@@ -741,6 +769,17 @@ fn local_state_routes_leave_other_screens_out_of_the_cold_load() {
 }
 
 #[test]
+fn shared_calls_keep_their_receiver_and_live_writes() {
+    let start = "export default function(r){let n=0;function read(){return [this,n,r]}n++;return {read,value:read()}}";
+    let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);
+    let (library, routes) = super::super::data_library::share(&modules, &[])
+        .unwrap()
+        .unwrap();
+    assert!(library.contains("set n($v){n=$v}"));
+    assert!(routes["home"].contains("$.n++;return {read:$.read,value:(0,$.read)()}"));
+}
+
+#[test]
 fn seeded_client_shell_shares_one_session_and_splits_large_views() {
     let app = local_routes(true, 48);
     let (regions, files) = published(app.path(), Default::default());
@@ -814,7 +853,7 @@ component App:
 
 #[test]
 fn shared_start_keeps_global_reads_outside_the_loaders_scope() {
-    let start = "export default function(regionScript,regionLibrary){regionModule(regionScript)}";
+    let start = "export default function(r,regionLibrary){regionModule(r)}";
     let mut modules = BTreeMap::from([("home", start.to_owned()), ("item", start.to_owned())]);
     let mut library = String::new();
     super::share_start(&mut library, &mut modules).unwrap();
@@ -960,6 +999,14 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
         };
         let runtime = read(regions["continuation"].as_str().unwrap());
         assert_eq!(runtime.contains("v[2]=!v[2]"), app == READ, "{app}");
+        assert_eq!(
+            runtime
+                .matches("const r=regionScript.parentElement,")
+                .count(),
+            1
+        );
+        assert_eq!(runtime.matches("regionScript.remove();").count(), 1);
+        assert_eq!(runtime.matches("m.default(r,regionLibrary)").count(), 1);
         let library = unwrapped(statements(library_of(&runtime).unwrap()));
         let templates = regions["templates"].as_object().unwrap().values();
         let views = views(templates.map(|path| read(path.as_str().unwrap())));
@@ -979,7 +1026,7 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
                 .and_then(|rest| rest.strip_suffix("})();"))
                 .unwrap();
             let route_body = module
-                .strip_prefix("export default function(regionScript,regionLibrary){")
+                .strip_prefix("export default function(r,regionLibrary){")
                 .and_then(|rest| rest.strip_suffix('}'))
                 .unwrap();
             let mut route = statements(route_body);
@@ -989,26 +1036,19 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
                 route[0]
             );
             route.remove(0);
-            let normal = |s: &String| {
-                unhandled(s)
-                    .replace(
-                        "regionScript.parentElement",
-                        "document.currentScript.parentElement",
-                    )
-                    .replace("regionScript.remove()", "document.currentScript.remove()")
-                    .trim_end_matches(';')
-                    .to_owned()
-            };
             let mut joined: Vec<String> = route
                 .iter()
                 .chain(&library)
                 .chain(&views)
-                .map(normal)
+                .map(|s| unhandled(s).trim_end_matches(';').to_owned())
                 .collect();
             let mut monolithic: Vec<String> = statements(body)
                 .iter()
                 .map(|s| s.trim_end_matches(';').to_owned())
                 .collect();
+            // The runtime performs these operations once for all routes.
+            joined.push("const r=document.currentScript.parentElement".into());
+            joined.push("document.currentScript.remove()".into());
             joined.sort();
             monolithic.sort();
             assert_eq!(joined, monolithic, "{app} {file}");
@@ -1284,6 +1324,9 @@ component ArticlePage(slug: string):
         "shared module publication ({total} B) must be < half of monolithic ({whole} B)"
     );
 }
+
+#[path = "data_split_icon_tests.rs"]
+mod icons;
 
 #[test]
 fn nested_tab_stacks_read_the_tab_beyond_the_panel_and_condition() {
