@@ -123,6 +123,13 @@ helpers! {
     Finite => include_str!("finite.js"),
     FiniteParts => include_str!("finite-parts.js"),
     Data => include_str!("dataset.js"),
+    PressRole => concat!(
+        "function $pressRole(role,index){",
+        r"const r=(role||'').split(/[ \t\n\r\f]+/).find(t=>$knownRole.test(t))?.toLowerCase();",
+        "const a={role,'data-exact-press':r==='link'?'link':''};",
+        "if(index)a.tabindex=$tabStop.test(r)?0:null;return a}",
+    ),
+    CalendarAdd => include_str!("calendar-add.js"),
     CalendarDiff => include_str!("calendar-diff.js"),
     Date => include_str!("format-date.js"),
     Weekday => concat!(
@@ -172,6 +179,7 @@ pub(crate) fn call_form(
         Stdlib::ToFixed => Some(Fixed),
         Stdlib::FormatNumber => Some(Decimal),
         Stdlib::Range => Some(Range),
+        Stdlib::CalendarAdd => Some(CalendarAdd),
         Stdlib::CalendarDiff => Some(CalendarDiff),
         Stdlib::FormatTime => Some(Time),
         Stdlib::FormatDate => Some(Date),
@@ -227,6 +235,7 @@ impl Helpers {
             }
             match helper {
                 Data => definitions.push_str(&super::dataset::definitions()),
+                PressRole => definitions.push_str(&crate::press_keys::live_role()),
                 Range => {
                     let limited = self.has(RangeLimit);
                     if limited {

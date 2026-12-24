@@ -156,7 +156,7 @@ macro_rules! appkit_inset_entry {
         $crate::appkit_window_entries!(
             $prefix,
             exact_session_resize_with_window_insets,
-            exact_session_resize_with_window_insets_and_scheme,
+            exact_session_resize_with_window_insets_and_preferences,
             resize_appkit_window
         );
 
@@ -178,11 +178,11 @@ macro_rules! appkit_window_entries {
     ($prefix:literal, $insets:ident, $sample:ident, $submit:ident) => {
         $crate::appkit_window_entries!(
             $prefix, "resize_with_window_insets", $insets, $submit,
-            () => None
+            () => (None, None)
         );
         $crate::appkit_window_entries!(
-            $prefix, "resize_with_window_insets_and_scheme", $sample, $submit,
-            (has_scheme, dark) => has_scheme.then_some(dark)
+            $prefix, "resize_with_window_insets_and_preferences", $sample, $submit,
+            (has_scheme, dark, has_reader, reader) => (has_scheme.then_some(dark), has_reader.then_some(reader))
         );
     };
     ($prefix:literal, $suffix:literal, $entry:ident, $submit:ident,
@@ -203,11 +203,13 @@ macro_rules! appkit_window_entries {
             frames: *const exact_engine_api::WindowFrames,
             $($flag: bool,)*
         ) -> i32 {
+            let (system_dark, screen_reader) = $scheme;
             let window = exact_engine_api::WindowInsets {
                 content: has_content.then_some(content),
                 screen: has_screen.then_some(screen),
                 frames: frames.as_ref().copied(),
-                system_dark: $scheme,
+                system_dark,
+                screen_reader,
             };
             let viewport = $crate::host_viewport(width, height, font);
             $submit(raw, viewport, insets, window)

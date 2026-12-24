@@ -953,7 +953,6 @@ fn lint_components(
 /// What to write for a CSS property Exact does not take, on an element or in a `style`.
 pub(crate) fn css_hint(name: &str) -> Option<String> {
     match name {
-        "writing-mode" => Some("; Contract supports horizontal writing only. Omit `writing-mode` for horizontal layout. Vertical and sideways layout are unavailable".into()),
         "contain-intrinsic-size" => Some(
             "; `contain-intrinsic-size` is not admitted because one value estimates the width as well as the height; write `contain-intrinsic-height=\"auto <n>px\"` (or `\"none\"`) instead"
                 .into(),
@@ -963,7 +962,7 @@ pub(crate) fn css_hint(name: &str) -> Option<String> {
                 .into(),
         ),
         "contain-intrinsic-block-size" => Some(
-            "; Contract supports horizontal writing only; write `contain-intrinsic-height=\"auto <n>px\"` (or `\"none\"`) instead"
+            ". Boxes flow horizontally. Write `contain-intrinsic-height=\"auto <n>px\"` (or `\"none\"`) instead"
                 .into(),
         ),
         // CSS 2.1 §17.6.2's collapsing model is not implemented; the separated one with no spacing

@@ -331,6 +331,7 @@ impl Sites {
     ) {
         let name = match (shape, field) {
             ("MouseEvent", "detail") => "MouseEvent.detail",
+            ("PointerEvent", "characterRange") => "PointerEvent.characterRange",
             ("FocusEvent", "within") => {
                 self.reads_saved_focus |= !matches!(source, Some((Expr::Ident(name, _), scope))
                     if matches!(scope.lookup(name), Some((Ref::Param(_), _))));

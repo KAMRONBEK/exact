@@ -70,6 +70,7 @@ public struct ExactSduiProjectedScene: Decodable {
 private final class ChartHostView: UIView {
   var vectorView: VectorView?
   let scrubLabel = UILabel()
+  private var overlay: (title: String?, targets: [ChartScrubTarget])?
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -78,11 +79,11 @@ private final class ChartHostView: UIView {
     clipsToBounds = true
     scrubLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
     scrubLabel.textColor = .secondaryLabel
-    scrubLabel.text = "Drag chart to scrub (120 Hz, 0 engine wakes)"
     scrubLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(scrubLabel)
     NSLayoutConstraint.activate([
       heightAnchor.constraint(equalToConstant: 224),
+      scrubLabel.heightAnchor.constraint(equalToConstant: ceil(scrubLabel.font.lineHeight)),
       scrubLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
       scrubLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
       scrubLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
@@ -92,26 +93,38 @@ private final class ChartHostView: UIView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  func apply(record: VectorRecord) {
-    if let existing = vectorView {
-      existing.update(record: record)
+  func apply(_ chart: (record: VectorRecord, targets: [ChartScrubTarget])?) {
+    guard let chart else {
+      vectorView?.removeFromSuperview()
+      vectorView = nil
+      overlay = nil
+      scrubLabel.text = "Chart unavailable"
       return
     }
-    let vv = VectorView(record: record)
-    vv.translatesAutoresizingMaskIntoConstraints = false
-    vv.onScrub = { [weak self] target in
-      if let target {
-        self?.scrubLabel.text = "Scrubbing \(target.label) (0 engine wakes)"
+    if let vectorView {
+      vectorView.update(record: chart.record)
+    } else {
+      let vector = VectorView(record: chart.record)
+      vector.translatesAutoresizingMaskIntoConstraints = false
+      vector.onScrub = { [weak self] target in
+        if let target, self?.scrubLabel.text != target.label {
+          self?.scrubLabel.text = target.label
+        }
       }
+      insertSubview(vector, belowSubview: scrubLabel)
+      NSLayoutConstraint.activate([
+        vector.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+        vector.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+        vector.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+        vector.bottomAnchor.constraint(equalTo: scrubLabel.topAnchor, constant: -4),
+      ])
+      vectorView = vector
     }
-    insertSubview(vv, belowSubview: scrubLabel)
-    NSLayoutConstraint.activate([
-      vv.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-      vv.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-      vv.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-      vv.bottomAnchor.constraint(equalTo: scrubLabel.topAnchor, constant: -4),
-    ])
-    vectorView = vv
+    guard overlay?.title != chart.record.label || overlay?.targets != chart.targets else { return }
+    overlay = (chart.record.label, chart.targets)
+    scrubLabel.text = nil
+    vectorView?.configureChartOverlay(
+      gradientTop: nil, gradientBottom: nil, targets: chart.targets, title: chart.record.label)
   }
 }
 
@@ -899,13 +912,10 @@ public final class ExactSduiTreeView: UIView {
         }
       }
     case "chart":
-      if let host = view as? ChartHostView, let bridge {
-        let ci = node.chartIndex ?? 0
-        if let rec = try? bridge.lowerChartVector(
-          arenaId: arenaId, chartIndex: ci, size: CGSize(width: 340, height: 200)
-        ) {
-          host.apply(record: rec)
-        }
+      if let host = view as? ChartHostView {
+        let chart = try? bridge?.lowerChartVectorWithTargets(
+          arenaId: arenaId, chartIndex: node.chartIndex ?? 0, size: CGSize(width: 340, height: 200))
+        host.apply(chart)
       }
     case "math", "diagram":
       if let leaf = view as? LeafVectorOverlayView {

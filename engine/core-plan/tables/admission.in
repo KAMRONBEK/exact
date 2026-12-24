@@ -257,6 +257,7 @@ admission! {
         ("style.text_box_trim", Style(P::TEXT_BOX_TRIM)),
         ("style.text_box_edge", Style(P::TEXT_BOX_EDGE)),
         ("style.text_wrap_style", Style(P::TEXT_WRAP_STYLE)),
+        ("style.writing_mode", Style(P::WRITING_MODE)),
         ("style.text_transform", Style(P::TEXT_TRANSFORM)),
         ("style.cursor", Metadata),
         ("style.corner_shape", Metadata),

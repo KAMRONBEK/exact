@@ -51,6 +51,11 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     fn answers(&self, name: &str) -> bool {
         Self::NAMES.contains(&name)
     }
+    /// Whether this provider has linked every module call in the plan.
+    #[cfg(feature = "modules")]
+    fn modules(&self) -> bool {
+        false
+    }
     /// Root state for consent and root derive for successful completion.
     #[cfg(feature = "post-attention")]
     const POST_ATTENTION: Option<(&'static str, &'static str)> = None;

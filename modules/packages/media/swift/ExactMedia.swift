@@ -406,6 +406,15 @@ public final class ExactMediaSession: Sendable {
     lock.withLock { $0.tempFiles[path] = nil }
   }
 
+  /// Remove the published clips and keep the take in progress.
+  func removeFiles() {
+    let files = lock.withLock { st in
+      defer { st.tempFiles.removeAll() }
+      return Array(st.tempFiles.values)
+    }
+    for url in files { try? FileManager.default.removeItem(at: url) }
+  }
+
   public func destroy(sessionId _: UInt64) async {
     teardownInternal()
   }

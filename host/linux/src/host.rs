@@ -601,7 +601,7 @@ where
             self.drain_input();
             // This display never replays old turns. Each can hold a whole field.
             self.engine.forget_turns(self.engine.next_turn_index());
-            let calls: Vec<exact_engine_api::Call<Capability>> = self.engine.released_calls();
+            let mut calls: Vec<exact_engine_api::Call<Capability>> = self.engine.released_calls();
             #[cfg(not(feature = "loopback-stream"))]
             let work = self.engine.take_work();
             #[cfg(feature = "loopback-stream")]
@@ -611,6 +611,8 @@ where
             };
             if C::cancellable() {
                 for retired in self.engine.take_cancelled() {
+                    // An action can cancel the call that it has just sent.
+                    calls.retain(|call| call.capability.ticket() != retired);
                     self.asked.retain(|key, capability| {
                         if capability.ticket() != retired {
                             return true;
@@ -809,7 +811,7 @@ where
         self.calls_asked += 1;
         self.asked.insert(self.calls_asked, call.capability.clone());
         let answer = Answer::to(self.calls_asked, self.mailbox.clone());
-        #[cfg(any(test, feature = "providers"))]
+        #[cfg(any(test, feature = "services"))]
         let answer = {
             let mut answer = answer;
             answer.activated = _activated;

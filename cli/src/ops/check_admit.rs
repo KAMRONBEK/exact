@@ -104,6 +104,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "handlers.event.compositionend" => "Use submit on a single-line input.",
         "command.format" => FORMAT_REPAIR,
         "command.showModal.target" => "Give this id to a `dialog` for `showModal`. To open this popover, use a button with `popovertarget`.",
+        "style.writing_mode" => "Remove `writing-mode` for horizontal text or target web.",
         "layout.position.fixed" => FIXED_REPAIR,
         "style.field_sizing" => "Omit `field-sizing`. For a fixed-height textarea set `rows` to the desired line count.",
         "value.style.control_size" => exact_apple_tool::admit::CONTROL_SIZE_HINT,

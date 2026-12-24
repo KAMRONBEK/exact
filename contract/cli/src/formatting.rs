@@ -13,6 +13,23 @@ pub fn format_source_at(
     canonical: bool,
     check: impl Fn(&File) -> Result<(), CompileError>,
 ) -> Result<String, CompileError> {
+    format_in(&mut CompileCx::empty(), path, src, canonical, check)
+}
+
+impl crate::CompileSession {
+    /// Resolve imported styles against the same buffers as the editor check.
+    pub fn format_source(&mut self, path: &Path, src: &str) -> Result<String, CompileError> {
+        self.with_cx(|cx| format_in(cx, path, src, false, |_| Ok(())))
+    }
+}
+
+fn format_in(
+    cx: &mut CompileCx<'_>,
+    path: &Path,
+    src: &str,
+    canonical: bool,
+    check: impl Fn(&File) -> Result<(), CompileError>,
+) -> Result<String, CompileError> {
     let standalone = if canonical {
         format_canonical(src).map_err(CompileError::from)
     } else {
@@ -31,9 +48,8 @@ pub fn format_source_at(
         return standalone;
     }
     let root = app_root(path).map_err(first)?;
-    let mut cx = CompileCx::empty();
     format_scoped(src, canonical, |text| {
-        let (file, _) = sources::load_in(&mut cx, path, text, &root).map_err(first)?;
+        let (file, _) = sources::load_in(cx, path, text, &root).map_err(first)?;
         if !canonical {
             check(&file)?;
         }

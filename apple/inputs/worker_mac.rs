@@ -1289,7 +1289,7 @@ pub unsafe extern "C" fn exact_worker_resize_with_insets(
 exact_apple_session::appkit_window_entries!(
     "exact_worker_",
     exact_worker_resize_with_window_insets,
-    exact_worker_resize_with_window_insets_and_scheme,
+    exact_worker_resize_with_window_insets_and_preferences,
     post_viewport
 );
 

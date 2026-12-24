@@ -279,6 +279,9 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
         mode => embed_adapter(mode, "/"),
     };
 
+    if page.boot.widget_press {
+        adapter.push_str(&crate::press_keys::install("r,routeEmbedAc.signal"));
+    }
     if page.press_haptic {
         adapter.push(';');
         adapter.push_str(&crate::press_haptic::install(

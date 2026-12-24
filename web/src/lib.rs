@@ -8,6 +8,7 @@ mod address_check;
 pub(crate) mod admission;
 mod agent_manifest;
 mod press_haptic;
+mod press_keys;
 mod shortcuts;
 mod tooltip;
 pub use agent_manifest::{build_recorded_with_agent_manifest, build_with_agent_manifest};
@@ -75,6 +76,7 @@ mod option_color;
 pub(crate) mod output;
 mod output_measure;
 pub use output_measure::Measure;
+mod page_scroll;
 mod paint_edit;
 mod paint_ranges;
 pub(crate) mod plan;
@@ -732,6 +734,7 @@ fn prepare_inner(
         turn_candidate || drag,
         census,
     )?;
+    page_scroll::admit(&plan, census, standalone, snapshot.is_some());
     let preview_head = previews.document_head(&census.frame_sizing, &mut assets);
     let control_mode_css = std::mem::take(&mut census.mode_css);
     let control_paired_paint = census.paired_paint;
@@ -1261,3 +1264,8 @@ mod agent_manifest_tests;
 mod mode_census_tests;
 #[cfg(test)]
 mod motion_tests;
+
+#[cfg(test)]
+mod persist_tests;
+#[cfg(test)]
+mod swatch_tests;

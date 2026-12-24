@@ -439,6 +439,9 @@ pub(crate) fn symbols_in(
         owner: None,
     };
     r.declarations();
+    for (span, owner) in &sources.member_owners {
+        r.refer("component", owner, *span, None, None);
+    }
     for import in &sources.imports {
         let kinds: &[&str] = match import.kind {
             Kind::Component => &["component"],

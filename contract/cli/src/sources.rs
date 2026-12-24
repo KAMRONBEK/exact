@@ -64,6 +64,8 @@ pub(crate) struct Sources {
     pub(crate) origins: Vec<Origin>,
     /// Every name a `use` brought, resolved, for navigation.
     pub(crate) imports: Vec<Import>,
+    /// The name in each `members` header and its component's resolved name.
+    pub(crate) member_owners: Vec<(Span, String)>,
     /// Every package a `use` reached, by each name it was reached by (one
     /// directory installed under two names is two), in order.
     pub(crate) packages: Vec<Package>,
@@ -727,6 +729,7 @@ impl<'a, 'b> Loader<'a, 'b> {
                 declaration_opens: 0,
                 app_design_source: None,
                 imports: Vec::new(),
+                member_owners: Vec::new(),
                 packages: Vec::new(),
                 consulted: Vec::new(),
                 motion: Vec::new(),

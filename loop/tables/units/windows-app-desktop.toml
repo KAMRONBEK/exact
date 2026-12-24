@@ -1,4 +1,4 @@
-check = "cargo.exe test --locked --release -p exact-windows-app --features standard --test desktop -- --ignored --test-threads=1 --nocapture"
+check = "cargo.exe test --locked --release -p exact-windows-app --features standard --test desktop -- --ignored --test-threads=1 --nocapture && cargo.exe build --locked --release -p exact-cli && cargo.exe test --locked --release -p exact-windows-app --features modules --test desktop -- --ignored --exact seeded_the_built_program_answers_from_the_apps_own_provider seeded_only_the_process_in_front_is_in_the_foreground --nocapture"
 
 builds = "Run Windows Cargo from the Linux subsystem on the dedicated Windows desktop."
 exclusive = ["build-directory", "windows-desktop"]
@@ -6,11 +6,11 @@ exclusive = ["build-directory", "windows-desktop"]
 gate = false
 daily = true
 platform = "linux"
-paths = ["host/windows", "host/linux/src"]
+paths = ["cli/src/ops", "host/windows", "host/linux/src", "modules/schema"]
 requires = [
     'test "$EXACT_WINDOWS_DESKTOP" = 1',
     "command -v cargo.exe",
     "rustc.exe -vV | grep -q 'host: .*windows-msvc'",
 ]
 
-reason = "Use a signed-in, unlocked test desktop. Open the packaged program, operate it by mouse, keyboard and UI Automation, and read its saved values."
+reason = "Use a signed-in, unlocked test desktop. Open the packaged program, operate it by mouse, keyboard and UI Automation, and read its saved values. Build an app with a native module through the CLI and operate that too."

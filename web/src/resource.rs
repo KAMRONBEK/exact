@@ -427,7 +427,8 @@ impl<'a> NodeContext<'a> {
         let (mut attrs, mut text, mut press, mut inert) =
             (vec![], None, "null".to_string(), String::new());
         part.live(plan, id, &mut attrs);
-        crate::projection::nodes::input_attributes(plan, node_id, tag, |name, value| {
+        let role = props::direct(plan, id, PropId::AccessibilityRole);
+        crate::projection::nodes::input_attributes(plan, node_id, tag, role, |name, value| {
             attrs.push(format!("'{name}':'{value}'"));
         });
         let mut editor = crate::live_replies::editor(plan, id, tag, &mut attrs);
@@ -901,6 +902,7 @@ impl<'a> NodeContext<'a> {
                 Ok(event) if node.node_type == NodeType::Video as u8 => {
                     census.media.recorded.player_event(event)
                 }
+                Ok(event) if node.node_type == NodeType::Text as u8 => events::on_text(plan, event),
                 Ok(event) if node.node_type == NodeType::Control as u8 => {
                     let kind = props::literal(plan, node_site, PropId::Type).unwrap_or_default();
                     crate::active::events::on_control(event, &kind)
@@ -927,8 +929,8 @@ impl<'a> NodeContext<'a> {
             {
                 let (prefix, early) =
                     events::parameters(plan, &h, event, window.is_some(), read.as_deref())?;
-                capture = early;
-                body = prefix + &body;
+                capture = props::idref::field::read_authored(plan, &early);
+                body = props::idref::field::read_authored(plan, &prefix) + &body;
             }
             let mode_arg = crate::window_mode::argument(plan);
             press = if let Some((shapes, _)) = shape {
@@ -1413,6 +1415,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         &runtime,
         "node.onclick=row.press||null;",
         page.cold.sent(),
+        crate::press_keys::selected(plan),
         !plan.disabled_fieldsets().is_empty(),
     )?;
     crate::projection::nodes::specialize(plan, page, &mut runtime)?;

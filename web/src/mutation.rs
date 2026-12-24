@@ -1,5 +1,5 @@
 //! Transactional mutation lowering, compared with the runner (LLP 1172.011 E10).
-use crate::control_emission::{optional, pick};
+use crate::control_emission::{choose, optional, pick};
 use crate::events::Template;
 use crate::plan::Plan;
 use crate::{
@@ -303,6 +303,7 @@ pub(crate) fn script(
             plan,
             &persisted_slots,
             census.settings.as_ref(),
+            census.app_id.as_deref(),
         )?);
     }
     let adoption_inputs =
@@ -546,8 +547,13 @@ pub(crate) fn script(
     }
     let offsets = crate::projection::props::offsets(plan);
     if offsets {
-        js.push_str(crate::projection::props::SCROLL_OFFSETS);
-        adopt_site.push_str("scrollOffsets(node,row.attrs);");
+        js.push_str(&crate::projection::props::scroll_offsets(plan));
+        let page = crate::page_scroll::selected(plan);
+        adopt_site.push_str(choose(
+            page,
+            "scrollOffsets(node,row.attrs,true);",
+            "scrollOffsets(node,row.attrs);",
+        ));
     }
     adopt_site.push_if(focus, "rememberFocusRow(node,row);");
     crate::media::push_adopt_hooks(plan, &mut adopt_site);
@@ -997,9 +1003,11 @@ pub(crate) fn script(
     row_hooks.source_selection = events::selects_source(plan);
     row_hooks.root_capture = events::root_capture(plan);
     row_hooks.modal_keys = events::modal_keys(authored.unwrap_or(plan));
+    row_hooks.press_keys = crate::press_keys::selected(cap_plan);
     row_hooks.focus_path = plan.shared_focus_path();
     row_hooks.client_shell = plan.facts.route_options.client_shell;
     row_hooks.menu_pointer = plan.view_handlers().any(|h| events::menu_record(plan, &h));
+    row_hooks.character = plan.names_character();
     row_hooks.route_blur = route_blur;
     row_hooks.early_media = page.cold.sent();
     // A lone input handler normally uses the control writer, which skips files.

@@ -151,7 +151,7 @@ An answer that does not have the declared type fails the call too. In ibex the c
 
 ## Wait for a promise
 
-An `async` function works on every host. On the web, iOS, macOS and Android, an `async` function can `await` an operation imported from an app-owned `local/<slug>` module (see [Build an app-owned module](../../@main/modules/AUTHORING.md)). On Linux, an app cannot combine Linux modules with an `app.ts` worker.
+An `async` function works on every host. On the web, iOS, macOS and Android, an `async` function can `await` an operation imported from an app-owned `local/<slug>` module (see [Build an app-owned module](../../@main/modules/AUTHORING.md)). On Windows, call a module from an action in Contract. On Linux, an app cannot combine Linux modules with an `app.ts` worker.
 
 No host gives `app.ts` a timer or a `fetch` request to wait for. In ibex, any promise other than an app-owned module call must settle before the call returns, from work the call itself does. A promise still waiting at the end of the call fails with the code `"error"`.
 
@@ -396,7 +396,7 @@ ibex gives a call two seconds to run, with a [fresh deadline after a local opera
 
 `exact check ios` compiles `app.ts` for named sources with the same compiler as a standalone iOS build. If the compiler refuses a dynamic index such as `rows[i]`, use `rows.at(i)` for a nonnegative integer index. Negative indices count from the end with `.at()`. Plain `exact check` includes the iOS check when `app.json` declares `host.ios`.
 
-`exact check web`, `exact check macos` and `exact check linux` also compile `app.ts`. `exact check android` and the preview check in `exact check --strict` validate the `grants` export and flag `sqlite.open` without compiling TypeScript.
+`exact check web`, `exact check macos`, `exact check linux` and `exact check windows` also compile `app.ts`. `exact check android` and the preview check in `exact check --strict` validate the `grants` export and flag `sqlite.open` without compiling TypeScript.
 
 [Install the TypeScript tools](start.md#typescript-tools) in the cache. Exact looks for `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` under `$XDG_CACHE_HOME` and then `$HOME/.cache`. If you set `EXACT_TS_TOOLS_DIR`, Exact looks only there for esbuild and TypeScript. Android then needs `bin/exact-ts-build` in the same directory.
 

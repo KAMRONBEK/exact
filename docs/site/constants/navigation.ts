@@ -59,6 +59,12 @@ export const sections: NavSection[] = [
         description: 'Create pages, define routes and choose which parts of a website need JavaScript.',
       },
       {
+        route: 'editors',
+        path: '/docs/editors',
+        source: 'site/pages/editors.md',
+        description: 'Set up Zed, Neovim, Helix or VS Code to check unsaved Contract files and navigate between declarations and uses.',
+      },
+      {
         route: 'migration',
         path: '/docs/migrate',
         source: 'site/pages/migrate.md',
@@ -291,6 +297,7 @@ export const sections: NavSection[] = [
           'send-a-batch-to-supabase-on-android': 'Use a guest login across app launches without passing either Supabase token to TypeScript.',
           'tell-a-refresh-from-a-relaunch': 'Compare a process identifier with a saved marker, so a reload of the app runtime does not look like a crash.',
           'choose-the-public-interface': 'Declare operations, records, events and views in module.contract, share a type between packages and carry 64-bit IDs as strings.',
+          'read-a-page-from-a-local-module': 'Call a local module from a Contract resource, page through search results and refresh the current query.',
           'cancel-a-thumbnail-read-when-its-key-changes': 'Key a read by size and URL, so resizing a window retires the old request and its late answer cannot replace the new one.',
           'implement-the-same-member-on-each-host': 'Find the entry file, libraries and resources each host reads, and link an Apple framework or an Android AAR.',
           'pin-swift-dependencies': 'Resolve the remote Swift packages of every module together, and commit the one Package.resolved file that iOS and macOS builds read.',

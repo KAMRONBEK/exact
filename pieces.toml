@@ -486,6 +486,15 @@ grow = [
   [185, "Web sign-in fields share a form across reusable components and intervening text fields while each login and confirmation keeps its own Enter action."],
   [13, "Bring the byte checks of routed pages back under their limits. Keep the records that an answer repeats only if the answer holds a list."],
   [13, "Refresh a list after its pending save is cancelled. Setting a mutation's value while its newest send is pending cancels the send."],
+  [151, "Web apps can press focused widgets with the keyboard, also in embeds, across routes, beside app shortcuts and before a deferred page has started."],
+  [21, "A background read from a record or a state shows every colour the app writes there, and the check refuses a string that is not one."],
+  [4, "A new publication of a web app keeps the values that people saved in it."],
+  [7, "params(nav, name) lists a path parameter over the navigation stack on the web, as on the native hosts."],
+  [65, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
+  [181, "A form keeps its own properties beside a field whose id is one of them: the publisher follows each field's id through the source, publishes a clashing one with an ending, and gives the app the authored id."],
+  [3, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
+  [571, "A web page can be scrolled by the window itself, so Page Down works from the first moment, a phone's browser hides its toolbar, and a header stays in place."],
+  [18, "A weekly activity grid can step Gregorian day keys across clock changes and shorter months on every host and in published pages."],
 ]
 
 [[piece]]
@@ -667,6 +676,10 @@ grow = [
   [10, "`exact check ios` warns at the source line about each text style that a standalone app draws and `exact dev ios` refuses."],
   [22, "Take the app's folder in `exact check` and `exact verify` as `exact test` does, refuse a folder without an app by name, and say where the replay commands of a false claim run."],
   [13, "The iOS builder requests HealthKit only for selected providers with approved health grants and validates and bundles named Home Screen icons before signing."],
+  [312, "An app with native modules for Windows gets one program of its own: the check reads the modules, the build compiles and stamps the program, and the plan names a missing tool."],
+  [1, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
+  [684, "The editor checks unsaved Contract files together and uses compiler bindings to navigate and rename symbols across the app."],
+  [13, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
 ]
 
 [[piece]]
@@ -809,6 +822,7 @@ grow = [
   [25, "Apps catch custom links their router cannot open before installation and reserve Apple authentication callbacks for selected providers."],
   [11, "The iOS development host accepts `overflow-wrap=\"anywhere\"` on the text that owns a paragraph and refuses it where a run would need its own wrapping."],
   [135, "The iOS builder requests HealthKit only for selected providers with approved health grants and validates and bundles named Home Screen icons before signing."],
+  [15, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
 ]
 
 [[piece]]
@@ -1719,6 +1733,11 @@ grow = [
   [5, "A virtualized iOS list of tall rows brings in one row at a time and lets the row the reader has passed hand its views to it, so that no scroll frame builds several cards."],
   [51, "The iOS builder requests HealthKit only for selected providers with approved health grants and validates and bundles named Home Screen icons before signing."],
   [26, "UIKit apps keep the current page usable after a refused turn, honor taps outside painted dialogs and adaptive sheets, and keep focus out of hidden editors."],
+  [21, "UIKit charts use the original series for accessibility and the displayed positions for scrubbing while leaving vertical drags to the scroll view."],
+  [2, "The AppKit window report passes on whether a screen reader runs."],
+  [46, "A label in a list measured off the main thread wraps at the longest piece of text that cannot break, as on the main thread, with the break hints that UIKit draws in pre-wrapped text."],
+  [325, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
+  [132, "These lines tell a development session when an app on live time releases a Rust-backed call, and answer a live read at the revision it saw. session: these lines collect those calls without a command, refuse a value read after the bound of a wait, and stop a live host whose navigation or first open failed."],
 ]
 
 [[piece]]
@@ -1801,6 +1820,7 @@ grow = [
   [187, "Browser tests can compare a visible region before and after an interaction at a fixed scale, and native development hosts direct authors to the browser for pixel checks."],
   [1, "Compile state waits inside the root component. Place the temporary derives for `exact wait --state` at the start of the root body, using the indentation of its first member."],
   [20, "`exact verify` walks with the settings of the command that asks and finds the app in the folder it is given, and a test says when its target is in the source but not on screen."],
+  [288, "Apple: these lines tell a development session when an app on live time releases a Rust-backed call, and answer a live read at the revision it saw. session: these lines collect those calls without a command, refuse a value read after the bound of a wait, and stop a live host whose navigation or first open failed."],
 ]
 
 [[piece]]
@@ -2668,6 +2688,10 @@ grow = [
   [20, "Android panels and cards play layout transitions with their children inside."],
   [7, "Android refuses a hit slop that its scene cannot carry, and an app without one builds without the reader."],
   [1, "Read a popover's side only in builds that can hold it. `PaintOp::popover_side` exists only when an app selects the side of a popover, but the row reader in `core-link` always called it."],
+  [4, "The viewport keeps the last report of a screen reader."],
+  [21, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
+  [41, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
+  [39, "A weekly activity grid can step Gregorian day keys across clock changes and shorter months on every host and in published pages."],
 ]
 
 [[piece]]
@@ -3789,6 +3813,7 @@ grow = [
   [3, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
   [10, "Keyed lists keep timers with each mounted child, run simultaneous callbacks in mount order and present the results in one frame."],
   [24, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
+  [12, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
 ]
 
 [[piece]]
@@ -3878,6 +3903,8 @@ grow = [
   [118, "An iOS app can filter a file input without registering as a document opener and let a Swift provider read its selection for one cancellable operation."],
   [116, "A Contract resource can repeat a local query when inputs change or a page advances, discard stale replies and reject a provider that would repeat a write."],
   [206, "The optional audio provider lets apps schedule overlapping samples on one playback clock and read the current take on standalone iOS, Android and web."],
+  [59, "The generator writes the Windows interface of a module from the same declaration as the Linux one, and refuses what Windows cannot run yet."],
+  [151, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
 ]
 
 [[piece]]
@@ -4370,14 +4397,14 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1065
+ceiling = 1089
 
 [[piece]]
 path = "host/windows/app"
 check = "cargo test -p exact-windows-app --features script"
 seeded = "cargo test -p exact-windows-app --features script seeded_"
 interface = "host/windows/app/src/lib.rs"
-ceiling = 445
+ceiling = 555
 
 [[piece]]
 path = "host/windows/raster"
@@ -4551,6 +4578,7 @@ grow = [
   [17, "The plan runner checks a plan, and a field's label, length limit and first value, without opening a window. A web picture that finishes loading wakes the window of an app without data requests."],
   [4, "Leave hidden text out of names and button captions. On Windows, a list row takes its name from the text inside it when it has no label."],
   [7, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
+  [10, "The Windows host passes an app's calls to native modules, and cancels one that the page no longer waits for."],
 ]
 
 [[piece]]
@@ -4854,6 +4882,7 @@ grow = [
   [1, "An app with a `live` source is admitted with the decoder that reads it."],
   [198, "Linux apps with the delivery grant can post, replace and withdraw session reminders through the desktop portal while other apps keep their existing presenter and dependencies."],
   [74, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
+  [29, "Linux and Windows run an app's native modules with the same code, and a call that its own action cancels never starts."],
 ]
 
 [[piece]]
@@ -5372,6 +5401,10 @@ grow = [
   [54, "An anchored popover can open beside a word and keep its full width when the available space changes."],
   [9, "Clip macOS box shadows at the border and drop them downward. An outer shadow with a positive vertical offset rose above its box, and a negative spread left a faint shape inside a translucent box."],
   [104, "Mac apps can keep their opening colors and window buttons in place across navigation and reopening, register fallback preferences before launch and give a pending save time to finish after quit approval."],
+  [23, "Let a macOS text area's handler own Return and the suggestion keys. AppKit could insert a line or move the focus before a worker answered a key."],
+  [168, "Follows the texts of live regions through dialogs and covered pages, asks VoiceOver to speak what changed, and reports whether VoiceOver runs."],
+  [13, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
+  [9, "A label on macOS wraps between words when its column gives it the narrowest width, instead of breaking inside them."],
 ]
 
 [[piece]]

@@ -281,7 +281,7 @@ for (const mode of ['release', 'development']) {
         const {src} = activationScript(html);
         const script = src ? readFileSync(join(dir, src), 'utf8') : html;
         if (kind === 'startup') expect(script).toContain('function startupBoundary(');
-        const [prefix] = script.match(/exact:persist:v1:\w+:/);
+        const [prefix] = script.match(/exact:persist:v1:[^:]+:/);
         await page.evaluate(key => localStorage.setItem(key, 'true'), prefix + 'ready');
       }
       if (kind === 'coldProp') {

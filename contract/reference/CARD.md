@@ -8,6 +8,7 @@
 functions: call -> result
 xs.at(i) -> T?  (-1 is last)
 back(router) -> Router
+calendarAdd(day, n, "days"|"months"|"years") -> string?  (YYYY-MM-DD)
 calendarDiff(from, to, "years"|"months"|"days") -> number?  (YYYY-MM-DD)
 ceil(n) -> number
 xs.concat(ys) -> T[]

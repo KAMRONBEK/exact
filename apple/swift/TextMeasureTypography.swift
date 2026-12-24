@@ -135,7 +135,7 @@ final class TextMeasurementResources {
     }
     let prewrap = p.whitespace == SceneKernelWhiteSpace.prewrap.rawValue
     let final = prewrap ? prewrappedLayout(paragraph) : paragraph
-    let width = fittingWidth(width, final, p.wrap, self)
+    let width = fittingWidth(width, final, p.wrap, &breaks)
     if useBounds {
       let box = CGSize(
         width: width.isFinite ? CGFloat(width) : .greatestFiniteMagnitude,
@@ -149,7 +149,8 @@ final class TextMeasurementResources {
       let mh = fittedHeight(h)
       // TextKit keeps the inline advance of preserved editor lines between physical pixels.
       return ExactSceneMetrics(
-        width: minimum || prewrap ? layoutAdvance(m.width) : Float(ceil(m.width)), height: mh,
+        width: minimum ? width : prewrap ? layoutAdvance(m.width) : Float(ceil(m.width)),
+        height: mh,
         baseline: clampBaseline(baseline, height: mh))
     }
     let label = configured ?? TypographyLabel()
@@ -163,7 +164,7 @@ final class TextMeasurementResources {
     label.attributedText = nil
     let mh = Float(measured.height)
     return ExactSceneMetrics(
-      width: Float(ceil(measured.width)), height: mh,
+      width: ceil(minimum ? width : Float(measured.width)), height: mh,
       baseline: clampBaseline(baseline, height: mh))
   }
 }

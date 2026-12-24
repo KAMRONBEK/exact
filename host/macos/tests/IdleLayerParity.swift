@@ -44,6 +44,7 @@ struct ExactSceneMeasureParagraph {
   var strut = ExactSceneMeasureStrut()
   var whitespace: UInt32 = 0
   var clamp: UInt32 = 0
+  var wrap: UInt32 = 0
 }
 
 struct ExactSceneClipRect {

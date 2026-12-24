@@ -21,17 +21,41 @@ fn press_records_require_four_modifier_bits_and_a_positive_click_count() {
 #[test]
 #[cfg(exact_host_appkit)]
 fn pointer_records_refuse_invalid_edges_and_coordinates() {
-    use NativeEvent::{PointerDown, PointerMove, PointerUp};
+    use NativeEvent::{Contextmenu, PointerDown, PointerMove, PointerUp};
     for (kind, payload) in [
         (PointerDown, "3,4,5,6,0,0,0"),
         (PointerUp, "3,4,5,6,0,1,0"),
         (PointerMove, "NaN,4,5,6,0,1,0"),
         (PointerMove, "3,4,5,6,1.5,1,0"),
         (PointerMove, "3,4,5,6,0,1,16"),
+        (PointerMove, "3,4,5,6,0,2,0"),
+        (Contextmenu, "3,4,5,6,0,0,0"),
+        (Contextmenu, "3,4,5,6"),
     ] {
         assert!(parse_core_gesture_commit(kind, payload).is_none());
     }
     assert!(parse_core_gesture_commit(PointerMove, "-120,4,5,6,0.5,1,3").is_some());
+    let click = |button, buttons, flags| {
+        super::super::pointer_record(
+            "mouse",
+            [3., 4.],
+            [5., 6.],
+            button,
+            buttons,
+            0.,
+            flags,
+            None,
+        )
+    };
+    for (payload, record) in [
+        ("3,4,5,6,0,2,1", click(2., 2., 1)),
+        ("3,4,5,6,0,1,2", click(0., 1., 2)),
+    ] {
+        assert_eq!(
+            parse_core_gesture_commit(Contextmenu, payload),
+            Some(vec![record])
+        );
+    }
 }
 
 #[test]

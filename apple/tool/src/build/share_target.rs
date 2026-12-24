@@ -96,23 +96,17 @@ pub(super) fn info(target: &Value, opts: &PlistOptions, app: &Entitlements) -> V
         rule["NSExtensionActivationSupportsWebURLWithMaxCount"] = 1.into();
         rule["NSExtensionActivationSupportsWebPageWithMaxCount"] = 1.into();
     }
-    let mut info = json!({
-        "CFBundleIdentifier": format!("{}.share", opts.bundle_id),
-        "CFBundleName": "ExactShare",
-        "CFBundleDisplayName": opts.display_name.as_ref().unwrap_or(&opts.bundle_name),
-        "CFBundlePackageType": "XPC!",
-        "CFBundleExecutable": "ExactShare",
-        "CFBundleShortVersionString": opts.short_version,
-        "CFBundleVersion": opts.build_version,
-        "MinimumOSVersion": opts.minimum_os,
-        "UIDeviceFamily": opts.device_family,
-        "ExactShareGroup": app.application_groups[0],
-        "NSExtension": {
+    let mut info = publication::extension_info(
+        opts,
+        "ExactShare",
+        "share",
+        json!({
             "NSExtensionPointIdentifier": "com.apple.share-services",
             "NSExtensionPrincipalClass": "ExactShare.Controller",
             "NSExtensionAttributes": {"NSExtensionActivationRule": rule}
-        }
-    });
+        }),
+    );
+    info["ExactShareGroup"] = json!(app.application_groups[0]);
     if !parts.is_empty() {
         info["ExactShareParts"] = json!(parts);
         info["NSExtension"]["NSExtensionAttributes"]["NSExtensionJavaScriptPreprocessingFile"] =
@@ -127,15 +121,8 @@ pub(super) fn package(
     app: &Entitlements,
 ) -> Result<()> {
     let bundle = ctx.bundle.join(EXTENSION);
-    fs::create_dir_all(&bundle)?;
     let target = &ctx.manifest.json["share_target"];
-    let info = info(target, opts, app);
-    let plist = bundle.join("Info.plist");
-    fs::write(&plist, serde_json::to_vec(&info).unwrap())?;
-    run(
-        "/usr/bin/plutil",
-        &strings(&["-convert", "binary1", &plist.display().to_string()]),
-    )?;
+    publication::prepare_extension(&bundle, &info(target, opts, app))?;
     let mut args = swift_link::optimized_module("ExactShare", "5", ctx.sdk, ctx.triple);
     source_paths(&mut args, ctx.swift_cache_root, ctx.sdk);
     args.extend(strings(&[
@@ -166,28 +153,5 @@ pub(super) fn package(
     let sections = swift_link::entitle_simulator(&mut args, &bundle, simulator, &extension)?;
     run_swift(&args, ctx.swift_cache_root)?;
     sections.remove()?;
-    run(
-        "xcrun",
-        &strings(&["strip", &executable.display().to_string()]),
-    )?;
-    if simulator {
-        publication::sign_simulator(&bundle)?;
-    }
-    Ok(())
-}
-
-pub(super) fn signing_inputs(
-    out: &Path,
-    app: &Entitlements,
-) -> Result<BTreeMap<PathBuf, Entitlements>> {
-    let mut extensions = BTreeMap::new();
-    let file = out.join("share-entitlements.plist");
-    if !app.application_groups.is_empty() {
-        let extension = app.share_extension();
-        fs::write(file, extension.plist(false))?;
-        extensions.insert(EXTENSION.into(), extension);
-    } else if file.try_exists()? {
-        fs::remove_file(file)?;
-    }
-    Ok(extensions)
+    publication::finish_extension(&bundle, &executable, simulator)
 }

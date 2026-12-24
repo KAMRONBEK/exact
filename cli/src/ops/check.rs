@@ -11,7 +11,7 @@ use std::path::Path;
 
 use super::check_admit::{self as admit, rel_display};
 #[path = "check_overlays.rs"]
-mod overlays;
+pub(super) mod overlays;
 
 const CANVAS_ROTATION: &str =
     "On a view, text, image or button with no children, rotate around the z axis. Supply a finite number of degrees as in rotate=(distance * 5), choose between literal angles or omit rotate.";
@@ -33,7 +33,10 @@ fn check_standalone(
     map: &contract::SourceMap,
 ) -> Result<Option<Diagnostic>, String> {
     let Some((manifest, _)) = map.admitted_manifest().filter(|(m, _)| {
-        m.data_actor().is_some() || m.frame_health_core() || m.json.get("share_target").is_some()
+        m.json.get("controls").is_some()
+            || m.data_actor().is_some()
+            || m.frame_health_core()
+            || m.json.get("share_target").is_some()
     }) else {
         return Ok(None);
     };
@@ -46,6 +49,12 @@ fn check_standalone(
         && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
     let release = flag("release");
     let direct = direct_profile(request);
+    if manifest.json.get("controls").is_some()
+        && host != "preview"
+        && (host != "ios" || !standalone || !direct || release || arg("sign-identity").is_some())
+    {
+        return Err("Remove controls for this host or profile. Use a standalone iOS development build from source with the direct profile and --sdk simulator or --sdk device --unsigned.".into());
+    }
     if manifest.json.get("share_target").is_some() && !matches!(host, "web" | "preview") {
         if host != "ios" {
             return Err("Remove share_target for this host. Only the web and standalone iOS apps receive shares.".into());
@@ -167,7 +176,7 @@ pub fn run(request: &Request) -> Outcome {
             return out;
         }
     }
-    check_source(request, target, request.flag("stdin"), overlays).0
+    check_source(request, target, request.flag("stdin"), overlays.as_mut()).0
 }
 
 /// Each target can select different imports and providers. Read the editor
@@ -182,7 +191,11 @@ pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option
         .into_iter()
         .filter(|&host| manifest.json["host"][host].is_object())
         .collect::<Vec<_>>();
-    if hosts.is_empty() && (manifest.data_actor().is_some() || manifest.frame_health_core()) {
+    if hosts.is_empty()
+        && (manifest.data_actor().is_some()
+            || manifest.frame_health_core()
+            || manifest.json.get("controls").is_some())
+    {
         hosts.push("ios");
     }
     if hosts.is_empty() {
@@ -196,16 +209,23 @@ pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option
         let mut check = request.clone();
         check.verb = "check";
         check.host = host;
-        let overlay = buffer.as_ref().map(|text| {
+        let mut overlay = buffer.as_ref().map(|text| {
             let mut session = contract::CompileSession::new();
             session.set_contract_overlay(&path, text.as_str());
             session
         });
-        check_source(&check, target, false, overlay).0
+        check_source(&check, target, false, overlay.as_mut()).0
     };
+    Some(for_hosts(&hosts, run))
+}
+
+pub(super) fn for_hosts(
+    hosts: &[&'static str],
+    mut run: impl FnMut(Option<&'static str>) -> Outcome,
+) -> Outcome {
     let mut out = run(None);
     let common = out.findings.len();
-    for host in hosts {
+    for &host in hosts {
         for mut d in run(Some(host)).findings {
             if !out.findings[..common].contains(&d) {
                 d.message = format!("[{host}] {}", d.message);
@@ -225,7 +245,7 @@ pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option
         out.result["errors"] = json!(errors);
         out.result["ok"] = json!(errors == 0);
     }
-    Some(out)
+    out
 }
 
 /// Apple development packs and Android host packs can bypass source admission.
@@ -240,7 +260,7 @@ pub(super) fn browser_refusal(
     let target = "app.contract";
     let path = request.cwd.join(target);
     let mut report = contract::check_path(&path);
-    let (checked, _) = check_report(request, target, path, Default::default(), &mut report);
+    let (checked, _) = check_report(request, target, path, &mut Default::default(), &mut report);
     // Target compilation also checks for unused packages. Only a target refusal
     // takes precedence over a missing host or signing prerequisite.
     let apple_plan = request.host != Some("android") && request.flag("plan");
@@ -307,11 +327,12 @@ pub(super) fn check_source(
     request: &Request,
     target: &str,
     stdin: bool,
-    overlays: Option<contract::CompileSession>,
+    overlays: Option<&mut contract::CompileSession>,
 ) -> (Outcome, Option<Diagnostic>) {
     let path = request.cwd.join(target);
     let read_stdin = stdin && overlays.is_none();
-    let mut session = overlays.unwrap_or_default();
+    let mut empty = contract::CompileSession::new();
+    let session = overlays.unwrap_or(&mut empty);
     let source = if read_stdin {
         match check_stdin() {
             Ok(s) => Some(s),
@@ -335,7 +356,7 @@ fn check_report(
     request: &Request,
     target: &str,
     path: std::path::PathBuf,
-    mut session: contract::CompileSession,
+    session: &mut contract::CompileSession,
     report: &mut contract::CheckReport,
 ) -> (Outcome, Option<Diagnostic>) {
     let mut tools = None;
@@ -373,7 +394,7 @@ fn check_report(
         // Admission needs the same entry the editor checked, even before the first save.
         session.set_contract_overlay(&path, report.files[&report.file].as_str());
         if host == "web" {
-            target_findings = exact_static_web::check_session(&path, &mut session);
+            target_findings = exact_static_web::check_session(&path, session);
             if !report.ok && target_findings.iter().any(is_error) {
                 report.diagnostics.retain(|d| d.error.is_warning());
             }
@@ -921,7 +942,7 @@ fn check_report(
 }
 
 /// Maximum bytes accepted from `stdin` for `exact check --stdin` (16 MiB).
-const MAX_CHECK_STDIN_BYTES: usize = 16 * 1024 * 1024;
+pub(super) const MAX_CHECK_STDIN_BYTES: usize = 16 * 1024 * 1024;
 
 // An app can include hostless tests. Only check the selected test file
 // or a case that explicitly asks for this host.

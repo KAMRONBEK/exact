@@ -397,7 +397,8 @@ export function declaredSplitTests({ test, afterAll }) {
     assert.deepEqual(errors, []);
     const field = page.getByLabel('Search');
     assert.ok(await field.isVisible(), 'the tab switch reaches the form');
-    assert.ok(await field.evaluate(input => input.form.style === input));
+    assert.equal(await field.getAttribute('id'), 'style@field');
+    assert.ok(await field.evaluate(input => input.form.style instanceof CSSStyleDeclaration));
     await field.fill('draft');
     await press(page, 'One');
     await frames(page);

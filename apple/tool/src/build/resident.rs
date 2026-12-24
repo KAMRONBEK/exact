@@ -234,6 +234,8 @@ fn copy_entries(from: &Path, to: &Path, skip_exact: bool) -> Result<()> {
 
 pub(super) fn admit_manifest(app: &Path) -> Result<contract::Manifest> {
     let manifest = contract::Manifest::read(app)?;
+    reject_if!(manifest.json.get("controls").is_some() =>
+        Failure::check("The resident host cannot embed controls. Run `exact build ios --sdk simulator` for a standalone app."));
     reject_if!(exact_module_schema::local::requests_background_audio(&manifest.json) =>
         "The resident host cannot provide audio in host.ios.backgroundModes. Build a standalone app with a local/ audio provider or remove the mode.".into());
     reject_if!(manifest.json.get("share_target").is_some() =>

@@ -4,6 +4,8 @@ import ExactModules
 @_spi(Recorder) extension ExactMediaSession: ExactTemporaryFiles {}
 
 class RecordingProvider: ExactModule {
+  func onControlStart(_ observe: @escaping () -> Void) {}
+
   let session = ExactMediaSession()
   var sessionId: UInt64?
   var starting: Task<Void, Error>?

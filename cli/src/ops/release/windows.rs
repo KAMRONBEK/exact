@@ -41,7 +41,7 @@ pub(super) fn input(root: &Path, app: &Path) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("app.contract:{e}"))
 }
 
-fn cargo_path() -> Option<PathBuf> {
+pub(crate) fn cargo_path() -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     let name = format!("cargo{}", std::env::consts::EXE_SUFFIX);
     std::env::split_paths(&path)

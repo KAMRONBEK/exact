@@ -158,6 +158,16 @@ extension MultilineLineHeightMain {
     check(
       single.height == Float(control) && control < line,
       "input measured \(single.height), its control \(control)")
+
+    let worker = WorkerCoreTextMeasurer()
+    let faults =
+      narrowestWidthFaults("main thread") { runs, p, bytes, offer in
+        var (p, out) = (p, ExactSceneMetrics())
+        measureStyledText(
+          runs.baseAddress, runs.count, &p, bytes.baseAddress, bytes.count, offer, &out)
+        return out
+      } + narrowestWidthFaults("off-main", worker.measure)
+    check(faults.isEmpty, faults.joined(separator: "\n"))
     print("LINE_GAP_PASSED")
     exit(0)
   }

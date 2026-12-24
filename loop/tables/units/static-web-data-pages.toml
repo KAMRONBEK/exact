@@ -30,6 +30,7 @@ paths = [
   "plan/tables/format.json",
   "plan/tests/support/digests.rs",
   "semantics/corpus/timers/reconnect.contract",
+  "semantics/corpus/text/calendar-add.contract",
   "semantics/corpus/views/labelled-controls.contract",
 ]
 

@@ -3,54 +3,7 @@ use super::*;
 use crate::local::{linux_access, LinuxAccess};
 use crate::{ViewDecl, ViewReplayPolicy};
 
-pub(super) fn results(schema: &ModuleSchema, out: &mut String) -> Result<(), String> {
-    let mut emitted = BTreeSet::new();
-    for op in &schema.operations {
-        let TypeRef::Named { name } = &op.result else {
-            continue;
-        };
-        if !emitted.insert(name) {
-            continue;
-        }
-        let shape = schema
-            .shapes
-            .iter()
-            .find(|s| s.name == *name)
-            .ok_or_else(|| format!("unsupported Linux result {name}"))?;
-        let ty = rust(name);
-        writeln!(
-            out,
-            "impl From<{ty}> for Json {{ fn from(reply: {ty}) -> Self {{"
-        )
-        .unwrap();
-        out.push_str("let mut record = Json::Object(Default::default());\n");
-        for f in &shape.fields {
-            if f.optional
-                || !matches!(
-                    f.ty,
-                    TypeRef::Bool
-                        | TypeRef::Id { .. }
-                        | TypeRef::String { .. }
-                        | TypeRef::Float { .. }
-                )
-            {
-                return Err(format!(
-                    "unsupported Linux result field {name}.{} for {}. Use required bool, number, string or Id<T> fields",
-                    f.name, op.name
-                ));
-            }
-            writeln!(
-                out,
-                "record[{:?}] = Json::from(reply.{});",
-                f.name,
-                snake_ident(&f.name)
-            )
-            .unwrap();
-        }
-        out.push_str("record\n} }\n");
-    }
-    Ok(())
-}
+const HOST: &str = "Linux";
 
 #[derive(Default)]
 struct Commands {
@@ -91,7 +44,7 @@ fn commands(view: &ViewDecl) -> Result<Commands, String> {
             cmd.args.len()
         )
         .unwrap();
-        arguments_into(&mut cases, &cmd.name, &cmd.args)?;
+        service::fields(HOST, &mut cases, &cmd.name, &cmd.args)?;
         cases.push_str("},\n");
     }
     Ok(Commands {
@@ -228,32 +181,18 @@ pub(super) fn operations(schema: &ModuleSchema, out: &mut String) -> Result<(), 
         .operations
         .iter()
         .partition(|op| op.affinity == ExecutionAffinity::Pool);
-    if pool.is_empty() {
-        out.push_str("#[derive(Default)] pub(super) struct Provider;\n");
-    } else {
-        out.push_str("pub(super) use super::implementation::Provider;\n");
-    }
-    out.push_str("pub trait Operations: Send {\n");
-    for op in &pool {
-        signature(out, op, None)?;
-    }
-    out.push_str("}\nimpl Service for Provider {\nfn invoke(&mut self, context:&Context, method:&str, fields:&Fields) -> Result<Json,String> {\nmatch method {\n");
-    for op in pool {
-        arguments(out, op)?;
-        writeln!(out,"}}; args.validate()?; let result = Operations::{}(self,context,args)?; Ok(Json::from(result)) }}",snake_ident(&op.name)).unwrap();
-    }
-    out.push_str("_=>Err(\"unknown Linux module method\".into()),\n}\n}\n}\n");
+    service::operations(HOST, &pool, out)?;
     let presenter = if main.is_empty() {
         "None"
     } else {
         writeln!(out, "pub use exact_linux::desktop::editor::{effect};").unwrap();
         out.push_str("\nuse super::implementation::Presenter;\npub trait Presentations {\n");
         for op in &main {
-            signature(out, op, Some(access))?;
+            signature(out, op, access)?;
         }
         out.push_str("}\nfn present(session:&str,method:&str,fields:&Fields) -> Result<exact_linux::desktop::editor::Action,String> {\nmatch method {\n");
         for op in main {
-            arguments(out, op)?;
+            service::arguments(HOST, out, op)?;
             writeln!(
                 out,
                 "}}; args.validate()?; Presenter::{}(session,args).map({effect}::encode) }}",
@@ -268,87 +207,19 @@ pub(super) fn operations(schema: &ModuleSchema, out: &mut String) -> Result<(), 
     Ok(())
 }
 
-fn signature(
-    out: &mut String,
-    op: &OperationDecl,
-    present: Option<LinuxAccess>,
-) -> Result<(), String> {
-    if !op.grants.is_empty()
-        || !matches!(
-            op.result,
-            TypeRef::Bool
-                | TypeRef::Id { .. }
-                | TypeRef::String { .. }
-                | TypeRef::Float { .. }
-                | TypeRef::Unit
-                | TypeRef::Named { .. }
-        )
-    {
-        return Err(format!(
-            "unsupported Linux operation {}. Return a scalar or a record of required scalar fields and reserve grants for present",
-            op.name
-        ));
-    }
-    let mut result = rust_type(&op.result, false);
-    let params = if let Some(access) = present {
-        result = match access {
-            LinuxAccess::Plain => format!("Editor<{result}>"),
-            LinuxAccess::ClipboardWrite => "WriteText".into(),
-            LinuxAccess::Camera => format!("RequestCamera<{result}>"),
-        };
-        "session: &str"
-    } else {
-        "&mut self, context: &Context"
+fn signature(out: &mut String, op: &OperationDecl, access: LinuxAccess) -> Result<(), String> {
+    let result = service::result(HOST, op)?;
+    let result = match access {
+        LinuxAccess::Plain => format!("Editor<{result}>"),
+        LinuxAccess::ClipboardWrite => "WriteText".into(),
+        LinuxAccess::Camera => format!("RequestCamera<{result}>"),
     };
     writeln!(
         out,
-        "fn {}({params}, args: {}) -> Result<{result}, String>;",
+        "fn {}(session: &str, args: {}) -> Result<{result}, String>;",
         snake_ident(&op.name),
         rust_args(&op.name)
     )
     .unwrap();
-    Ok(())
-}
-
-fn arguments(out: &mut String, op: &OperationDecl) -> Result<(), String> {
-    writeln!(
-        out,
-        "{:?} => {{ let args = {} {{",
-        op.name,
-        rust_args(&op.name)
-    )
-    .unwrap();
-    arguments_into(out, &op.name, &op.args)
-}
-
-fn arguments_into(out: &mut String, operation: &str, args: &[FieldDecl]) -> Result<(), String> {
-    for field in args {
-        let read = match field.ty {
-            TypeRef::Bool => "as_bool()",
-            TypeRef::Float { .. } => "as_f64()",
-            TypeRef::Id { .. } | TypeRef::String { .. } => "as_str().map(str::to_owned)",
-            _ => {
-                return Err(format!(
-                    "unsupported Linux argument {}.{}. Use bool, number, string or Id<T>",
-                    operation, field.name
-                ))
-            }
-        };
-        if field.optional {
-            return Err(format!(
-                "optional Linux argument {}.{} is unsupported. Make it required",
-                operation, field.name
-            ));
-        }
-        writeln!(
-            out,
-            "{}: fields.get({:?}).and_then(|v|v.{}).ok_or(\"invalid module field\")?,",
-            snake_ident(&field.name),
-            field.name,
-            read
-        )
-        .unwrap();
-    }
-
     Ok(())
 }

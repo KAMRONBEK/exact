@@ -253,7 +253,7 @@ fn lower_style(node: &StyleNodeRef<'_>, env: &Env, calc: &mut el::CalcTable) -> 
         .preferred()
         .filter(|r| r.is_finite() && *r > 0.0)
         .map(|r| el::AspectRatio::new(r, 1.0));
-    BoxStyle {
+    let mut out = BoxStyle {
         display,
         position,
         contains_fixed: exact_core_plan::FIXED_EFFECTS.iter().any(|&id| {
@@ -365,7 +365,13 @@ fn lower_style(node: &StyleNodeRef<'_>, env: &Env, calc: &mut el::CalcTable) -> 
         },
         leaf_sizing,
         ..Default::default()
+    };
+    if node.node_type == NodeType::Text
+        && s.writing_mode == exact_kernel_style::WritingMode::VerticalRl
+    {
+        out.set_vertical_text();
     }
+    out
 }
 
 fn collect_text_runs(tree: &StyleTree, id: u32, out: &mut String) {

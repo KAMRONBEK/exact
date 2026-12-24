@@ -253,6 +253,19 @@ fn a_field_s_number_an_age_and_an_iso_day() {
             .contains(r#"one of `"years"`, `"months"`, `"days"`"#),
         "{e}"
     );
+    let e = contract::compile(
+        r#"component App:
+  view:
+    text (calendarAdd("2027-01-01", -1, "weeks") ?? "")
+"#,
+    )
+    .unwrap_err();
+    assert_eq!(e.id, "type-format-style", "{e}");
+    assert!(
+        e.message
+            .contains(r#"one of `"days"`, `"months"`, `"years"`"#),
+        "{e}"
+    );
     let e =
         contract::compile("component A\n  view\n    text round(\"2\").toString()\n").unwrap_err();
     assert_eq!(e.id, "type-argument", "{e}");

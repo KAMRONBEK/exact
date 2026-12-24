@@ -1398,7 +1398,9 @@ pub(crate) fn open_host(
         } else {
             return Err(internal("no requests"));
         };
-        exact_session_host::stage::write(dir, "first scene").map_err(|e| internal(&e))?;
+        if !first_live {
+            exact_session_host::stage::write(dir, "first scene").map_err(|e| internal(&e))?;
+        }
         let open = if live { Record::OpenLive } else { Record::Open };
         match on(open(url))? {
             Hosted::Opened(Ok(_)) => {}
@@ -1421,6 +1423,10 @@ pub(crate) fn open_host(
         };
         Ok((url, released, cancelled))
     })();
+    if first_live && result.is_err() && hosts.live(host) {
+        // A later open must not inherit the live clock of an open that failed.
+        hosts.end_host(host);
+    }
     let checkpoint = hosts.checkpoint(host);
     let done = match result {
         Ok((url, released, cancelled)) => settled_at(checkpoint, url, released, cancelled),

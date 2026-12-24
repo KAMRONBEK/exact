@@ -55,6 +55,11 @@ int32_t exact_sdui_widget_take_event(ExactSduiHost *host, uint32_t arena_id, uin
 int32_t exact_sdui_widget_lower_chart(ExactSduiHost *host, uint32_t arena_id, uint32_t chart_idx,
                                       float viewport_w, float viewport_h, uint8_t *out_ptr,
                                       size_t out_cap, size_t *out_len);
+/* Little-endian uint32_t vector length, vector bytes, then UTF-8 rows in series order
+ * x|y|series index|point index|label|source x|source y. */
+int32_t exact_sdui_widget_lower_chart_scene(ExactSduiHost *host, uint32_t arena_id,
+                                            uint32_t chart_idx, float viewport_w, float viewport_h,
+                                            uint8_t *out_ptr, size_t out_cap, size_t *out_len);
 
 int32_t exact_sdui_deliver_x3rs_frame(ExactSduiHost *host, uint32_t arena_id, uint64_t stream_id,
                                       const uint8_t *frame_ptr, size_t frame_len);

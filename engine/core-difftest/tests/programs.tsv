@@ -23,7 +23,7 @@ corpus/resources	14	0	2	0	0
 corpus/routes	22	0	3	2	5
 corpus/rows	16	0	2	0	0
 corpus/shell	2	0	2	0	0
-corpus/text	35	0	0	0	0
+corpus/text	36	0	0	0	0
 corpus/timers	29	0	0	1	8
 corpus/trace	4	0	0	0	0
 corpus/typescript	192	0	14	0	0
@@ -36,7 +36,7 @@ generated/actions	16	0	0	0	0
 generated/state	32	0	0	0	0
 operators	51	0	0	0	0
 regions	4	0	0	0	0
-roster	51	0	2	0	1
+roster	52	0	2	0	1
 row-slots	224	0	0	0	0
 style-turns	2	0	0	0	0
 turns	2	0	0	0	0
@@ -409,6 +409,7 @@ case	corpus/shell	"corpus/shell/assigned-send.contract: an assignment supersedes
 case	corpus/shell	"corpus/shell/boot-answer.contract: a synchronous source supplies the boot observation"	equal
 case	corpus/shell	"corpus/shell/queue.contract: queued sends wait for their own commit"	equal
 case	corpus/shell	"corpus/shell/refused-answer.contract: an answer that creates an invalid row key is refused and the app goes on"	differs	line 13: core Some("outcome ok"), reference Some("outcome refused")
+case	corpus/text	"corpus/text/calendar-add.contract: step day keys"	equal
 case	corpus/text	"corpus/text/calendar-diff.contract: values"	equal
 case	corpus/text	"corpus/text/combining.contract: combining"	equal
 case	corpus/text	"corpus/text/compare.contract: initial"	equal
@@ -1102,6 +1103,7 @@ case	roster	"map"	equal
 case	roster	"filter"	equal
 case	roster	"formatDate"	equal
 case	roster	"formatNumber"	equal
+case	roster	"calendarAdd"	equal
 case	roster	"calendarDiff"	equal
 case	roster	"formatDecimal"	equal
 case	roster	"formatDay"	equal

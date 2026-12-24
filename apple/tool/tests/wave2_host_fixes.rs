@@ -518,7 +518,11 @@ struct TextMeasureMain {
 
 #[test]
 fn text_measurement_resolves_family_stretch_optical_variations_and_features() {
-    let tm_src = fs::read_to_string(repo_root().join("apple/swift/TextMeasurement.swift")).unwrap();
+    let tm_src = ["TextMeasurement", "FittingWidth"]
+        .map(|name| {
+            fs::read_to_string(repo_root().join(format!("apple/swift/{name}.swift"))).unwrap()
+        })
+        .join("\n");
     let tmt_src =
         fs::read_to_string(repo_root().join("apple/swift/TextMeasureTypography.swift")).unwrap();
     let typo_src = fs::read_to_string(repo_root().join("apple/swift/Typography.swift")).unwrap();
@@ -597,42 +601,7 @@ fn text_measurement_resolves_family_stretch_optical_variations_and_features() {
     fs::write(&tml_path, &tml_src).unwrap();
     fs::write(
         &label_harness_path,
-        r#"
-import CoreText
-import UIKit
-struct ExactSceneMetrics { var width: Float = 0; var height: Float = 0; var baseline: Float = 0 }
-struct ExactSceneResolvedStyle {
-  var size: Float = 17; var weight: UInt32 = 400; var slant: UInt32 = 0
-  var stretch: Float = 100; var optical: UInt32 = 0; var family: UInt32 = 0
-  var line_height_set: UInt32 = 0; var line_height: Float = 0; var spacing: Float = 0
-  var numeric: UInt32 = 0; var ligatures: UInt32 = 0; var bold: UInt32 = 0
-  var variations_offset: UInt32 = 0; var variations_count: UInt32 = 0
-  var features_offset: UInt32 = 0; var features_count: UInt32 = 0
-}
-struct ExactSceneMeasureRun { var style = ExactSceneResolvedStyle(); var text_offset: UInt32 = 0; var text_count: UInt32 = 0 }
-struct ExactSceneMeasureParagraph {
-  var strut = ExactSceneResolvedStyle(); var markup: UInt32 = 0; var direction: UInt32 = 0
-  var alignment: UInt32 = 0; var clamp: UInt32 = 0; var overflow: UInt32 = 0; var wrap: UInt32 = 0
-  var whitespace: UInt32 = 0; var wrap_style: UInt32 = 0; var indent: Float = 0
-  var hyphens: UInt32 = 0; var trim: UInt32 = 0; var edge: UInt32 = 0
-}
-enum SceneKernelDirection: UInt32 { case ltr = 0, rtl = 1 }
-enum SceneKernelFontStyle: UInt32 { case normal = 0, italic = 1 }
-enum SceneTable { case textstyle }
-struct ExactSceneTextStyle { var weight: UInt32 = 0; var alignment: UInt32 = 0 }
-final class Snapshot {
-  func row<T>(_ id: UInt32, _ table: SceneTable) -> T? { nil }
-  func text(_ id: UInt32) -> String { "" }
-}
-final class SessionView: UIView {
-  var snapshot: Snapshot? = Snapshot()
-  func platformFont(_ id: UInt32) -> UIFont { .systemFont(ofSize: 17) }
-}
-func textAlignment(_ raw: UInt32) -> NSTextAlignment { .natural }
-func clampBaseline(_ baseline: CGFloat, height: Float) -> Float { Float(baseline) }
-func measureSingleLineCoreText(_ raw: UnsafeBufferPointer<UInt8>, _ font: UIFont, _ width: Float) -> ExactSceneMetrics? { nil }
-@main struct LabelMain { static func main() {} }
-"#,
+        include_str!("typography/LabelWidths.swift"),
     )
     .unwrap();
     compile_swift(
@@ -640,6 +609,9 @@ func measureSingleLineCoreText(_ raw: UnsafeBufferPointer<UInt8>, _ font: UIFont
         &[],
         &label_bin,
     );
+    let widths = run_on_sim(&sim, &label_bin);
+    let widths = String::from_utf8_lossy(&widths.stdout);
+    assert!(widths.contains("LABEL_WIDTHS PASSED"), "{widths}");
 }
 
 #[test]

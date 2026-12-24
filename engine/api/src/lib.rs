@@ -1093,6 +1093,8 @@ pub struct WindowInsets {
     pub frames: Option<WindowFrames>,
     /// Geometry-only reports retain the last system scheme.
     pub system_dark: Option<bool>,
+    /// Whether a screen reader runs. `None` retains the last report.
+    pub screen_reader: Option<bool>,
 }
 
 /// A native host reports all four insets with the viewport before opening the

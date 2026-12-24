@@ -97,6 +97,27 @@ extension ExactMacAppDelegate {
         precondition(menus.activeContextMenu == nil && text("clicks") == String(clicks), name)
       }
     }
+    let area = host.views[find("area")!]!
+    let inner = reader("inner")
+    let corner = area.convert(NSPoint(x: 70, y: 20), to: nil)
+    let word = click(inner, 6).locationInWindow
+    func shown(_ n: CGFloat) -> String { n == n.rounded() ? "\(Int(n))" : "\(n)" }
+    for (view, place, control, button) in [
+      (inner.superview!, word, false, "2 2 true"), (inner.superview!, word, true, "0 1 false"),
+      (area, corner, false, "2 2 true"),
+    ] {
+      let points = [view.convert(place, from: nil), host.pointerRoot.convert(place, from: nil)]
+      let event = NSEvent.mouseEvent(
+        with: control ? .leftMouseDown : .rightMouseDown, location: place,
+        modifierFlags: control ? .control : .shift,
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+      window.sendEvent(event)
+      let expected = (points.flatMap { [shown($0.x), shown($0.y)] } + [button])
+        .joined(separator: " ")
+      until(expected) { text("record") == expected }
+    }
+    precondition(text("record")!.hasPrefix("70 20 "))
     print("Kept 本 through Save, dismissal and Copy. Checked native, cancelled and enclosing menus.")
   }
 }

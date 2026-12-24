@@ -54,6 +54,8 @@ pub(super) fn admit(
     let mut haptics = haptics::Patterns::default();
     let mut app_bytecode = None;
     let compiled = if reference {
+        reject_if!(manifest.json.get("controls").is_some() =>
+            Failure::check("Remove controls from the reference app or build a standalone app."));
         reject_if!(manifest.json.get("share_target").is_some() =>
             Failure::check("Remove share_target from the reference app or build a standalone app."));
         None
@@ -98,6 +100,7 @@ pub(super) fn admit(
             )
             .map_err(|why| Failure::finding(why, &fix))?;
         }
+        widgets::check(manifest, &compiled.0, standalone && development).map_err(Failure::check)?;
         if resident.is_none() && (!compile_only || manifest.json.get("share_target").is_some()) {
             publication::check_extensions(&manifest.json, &compiled.0, standalone)?;
         }

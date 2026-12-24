@@ -853,7 +853,7 @@ pub(crate) fn wire(
         }
     }
     if selection.focus {
-        script.push_str(&crate::focus::runtime(
+        let focus = crate::focus::runtime(
             development,
             selection.select_text,
             selection.reveal,
@@ -866,13 +866,17 @@ pub(crate) fn wire(
                 || selection.range
                 || selection.fields,
             plan.facts.mounted_refs,
-        )?);
+        )?;
+        script.push_str(&idref::field::read_authored(plan, &focus));
         if plan.facts.mounted_refs {
-            script.push_str(&crate::routes::select_template(
+            let references = crate::routes::select_template(
                 include_str!("mounted-references.js"),
                 "interest",
                 crate::tooltip::has_interest(plan),
-            ));
+            );
+            let names = idref::field::names(plan);
+            let references = crate::routes::select_template(&references, "form", names.is_some());
+            script.push_str(&references.replace("FIELD_NAMES", &names.unwrap_or_default()));
         }
         if selection.seek {
             script.push_str("const seekByKey=(()=>{");
@@ -904,7 +908,8 @@ pub(crate) fn wire(
             selection.request_fullscreen,
             include_str!("request-fullscreen.js"),
         );
-        script.push_if(selection.element_command, "function elementCommand([method,id,...args],key){focusById(id,key,node=>{if(method==='showPicker'){if(node.type==='file')node.value='';node.showPicker?.()}else if(method==='scrollBy'||node.selectionStart!=null)node[method](...args)})}");
+        let command = crate::page_scroll::select(plan, "page", "function elementCommand([method,id,...args],key){focusById(id,key,node=>{/*page{*/if(method==='scrollBy'&&node.matches('$page')&&node.getClientRects().length)node=window;/*}else{*//*}page*/if(method==='showPicker'){if(node.type==='file')node.value='';node.showPicker?.()}else if(method==='scrollBy'||node.selectionStart!=null)node[method](...args)})}");
+        script.push_if(selection.element_command, command.as_str());
     }
     if popovers
         && plan
@@ -931,7 +936,12 @@ pub(crate) fn wire(
         script.push_str(&format!("const hapticKinds={kinds};"));
         script.push_str(include_str!("haptic.js"));
     }
-    script.push_if(selection.blur, include_str!("blur-target.js"));
+    if selection.blur {
+        script.push_str(&idref::field::read_authored(
+            plan,
+            include_str!("blur-target.js"),
+        ));
+    }
     if command_queue || selection.queues_window(plan, data_module) {
         // The route splitter wraps a stable turn declaration to retry a missing view.
         if data_module {

@@ -2206,6 +2206,12 @@
       "params": ["string"],
       "returns": "string",
       "_comment": "@ref LLP 1263.003 D1: escape data for HTML text and quoted attribute values."
+    },
+    {
+      "name": "calendarAdd",
+      "params": ["string", "number", "\"days\" | \"months\" | \"years\""],
+      "returns": "option<string>",
+      "_comment": "Shift a Gregorian YYYY-MM-DD key by a signed whole count. Use the last day of the target month if it lacks the original day. Invalid dates, non-finite or fractional counts and results outside years 0000 through 9999 give none."
     }
   ],
   "_sources": "LLP 1027 D2: the data seam's signatures. One row per data-source name the app's `resource` and `send` declarations use, with the parameter types and the result type every use agrees on (the compiler refuses a disagreement by name). An executor that marshals by shape \u2014 the TypeScript module's \u2014 reads this table at bind; a Rust crate ignores it. formatVersion 3.",

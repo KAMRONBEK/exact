@@ -584,7 +584,7 @@ fn scoped_replay_journals_a_replacement_owner_with_a_reused_ticket() {
         .wake
         .clone()
         .unwrap();
-    running.hear("staged", &key);
+    running.hear("staged", &key, &mut []);
     let before = running.held["staged"].journal.len();
     assert!(matches!(
         record(&mut running, reply(2)).result,
@@ -595,6 +595,35 @@ fn scoped_replay_journals_a_replacement_owner_with_a_reused_ticket() {
         before + 1,
         "an accepted reply for the replacement owner must enter replay"
     );
+}
+
+#[test]
+fn a_live_notice_makes_its_waits_due_and_leaves_other_hosts_alone() {
+    let hosts = scoped(|host| host.work_on_wake = Some(request(1)));
+    let (owner, _inbox) = mpsc::channel();
+    let mut running = Running::new(hosts, Path::new("."), None, Some(owner));
+    record(&mut running, Record::Url);
+    let held = running.held.get_mut("staged").unwrap();
+    held.live = Some("staged".into());
+    let journal = held.journal.len();
+    let key = held.replay.as_ref().unwrap().wake.clone().unwrap();
+    let sent = running.sent;
+    let later = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let (tell, _answer) = mpsc::channel();
+    let mut waiting = [Waiting {
+        seq: 1,
+        host: Some("staged".into()),
+        next: later,
+        until: Until::Settled(1),
+        by: later,
+        once: false,
+        tell,
+    }];
+    running.hear("staged", &key, &mut waiting);
+    assert!(waiting[0].next < later);
+    // A counted record would make the waits on every other host read it again.
+    assert_eq!(running.sent, sent);
+    assert_eq!(running.held["staged"].journal.len(), journal);
 }
 
 fn wake_releases_work(history: u64, scan: bool) -> Result<(), String> {
@@ -630,7 +659,7 @@ fn wake_releases_work(history: u64, scan: bool) -> Result<(), String> {
     };
     let key = scope.wake.clone().unwrap();
     let start = std::time::Instant::now();
-    running.hear("staged", &key);
+    running.hear("staged", &key, &mut []);
     let scope = running.held["staged"].replay.as_ref().unwrap();
     let counts = (scope.release_probe.lookups, scope.release_probe.visits);
     eprintln!(

@@ -4,6 +4,7 @@ fn appending_tab_keys_does_not_double_a_large_document() {
     let mut html = vec![b'x'; size];
     let script = crate::tab_keys::Script {
         keys: Some(crate::tab_keys::Keys::Tabs),
+        press: false,
         menu: false,
         fieldset: false,
     };

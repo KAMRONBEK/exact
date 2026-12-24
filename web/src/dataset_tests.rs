@@ -11,6 +11,7 @@ impl Helper {
             Helper::Decimal => ("$decimal", r#"formatNumber(count, "decimal")"#),
             Helper::Styled => ("$styled", r#"formatNumber(count, "percent")"#),
             Helper::Range => ("$range", "range(count).length"),
+            Helper::CalendarAdd => ("$calendarAdd", r#"calendarAdd(slug, count, "days")"#),
             Helper::CalendarDiff => (
                 "$calendarDiff",
                 r#"calendarDiff(slug, "2026-01-01", "days")"#,
@@ -22,7 +23,8 @@ impl Helper {
             Helper::EscapeHtml => ("$escapeHtml", "escapeHtml(slug)"),
             Helper::Sort => ("$sort", "sortBy([count, 1], x => x).length"),
             Helper::Data => ("$dataValue", "slug"),
-            Helper::SelectIds
+            Helper::PressRole
+            | Helper::SelectIds
             | Helper::StringExtent
             | Helper::CheckedConcat
             | Helper::CheckedText

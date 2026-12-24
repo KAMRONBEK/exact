@@ -820,7 +820,7 @@ impl Pass<'_> {
             Frame | Measure | RangeFrame | QuerySelectorAll | ElementsFromPoint
             | ElementFromPoint => self.opaque(Input::Geometry),
             SharedFiles => self.opaque(Input::SharedFiles),
-            Map | Filter | CalendarDiff | ParseNumber => {
+            Map | Filter | CalendarDiff | CalendarAdd | ParseNumber => {
                 self.unknown_call(Form::Unknown, args, input)
             }
         };

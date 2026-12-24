@@ -168,6 +168,12 @@ fn logins<'a>(plan: &'a Plan) -> &'a Logins {
     })
 }
 
+/// Whether a generated form owns this field.
+pub(crate) fn owns(plan: &Plan, site: usize) -> bool {
+    let node = plan.node(NodesId(site as u32));
+    events::form(plan, &node) || logins(plan).fields.contains_key(&site)
+}
+
 pub(crate) fn parameters<'a>(plan: &'a Plan, def: u32) -> impl Iterator<Item = Role> + 'a {
     let params = &logins(plan).parameters;
     [Role::User, Role::Password]

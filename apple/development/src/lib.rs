@@ -22,6 +22,7 @@ struct Listener {
     ended: Vec<Ticket>,
     output: Vec<u8>,
     kept: bool,
+    live: bool,
     selections: Option<Vec<u8>>,
     #[cfg(test)]
     lookup_visits: usize,
@@ -184,17 +185,42 @@ impl Listener {
             v => Err(format!("target lookup: {v:?}; inspect the test id")),
         }
     }
-    fn act(&mut self, s: &mut Session, shown: Value, platform: bool) -> Result<Answered, String> {
+    /// Take the released work. The loader can deliver a cached response here.
+    fn take_work(&mut self, s: &mut Session) -> Result<(), String> {
         self.work.extend(s.engine()?.take_work());
         let cancelled = s.engine()?.take_cancelled();
         self.ended.extend(cancelled.iter().copied());
         self.cancelled.extend(cancelled);
+        Ok(())
+    }
+    fn act(&mut self, s: &mut Session, shown: Value, platform: bool) -> Result<Answered, String> {
         let record = self.record.take().ok_or("no record; begin one first")?;
+        // A live read answers at the revision on screen, before a cached response changes it.
+        let read_first = self.live && reads(&record);
+        if !read_first {
+            self.take_work(s)?;
+        }
+        let answer = self.answer(s, record, shown, platform);
+        if read_first {
+            self.take_work(s)?;
+        }
+        answer
+    }
+    fn answer(
+        &mut self,
+        s: &mut Session,
+        record: Record,
+        shown: Value,
+        platform: bool,
+    ) -> Result<Answered, String> {
         Ok(match record {
             Record::Build => {
                 return Err("the development host has no build record; ask its carrier".into())
             }
-            Record::OpenLive(url) => Answered::Opened(s.engine()?.open(&url).map_err(Into::into)),
+            Record::OpenLive(url) => {
+                self.live = true;
+                Answered::Opened(s.engine()?.open(&url).map_err(Into::into))
+            }
             Record::Open(url) => {
                 let loaded = s.engine()?;
                 // Replay starts at the Unix epoch in UTC, independent of device settings.
@@ -458,7 +484,7 @@ unsafe fn host_begin<const SKIP_DRAIN: bool>(
             }
         }
         let s = &mut *s;
-        let action = match &record {
+        let mut action = match &record {
             Record::OpenLive(_) => json!({"liveOpen":true}),
             Record::Press(id) => json!({"press":Listener::node(s,id.clone())?, "inputTarget":id}),
             Record::Type { test_id, text } => {
@@ -489,10 +515,34 @@ unsafe fn host_begin<const SKIP_DRAIN: bool>(
             }
             _ => json!({}),
         };
+        if reads(&record) {
+            action["reads"] = true.into();
+        }
         l.record = Some(record);
         Ok(action)
     })();
     l.output(result.unwrap_or_else(|e| json!({"error":e})), count)
+}
+/// Whether the answer observes the app without giving it an event.
+/// Requests and cancellations first take the released work, which can change the app.
+fn reads(record: &Record) -> bool {
+    !matches!(
+        record,
+        Record::Open(_)
+            | Record::OpenLive(_)
+            | Record::Press(_)
+            | Record::Type { .. }
+            | Record::Back
+            | Record::Scroll { .. }
+            | Record::Clock { .. }
+            | Record::Reply { .. }
+            | Record::Requests
+            | Record::Cancelled
+            | Record::SetToken { .. }
+            | Record::SetStyle { .. }
+            | Record::Relaunch
+            | Record::Close
+    )
 }
 /// # Safety
 /// The listener is live and exclusive on main.

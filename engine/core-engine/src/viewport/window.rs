@@ -29,6 +29,9 @@ where
         if let Some(dark) = window.system_dark {
             next.preferences = (next.preferences & !16) | (u32::from(dark) << 4);
         }
+        if let Some(on) = window.screen_reader {
+            next.preferences = (next.preferences & !(3 << 17)) | (1 << 17) | (u32::from(on) << 18);
+        }
         let gap = self.window.layout_env().keyboard_gap;
         // Keep the host values for hierarchy readers. Only layout uses page points.
         let frames = window.frames.take();

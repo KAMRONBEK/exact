@@ -63,11 +63,13 @@ pub(super) fn parse_core_gesture_commit(
     let args = match kind {
         #[cfg(exact_host_appkit)]
         Wheel => vec![super::wheel::wheel_record(value)?],
-        SwipeRight | SwipeLeft | DoubleTap | LongPress | PanCancel if value.is_empty() => {
+        SwipeRight | SwipeLeft | DoubleTap | LongPress | PanCancel | Contextmenu
+            if value.is_empty() =>
+        {
             Vec::new()
         }
         #[cfg(exact_host_appkit)]
-        PointerDown | PointerMove | PointerUp => {
+        PointerDown | PointerMove | PointerUp | Contextmenu => {
             let nums = parse_n(value, 7)?;
             let [x, y, client_x, client_y, pressure, buttons, flags] = nums[..] else {
                 return None;
@@ -76,14 +78,13 @@ pub(super) fn parse_core_gesture_commit(
                 || !(0.0..=1.0).contains(&pressure)
                 || !(0.0..=15.0).contains(&flags)
                 || flags.fract() != 0.0
-                || (buttons != 0.0 && buttons != 1.0)
             {
                 return None;
             }
-            let button = match kind {
-                PointerDown if buttons == 1.0 => 0.0,
-                PointerMove => -1.0,
-                PointerUp if buttons == 0.0 => 0.0,
+            let button = match (kind, buttons) {
+                (PointerDown | Contextmenu, 1.0) | (PointerUp, 0.0) => 0.0,
+                (PointerMove, 0.0 | 1.0) => -1.0,
+                (Contextmenu, 2.0) => 2.0,
                 _ => return None,
             };
             let record = super::pointer_record(
@@ -94,6 +95,7 @@ pub(super) fn parse_core_gesture_commit(
                 buttons,
                 pressure,
                 flags as u8,
+                None,
             );
             vec![record]
         }

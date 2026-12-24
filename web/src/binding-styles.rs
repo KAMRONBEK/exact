@@ -302,12 +302,17 @@ impl Site<'_> {
         style_scope.root_background = root_background && style == StyleId::BackgroundColor;
         let icon_tint =
             matches!(tag, "svg" | "img") && style == StyleId::TextColor && !demand.resets;
+        let swatch = |reset| crate::expr::Swatch {
+            id: style,
+            reset,
+            arm: plan.node(exact_plan::NodesId(node_site as u32)).arm,
+        };
         style_scope.swatch = if is_link_color {
             // A raw hex value must clear inherited theme ink just as a literal does.
-            Some((style, demand.color(plan, ink, String::new(), None)?))
+            Some(swatch(demand.color(plan, ink, String::new(), None)?))
         } else {
             (!document_root && (style == StyleId::BackgroundColor || icon_tint))
-                .then(|| (style, String::new()))
+                .then(|| swatch(String::new()))
         };
         let stops = if length {
             plan.facts

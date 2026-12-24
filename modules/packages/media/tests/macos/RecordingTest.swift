@@ -5,6 +5,8 @@ import Foundation
 // Hold the start reply until Stop has retired the meter, while the recorder
 // is still available to a late callback.
 class ExactMediaModule: ExactModule {
+  func onControlStart(_ observe: @escaping () -> Void) {}
+
   let session = ExactMediaSession()
   let started = AsyncStream<Void>.makeStream()
   var start: Task<Void, Error>?

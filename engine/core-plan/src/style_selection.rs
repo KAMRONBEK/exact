@@ -556,6 +556,7 @@ pub fn typography_style(b: &BindingsRow) -> bool {
                 | OverflowWrap
                 | Hyphens
                 | TextWrapStyle
+                | WritingMode
                 | TextBoxTrim
                 | TextBoxEdge
         )
@@ -784,11 +785,13 @@ pub fn needs_paint_order(counts: &Counts) -> bool {
 }
 
 pub(super) fn binding_name(b: &BindingsRow) -> String {
-    let (kind, rows) = match b.kind {
-        BindingKind::Prop => ("prop", crate::catalog::PROPS),
-        BindingKind::Style => ("style", crate::catalog::STYLES),
-    };
-    ordinal(kind, rows, b.id)
+    match b.kind {
+        BindingKind::Prop => ordinal("prop", crate::catalog::PROPS, b.id),
+        BindingKind::Style => match support::style_name(b.id) {
+            Some(name) => crate::catalog::qualified("style.", name),
+            None => format!("style.unknown-{}", b.id),
+        },
+    }
 }
 
 pub(super) fn ordinal(kind: &str, rows: &[(u16, &'static str)], id: u16) -> String {

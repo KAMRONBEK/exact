@@ -187,6 +187,312 @@ published('a press stays on the page that a link from a request-rendered route o
     expect(await page.evaluate(() => history.length)).toBe(entries);
   });
 
+published('scroll document lets the window scroll the page under its header',
+  'page-scroll', `routes nav:
+  home "/" render=build
+  detail "/detail" render=build
+  box "/box" render=build
+  notfound render=build
+
+component App:
+  state place = 300
+  action follow(url: string):
+    nav = go(nav, url)
+  action further:
+    place = 700
+  action nudge:
+    scrollBy("home", 0, 50)
+  view:
+    view height="100%" navigationKey=\`\${top(nav).id}\` navigate=follow:
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=\`\${e.id}\` position="absolute" inset=0:
+            header appearance="none" height=60 testId="bar":
+              link "Detail" href="/detail"
+              link "Box" href="/box"
+            scroll document id="home" flex=1 min-height=0:
+              button "Nudge" press=nudge
+              for i in range(100) key=i:
+                text \`Home \${i}\` height=20
+        if e.name == "detail":
+          column navigationKey=\`\${e.id}\` position="absolute" inset=0:
+            scroll document scrollTop=place flex=1 min-height=0 testId="detail":
+              button "Further" press=further
+              for i in range(100) key=i:
+                text \`Detail \${i}\` height=20
+        if e.name == "box":
+          column navigationKey=\`\${e.id}\` position="absolute" inset=0:
+            scroll flex=1 min-height=0 testId="box":
+              for i in range(100) key=i:
+                text \`Box \${i}\` height=20
+`, '/',
+  async page => {
+    const at = y => page.waitForFunction(y => Math.abs(scrollY - y) < 1, y);
+    const bar = () => page.getByTestId('bar').evaluate(node => node.getBoundingClientRect().top);
+    const open = name => page.getByRole('link', {name}).click();
+    // The key scrolls in steps, which would go on after the next move.
+    const still = page.evaluate(() =>
+      new Promise(done => addEventListener('scrollend', () => done(scrollY), {once: true})));
+    await page.keyboard.press('PageDown');
+    expect(await still).toBeGreaterThan(300);
+    expect(await bar()).toBe(0);
+    await page.getByRole('button', {name: 'Nudge'}).evaluate(node => node.scrollIntoView());
+    await at(0);
+    await page.getByRole('button', {name: 'Nudge'}).click();
+    await at(50);
+    await page.evaluate(() => scrollTo(0, 500));
+    await page.getByRole('link', {name: 'Box'}).evaluate(node => node.focus());
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    expect(await page.evaluate(() => scrollY)).toBe(500);
+    await open('Detail');
+    await at(300);
+    // The page behind takes no space in the document.
+    expect(await page.getByTestId('detail').evaluate(node => node.getBoundingClientRect().top)).toBe(-300);
+    // The session places a new visit in the next frame.
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    await page.getByRole('button', {name: 'Further'}).evaluate(node => node.click());
+    await at(700);
+    await page.evaluate(() => scrollTo(0, 900));
+    await page.goBack();
+    await at(500);
+    await page.goForward();
+    await at(900);
+    await page.goBack();
+    await open('Box');
+    await at(0);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBe(0);
+    expect(await page.getByTestId('box').evaluate(node => node.scrollHeight > node.clientHeight)).toBe(true);
+  });
+
+// The lines are written out, since a page with enough of them starts another way in release.
+const lines = pad => Array.from({length: 60}, (_, i) => `${pad}text "Line ${i}" height=20`).join('\n');
+published('scroll document opens at its offset and measures a header that comes later',
+  'page-offset', `component App:
+  state shown = false
+  action show:
+    shown = true
+  view:
+    column height="100%":
+      if shown:
+        header appearance="none" height=60 testId="bar":
+          text "Bar"
+      scroll document scrollTop=300 flex=1 min-height=0 position="relative" z-index=2 background-color="#ffffff":
+        if !shown:
+          row height=60:
+            text "Bar"
+        button "Show" press=show
+        column role="tabpanel" height=1200 overflow="hidden" testId="details":
+          text "Details"
+${lines('        ')}
+`, '/',
+  async page => {
+    await page.waitForFunction(() => scrollY === 300);
+    expect(await page.getByTestId('details').evaluate(node => node.offsetHeight)).toBe(1200);
+    // The page keeps its height when the bar moves out of the scroller.
+    await page.getByRole('button', {name: 'Show'}).evaluate(node => node.click());
+    await page.waitForFunction(() =>
+      getComputedStyle(document.documentElement).scrollPaddingTop === '60px');
+    expect(await page.getByTestId('bar').evaluate(node =>
+      node.contains(document.elementFromPoint(9, 9)))).toBe(true);
+  });
+
+published('scroll document measures its header when it replaces a box of its own size',
+  'page-switch', `component App:
+  state shown = false
+  action show:
+    shown = true
+  view:
+    column:
+      header appearance="none" height=60:
+        button "Show" press=show
+      if shown:
+        scroll document height=400:
+          column height=2000:
+            text "Page"
+      else:
+        column height=2000:
+          text "Box"
+`, '/',
+  async page => {
+    await page.getByRole('button', {name: 'Show'}).click();
+    await page.waitForFunction(() =>
+      getComputedStyle(document.documentElement).scrollPaddingTop === '60px');
+  });
+
+published('scroll document in a hidden tab leaves the shown page alone',
+  'page-tabs', `component App:
+  state tab = "one"
+  state place = 0
+  action other:
+    tab = tab == "one" ? "two" : "one"
+  action move:
+    place = place + 200
+  action nudge:
+    scrollBy("one", 0, 50)
+  view:
+    column height="100%":
+      for name in ["one", "two"] key=name:
+        column role="tabpanel" flex=1 min-height=0 display=(tab == name ? "flex" : "none"):
+          header appearance="none" height=(name == "one" ? 40 : 80):
+            button "Other" press=other
+            button "Nudge" press=nudge
+          scroll document id=name flex=1 min-height=0 scrollTop=(name == "one" ? place : 0):
+            button "Move" press=move
+            for i in range(100) key=i:
+              text \`Line \${i}\` height=20
+`, '/',
+  async page => {
+    const press = name => page.getByRole('button', {name}).evaluate(node => node.click());
+    const bar = height => page.waitForFunction(height =>
+      getComputedStyle(document.documentElement).scrollPaddingTop === height, height);
+    await bar('40px');
+    await press('Move');
+    await page.waitForFunction(() => scrollY === 200);
+    await press('Other');
+    await bar('80px');
+    await page.evaluate(() => scrollTo(0, 500));
+    await press('Move');
+    await press('Nudge');
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    expect(await page.evaluate(() => scrollY)).toBe(500);
+    await press('Other');
+    await press('Nudge');
+    await page.waitForFunction(() => scrollY === 550);
+  });
+
+published('scroll document stands still under a dialog and leaves a reload and a part to the browser',
+  'page-dialog', `component App:
+  state answers = 0
+  action ask:
+    showModal("ask")
+  action answer:
+    close("ask")
+    answers = answers + 1
+  view:
+    column height="100%":
+      header appearance="none" height=60:
+        button "Ask" press=ask
+        text \`\${answers}\` testId="answers"
+      scroll document scrollTop=300 flex=1 min-height=0:
+        column height=2000:
+          text "Page"
+        text "Part" id="part" height=20
+        column height=1000:
+          text "More"
+      dialog id="ask" aria-label="Sure?" position="absolute" inset=0 margin="auto" width=300 height=200:
+        button "Yes" press=answer
+`, '/',
+  async page => {
+    const home = page.url();
+    await page.waitForFunction(() => scrollY === 300);
+    await page.evaluate(() => scrollTo(0, 500));
+    await page.addInitScript(() => {
+      const {get, set} = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+      Object.defineProperty(Element.prototype, 'scrollTop',
+        {get, set(value) { window.wrote = value; set.call(this, value); }});
+    });
+    await page.reload();
+    await page.waitForFunction(() => scrollY === 500);
+    expect(await page.evaluate(() => window.wrote)).toBeUndefined();
+    await page.goto('about:blank');
+    await page.goto(`${home}#part`);
+    await page.waitForFunction(() => document.getElementById('part').getBoundingClientRect().top === 60);
+    expect(await page.evaluate(() => window.wrote)).toBeUndefined();
+    await page.evaluate(() => scrollTo(0, 500));
+    await page.getByRole('button', {name: 'Ask'}).click();
+    await page.getByRole('button', {name: 'Yes'}).waitFor();
+    await page.mouse.move(400, 500);
+    await page.mouse.wheel(0, 300);
+    await page.keyboard.press('PageDown');
+    // A scroll that starts shows within two frames.
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    expect(await page.evaluate(() => scrollY)).toBe(500);
+    await page.getByRole('button', {name: 'Yes'}).click();
+    await page.waitForFunction(() => document.querySelector('[data-testid=answers]').textContent === '1');
+    expect(await page.evaluate(() => scrollY)).toBe(500);
+    await page.mouse.wheel(0, 100);
+    await page.waitForFunction(() => scrollY > 500);
+  });
+
+for (const [place, before, top] of [
+  ['at the root', '', 0],
+  ['in a plain box', `    view height="100%":
+      header height=40:
+        text "Top"
+`, 40],
+]) {
+  const indent = before && '  ';
+  published(`a short page that the window scrolls fills it ${place}`, `page-short-${top}`, `component App:
+  view:
+${before}${indent}    scroll document height="100%" display="flex" flex-direction="column" justify-content="center":
+${indent}      text "Empty" testId="empty" height=20
+`, '/',
+  async page => {
+    const middle = await page.evaluate(() => document.querySelector('[data-testid=empty]').getBoundingClientRect().top + 10);
+    expect(middle).toBe(await page.evaluate(top => (innerHeight + top) / 2, top));
+    expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBe(0);
+  });
+}
+
+published('scroll document in a modal visit is a box that the app can still move',
+  'page-modal', `routes nav:
+  home "/" render=build
+  sheet "/sheet" render=build
+  notfound render=build
+
+component App:
+  state place = 0
+  state shown = false
+  action follow(url: string):
+    nav = go(nav, url)
+  action leave:
+    nav = back(nav)
+  action show:
+    shown = true
+  action further:
+    place = 300
+  action nudge:
+    scrollBy("sheet", 0, 50)
+  view:
+    view height="100%" navigationKey=\`\${top(nav).id}\` navigate=follow:
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=\`\${e.id}\` position="absolute" inset=0:
+            if shown:
+              header appearance="none" height=60:
+                text "Bar"
+            scroll document flex=1 min-height=0:
+              button "Show" press=show
+              link "Sheet" href="/sheet"
+${lines('              ')}
+        if e.name == "sheet":
+          column navigationKey=\`\${e.id}\` navigationPresentation="modal" position="absolute" inset=0:
+            scroll document id="sheet" testId="sheet" scrollTop=place flex=1 min-height=0:
+              button "Nudge" press=nudge
+              button "Further" press=further
+              button "Leave" press=leave
+${lines('              ')}
+`, '/',
+  async page => {
+    const press = name => page.getByRole('button', {name}).evaluate(node => node.click());
+    const sheet = y => page.waitForFunction(y =>
+      document.querySelector('[data-testid=sheet]').scrollTop === y, y);
+    await press('Show');
+    await page.waitForFunction(() =>
+      getComputedStyle(document.documentElement).scrollPaddingTop === '60px');
+    await page.evaluate(() => scrollTo(0, 400));
+    await page.getByRole('link', {name: 'Sheet'}).evaluate(node => node.click());
+    await sheet(0);
+    // The session places a new visit in the next frame.
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    await press('Nudge');
+    await sheet(50);
+    await press('Further');
+    await sheet(300);
+    await press('Leave');
+    await page.waitForFunction(() => scrollY === 400);
+  });
+
 published('keyed rows that read the address appear once',
   'address-rows', `routes nav:
   home "/" render=build

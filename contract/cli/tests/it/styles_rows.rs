@@ -861,7 +861,7 @@ fn logical_insets_can_share_an_element_with_disjoint_physical_edges() {
     let vertical =
         contract::compile(&src("inset-inline-start=4 writing-mode=\"vertical-rl\"")).unwrap_err();
     assert!(
-        vertical.message.contains("horizontal writing only"),
+        vertical.message.contains("boxes flow horizontally"),
         "{vertical}"
     );
     for (logical, physical) in [
