@@ -1,7 +1,11 @@
 data reps: number[] from "./routine.json"
 
 component App:
-  resource total = totalReps(reps) as shape number
+  state routine = reps persist
+  resource total = totalReps(routine) as shape number
+  action add:
+    routine = routine.slice(0, 20).map((n) => n + 2)
   view:
-    column padding=16:
+    column padding=16 gap=16:
       text `Reps today: ${total}`
+      button "Add 2 reps to each set" press=add

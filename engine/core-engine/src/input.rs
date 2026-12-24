@@ -3,6 +3,7 @@ use exact_core_plan::WINDOWS;
 use exact_scene::Snapshot;
 #[cfg(exact_native)]
 use exact_scene::{NativeDecision, Observed};
+pub(crate) mod fields;
 mod host_commands;
 #[cfg(exact_native)]
 mod kinds;
@@ -522,6 +523,9 @@ where
                         }
                         self.authored_kind(id, kind)
                     };
+                    if self.locked_field(id) {
+                        return Verdict::Dropped;
+                    }
                     if paste {
                         return Verdict::AppRefused;
                     }
@@ -840,6 +844,9 @@ where
                 }
                 if event_kind == EventKind::Compositionend {
                     return self.composition_end(id, request, value, writes);
+                }
+                if self.locked_field(id) {
+                    return Verdict::Dropped;
                 }
                 #[cfg(exact_selection_events)]
                 self.session.as_mut().unwrap().forget_selection_frame();

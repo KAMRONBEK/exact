@@ -39,6 +39,14 @@ pub fn binding_declarations(
     uses
 }
 
+pub(crate) fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "ios" | "web")).then(|| contract_lower::LowerError {
+        id: "lower-reorder-collection",
+        message: format!("`{target}` cannot reorder a grouped section. Remove `reorderdrop` and `reorderFor` or target iOS or web."),
+        span,
+    }.into())
+}
+
 impl SourceMap {
     /// Name each authored construct that `target` cannot run.
     pub(crate) fn check_host_support(
@@ -67,6 +75,12 @@ impl SourceMap {
                 "lower-attr-tag", span,
                 format!("`{target}` cannot dismiss the keyboard by dragging a `textarea`. Omit `keyboardDismissMode`. To dismiss explicitly, call `blur()` from a Done button."),
             ));
+        }
+        if let Some(error) = sites
+            .list_action
+            .and_then(|span| crate::module_targets::list_action_refusal(target, span))
+        {
+            errors.push(error);
         }
         if target == "web" {
             return self.resolve_refusals(errors);
@@ -135,6 +149,9 @@ impl SourceMap {
                 "mouse-detail-target", span,
                 format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web or macOS."),
             ));
+        }
+        if let Some(span) = sites.section_reorder {
+            errors.extend(section_reorder_error(target, span));
         }
         if let Some(span) = sites.interest.filter(|_| target != "macos") {
             errors.push(refusal(

@@ -689,7 +689,7 @@ pub(crate) fn runtime(
     (record_scroll, keep_heights): (bool, bool),
     route_links: bool,
     selection: Selection,
-    baked: bool,
+    publication: Option<&crate::viewport_list::Adoption>,
     retained: bool,
     intersection: bool,
     (scoped, qualified_keys, scoped_ids): (bool, bool, bool),
@@ -705,6 +705,8 @@ pub(crate) fn runtime(
     let keep = when(kept);
     let fresh_only = when(fresh);
     let approach = when(selection.measured_end);
+    let baked = publication.is_some();
+    let staged = publication.is_some_and(|a| a.window);
     let cold = when(baked);
     let fragments = when(selection.fragments);
     let child = when(selection.fragment_children);
@@ -723,24 +725,31 @@ pub(crate) fn runtime(
     let (template, lazy_runtime) = lazy::parts(
         development,
         selection,
+        staged,
         mixed_items,
         mixed_recycle,
         retained,
         (scoped, qualified_keys, scoped_ids),
     )?;
     let remove_items = "if(changed[0]<before.length)for(const [i,slot]of state.slots)\n    if(!keys.has(slot.dataset.k.slice(2)))windowRemoveSlot(state,i,slot);";
-    let patch_items = concat!(
-        "if(changed[0]<before.length&&state.slots.size)windowPatchBand(state,rows,keys);\n",
+    let patch_items = [
+        choose(
+            staged,
+            "if((!state.rows||changed[0]<before.length)",
+            "if(changed[0]<before.length",
+        ),
+        "&&state.slots.size)windowPatchBand(state,rows,keys);\n",
         "  else for(const [i,slot]of state.slots){\n",
         "    const next=rows[keys.get(slot.dataset.k.slice(2))];\n",
         "    if(next)windowPatchItem(slot,next);\n",
         "    else windowRemoveSlot(state,i,slot);\n",
-        "  }"
-    );
+        "  }",
+    ]
+    .concat();
     let mounted_items = if mixed_items {
         format!("if(state.patchItems){{{patch_items}}}else {remove_items}")
     } else if selection.patch_items {
-        patch_items.to_owned()
+        patch_items
     } else {
         remove_items.to_owned()
     };
@@ -998,7 +1007,19 @@ pub(crate) fn runtime(
                 },
             ),
             ("scroll-owner", &correct),
-            ("adopt", cold("windowAdopt(state,rows);")),
+            // A structural first turn has already stamped the published slots.
+            // Only a patch may start observers and ask for a live band.
+            ("cold-slots", pick(staged, "node._bakedSlots||")),
+            ("adopt", if staged {
+                "if(node._bakedSlots)delete node._bakedSlots;else windowAdopt(state,rows);"
+            } else { cold("windowAdopt(state,rows);") }),
+            // A refused turn binds only the published slots. A frame would
+            // evaluate additional rows after the restored preference returns.
+            ("restore-slots", if publication.is_some_and(|a| a.restore_window) {
+                choose(selection.patch_items,
+                    "if(restoringWindow){for(const [i,slot]of node._bakedSlots??[])windowPatchItem(slot,rows[i]);return;}",
+                    "if(restoringWindow)return;")
+            } else { "" }),
             (
                 "edge-margin",
                 pick(mixed_margin, "edgeMargin:row.windowMargin,"),

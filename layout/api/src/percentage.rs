@@ -54,11 +54,10 @@ impl FromStr for AuthoredPercentage {
         }
         let joined = format!("{whole}{fraction}");
         let trimmed = joined.trim_end_matches('0');
-        let coefficient = if trimmed.is_empty() {
-            0
-        } else {
-            trimmed.parse::<i64>().map_err(|_| "percentage precision")?
-        };
+        if trimmed.is_empty() {
+            return Ok(Self::from_basis_points(0));
+        }
+        let coefficient = trimmed.parse::<i64>().map_err(|_| "percentage precision")?;
         let exponent = exponent
             .saturating_sub(i32::try_from(fraction.len()).map_err(|_| "percentage precision")?)
             .saturating_sub(2)

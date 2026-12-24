@@ -261,7 +261,7 @@ pub(crate) fn project(
     routes: &[(String, String)],
     census: &mut crate::census::Census,
     live: bool,
-    style_candidate: bool,
+    turn_candidate: bool,
 ) -> Result<Page, Box<Diagnostic>> {
     project_plan(
         crate::plan::Plan::new(runner.plan()),
@@ -269,7 +269,7 @@ pub(crate) fn project(
         Some((map, app)),
         routes,
         census,
-        (live, style_candidate),
+        (live, turn_candidate),
     )
 }
 
@@ -279,7 +279,7 @@ pub(crate) fn project_plan<'p>(
     sources: Option<(&'p contract::SourceMap, &Path)>,
     routes: &[(String, String)],
     census: &mut crate::census::Census,
-    (live, style_candidate): (bool, bool),
+    (live, turn_candidate): (bool, bool),
 ) -> Result<Page, Box<Diagnostic>> {
     let _theme_tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(runner.plan());
     plan.idref_sources = sources.map(|(map, _)| map);
@@ -316,15 +316,23 @@ pub(crate) fn project_plan<'p>(
             })
         })
         .collect();
-    if style_candidate {
-        plan.facts.live_style_choice = runner
+    let mut active = crate::active::Active::default();
+    if turn_candidate {
+        plan.facts.mounted_turn = runner
             .roots()
             .iter()
             .any(|root| mounted_live_style_choice(runner.view_node(*root).unwrap(), runner, &plan));
         plan.facts.live_length = crate::bindings::reachable_length(&plan);
+        if !live && !plan.facts.local_turn() && crate::head::owns(&plan, census) {
+            census.mixed |= routes.len() > 1;
+            match crate::head::action_script(&plan, runner) {
+                Some(script) => active = script,
+                None => plan.facts.mounted_turn = true,
+            }
+        }
     }
-    census.live_style |= plan.facts.local_style_turn();
-    let live = live || plan.facts.local_style_turn();
+    census.local_turn |= plan.facts.local_turn();
+    let live = live || plan.facts.local_turn();
     if live {
         crate::commands::prove_row_ids(&plan);
     }
@@ -342,6 +350,7 @@ pub(crate) fn project_plan<'p>(
     let mut page = Page {
         cold_control: Some(()),
         head: runner.head(),
+        active,
         root_mode: crate::window_mode::initial(plan, runner),
         host_head: crate::commands::scheme_head(census.scheme_cookie.as_ref()),
         ..Page::default()
@@ -724,7 +733,9 @@ fn open(
         }
         if !*live {
             for id in authored.bindings.iter() {
-                census.record(format!("binding {}", id.0), "markup");
+                if !page.active.bound(site, plan.binding(id).id) {
+                    census.record(format!("binding {}", id.0), "markup");
+                }
             }
         }
         return Ok(None);

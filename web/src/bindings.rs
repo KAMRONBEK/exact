@@ -24,6 +24,7 @@ pub(crate) fn direct_prop(
     let kind = NodeType::from_wire(node.node_type);
     match id {
         Text | ImageSource | AccessibilityInvalid | Refreshing | AccessibilityPressed => true,
+        HeadTitle | HeadDescription | HeadRobots => true,
         Src => kind == Some(NodeType::WebView),
         Value if kind == Some(NodeType::TextInput) => true,
         AccessibilityLabel if kind == Some(NodeType::Image) => true,
@@ -42,10 +43,14 @@ pub(crate) fn direct_prop(
 
 pub(crate) fn needs_turns(plan: &Plan) -> bool {
     use crate::{active, projection::props};
-    use exact_kernel_style::PropId;
+    use exact_kernel_style::{NodeType, PropId};
     use exact_plan::BindingKind;
 
-    plan.view_nodes().any(|(_, node)| {
+    // Each document chooses the writer of its own head (head::action_script).
+    let mut nodes = plan
+        .view_nodes()
+        .filter(|(_, n)| n.node_type != NodeType::Head as u8);
+    nodes.any(|(_, node)| {
         crate::plan::bindings(plan, &node).any(|b| {
             b.kind == BindingKind::Prop
                 && PropId::from_wire(b.id).is_some_and(|id| !direct_prop(plan, &node, id))

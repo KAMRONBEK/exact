@@ -41,10 +41,10 @@ pub use native::{
     check_android_source_plan, clipboard_writer, each_uikit_style, emit, emit_android, emit_appkit,
     emit_appkit_development, emit_apple_with_sites, emit_images, emit_images_tier2,
     emit_module_development, emit_native, emit_native_with_colours, emit_tier2, emit_uikit,
-    emit_uikit_development, enable_plan_updates, linked_styles, paint_refusal, refused_filter,
-    uikit_filter_repair, uikit_paint_repair, unlinked_uikit_paint, AppkitGaps, PaintGap,
-    PresenterRefusal, PresenterRefusal as AndroidPresenterRefusal, ProductGaps, COMPUTED,
-    FILTER_VALUE, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
+    emit_uikit_development, enable_plan_updates, length_refusals, linked_styles, paint_refusal,
+    refused_filter, uikit_filter_repair, uikit_paint_repair, unlinked_uikit_paint, AppkitGaps,
+    IosArchive, PaintGap, PresenterRefusal, PresenterRefusal as AndroidPresenterRefusal,
+    ProductGaps, COMPUTED, FILTER_VALUE, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
 };
 use native::{emit_for, NativeTarget};
 mod post_stream;
@@ -210,7 +210,14 @@ fn link_product<const EMIT: bool>(
     } else if public_account {
         base_links = android_accounts(base_links, p);
     }
-    let (admission, providers) = native::admit_product(p, target, base_links, with_images, sites)?;
+    let (admission, providers) = native::admit_product(
+        p,
+        target,
+        base_links,
+        with_images,
+        EMIT && host != AdmissionHost::AndroidCanvas,
+        sites,
+    )?;
     let used = &admission.used;
     let has = |key: &str| used.contains_key(key);
     let android = host == AdmissionHost::AndroidCanvas;
@@ -218,10 +225,6 @@ fn link_product<const EMIT: bool>(
         return Err("Android openURL requires --cfg exact_android_open_url".into());
     }
     native::require_presenters(p, native_target)?;
-    // `appkit_presenter_refusals` reports these when AppKit admission emits no product.
-    if EMIT {
-        native::require_lengths(p, style_links.styles.unwrap().parse, &mut sites.paint)?;
-    }
     let session = exact_core_plan::needs_session(p, used, base_links.opcodes);
     let mut out = native::body_links(p, session, module_development)?;
     if module_development || plan_uses_family_headings(p) {
@@ -687,7 +690,7 @@ fn style_entries<const EMIT: bool>(
                     format!("Set(Inset(exact_core::style_ir::{v:?}))")
                 }
                 Declaration::Set(StyleValue::Math(orig_id)) => {
-                    let local_id = link_math(style::math::Source::Dimension(orig_id, None), &mut insets)?;
+                    let local_id = link_math(style::math::Source::Dimension(orig_id), &mut insets)?;
                     format!("Set(Math({local_id}))")
                 }
                 Declaration::Set(v) => format!("Set({v:?})"),
@@ -886,7 +889,9 @@ fn style_entries<const EMIT: bool>(
             if closed {
                 line_height.get_or_insert("Some(exact_core_plan::LineHeights::FIXED)");
             } else {
-                style::open_literals(p, &b, parse_fn, &mut arm)?;
+                for (v, d) in style::open_lengths(p, &b, index, parse_fn).fixed {
+                    arm(&v, d)?;
+                }
                 if exact_core_plan::may_return_unit(p, &b, "rem") {
                     body = true;
                     record(index, "body", None)?;
@@ -981,28 +986,25 @@ fn style_entries<const EMIT: bool>(
                     {
                         table_choices.insert(binding);
                     }
-                    style::open_literals(p, &b, parse_fn, &mut |v, d| {
-                        let table = |prop| exact_core_plan::baked::needs_table(prop, v, &d);
-                        if !p.regions.is_empty() && operand.is_some_and(table) {
+                    let lengths = style::open_lengths(p, &b, index, parse_fn);
+                    for (v, d) in lengths.fixed {
+                        if operand
+                            .is_some_and(|prop| exact_core_plan::baked::needs_table(prop, &v, &d))
+                        {
                             table_choices.insert(binding);
                         }
-                        arm(v, d)
-                    })?;
-                    if let Some((v, d)) = style::fixed_length(p, &b, parse_fn) {
                         arm(&v, d)?;
-                        continue;
                     }
-                    for term in style::open_lengths(p, &b, parse_fn)? {
-                        let (prefix, suffix, subtract) = (term.prefix, term.suffix, term.subtract);
+                    for (prefix, suffix, source) in lengths.terms {
                         table_choices.insert(binding);
                         record(
                             index,
-                            &format!("input {prefix:?} {suffix:?} {subtract}"),
-                            Some(&term.source),
+                            &format!("input {prefix:?} {suffix:?}"),
+                            Some(&source),
                         )?;
-                        let root = u16::try_from(link_math(term.source, &mut insets)?).ok()?;
+                        let root = u16::try_from(link_math(source, &mut insets)?).ok()?;
                         open_values.insert(format!(
-                            "if b.id == {} && b.written == {} {{ if let Some(px) = exact_core_plan::math_px(v, {prefix:?}, {suffix:?}, {subtract}) {{ return Some(Set(MathPx({root}, px))); }} }}",
+                            "if b.id == {} && b.written == {} {{ if let Some(px) = exact_core_plan::math_px(v, {prefix:?}, {suffix:?}) {{ return Some(Set(MathPx({root}, px))); }} }}",
                             b.id, b.written
                         ));
                     }

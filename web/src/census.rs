@@ -82,7 +82,7 @@ pub(crate) struct Census {
     pub development: bool,
     pub(crate) session_selection: bool,
     pub emitted_live: bool,
-    pub live_style: bool,
+    pub local_turn: bool,
     pub(crate) image_sites: Vec<usize>,
     pub(crate) decorative_images: BTreeMap<usize, bool>,
     pub(crate) unmapped_images: BTreeSet<(String, usize)>,
@@ -159,7 +159,7 @@ pub(crate) struct WorkerCensusDelta {
     css_sheet: crate::css_sheet::Sheet,
     mixed: bool,
     emitted_live: bool,
-    live_style: bool,
+    local_turn: bool,
     input: bool,
     events_multiple: bool,
     mode_children: bool,
@@ -305,7 +305,7 @@ impl Census {
             css_sheet: self.css_sheet,
             mixed: self.mixed,
             emitted_live: self.emitted_live,
-            live_style: self.live_style,
+            local_turn: self.local_turn,
             input: self.input,
             events_multiple: self.events_multiple,
             mode_children: self.mode_children,
@@ -336,7 +336,7 @@ impl Census {
         self.css_sheet.merge(other.css_sheet, offset);
         self.mixed |= other.mixed;
         self.emitted_live |= other.emitted_live;
-        self.live_style |= other.live_style;
+        self.local_turn |= other.local_turn;
         self.input |= other.input;
         self.events_multiple |= other.events_multiple;
         self.mode_children |= other.mode_children;

@@ -1311,6 +1311,7 @@ These events end a drag that resizes or moves an element:
 | `dragenter`, `dragover`, `dragleave` | Any element | | `DragEvent` | iOS, macOS, Android. Linux needs a drag source in the same app. |
 | `drop` | An element with `dropAccept` | | `DragEvent` | iOS, macOS, Android, Linux. The web accepts it without `dropAccept`, and its record only in an app with a module that picks files. |
 | `reorderdrop` | A vertical virtualized `list` | `item: string`, `before: string?` | `ReorderEvent` | All five |
+| `reorderdrop` | One keyed section in a `grouped` or `inset-grouped` list | `item: string`, `before: string?` | `ReorderEvent` | Web, iOS |
 | `reorderdrop` | A [fully mounted grid of tiles](interactions.md#reorder-a-grid-of-tiles-on-the-web) | `item: string`, `before: string?` | `ReorderEvent` | Web |
 
 ### Clipboard

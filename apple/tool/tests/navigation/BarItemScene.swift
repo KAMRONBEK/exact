@@ -9,6 +9,8 @@ enum SceneTable: UInt32 {
   case paint = 4
   case textcolour = 5
   case shortcut = 7
+  case menucommand = 8
+  case authored = 9
 }
 
 struct ExactSceneTextColour {
@@ -173,9 +175,11 @@ final class Snapshot {
     case .covered: return covered[id] as? T
     case .textcolour: return colours[id] as? T
     case .paint: return paints[id] as? T
-    case .shortcut: return nil
+    case .menucommand: return menu[id] as? T
+    case .shortcut, .authored: return nil
     }
   }
+  var menu = [UInt32: ExactSceneMenuCommand]()
 }
 
 func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool {
@@ -201,7 +205,10 @@ func arrangementOwnsBar(_ host: SessionView, _ controller: UIViewController) -> 
 
 final class SessionView: UIView {
   weak var arrangementOwner: UIViewController?
-  let editor = UITextField()
+  let editor = BarEditor()
+  var identity: UInt64 = 1
+  var menuWindow: MenuWindow?
+  var dialogues: MenuDialogs?
   var snapshot: Snapshot?
   var mountedRoots: [UInt32] = []
   func mount(
@@ -236,6 +243,9 @@ final class SessionView: UIView {
   )] { modal.map { [(9, 1, 0, [$0])] } ?? [] }
   func splitColumnNav(_ outlet: UInt32, _ col: UInt32) -> UINavigationController? { nil }
   func allowZeroScrollSeed() -> Bool { false }
+  func attachStack(_ nav: UINavigationController, to target: UIView) {
+    target.addSubview(nav.view)
+  }
   func worked(_ name: String, _ id: UInt32) {}
   func dispatchPress(_ node: UInt32, generation: UInt32, snapshot: Snapshot) {
     pressed.append((node, generation))
@@ -384,6 +394,7 @@ struct ChromeBarItemsMain {
     snap.store.texts[shortcut] = nil
     _ = screen.perform(restore.action, with: restore)
     check(session.pressed.isEmpty, "disabled, rebound or removed shortcut fired")
+    checkPlacedShortcut(screen, session, snap)
 
     let sheet = UIViewController()
     session.controllers[3] = sheet

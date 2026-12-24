@@ -16,11 +16,11 @@ pub(super) fn local(
         || crate::list_window::enabled(plan) && no_requests && plan.timers.is_empty() && !cold
         || ((!development || crate::window_mode::enabled(plan) && plan.axes.len() == 1)
             && (crate::projection::nodes::controlled(plan)
-                || plan.facts.local_style_turn()
+                || plan.facts.local_turn()
                 || crate::mode::retained(plan))
             && !crate::commands::enabled(plan)
             && plan.router.is_none_or(|router| {
-                plan.facts.local_style_turn()
+                plan.facts.local_turn()
                     && !crate::routes::enabled(plan)
                     && unread_router(plan, router)
             })

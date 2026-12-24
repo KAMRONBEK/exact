@@ -114,7 +114,9 @@ This writes the stamped device bundle and `<AppName>.ipa` to `.exact/build/ios/d
 
 To [sign a development build for your iPhone](../../../@main/modules/AUTHORING.md#sign-a-development-build-for-your-iphone), replace `--profile app-drop --unsigned` with `--sign-identity <fingerprint> --provisioning-profile <path>`. The signed copy goes to `.exact/build/ios/device-signed/`. Physical iPhone verification is pending. Keep `--unsigned` for an external signer.
 
-The device and Simulator templates support gestures, layout pans, built-in haptic cues, SVG, images and custom fonts. Older packs may lack these features. If your app combines a module such as the clipboard writer with gestures, layout pans, images or custom fonts, build it from source. This includes fonts bundled under `assets/fonts`. An `app.ts`, custom Swift files, collections, canvas worlds, `wakelock`, `copyText` or `delivery.json` can still require a native build. When stamping is refused, `exact build ios` stops with `build.stamp-refused` and names the blockers. Run `exact build ios --plan --json` to inspect them in advance.
+The device and Simulator templates support gestures, layout pans, built-in haptic cues, UIKit glass and blur materials, SVG, images and custom fonts. Older packs may lack these features.
+
+If your app combines a module such as the clipboard writer with gestures, layout pans, materials, images or custom fonts, build it from source. This includes fonts bundled under `assets/fonts`. An `app.ts`, custom Swift files, collections, canvas worlds, `wakelock`, `copyText` or `delivery.json` can still require a native build. When stamping is refused, `exact build ios` stops with `build.stamp-refused` and names the blockers. Run `exact build ios --plan --json` to inspect them in advance.
 
 A stamped app keeps one scene on iPad. When a button calls `openWindow`, the route opens in the current window. A route with [`split`](../navigation.md#show-a-list-beside-its-detail) also shows one screen at a time, in this app and in `exact dev ios`. To try a second scene or a split in the iPad Simulator, build a standalone `core` app from the root of the clone.
 

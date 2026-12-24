@@ -466,6 +466,36 @@ final class Observe: XCTestCase {
   }
 
   @MainActor
+  func testFullSwipeWaitsForArchive() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.archive-rows-core.release")
+    app.launch()
+    defer { app.terminate() }
+
+    let row = app.staticTexts["second-card"]
+    let sibling = app.staticTexts["card-B"]
+    settle("Both lists should show B") { row.exists && sibling.exists }
+    let x = row.frame.minX
+    let other = sibling.frame.minX
+    func swipe(_ label: XCUIElement, _ distance: CGFloat) {
+      let start = app.coordinate(withNormalizedOffset: .zero).withOffset(
+        CGVector(dx: app.frame.width - 40, dy: label.frame.midY))
+      start.press(
+        forDuration: 0, thenDragTo: start.withOffset(CGVector(dx: -distance, dy: 0)),
+        withVelocity: 780, thenHoldForDuration: 0.05)
+    }
+    swipe(row, app.frame.width - 75)
+    let saving = app.staticTexts["Saving 1"]
+    settle("A full swipe should leave Delete revealed while the request is pending") {
+      saving.exists && row.frame.minX < x - 40 && !app.buttons["second-delete"].isEnabled
+    }
+    swipe(sibling, 110)
+    settle("The next drag should dismiss Delete without opening the other list's B") {
+      saving.exists && abs(row.frame.minX - x) < 1 && abs(sibling.frame.minX - other) < 1
+    }
+  }
+
+  @MainActor
   func testGroupedDeleteConsumesOneSidewaysDrag() {
     continueAfterFailure = false
     let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.delete-rows-core.release")

@@ -57,6 +57,8 @@ fn main() {
         ("opacity-only", engine, "opacity-only"),
         ("line-clamp", link, "line-clamp"),
         ("colour", link, "colour"),
+        ("box-math", "fixtures", "box-math"),
+        ("row-math", "fixtures", "row-math"),
         ("live-font", "fixtures", "live-font"),
         ("grouped-button", "fixtures", "grouped-button"),
         ("list", "fixtures", "list-product"),
@@ -73,6 +75,7 @@ fn main() {
     });
     let write = |name: &str, variant: &str, plan: exact_plan::Plan, native: bool| {
         let links = match (name, native) {
+            ("box-math" | "row-math", _) => exact_core_link::emit_android(&plan),
             ("live-font", _) => emit_uikit_development(&plan, false, false, true, false),
             (_, true) => emit_uikit(&plan, false, false, true, false),
             _ => emit(&plan),

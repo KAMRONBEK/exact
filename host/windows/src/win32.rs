@@ -531,10 +531,12 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let worker = thread::Builder::new()
         .stack_size(8 << 20)
         .spawn(move || {
+            // A panic ends this thread, and the app it owns with it.
+            let app = std::panic::AssertUnwindSafe(app);
             let result = std::panic::catch_unwind(move || {
                 engine(
                     handle,
-                    app,
+                    { app }.0,
                     size,
                     dpi,
                     targets,

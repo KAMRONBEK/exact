@@ -3,7 +3,7 @@
 //! `ExactApp` orders the saves and tells the other windows which slots to read again.
 
 use crate::app::ExactApp;
-use exact_core_plan::RootSettings;
+use exact_core_plan::{ActionError, RootSettings};
 use exact_engine_api::{Cause, Verdict};
 use exact_plan::{Plan, SlotsId, Value};
 use std::collections::BTreeMap;
@@ -123,6 +123,23 @@ where
         *shared.adopting.lock().unwrap() = writes.iter().map(|(id, _)| *id).collect();
         let settled = session.write_slots(writes, Vec::new());
         shared.adopting.lock().unwrap().clear();
+        self.record_root_state(settled);
+    }
+
+    /// Settle the `writes` that differ in one turn. A refused turn leaves every slot alone.
+    pub fn settle_root_state(&mut self, mut writes: Vec<(SlotsId, Value)>) -> Verdict {
+        let Some(session) = self.session.as_mut() else {
+            return Verdict::Dropped;
+        };
+        writes.retain(|(id, value)| session.slot(*id) != Some(value));
+        if writes.is_empty() {
+            return Verdict::Idle;
+        }
+        let settled = session.write_slots(writes, Vec::new());
+        self.record_root_state(settled)
+    }
+
+    fn record_root_state(&mut self, settled: Result<Vec<SlotsId>, ActionError>) -> Verdict {
         let cause = Cause::Open(self.url.clone());
         match settled {
             Ok(changed) => {
@@ -134,12 +151,14 @@ where
                     .collect();
                 self.record(cause, Verdict::Accepted, recorded);
                 self.apply_changes(windows);
+                Verdict::Accepted
             }
             Err(error) => {
                 let index = self.log.next_index();
                 let (reason, verdict) = crate::refusal::Reason::delivery(None, error);
                 self.log.refused.push((index, reason));
                 self.record(cause, verdict, Vec::new());
+                verdict
             }
         }
     }

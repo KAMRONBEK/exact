@@ -424,12 +424,13 @@ impl LayoutJob {
         added: LayoutUnit,
         least: LayoutUnit,
     ) -> LengthValue {
+        finished!(self, "add_length", "turn", "batch of writes", "layout");
         let calc = &self.tree.calc;
         let own = match value {
             _ if added == LayoutUnit::ZERO => return value,
             LengthValue::Px(_) => resolve_length(value, None, calc).ok().flatten(),
             LengthValue::Calc(id) if calc.get(id).fraction.is_infinite() => {
-                let sum = self.tree.calc.add_to_comparison(id, added.to_f64());
+                let sum = self.tree.calc.add_to_comparison(id, added, least);
                 return LengthValue::Calc(sum);
             }
             _ => None,

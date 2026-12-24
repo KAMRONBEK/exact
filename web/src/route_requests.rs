@@ -555,6 +555,7 @@ pub(crate) fn startup_activation(
     guards: bool,
     cold_patch: bool,
     keep_hydration: bool,
+    replay_locals: bool,
     controls: &crate::control::Hooks,
 ) -> usize {
     let (entry, show, wake, wait) = if restore_controls && !controls.ordinary {
@@ -615,9 +616,11 @@ pub(crate) fn startup_activation(
             js.push_str("coldPatch=true;try{");
         }
     }
+    let replay = pick(replay_locals, "replaying=!!publishedLocals;");
     if controls.ordinary || !early {
         js.push_str("if(turn(()=>{})==='CommitRefused')throw turn.error;");
         js.push_if(cold_patch, "adoption=undefined;");
+        js.push_str(replay);
         js.push_if(early, "controlActivate();");
         js.push_if(restore_controls, "if(controlRestored)controlSnapshot();");
     } else {
@@ -628,11 +631,13 @@ pub(crate) fn startup_activation(
             restore_controls,
             "if(!refused&&controlRestored)controlSnapshot();",
         );
+        js.push_str(replay);
         controls.finish_adoption(js, cold_press, "refused");
         js.push_str("if(refused)throw turn.error;");
     }
     js.push_if(cold_patch, "}finally{coldPatch=false;}");
     js.push_str("}finally{cold=null;");
+    js.push_if(replay_locals, "replaying=false;publishedLocals=null;");
     js.push_if(scroll, "startupScroll=undefined;");
     js.push_if(restore_controls, "controlRestored=undefined;");
     js.push_if(launch, RETIRE_LAUNCH);

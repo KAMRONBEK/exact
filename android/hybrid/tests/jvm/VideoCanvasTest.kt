@@ -70,6 +70,7 @@ private fun addNode(
 object VideoCanvasTest {
     @JvmStatic
     fun main(args: Array<String>) {
+        check(EXACT_HOLES_ENABLED) { "a video alone keeps its list from stretching" }
         testAuthoredInertVsCoveredPaintAndVideo()
         testTranslucentAncestorVideoCutoutAndSiblings()
         testOffCenterVideoParentScaleRotationAndNested()

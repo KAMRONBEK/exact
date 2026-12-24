@@ -550,8 +550,9 @@ internal class CanvasPrimitives(
                     else -> 0f
                 }
                 val ascent = drawPaint.ascent()
-                val shiftPx = if (node.lineHeight.isFinite() && node.lineHeight > 0f) {
-                    lineLeadingShiftPx(ascent, drawPaint.descent(), node.lineHeight * density)
+                val lineHeight = drawnLine(node, drawPaint)
+                val shiftPx = if (lineHeight.isFinite() && lineHeight > 0f) {
+                    lineLeadingShiftPx(ascent, drawPaint.descent(), lineHeight * density)
                 } else {
                     0f
                 }
@@ -560,9 +561,10 @@ internal class CanvasPrimitives(
             }
         }
         val layout = obtainLayout(node, wPx, color) { node.text }
-        if (node.lineHeight.isFinite() && node.lineHeight > 0f) {
-            val lp = layout.paint
-            val shiftPx = lineLeadingShiftPx(lp.ascent(), lp.descent(), node.lineHeight * density)
+        val lp = layout.paint as LabelPaint
+        val lineHeight = drawnLine(node, lp)
+        if (lineHeight.isFinite() && lineHeight > 0f) {
+            val shiftPx = lineLeadingShiftPx(lp.ascent(), lp.descent(), lineHeight * density)
             if (shiftPx != 0f) {
                 val save = canvas.save()
                 canvas.translate(0f, shiftPx)
@@ -573,6 +575,9 @@ internal class CanvasPrimitives(
         }
         layout.draw(canvas)
     }
+
+    private fun drawnLine(node: SceneNode, paint: LabelPaint): Float =
+        if (FONT_LINES && node.lineHeight == 0f) paint.normalLine(density) else node.lineHeight
 
     internal inline fun obtainLayout(
         node: SceneNode,
@@ -598,7 +603,11 @@ internal class CanvasPrimitives(
         val lineWidth = if (node.singleLine && !node.ellipsize) {
             maxOf(widthInt, ceil(Layout.getDesiredWidth(text, drawPaint)).toInt())
         } else widthInt
-        val layout = measurer.layout(text, drawPaint, lineWidth, node.lineHeight, node.maxLines, align, node.ellipsize)
+        val linePaint = if (FONT_LINES && node.lineHeight == 0f) measurer.linePaint(text, drawPaint) else null
+        val lineHeight = linePaint?.normalLine(density) ?: node.lineHeight
+        val layout = measurer.layout(
+            text, drawPaint, lineWidth, lineHeight, node.maxLines, align, node.ellipsize, linePaint ?: drawPaint,
+        )
         node.cachedLayout = layout
         node.cachedLayoutWidthPx = widthInt
         return layout

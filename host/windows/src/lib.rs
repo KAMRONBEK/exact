@@ -17,7 +17,7 @@ pub use display::{AudioEvent, AudioTrack};
 /// An off-thread interpreter for packaged TypeScript functions.
 #[cfg(feature = "script")]
 pub type Script = display::worker::Worker<false>;
-use exact_core_plan::{app_source_names, vocab::NodeType, Links, StyleColumn};
+use exact_core_plan::{app_source_names, vocab::NodeType, Admitted, IntoPlan, Links, StyleColumn};
 #[cfg(all(windows, feature = "screen-capture"))]
 pub use exact_pkg_screen_capture as screen_capture;
 use exact_plan::Plan;
@@ -292,13 +292,13 @@ fn require_grant(manifest: &serde_json::Value, grant: &str) -> Result<(), String
 /// no application functions, network, picture loader or native editor.
 pub struct Program {
     app: Arc<ExactApp>,
+    admitted: Admitted<true, { u32::MAX }>,
     #[cfg(all(windows, feature = "before-unload"))]
     guarded: bool,
     #[cfg(feature = "local-stream")]
     stream: Option<display::PostStream>,
     #[cfg(windows)]
     caption: bool,
-    links: Links,
     next: AtomicU64,
     url: String,
     #[cfg(all(windows, feature = "directwrite"))]
@@ -461,7 +461,12 @@ impl Program {
         } else {
             links
         };
-        let admission = links.admit(&plan)?;
+        // The checks below read a sound plan, and name an unsupported construct for Windows.
+        let plan = plan.into_plan();
+        let admitted = Host::<C>::admit(plan.clone(), links);
+        if admitted.is_err() {
+            links.admit(&plan)?;
+        }
         #[cfg(feature = "fields")]
         if C::INPUTS != 0 {
             field::admit::inputs(&plan, C::INPUTS, C::FIND_KEYS)?;
@@ -558,7 +563,7 @@ impl Program {
         }) {
             return Err("Windows preview does not support link targets".into());
         }
-        exact_core_plan::require_supported::<{ u32::MAX }>(&admission)?;
+        let admitted = admitted?;
         let app = ExactApp::new(plan);
         #[cfg(feature = "local-stream")]
         let stream = match _calls.local_get() {
@@ -567,13 +572,13 @@ impl Program {
         };
         Ok(Self {
             app,
+            admitted,
             #[cfg(all(windows, feature = "before-unload"))]
             guarded,
             #[cfg(feature = "local-stream")]
             stream,
             #[cfg(windows)]
             caption,
-            links,
             next: AtomicU64::new(1),
             url: url.into(),
             #[cfg(all(windows, feature = "directwrite"))]
@@ -796,11 +801,10 @@ impl<C: Sources> Display<C> {
         let host = if !C::DATA && C::NAMES.is_empty() && reads::offline(program.app.plan(), &calls)
         {
             Host::boot_window_measured(
-                &program.app,
+                (&program.app, &program.admitted),
                 (id, &program.url),
                 (calls, Default::default()),
                 size,
-                program.links,
                 wake,
                 platform,
             )?
@@ -813,11 +817,10 @@ impl<C: Sources> Display<C> {
             let local = calls.local_get().is_some();
             let http = reads::open(program.app.plan(), &calls, notify.clone())?;
             let mut host = Host::boot_window_measured(
-                &program.app,
+                (&program.app, &program.admitted),
                 (id, &program.url),
                 (calls, http),
                 size,
-                program.links,
                 move || wake(),
                 platform,
             )?;

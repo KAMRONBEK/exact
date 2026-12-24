@@ -54,6 +54,12 @@ mod revision;
 ))]
 mod settings;
 mod snapshot;
+#[cfg(all(
+    target_vendor = "apple",
+    not(exact_core_product),
+    any(test, not(feature = "captured-archive"))
+))]
+mod watch_state;
 #[cfg(not(exact_core_no_std))]
 pub mod window;
 pub use exact_core_plan::NativeBand;
@@ -1153,6 +1159,8 @@ pub unsafe extern "C" fn exact_session_image_sizes(
 
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_engine::{Lifecycle, LifecyclePublisher, DEFAULT_VIEWPORT};
+#[cfg(exact_native)]
+pub use exact_core_plan::lists::SECTION_REORDER;
 #[cfg(exact_host_appkit)]
 pub use exact_core_plan::ListRows;
 #[cfg(not(exact_core_no_std))]

@@ -12,6 +12,7 @@ func capturedInputChecks(_ container: UIView, frame: CGRect) async {
         "text", in: container, frame: frame, failures: &failures, observations: &observations)
     #endif
     #if CLOCK
+      try await checkLinkMenu(in: container, frame: frame, failures: &failures)
       try await checkClock(
         in: container, frame: frame, failures: &failures, observations: &observations)
       try await checkLiveClock(
@@ -195,11 +196,81 @@ private func checkShown(
 }
 
 #if CLOCK
+  private let fixtureUptime = TaskLocal<Double>(wrappedValue: 1_000_000_000_000)
+
+  @MainActor
+  private func checkLinkMenu(in container: UIView, frame: CGRect, failures: inout [String])
+    async throws
+  {
+    let host = testHost(in: container, frame: frame)
+    defer {
+      host.dispose()
+      host.removeFromSuperview()
+    }
+    try await settle(host)
+    guard let raw = host.session,
+      let menu = host.views.values.flatMap(\.interactions).compactMap({ $0 as? LinkMenu }).first,
+      exact_session_live_clock(raw, { fixtureUptime.get() })
+    else { throw NSError(domain: "missing link menu or live clock", code: 1) }
+
+    var titles: [[String]] = []
+    func open() async throws {
+      guard let opening = menu.opening(host) else {
+        throw NSError(domain: "link menu lost its provider", code: 1)
+      }
+      opening.provider { titles.append($0.map(\.title)) }
+      try await settle(host)
+    }
+    try await open()
+    let applied = try state(host)
+    try await open()
+    let repeated = try state(host)
+    if titles != [["After"], ["After"]] || repeated.revision != applied.revision
+      || repeated.turns != applied.turns + 1 || host.failure != nil
+    {
+      failures.append("unchanged menu returned \(titles)")
+    }
+
+    for transform in [false, true] {
+      titles.removeAll()
+      let before = try state(host)
+      try await open()
+      let failed = try state(host)
+      if titles != [[]] || failed.revision != before.revision
+        || failed.turns != before.turns + 1 || host.failure?.text?.contains("relative") != true
+      {
+        failures.append("refused menu returned \(titles) at revision \(failed.revision)")
+      }
+      let other = transform ? "unrelated refusal" : nil
+      if let other { host.refuse(other) }
+      guard let arm = host.wake.arm else {
+        throw NSError(domain: "menu recovery did not arm", code: 1)
+      }
+      fixtureUptime.withValue(arm.due) { host.wake.fire(host, arm, now: arm.due) }
+      try await settle(host)
+      let repaired = try state(host)
+      if repaired.revision != failed.revision + (transform ? 1 : 0)
+        || repaired.turns != failed.turns + 1 || host.failure?.text != other
+      {
+        failures.append(
+          "menu repair at revision \(repaired.revision) left \(host.failure?.text ?? "unexpected work"), transform \(transform)"
+        )
+      }
+      try await open()
+      let recovered = try state(host)
+      if titles != [[], ["After"]] || recovered.turns != repaired.turns + 1
+        || recovered.revision != repaired.revision || host.failure?.text != other
+      {
+        failures.append("repaired menu returned \(titles)")
+      }
+    }
+  }
+
   @MainActor
   private func arm(_ host: SessionView) async throws -> WakeArm {
     let fieldTarget = try target(host, kind: "text")
     guard let session = host.session, let field = host.views[fieldTarget.node] as? UITextField,
-      exact_session_live_clock(session, { 1_000_000_000_000 })
+      exact_session_live_clock(session, { fixtureUptime.get() })
     else {
       throw NSError(domain: "the clock fixture needs a live search field", code: 1)
     }
@@ -226,7 +297,7 @@ private func checkShown(
     let old = try await arm(host)
     guard let session = host.session, let oldSource = host.wake.timer,
       let oldHandler = host.wake.installedHandler,
-      exact_session_live_clock(session, { 1_000_000_000_000 })
+      exact_session_live_clock(session, { fixtureUptime.get() })
     else {
       throw NSError(domain: "the clock fixture could not retire the first source", code: 1)
     }
@@ -275,8 +346,10 @@ private func checkShown(
       throw NSError(domain: "the pending deadline disappeared after the edit", code: 1)
     }
     let beforeWake = try state(host)
-    host.wake.fire(host, currentArm, now: currentArm.due)
-    host.wake.fire(host, currentArm, now: currentArm.due)
+    fixtureUptime.withValue(currentArm.due) {
+      host.wake.fire(host, currentArm, now: currentArm.due)
+      host.wake.fire(host, currentArm, now: currentArm.due)
+    }
     let current = try state(host)
     observations["current-wake"] = host.wake.wakes - wakes
     if current.turns != beforeWake.turns + 1 || host.wake.wakes != wakes + 1 {

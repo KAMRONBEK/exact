@@ -797,7 +797,9 @@ pub(crate) use terminal::style as terminal_style;
 mod display_scope;
 #[cfg(not(exact_core_no_std))]
 pub use display_scope::filter_row_reader;
-pub use display_scope::{display_in_scope, inputs_in_scope, style_in_scope, DisplayScope};
+pub use display_scope::{
+    display_in_scope, guard_source, inputs_in_scope, style_in_scope, DisplayScope,
+};
 mod inspection;
 pub use native_tables::{is_refresh_owner, node_binds_refreshing};
 mod admission_support;

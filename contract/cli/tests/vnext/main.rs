@@ -32,6 +32,10 @@ impl DataSource for EmptySource {
 
 pub(crate) fn boot<S: DataSource>(src: &str, source: S) -> (Plan, Runner<S>) {
     let plan = contract::compile(src).unwrap_or_else(|e| panic!("compile failed: {e}\n{src}"));
+    boot_plan(plan, source)
+}
+
+fn boot_plan<S: DataSource>(plan: Plan, source: S) -> (Plan, Runner<S>) {
     let decoded = Plan::decode(&plan.encode()).expect("plan round-trip");
     let runner = Runner::boot(
         decoded,
@@ -1073,4 +1077,235 @@ preview "Demo" (width=390):
         let tree = contract_syntax::parse_cst(&text);
         assert_eq!(tree.text(), text, "CST mismatch on {}", path.display());
     }
+}
+
+fn draft_source() -> String {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    std::fs::read_to_string(root.join("apps/apple-fields/draft.contract")).unwrap()
+}
+
+#[test]
+fn bind_edits_the_current_record() {
+    let (_, mut r) = boot(&draft_source(), EmptySource);
+    let front = view_id(&r, "word");
+    assert_eq!(text_of(&r, "result"), "cat 猫");
+    r.dispatch(view_id(&r, "flip"), Event::Press).unwrap();
+    assert_eq!(text_of(&r, "result"), "cat 犬");
+    r.dispatch(front, Event::Input("dog".into())).unwrap();
+    assert_eq!(text_of(&r, "result"), "dog 犬");
+    r.dispatch(view_id(&r, "back"), Event::Input("子犬".into()))
+        .unwrap();
+    assert_eq!(text_of(&r, "result"), "dog 子犬");
+    r.dispatch(view_id(&r, "front"), Event::Input("puppy".into()))
+        .unwrap();
+    assert_eq!(text_of(&r, "result"), "puppy 子犬");
+}
+
+#[test]
+fn bind_imported_field_writes_only_the_childs_draft() {
+    let source = draft_source();
+    let (editor, field) = source.split_at(source.find("component WordField").unwrap());
+    let app = editor.replace(
+        "component App:",
+        r#"component App:
+  state draft = Draft(front="outer", back="")
+  view:
+    column:
+      text draft.front testId="outer"
+      Editor()
+component Editor:"#,
+    );
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let entry = dir.join("app.contract");
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(
+        &entry,
+        format!("use WordField from \"./field.contract\"\n{app}"),
+    );
+    session.set_contract_overlay(dir.join("field.contract"), field);
+    let (_, mut r) = boot_plan(session.compile_path(&entry).unwrap(), EmptySource);
+    r.dispatch(view_id(&r, "word"), Event::Input("dog".into()))
+        .unwrap();
+    assert_eq!(text_of(&r, "result"), "dog 猫");
+    assert_eq!(text_of(&r, "outer"), "outer");
+}
+
+#[test]
+fn bind_requires_an_unambiguous_writable_target() {
+    let draft = draft_source();
+    let shadowed = draft.replace(
+        "      input bind=draft.front",
+        "      for draft in [draft] key=draft.front:\n        input bind=draft.front",
+    );
+    let optional = draft
+        .replace("front: string", "front: string?")
+        .replace("front=\"cat\"", "front=some(\"cat\")");
+    for source in [shadowed, optional] {
+        let err = contract::compile(&source).err().expect(&source);
+        assert!(err.message.contains("explicit setter"), "{err}");
+    }
+    for (state, binding) in [
+        ("derive draft = Draft(front=\"\")", "draft.front"),
+        ("state draft = some(Draft(front=\"\"))", "draft.front"),
+        ("state draft = some(Draft(front=\"\"))", "draft?.front"),
+        ("state draft = Draft(front=\"\")", "draft.front input=edit"),
+    ] {
+        let source = format!(
+            r#"type Draft = {{ front: string }}
+component App:
+  {state}
+  state other = ""
+  action edit(s: string):
+    other = s
+  view:
+    input bind={binding} aria-label="Front"
+"#
+        );
+        let err = contract::compile(&source).err().expect(&source);
+        assert!(err.message.contains("explicit setter"), "{err}");
+    }
+}
+
+#[test]
+fn bind_preserves_control_payloads_even_when_the_record_is_named_v() {
+    let source = r#"type Settings = { active: bool, level: number, day: string }
+component App:
+  state v = Settings(active=false, level=1, day="2026-12-01")
+  view:
+    column:
+      input type="checkbox" switch bind=v.active aria-label="Active" testId="active"
+      input type="range" min=0 max=10 bind=v.level aria-label="Level" testId="level"
+      input type="date" bind=v.day aria-label="Day" testId="day"
+"#;
+    let (_, mut r) = boot(source, EmptySource);
+    use exact_plan::EventKind::{Change, Input};
+    for (field, event, payload) in [
+        ("active", Change, Value::Bool(true)),
+        ("level", Input, Value::Number(7.0)),
+        ("day", Change, Value::str("2026-12-02")),
+    ] {
+        r.dispatch(view_id(&r, field), Event::Custom(event, vec![payload]))
+            .unwrap();
+    }
+    let invalid = Event::Custom(Input, vec![Value::Number(f64::INFINITY)]);
+    let error = r.dispatch(view_id(&r, "level"), invalid).err().unwrap();
+    assert!(error.contains("NonFiniteValue"), "{error}");
+    assert!(error.contains(contract_syntax::Expr::BIND_PARAM), "{error}");
+    assert_eq!(
+        r.slot("v"),
+        Some(&Value::record(vec![
+            Value::Bool(true),
+            Value::Number(7.0),
+            Value::str("2026-12-02"),
+        ]))
+    );
+}
+
+#[test]
+fn bind_pairs_are_checked_at_declaration_and_use() {
+    let draft = draft_source();
+    let duplicate = draft.replace(
+        "component WordField(",
+        "component WordField:\n  view:\n    text \"first\"\ncomponent WordField(",
+    );
+    assert_eq!(
+        contract::compile(&duplicate).unwrap_err().id,
+        "syntax-duplicate-declaration"
+    );
+    let twice = draft.replace("bind=draft.front)", "bind=draft.front, bind=draft.back)");
+    let error = contract::compile(&twice).unwrap_err();
+    assert_eq!(error.id, "syntax-duplicate-attr");
+    assert!(error.message.contains("bind"), "{error}");
+    let pair = "bind value = edit";
+    for (from, to, expected) in [
+        (pair, "bind value = edit\n  bind value = edit", "bind"),
+        (pair, "bind missing = edit", "missing"),
+        (pair, "bind value = absent", "absent"),
+        (pair, "bind edit = value", "value prop"),
+        (
+            "WordField(value:",
+            "WordField(bind: string, value:",
+            "Rename",
+        ),
+        (
+            "bind=draft.front)",
+            "bind=draft.front, value=\"x\")",
+            "value",
+        ),
+        ("bind=draft.front)", "edit=flip, bind=draft.front)", "edit"),
+    ] {
+        let source = draft.replace(from, to);
+        let err = contract::compile(&source).unwrap_err();
+        assert!(err.message.contains(expected), "{err}");
+    }
+    for ty in [
+        "action",
+        "action()",
+        "action(number)",
+        "action(string, string)",
+        "string",
+    ] {
+        let source = format!(
+            r#"component App:
+  view:
+    text "No uses"
+component Field(value: string, edit: {ty}):
+  bind value = edit
+  view:
+    text value
+"#
+        );
+        let err = contract::compile(&source).unwrap_err();
+        assert_eq!(err.span.line, 5, "{err}");
+        assert!(err.message.contains("action(string)"), "{err}");
+    }
+}
+
+#[test]
+fn bind_reports_only_the_actionable_error_in_a_component_file() {
+    let path = Path::new("field.contract");
+    let root = "component App:\n  view:\n    text \"Unused\"\n";
+    for (prefix, read, edit, expected) in [
+        (root, "Missing", "string", "type-unknown"),
+        (root, "string", "Missing", "type-unknown"),
+        ("", "string", "number", "type-action-signature"),
+    ] {
+        let mut session = contract::CompileSession::new();
+        let src = format!(
+            "{prefix}component Field(value: {read}, edit: action({edit})):\n  bind value = edit\n  view:\n    text value\n"
+        );
+        session.set_contract_overlay(path, src);
+        let errors = session.symbols_json(path, None).unwrap_err().errors;
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].id, expected);
+    }
+}
+
+#[test]
+fn bind_expands_before_sharing_and_leaves_an_ordinary_bind_prop_alone() {
+    let src = r#"component App:
+  state a = false
+  state b = true
+  view:
+    column:
+      Toggle(bind=a, id="first")
+      Toggle(bind=b, id="second")
+      Caption(bind="unchanged")
+component Toggle(shown: bool, setShown: action(bool), id: string):
+  bind shown = setShown
+  view:
+    button (shown ? "On" : "Off") press=setShown(!shown) testId=id
+component Caption(bind: string):
+  view:
+    text bind testId="caption"
+"#;
+    let (plan, mut r) = boot(src, EmptySource);
+    assert_eq!(plan.component_defs.len(), 1);
+    assert_eq!(text_of(&r, "caption"), "unchanged");
+    r.dispatch(view_id(&r, "first"), Event::Press).unwrap();
+    assert_eq!(r.slot("a"), Some(&Value::Bool(true)));
+    assert_eq!(r.slot("b"), Some(&Value::Bool(true)));
+    r.dispatch(view_id(&r, "second"), Event::Press).unwrap();
+    assert_eq!(r.slot("a"), Some(&Value::Bool(true)));
+    assert_eq!(r.slot("b"), Some(&Value::Bool(false)));
 }

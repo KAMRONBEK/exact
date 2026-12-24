@@ -1444,6 +1444,25 @@ impl<'a> Reader<'a> {
     pub fn list_request(&self, id: SlotId) -> Option<crate::PlacementRequest> {
         self.windows?.request(id)
     }
+    pub fn section_reorder(&self, declaration: u32) -> bool {
+        let id = NodesId(declaration);
+        crate::handles(
+            self.plan,
+            &self.plan.node(id),
+            exact_plan::EventKind::Reorderdrop,
+        ) && !crate::lists::enabled(self.plan, id)
+    }
+
+    /// The innermost string identity, excluding numbered duplicate occurrences.
+    pub fn row_string_key(&self, id: SlotId) -> Option<&str> {
+        let exact_core::keyed::Scalar::Utf8(path) = self.repeated_row(id)?.key(0)? else {
+            return None;
+        };
+        exact_core_regions::template::occurrences(path)
+            .last()?
+            .strip_prefix("s:")
+    }
+
     pub fn list_total_count(&self, id: SlotId) -> Option<u32> {
         self.windows?.total_count(id)
     }

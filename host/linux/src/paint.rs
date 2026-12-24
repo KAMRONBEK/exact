@@ -350,10 +350,12 @@ impl Quad {
     }
 }
 
+/// One word stands for the whole surface until something draws on part of it, so an
+/// opaque root background replaces the ground instead of covering it.
 fn ground(frame: &mut Frame, color: u32) {
-    let count = (frame.width * frame.height) as usize;
     frame.pixels.clear();
-    frame.pixels.resize(count, crate::frame::opaque(color));
+    frame.pixels.reserve((frame.width * frame.height) as usize);
+    frame.pixels.push(crate::frame::opaque(color));
 }
 
 /// On the first unsupported operation, finish the prefix on the CPU and
@@ -422,6 +424,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         height: surface.h as u32,
         pixels,
     };
+    let full = base.is_none();
     if let Some(quads) = &mut batch {
         quads.clear();
         // A fallback to pixels replays this ground before the other fills.
@@ -568,6 +571,9 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         } else {
             ground(&mut out.frame, palette.canvas());
         }
+    }
+    if full && !out.frame.pixels.is_empty() {
+        out.frame.materialize();
     }
     out
 }
@@ -958,9 +964,10 @@ fn node<'scene, const HARDWARE: bool>(
                     && below.clip == Clip::to(rect)
                     && widths == [0; 4]
                     && radii == SQUARE
-                    && old.frame.pixels.len() == out.frame.pixels.len()
+                    && old.frame.pixels.len() == (rect.w * rect.h) as usize
                     && shift.abs() < rect.h
                 {
+                    out.frame.materialize();
                     let n = shift.unsigned_abs() as usize * rect.w as usize;
                     let len = out.frame.pixels.len() - n;
                     let (from, to) = if shift < 0 { (n, 0) } else { (0, n) };

@@ -333,7 +333,7 @@ pub(crate) fn compile_loaded_watch(
     // Its manifest and package selection are the app directory's, wherever
     // the watch source sits below it.
     sources.watch_entry = true;
-    crate::compile_loaded(
+    let compiled = crate::compile_loaded(
         &path,
         &crate::app_root(&app.join("app.json"))?,
         file,
@@ -342,7 +342,67 @@ pub(crate) fn compile_loaded_watch(
         true,
         contract_lower::Profile::Web,
         None,
-    )
+    )?;
+    if !entry.sync.is_empty() {
+        let phone = crate::compile_path(&app.join("app.contract")).map_err(|e| vec![e])?;
+        check_sync(&entry.sync, &phone, &compiled.0).map_err(|messages| {
+            let file = app.join("app.json").into_boxed_path();
+            messages
+                .into_iter()
+                .map(|message| CompileError {
+                    pass: "watch",
+                    id: "watch-sync".to_owned(),
+                    message,
+                    span: Span::default(),
+                    file: Some(file.clone()),
+                    related: Box::default(),
+                })
+                .collect::<Vec<_>>()
+        })?;
+    }
+    Ok(compiled)
+}
+
+/// Each state in `names` is the phone's to write and the watch's to read, so both
+/// plans keep it at the root with one type.
+fn check_sync(names: &[String], phone: &Plan, watch: &Plan) -> Result<(), Vec<String>> {
+    let kept = |plan: &Plan, name: &str| {
+        plan.slots
+            .iter()
+            .position(|slot| slot.persist && slot.owner.is_none() && plan.str(slot.name) == name)
+    };
+    let mut errors = Vec::new();
+    for name in names {
+        let slots = (kept(phone, name), kept(watch, name));
+        let (Some(sent), Some(received)) = slots else {
+            for (slot, entry) in [(slots.0, "phone"), (slots.1, "watch")] {
+                if slot.is_none() {
+                    errors.push(format!("watch.sync names `{name}`, which is not a root `persist` state of the {entry} entry; declare `state {name} = ... persist` there"));
+                }
+            }
+            continue;
+        };
+        let (sent, holds) = (phone.slots[sent].ty, watch.slots[received].ty);
+        if !exact_core_plan::types_compatible(phone, sent, watch, holds)
+            || phone.list_maximum(sent) != watch.list_maximum(holds)
+        {
+            errors.push(format!("watch.sync names `{name}`, whose type differs between the phone and watch entries; declare it with one type"));
+        }
+        for action in &watch.actions {
+            if action
+                .writes
+                .iter()
+                .any(|write| watch.write(write).slot.0 as usize == received)
+            {
+                errors.push(format!("the watch's action `{}` writes `{name}`, which the phone sends; copy it to a state of the watch's own", watch.str(action.name)));
+            }
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
 }
 
 #[cfg(test)]
@@ -435,6 +495,7 @@ mod tests {
             let entry = crate::manifest::WatchEntry {
                 source: source.into(),
                 component: component.into(),
+                sync: Vec::new(),
             };
             crate::compile_watch(&self.0, &entry)
         }
@@ -495,6 +556,64 @@ mod tests {
             .modules
             .iter()
             .any(|row| plan.str(row.package) == "@fixture/dial"));
+    }
+
+    /// Each refused pair differs from the accepted one in a single respect.
+    #[test]
+    fn a_synced_state_is_kept_by_both_entries_and_written_by_the_phone_alone() {
+        let source = |state: &str, body: &str| {
+            format!("component A\n  {state}\n  state shown = 0\n  action go\n    {body}\n  view\n    button press=go\n      text \"Go\"\n")
+        };
+        let kept = "state day-plan = [8, 12] persist";
+        let copies = "shown = day-plan.length";
+        let sync = |phone: &str, watch: &str| {
+            let app = App::new(&[("app.contract", phone), ("watch.contract", watch)]);
+            let entry = crate::manifest::WatchEntry {
+                source: "watch.contract".into(),
+                component: "A".into(),
+                sync: vec!["day-plan".into()],
+            };
+            let errors = crate::compile_watch(&app.0, &entry)
+                .err()
+                .unwrap_or_default();
+            errors
+                .iter()
+                .for_each(|error| assert_eq!(error.id, "watch-sync"));
+            errors
+                .into_iter()
+                .map(|error| error.message)
+                .collect::<Vec<_>>()
+        };
+        let phone = source(kept, "day-plan = [1]");
+        let watch = source(kept, copies);
+        assert_eq!(sync(&phone, &watch), Vec::<String>::new());
+        let forgets = source("state day-plan = [8, 12]", copies);
+        let counts = source("state day-plan = 8 persist", "shown = day-plan");
+        let writes = source(kept, "day-plan = [1]");
+        let bounded = |size: u8| {
+            source(
+                &format!("state day-plan: number[{size}] = [8] persist"),
+                copies,
+            )
+        };
+        assert_eq!(sync(&bounded(2), &bounded(2)), Vec::<String>::new());
+        let named = |names: &str| {
+            let state = "state day-plan: Name = \"a\" persist";
+            format!("enum Name = {names}\n{}", source(state, "shown = 1"))
+        };
+        let (two, three) = (named("\"a\" | \"b\""), named("\"a\" | \"b\" | \"c\""));
+        assert_eq!(sync(&two, &two), Vec::<String>::new());
+        for (phone, watch, said) in [
+            (&bounded(2), &bounded(1), "type differs"),
+            (&three, &two, "type differs"),
+            (&forgets, &watch, "state of the phone entry"),
+            (&phone, &forgets, "state of the watch entry"),
+            (&phone, &counts, "type differs"),
+            (&phone, &writes, "action `go` writes `day-plan`"),
+        ] {
+            let errors = sync(phone, watch);
+            assert!(errors.len() == 1 && errors[0].contains(said), "{errors:?}");
+        }
     }
 
     #[test]

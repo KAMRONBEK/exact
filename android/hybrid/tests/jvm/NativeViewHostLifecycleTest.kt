@@ -171,6 +171,7 @@ internal object NativeViewHostLifecycleTest {
         testTransparentNativeOverEarlierUnderlaysAndTranslucentSiblingGroups()
         testContainerTouchHandoffClipAndBlocking()
         NativeHandoffTest.runAll()
+        NativeStretchTest.runAll()
         testDisabledDynamicDescendantAndBypassProviderAccessibility()
         testOrdinaryDisabledHideCleanupInertAndFastExitAccessibility()
         testSvgAccessibleName()

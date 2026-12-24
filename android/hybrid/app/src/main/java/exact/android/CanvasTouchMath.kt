@@ -271,12 +271,49 @@ internal fun pointInsideRoundedNativeNode(
         !pointOutsideClosedRoundedCorners(localX, localY, node.shownWidth, effH, rTL, rTR, rBR, rBL)
 }
 
+/** Whether an app can show a view behind the canvas. */
+internal const val EXACT_HOLES_ENABLED = EXACT_NATIVE_VIEWS_ENABLED || EXACT_VIDEO_ENABLED
+
+/** Whether [id] lies inside the box [ancestor]. */
+internal fun SceneState.isWithin(id: Int, ancestor: Int): Boolean {
+    var parent = nodes[id]?.parentId ?: 0
+    var depth = 0
+    while (parent != 0 && parent != ancestor && depth++ < MAX_SCENE_DEPTH) parent = nodes[parent]?.parentId ?: 0
+    return parent != 0 && parent == ancestor
+}
+
 internal class ScrollEdges(context: Context) {
     val top = EdgeEffect(context)
     val bottom = EdgeEffect(context)
     val left = EdgeEffect(context)
     val right = EdgeEffect(context)
     val active get() = !top.isFinished || !bottom.isFinished || !left.isFinished || !right.isFinished
+
+    /** Each tells whether a scroller shows a view that must stay behind the canvas, such as a video. */
+    var behind: List<(Int) -> Boolean> = emptyList()
+
+    /**
+     * Whether a stretched viewport is being recorded. A hole in the recording shows the page and
+     * not the view behind the canvas, so such a view draws in the recording.
+     */
+    var recording = false
+
+    /** Whether the content of [id] is drawn stretched. It stays still when a view of it must stay behind the canvas. */
+    fun stretches(id: Int) = Build.VERSION.SDK_INT >= 31 && id != 0 && active && behind.none { it(id) }
+
+    /** Apply [punch] to every view but those that [scroller] draws stretched, which need no hole. */
+    fun holes(
+        scene: SceneState, scroller: Int, punch: (Canvas, SceneNode, Float, Float) -> Unit,
+    ): (Canvas, SceneNode, Float, Float) -> Unit = if (!stretches(scroller)) punch else { canvas, node, wPx, hPx ->
+        if (!scene.isWithin(node.id, scroller)) punch(canvas, node, wPx, hPx)
+    }
+
+    fun finish() {
+        top.finish()
+        bottom.finish()
+        left.finish()
+        right.finish()
+    }
 
     fun release() {
         top.onRelease()
@@ -286,9 +323,9 @@ internal class ScrollEdges(context: Context) {
     }
 
     inline fun draw(
-        canvas: Canvas, owner: Boolean, wPx: Float, hPx: Float, content: (Canvas) -> Unit,
+        canvas: Canvas, owner: Int, wPx: Float, hPx: Float, content: (Canvas) -> Unit,
     ): Boolean {
-        if (!owner || !active) {
+        if (owner == 0 || !active) {
             content(canvas)
             return false
         }
@@ -296,19 +333,27 @@ internal class ScrollEdges(context: Context) {
             content(canvas)
             return drawEdges(canvas, wPx, hPx)
         }
+        if (EXACT_HOLES_ENABLED && !stretches(owner)) {
+            finish()
+            content(canvas)
+            return false
+        }
         // Stretch affects the entire recording and accumulates on a reused
         // RenderNode. Only View can clear it. Isolate this frame's viewport.
         val layer = RenderNode("scroll")
         layer.setPosition(0, 0, wPx.roundToInt(), hPx.roundToInt())
         val target = layer.beginRecording()
         val more = try {
+            if (EXACT_HOLES_ENABLED) recording = true
             content(target)
             drawEdges(target, wPx, hPx)
         } finally {
+            if (EXACT_HOLES_ENABLED) recording = false
             layer.endRecording()
         }
         canvas.drawRenderNode(layer)
-        return more
+        // The frame after the stretch shows the views behind the canvas again.
+        return more || EXACT_HOLES_ENABLED && !active
     }
 
     fun drawEdges(canvas: Canvas, wPx: Float, hPx: Float): Boolean {

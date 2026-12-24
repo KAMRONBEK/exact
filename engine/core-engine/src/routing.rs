@@ -423,7 +423,7 @@ fn set_router_refusal(plan: &Plan, router: Option<Router>) {
 }
 
 /// Check a router link, or drop it at compile time: a run-time drop keeps its tables linked.
-pub(super) fn link<const ROUTES: bool>(links: &mut Links) {
+pub fn link<const ROUTES: bool>(links: &mut Links) {
     let check = |routes| if ROUTES { Some(checked(routes)) } else { None };
     links.routes = links.routes.take().and_then(check);
 }

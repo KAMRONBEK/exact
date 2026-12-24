@@ -5589,14 +5589,6 @@
     },
     {
       "name": "MeasureParagraph",
-      "native_fields": [
-        [
-          "single_line_field",
-          "u32",
-          [0, 1],
-          "Measure a single-line editor. Text and text areas leave this clear."
-        ]
-      ],
       "fields": [
         [
           "strut",
@@ -5649,6 +5641,12 @@
         [
           "edge",
           "u32"
+        ],
+        [
+          "field",
+          "u32",
+          [0, 2],
+          "0 measures text, 1 a single-line editor and 2 a text area."
         ]
       ]
     },

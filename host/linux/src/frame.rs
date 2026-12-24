@@ -438,7 +438,8 @@ impl Frame {
         })
     }
 
-    fn materialize(&mut self) {
+    /// Give each pixel a word of its own. One word stands for a frame of one colour.
+    pub fn materialize(&mut self) {
         if let Some(ink) = self.solid() {
             self.pixels.resize((self.width * self.height) as usize, ink);
         }

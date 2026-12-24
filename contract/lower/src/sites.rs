@@ -110,6 +110,8 @@ pub struct Sites {
     pub grid_reorder: std::collections::BTreeSet<Span>,
     /// First read of the click count, for hosts that cannot supply it.
     pub mouse_detail: Option<Span>,
+    /// First button receiving an ordered snapshot of row keys.
+    pub list_action: Option<Span>,
     /// First keyed list selection binding.
     pub list_selection: Option<Span>,
     /// First query of a split decision.
@@ -120,6 +122,8 @@ pub struct Sites {
     pub atoms: Option<Span>,
     /// First applied dialog backdrop declaration.
     pub backdrop: Option<Span>,
+    /// First drop that needs a host with section-local row positions.
+    pub section_reorder: Option<Span>,
     /// First keyboard dismissal request on a multiline editor.
     pub textarea_dismissal: Option<Span>,
     /// Authored uses of each inline SVG filter element, before component reuse.
@@ -441,11 +445,13 @@ impl Sites {
             },
             grid_reorder: Default::default(),
             mouse_detail: None,
+            list_action: None,
             list_selection: None,
             split_read: None,
             share_paths: Default::default(),
             atoms: None,
             backdrop: None,
+            section_reorder: None,
             textarea_dismissal: None,
             svg_filters: Default::default(),
             scale_pair: None,

@@ -2,18 +2,6 @@ import CryptoKit
 import Darwin
 import UIKit
 
-final class OpenPresentation {
-  enum End {
-    case presented
-    case refused(String)
-  }
-  private(set) var end: End?
-  var attempts = 0
-  func finish(_ result: End) {
-    if end == nil { end = result }
-  }
-}
-
 // A covered root uses its mounted view directly, including on routed launches.
 func sizeOpeningScene(_ host: SessionView) throws {
   guard !host.viewportCover else { return }

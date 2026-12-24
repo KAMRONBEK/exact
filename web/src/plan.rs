@@ -420,7 +420,7 @@ pub(crate) struct Facts {
     pub(crate) window_regions: OnceCell<BTreeSet<usize>>,
     pub(crate) outlet_key: OnceCell<Option<exact_plan::Code>>,
     pub(crate) ink_boundaries: OnceCell<Result<Vec<crate::mode::Ink>, String>>,
-    pub(crate) live_style_choice: bool,
+    pub(crate) mounted_turn: bool,
     pub(crate) live_length: bool,
     pub(crate) dead_length_arms: Rc<OnceCell<BTreeSet<exact_plan::ArmsId>>>,
     pub(crate) height_drag: OnceCell<crate::height_drag::Checked>,
@@ -550,7 +550,7 @@ impl Facts {
         target.modules = self.modules.clone();
         target.motion = self.motion.clone();
         target.media = self.media.clone();
-        target.live_style_choice = self.live_style_choice;
+        target.mounted_turn = self.mounted_turn;
         target.viewport_bake = self.viewport_bake.clone();
         target.route_arms = self.route_arms.clone();
         target.authored_tab_keys = self.authored_tab_keys.clone();
@@ -561,8 +561,8 @@ impl Facts {
         target.tx_constant_derives = self.tx_constant_derives.clone();
     }
 
-    pub(crate) fn local_style_turn(&self) -> bool {
-        self.live_style_choice || self.live_length
+    pub(crate) fn local_turn(&self) -> bool {
+        self.mounted_turn || self.live_length
     }
 
     /// A field can change the destination only in a turn that owns the router.

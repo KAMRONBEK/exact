@@ -239,9 +239,7 @@ fn the_queue_question_immediately_follows_the_take_entry() {
     let field = include_str!("../../swift/Field.swift");
     let guard = concat!(
         "guard acknowledgement == nil, let session = session else {\n",
-        "      drainHapticCommands(self)\n",
-        "      drainDeliveryChecks(self)\n",
-        "      drainClipboardWrites(self)\n",
+        "      drainImmediateCommands()\n",
         "      rearmWakeIfClock()\n",
         "      return\n",
         "    }"
@@ -257,7 +255,7 @@ fn the_queue_question_immediately_follows_the_take_entry() {
                 "    #if FIELD\n",
                 "      let queuedEdits = fieldEditsQueued(session)\n",
                 "    #endif\n",
-                "    drainHapticCommands(self)\n"
+                "    let error = taken == nil ? sessionError() : \"\"\n"
             ))
             && field.split_once(helper).is_some_and(|(_, body)| {
                 body.starts_with(concat!(

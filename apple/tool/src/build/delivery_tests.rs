@@ -575,6 +575,7 @@ component App:
     column:
       text "Value" padding-top="calc(10vw + 1px)"
       text "Other" padding-bottom="calc(20vw + 1px)"
+      text "Live" padding-top=`calc(env(safe-area-inset-top) + ${n}px)`
       view display="grid" grid-template-columns=(active ? "1fr" : "2fr")
       text "Open" line-height=`${n}px` color=(active ? ink : "AccentColor")
       text "Closed" padding-left=(active ? "env(safe-area-inset-left)" : "env(safe-area-inset-right)")
@@ -614,6 +615,7 @@ component App:
         ("cardInset=8", "cardInset=4"),
         ("2fr", "3fr"),
         ("20vw", "30vw"),
+        (" + ${n}px)", " + ${n}px + 8px)"),
         ("AccentColor", "CanvasText"),
         ("inset-right", "inset-bottom"),
         ("line-height=`${n}px`", "line-height=1"),

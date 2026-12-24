@@ -41,6 +41,12 @@ fn a_text_seed_links_the_gesture_readers_each_host_can_use_later() {
             &own,
         )
         .unwrap();
+        hooks.appearance = true;
+        let canvas = resident.is_some_and(|r| r.kind.draws());
+        hooks.owner = crate::build::swift_hooks::owner_policy(&plan);
+        hooks
+            .owner
+            .select_geometry(&plan, resident.is_some(), own.is_dynamic_core(), canvas);
         hooks.select_gestures(&plan, &own, resident);
         hooks.attach_optional_bridges(
             &app,
@@ -67,6 +73,7 @@ fn a_text_seed_links_the_gesture_readers_each_host_can_use_later() {
         hooks.emit(&mut links);
         assert_eq!(links.contains("return LayoutPan"), pan);
         assert_eq!(links.contains("ExactGestureBridge.sync("), bridge);
+        assert_eq!(links.contains("func hasReorderGrips("), bridge);
         assert_eq!(links.contains("func dispatchGestureCommit("), bridge);
         assert_eq!(hooks.gesture_commits, bridge);
     }

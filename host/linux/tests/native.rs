@@ -1,7 +1,12 @@
 //! A platform can take the faces without changing layout or input (LLP 1231).
-use exact_linux::Host;
+use exact_core_link::dynamic_images;
+use exact_core_plan::{Admitted, Links, StyleColumn};
+use exact_linux::host::{ExactApp, Host};
 use exact_scene::text::{Measurement, StyledPlatform};
 use exact_scene::Kind;
+use std::cell::Cell;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::Arc;
 
 const FORM: &str = r##"component App
   state saved = false
@@ -34,7 +39,7 @@ fn seeded_panel_metrics_overlap_native_rows() {
 "#;
     let spacing = |platform: Box<dyn StyledPlatform>| {
         let plan = contract::compile(source).unwrap();
-        let links = exact_core_link::dynamic_images(exact_core_plan::StyleColumn::Neutral);
+        let links = dynamic_images(StyleColumn::Neutral);
         let host: Host =
             Host::boot_measured(plan, "/", (), (), (320, 200), links, platform).unwrap();
         let painted = host.stage();
@@ -52,6 +57,53 @@ fn seeded_panel_metrics_overlap_native_rows() {
     };
     assert!(spacing(Box::new(exact_linux::font::Measurer)) < 38);
     assert_eq!(spacing(Box::new(Desktop)), 38);
+}
+
+fn open(app: &Arc<ExactApp>, admitted: &Admitted<true, { u32::MAX }>, id: u64) -> Host {
+    Host::boot_window_measured(
+        (app, admitted),
+        (id, "/"),
+        ((), ()),
+        (250, 200),
+        || {},
+        Box::new(exact_linux::font::Measurer),
+    )
+    .unwrap()
+}
+
+/// Each window opens from the one inspection of its app's plan.
+#[test]
+fn seeded_a_window_does_not_inspect_the_plan_again() {
+    thread_local!(static READ: Cell<usize> = const { Cell::new(0) });
+    let links = Links {
+        opcodes: |name| {
+            READ.set(READ.get() + 1);
+            (dynamic_images(StyleColumn::Neutral).opcodes)(name)
+        },
+        ..dynamic_images(StyleColumn::Neutral)
+    };
+    let app = ExactApp::new(contract::compile(FORM).unwrap());
+    let admitted = <Host>::admit(app.plan().clone(), links).unwrap();
+    assert!(READ.take() > 0);
+    for id in [1, 2] {
+        let host = open(&app, &admitted, id);
+        assert_eq!(host.text("status").as_deref(), Some("Ready"));
+    }
+    assert_eq!(READ.get(), 0);
+}
+
+/// Another app's plan, or links without the engine's route check, open no window.
+#[test]
+fn seeded_a_window_refuses_an_inspection_made_for_another_host() {
+    let links = || dynamic_images(StyleColumn::Neutral);
+    let app = ExactApp::new(contract::compile(FORM).unwrap());
+    let own = <Host>::admit(app.plan().clone(), links()).unwrap();
+    let other = <Host>::admit(contract::compile(FORM).unwrap(), links()).unwrap();
+    let bare = Admitted::new(app.plan().clone(), links()).unwrap();
+    for (admitted, opens) in [(own, true), (other, false), (bare, false)] {
+        let opened = catch_unwind(AssertUnwindSafe(|| open(&app, &admitted, 1)));
+        assert_eq!(opened.is_ok(), opens);
+    }
 }
 
 #[test]

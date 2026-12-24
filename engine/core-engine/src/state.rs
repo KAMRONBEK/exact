@@ -321,6 +321,8 @@ pub(super) struct TurnLog {
     pub(super) refused: Vec<(u64, refusal::Reason)>,
     /// The solver's refusal of the last resize, if one refused it.
     pub(super) resize_refused: Option<LayoutRefusalKey>,
+    #[cfg(exact_native)]
+    pub(super) passwords: input::fields::Texts,
 }
 
 impl TurnLog {

@@ -151,6 +151,12 @@ impl Motion {
             "photo",
             motion.photo_geometry,
         );
+        let sections = motion.reorder && exact_core_plan::lists::uses_section_reorder(plan);
+        let mut module = crate::routes::select_template(&module, "sections", sections);
+        if sections {
+            let limit = exact_motion::gesture::REORDER_DROP_MAX_PAYLOAD_BYTES;
+            module = module.replace("REORDER_DROP_MAX_PAYLOAD_BYTES", &limit.to_string());
+        }
         let module = crate::routes::select_template(&module, "tap", motion.tap_position);
         let tiles = motion.reorder && contract::has_mounted_reorder(plan);
         let module = crate::routes::select_template(&module, "tiles", tiles);

@@ -295,6 +295,22 @@ pub(super) fn check_source(
     };
 
     let is_error = |d: &Diagnostic| d.severity == exact_diag::Severity::Error;
+    let mut findings = Vec::with_capacity(report.diagnostics.len());
+    let calculations = |ctx: &admit::AdmissionContext, errors: &mut Vec<Diagnostic>| {
+        let links = contract::target_links(ctx.host, ctx.plan).0;
+        let mut summary = None;
+        for issue in exact_core_link::length_refusals(ctx.plan, links) {
+            summary.get_or_insert_with(|| format!("{} {}", issue.message, issue.repair));
+            let ranges = admit::refusal_ranges(ctx, Some(&issue.key), &issue.sites);
+            errors.push(admit::host_finding(
+                issue.message,
+                Some(issue.key),
+                Some(issue.repair),
+                ranges,
+            ));
+        }
+        summary
+    };
     let mut target_findings = Vec::new();
     const FORMAT: &str = "command.format";
     let mut linux_gap = None;
@@ -353,6 +369,18 @@ pub(super) fn check_source(
                     Ok(()) => {}
                     Err(msg) if host == "linux" && msg.contains(FORMAT) => linux_gap = Some(msg),
                     Err(message) => {
+                        if host == "macos" {
+                            let ctx = admit::AdmissionContext {
+                                plan: coll.plan.plan(),
+                                map: &coll.map,
+                                cwd: &request.cwd,
+                                host,
+                            };
+                            // Replace the account product's first link error with all its binding sites.
+                            if calculations(&ctx, &mut findings).as_ref() == Some(&message) {
+                                return None;
+                            }
+                        }
                         let mut finding = Diagnostic::new(ids::CHECK_FINDING, message);
                         finding.range =
                             exact_apple_tool::build::collection_declaration_range(&coll.map);
@@ -386,7 +414,6 @@ pub(super) fn check_source(
         }
         Some((host, plan, map, is_origin))
     });
-    let mut findings = Vec::with_capacity(report.diagnostics.len());
     let mut holes = Vec::new();
     let mut unmapped = Vec::new();
     let mut activities = None;
@@ -556,6 +583,9 @@ pub(super) fn check_source(
             }
         }
         let engine_admitted = gaps.is_none() && !findings.iter().any(is_error);
+        if host == "ios" && !engine_admitted {
+            calculations(&ctx, &mut findings);
+        }
         let mut ios_refusals = Vec::new();
         if host == "ios" {
             // Prepared archives supply their own Info.plist, checked at export.

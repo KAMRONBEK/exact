@@ -19,16 +19,14 @@ final class MacDatePicker: NSDatePicker {
     guard let node = snapshot.node(id) else { return }
     applying = true
     defer { applying = false }
-    let isTime = node.kind == SceneKind.time.rawValue
-    let elements: NSDatePicker.ElementFlags = isTime ? .hourMinute : .yearMonthDay
     let value = PickerValue(
-      isTime: isTime, text: snapshot.text(id), bounds: snapshot.row(id, .formcontrol))
-    if host == nil || datePickerElements != elements || timeZone != value.calendar.timeZone {
+      isTime: false, text: snapshot.text(id), bounds: snapshot.row(id, .formcontrol))
+    if host == nil || timeZone != value.calendar.timeZone {
       minDate = nil
       maxDate = nil
       datePickerStyle = .textFieldAndStepper
-      datePickerElements = elements
-      presentsCalendarOverlay = !isTime
+      datePickerElements = .yearMonthDay
+      presentsCalendarOverlay = true
       calendar = value.calendar
       timeZone = value.calendar.timeZone
       target = self
@@ -53,7 +51,7 @@ final class MacDatePicker: NSDatePicker {
       let snapshot = host.snapshot, !snapshot.inert(nodeId),
       snapshot.acceptsTarget(nodeId, generation: generation),
       let value = PickerValue.display(
-        dateValue, isTime: datePickerElements == .hourMinute, zone: timeZone ?? .current)
+        dateValue, isTime: false, zone: timeZone ?? .current)
     else { return }
     postMacControlValue(host: host, nodeId: nodeId, value: value)
   }

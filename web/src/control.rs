@@ -49,6 +49,41 @@ pub(crate) fn textarea_markup(html: &mut String, value: Option<&str>) {
     }
 }
 
+/// Whether the small script can carry every turn of a plan whose text inputs the control writer owns.
+pub(crate) fn admits_text_plan(plan: &Plan) -> bool {
+    let form = crate::active::form(plan);
+    if !(form || plan.regions.is_empty())
+        || !plan.timers.is_empty()
+        || !plan.resources.is_empty()
+        || plan.router.is_some()
+        || !plan.fetches.is_empty()
+        || !plan.mutations.is_empty()
+    {
+        return false;
+    }
+    let mut probe = crate::active::Active::default();
+    let mut census = crate::census::Census::default();
+    plan.nodes.iter().enumerate().all(|(site, node)| {
+        if node.node_type == NodeType::TextInput as u8 {
+            if props::has_prop(plan, site, PropId::Editable) {
+                return false;
+            }
+            if !plan
+                .events(&node)
+                .all(|event| matches!(event, Input | Change) || form && event == Submit)
+            {
+                return false;
+            }
+        }
+        // The form proof already tried the scalar emitter on every node.
+        if !form {
+            let site = exact_plan::NodesId(site as u32);
+            probe.node(plan, site, "", None, false, &mut census);
+        }
+        census.refusals.is_empty()
+    })
+}
+
 pub(crate) fn retain_focus(plan: &Plan) -> bool {
     plan.nodes.iter().enumerate().any(|(site, node)| {
         let Some(binding) = props::binding(plan, site, PropId::RetainFocus) else {

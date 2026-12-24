@@ -1,5 +1,9 @@
 {
   "app": { "id": "dev.exact.workout", "name": "Workout" },
   "host": { "ios": { "minimumOS": "17.0", "deviceFamily": ["iphone"] } },
-  "watch": { "source": "watch.contract", "component": "Workout" }
+  "watch": {
+    "source": "watch.contract",
+    "component": "Workout",
+    "sync": { "state": ["routine"] }
+  }
 }

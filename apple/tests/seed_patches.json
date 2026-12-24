@@ -644,15 +644,23 @@
       "replace": "      let (inertNodes, effectiveInert, inputInert) = inertGateProjection(snapshot, inertRoots)\n      if !inertNodes.isEmpty && !seeded(\"misses-inert-gates\") { gates.formUnion(inertNodes) }\n    #else\n"
     },
     {
+      "file": "ApplierTake.swift",
+      "seeds": [
+        "keeps-failure"
+      ],
+      "infrastructure": false,
+      "find": "    failure?.removeFromSuperview()\n    failure = nil\n",
+      "replace": "    if !seeded(\"keeps-failure\") {\n      failure?.removeFromSuperview()\n      failure = nil\n    }\n"
+    },
+    {
       "file": "ApplierApply.swift",
       "seeds": [
-        "keeps-failure",
         "misses-entry-gates",
         "remounts-all"
       ],
       "infrastructure": false,
-      "find": "    #endif\n    if whole { gates = Set(snapshot.all) }\n    failure?.removeFromSuperview()\n    failure = nil\n    #if NAVIGATION\n",
-      "replace": "    #endif\n    if whole || seeded(\"remounts-all\") { gates = Set(snapshot.all) }\n    #if NAVIGATION\n      if seeded(\"misses-entry-gates\") && navChanged && !whole { gates = [] }\n    #endif\n    if !seeded(\"keeps-failure\") {\n      failure?.removeFromSuperview()\n      failure = nil\n    }\n    #if NAVIGATION\n"
+      "find": "    #endif\n    if whole { gates = Set(snapshot.all) }\n    #if NAVIGATION\n",
+      "replace": "    #endif\n    if whole || seeded(\"remounts-all\") { gates = Set(snapshot.all) }\n    #if NAVIGATION\n      if seeded(\"misses-entry-gates\") && navChanged && !whole { gates = [] }\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -817,24 +825,15 @@
         "drops-refusal"
       ],
       "infrastructure": false,
-      "find": "          var message = String(describing: error)\n          if !settleCanvasPublication(session, &ack, refused: true) {\n            message += \"; \" + sessionError()\n",
-      "replace": "          var message = String(describing: error)\n          if !seeded(\"drops-refusal\"), !settleCanvasPublication(session, &ack, refused: true) {\n            message += \"; \" + sessionError()\n"
+      "find": "      #if CANVAS\n        let accepted = settleCanvasPublication(session, &ack, refused: true)\n      #else\n        let accepted = exact_session_refuse(session, &ack)\n      #endif\n",
+      "replace": "      #if CANVAS\n        let accepted = !seeded(\"drops-refusal\") && settleCanvasPublication(session, &ack, refused: true)\n      #else\n        let accepted = !seeded(\"drops-refusal\") && exact_session_refuse(session, &ack)\n      #endif\n"
     },
     {
       "file": "ApplierTake.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "          #if CANVAS\n            let retry = settleCanvasPublication(session, &ack, refused: true)\n          #else\n            let retry = revision.header.whole == 0 && exact_session_refuse(session, &ack)\n          #endif\n          if retry {\n            nextOpenFrame = opening\n",
-      "replace": "          #if CANVAS\n            let retry =\n              seed != \"drops-refusal\" && settleCanvasPublication(session, &ack, refused: true)\n          #else\n            let retry =\n              seed != \"drops-refusal\" && revision.header.whole == 0\n              && exact_session_refuse(session, &ack)\n          #endif\n          if retry {\n            if argument(\"--host-seed\") == \"misattributes-open-frame-retry\" {\n              opening.finish(.refused(message))\n            }\n            nextOpenFrame = opening\n"
-    },
-    {
-      "file": "ApplierTake.swift",
-      "seeds": [
-        "drops-refusal"
-      ],
-      "infrastructure": false,
-      "find": "        refusedChanges += 1\n      #endif\n",
-      "replace": "        refusedChanges += 1\n        if seed == \"drops-refusal\" { return }\n      #endif\n"
+      "find": "          if retry {\n            nextOpenFrame = opening\n",
+      "replace": "          if retry {\n            if argument(\"--host-seed\") == \"misattributes-open-frame-retry\" {\n              opening.finish(.refused(message))\n            }\n            nextOpenFrame = opening\n"
     },
     {
       "file": "ApplierTake.swift",
@@ -2439,8 +2438,8 @@
       "file": "Typography.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "    if !hyphenate && height == nil && spacing == 0 && dec == 0 && dir == .natural\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)\n    {\n",
-      "replace": "    if !hyphenate && height == nil && spacing == 0 && dec == 0 && dir == .natural && !dropUL\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && (!collapse || isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!))\n    {\n"
+      "find": "    if !hyphenate && line == nil && spacing == 0 && dec == 0 && dir == .natural\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)\n    {\n",
+      "replace": "    if !hyphenate && line == nil && spacing == 0 && dec == 0 && dir == .natural && !dropUL\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && (!collapse || isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!))\n    {\n"
     },
     {
       "file": "Typography.swift",

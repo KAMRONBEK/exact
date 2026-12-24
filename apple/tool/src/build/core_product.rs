@@ -2,6 +2,9 @@
 use super::*;
 use std::process::Command;
 
+#[path = "watch_state.rs"]
+mod watch_state;
+
 /// A product with a session archive of its own: Hello on the incremental core, the same
 /// build with the current engine in the core's place, or the stampable `dev-device` host
 /// linked against `exact_core_link::dynamic(StyleColumn::Web)` (LLP 1242 D2.2).
@@ -47,6 +50,8 @@ pub(super) struct Selected {
     /// The manifest declares `background_tasks`: the app links `ExactBackgroundAdapter` and
     /// `apple/background/BackgroundHost.swift` (`LLP 1266.003`).
     pub(super) background_tasks: bool,
+    /// The app's id and the states that the watch trial's phone build sends.
+    pub(super) watch_state: Option<(String, Vec<String>)>,
     pub(super) links: Option<String>,
     pub(super) delivery: Option<delivery::LinkedValues>,
 }
@@ -383,12 +388,16 @@ impl Selected {
         self.module_host || self.is_dynamic_core()
     }
 
-    pub(super) fn base_session(&mut self, plan: &exact_plan::Plan) -> &'static str {
-        self.text_root = !self.development
+    fn fixed_text_root(&self, plan: &exact_plan::Plan) -> bool {
+        !self.development
             && !self.packages.selected()
             && !self.config.delivery_check
             && exact_core_plan::plain_text_root(plan)
-            && plan.populated_tables_mask() & !exact_plan::input::TEXT_ROOT_TABLES == 0;
+            && plan.populated_tables_mask() & !exact_plan::input::TEXT_ROOT_TABLES == 0
+    }
+
+    pub(super) fn base_session(&mut self, plan: &exact_plan::Plan) -> &'static str {
+        self.text_root = self.fixed_text_root(plan);
         if self.text_root {
             "session"
         } else {
@@ -441,6 +450,7 @@ impl Selected {
     ) -> Result<()> {
         self.config.switch_control = exact_core_plan::needs_switch(plan);
         self.config.grouped_rows = exact_core_plan::presentation::has_grouped_rows(plan);
+        self.config.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);
         if !self.text_root && !matches!(self.own, Some(Own::Core | Own::Tier2 | Own::DynamicCore)) {
             return Ok(());
         }
@@ -486,6 +496,18 @@ impl Selected {
         };
         let image_shims = if images { CORE_IMAGE_SHIMS } else { "" };
         *registry = format!("import UIKit\n{OPENS}\n{entries}{image_shims}");
+        // A fixed label has no commands, callbacks or changing links.
+        if self.text_root || self.own == Some(Own::Core) && self.fixed_text_root(plan) {
+            registry.push_str(
+                r"struct FixedTextPublication {
+  var sequence: UInt64 { get { 0 } set {} }
+  var unapplied: Bool { get { false } set {} }
+  var failure: String? { get { nil } set {} }
+}
+func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
+",
+            );
+        }
         if self.text_root {
             registry.push_str(
                 "@inline(__always) func fixedTextRoot(_: SessionView) -> Bool { true }\n",
@@ -734,9 +756,11 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.select_control, "exact_select_control"),
         (plan.live_options, "exact_live_options"),
         (plan.grouped_rows, "exact_grouped_rows"),
+        (plan.section_reorder, "exact_section_reorder"),
         (plan.button_hints, "exact_advisory"),
         (plan.root_settings, "exact_root_settings"),
         (plan.localized, "exact_localized"),
+        (plan.watch_state, "exact_watch_state"),
         (plan.wall_clock, "exact_wall_clock"),
         (plan.bundle_version, "exact_bundle_version"),
     ]));
@@ -826,6 +850,7 @@ fn dynamic_recipe(
         (ios, "exact_composition"),
         (ios, "exact_switch_control"),
         (ios, "exact_grouped_rows"),
+        (ios, "exact_section_reorder"),
         (true, "exact_select_control"),
         (ios, "exact_live_options"),
     ]));
@@ -959,6 +984,7 @@ pub struct CoreArchivePlan {
     pub live_options: bool,
     pub switch_control: bool,
     pub grouped_rows: bool,
+    pub section_reorder: bool,
     pub localized: bool,
     pub wall_clock: bool,
     pub bundle_version: bool,
@@ -966,6 +992,7 @@ pub struct CoreArchivePlan {
     pub sheet_return: bool,
     pub modal_blur: bool,
     pub root_settings: bool,
+    pub watch_state: bool,
     /// An AppKit plan that opens a second window and persists root state: its
     /// windows tell each other about a save (`exact_shared_settings`, LLP 1172.009 E7).
     pub shared_settings: bool,

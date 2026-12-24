@@ -83,6 +83,7 @@ mod images;
 mod intersect;
 mod keyframes;
 mod lint;
+mod list_actions;
 mod live_time;
 mod match_view;
 mod media;
@@ -357,6 +358,7 @@ pub(crate) struct Lowerer<'a> {
     /// How many element levels below the node being lowered a list's rows
     /// are: 1 says it is one (LLP 1121 D8, `ElementStep::rows`).
     pub(crate) row_depth: u8,
+    list_actions: list_actions::ListActions,
     /// Whether the enclosing element contains its exclusions (LLP 1043.000).
     parent_positioned: bool,
     /// The element whose children are being lowered, through any region arms between (an arm's root has no plan
@@ -490,6 +492,7 @@ fn lower_with_sites(
         in_dl_group: false,
         element_children: false,
         row_depth: 0,
+        list_actions: Default::default(),
         parent_positioned: true,
         site_parent: None,
         site_slot_hosts: Vec::new(),
@@ -670,15 +673,24 @@ fn lower_body<'a>(
             .enumerate()
             .map(|(pi, p)| Ok((p.name.clone(), l.ty_id(&root_types.actions[i][pi])?)))
             .collect::<Result<_, LowerError>>()?;
-        let params_ref: Vec<(&str, TypesId)> =
+        let mut params_ref: Vec<(&str, TypesId)> =
             params.iter().map(|(n, t)| (n.as_str(), *t)).collect();
         // @ref LLP 1035.005.000 D1 — the VM's allowlist is exactly what the
         // body assigns or sends through every branch, in slot order.
         let mut writes: Vec<_> = a.effects().iter().map(|e| l.slot_named(e.target)).collect();
-        l.local_write(&a.body, &mut writes);
+        let invocation = if Ty::list_action(&root_types.actions[i]) {
+            params_ref.push(("@list", l.ty_id(&Ty::Number)?));
+            Some(l.declare_list_action(i, &mut writes)?)
+        } else {
+            None
+        };
+        l.local_write(a, ex.action_instances[i], &mut writes);
         writes.sort_unstable_by_key(|slot| slot.0);
         writes.dedup();
         let id = l.b.action(&a.name, &params_ref, &writes, placeholder);
+        if let Some(invocation) = invocation {
+            l.list_actions.actions.insert(id, invocation);
+        }
         l.actions.push(id);
     }
     // Bodies.
@@ -1293,7 +1305,15 @@ impl<'a> Lowerer<'a> {
         let (arm0, inner, prev_entry) = self.prepare_each(
             tag, var, index, list, key, span, parent, arm, order, scope, locals,
         )?;
+        let outer = self.list_actions.row.take();
+        if !self.list_actions.actions.is_empty()
+            && (self.row_depth == 1 && outer.is_none()
+                || self.row_depth != 3 && parent_tag == Some("list"))
+        {
+            self.list_actions.row = Some((arm0, key.clone()));
+        }
         let res = self.nodes_ordered(body, None, Some(arm0), &mut 0, &inner, locals, parent_tag);
+        self.list_actions.row = outer;
         if let Some(old) = prev_entry {
             self.route_entry_var = old;
         }

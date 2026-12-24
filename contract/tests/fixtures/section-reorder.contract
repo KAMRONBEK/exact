@@ -1,0 +1,26 @@
+component App:
+  state rows = ["Alpha", "Beta", "Gamma"]
+  state result = "ready"
+  action drop(item: string, before: string?, e: ReorderEvent):
+    result = item + "/" + (match before { case some(b) => b, case none => "end" }) + "/" + e.from + "/" + e.to
+    let rest = rows.filter(k => k != item)
+    let i = match before { case some(b) => rest.indexOf(b), case none => rest.length }
+    rows = rest.slice(0, i).concat([item]).concat(rest.slice(i))
+  view:
+    column:
+      text result testId="result"
+      list id="items" height=460 listStyle="inset-grouped" reorderdrop=drop:
+        section:
+          row:
+            text "Profile"
+        section:
+          header:
+            text "Agents"
+          for name, i in rows key=name:
+            row height=60:
+              box reorderFor="items" width=44 height=44 touch-action="none" aria-label=`Reorder ${name}` testId=`grip-${i}`:
+                image "symbol:reorder" width=18 height=18
+              text name
+        section:
+          row:
+            text "About"

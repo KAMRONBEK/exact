@@ -887,6 +887,60 @@ component App:
         headers: { 'content-type': 'text/html', 'content-security-policy': "script-src 'none'" },
       }) : undefined);
     });
+    test(`grouped reorder keeps both fixed sections beside a tile grid (dev=${dev})`, async () => {
+      const source = readFileSync(join(import.meta.dir,
+        '../../../contract/tests/fixtures/section-reorder.contract'), 'utf8')
+        .replace('  view:', `  action move(item: string, before: string?):
+    result = item + " moved"
+  view:`) + `      list id="tiles" width=208 display="flex" flex-wrap="wrap" gap=8 reorderdrop=move:
+        for tile in ["x", "y"] key=tile:
+          column width=100 height=44:
+            button "Move" reorderFor="tiles" touch-action="none" aria-label=tile
+`;
+      const {result,out} = build(`grouped-order-${dev}`,source,dev);
+      expect(result.exitCode,result.stdout.toString()).toBe(0);
+      await visit(readFileSync(join(out,'index.html'),'utf8'), async (page,url) => {
+        await page.goto(url.href);
+        const grip = name => page.getByRole('button',{name:'Reorder '+name,exact:true});
+        const alpha = grip('Alpha');
+        await page.locator('[data-reorderfor][tabindex="0"]').first().waitFor();
+        const check = async (before,order) => {
+          const value = 'Alpha/'+before+'/items/items';
+          await page.getByTestId('result').filter({hasText:value}).waitFor();
+          expect(await page.locator('section').allTextContents()).toEqual(['Profile','Agents'+order,'About']);
+        };
+        const drag = async target => {
+          await alpha.hover();
+          const box = await target.boundingBox();
+          await page.mouse.down();
+          await page.mouse.move(box.x+10,box.y+2,{steps:10});
+          await page.mouse.up();
+        };
+        await drag(page.getByText('About',{exact:true}));
+        await check('end','BetaGammaAlpha');
+        await drag(grip('Gamma'));
+        await check('Gamma','BetaAlphaGamma');
+        await alpha.focus();
+        const center = () => alpha.evaluate(grip => {
+          const row = grip.parentElement.getBoundingClientRect();
+          return row.x + row.width / 2;
+        });
+        const resting = await center();
+        await page.keyboard.press('Space');
+        expect(await center()).toBeCloseTo(resting, 1);
+        for (const key of ['ArrowUp','Enter']) await page.keyboard.press(key);
+        await check('Beta','AlphaBetaGamma');
+        await alpha.focus();
+        for (const key of ['Space','ArrowDown']) await page.keyboard.press(key);
+        expect(await alpha.getAttribute('aria-pressed')).toBe('true');
+        await alpha.evaluate(n => n.setAttribute('aria-disabled','true'));
+        await page.keyboard.press('Enter');
+        await check('Beta','AlphaBetaGamma');
+        await page.getByRole('button',{name:'x',exact:true}).focus();
+        for (const key of ['Space','ArrowRight','Enter']) await page.keyboard.press(key);
+        await page.getByTestId('result').filter({hasText:'x moved'}).waitFor();
+      }, path => ['/motion.wasm','/exact-motion.mjs'].includes(path) ? new Response(Bun.file(join(out,path))) : undefined);
+    });
     test(`a keyed list can reorder without a virtual rail (dev=${dev})`, async () => {
       const source = `component App:
   state result = ""

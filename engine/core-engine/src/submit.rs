@@ -980,6 +980,9 @@ where
             if start == settled {
                 return Verdict::Accepted;
             }
+            if self.locked_field(id) {
+                return Verdict::Dropped;
+            }
             return self.deliver_action(id, EventKind::Change, Some(Value::str(text)), writes);
         }
         self.dispatch(

@@ -5,6 +5,18 @@ use std::{fs, path::Path};
 // The first source includes the fragment, the second omits or replaces it.
 pub const UIKIT: &[(&str, &str, &str, &str)] = &[
     (
+        "scroll-padding",
+        r#"component App:
+  state n = 7
+  view:
+    main viewport-fit="cover" width="100%" height="100%":
+      scroll testId="port" height=200 padding-top=`calc(env(safe-area-inset-top) + ${n}px)`:
+        column height=800
+"#,
+        "${n}",
+        "7",
+    ),
+    (
         "tested-size",
         r#"component App:
   state size = "space.sm"

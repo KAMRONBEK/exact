@@ -128,6 +128,16 @@ fn collect_product_refusals(
     gaps: &link::ProductGaps,
     refusals: &mut Vec<IosAdmissionRefusal>,
 ) -> bool {
+    let start = refusals.len();
+    for issue in &gaps.calculations {
+        refusals.extend(issue.sites.iter().map(|&site| IosAdmissionRefusal {
+            key: Some(issue.key.clone()),
+            message: issue.message.clone(),
+            guidance: Some(issue.repair.clone()),
+            site: Some(site),
+            ..Default::default()
+        }));
+    }
     let mut shared = BTreeMap::<exact_plan::BindingsId, Vec<&str>>::new();
     let mut report = |key: &str, site| {
         refusals.push(IosAdmissionRefusal {
@@ -152,7 +162,8 @@ fn collect_product_refusals(
             report(key, Some(site));
         }
     }
-    collect_paint_refusals(plan, gaps.paint.iter().copied(), [], refusals) || !gaps.other.is_empty()
+    collect_paint_refusals(plan, gaps.paint.iter().copied(), [], refusals)
+        || refusals.len() != start
 }
 
 pub(crate) fn paint_failure(

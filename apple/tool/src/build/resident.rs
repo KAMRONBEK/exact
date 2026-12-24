@@ -3,6 +3,12 @@ use super::*;
 use exact_apple_stamp::classify::{self, ClassifyRequest, DevelopmentHost, Target};
 use publication::Output;
 pub use publication::Publication;
+
+#[derive(Debug)]
+pub struct InteractivePreview {
+    pub omits_split: bool,
+}
+
 pub struct Resident;
 impl Resident {
     pub fn app_sources(bytes: &[u8]) -> Result<Vec<String>> {
@@ -25,7 +31,7 @@ impl Resident {
     }
     /// The interactive simulator host has neither a socket client to answer requests
     /// nor a network transport (LLP 1199 D3).
-    pub fn preflight_interactive(session: &str, app: &Path) -> Result<()> {
+    pub fn preflight_interactive(session: &str, app: &Path) -> Result<InteractivePreview> {
         let (plan, worker) = Self::preflight_plan(session, app)?;
         reject_if!(worker.is_some() =>
             Failure::environment("interactive iOS mode does not yet host app-source carriers; run `exact open ios /` for a deterministic carrier session"));
@@ -35,7 +41,10 @@ impl Resident {
                 "The interactive iOS simulator host cannot send requests for HTTP source `{name}`. Build a standalone app with `exact-apple-tool build simulator --app ./app.contract development`."
             )));
         }
-        Ok(())
+        // The template fixes the window hooks before the app is stamped (LLP 1212.000 D2).
+        Ok(InteractivePreview {
+            omits_split: !plan.route_splits.is_empty(),
+        })
     }
     fn source_plan(
         session: &str,

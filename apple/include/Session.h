@@ -6,6 +6,7 @@
 typedef void (*ExactMeasure)(const uint8_t *, size_t, float, float, ExactSceneMetrics *);
 void *exact_session_create(const uint8_t *, size_t, uint64_t, float, float, float, ExactMeasure, void *);
 bool exact_session_open(void *, const uint8_t *, size_t);
+bool exact_session_receive_state(void *, const uint8_t *, size_t);
 bool exact_session_resize(void *, float, float, float);
 const uint8_t *exact_session_error(void *, size_t *);
 void *exact_session_take(void *);

@@ -9,6 +9,10 @@ enum WatchEvent: Sendable {
   case size(WatchSize)
   case press(ExactSceneTarget)
   case shown(ExactSceneAcknowledgement)
+  #if WATCH_SYNC
+    /// Each state that the phone sent, by name, as the phone saved it.
+    case state([String: String])
+  #endif
 }
 
 struct WatchItem: Identifiable, Sendable {
@@ -100,6 +104,16 @@ private final class Session {
       accepted = exact_session_press(raw, &target) && exact_session_run(raw)
     case .shown(var ack):
       accepted = exact_session_acknowledge(raw, &ack)
+    #if WATCH_SYNC
+      case .state(let states):
+        let message = Array(states.flatMap { [$0.key, $0.value] }.joined(separator: "\0").utf8)
+        if !exact_session_receive_state(raw, message, message.count) {
+          // The watch keeps its own state when it cannot read the phone's.
+          NSLog("%@", string { exact_session_error(raw, $0) })
+          return nil
+        }
+        accepted = true
+    #endif
     }
     guard accepted else {
       let error = string { exact_session_error(raw, $0) }

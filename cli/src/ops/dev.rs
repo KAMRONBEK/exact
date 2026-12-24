@@ -281,7 +281,7 @@ fn run_id() -> String {
 
 fn run_once(app: &Path, host: Option<&str>, sim_arg: Option<&str>) -> Outcome {
     if host == Some("ios") {
-        if let Err(error) = Resident::preflight_interactive(DEV_SESSION, app) {
+        if let Err(error) = IosRunner::new(app.to_owned()).preflight(io::stderr()) {
             return Outcome::refused(vec![launch_refusal(app, error)]);
         }
         let choice = resolve_simulator(app, sim_arg, false, &mut None)
@@ -381,6 +381,7 @@ struct IosRunner {
     current: Option<Publication>,
     current_dir: Option<PathBuf>,
     active_sim: Option<HumanSimulator>,
+    warned_split: bool,
     launched_pid: Option<u32>,
     log_child: Option<Child>,
     logs_enabled: bool,
@@ -396,10 +397,28 @@ impl IosRunner {
             current: None,
             current_dir: None,
             active_sim: None,
+            warned_split: false,
             launched_pid: None,
             log_child: None,
             logs_enabled: false,
         }
+    }
+
+    fn preflight(&mut self, mut warnings: impl Write) -> exact_apple_tool::Result<()> {
+        let preview = Resident::preflight_interactive(DEV_SESSION, &self.app)?;
+        if preview.omits_split && !self.warned_split {
+            let source =
+                exact_diag::render_argv(&[self.app.join("app.contract").display().to_string()]);
+            writeln!(
+                warnings,
+                "exact dev (iOS) warning: The prebuilt host lacks the split presenter. \
+                 Even a wide iPad will show one column.\n\
+                 To preview the split, run this command from the root of an Exact checkout.\n\
+                 cargo run --locked -p exact-apple-tool -- build simulator --app {source} core"
+            )?;
+        }
+        self.warned_split = preview.omits_split;
+        Ok(())
     }
 
     fn launch(
@@ -408,7 +427,7 @@ impl IosRunner {
         force_pick: bool,
         term: &mut Option<TerminalGuard>,
     ) -> exact_apple_tool::Result<()> {
-        Resident::preflight_interactive(DEV_SESSION, &self.app)?;
+        self.preflight(io::stderr())?;
         let Some((chosen, remember)) = resolve_simulator(&self.app, sim_arg, force_pick, term)?
         else {
             eprintln!("exact dev: simulator selection cancelled");
@@ -425,7 +444,7 @@ impl IosRunner {
         if self.active_sim.is_none() {
             return Ok(());
         }
-        Resident::preflight_interactive(DEV_SESSION, &self.app)?;
+        self.preflight(io::stderr())?;
         self.stamp_and_launch()
     }
 

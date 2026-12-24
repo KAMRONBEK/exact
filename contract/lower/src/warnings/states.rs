@@ -21,8 +21,9 @@ const READS: [(&str, &[&str]); 3] = [
 ];
 
 /// Every node's own state part that its node never meets.
-pub(super) fn dead(view: &[Node], out: &mut Vec<LowerError>) {
-    let mut stack: Vec<&Node> = view.iter().collect();
+pub(super) fn dead(checked: &contract_types::Checked<'_>, out: &mut Vec<LowerError>) {
+    let root = &checked.expanded.root;
+    let mut stack: Vec<&Node> = root.view.iter().collect();
     while let Some(node) = stack.pop() {
         match node {
             Node::Element {
@@ -45,6 +46,13 @@ pub(super) fn dead(view: &[Node], out: &mut Vec<LowerError>) {
                         && attrs.iter().any(|a| {
                             a.name == "href" && !matches!(&a.value, contract_syntax::Expr::Str(u, _) if u.is_empty())
                         });
+                    if part.is_some()
+                        && state == "disabled"
+                        && tag == "button"
+                        && pending(checked, attrs)
+                    {
+                        continue;
+                    }
                     if let Some(part) = part.filter(|_| {
                         !link && !attrs.iter().any(|a| reads.contains(&a.name.as_str()))
                     }) {
@@ -67,4 +75,25 @@ pub(super) fn dead(view: &[Node], out: &mut Vec<LowerError>) {
             }
         }
     }
+}
+
+fn pending(checked: &contract_types::Checked<'_>, attrs: &[contract_syntax::Attr]) -> bool {
+    let Some((name, _)) = attrs
+        .iter()
+        .rfind(|a| a.name == "press")
+        .and_then(|a| crate::components_frames::split_action_arg(&a.value))
+    else {
+        return false;
+    };
+    checked
+        .expanded
+        .root
+        .actions
+        .iter()
+        .zip(&checked.types.components[0].actions)
+        .any(|(action, params)| {
+            action.name == name
+                && contract_types::Ty::list_action(params)
+                && matches!(action.body.last(), Some(contract_syntax::Stmt::Send { .. }))
+        })
 }

@@ -51,6 +51,10 @@ final class TextMeasurementResources {
         height = nil
       }
     #endif
+    // An editor keeps the lines of its native control.
+    if height == nil, p.field == 0, runs.count == 1 {
+      height = normalLineHeight(resolveFont(runs[0].style))
+    }
     // Keep authored line boxes fractional through layout. Rounding each paragraph
     // before stacking it would move every following baseline.
     func fittedHeight(_ value: CGFloat) -> Float {
@@ -117,11 +121,18 @@ final class TextMeasurementResources {
       attributes[style] = built
       return NSAttributedString(string: text, attributes: built)
     }
-    let content: NSAttributedString =
-      runs.count == 1
-      ? buildRun(runs[0])
-      : runs.reduce(into: NSMutableAttributedString()) { $0.append(buildRun($1)) }
-    let paragraph = paragraphText(content, p.whitespace)
+    func buildParagraph() -> NSAttributedString {
+      let content =
+        runs.count == 1
+        ? buildRun(runs[0])
+        : runs.reduce(into: NSMutableAttributedString()) { $0.append(buildRun($1)) }
+      return paragraphText(content, p.whitespace)
+    }
+    var paragraph = buildParagraph()
+    if height == nil, runs.count > 1, let line = normalLineHeight(paragraph) {
+      (height, baseline) = (line, 0)
+      paragraph = buildParagraph()
+    }
     let prewrap = p.whitespace == SceneKernelWhiteSpace.prewrap.rawValue
     let final = prewrap ? prewrappedLayout(paragraph) : paragraph
     let width = fittingWidth(width, final, p.wrap, self)

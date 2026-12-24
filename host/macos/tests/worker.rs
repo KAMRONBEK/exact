@@ -1191,76 +1191,6 @@ fn only_routed_header_search_links_the_toolbar_editor() {
 }
 
 #[test]
-fn appkit_date_picker_links_with_its_bounds_reader() {
-    let config = MacosAppConfig::defaults_for("Calendar");
-    let dir = tempfile::tempdir().unwrap();
-    for (kind, expected) in [
-        ("date", true),
-        ("time", true),
-        ("range", false),
-        ("text", false),
-    ] {
-        let input = format!(r#"input type="{kind}" aria-label="Entry""#);
-        let list = r#"
-      list virtualized=true height=200:
-        for i in range(40) key=i:
-          text "Row""#;
-        for suffix in ["", list] {
-            let plan = contract::compile(&format!(
-                "component App:\n  view:\n    column:\n      {input}{suffix}\n"
-            ))
-            .unwrap();
-            exact_macos::admit_plan(&plan, dir.path(), false).unwrap();
-            for release in [true, false] {
-                let selected = select_for_plan(&plan, &config, release);
-                assert_eq!(selected.archive_plan.date_picker, expected, "{kind}");
-                let worker = release && !suffix.is_empty();
-                assert_eq!(selected.worker_engine, worker);
-                let (header, swift) = emit_links(&selected);
-                let symbol = "exact_worker_picker_accepts";
-                assert_eq!(header.contains(symbol), worker && expected, "{kind}");
-                assert_eq!(swift.contains(symbol), worker && expected, "{kind}");
-                assert_eq!(swift.contains("NSDatePicker"), expected, "{kind}");
-                if expected {
-                    assert!(
-                        swift.contains("snapshot.acceptsTarget(nodeId, generation: generation)")
-                    );
-                }
-            }
-        }
-    }
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn appkit_date_picker_round_trips_native_actions_after_reuse() {
-    use std::process::Command;
-    let dir = tempfile::tempdir().unwrap();
-    let main = dir.path().join("main.swift");
-    let bin = dir.path().join("picker");
-    std::fs::write(&main, include_str!("DatePickerHarness.swift")).unwrap();
-    assert!(Command::new("xcrun")
-        .args([
-            "swiftc",
-            "../../apple/scene/PickerValue.swift",
-            "swift/MacDatePicker.swift"
-        ])
-        .arg(main)
-        .arg("-o")
-        .arg(&bin)
-        .status()
-        .unwrap()
-        .success());
-    for zone in ["America/Los_Angeles", "Pacific/Kiritimati"] {
-        assert!(Command::new(&bin)
-            .env("TZ", zone)
-            .status()
-            .unwrap()
-            .success());
-    }
-}
-
-#[test]
 fn only_a_press_with_a_trailing_mouse_record_selects_mouse_delivery() {
     let config = MacosAppConfig::defaults_for("Choice");
     let source = r#"component App:
@@ -1307,6 +1237,8 @@ mod fieldbook;
 mod focus_ring;
 #[path = "worker/keys.rs"]
 mod keys;
+#[path = "worker/pickers.rs"]
+mod pickers;
 #[path = "worker/presses.rs"]
 mod presses;
 #[path = "worker/viewport.rs"]

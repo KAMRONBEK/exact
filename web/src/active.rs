@@ -84,40 +84,6 @@ pub(crate) struct Active {
     controls: BTreeMap<u32, Option<String>>,
 }
 
-/// Whether the small script can carry every turn of a plan whose text inputs the control writer owns.
-pub(crate) fn admits_text_plan(plan: &Plan) -> bool {
-    let form = form(plan);
-    if !(form || plan.regions.is_empty())
-        || !plan.timers.is_empty()
-        || !plan.resources.is_empty()
-        || plan.router.is_some()
-        || !plan.fetches.is_empty()
-        || !plan.mutations.is_empty()
-    {
-        return false;
-    }
-    let mut probe = Active::default();
-    let mut census = crate::census::Census::default();
-    plan.nodes.iter().enumerate().all(|(site, node)| {
-        if node.node_type == NodeType::TextInput as u8 {
-            if crate::projection::props::has_prop(plan, site, PropId::Editable) {
-                return false;
-            }
-            if !plan.events(&node).all(|event| {
-                matches!(event, EventKind::Input | EventKind::Change)
-                    || form && event == EventKind::Submit
-            }) {
-                return false;
-            }
-        }
-        // The form proof already tried the scalar emitter on every node.
-        if !form {
-            probe.node(plan, NodesId(site as u32), "", None, false, &mut census);
-        }
-        census.refusals.is_empty()
-    })
-}
-
 pub(crate) fn numeric(plan: &Plan, ty: TypesId) -> bool {
     let ty = plan.type_(ty);
     ty.kind == TypeKind::Number
@@ -322,6 +288,27 @@ impl Active {
             }
         }
         marked
+    }
+
+    pub(crate) fn bind_head(
+        &mut self,
+        plan: &Plan,
+        site: NodesId,
+        binding: &exact_plan::BindingsRow,
+    ) -> Option<()> {
+        let (prop, value) = self.binding(plan, &plan.node(site), binding).ok()??;
+        // Direct bindings run after the slot writes. Escaping can still refuse the edit.
+        let mut helpers = Default::default();
+        value.helpers(&mut helpers);
+        if helpers.has(crate::expr::Helper::EscapeHtml) {
+            return None;
+        }
+        self.bindings.insert((site.0, prop), value);
+        Some(())
+    }
+
+    pub(crate) fn bound(&self, site: NodesId, prop: u16) -> bool {
+        PropId::from_wire(prop).is_some_and(|p| self.bindings.contains_key(&(site.0, p)))
     }
 
     fn binding(
@@ -531,7 +518,9 @@ impl Active {
             }
             if live {
                 reached.extend(reads);
-                nodes.insert(node);
+                if !matches!(disposition(*prop), Disposition::Metadata(_)) {
+                    nodes.insert(node);
+                }
                 images |= *prop == PropId::ImageSource;
             }
         }
@@ -674,7 +663,18 @@ impl Active {
                     .argument
                     .as_ref()
                     .is_some_and(|arg| arg.name.is_some() || !arg.staging.is_empty());
-            let staged = needs_snapshot || trapping || guarded;
+            let updates: BTreeMap<_, _> = writes
+                .iter()
+                .flat_map(|(id, _)| readers[id].iter().copied())
+                // A source can fail URL validation. Publish bound alternatives first.
+                .map(|(key, value)| ((key.1 != PropId::AccessibilityLabel, key), value))
+                .collect();
+            let head_checks: Vec<_> = updates
+                .iter()
+                .filter(|((_, (_, prop)), _)| crate::head::field(*prop).is_some())
+                .filter_map(|(_, value)| value.extent_check(Some(plan)))
+                .collect();
+            let staged = needs_snapshot || trapping || guarded || !head_checks.is_empty();
             for value in writes
                 .iter()
                 .map(|(_, value)| value)
@@ -761,6 +761,10 @@ impl Active {
                     }
                 }
             }
+            for check in head_checks {
+                check.helpers(&mut helpers);
+                js.push_str(&format!("if(!{}){}", check.js_at(&proposed), refusal()));
+            }
             js.push_if(
                 trapping && census.development,
                 "r.exact.verdict='Accepted';",
@@ -782,16 +786,12 @@ impl Active {
                     .as_ref()
                     .is_some_and(|hooks| hooks.input_text() || hooks.ordinary_inputs_only());
             let delivery_node = node;
-            let updates: BTreeMap<_, _> = writes
-                .iter()
-                .flat_map(|(id, _)| readers[id].iter().copied())
-                // A source can fail URL validation. Publish bound alternatives first.
-                .map(|(key, value)| ((key.1 != PropId::AccessibilityLabel, key), value))
-                .collect();
             for ((_, (node, prop)), value) in updates {
                 value.helpers(&mut helpers);
                 let value = value.js();
-                if *prop == PropId::Value && settling_text && node == delivery_node {
+                if let Some(write) = crate::head::write_text(*prop, &value) {
+                    js.push_str(&write);
+                } else if *prop == PropId::Value && settling_text && node == delivery_node {
                     // The input door repairs its own element when this callback returns.
                     js.push_str(&format!("n{node}.model=String({value});"));
                 } else if *prop == PropId::Value && self.controls.contains_key(node) {

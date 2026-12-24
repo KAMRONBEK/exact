@@ -2,6 +2,90 @@ use super::*;
 use exact_core::layout_seam::ButtonMetrics;
 
 #[test]
+fn alternate_title_reserves_width_while_only_the_current_button_is_active() {
+    let plan = contract::compile(
+        r#"component App:
+  state revealed = false
+  state french = false
+  state large = false
+  derive show = french ? "Afficher le caractère" : "Reveal character"
+  derive hide = french ? "Masquer" : "Hide"
+  derive size = large ? "large" : "regular"
+  action toggle:
+    revealed = !revealed
+  action translate:
+    french = true
+  action enlarge:
+    large = true
+  view:
+    row gap=6 align-items="center":
+      button "Previous" press=translate
+      column align-items="stretch":
+        button (revealed ? show : hide) buttonStyle="bordered" -exact-control-size=size
+          height=0 opacity=0 inert=true aria-hidden=true
+        button (revealed ? hide : show) buttonStyle="bordered" -exact-control-size=size press=toggle
+      button "Next" press=enlarge
+"#,
+    )
+    .unwrap();
+    let eligible = exact_core_plan::button_metrics_eligible_nodes(&plan);
+    assert_eq!(eligible.into_iter().filter(|&ok| ok).count(), 2);
+    let mut inputs = host(sample(480.));
+    inputs.column = exact_core_plan::StyleColumn::Ios;
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, inputs).unwrap();
+    engine.set_native_button_sizing(true);
+    let capture = |generation, advance: f32| {
+        ButtonMetrics::new(generation, move |r| {
+            let insets = match r.configuration {
+                [6, 3] => 22.,
+                [6, 4] => 32.,
+                other => panic!("unexpected face {other:?}"),
+            };
+            [r.title.chars().count() as f32 * advance + insets, 36., 24.]
+        })
+    };
+    assert_eq!(engine.set_button_metrics(capture(1, 8.)), Verdict::Accepted);
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    let row = &scene.item(scene.roots()[0]).unwrap().children;
+    let (previous, column, next) = (row[0], row[1], row[2]);
+    let pair = &scene.item(column).unwrap().children;
+    let (alternate, current) = (pair[0], pair[1]);
+    let check = |scene: &Snapshot, title: &str, width| {
+        let frame = |id| scene.item(id).unwrap().node;
+        assert_eq!(frame(current).width, width);
+        assert_eq!(frame(next).x, frame(previous).width + 12. + width);
+        assert_eq!(frame(alternate).height, 0.);
+        assert!(scene.inert(alternate));
+        let order = scene.reading_order();
+        assert!(!order.contains(&alternate) && order.contains(&current));
+        assert_eq!(scene.name(current).unwrap(), title);
+    };
+    check(&scene, "Reveal character", 150.);
+    for (press, title, width) in [
+        (Some(current), "Hide", 150.),
+        (Some(previous), "Masquer", 190.),
+        (Some(next), "Masquer", 200.),
+        (None, "Masquer", 242.),
+        (Some(current), "Afficher le caractère", 242.),
+        (Some(current), "Masquer", 242.),
+    ] {
+        if let Some(node) = press {
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+        } else {
+            assert_eq!(
+                engine.set_button_metrics(capture(2, 10.)),
+                Verdict::Accepted
+            );
+        }
+        present(&mut engine, &mut scene);
+        check(&scene, title, width);
+    }
+}
+
+#[test]
 fn style_and_environment_replace_the_face_on_the_first_revision() {
     let plan = contract::compile(r#"component App:
   state phase = 0
