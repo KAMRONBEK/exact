@@ -330,6 +330,7 @@ pub(crate) fn script(
             census.settings.as_ref(),
         )?);
     }
+    let initial = js.len();
     for (i, id) in reached.iter().enumerate() {
         census.record(format!("slot {id}"), "script");
         let init = crate::web_persist::wrap_init(
@@ -354,6 +355,7 @@ pub(crate) fn script(
     if let Some(initializers) = initializers {
         js.push_str(&initializers);
     }
+    let mut early_equality = js[initial..].contains("equal(");
     use std::fmt::Write;
     for pre in ["const read=()=>[", "],restore=v=>{["] {
         js.push_str(pre);
@@ -398,7 +400,9 @@ pub(crate) fn script(
     }
     let guards = routed && !plan.route_guards.is_empty();
     if guards {
-        js.push_str(&crate::routes::emit_guards(plan, &reached)?);
+        let checks = crate::routes::emit_guards(plan, &reached)?;
+        early_equality |= !startup && checks.contains("equal(");
+        js.push_str(&checks);
         js.push_if(!startup, "routeGuardEnforce();");
     }
     let f = &plan.facts;
@@ -839,8 +843,9 @@ pub(crate) fn script(
     let has_derives = !plan.facts.derive_functions.borrow().is_empty()
         || (plan.facts.tx_split && !plan.derives.is_empty());
     // A derive can run before the transaction body. Define its helpers beside it.
+    // The first values and guards run before that body, so they need it with the first definitions.
     let equality = pick(
-        (!cold || has_derives) && crate::expr::Helper::Equal.needed(plan),
+        (has_derives || !cold && !early_equality) && crate::expr::Helper::Equal.needed(plan),
         crate::derive::equality(),
     );
     if !cold {

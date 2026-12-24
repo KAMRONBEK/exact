@@ -923,7 +923,7 @@ class SceneState : ControlOwner() {
                 if (STATUS_BAR_STYLE) readStatus(node, buf)
                 if (BOX_SHADOWS) readShadow(node, buf)
                 if (DATE_PICKERS) removePicker(id)
-                node.fieldHints = when (val tag = buf.get().toInt() and 0xFF) {
+                node.fieldHints = if (FIELD_LENGTH && buf.hasLimit()) buf.readLimitedField() else when (val tag = buf.get().toInt() and 0xFF) {
                     0 -> null
                     1, 3, 5, 6, 7 -> buf.readFieldHints(tag)
                     2 -> {

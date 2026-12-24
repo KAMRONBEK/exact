@@ -53,6 +53,13 @@ impl SourceLinks {
         }
     }
 
+    pub const fn with_split_reads(&self) -> Self {
+        Self {
+            viewport: Some(exact_core_data::viewport::project_splits),
+            ..*self
+        }
+    }
+
     /// Select synchronous `exactSurface("terminal")` host surface projection
     /// (LLP 1211 D6; linked only by terminal hosts).
     pub const fn with_terminal_surface(&self) -> Self {

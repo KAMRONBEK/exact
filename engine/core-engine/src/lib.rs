@@ -762,7 +762,7 @@ where
     /// Sample Unix milliseconds, UTC offset and place at open and on host refresh.
     #[cfg(any(exact_wall_clock, feature = "development"))]
     pub fn set_wall_clock(&mut self, sample: WallClock) {
-        if !self.plan.texts.is_empty()
+        if self.plan.locale.is_some()
             || (DATA && self.admitted.used().contains_key("resource.exactTime"))
         {
             self.timing.wall_clock = Some(sample);

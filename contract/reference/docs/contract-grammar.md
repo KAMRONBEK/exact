@@ -155,7 +155,7 @@ Compiler intrinsics and special forms additionally include:
 | `path("route", args…)` | Checked encoded route location | `path("item", "7")` is `"/item/7"` |
 | `empty(field=value, …)` | Resource placeholder's zero record with overrides | `resource days = loadDays() as shape Days else empty()` shows `Days`' zero until the answer |
 | `some(expr)` | Construct an option | `some(3)` is an `option<number>` holding 3 |
-| `DeclaredShape(field=value, …)` | Construct a record | `Day(key="mon", ml=0)` is a `Day` |
+| `DeclaredShape(field=value, …)` | Construct a record. Omitted fields take their declared defaults, such as `ml: number = 0`. | `Day(key="mon", ml=0)` is a `Day` |
 | `base with { field: value, … }` | Update a record | `d with { ml: d.ml + 250 }` is `d` with `ml` changed |
 | `pendingMore(feed)` | Boolean. A resource with `pages` is loading a page after the first. `pending` covers the first page. | `pendingMore(feed)` is `true` from `more feed` until its reply |
 | `failedMore(feed)` | Boolean. The request for a page after the first failed. Earlier pages stay. `retry` asks for the page again. | `failedMore(feed)` is `true` once the second page fails |
@@ -265,8 +265,10 @@ Exact 3 runtimes do not yet execute all of them:
 - **Native core evaluator (`engine/core-eval/` and `engine/core-plan/`):**
   `elementFromPoint`, `elementsFromPoint`, `querySelectorAll` and `sharedFiles`
   are not yet wired into the core evaluator. `rangeFrame` answers on macOS only,
-  for the current selection. `frame` and `measure` answer on every host, and `formatTime`, `formatDate`,
-  `formatNumber`, and `formatDay` currently accept the default `en-US` locale only.
+  for the current selection. `frame` and `measure` answer on every host.
+  `formatTime`, `formatDate`, `formatNumber` and `formatDay` use the selected
+  table on macOS. Other native targets accept only the default `en-US` format
+  locale.
 - **Static web compiler (`web/`)** — For expressions that run in the browser,
   the compiler refuses `sin`, `cos`, `depth`, `params`,
   `formatDecimal`, `calendarDiff`, `elementFromPoint`,
@@ -277,8 +279,11 @@ Exact 3 runtimes do not yet execute all of them:
 
 ### Formatting by locale
 
-`exactTime().resolvedLocale` names the strings table that `t` reads. All five
-`exact check` targets reject `setLocale` for switching languages at runtime.
+`exactTime().resolvedLocale` names the strings table that `t` reads. On macOS,
+`setLocale("de-AT")` chooses the first available table among `de-AT`, `de` and
+the base table for the current session. The switch takes effect when the
+action commits. Use `setLocale("")` to resume following the system language.
+Other targets reject `setLocale`.
 
 The compiler prepares locale data for `formatTime`, `formatDate`, `formatDay` and
 `formatNumber` (ICU 78.1, CLDR 48). The runtime limits above still apply.
@@ -313,8 +318,8 @@ plan; a host carries none.
 | `collection name: Shape key field origin` | Declares rows of one shape with a `string` key field. The declaration can also put `key field` on an indented line after `collection name: Shape`. |
 | Row fields | Each field of the shape is a `string`, `number` or `bool`, or a string `enum` or `Id` carried as one; any other field is refused where it is declared (`type-collection-field`). |
 | `order (field)`, `order (field asc)`, `order (field desc)` | Orders an origin by one required `string` or `number` field. Omitting the direction means ascending. Ties use the primary key ascending. Omitting the clause uses the primary key ascending. |
-| `write name.add(Shape(…))` | In an action, give every field except the generated key. |
-| `write name.put(Shape(…))` | In an action, give every field, including the key. |
+| `write name.add(Shape(…))` | In an action, omit the generated key and supply each field that has no default. |
+| `write name.put(Shape(…))` | In an action, supply the key and each field that has no default. |
 | `write name.set(key, field=value, …)` | In an action, give the row's string key, then one or more of its other fields. The named fields change and the others stay; an absent row is refused, *missing*. A key does not change: remove the row and write it again. The key and values are evaluated in the shape's field order, as a record literal's are, whatever order they are written in. |
 | `write name.remove(key)` | In an action, give one string key. |
 | `write result = name.put(Shape(…))` | Bind a distinct name to this write. Read it with `pending(result)`, `failed(result)` or `failure(result)`. The same prefix names an `add`, `set` or `remove` result. |

@@ -441,6 +441,9 @@ pub(super) fn compile_and_link(
         reference,
     } = ctx.options;
     let mut bridge = String::new();
+    if ctx.own.links.is_some() && !ctx.own.config.field_length {
+        bridge += "#define EXACT_NO_FIELD_LENGTH\n";
+    }
     if !reference {
         bridge += "#include \"Session.h\"\n#include \"Links.h\"\n";
     }

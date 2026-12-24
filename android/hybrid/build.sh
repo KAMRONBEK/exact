@@ -348,6 +348,7 @@ child_order=$(provider_flag child_order)
 material_backdrop=$(provider_flag material_backdrop)
 text_root=$(provider_flag text_root)
 gestures=$(provider_flag gestures)
+field_length=$(provider_flag field_length)
 api_level=$(sed -n 's/^min_sdk=//p' "$stage/providers.meta")
 : "${api_level:?Update exact-android-tool to report the app minimum API}"
 clang="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/aarch64-linux-android${api_level}-clang"
@@ -745,6 +746,10 @@ if [ "$profile" != host-dev ] && [ "$gestures" = 0 ]; then
     stub_gestures=1
     rustflags="--cfg exact_no_gestures $rustflags"
 fi
+[ "$profile" != host-dev ] || field_length=1
+if [ "$field_length" = 1 ]; then
+    rustflags="--cfg exact_field_length $rustflags"
+fi
 sysroot=""
 if [ "$profile" = web ] && [ "$installed" = 0 ]; then sysroot=$(rustc --print sysroot 2>/dev/null || true); fi
 # All packages build and copy the same Cargo cdylib.
@@ -937,6 +942,7 @@ for f in "$host_dir"/*.kt; do
         "$has_transforms:transforms/ExactTransforms.kt" \
         "$has_gradients:gradients/ExactGradients.kt" \
         "$has_backdrop_blur:backdrop/ExactBackdropBlur.kt" \
+        "$field_length:fields/FieldLength.kt" \
         "$has_hrefs:ExactExternalLinkStub.kt" \
         "$has_ibc:ExactIbexBootStub.kt" \
         "$has_video:ExactVideoHostStub.kt" \
@@ -1204,7 +1210,8 @@ compile_host() {
             ExactLocalCallsStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class \
             ExactPageStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class \
             MaterialBackdropStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \
-            InputEditTextStubKt.class GrowingFieldStubKt.class WheelScrollStubKt.class
+            InputEditTextStubKt.class GrowingFieldStubKt.class FieldLengthStubKt.class \
+            WheelScrollStubKt.class
     )
     if [ "$has_field_commands$has_list_reveals" = "00" ]; then
         rm -f "$stage/classes/exact/android/SceneCommandsKt.class"

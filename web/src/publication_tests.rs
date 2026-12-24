@@ -161,6 +161,74 @@ fn hello_and_notes_build_without_a_runtime_on_path() {
 }
 
 #[test]
+fn an_action_beyond_the_small_script_brings_the_script_with_turns() {
+    let scale = "action pick(n: number, by: number):\n    count = n * by";
+    for (action, button, turns) in [
+        (
+            "action pick(n: number):\n    count = n",
+            "button `${count}` press=pick(2)",
+            false,
+        ),
+        (scale, "button `${count}` press=pick(2, 3)", true),
+        (
+            "action pick:\n    if count < 2:\n      count = count + 1",
+            "button `${count}` press=pick",
+            true,
+        ),
+        // The page leaves out this arm, and the action with it.
+        (
+            scale,
+            "if false:\n        button `${count}` press=pick(2, 3)",
+            false,
+        ),
+    ] {
+        let (_dir, mut request) = crate::regressions_tests::fixture(&format!(
+            r#"component App:
+  state count = 0
+  state width = 100
+  {action}
+  view:
+    column width=width:
+      text "Count"
+      {button}
+"#
+        ));
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert_eq!(html.contains("function turn("), turns, "{button}");
+    }
+}
+
+#[test]
+fn a_record_change_or_an_event_record_alone_brings_the_script_with_turns() {
+    for app in [
+        r#"type Book = { rating: number }
+component App:
+  state book = Book(rating=1)
+  action rate:
+    book = book with { rating: 5 }
+  view:
+    button `${book.rating}` press=rate
+"#,
+        r#"component App:
+  state x = 0
+  action open(event: PointerEvent):
+    x = event.offsetX
+  view:
+    column contextmenu=open:
+      text x
+"#,
+    ] {
+        let (_dir, mut request) = crate::regressions_tests::fixture(app);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(html.contains("function turn("), "{app}");
+    }
+}
+
+#[test]
 fn development_documents_share_the_inspector_and_activation() {
     let mut source = String::from(
         "routes nav:\n  home \"/\" render=build\n  about \"/about\" render=build\n  notfound render=build\n\
@@ -491,5 +559,63 @@ fn each_string_of_a_match_case_takes_one_test() {
             .filter(|step| step.op == exact_plan::Opcode::JumpIfFalse)
             .count();
         assert_eq!(jumps, tests, "{case}");
+    }
+}
+
+pub(crate) const COMPARED: &str = r#"component App:
+  state picked = 1
+  state same = [picked] == [1]
+  state seen = false
+  action run:
+    picked = 5
+    seen = true
+  view:
+    column:
+      button "Run" press=run testId="run"
+      text same.toString() testId="same"
+      text picked.toString() testId="picked"
+      if seen:
+        text "Seen" testId="seen"
+"#;
+
+#[test]
+fn a_comparison_at_the_start_of_a_page_finds_its_helper() {
+    let later = COMPARED
+        .replace("same = [picked] == [1]", "same = true")
+        .replace(
+            "picked = 5\n    seen = true",
+            "seen = [picked] == [1]\n    picked = 5",
+        );
+    let guarded = r#"routes nav:
+  home "/"
+  private "/private":
+    when [draft] == [saved] else redirect home
+  notfound render=build
+component App:
+  state draft = 1
+  state saved = 1
+  action edit:
+    draft = 2
+  view:
+    column:
+      for tab in nav.tabs key=tab.name:
+        for entry in tab.stack key=entry.id:
+          column navigationKey=`${entry.id}`:
+            button "Edit" press=edit
+"#;
+    for (app, first, early) in [
+        (COMPARED, "let s0=", true),
+        (&later, "let s0=", false),
+        (guarded, "routeGuardEnforce();", true),
+    ] {
+        for development in [false, true] {
+            let (_dir, mut request) = crate::regressions_tests::fixture(app);
+            request.development = development;
+            let site = crate::prepare(&request).unwrap();
+            let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+            assert_eq!(html.matches("const equal=").count(), 1);
+            let helper = html.find("const equal=").unwrap();
+            assert_eq!(helper < html.find(first).unwrap(), early, "{app}");
+        }
     }
 }

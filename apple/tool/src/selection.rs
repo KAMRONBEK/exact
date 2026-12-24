@@ -218,6 +218,7 @@ pub(crate) enum OriginCollection {
 pub(crate) struct OriginArchive {
     pub collection: OriginCollection,
     pub paged_code: bool,
+    pub field_defaults: bool,
 }
 
 impl OriginArchive {
@@ -225,6 +226,7 @@ impl OriginArchive {
         let opened = open_collection(envelope)?;
         let paged_code = opened.plan().needs_code_paging();
         Ok(Self {
+            field_defaults: !opened.plan().declared_defaults().is_empty(),
             collection: OriginCollection::for_plan(&opened).check(opened)?,
             paged_code,
         })
@@ -558,6 +560,7 @@ pub fn native(plan: &Plan, kind: &str) -> bool {
 }
 
 mod fields;
+pub(crate) use exact_core_plan::native_tables::uses_field_length as field_length;
 pub use exact_origin_state::time::reads_wall_clock;
 pub use fields::{
     date_picker, field_submit, growing_textarea, markdown_editor, search_field, textarea,

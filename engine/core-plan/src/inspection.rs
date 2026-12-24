@@ -1414,7 +1414,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
             || code::conditional_wheel_veto(p, host, key)
             || !links.supports::<DATA, SELECT>(key, &lookup, p.router.is_some(), control_host)
         {
-            a.missing.insert(key.clone(), n);
+            Admission::set_count(&mut a.missing, key, n);
         }
     }
     if let Some(check) = block_guard.filter(|_| has_block) {

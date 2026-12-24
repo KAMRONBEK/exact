@@ -134,8 +134,7 @@ fn record(
     let rest = if plain.len() < all.len() { "..Self::default()" } else { "" };
     let derive = "Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize";
     let pub_fields = lines(&all, |(f, ty, n)| {
-        let attr =
-            if defaults.iter().any(|field| field[0] == *f) { "#[serde(default)]\n" } else { "" };
+        let attr = native_build::attributes(fields, defaults, f);
         format!("{attr}pub {f}: {},", rust_type(ty, *n))
     });
     w!(
@@ -156,7 +155,7 @@ fn record(
     };
     let fields = lines(&all, |(f, ty, n)| {
         if *n == 1 {
-            format!("{} {f};", c_type(ty))
+            native_build::member(fields, f, &c_type(ty))
         } else {
             format!("{} {f}[{n}];", c_type(ty))
         }
@@ -759,6 +758,7 @@ fn main() {
     fs::write(out.join("MotionWire.swift"), motion_swift).unwrap();
     fs::copy("src/revision.rs", out.join("body-images.rs")).unwrap();
     let mut table = read_table("tables/scene.json");
+    native_build::select_fields(&mut table);
     select_geometry(&mut table, env::var_os("CARGO_CFG_EXACT_GEOMETRY_OBSERVERS").is_some());
     table["uikit_styles"]["native"] =
         table["native_style_groups"].as_object().unwrap().keys().cloned().collect();

@@ -379,9 +379,7 @@ pub fn hygiene(expanded: &mut Expanded, file: &File) {
     calls::hygiene(&mut expanded.root.actions, &record_constructors(file));
 }
 
-/// The file's record constructors: every declared shape that is not also a
-/// `fn`. A call naming one builds that record ahead of any name in scope
-/// (LLP 1035.005.000 D3), so expansion never replaces such a call's head.
+/// Shape names that can head a constructor (LLP 1035.005.000 D3).
 fn record_constructors(file: &File) -> BTreeSet<String> {
     file.shapes
         .iter()

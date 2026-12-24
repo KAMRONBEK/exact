@@ -20,6 +20,14 @@ pub(super) fn commands(plan: &Plan) -> Commands {
     found
 }
 
+pub(super) fn viewport_only(plan: &Plan) -> bool {
+    plan.fetches.is_empty()
+        && plan
+            .sources
+            .iter()
+            .all(|s| plan.str(s.name) == "exactViewport")
+}
+
 pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     let provider = app.provider(plan);
     let mut protocol = provider.protocol();

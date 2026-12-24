@@ -95,6 +95,7 @@ fn preview_and_product_select_layout_pan_listeners() {
                 .env("has_markdown", "0")
                 .env("text_root", "0")
                 .env("gestures", "0")
+                .env("field_length", "0")
                 .env("installed", "1")
                 .env("export_kit", "")
                 .env("rustflags", "")

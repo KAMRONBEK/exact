@@ -81,7 +81,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "handlers.event.paste" => "Use `input` or `change` to read the updated field value, including pasted text.",
         "prop.wakelock" => "Omit `wakelock`. This target cannot keep the screen awake on request.",
         "prop.orientationlock" => "Omit `orientationlock`. This target cannot change the orientation policy for a mounted view.",
-        _ => return exact_core_plan::lists::repair_for(key),
+        _ => return exact_core_plan::locale_repair(key).or_else(|| exact_core_plan::lists::repair_for(key)),
     })
 }
 
@@ -430,7 +430,7 @@ fn ranges_for_key(
     if matches!(key, "stdlib.t" | "table.texts") {
         return ctx.map.translation_calls().filter_map(to_range).collect();
     }
-    if matches!(key, "header.locale" | "table.locales") {
+    if matches!(key, "header.locale" | "header.format" | "table.locales") {
         let directory = ctx.map.compiled_app_root().join("strings");
         return ctx
             .plan

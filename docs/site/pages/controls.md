@@ -82,7 +82,7 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux. A `sele
 
 ### State-bound attributes on the web
 
-The web host can update `aria-invalid` and `aria-pressed` from state. In a component like the one below, `exact check web` refuses `disabled`, `aria-selected` or `aria-checked` bound to state, such as `disabled=(count >= 3)` (`web.static-required`). iOS, Android, macOS and Linux accept them, and every host accepts a literal, such as `disabled=true`.
+From state, the web host updates text, a control's `value` or `checked`, an image's source, `aria-invalid` and `aria-pressed`. On a page without routes, data or an `if` on state, whose actions take at most one value and only assign text, numbers or booleans, `exact check web` refuses `disabled`, `aria-selected` or `aria-checked` bound to state, such as `disabled=(count >= 3)` (`web.static-required`). iOS, Android, macOS and Linux accept them, and every host accepts a literal, such as `disabled=true`.
 
 For [routed tabs](navigation.md#tabs), the web accepts `aria-selected=(nav.tab == "mail")` directly.
 

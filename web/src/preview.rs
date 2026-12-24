@@ -241,7 +241,10 @@ impl Previews {
             .join(" ");
         let mut head =
             format!(r#"<meta http-equiv="Content-Security-Policy" content="frame-src {origins}">"#);
-        let marker = format!("[data-{}]", contract_lower::dataset::FRAME_SIZING_KEY);
+        let marker = crate::sanitize::escape_inline_style(&format!(
+            "[data-{}]",
+            contract_lower::dataset::FRAME_SIZING_KEY
+        ));
         if fit.passive {
             head.push_str(&format!(
                 "<style>iframe{marker}{{frame-sizing:content-height}}</style>"

@@ -1067,3 +1067,64 @@ component App:
         assert_eq!(DATASET_SCANS.get(), 2 * scans, "edit, {content}");
     }
 }
+
+#[test]
+fn android_controls_cannot_present_motion_on_an_overlay() {
+    for (node, leaf) in [("view", true), (r#"input aria-label="Title""#, false)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    {node} rotate=\"30deg\" -exact-layout-transition=\"1s linear\"\n"
+        ))
+        .unwrap();
+        for controls in [0, CONTROLS] {
+            let mut links = DYNAMIC;
+            links.property_mask |= controls;
+            let report = links
+                .admit_on(AdmissionHost::AndroidCanvas, &plan, |_, _| {})
+                .unwrap();
+            for key in [
+                "value.style.rotate",
+                "value.style.rotate_axis",
+                "value.style.layout_transition",
+            ] {
+                assert_eq!(
+                    report.missing.contains_key(key),
+                    !leaf,
+                    "{node} {controls} {key}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(any(not(exact_core_product), exact_vectors))]
+#[test]
+fn android_bakes_only_literal_transforms_inside_an_svg() {
+    let plan = contract::compile(
+        r#"component App:
+  state matrix = "scale(2)"
+  view:
+    svg width=24 height=24 transform="scale(2)":
+      g transform="scale(2)":
+        path transform="skewX(20)" d="M0 0L4 4"
+        rect width=2 height=2 transform=matrix
+"#,
+    )
+    .unwrap();
+    for controls in [0, CONTROLS] {
+        let mut sites = Vec::new();
+        let mut links = DYNAMIC;
+        links.property_mask |= controls;
+        let report = links
+            .admit_on(AdmissionHost::AndroidCanvas, &plan, |site, key| {
+                if let (AdmissionSite::NodeBinding(node, _), "value.style.transform") = (site, key)
+                {
+                    sites.push(node.0);
+                }
+            })
+            .unwrap();
+        assert_eq!(report.used["style.transform"], 4);
+        assert!(!report.missing.contains_key("style.transform"));
+        assert_eq!(report.missing["value.style.transform"], 2);
+        assert_eq!(sites, [0, 3]);
+    }
+}
