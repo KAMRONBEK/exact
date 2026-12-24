@@ -7,6 +7,7 @@ function windowRows(node,row){
     /*control.cold-style*/rail.style.cssText='position:relative;overflow-anchor:none;flex:none';
     rail.dataset.k='window-rail';
     rail._windowRail=true;
+    /*sections{*/if(row.sectionTop!=null)rail.style.setProperty('--exact-section-top',row.sectionTop+'px');/*}else{*//*}sections*/
     const abort=new AbortController(),signal=abort.signal;
     const port=/*control.port*/;
     const scrollTarget=/*control.scroll-target*/;
@@ -29,7 +30,7 @@ function windowRows(node,row){
       }
       queue();
     };
-    state={rail,node,port,pitch,slots:/*control.cold-slots*/new Map(),keys:new Map(),first:0,end:0,offset:0,lead:1,queue,/*control.item-selection*//*control.image-selection*//*control.recycle-selection*//*control.padding-selection*/
+    state={rail,node,port,pitch,/*sections{*/sectionInset:row.sectionInset||0,/*}else{*//*}sections*/slots:/*control.cold-slots*/new Map(),keys:new Map(),first:0,end:0,offset:0,lead:1,queue,/*control.item-selection*//*control.image-selection*//*control.recycle-selection*//*control.padding-selection*/
       /*control.make-extent*//*control.scroll-record*//*control.edge-margin*/
       close(){/*control.keep-leading*//*control.close-scopes*/abort.abort();observer.disconnect();cancelAnimationFrame(state.frame);/*control.fragment-close*/}
     };
@@ -82,7 +83,8 @@ function windowSlotStyle(top,slot){
 }
 function windowSlot(state,i){
   const row=state.next[i];
-  return {tag:'div',key:'w:'+row.key,attrs:{role:'listitem','aria-posinset':i+1,'aria-setsize':state.next.length,
+  return {tag:'div',key:'w:'+row.key,attrs:{/*sections{*/
+    ...(state.node.hasAttribute('data-exact-list-style')?{'data-section-pos':i+1}:{/*}else{*//*}sections*/role:'listitem','aria-posinset':i+1,'aria-setsize':state.next.length/*sections{*/})/*}else{*//*}sections*/,
     style:windowSlotStyle(state.offsetAt(i))},/*control.slot-item*/};
 }
 function windowBand(node,state/*control.fragment-argument*//*control.placement-argument*/){

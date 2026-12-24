@@ -70,6 +70,7 @@ top(router) -> Entry
 x.toString() -> string
 text.toUpperCase() -> string
 text.trim() -> string
+utcOffsetAt(ms, timeZone) -> option<number>
 pending(subject)  current(resourceOrCollection)  failed(subject)  failure(subject)  path("route", args…)  localId("field")  empty(field=value, …)  some(expr)  DeclaredShape(field=value, …)  pendingMore(feed)  failedMore(feed)  failureMore(feed)  hasMore(feed)  capped(feed)
 
 tags: attributes; on events. Every tag also takes CSS styles and colour roles (`contract vocab <style>`)
@@ -190,10 +191,9 @@ reading and writing data: Share HTTP via `api`. Match `Outcome` (`Ok`, `Pending`
         text("Loading…")
       Failed(e):
         text(e.message)
-a dated record: Log an `"iso"` day key. Use `formatDay` for Today and Yesterday. Pin `epoch` and `time-zone` in tests.
-  type Time = { epochAtZero: number, utcOffset: number }
+a dated record: Log an `"iso"` day key. Use `formatDay` for Today and Yesterday. For imported dates, use `utcOffsetAt(ms, time.timeZone)`. Pin `epoch` and `time-zone` in tests.
   state days = []
-  resource time = exactTime() as shape Time
+  resource time = exactTime()
   action log:
     let at = time.epochAtZero + performanceNow()
     days = days.concat([formatDate(at, time.utcOffset, "iso")])

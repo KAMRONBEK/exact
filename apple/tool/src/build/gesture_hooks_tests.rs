@@ -430,3 +430,31 @@ fn only_position_readers_project_the_lift() {
         check(&plan, reads);
     }
 }
+
+#[test]
+fn only_a_press_that_reads_the_record_links_the_touch_sample() {
+    let mut plain = None;
+    for (params, value, reads) in [
+        ("", "1", false),
+        ("e: MouseEvent", "1", false),
+        ("e: MouseEvent", "e.clientX", true),
+        ("e: MouseEvent", "e.offsetY", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state y = 0\n  action pick({params}):\n    y = {value}\n  view:\n    button \"Chart\" press=pick\n"
+        )).unwrap();
+        let mut hooks = SwiftHooks {
+            button: true,
+            ..Default::default()
+        };
+        hooks.press_detail = plan.reads_mouse_record();
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert_eq!(links.contains("touch.location(in: control)"), reads);
+        assert_eq!(links.contains("event.touches(for: control)"), reads);
+        assert_eq!(links.contains("override func accessibilityActivate"), reads);
+        if !reads {
+            assert_eq!(&links, plain.get_or_insert_with(|| links.clone()));
+        }
+    }
+}

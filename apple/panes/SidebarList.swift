@@ -6,6 +6,13 @@ import UIKit
   fileprivate var columns: [ObjectIdentifier: SidebarColumn] = [:]
 }
 
+// A window item wraps one complete section. A spacer has no children.
+@MainActor private func groupedSections(_ scene: Snapshot, _ scroll: UInt32) -> [UInt32] {
+  scene.children(scroll).map { child in
+    scene.role(child) == .listitem ? scene.children(child).first ?? child : child
+  }
+}
+
 @MainActor private final class SidebarColumn {
   weak var primary: UINavigationController?
   weak var detail: UINavigationController?
@@ -76,7 +83,7 @@ import UIKit
       stringBytes { exact_snapshot_side_text(scene.raw, SceneTable.entry.rawValue, visit, $0) }
     }
     if scroll != 0 {
-      for section in scene.children(scroll) {
+      for section in groupedSections(scene, scroll) {
         for card in scene.children(section) {
           for id in scene.children(card) {
             guard let site: ExactSceneSite = scene.row(id, .site), site.grouped_edges & 1 != 0
@@ -161,7 +168,7 @@ import UIKit
   guard force || lists.inspectorScroll != scroll else { return }
   var cards = Set<UInt32>()
   if scroll != 0, let scene = host.snapshot {
-    for section in scene.children(scroll) {
+    for section in groupedSections(scene, scroll) {
       for card in scene.children(section) {
         if scene.children(card).contains(where: { row in
           guard let site: ExactSceneSite = scene.row(row, .site) else { return false }

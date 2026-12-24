@@ -406,8 +406,9 @@ final class AccessibilityChecks {
     guard failures.isEmpty, step < 2 else { return finish() }
     waitingFor = snapshot.header.revision
     step += 1
-    guard button.accessibilityActivate() else {
-      failures.append("inline activation refused")
+    let target = step == 1 ? button : element("text-button")
+    guard target?.accessibilityActivate() == true else {
+      failures.append("activation refused at step \(step)")
       return finish()
     }
     poll()

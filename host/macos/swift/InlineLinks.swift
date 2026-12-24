@@ -48,19 +48,22 @@ struct MacInlineHits {
 }
 
 extension SceneLinkTextView {
-  override func accessibilityFrame() -> NSRect {
-    guard bounds.isEmpty, let window, !isHiddenOrHasHiddenAncestor else {
-      return super.accessibilityFrame()
-    }
+  var inlineBox: (NSView, NSRect)? {
+    guard bounds.isEmpty, !isHiddenOrHasHiddenAncestor else { return nil }
     var parent = superview
     while let view = parent as? SceneTextView {
       let rect = view.inlineHits.layout(view).reduce(CGRect.null) { frame, run in
         run.1 == nodeId ? frame.union(run.0) : frame
       }
-      if !rect.isNull { return window.convertToScreen(view.convert(rect, to: nil)) }
+      if !rect.isNull { return (view, rect) }
       parent = view.superview
     }
-    return super.accessibilityFrame()
+    return nil
+  }
+
+  override func accessibilityFrame() -> NSRect {
+    guard let window, let (view, rect) = inlineBox else { return super.accessibilityFrame() }
+    return window.convertToScreen(view.convert(rect, to: nil))
   }
 }
 

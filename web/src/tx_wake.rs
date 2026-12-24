@@ -174,7 +174,7 @@ pub(crate) fn replay(plan: &Plan, held_clicks: bool) -> String {
     use crate::projection::props::artwork::pressed;
     let delivery = if held_clicks {
         let dispatch = plan.takes_mouse_record() || pressed(plan).target;
-        let click = crate::active::events::replay_click(dispatch);
+        let click = crate::active::events::replay_click(dispatch, plan.uses_mouse_offsets());
         let arrow = plan.facts.tab_keys.replay_arrow();
         format!("if(k)ev(t,'submit');else {arrow}t.{click};")
     } else {
@@ -207,7 +207,7 @@ on(r,'pointerdown',e=>{/*out*/if(e.target?.closest?.('a,'+btn+','+inp))load().ca
 on(r,'focusin',e=>{if(e.target?.matches?.(inp))load().catch(()=>{});});\
 const mk=e=>{const t=e.target;if(t?.matches?.(inp)){/*note*/go();}};\
 on(r,'input',mk);on(r,'change',mk);\
-on(r,'click',e=>{const t=e.target?.closest?.(btn);if(!t||t.disabled||t.closest('a'))return;e.preventDefault();e.stopPropagation();q.push([0,t,e]);go();});\
+on(r,'click',e=>{const t=e.target?.closest?.(btn);if(!t||t.disabled||t.closest('a'))return;e.preventDefault();e.stopPropagation();/*point*/q.push([0,t,e]);go();});\
 on(r,'submit',e=>{if(!e.target)return;e.preventDefault();e.stopPropagation();q.push([1,e.target,e]);go();});\
 const nv=globalThis.navigation;\
 if(nv){\
@@ -220,6 +220,10 @@ on(nv,'currententrychange',e=>{if(!aw&&e.navigationType==='traverse')wake().then
 })();";
     let script = script
         .replace("/*held*/", HELD_EDITS)
+        .replace(
+            "/*point*/",
+            &crate::active::events::hold_point(plan.uses_mouse_offsets()),
+        )
         .replace(
             "/*widgets*/",
             pick(crate::press_keys::selected(plan), ",[data-exact-press]"),

@@ -400,7 +400,8 @@ where
         let mounted = row
             .properties
             .string(exact_core::scene_delta::StringProperty::NavigationKey)
-            .is_some();
+            .is_some()
+            || (ROUTES && crate::publication::is_split_placeholder(&row));
         #[cfg(exact_native)]
         let dialog = snapshot
             .row::<exact_scene::Dialog>(owner.node)

@@ -142,6 +142,35 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.core.turn(|turn| turn.present_height(id, height))
     }
 
+    /// Commit a drag and both pane allocations together.
+    pub fn set_split_width(&mut self, index: usize, width: u32) -> Result<bool, CoreVerdict> {
+        let Some(state) = self.state.as_mut() else {
+            return Ok(false);
+        };
+        let Some(routes) = state.routes_mut() else {
+            return Ok(false);
+        };
+        let Some(split) = routes.splits().get(index) else {
+            return Ok(false);
+        };
+        let old = split.width;
+        if width == old {
+            return Ok(false);
+        }
+        routes.choose_width(index, width);
+        let snapshot = state.split_saved_styles.clone();
+        let geom = state.split_geometry.unwrap_or_default();
+        if let Err(error) = self
+            .core
+            .turn(|turn| super::splits::apply_column_styles(&self.plan, state, None, turn, geom))
+        {
+            state.split_saved_styles = snapshot;
+            state.routes_mut().unwrap().choose_width(index, old);
+            return Err(error);
+        }
+        Ok(true)
+    }
+
     /// Set or clear host-reported container bounds (in points) for a presented modal group
     /// (`modal_group != 0`), re-applying modal pane layout constraints in one turn (`P1`).
     /// Passing `None` clears the override and restores authored pane styles.

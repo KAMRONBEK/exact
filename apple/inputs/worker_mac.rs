@@ -238,6 +238,14 @@ pub(super) fn apply_window(
         WindowEvent::Sheet(id, sample, geometry) => {
             core.loaded.engine.update_sheet(id, sample, *geometry)
         }
+        #[cfg(exact_mac_split_resize)]
+        WindowEvent::SplitWidth(route, width) => {
+            match core.loaded.engine.set_split_width(route, width) {
+                // A queued collapse or tab change can retire the divider.
+                Verdict::AppRefused => return Verdict::StaleGeneration,
+                verdict => verdict,
+            }
+        }
         #[cfg(exact_native)]
         WindowEvent::Inspector(visit, id, attached) => {
             core.loaded.engine.attach_inspector(visit, id, attached)

@@ -1207,6 +1207,12 @@ fn node_display<const SELECT: u32>(
 ) -> Option<()> {
     let display = crate::vocab::StyleId::Display as u16;
     for b in node_bindings(p, node) {
+        // The empty detail starts hidden. Opening the split reveals a flex column.
+        if b.is_prop(crate::vocab::PropId::NavigationSplit)
+            && b.direct_text(p) == Some("placeholder")
+        {
+            word("flex");
+        }
         if b.kind != BindingKind::Style || b.id != display {
             continue;
         }

@@ -1172,11 +1172,14 @@ count the arguments bound at each use. Only the selected mouse binding
 names the native activation event. A plain button can therefore compile
 without the native event type. On release, send the viewport
 position in points, the Shift, Control, Option and Command bits and
-the release event’s `clickCount` on the shown activation. An Origin
+the release event’s `clickCount`, followed by the point converted into
+the handler’s view on the shown activation (LLP 1190 C10). An Origin
 session posts the activation directly because it already carries the
-displayed target. Space and the accessibility press action supply zero
-for `MouseEvent.detail`. Ordinary buttons, dialog controls and presses
-after pointer capture use the same release sample. A cancelled drag
+displayed target. Space, the accessibility press action and native
+toolbar, menu, status and alert actions have no release sample.
+They supply zero for both points and `MouseEvent.detail`. Ordinary
+buttons, controls in a sheet and presses after pointer capture use
+the same release sample. A cancelled drag
 never creates a press. A worker preserves the activation for module
 calls made by the handler. The pointer exercises cover direct and
 worker delivery, including a following press without a mouse.
@@ -1192,8 +1195,9 @@ A primary mouse press captures the nearest enabled listener under the pointer. A
 Use the paragraph’s line positions for inline links. Each visible fragment
 belongs to its link control even when that control has no frame of its own.
 The viewport hit test chooses the same control for cursor updates and presses.
-Expose the union of a link’s fragments as its accessibility frame. Keep
-paragraph children in document order because their frames can be empty.
+Use the union of a link’s fragments for its accessibility frame and the
+origin of its press coordinates. Keep paragraph children in document
+order because their frames can be empty.
 The two pointer windows check the pointing hand on a box with `cursor="pointer"`,
 a standalone link and both lines of a wrapped link. They check adjacent
 text, activation by mouse and accessibility, and the link’s frame and
@@ -2399,6 +2403,14 @@ tabbing. Repeating the Settings command keeps the shown pane. Remember
 its pane for the same entry route and authorization epoch during this
 run. Its frame is stored like that of any named window (LLP 1253.001 D2).
 Closing the window still retires its session.
+
+For `host.macos.workspace`, read the name after the window registry has
+recorded its target. The main window keeps `ExactWorkspace.Layout.1`.
+Append a period and the target name for each named window. Use the same
+suffix for the table's column autosave name. An unnamed window reads the
+main pane widths and table visibility. It uses no column autosave name
+and writes neither setting. Save each chosen width even when
+the window can only display a narrower pane.
 
 The four dimensions in `host.macos.window` measure content in points.
 `width` and `height` set the main window's opening size. Apply `minWidth`

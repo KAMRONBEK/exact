@@ -107,3 +107,28 @@ component App
         }
     }
 }
+
+#[test]
+fn route_scroll_skips_window_reset_when_document_scroller_is_inert() {
+    let source = r#"routes nav:
+  home "/"
+  detail "/detail"
+component App:
+  view:
+    column:
+      scroll document height=120 inert=(top(nav).name == "detail"):
+        text "Feed"
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = plan::Plan::new(&compiled);
+    let kinds = route_scroll::scroll_kinds(&plan);
+    let emitted =
+        route_scroll::scroll_session(&plan, &kinds, false, true, false, false, (false, false))
+            .unwrap();
+    assert!(
+        emitted.contains(
+            "still=routePagesLeft?.has(page)&&page.closest('[inert]');\nif(saved||!restore&&!still)place(window,"
+        ),
+        "expected inert document-scroller guard before place(window, left, top)"
+    );
+}

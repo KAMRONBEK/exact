@@ -127,6 +127,10 @@ impl List {
         )
     }
 
+    pub(super) fn changed_opening(&self, a: usize, b: usize) -> bool {
+        self.following_top.is_some() && (a == 0) != (b == 0)
+    }
+
     pub(super) fn render(
         &self,
         child: Child,
@@ -172,8 +176,16 @@ impl List {
                 if let Some(style) = &window.style {
                     scope.reads().unwrap().extend(&style.reads);
                 }
-                #[allow(unused_mut)]
                 let mut r = result?;
+                if let Some(top) = self.following_top.filter(|_| i != 0) {
+                    use exact_core::style_ir::StylePropId as P;
+                    let section = r.nodes.first_mut().ok_or(Trap::Malformed { pc: 0 })?;
+                    for (field, value) in &mut section.fields {
+                        if matches!(field, Field::Style(P::MARGIN_TOP, _)) {
+                            *value = Some(Value::Number(top));
+                        }
+                    }
+                }
                 #[cfg(any(not(exact_core_product), exact_list_selection))]
                 self.project_selection(p, scope, i, initial, &mut r.nodes, &mut r.reads)?;
                 (r.nodes, r.reads, r.bytes)

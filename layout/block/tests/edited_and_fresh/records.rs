@@ -340,3 +340,38 @@ fn an_absolute_box_without_insets_follows_the_flow_after_an_edit() {
         );
     }
 }
+
+/// The outer row or grid asks the column for its content height, and for its layout at the height
+/// it then gives it only while that can be another. There the box with the ratio is 50px wide, as
+/// in Chromium, and the column no wider than before.
+#[test]
+fn an_edit_shows_where_a_column_passes_its_height_to_a_ratio() {
+    let ratio = BoxStyle {
+        aspect_ratio: Some(AspectRatio::new(1., 1.)),
+        ..style(Display::Block)
+    };
+    let limited = BoxStyle {
+        max_size: [px(30.), LengthValue::Auto],
+        ..ratio.clone()
+    };
+    let of_grid = BoxStyle {
+        display: Display::Grid,
+        ..ratio.clone()
+    };
+    let (row, column) = (flex(FlexDirection::Row), flex(FlexDirection::Column));
+    let (fixed, plain) = (sized(LengthValue::Auto, px(50.)), style(Display::Block));
+    for outer in [row.clone(), grid(Display::Grid, 1)] {
+        let tree = |inner: &BoxStyle, item: &BoxStyle| {
+            let content = block(vec![node(fixed.clone(), vec![])]);
+            let inner = node(inner.clone(), vec![node(item.clone(), vec![content])]);
+            node(outer.clone(), vec![node(column.clone(), vec![inner])])
+        };
+        for item in [&ratio, &limited, &of_grid] {
+            let becomes = |s: &BoxStyle| Edit::Style(2, s.clone());
+            let edits = [becomes(&row), becomes(&fixed), becomes(&row)];
+            assert_fresh(tree(&fixed, item), &edits);
+            let edits = [&plain, item].map(|s| Edit::Style(3, s.clone()));
+            assert_fresh(tree(&row, item), &edits);
+        }
+    }
+}

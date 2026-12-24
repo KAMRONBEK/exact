@@ -19,10 +19,13 @@ enum MacDrop {
 enum MacPaneResize {
   static let editorMinimum: CGFloat = 420
   // Reserve space for the editor, including after a window shrink.
-  static func width(proposal: CGFloat, total: CGFloat, other: CGFloat, min: CGFloat, max: CGFloat)
+  static func width(
+    proposal: CGFloat, total: CGFloat, other: CGFloat, min: CGFloat, max: CGFloat,
+    reserve: CGFloat = editorMinimum
+  )
     -> CGFloat
   {
-    Swift.max(min, Swift.min(proposal.rounded(), max, total - other - editorMinimum))
+    Swift.max(min, Swift.min(proposal.rounded(), max, total - other - reserve))
   }
 }
 
@@ -35,22 +38,44 @@ enum MacTextFile {
   }
 }
 
+struct MacWorkspacePreferences {
+  private let defaults: UserDefaults?
+  private let suffix: String?
+
+  init(defaults: UserDefaults?, primary: Bool, name: String) {
+    self.defaults = defaults
+    suffix = primary ? "" : name.isEmpty ? nil : "." + name
+  }
+
+  func load() -> MacWorkspaceLayout {
+    .load(from: defaults, suffix: suffix ?? "")
+  }
+
+  func save(_ layout: MacWorkspaceLayout) {
+    if let suffix { layout.persist(to: defaults, suffix: suffix) }
+  }
+
+  func tableName(_ rows: String) -> String? {
+    defaults == nil ? nil : suffix.map { rows + $0 }
+  }
+}
+
 /// User choices are independent of a temporarily smaller window or a different screen.
 struct MacWorkspaceLayout: Codable {
   static let key = "ExactWorkspace.Layout.1"
   var widths: [String: CGFloat] = [:]
   var table = false
 
-  static func load(from defaults: UserDefaults?) -> Self {
-    guard let data = defaults?.data(forKey: key),
+  static func load(from defaults: UserDefaults?, suffix: String = "") -> Self {
+    guard let data = defaults?.data(forKey: key + suffix),
       let layout = try? JSONDecoder().decode(Self.self, from: data)
     else { return Self() }
     return layout
   }
 
-  func persist(to defaults: UserDefaults?) {
+  func persist(to defaults: UserDefaults?, suffix: String = "") {
     guard let defaults, let data = try? JSONEncoder().encode(self) else { return }
-    defaults.set(data, forKey: Self.key)
+    defaults.set(data, forKey: Self.key + suffix)
   }
 
   func fitted(names: [String], defaults: [CGFloat], limits: [ClosedRange<CGFloat>], total: CGFloat)

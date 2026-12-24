@@ -1265,8 +1265,11 @@ fn answer_complex(
                     + edges[0],
             }));
         }
+        let fits = space.auto_inline == AutoInline::FitContent;
         let width = match (size[0], available_inline) {
-            (None, Some(offer)) if fills_block(ctx.tree, ctx.node, style) => clamp(0, offer),
+            (None, Some(offer)) if !fits && fills_block(ctx.tree, ctx.node, style) => {
+                clamp(0, offer)
+            }
             (None, Some(offer)) => inline(content.max_content.min(offer).max(content.min_content)),
             (None, None) if space.available[0] == Available::MaxContent => {
                 inline(content.max_content)

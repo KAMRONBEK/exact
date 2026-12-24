@@ -53,6 +53,32 @@ pub fn standalone_search_hooks(padded_fields: bool) -> String {
 }
 
 impl SwiftHooks {
+    pub(super) fn emit_press_activation(&self, out: &mut String) {
+        return_if!(!self.press_detail);
+        let control = swift(
+            self.appearance,
+            "extension SceneControl",
+            "final class PressControl: SceneControlBase",
+        );
+        for declaration in [
+            Some(control),
+            self.button.then_some("extension SceneButton"),
+            self.text_controls.then_some("extension TextControl"),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let _ = writeln!(out, "{declaration} {{");
+            out.push_str(r#"  override func accessibilityActivate() -> Bool {
+    guard isEnabled, allControlEvents.contains(.touchUpInside) else { return super.accessibilityActivate() }
+    sendActions(for: .touchUpInside)
+    return true
+  }
+}
+"#);
+        }
+    }
+
     pub(super) fn emit_control_hooks(&self, out: &mut String) {
         out.when(self.header_search && self.field_selection, HEADER_SELECTION);
         out.when(

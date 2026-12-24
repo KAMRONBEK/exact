@@ -379,6 +379,65 @@ fn press_detail_requires_a_host_that_counts_clicks() {
 }
 
 #[test]
+fn press_offsets_require_a_host_that_supplies_the_point() {
+    let app = br#"component App:
+  state count = 0
+  action pick(e: MouseEvent):
+    count = e.offsetX + e.offsetY
+  view:
+    button "Talk" press=pick
+"#;
+    let files: Files = &[
+        (
+            "app.json",
+            br#"{"name":"Talk","app":{"name":"Talk","id":"org.example.talk"}}"#,
+        ),
+        ("app.contract", app),
+    ];
+    for cmd in ["exact check web", "exact check macos", "exact check ios"] {
+        let (out, _) = run(cmd, files);
+        assert_eq!(out.verdict, Verdict::Pass, "{cmd} {:?}", out.findings);
+    }
+    for cmd in [
+        "exact check android",
+        "exact check linux",
+        "exact check windows",
+    ] {
+        let (out, _) = run(cmd, files);
+        for field in ["offsetX", "offsetY"] {
+            assert!(
+                out.findings.iter().any(|f| f.message.contains(field)),
+                "{cmd} {:?}",
+                out.findings
+            );
+        }
+        let point = std::str::from_utf8(app)
+            .unwrap()
+            .replace("e.offsetX + e.offsetY", "e.clientX");
+        let (out, _) = run(cmd, &[("app.contract", point.as_bytes())]);
+        assert_eq!(out.verdict, Verdict::Pass, "{cmd} {:?}", out.findings);
+    }
+    let switch = br#"component App:
+  state enabled = true
+  state x = 0
+  action pick(e: MouseEvent):
+    x = e.offsetX + e.offsetY + e.detail
+  view:
+    input type="checkbox" switch bind=enabled press=pick aria-label="Sound"
+"#;
+    let (out, _) = run("exact check ios", &[("app.contract", switch)]);
+    for field in ["offsetX", "offsetY", "detail"] {
+        assert!(
+            out.findings.iter().any(|f| f.message.contains(field)
+                && f.message.contains("switch")
+                && f.message.contains("ordinary button")),
+            "{field} {:?}",
+            out.findings
+        );
+    }
+}
+
+#[test]
 fn press_detail_requires_a_pointer_event_on_mobile() {
     let alert = r#"dialog id="prompt" role="alertdialog" aria-label="Prompt":
             button "Confirm" press=pick commandfor="prompt" command="close""#;
@@ -488,6 +547,13 @@ component App:
         "{:?}",
         native.findings
     );
+    let local = check(&tabs.replace("e.detail", "e.offsetX"));
+    assert!(local
+        .findings
+        .iter()
+        .any(|f| f.message.contains("MouseEvent.offsetX")
+            && f.message.contains("tab bar item")
+            && f.message.contains("ordinary button")));
     let coordinates = tabs.replace("e.detail", "e.clientX");
     let text_tabs = r#"      row role="tablist":
         button "One" role="tab" aria-selected=true press=read

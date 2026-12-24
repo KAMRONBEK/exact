@@ -538,7 +538,7 @@ fn build_at(
         let media = hooks.video || own.config.playback.audio;
         let input_controls =
             hooks.slider || hooks.switch_control || hooks.file_picker || hooks.date_picker.any();
-        hooks.press_detail = reloadable || plan.takes_mouse_record();
+        hooks.press_detail = reloadable || plan.reads_mouse_record();
         own.config.press_detail = hooks.press_detail;
         let direct_input =
             hooks.press_detail || hooks.alerts || hooks.hrefs || hooks.hover || hooks.refresh;
@@ -819,6 +819,13 @@ fn build_at(
                     worker: worker_engine,
                 },
             );
+            if hooks.resizable_split() {
+                let prefix = CapturedInputs::session_prefix(Some(selected), false);
+                header +=
+                    &format!("int32_t {prefix}set_split_width(void *, uint32_t, uint32_t);\n");
+                registry +=
+                    &format!("let exact_session_set_split_width = {prefix}set_split_width\n");
+            }
             if placement {
                 list_placement::emit(selected, companion, &mut header, &mut registry);
             }

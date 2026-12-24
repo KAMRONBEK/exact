@@ -34,6 +34,9 @@ component App:
   action tapped:
     motionLog = motionLog + "C"
   state detail = ""
+  state local = ""
+  action place(e: MouseEvent):
+    local = `${round(e.offsetX)},${round(e.offsetY)},${e.detail}`
   action describe(source: string, e: MouseEvent):
     detail = source + (e.shiftKey ? "S" : "") + (e.ctrlKey ? "C" : "") + (e.altKey ? "A" : "") + (e.metaKey ? "M" : "") + "/" + e.clientX.toString() + "/" + e.clientY.toString() + "/" + e.detail.toString()
   action click(e: MouseEvent):
@@ -72,6 +75,9 @@ component App:
             text " available"
           text width=75 testId="wrapped":
             text "Messages Today" href="https://example.test/today"
+      text testId="story":
+        text "Read the "
+        text "next chapter" role="link" press=place testId="chapter"
       text(sample, testId="sample")
       text((starts.toString() + "/" + moves.toString() + "/" + ends.toString()), testId="counts")
       text((edges + "/" + clicks.toString()), testId="edges")
@@ -89,6 +95,10 @@ component App:
         column rotate="450deg" pan=shift panrelease=lift width=50 height=40 testId="thumb"
         button "Slide" rotate="0 0 -1 90deg" press=tapped pan=shift panrelease=lift pancancel=interrupted touch-action="pan-y" width=120 height=40 testId="slider"
       text ((panX.toString() + "/" + panY.toString()) + "/" + motionLog + "/" + velocity) testId="pan-state"
+      row height=120:
+        box width=300
+        button "Chart" testId="chart" press=place width=200 height=100 box-sizing="border-box" border="6px solid red" scale=1.25 rotate="30deg"
+        text local testId="local"
       list virtualized=true listStyle="none" width=320 height=180 estimated-item-height=40:
         for i in rows key=`m${i}`:
           row height=40:

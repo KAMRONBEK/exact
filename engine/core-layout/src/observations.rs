@@ -201,7 +201,14 @@ impl CoreLayoutDriver {
                 }
             }
             if let (Some((section, top)), Some(margins)) = (opening, &mut query.minimum_margins) {
-                if section == slot {
+                // A window wraps each section in one row. A leading spacer
+                // consumes the opening position when the first row is absent.
+                if section == slot
+                    || self
+                        .nodes
+                        .find(&slot_key(slot))
+                        .is_some_and(|node| node.parent == Some(section))
+                {
                     margins[2] = top;
                 }
             }

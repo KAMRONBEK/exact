@@ -493,6 +493,158 @@ ${lines('              ')}
     await page.waitForFunction(() => scrollY === 400);
   });
 
+// The second address is known only when the link is followed.
+for (const [name, address] of [['', 'url'], [' of a chosen address', 'n > 0 ? "/about" : url']]) published(
+  `a page under an overlay${name} keeps its place`, `page-overlay${name.length}`, `routes nav:
+  feed "/" render=build
+  photo "/photo/:id" render=request
+  about "/about" render=build
+  notfound render=build
+
+component App:
+  state n = 0
+  state tab = "all"
+  action follow(url: string):
+    nav = go(nav, ${address})
+  action count:
+    n = n + 1
+  action other:
+    tab = tab == "all" ? "mine" : "all"
+  view:
+    view height="100%" navigationKey=\`\${top(nav).id}\` navigate=follow:
+      if top(nav).name == "about":
+        scroll document flex=1 min-height=0 inert=true:
+          for i in range(100) key=i:
+            text \`About \${i}\` height=20
+      else:
+        for name in ["all", "mine"] key=name:
+          column role="tabpanel" display=(tab == name ? "flex" : "none"):
+            scroll document height="100%" inert=(top(nav).name == "photo"):
+              button \`Count \${n}\` press=count
+              button "Other" press=other
+              link "Photo" href="/photo/1"
+              link "About" href="/about"
+              for i in range(100) key=i:
+                text \`Feed \${i}\` height=20
+`, '/',
+  async page => {
+    const follow = name => page.getByRole('link', {name}).evaluate(node => node.click());
+    const settle = (path, shown) => page.waitForFunction(([path, shown]) => location.pathname === path &&
+      [...document.querySelectorAll(shown)].some(node => node.getClientRects().length), [path, shown])
+      .then(() => page.evaluate(() => new Promise(done => requestAnimationFrame(() =>
+        requestAnimationFrame(() => done(scrollY))))));
+    const photo = () => settle('/photo/1', '[inert] button'), feed = () => settle('/', ':not([inert]) > button');
+    await page.evaluate(() => scrollTo(0, 500));
+    // About is inert too, but it is another page.
+    await follow('About');
+    expect(await settle('/about', '[inert]:not(:has(button))')).toBe(0);
+    await page.goBack();
+    expect(await feed()).toBe(500);
+    await follow('Photo');
+    expect(await photo()).toBe(500);
+    await page.goBack();
+    expect(await feed()).toBe(500);
+    // The app shows its other feed without a move of the session.
+    await page.getByRole('button', {name: 'Other'}).evaluate(node => node.click());
+    await page.mouse.move(300, 300);
+    await page.mouse.wheel(0, 200);
+    await page.waitForFunction(() => scrollY === 700);
+    await follow('Photo');
+    expect(await photo()).toBe(700);
+    // The first move of a document installs the session.
+    await page.goto(new URL('/', page.url()).href);
+    await page.evaluate(() => scrollTo(0, 300));
+    await follow('Photo');
+    expect(await photo()).toBe(300);
+  });
+
+published('a page whose code for links loads later keeps its place under an overlay', 'page-later', `routes nav:
+  feed "/" render=build
+  photo "/photo" render=build
+  about "/about" render=build
+  notfound render=build
+
+component App:
+  state filter = ""
+  action edit(value: string):
+    filter = value
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    view height="100%" navigationKey=\`\${top(nav).id}\` navigate=follow:
+      if top(nav).name == "feed" || top(nav).name == "photo":
+        scroll document height="100%" inert=(top(nav).name == "photo"):
+          link "Photo" href="/photo"
+          link "About" href="/about"
+          input aria-label="Filter" value=filter input=edit
+          for i in range(100) key=i:
+            text \`Feed \${i}\` height=20
+      elif top(nav).name == "about":
+        scroll document height="100%":
+          text "${'A page of this size gets a file of its own. '.repeat(30)}"
+          for i in range(100) key=i:
+            text \`About \${i}\` height=20
+      else:
+        text "Nothing here"
+`, '/',
+  async page => {
+    await page.evaluate(() => scrollTo(0, 500));
+    await page.getByRole('link', {name: 'Photo'}).evaluate(node => node.click());
+    await page.waitForFunction(() => location.pathname === '/photo' && document.querySelector('[inert]'));
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    expect(await page.evaluate(() => scrollY)).toBe(500);
+    await page.goBack();
+    await page.waitForFunction(() => location.pathname === '/' && !document.querySelector('[inert]'));
+    await page.getByRole('link', {name: 'About'}).evaluate(node => node.click());
+    await page.getByText('About 0', {exact: true}).waitFor();
+    await page.waitForFunction(() => scrollY === 0);
+    await page.goBack();
+    await page.getByRole('link', {name: 'About'}).waitFor();
+    await page.waitForFunction(() => scrollY === 500);
+  });
+
+published('a photo that is open in another tab shows the top of the page under it', 'page-shared', `routes nav:
+  tab home "/" render=build:
+    photo "/photo" render=build
+  tab news "/news" render=build
+  notfound render=build
+
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    view height="100%" navigationKey=\`\${top(nav).id}\` navigate=follow:
+      row position="fixed" bottom=0 left=0 z-index=2:
+        button "Home" press=pick("home")
+        button "News" press=pick("news")
+      scroll document height="100%" inert=(top(nav).name == "photo"):
+        link "Photo" href="/photo"
+        for i in range(100) key=i:
+          text \`\${nav.tab == "news" ? "News" : "Feed"} \${i}\` height=20
+`, '/',
+  async page => {
+    const photo = async from => {
+      await page.mouse.move(300, 300);
+      await page.mouse.wheel(0, from);
+      await page.waitForFunction(top => scrollY === top, from);
+      await page.getByRole('link', {name: 'Photo'}).evaluate(node => node.click());
+      await page.waitForFunction(() => location.pathname === '/photo' && document.querySelector('[inert]'));
+      return page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(scrollY)))));
+    };
+    expect(await photo(500)).toBe(500);
+    await page.getByRole('button', {name: 'News'}).click();
+    await page.getByText('News 0', {exact: true}).waitFor();
+    await page.waitForFunction(() => scrollY === 0);
+    expect(await photo(800)).toBe(0);
+    expect(await page.getByText('Feed 0', {exact: true}).count()).toBe(1);
+    // A photo that is not open yet opens over the page in view.
+    await page.goto(new URL('/news', page.url()).href);
+    expect(await photo(800)).toBe(800);
+    expect(await page.getByText('News 0', {exact: true}).count()).toBe(1);
+  });
+
 published('keyed rows that read the address appear once',
   'address-rows', `routes nav:
   home "/" render=build

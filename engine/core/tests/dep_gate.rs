@@ -130,7 +130,7 @@ fn core_products_are_taffy_and_kernel_free() {
     check_no_forbidden_normal_deps(
         workspace,
         &packages,
-        &["taffy", "exact-kernel", "exact-runner"],
+        &["taffy", "exact-kernel", "exact-runner", "tzdb", "tzdb_data"],
     )
     .unwrap();
 }

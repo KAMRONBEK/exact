@@ -335,6 +335,8 @@ impl Sites {
         source: Option<(&Expr, &Scope)>,
     ) {
         let name = match (shape, field) {
+            ("MouseEvent", "offsetX") => "MouseEvent.offsetX",
+            ("MouseEvent", "offsetY") => "MouseEvent.offsetY",
             ("MouseEvent", "detail") => "MouseEvent.detail",
             ("PointerEvent", "characterRange") => "PointerEvent.characterRange",
             ("FocusEvent", "within") => {

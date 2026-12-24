@@ -116,14 +116,11 @@ pub(crate) fn style(tag: &str, attrs: &[Attr]) -> Result<Option<&'static str>, L
     if named_style == "none" {
         return Ok(None);
     }
-    if let Some(a) = attrs
-        .iter()
-        .find(|a| a.name == "virtualized" && !matches!(a.value, Expr::Bool(false, _)))
-    {
+    if crate::collection::is_virtual_list(tag, attrs) && crate::collection::row_list(attrs) {
         return err(
             "lower-grouped-list",
-            "a grouped list builds every row (a settings screen, not a feed); it is never `virtualized`",
-            a.span,
+            "A virtualized grouped list must stack sections vertically. Remove `display=\"flex\"` from the list.",
+            named.span,
         );
     }
     match STYLES.iter().find(|s| **s == named_style) {
@@ -255,6 +252,13 @@ pub(crate) fn list_rows(style: &'static str, span: Span, cover: bool, attrs: &[A
     ];
     if let Some((_, value)) = list_bottom(Some(style), span) {
         sheet.push(attr("padding-bottom", value, span));
+    }
+    // Start with one section in the list's 512-point bootstrap window.
+    // A single-row estimate could build the entire feed before measurement.
+    if crate::collection::is_virtual_list("list", attrs)
+        && !attrs.iter().any(|a| a.name == "estimated-item-height")
+    {
+        sheet.push(n("estimated-item-height", 512., span));
     }
     if cover {
         sheet.extend(side_rows(attrs, &[], span));

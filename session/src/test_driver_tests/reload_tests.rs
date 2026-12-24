@@ -134,7 +134,10 @@ fn seeded_launch_time_survives_reload_and_resolves_each_tests_zone_at_its_instan
 component App:
   resource wall = exactTime() as shape Clock
   view:
-    text `${wall.epochAtZero} ${wall.utcOffset} ${wall.timeZone}` testId="clock"
+    column:
+      text `${wall.epochAtZero} ${wall.utcOffset} ${wall.timeZone}` testId="clock"
+      text `${utcOffsetAt(1772944200000, wall.timeZone) ?? 0} ${utcOffsetAt(1772955000000, wall.timeZone) ?? 0}` testId="history"
+      text formatDate(1772944200000, utcOffsetAt(1772944200000, wall.timeZone) ?? 0, "iso") testId="day"
 
 test "winter":
   epoch "2026-12-06T15:00:00Z"
@@ -152,9 +155,13 @@ test "cross the spring transition":
   epoch "2026-03-08T06:59:59Z"
   time-zone "America/New_York"
   expect text "clock" == "1772953199000 -300 America/New_York"
+  expect text "history" == "-300 -240"
+  expect text "day" == "2026-03-07"
   clock +1000
   reload
   expect text "clock" == "1772953200000 -240 America/New_York"
+  expect text "history" == "-300 -240"
+  expect text "day" == "2026-03-07"
 test "summer":
   time-zone "America/St_Johns"
   epoch 1782864000000

@@ -265,6 +265,31 @@ component Welcome:
 - **Windows** always reports `false`, and refuses this example for its `keyframes`.
 - **Linux** always reports `false`, and refuses this example for its `keyframes`. With GTK animations off, a sheet skips its settle.
 
+## Locate a press
+
+On the web, iOS and macOS, a `press` action can read where the finger or pointer lifted.
+
+```contract
+component Chart:
+  state x = 0
+  state y = 0
+  action place(e: MouseEvent):
+    if e.detail > 0:
+      x = e.offsetX
+      y = e.offsetY
+  view:
+    column:
+      button press=place aria-label="Reading activity" width="15rem" height="8rem" scale=1.25:
+        text "Chart"
+      text `${x}, ${y}`
+```
+
+The origin is the top left of the handler's padding box, just inside the border. Pressing the label still gives the button's point. On macOS, an inline link uses the box enclosing its visible text. The offsets are logical pixels before scrolling, translation, rotation and scale, including transforms on ancestors. For the viewport point use `clientX` and `clientY`.
+
+A key or assistive activation such as VoiceOver gives zero for both points and for `detail`. A tap at the origin has a positive count. A scroll that cancels the press sends nothing. Android, Linux and Windows refuse reads of `offsetX` and `offsetY` on a press. Android also supplies a tap count. Linux and Windows refuse `detail`.
+
+Use a button in the page for position-sensitive actions. On iOS, `exact check` refuses reads of the offsets and `detail` on native controls that can send a press without a touch, including switches, toolbar items and alert buttons. On macOS, native toolbar, menu and status items and native alert buttons send no pointer sample. Without a sample, both points and `detail` are zero.
+
 ## Gestures
 
 `gesture="..."` declares how a finger moves an element. The value is a literal string of clauses separated by `;`, and a combinator joins two clauses by their index, counting from 0. On an element with children, write `gesture` and its handlers as indented lines inside its block, as the [sheet](#resize-a-sheet) does. Release actions take numbers. A `dblclick` action can take a `TapEvent` or omit it.
@@ -297,7 +322,7 @@ component Photo:
         scale=zoom
 ```
 
-`e.offsetX` and `e.offsetY` give the final lift in logical pixels from the top left of the element with `dblclick`, even when the finger lands on a child. On iOS, Android and the web, the offsets account for scrolling and undo translation, rotation and scale. On Linux, the photo uses its current GTK widget coordinates. A lift just outside the box can give a negative offset. Use a literal `gesture` that includes `tap(taps=2)` so the compiler can check the pairing.
+On iOS, Android and the web, `e.offsetX` and `e.offsetY` give the final lift in logical pixels from the top left of the padding box of the element with `dblclick`, even when the finger lands on a child. The offsets account for scrolling and undo translation, rotation and scale. Linux reports the GTK widget coordinates, including the border. A lift just outside the box can give a negative offset. Use a literal `gesture` that includes `tap(taps=2)` so the compiler can check the pairing.
 
 To keep the tapped point under the finger when zooming from 1× to 2.6×, add 1.6 times the distance from the tap to the centre to the current translation on each axis. On a 400-pixel-wide photo, `(200 - e.offsetX) * 1.6` moves the photo right by 160 at x = 100 and left by 160 at x = 300.
 

@@ -35,7 +35,8 @@ function tapPosition(el, e) {
     parseFloat(style['padding'+side]) + parseFloat(style['border'+side+'Width']);
   const width = parseFloat(style.width) + extra('Left') + extra('Right');
   const height = parseFloat(style.height) + extra('Top') + extra('Bottom');
-  return [v.x + width/2, v.y + height/2];
+  return [v.x + width/2 - parseFloat(style.borderLeftWidth),
+    v.y + height/2 - parseFloat(style.borderTopWidth)];
 }
 /*}else{*//*}tap*/
 

@@ -71,7 +71,7 @@ impl SessionArchive {
             key_routes: crate::selection::window_keys(plan),
             shortcuts: crate::selection::shortcuts(plan),
             button_hints: crate::selection::control_hints(plan),
-            press_detail: plan.takes_mouse_record(),
+            press_detail: plan.reads_mouse_record(),
             popover_side: crate::selection::popover_side(plan),
             markdown_runs: crate::selection::markdown_labels(plan),
             bundle_version: exact_core_plan::host_facts::reads_bundle_version(plan),

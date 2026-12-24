@@ -14,6 +14,8 @@ pub(crate) use lazy::lazy_parent;
 #[derive(Clone, Copy)]
 pub(crate) struct Window {
     pub pitch: f64,
+    pub section_spacing: Option<(f64, f64)>,
+    project_sections: bool,
     pub port: Option<f64>,
     pub document: bool,
     pub measured: bool,
@@ -57,6 +59,9 @@ impl Window {
         } else {
             format!(",windowPitch:{}", self.pitch)
         };
+        if let Some((top, inset)) = self.section_spacing {
+            fields.push_str(&format!(",sectionTop:{top},sectionInset:{inset}"));
+        }
         if let Some(code) = self.keep {
             fields.push_str(&format!(
                 ",windowKeep:{}",
@@ -316,8 +321,33 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     let (lazy, recycle, item_only_key) =
         lazy::classify(plan, arm, &row, root, region, fragments, patch_items);
     let image = |node: &NodesRow, _| lazy::image(plan, node);
+    // Section margins collapse in ordinary flow. An absolute slot already
+    // includes the preceding section's full bottom margin in its measured height.
+    let section_spacing = if prop(node, PropId::ListStyle)
+        .is_some_and(|value| matches!(value.as_str(), Some("plain" | "grouped" | "inset-grouped")))
+    {
+        // Contract proves each margin is a fixed length across rows and modes.
+        let margin = |key| {
+            let binding = crate::mode::style(plan, &row, key)?;
+            let value = scalar_literal(plan, binding.expr)?;
+            let (style, _) = crate::mode::read(plan, &binding, &value, 0).ok()?;
+            let RowValue::Dimension(length) = style.get(key) else {
+                return None;
+            };
+            Some(f64::from(length.at_basis(&Default::default(), 0.)))
+        };
+        let top = margin(MarginTop)?;
+        let inset = top.min(margin(MarginBottom)?);
+        Some((top - inset, inset))
+    } else {
+        None
+    };
     Some(Window {
         pitch,
+        section_spacing,
+        project_sections: lazy
+            && section_spacing.is_some()
+            && prop(node, PropId::AccessibilityRole).is_none(),
         port,
         document,
         measured: fixed.is_none(),
@@ -612,6 +642,8 @@ macro_rules! window_flags {
 
 window_flags! {
     window,
+    sections => window.section_spacing.is_some(),
+    project_sections => window.project_sections,
     document => window.document,
     element => !window.document,
     proven => !window.measured,
@@ -1053,7 +1085,7 @@ pub(crate) fn runtime(
                         "for(let target of [document.activeElement,",
                         "selection?.isCollapsed?null:selection?.anchorNode,selection?.isCollapsed?null:selection?.focusNode]){",
                         "while(target&&target.parentElement!==rail)target=target.parentElement;",
-                        "if(!target)continue;let i=Number(target.getAttribute('aria-posinset'))-1;",
+                        "if(!target)continue;let i=Number(/*sections{*/target.dataset.sectionPos??/*}else{*//*}sections*/target.getAttribute('aria-posinset'))-1;",
                         "const key=target.firstElementChild?.dataset.k;",
                         "if(changed&&rows[i]?.key!==key)i=state.keys.get(key)??-1;",
                         "if(i>=0&&(i<first||i>=end)&&!pins.includes(i))pins.push(i);}"
@@ -1090,7 +1122,7 @@ pub(crate) fn runtime(
             ("keep-pin", pins("if(pins.includes(i))return;")),
             ("merge-pins", pins(".concat(pins).sort((a,b)=>a-b)")),
             ("leave-pins", pins("for(const i of state.pins||[])if(i<first||i>=end)leave(i);")),
-            ("order-pins", pins("for(const pin of pins)if(pin>i&&(!next||pin<Number(next.getAttribute('aria-posinset'))-1))next=slots.get(pin);")),
+            ("order-pins", pins("for(const pin of pins)if(pin>i&&(!next||pin<Number(/*sections{*/next.dataset.sectionPos??/*}else{*//*}sections*/next.getAttribute('aria-posinset'))-1))next=slots.get(pin);")),
             ("skip-pin", pins("if(slots.has(i))return;")),
             ("save-pins", pins("state.pins=pins;")),
             ("image-selection", &format!("{}{}",
@@ -1307,6 +1339,8 @@ pub(crate) fn runtime(
         )?;
         source.push_str(&extent);
     }
+    let source = select_template(&source, "sections", selection.sections);
+    let source = select_template(&source, "section-roles", selection.project_sections);
     if development {
         return Ok(source);
     }

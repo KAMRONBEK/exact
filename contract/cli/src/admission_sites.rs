@@ -336,6 +336,25 @@ impl SourceMap {
                 format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web, macOS, iOS or Android."),
             ));
         }
+        for field in ["MouseEvent.offsetX", "MouseEvent.offsetY"] {
+            let Some(read) = sites.event_fields.get(field) else {
+                continue;
+            };
+            if target == "ios" {
+                let plan = self.unpruned().map_or(plan, |(plan, _)| plan);
+                if let Some((node, kind)) = press_detail::unsupported(plan, &read.actions, target) {
+                    errors.push(refusal(
+                        "mouse-offset-target", sites.nodes[node].span,
+                        format!("On iOS a native {kind} supplies no press point. Omit `{field}` here or use an ordinary button in the page."),
+                    ));
+                }
+            } else if !matches!(target, "macos" | "web") {
+                errors.push(refusal(
+                    "mouse-offset-target", read.first,
+                    format!("`{target}` cannot locate a press within its element. Omit `{field}` or target web, iOS or macOS."),
+                ));
+            }
+        }
         if let Some(read) = sites.event_fields.get("PointerEvent.characterRange") {
             errors.push(refusal(
                 "character-range-target", read.first,

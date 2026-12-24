@@ -449,11 +449,21 @@ where
         // Order modal resizes behind earlier posted input (e.g. a queued dismiss) just like
         // `resize_with_sample` (`LLP 1172.005` synchronous-order invariant).
         self.drain();
+        self.layout_report(|s| s.set_modal_container_bounds(modal_group, bounds))
+    }
+
+    fn layout_report(
+        &mut self,
+        report: impl FnOnce(
+            &mut exact_core_plan::Session<DATA, SELECT>,
+        ) -> Result<bool, exact_core::CoreVerdict>,
+    ) -> exact_engine_api::Verdict {
+        use exact_engine_api::Verdict;
         let Some(session) = &mut self.session else {
             return Verdict::Idle;
         };
         let epoch = session.reader().epoch();
-        match session.set_modal_container_bounds(modal_group, bounds) {
+        match report(session) {
             Ok(false) => Verdict::Idle,
             Ok(true) => {
                 if epoch != session.reader().epoch() {
@@ -506,30 +516,61 @@ where
         let _ = self.resize_with_sample(next);
     }
 
+    /// A drag names the one-based route, even when the top visit changes.
+    pub fn set_split_width(&mut self, route: u32, width: u32) -> exact_engine_api::Verdict {
+        use exact_engine_api::Verdict;
+        self.drain();
+        let Some((index, width)) = self.drag_width(route, width) else {
+            return Verdict::AppRefused;
+        };
+        self.layout_report(|s| s.set_split_width(index, width))
+    }
+
+    fn drag_width(&self, route: u32, width: u32) -> Option<(usize, u32)> {
+        let geom = self.window.split_geometry();
+        if geom.dual_screen {
+            return None;
+        }
+        let (routes, _) = self.session.as_ref()?.route()?;
+        let (index, spec) =
+            routes.splits().iter().enumerate().find(|(_, s)| {
+                s.route + 1 == route as usize && s.max_pane > 0 && s.is_open(geom)
+            })?;
+        let (layout, visits) = self.split_projection()?;
+        let visit = visits
+            .iter()
+            .find(|p| !p.inert && p.route == route && p.modal_group.is_none())?;
+        let room = *layout.pane_room.get(visit.column as usize)?;
+        (room > 0).then(|| (index, spec.fitted(width, room)))
+    }
+
     /// Compute the settled outlet-local split column rectangles for the current committed
     /// router and viewport/fold geometry (`LLP 1212.003` D1, D3).
     pub fn column_rects(&self) -> Vec<exact_route::ColumnRect> {
-        let geom = self.window.split_geometry();
-        let single = || {
-            vec![exact_route::ColumnRect {
-                column: 0,
-                x_px: 0,
-                width_px: geom.width_px,
-                visible: true,
-            }]
-        };
-        if !ROUTES || self.plan.route_splits.is_empty() {
-            return single();
+        if let Some((layout, _)) = self.split_projection() {
+            return layout.columns;
         }
-        let Some(session) = self.session.as_ref() else {
-            return single();
-        };
-        let Some((routes, value)) = session.route() else {
-            return single();
-        };
-        let Some(router) = routes.router(value) else {
-            return single();
-        };
+        vec![exact_route::ColumnRect {
+            column: 0,
+            x_px: 0,
+            width_px: self.window.split_geometry().width_px,
+            visible: true,
+        }]
+    }
+
+    fn split_projection(
+        &self,
+    ) -> Option<(
+        exact_route::ActiveSplitLayout,
+        Vec<exact_route::ProjectedVisit>,
+    )> {
+        if !ROUTES || self.plan.route_splits.is_empty() {
+            return None;
+        }
+        let session = self.session.as_ref()?;
+        let (routes, value) = session.route()?;
+        let router = routes.router(value)?;
+        let geom = self.window.split_geometry();
         let projected = exact_route::project_stacks_with_presentation_requests(
             &routes.table,
             &router,
@@ -540,7 +581,7 @@ where
         );
         let (outlet_x, outlet_w, rtl, has_placeholder) =
             crate::routing::outlet_geometry(session, geom.width_px);
-        exact_route::active_split_layout(
+        let active = exact_route::active_split_layout(
             &router,
             &projected,
             routes.splits(),
@@ -549,8 +590,8 @@ where
             outlet_w,
             rtl,
             has_placeholder,
-        )
-        .columns
+        );
+        Some((active, projected))
     }
 
     /// Configure the optional origin prefix used when deriving `targetContentIdentifier`

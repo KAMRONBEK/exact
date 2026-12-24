@@ -229,11 +229,21 @@ pub(crate) fn fold_function(plan: &Plan, f: Stdlib, args: &[Value]) -> Option<Va
         return None;
     }
     exact_core_eval::calls::handler(f)?;
+    fold_values(plan, args, |asm| {
+        asm.call(f);
+    })
+}
+
+pub(crate) fn fold_values(
+    plan: &Plan,
+    args: &[Value],
+    emit: impl FnOnce(&mut exact_plan::asm::Asm),
+) -> Option<Value> {
     let mut asm = exact_plan::asm::Asm::new();
-    for i in 0..f.arity() {
+    for i in 0..args.len() {
         asm.load_param(i as u16);
     }
-    asm.call(f);
+    emit(&mut asm);
     let bytes = asm.finish();
     let steps = exact_core_eval::lower(&bytes).ok()?;
     let mut scope = crate::bindings::ConstantScope {

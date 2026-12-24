@@ -1351,6 +1351,8 @@ component App:
 mod card_inset;
 #[path = "grouped/route_scroll.rs"]
 mod route_scroll;
+#[path = "grouped/windowed.rs"]
+mod windowed;
 
 #[test]
 fn moving_the_safe_edge_keeps_the_pinned_section_and_skips_its_rows() {
