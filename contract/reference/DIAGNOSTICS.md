@@ -77,23 +77,19 @@ component A:
 ### `syntax-child-request-place`
 
 ```contract
-type S = {
-  id: string,
-}
-component A:
-  state ks = ["a"]
+component App:
   view:
     column:
-      for k in ks key=k:
+      for id in [1, 2] key=id:
         Row()
 component Row:
-  resource s = s() as shape S
+  mutation saved as shape string
   view:
-    text s.id
+    text "Ready"
 ```
 
 ```text
-9:9 [syntax-child-request-place] `Row` owns a request (a `resource` or `mutation`), and this use sits in a `for` row, an optional `match` arm or a tab panel, whose instances no root row can own yet: use `Row` outside them or under an `if` or a view `match` arm, or declare the request in the root and pass its value and the actions that send it as props
+5:9 [syntax-child-request-place] `Row` owns mutation `saved`, which can finish after this use unmounts. Declare it in the root and pass the action that sends it as a prop.
 ```
 
 ### `syntax-persist-derive`
@@ -227,7 +223,7 @@ component A:
 ```
 
 ```text
-2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `defer send`, `release send`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
+2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
 ```
 
 ### `syntax-empty-block`
@@ -1459,7 +1455,7 @@ component A:
 ```
 
 ```text
-6:14 [type-record-missing] `Fields(…)` names every field, and `pinned` is missing: a field is never defaulted; `base with { field: value }` copies the rest from `base`
+6:14 [type-record-missing] `pinned` is missing from `Fields(…)`. Supply fields with no declared default or use `base with { field: value }` to copy the rest from `base`
 ```
 
 ### `type-record-unknown-field`
@@ -1786,6 +1782,35 @@ component A:
 
 ```text
 9:32 [type-resource-for-key] `got`'s elements are `R`: add `key=r.<its id field>`, a string, number or bool no two elements share
+```
+
+### `type-option-option`
+
+```contract
+type Reply = {
+  read: option<number?>,
+}
+component A:
+  view:
+    text "a"
+```
+
+```text
+2:9 [type-option-option] `option<option<number>>` holds `option<number>` directly inside an option, and `some(none)` would be `none` on the web: hold the inner option in a record field instead; declare `type Maybe = { value: option<number> }` and write `Maybe` for the inner `option<number>`
+```
+
+### `type-collection-shape`
+
+```contract
+collection notes: Note key id origin:
+  order (id)
+component A:
+  view:
+    text "a"
+```
+
+```text
+1:19 [type-collection-shape] `notes` needs a declared row shape; declare `type Note = { id: string }` and add the row's other fields
 ```
 
 ## Analysis
@@ -2118,6 +2143,27 @@ component A:
 
 ```text
 4:5 [lower-one-root] wrap the view's 2 top-level nodes (`text`, `text`) in one `column` to stack them, or one `row` to put them side by side, each node unchanged under it: the root view is exactly one node
+```
+
+### `lower-component-key`
+
+```contract
+component App:
+  view:
+    column:
+      Card() key=1
+component Card:
+  state shown = false
+  action show:
+    shown = true
+  task hint mount:
+    after(3000, show, wait=idle)
+  view:
+    text (shown ? "Hint" : "Hidden")
+```
+
+```text
+4:7 [lower-component-key] This call cannot keep a component frame for `key=`. Put the display in `for id in [selected] key=id:` and keep any task in the parent with `key=selected`.
 ```
 
 ### `lower-timer-literal`
@@ -2517,7 +2563,7 @@ component A:
 ```
 
 ```text
-7:22 [lower-reorder-collection] `reorderdrop` reorders a virtualized list's rows, and every host drags only those: write `list virtualized=true` with one `for`, and give each row a handle with `reorderFor` naming the list's `id`; on a list that is not virtualized it would never fire
+7:22 [lower-reorder-collection] Use `reorderdrop` on a vertical `list virtualized=true` or a web `list` with a wrapping flex row or grid columns. Give the list an `id` and one direct `for` keyed by a string. Wrap each tile in one visible in-flow element with a fixed numeric width and height. Keep its sizing and padding fixed. Put borders with varying widths or styles on a child. Set each handle's `reorderFor` to the list's `id`.
 ```
 
 ### `lower-media-session`
@@ -2796,6 +2842,20 @@ component A:
 6:5 [contract-sequence-body] `every(…)` is not `play`: a sequence body is one `play(tracks, bpm=…)`: the tracks, then `bpm=` (or `clock=`), `from=`, `countIn=`, `clockOut=` and `ended=` by name
 ```
 
+### `contract-timeline-unknown`
+
+```contract
+style Waiting:
+  animation-timeline=Pending
+component A:
+  view:
+    text "a" class=Waiting
+```
+
+```text
+2:3 [contract-timeline-unknown] `animation-timeline=Pending` in `style Waiting`: no `timeline Pending` is declared or used
+```
+
 ## First frame
 
 `exact check` catches the unknown page field during compilation. The viewport, transport and MIDI examples pass that check and fail when `contract::bake` prepares the first frame.
@@ -2829,7 +2889,7 @@ component A:
 ```
 
 ```text
-5:3 [bake-page-field] exactPage() has no field `focused`. Choose from platform, visibilityState, frozen, onLine, canShare, canShareFiles, canSharePictures, canOpenFiles, hasFocus, navigationType, persisted, restores, iframePartition, name.
+5:3 [bake-page-field] exactPage() has no field `focused`. Choose from platform, visibilityState, frozen, onLine, canShare, canShareFiles, canSharePictures, canOpenFiles, pictureInPictureEnabled, hasFocus, navigationType, persisted, restores, iframePartition, name.
 ```
 
 ### `bake-transport-field`

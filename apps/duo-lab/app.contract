@@ -1,3 +1,4 @@
+use guide-segments, guide-search from "local/guide-list"
 use Bars from "./bars.contract"
 use NativeViews from "./native-views.contract"
 use Reach from "./reach.contract"
@@ -61,6 +62,7 @@ routes nav:
     composer "/safe-areas/composer"
     bars "/safe-areas/bars"
     native-views "/safe-areas/native-views"
+    scroll-owner "/safe-areas/scroll-owner"
     reach "/safe-areas/reach"
     feedback "/safe-areas/feedback"
     captures "/safe-areas/captures"
@@ -237,6 +239,9 @@ component DuoLab:
   // The header already pads each side by 16. Keep that much beyond the strip.
   derive panePadLeft = twoAcross ? "0px" : "max(0px, calc(max(env(-exact-safe-area-corners-inset-left), calc(env(-exact-layout-margins-corners-inset-left) - 16px)) - max(0px, calc((100% - 480px) / 2))))"
   derive panePadRight = twoAcross ? "max(env(-exact-safe-area-corners-inset-right), calc(env(-exact-layout-margins-corners-inset-right) - 16px))" : "max(0px, calc(max(env(-exact-safe-area-corners-inset-right), calc(env(-exact-layout-margins-corners-inset-right) - 16px)) - max(0px, calc((100% - 480px) / 2))))"
+  // The sheet spans the pane. Name each whole calculation, so every host can link both.
+  derive sheetPadLeft = twoAcross ? "calc(max(0px, env(-exact-safe-area-corners-inset-left) - env(viewport-segment-left 1 0)) + 16px)" : "calc(max(0px, env(-exact-safe-area-corners-inset-left) - max(0px, calc((100% - 480px) / 2))) + 16px)"
+  derive sheetPadRight = twoAcross ? "calc(max(0px, env(-exact-safe-area-corners-inset-right) - 0px) + 16px)" : "calc(max(0px, env(-exact-safe-area-corners-inset-right) - max(0px, calc((100% - 480px) / 2))) + 16px)"
   action choose(id: number):
     selected = id
   action selectTab(name: string):
@@ -287,6 +292,8 @@ component DuoLab:
     nav = push(nav, path("bars"))
   action openNativeViews:
     nav = push(nav, path("native-views"))
+  action openScrollOwner:
+    nav = push(nav, path("scroll-owner"))
   action openReach:
     nav = push(nav, path("reach"))
   action openFeedback:
@@ -398,7 +405,7 @@ component DuoLab:
   action checkSearchBlur:
     checkBlurs = checkBlurs + 1
   view:
-    main testId="root" navigationKey=`${current.id}` navigationBack="back" navigate=navigate viewport-fit=(current.name == "edge-art" || current.name == "extend" || current.name == "ignore" || current.name == "padding" || current.name == "additional" || current.name == "geometry" || current.name == "popover" || current.name == "dialog" || current.name == "captures" || current.name == "native-views" || current.name == "reach" || current.name == "bars" ? "auto" : "cover") interactive-widget="resizes-content" width="100%" height="100%" display="flex" flex-direction="column" overflow="hidden" font-family="system-ui":
+    main testId="root" navigationKey=`${current.id}` navigationBack="back" navigate=navigate viewport-fit=(current.name == "edge-art" || current.name == "extend" || current.name == "ignore" || current.name == "padding" || current.name == "additional" || current.name == "geometry" || current.name == "popover" || current.name == "dialog" || current.name == "captures" || current.name == "native-views" || current.name == "scroll-owner" || current.name == "reach" || current.name == "bars" ? "auto" : "cover") interactive-widget="resizes-content" width="100%" height="100%" display="flex" flex-direction="column" overflow="hidden" font-family="system-ui":
       column flex=1 min-height=0 position="relative":
         for t in nav.tabs key=t.name:
           column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
@@ -685,6 +692,8 @@ component DuoLab:
                 Bars(routeKey=`${entry.id}`)
               if entry.name == "native-views":
                 NativeViews(routeKey=`${entry.id}`)
+              if entry.name == "scroll-owner":
+                ScrollOwner(routeKey=`${entry.id}`)
               if entry.name == "reach":
                 Reach(routeKey=`${entry.id}`)
               if entry.name == "feedback":
@@ -766,6 +775,7 @@ component DuoLab:
                         button "Composer" press=openComposer buttonStyle="bordered" testId="open-composer"
                         button "Bars" press=openBars buttonStyle="bordered" testId="open-bars"
                         button "Native Views" press=openNativeViews buttonStyle="bordered" testId="open-native-views"
+                        button "Scroll owner" press=openScrollOwner buttonStyle="bordered" testId="open-scroll-owner"
                         button "Reach" press=openReach buttonStyle="bordered" testId="open-reach"
                         button "Feedback" press=openFeedback buttonStyle="bordered" testId="open-feedback"
                         button "Captures" press=openCaptures buttonStyle="bordered" testId="open-captures"
@@ -787,7 +797,7 @@ component DuoLab:
                         text "Note" font-size=20 font-weight=700 testId="note-title"
                       text "This pushed route hides the tab bar on purpose, to test a route without one; Back shows it again. The sheet below holds a textarea; its keyboard shortens the viewport (resizes-content)." class=Note
                         padding-top=8
-                    column id="note-sheet" testId="note-sheet" position="absolute" bottom=0 left=paneLeft right=paneRight height=sheetPx max-height=(twoDown ? "min(calc(100% - env(-exact-safe-area-corners-inset-top) - 72px), max(calc(100% - env(viewport-segment-top 0 1)), calc((env(viewport-segment-top 0 1) - 100%) * 1000)))" : "calc(100% - 72px)") box-sizing="border-box" padding=16 padding-right=`calc(max(0px, env(-exact-safe-area-corners-inset-right) - ${paneRight}) + 16px)` padding-bottom="calc(env(-exact-safe-area-corners-inset-bottom) + 16px)" padding-left=`calc(max(0px, env(-exact-safe-area-corners-inset-left) - ${paneLeft}) + 16px)` gap=12 background-color="-exact-secondary-background" border-top-left-radius=20 border-top-right-radius=20 transition="height -exact-spring(300, 30, 1)":
+                    column id="note-sheet" testId="note-sheet" position="absolute" bottom=0 left=paneLeft right=paneRight height=sheetPx max-height=(twoDown ? "min(calc(100% - env(-exact-safe-area-corners-inset-top) - 72px), max(calc(100% - env(viewport-segment-top 0 1)), calc((env(viewport-segment-top 0 1) - 100%) * 1000)))" : "calc(100% - 72px)") box-sizing="border-box" padding=16 padding-right=sheetPadRight padding-bottom="calc(env(-exact-safe-area-corners-inset-bottom) + 16px)" padding-left=sheetPadLeft gap=12 background-color="-exact-secondary-background" border-top-left-radius=20 border-top-right-radius=20 transition="height -exact-spring(300, 30, 1)":
                       column heightDragFor="note-sheet" heightrelease=snapSheet touch-action="none" testId="sheet-handle" aria-label="Resize the note sheet" gap=3:
                         text "Note" font-size=18 font-weight=600
                         text "Drag to resize" font-size=11 color="-exact-secondary-label"
@@ -917,3 +927,29 @@ component Detail:
             column gap=12 testId="detail-body":
               for paragraph, i in item.body key=i:
                 text paragraph font-size=16 line-height="24px"
+
+type SearchViewport = { keyboardHeight: number }
+
+component ScrollOwner:
+  props:
+    routeKey: string
+  resource viewport = exactViewport() as shape SearchViewport
+  state summary = false
+  state count = 0
+  action choose(value: bool):
+    summary = value
+  action increment:
+    count = count + 1
+  view:
+    column navigationKey=routeKey navigationScroll=(summary ? "summary" : "") position="absolute" inset=0:
+      header:
+        text "Scroll owner" role="heading" aria-level=2
+      guide-segments(summary=summary, picked=choose, height=44)
+      text `Keyboard ${round(viewport.keyboardHeight)} pt` testId="owner-keyboard"
+      if summary:
+        scroll id="summary" flex=1 min-height=0 aria-label="Summary body":
+          column height=1400 padding=16 gap=12:
+            button "Count" press=increment buttonStyle="bordered"
+            text `Count ${count}`
+      else:
+        guide-search(prompt="Search", flex=1, min-height=0)

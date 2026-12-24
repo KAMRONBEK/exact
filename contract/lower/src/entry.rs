@@ -191,7 +191,7 @@ pub fn lower_admitted(
     };
     lower_admitted_with_options(
         checked,
-        (root, manifest),
+        (Some(root), Some(manifest)),
         capture,
         profile,
         port,
@@ -208,7 +208,7 @@ pub fn lower_admitted(
 #[allow(clippy::too_many_arguments)]
 pub fn lower_admitted_with_options(
     checked: &Checked<'_>,
-    (root, manifest): (&Path, &serde_json::Value),
+    assets: (Option<&Path>, Option<&serde_json::Value>),
     capture: CaptureSites,
     profile: Profile,
     port: bool,
@@ -219,7 +219,6 @@ pub fn lower_admitted_with_options(
     capture_out: Option<&mut LowerCapture>,
 ) -> Result<(LoweredPlan, Option<Sites>), Vec<LowerError>> {
     check_no_typed_holes(checked.file)?;
-    let assets = (Some(root), Some(manifest));
     if port && !checked.file.collections().is_empty() {
         return lower_admitted_port(
             checked,
@@ -321,7 +320,7 @@ fn lower_for_port_tier(
     origin: Option<&mut Origin>,
     tier: ComponentTier,
     options: LowerOptions,
-    capture_out: Option<&mut LowerCapture>,
+    mut capture_out: Option<&mut LowerCapture>,
 ) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
     let compile_components = tier.compiles_defs();
     check_no_typed_holes(checked.file)?;
@@ -341,16 +340,29 @@ fn lower_for_port_tier(
     };
     let assets = (asset_root, manifest);
     let args = (capture, profile, tier);
-    let full = lower_expanded(checked, assets, args, warned, origin, options, capture_out)?;
+    let captured = capture_out.as_deref_mut();
+    let full = lower_expanded(checked, assets, args, warned, origin, options, captured)?;
     let Some(next) = full.pruned else {
         return Ok(full.output);
     };
     // Only the full expansion can supply all diagnostics and their sites.
     let args = (capture, profile, next.tier);
-    let Ok(lowered) = lower_expanded(&next.checked, assets, args, None, None, next.options, None)
-    else {
+    let mut own = LowerCapture::default();
+    let captured = Some(&mut own);
+    let Ok(lowered) = lower_expanded(
+        &next.checked,
+        assets,
+        args,
+        None,
+        None,
+        next.options,
+        captured,
+    ) else {
         return Ok(full.output);
     };
+    if let Some(captured) = capture_out {
+        captured.delays = own.delays;
+    }
     let (plan, mut sites) = lowered.output;
     if let Some(sites) = &mut sites {
         let (full_plan, full_sites) = full.output;

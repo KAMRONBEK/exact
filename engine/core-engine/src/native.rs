@@ -1,5 +1,5 @@
 //! Native scene readers consume the same published properties as the other hosts.
-use super::publication::{hidden_label, insert, side};
+use super::publication::{insert, side};
 use exact_core::{
     scene_delta::{columns::Value, Properties, ReaderProjection, StringProperty, Text, TextNode},
     scene_names::{HostRow, NodeNumbers, PublishedRows},
@@ -17,6 +17,19 @@ use exact_schema::{
 use std::collections::{BTreeMap, BTreeSet};
 
 mod items;
+mod transfer;
+
+pub(super) use crate::transfer::local_drop;
+pub(super) use transfer::{publish_drag_offer, publish_drop};
+
+pub(super) fn modal_target(
+    rows: &exact_scene::Rows<exact_scene::Invocation>,
+    node: u32,
+) -> Option<u32> {
+    let (inv, _) = rows.get(&u64::from(node))?;
+    (inv.command == exact_scene::dialog_command(exact_scene::DialogAction::ShowModal))
+        .then_some(inv.target)
+}
 
 pub(super) fn content_scroll_bar(bar: &Chrome) -> Option<bool> {
     (bar.bar != Bar::Hidden as u32 && bar.scroll != 0).then_some(bar.mode == 2)
@@ -65,6 +78,7 @@ pub(super) struct Navigation {
     pub(super) last_pushed: BTreeSet<u64>,
     pub(super) watched_names: BTreeSet<String>,
     drawn_bars: bool,
+    modal_back: bool,
     /// The plan has the two or more tab routes that a native tab bar needs.
     pub(super) tabbed: bool,
 }
@@ -98,10 +112,45 @@ impl Tree for RouteTree<'_> {
     }
 }
 
+impl super::publication::Projection {
+    // UIKit menus need this revision's bar items. A bar's Back control
+    // in turn depends on the invocations resolved with those menus.
+    pub(super) fn publish_bars_and_dialogs(
+        &mut self,
+        core: &exact_core::CoreSession,
+        numbers: &NodeNumbers,
+        pushed: &BTreeSet<u64>,
+        plan: &Plan,
+        dialogs: bool,
+        links: Option<NativeTables>,
+    ) -> Result<(), String> {
+        let reader = core.reader();
+        let backs = if let Some(nav) = &mut self.nav {
+            nav.publish(&reader, numbers, &mut self.tables.sides, pushed, plan)?
+        } else {
+            Vec::new()
+        };
+        if dialogs {
+            self.dialogs
+                .publish(&mut self.tables, links, numbers, &self.rows, &reader, core)?;
+        }
+        if let Some(nav) = &mut self.nav {
+            let sides = &mut self.tables.sides;
+            for (route, name) in backs {
+                let back = nav.find_back_control(route, &name, sides);
+                sides.chrome.get_mut(&u64::from(route)).unwrap().0.back = back;
+                nav.watched_names.insert(name);
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Navigation {
-    pub fn new(plan: &Plan, drawn_bars: bool) -> Self {
+    pub fn new(plan: &Plan, drawn_bars: bool, modal_back: bool) -> Self {
         Self {
             drawn_bars,
+            modal_back,
             tabbed: plan.routes.iter().filter(|r| r.tab).nth(1).is_some(),
             column_routes: plan
                 .route_splits
@@ -116,7 +165,7 @@ impl Navigation {
     pub fn extract(
         node: u32,
         row: &TextNode,
-        (kind, site): (Kind, Site),
+        site: Site,
         plan: &Plan,
         children: Option<Vec<u32>>,
     ) -> Result<NavUpdate, String> {
@@ -142,7 +191,7 @@ impl Navigation {
             matches!(c.get(PropId::Popovertarget as u16), Some(Value::Str(s)) if !s.with_str(str::is_empty))
                 || matches!(c.get(PropId::Commandfor as u16), Some(Value::Str(s)) if !s.with_str(str::is_empty))
         });
-        let node_type = if hidden_label(kind, site) {
+        let node_type = if site.hidden {
             NodeType::View
         } else {
             NodeType::from_wire(site.node_type).expect("admitted node kind")
@@ -210,7 +259,7 @@ impl Navigation {
         let update = Self::extract(
             host.node,
             &host.row,
-            site,
+            site.1,
             plan,
             Some(host.children.clone()),
         )?;
@@ -243,24 +292,24 @@ impl Navigation {
         remove_named_node(&mut self.names, name, node);
     }
 
-    pub fn publish(
+    fn publish(
         &mut self,
         reader: &ReaderProjection,
         numbers: &NodeNumbers,
         sides: &mut Sides,
         pushed: &BTreeSet<u64>,
         plan: &Plan,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<(u32, String)>, String> {
         sides.chrome.clear();
         sides.chrome_items.clear();
         sides.covered.clear();
         self.last_pushed.clone_from(pushed);
         self.watched_names.clear();
-        let mut extra_watched = Vec::new();
+        let mut backs = Vec::new();
         for r in self.routes.values() {
             let mut scroll = 0;
             if let Some(name) = &r.scroll_selector {
-                extra_watched.push(name.clone());
+                self.watched_names.insert(name.clone());
                 if let Some(candidates) = self.names.get(name) {
                     let target = numbers.resolve(reader, r.node);
                     let mut found = candidates.iter().copied().filter(|&cand| {
@@ -322,9 +371,17 @@ impl Navigation {
                 .as_deref()
                 .filter(|s| !s.is_empty())
                 .or(ancestor_back.as_deref());
-            if let Some(back_name) = route_back {
-                extra_watched.push(back_name.to_owned());
-            }
+            let back = match route_back {
+                Some(name) if cfg!(exact_invokers) && self.modal_back => {
+                    backs.push((r.node, name.to_owned()));
+                    0
+                }
+                Some(name) => {
+                    self.watched_names.insert(name.to_owned());
+                    self.find_back_control(r.node, name, sides)
+                }
+                None => 0,
+            };
             let tree = RouteTree(&self.nodes, route_back);
             let pushed = r.key.is_some_and(|k| pushed.contains(&k));
             let shape = header_bar(&tree, r.node, pushed);
@@ -355,7 +412,7 @@ impl Navigation {
                         let (flags, results, watched) =
                             self.search_item(reader, numbers, id, r.node, header);
                         if let Some(name) = watched {
-                            extra_watched.push(name);
+                            self.watched_names.insert(name);
                         }
                         insert(
                             sides,
@@ -384,7 +441,6 @@ impl Navigation {
             if !self.drawn_bars {
                 self.publish_toolbar(sides, r.node);
             }
-            let back = route_back.map_or(0, |name| self.find_back_control(r.node, name));
             let implicit_backgrounds =
                 if r.key
                     .and_then(|key| sides.entries.get(&key))
@@ -459,8 +515,7 @@ impl Navigation {
                 title,
             );
         }
-        self.watched_names.extend(extra_watched);
-        Ok(())
+        Ok(backs)
     }
 
     // An unresolved relation still declares placement. Its controller may
@@ -473,17 +528,21 @@ impl Navigation {
         route: u32,
         header: u32,
     ) -> (u32, u32, Option<String>) {
-        let Some(props) = numbers
+        let Some(row) = numbers
             .resolve(reader, field)
             .and_then(|slot| reader.get(slot))
-            .and_then(|row| row.properties.carried())
         else {
             return (0, 0, None);
+        };
+        let sticky = u32::from(row.layout.is_some_and(|layout| layout.sticky_field_top())) << 8;
+        let Some(props) = row.properties.carried() else {
+            return (sticky, 0, None);
         };
         // The resolved field hints alone cannot distinguish inputmode="search"
         // from the implicit keyboard of an ordinary search input.
         let authored = |id: PropId| u32::from(matches!(props.get(id as u16), Some(Value::Str(_))));
-        let flags = (authored(PropId::InputMode) << 3) | (authored(PropId::Autocorrect) << 4);
+        let flags =
+            sticky | (authored(PropId::InputMode) << 3) | (authored(PropId::Autocorrect) << 4);
         if !matches!(props.get(PropId::SearchResultsPlacement as u16), Some(Value::Str(s)) if *s == "detail")
         {
             return (flags, 0, None);
@@ -509,29 +568,6 @@ impl Navigation {
             }
         });
         (flags, results, watched)
-    }
-
-    fn find_back_control(&self, route: u32, back_name: &str) -> u32 {
-        if !self.names.contains_key(back_name) {
-            return 0;
-        }
-        let mut stack = vec![route];
-        while let Some(cur) = stack.pop() {
-            let Some(node) = self.nodes.get(&cur) else {
-                continue;
-            };
-            if cur != route
-                && (self.routes.contains_key(&cur) || node.props.facts & fact::HIDDEN != 0)
-            {
-                continue;
-            }
-            if node.props.facts & fact::PRESS != 0 && node.props.name.as_deref() == Some(back_name)
-            {
-                return cur;
-            }
-            stack.extend(node.children.iter().rev().copied());
-        }
-        0
     }
 
     fn chrome_item_spec(&self, node: u32, sides: &Sides) -> (String, String, String) {
@@ -568,77 +604,6 @@ impl Navigation {
         }
         (texts.join(" "), symbol, label)
     }
-}
-
-pub(super) use crate::transfer::local_drop;
-use crate::transfer::{drop_policy, offer, Offer};
-
-pub(super) fn publish_drop(node: u32, props: &Properties, sides: &mut Sides, preview: [u32; 3]) {
-    let (mut kind, rejected) = match drop_policy(props) {
-        Some(policy) => policy,
-        None if preview != [0; 3] => Default::default(),
-        None => return,
-    };
-    let [enter, over, leave] = preview;
-    let row = exact_scene::DropTarget::new(node, kind.len() as u32, enter, over, leave);
-    kind.push_str(&rejected);
-    insert(sides, row, kind);
-}
-
-// Each native side owns one string. Byte boundaries keep fields independent
-// even when a combining character starts the next representation.
-pub(super) fn publish_drag_offer(
-    node: u32,
-    props: &Properties,
-    sides: &mut Sides,
-    plan: &exact_core_plan::PlanRef,
-    site: Site,
-) -> Result<(), String> {
-    if let Some(Offer {
-        payload,
-        plain_end,
-        html_end,
-        type_end,
-        data_end,
-        assets_end,
-        pictures,
-        ..
-    }) = offer(props)?
-    {
-        let (mut start, mut end) = (0, 0);
-        if site.declaration != exact_core_plan::lists::VIEW {
-            let declaration = plan.node(exact_plan::NodesId(site.declaration));
-            for id in declaration.handlers.iter() {
-                match plan.handler(id).event {
-                    EventKind::Dragstart => start = 1,
-                    EventKind::Dragend => end = 1,
-                    _ => {}
-                }
-            }
-        }
-        let lift = crate::transfer::lift(props).unwrap_or_default();
-        let (inset, radius) = lift.shape.unwrap_or_default();
-        insert(
-            sides,
-            exact_scene::DragOffer::new(
-                node,
-                plain_end,
-                html_end,
-                type_end,
-                data_end,
-                assets_end,
-                u32::from(pictures),
-                start,
-                end,
-                u32::from(lift.shape.is_some()),
-                inset,
-                radius,
-                lift.background as u32,
-            ),
-            payload,
-        );
-    }
-    Ok(())
 }
 
 /// Length-prefixed UTF-8 encoding (`<tlen>:<title><slen>:<symbol><llen>:<label>`) so
@@ -891,9 +856,15 @@ impl Dialogs {
             .and_then(|e| e.part.as_ref())
             .and_then(|(props, _)| props.carried())
             .is_some_and(|cols| {
-                [PropId::Commandfor, PropId::Command, PropId::Popovertarget]
-                    .iter()
-                    .any(|p| cols.get(*p as u16).is_some())
+                [
+                    PropId::Commandfor,
+                    PropId::Command,
+                    PropId::Popovertarget,
+                    #[cfg(exact_interest)]
+                    PropId::Interestfor,
+                ]
+                .iter()
+                .any(|p| cols.get(*p as u16).is_some())
             })
     }
 
@@ -1041,17 +1012,10 @@ impl Dialogs {
                 }
             } else if let Some(Value::Str(id)) = columns.get(PropId::Commandfor as u16) {
                 #[cfg(exact_invokers)]
-                let Some(target) =
-                    command.and_then(|c| resolve(node, id, c.with_str(is_popover_command)))
-                else {
-                    continue;
-                };
-                let command = match command {
-                    Some(text) => text.with_str(exact_scene::native_command)?,
-                    None => exact_scene::native_command("")?,
-                };
+                let target =
+                    command.and_then(|c| resolve(node, id, c.with_str(is_popover_command)));
                 #[cfg(not(exact_invokers))]
-                let target = id.with_str(|id| {
+                let target = Some(id.with_str(|id| {
                     self.targets
                         .get(id)
                         .and_then(|nodes| nodes.first().copied())
@@ -1060,8 +1024,25 @@ impl Dialogs {
                                 "commandfor `{id}` has no target; give the dialog or popover that id"
                             )
                         })
-                })?;
-                side(&mut tables.sides, Invocation::new(node, target, command));
+                })?);
+                if let Some(target) = target {
+                    let command = match command {
+                        Some(text) => text.with_str(exact_scene::native_command)?,
+                        None => exact_scene::native_command("")?,
+                    };
+                    side(&mut tables.sides, Invocation::new(node, target, command));
+                }
+            }
+            #[cfg(exact_interest)]
+            if let Some(Value::Str(id)) = columns.get(PropId::Interestfor as u16) {
+                if let Some(interest) = resolve(node, id, true) {
+                    let (inv, _) = tables
+                        .sides
+                        .invocations
+                        .entry(u64::from(node))
+                        .or_insert_with(|| (Invocation::new(node, 0, 0), String::new()));
+                    inv.interest = interest;
+                }
             }
         }
         for (&node, root) in &self.roots {
@@ -1152,6 +1133,8 @@ pub(super) fn has_dialog_prop(props: &Properties) -> bool {
         PropId::Commandfor,
         PropId::Command,
         PropId::ContextPopover,
+        #[cfg(exact_interest)]
+        PropId::Interestfor,
     ]
     .into_iter()
     .any(|p| c.get(p as u16).is_some())
@@ -1257,7 +1240,8 @@ pub(super) fn present<const SELECT: u32>(
         // Leave the first request pending until a window has rows to position.
         if axes != 0 && (!cfg!(exact_host_appkit) || core.list_total_count(row.id) != Some(0)) {
             let (x, y) = (left.unwrap_or_default(), top.unwrap_or_default());
-            side(sides, exact_scene::ScrollPosition::new(node, axes, x, y));
+            let request = axes + 3 * u32::from(presentation.smooth_scroll);
+            side(sides, exact_scene::ScrollPosition::new(node, request, x, y));
         }
     }
     // A symbol-only button has no text run to carry its own foreground.

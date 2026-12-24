@@ -1454,8 +1454,10 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-operation",
+ "rustix",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -1548,6 +1550,7 @@ dependencies = [
  "exact-module-schema",
  "exact-origin-state",
  "exact-pkg-in-app-browser",
+ "exact-pkg-media",
  "exact-pkg-notifications",
  "exact-plan",
  "exact-toolchain-api",
@@ -2031,6 +2034,7 @@ dependencies = [
  "png",
  "ring",
  "rustix",
+ "same-file",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3778,6 +3782,7 @@ dependencies = [
 name = "exact-session"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "caltrain-data",
  "chrono",
  "chrono-tz",
@@ -3823,6 +3828,7 @@ dependencies = [
  "exact-style-api",
  "getrandom 0.4.4",
  "libc",
+ "png",
  "rustix",
  "serde_json",
  "tempfile",

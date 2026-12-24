@@ -546,3 +546,54 @@ fn only_a_fixed_release_without_markdown_omits_the_parser() {
     assert!(!omits(&|plan| plan.development = true));
     assert!(!omits(&|plan| plan.appkit_host = true));
 }
+
+#[test]
+fn field_defaults_select_a_per_app_reader_outside_the_shared_catalogue() {
+    for simulator in [false, true] {
+        assert!(archive_recipes(simulator)
+            .iter()
+            .all(|args| args.iter().any(|s| s.contains("exact_no_field_defaults"))));
+    }
+    let plan = contract::compile_path(&crate::root().join("apps/notes/app.contract")).unwrap();
+    for development in [false, true] {
+        let mut selected = Selected::for_build(&BuildAction::Link, development);
+        selected
+            .configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        let (dedicated, archive) = selected.select_session_archive(Some(&plan), false, false, None);
+        assert!(!dedicated, "Notes exercises the general session");
+        assert!(archive.unwrap().field_defaults);
+    }
+}
+
+#[test]
+fn live_options_link_only_for_changing_menus_or_reload() {
+    let dir = tempfile::tempdir().unwrap();
+    for (body, live) in [
+        ("option \"Calm\"", false),
+        ("for m in [\"Calm\"] key=m:\n        option m", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    select aria-label=\"Mood\":\n      {body}\n"
+        ))
+        .unwrap();
+        let args = native_archive_args(&plan, true);
+        assert_eq!(args.iter().any(|a| a.contains("exact_live_options")), live);
+        for (resident, dynamic) in [(false, false), (true, false), (false, true)] {
+            let hooks = swift_link::select_opt_in_hosts(
+                &plan,
+                dir.path(),
+                false,
+                resident,
+                dynamic,
+                &mut Vec::new(),
+                &Selected::default(),
+            )
+            .unwrap();
+            let mut swift = String::new();
+            hooks.emit(&mut swift);
+            let expected = live || resident || dynamic;
+            assert!(swift.contains(&format!("linksLiveOptions() -> Bool {{ {expected} }}")));
+        }
+    }
+}

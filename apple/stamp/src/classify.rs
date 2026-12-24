@@ -181,8 +181,9 @@ pub(crate) fn classify_and_compile(
         .admit_data_actor(false, true)
         .map_err(|why| StampError::new("stamp.manifest-invalid", why))?;
     let mut reasons = Vec::new();
-    let compiled =
-        contract::compile_path_ported_for_target(&contract_path, "ios").map_err(|errors| {
+    let compiled = contract::CompileSession::new()
+        .compile_path_ported_for_target(&contract_path, "ios")
+        .map_err(|errors| {
             let messages = contract::format_compile_errors(&errors);
             StampError::new(
                 "stamp.compile-failed",
@@ -364,7 +365,14 @@ pub(crate) fn classify_and_compile(
             flavor,
             sdk: req.sdk,
             stampable,
-            module_link: module_link(&plan, &reasons, needs_link, local, &packages),
+            module_link: module_link(
+                &plan,
+                &reasons,
+                needs_link,
+                local,
+                &packages,
+                &manifest.json,
+            ),
             build_mode,
             plan_digest,
             host,
@@ -635,6 +643,7 @@ fn module_link(
     needs_link: bool,
     local: bool,
     packages: &BTreeMap<&str, &str>,
+    manifest: &serde_json::Value,
 ) -> bool {
     if !needs_link
         || packages.values().any(|id| {
@@ -653,6 +662,9 @@ fn module_link(
         "manifest_native_binary" => match r.key.as_deref() {
             Some("/grants" | "/protocol_handlers") => true,
             Some("/apple" | "/packages") => local,
+            Some("/host/ios/backgroundModes") => {
+                local::ios_background_audio(manifest, packages.values().copied()) == Ok(true)
+            }
             _ => false,
         },
         "native_views_unsupported" => local,
@@ -676,6 +688,13 @@ pub fn unlinked_list_placement(plan: &Plan) -> Option<(&'static str, &'static st
     exact_core_plan::lists::starts_at_end(plan).then_some((
         "list.window-policy",
         r#"Opening a list with scroll-start="end" requires a per-app UIKit link with list placement. Use scroll-start="start" on this host."#,
+    ))
+}
+
+pub fn unlinked_split_reader(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    plan.reads_split().then_some((
+        "splitCollapsed",
+        "To use splitCollapsed, build a standalone UIKit app with the split presenter.",
     ))
 }
 
@@ -774,6 +793,7 @@ fn classify_plan(
         ("delivery_check_unlinked", unlinked_delivery(plan)),
         ("audio_unlinked", unlinked_audio(plan)),
         ("list_placement_unlinked", unlinked_list_placement(plan)),
+        ("split_reader_unlinked", unlinked_split_reader(plan)),
         ("orientationlock_unlinked", unlinked_orientationlock(plan)),
         ("wakelock_unlinked", unlinked_wakelock(plan)),
     ] {
@@ -906,43 +926,58 @@ fn classify_plan(
         );
     }
     check_surfaces(plan, template, reasons);
+    let binding_detail = |node: u32, id, detail: String| {
+        let b = plan.binding(id);
+        let Some((file, span)) = map.binding_source(node as usize, b.kind, b.id) else {
+            return ("app.contract", detail);
+        };
+        let path = file
+            .strip_prefix(map.compiled_app_root())
+            .ok()
+            .and_then(Path::to_str)
+            .unwrap_or("app.contract");
+        (path, format!("{path}:{}:{}: {detail}", span.line, span.col))
+    };
     for (node, style) in uikit_style_refusals(plan) {
-        let mut path = "app.contract";
-        let detail = if let Some((id, message)) = touch_action_refusal(plan, node, style) {
-            let b = plan.binding(id);
-            let detail = format!("{message} {TOUCH_ACTION_HINT}");
-            if let Some((file, span)) = map.binding_source(node as usize, b.kind, b.id) {
-                path = file
-                    .strip_prefix(map.compiled_app_root())
-                    .ok()
-                    .and_then(Path::to_str)
-                    .unwrap_or(path);
-                format!("{path}:{}:{}: {detail}", span.line, span.col)
-            } else {
-                detail
-            }
+        let (path, detail) = if let Some((id, message)) = touch_action_refusal(plan, node, style) {
+            binding_detail(node, id, format!("{message} {TOUCH_ACTION_HINT}"))
         } else {
-            format!("UIKit cannot present style `{style}` on plan node {node}")
+            (
+                "app.contract",
+                format!("UIKit cannot present style `{style}` on plan node {node}"),
+            )
         };
         push(reasons, "uikit_style_unsupported", detail, Some(path), None);
     }
     let column = template.parse_style_column()?;
-    let links = if template.has_image_reader() {
-        exact_core_link::dynamic_images(column)
-    } else {
-        exact_core_link::dynamic(column)
-    };
-    // Only UIKit style values apply to the resident simulator's own engine.
+    let links = exact_core_link::dynamic_window(column, template.has_image_reader());
+    // Both templates use the UIKit player and the same style values.
     let relevant = |key: &str| core || key.starts_with("value.style.");
     let mut style_sites = BTreeSet::new();
     let admission = links
         .admit_on(AdmissionHost::UIKit, plan, |site, key| {
-            if relevant(key) && contract::percentages::applies(key) {
+            if let Some(repair) = exact_core_plan::native_tables::video_repair(key, "ios") {
+                let (path, detail) = match site {
+                    exact_core_plan::AdmissionSite::NodeBinding(node, id) => {
+                        binding_detail(node.0, id, repair)
+                    }
+                    _ => ("app.contract", repair),
+                };
+                push(
+                    reasons,
+                    "video_setting_unsupported",
+                    detail,
+                    Some(path),
+                    Some(key.into()),
+                );
+            } else if relevant(key) && contract::percentages::applies(key) {
                 style_sites.insert(site);
             }
         })
         .and_then(|mut report| {
-            report.missing.retain(|key, _| relevant(key));
+            report
+                .missing
+                .retain(|key, _| relevant(key) && !key.starts_with("video."));
             exact_core_plan::require_supported::<
                 { exact_core_link::dynamic(exact_core_plan::StyleColumn::Web).selection() },
             >(&report)
@@ -1133,16 +1168,17 @@ pub fn uikit_node_style<'p, 'plan>(
         let id = binding.id.into();
         let (name, carried, heading_only, _) =
             exact_scene_images::uikit_style(id).expect("plan style row");
-        let eligible = if presentation::rotates(binding) {
+        let presented = if presentation::rotates(binding) {
             *rotation.get_or_insert_with(|| presentation::rotation_on_node::<true>(plan, &node))
         } else {
-            binding.id != StyleId::LayoutTransition as u16
-                || !presentation::may_have_gesture(plan, &node)
+            (binding.id != StyleId::LayoutTransition as u16
+                || !presentation::may_have_gesture(plan, &node))
+                && presentation::carries(plan, binding)
         };
         let carried = carried
             // UIKit chooses the side for menus and panels anchored to their invoker.
             || (id == StyleId::PositionArea as u32 && anchored(site))
-            || (eligible && presentation::carries(plan, binding))
+            || presented
             || presentation::scale_origin(plan, &node, binding)
             || exact_scene::uikit_style(id).is_some_and(|r| r.1)
             || row_default(mounts, &node, binding, glyph_conflict)
@@ -1157,8 +1193,7 @@ pub fn uikit_node_style<'p, 'plan>(
             || (exact_core_plan::selection_binding(plan, binding)
                 && exact_core_plan::selectable_text::<{ u32::MAX }>(plan, site))
             || (exact_core_plan::visibility::declaration(binding)
-                && leaf(site)
-                && opt_outs.hidden_label(&node))
+                && opt_outs.mounts.hidden_content(site, leaf))
             || (heading_only && has_heading(plan, &node));
         (name, carried)
     }

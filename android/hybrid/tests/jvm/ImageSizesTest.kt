@@ -119,8 +119,17 @@ internal object ImageSizesTest {
             }
             sync()
             check(reports.isEmpty()) { "unchanged image measured twice" }
+            // A fade commits zero before the last frame needs the image.
+            val fade = CanvasTiming(0, 1f, 0f, 0f, 0f, 0f, 0f)
+            scene.nodes[2] = SceneNode(2).apply {
+                opacity = 0f
+                motion = CanvasMotion(0, 0, 0, 0f, 0f, 1f, null, opacityTiming = fade)
+            }
+            logo.parentId = 2
             logo.generation++
             sync()
+            logo.parentId = 0
+            scene.nodes.remove(2)
             check(ready.poll() != null) { "cached remount did not schedule a frame" }
             check(reports.single() == expected.copy(generation = 2)) { "cached remount lost its size" }
             // The acknowledgement for one mount can arrive after a row reuses the same URL.
@@ -162,7 +171,13 @@ internal object ImageSizesTest {
                 check(ready.poll(5, TimeUnit.SECONDS) != null)
                 store.onTrimMemory(80)
                 store.drainReadyUrls(urls)
-                if (gen == 5) check(urls.single() == logo.imageUrl) { "missing fresh decode after eviction" }
+                // The worker publishes the size, which schedules a frame, before it queues the address.
+                while (gen == 5 && urls.isEmpty()) {
+                    check(ready.poll(5, TimeUnit.SECONDS) != null) { "missing fresh decode after eviction" }
+                    store.drainReadyUrls(urls)
+                }
+                // A request that misses the cache while the decode ends delivers the address again.
+                check(urls.all { it == logo.imageUrl })
                 check(reports.sortedBy { it.id } == (1..50).map { expected.copy(id = it, generation = gen) }) {
                     "trim lost the natural dimensions for mount $gen"
                 }

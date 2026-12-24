@@ -658,10 +658,22 @@ pub(crate) fn prepare_with_expanded_tier(
     for instance in expanded.instances.iter().skip(1) {
         *use_counts.entry(&instance.component).or_default() += 1;
     }
-    if allow_frames {
-        for (name, count) in crate::components_frames::reachable_component_use_counts(file) {
+    let keyed = if allow_frames {
+        let (counts, targets) = crate::components_frames::reachable_component_uses(file);
+        for (name, count) in counts {
             let entry = use_counts.entry(name).or_default();
             *entry = (*entry).max(count);
+        }
+        targets
+    } else {
+        BTreeSet::new()
+    };
+    let single_use =
+        |name: &str| allow_frames && (keyed.contains(name) || expanded.unexpanded.contains(name));
+    let mut inline_edits = HashSet::new();
+    for (action, &instance) in expanded.root.actions.iter().zip(&expanded.action_instances) {
+        if instance != 0 && contract_syntax::inline::calls::joins_record_edits(action) {
+            inline_edits.insert(&expanded.instances[instance as usize].component);
         }
     }
     let keep_ids = needs_expanded_ids(file, expanded);
@@ -704,11 +716,7 @@ pub(crate) fn prepare_with_expanded_tier(
     let mut untyped_actions = BTreeMap::new();
     let mut svg_tint_props: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for (ci, c) in file.components.iter().enumerate().skip(1) {
-        let min_count = if allow_frames && expanded.unexpanded.contains(&c.name) {
-            1
-        } else {
-            2
-        };
+        let min_count = if single_use(&c.name) { 1 } else { 2 };
         let count = use_counts.get(c.name.as_str()).copied().unwrap_or(0);
         if count < min_count {
             if let Some(cs) = census.as_deref_mut() {
@@ -750,8 +758,15 @@ pub(crate) fn prepare_with_expanded_tier(
             Err("task-needs-inline-owner")
         } else if stateless && typed && display_only(c, classes) {
             Ok((false, BTreeSet::new()))
+        } else if inline_edits.contains(&c.name) {
+            Err("shared-record-edit")
         } else if allow_frames {
-            crate::components_frames::framed_candidate(c, ct, classes)
+            crate::components_frames::framed_candidate(
+                c,
+                ct,
+                classes,
+                keyed.contains(c.name.as_str()),
+            )
         } else if !typed {
             Err("incomplete-or-action-prop-types")
         } else {
@@ -853,7 +868,8 @@ pub(crate) fn prepare_with_expanded_tier(
             file,
             &keep,
             Some(&retain),
-            (capture_callers, expanded.decided_arms),
+            capture_callers,
+            expanded,
         );
         // Collect use contexts from the expanded root AND from kept component bodies (for nested DAG uses).
         let mut contexts = use_contexts(
@@ -903,9 +919,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 by_ctx.entry(ctx).or_default().push(span);
             }
             let had_valid_ctx = !by_ctx.is_empty();
-            let min_uses = if allow_frames
-                && (body_called.contains(name.as_str()) || expanded.unexpanded.contains(name))
-            {
+            let min_uses = if single_use(name) || body_called.contains(name.as_str()) {
                 1
             } else {
                 2

@@ -1000,7 +1000,7 @@ pub(super) fn keyboard_hints(
     paste: bool,
     node: u32,
     sides: &mut exact_scene::Sides,
-) {
+) -> Result<(), exact_core::CoreFault> {
     let get = |id: PropId| carried?.get(id as u16);
     let (rank, explicit) = match get(PropId::TabIndex) {
         Some(Value::Int(rank)) => (*rank, 1),
@@ -1016,9 +1016,19 @@ pub(super) fn keyboard_hints(
         _ => 0,
     };
     let flags = explicit | (u32::from(retain) << 1) | (activation << 2) | (u32::from(paste) << 4);
-    if flags != 0 {
-        crate::publication::side(sides, exact_scene::KeyboardHints::new(node, flags, rank));
+    let hints = exact_scene::KeyboardHints::new(node, flags, rank);
+    #[cfg(exact_mac_type_select)]
+    if let Some(reading) = carried
+        .and_then(|set| column_text(set, PropId::TypeSelect))
+        .filter(|s| !s.with_str(str::is_empty))
+    {
+        crate::publication::insert(sides, hints, reading.try_string()?);
+        return Ok(());
     }
+    if flags != 0 {
+        crate::publication::side(sides, hints);
+    }
+    Ok(())
 }
 
 #[cfg(all(exact_native, exact_host_appkit))]
@@ -1265,14 +1275,13 @@ mod material_tests;
 #[cfg(exact_advisory)]
 pub(super) fn control_hint(
     kind: exact_scene::Kind,
-    role: Option<u32>,
+    role: u32,
     set: Option<&dyn Set>,
 ) -> Result<Option<String>, exact_core::CoreFault> {
     use exact_scene::{Kind, Role};
     let Some(hint) = set.and_then(|s| column_text(s, PropId::AccessibilityHint)) else {
         return Ok(None);
     };
-    let role = role.unwrap_or(kind.role() as u32);
     match kind {
         Kind::Button | Kind::Pressable | Kind::Field | Kind::Switch => {}
         Kind::NativeView => return Ok(None),
@@ -1296,6 +1305,15 @@ pub(super) fn display_fields(
                 any(not(exact_core_product), exact_date_input)
             )) && matches!(kind, Kind::Date | Kind::Time)),
     )?;
+    // An empty bound value can match an option. Only an unbound select defaults
+    // to its first enabled option.
+    #[cfg(any(
+        not(exact_core_product),
+        all(exact_select_control, not(exact_host_appkit))
+    ))]
+    if kind == Kind::Select && fields.text.is_none() {
+        fields.text = row.properties.owned(StringProperty::Value)?;
+    }
     // The heading row carries the weight of a system face. Hosts resolve any other family
     // from the text style row.
     #[cfg(all(exact_typography, exact_family_headings))]

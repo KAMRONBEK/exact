@@ -290,6 +290,25 @@ test "é test":
 }
 
 #[test]
+fn formatting_and_migration_report_reserved_screenshot_names_as_written() {
+    for name in ["or", "and", "not"] {
+        let source = format!(
+            r#"fn check() -> bool = true && true
+test "read":
+  remember screenshot "stage" at 0 0 size 1 1 as {name} // original
+"#
+        );
+        let error = format_canonical(&source).unwrap_err();
+        assert!(error.message.contains(&format!("`{name}` is reserved")));
+        let legacy = source.replace("&&", "and");
+        assert_eq!(
+            contract_syntax::migrate::migrate(&legacy).unwrap_err(),
+            [error]
+        );
+    }
+}
+
+#[test]
 fn numeric_path_indices_stay_tight() {
     let src = "test \"indexed path\"\n  expect state nav.tabs.0.stack.3.name == \"home\"\n  expect state matrix.0.1 == \"x\"\n  expect state rows.1.0 == 3\n  clock until state rows.0.ready == true within 1000\n";
     assert_eq!(preserved(src), src);
@@ -994,4 +1013,31 @@ fn platform_attribute_keeps_its_full_name() {
         "apple.mapType".len() as u32
     );
     assert_eq!(formatted, source);
+}
+
+#[test]
+fn an_optional_header_slot_keeps_its_mark_on_its_name() {
+    // `@footer?: view`, as docs/site/pages/contract-grammar.md and LLP 1218.000 write it.
+    let body = ":\n  slot\n  view:\n    column:\n      children\n      @footer\n";
+    for header in [
+        "component Card(title: string, @footer?: view)",
+        "component Card(@footer?: view, title: string)",
+        "component Card(title: string, @footer?)",
+        "component Card(@footer?, title: string)",
+        "component Card(title: string, @head?: view, @footer?: view)",
+    ] {
+        let src = format!("{header}{body}");
+        assert_eq!(format(&src).unwrap(), src, "fmt");
+        assert_eq!(format_canonical(&src).unwrap(), src, "fmt --canonical");
+        let spaced = src.replace("?", " ?");
+        assert_eq!(format(&spaced).unwrap(), src, "fmt tightens {spaced:?}");
+    }
+    // A header written over several lines keeps the mark on the name there too.
+    let lines =
+        format!("component Card(\n  title: string,\n  @header?: view,\n  @footer?: view\n){body}");
+    assert_eq!(format(&lines).unwrap(), lines);
+    assert_eq!(format(&lines.replace("?", " ?")).unwrap(), lines);
+    // An optional type keeps its own `?` as before.
+    let typed = format!("component Card(title: string?, @footer?: view){body}");
+    assert_eq!(format(&typed).unwrap(), typed);
 }

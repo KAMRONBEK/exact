@@ -141,7 +141,7 @@ fn library_of(runtime: &str) -> Option<&str> {
 
 /// The top-level statements of an activation body.
 fn statements(body: &str) -> Vec<String> {
-    let module = format!("export default function(regionScript){{{body}}}");
+    let module = format!("export default function(){{{body}}}");
     let activation = super::super::data_library::read(&module).unwrap();
     activation
         .statements
@@ -155,7 +155,7 @@ fn statements(body: &str) -> Vec<String> {
 fn unhandled(text: &str) -> String {
     let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
     let mut text = text.to_owned();
-    for handle in ["$c.", "$l.", "$a."] {
+    for handle in ["$c.", "$.", "$a."] {
         // Each name read through the handle, as `(before, name, after)` offsets.
         let reads = |text: &str| -> Vec<(usize, usize, usize)> {
             let mut found = vec![];
@@ -237,7 +237,7 @@ fn data_split_failures(result: &Envelope, out: &Path) -> Result<Reading, Vec<Str
                 let export = if name.starts_with("$group:") {
                     super::super::data_arms::ARM_EXPORT
                 } else {
-                    "export default function(regionScript,regionLibrary){"
+                    "export default function(r,regionLibrary){"
                 };
                 if !module.starts_with(export) {
                     failures.push(format!("{url} does not receive the shared library"));
@@ -348,6 +348,17 @@ fn site(temp: &tempfile::TempDir) -> PathBuf {
     temp.path().join("site")
 }
 
+#[test]
+fn boot_samples_only_opening_field_types() {
+    let boot = |markup| {
+        let drawings = super::Pressed::default();
+        super::boot("runtime", &[("home", "home")], false, drawings, markup)
+    };
+    assert!(!boot(b"<p>text</p>").contains("querySelectorAll"));
+    assert!(boot(b"<input><input>").contains("querySelectorAll('input:not([type=file])')"));
+    assert!(boot(b"<textarea></textarea><select>").contains("querySelectorAll('select,textarea')"));
+}
+
 /// Each app's documents share authenticated modules, and each route whose view is worth a
 /// fetch of its own draws it from its module, not the runtime.
 #[test]
@@ -361,6 +372,13 @@ fn routed_data_apps_share_authenticated_modules() {
         let (result, temp) = publish(app, ColdEntries::Automatic, Default::default());
         let reading = data_split_failures(&result, &site(&temp))
             .unwrap_or_else(|failures| panic!("{app}: {}", failures.join("\n")));
+        if app == NOTES {
+            for (file, fields) in [("404.html", false), ("routes/1.html", true)] {
+                let html = std::fs::read_to_string(site(&temp).join(file)).unwrap();
+                let boot = inline_scripts(&html).last().unwrap().1;
+                assert_eq!(boot.contains("querySelectorAll"), fields, "{file}");
+            }
+        }
         assert!(
             reading.documents >= documents && reading.modules >= 2,
             "{app}: {reading:?}"
@@ -683,19 +701,26 @@ fn cold_home(app: &str, work: PublicationWork) -> (String, BTreeMap<String, Stri
     (cold.concat(), modules.collect())
 }
 
-#[test]
-fn local_state_routes_leave_other_screens_out_of_the_cold_load() {
+fn local_app(shell: bool, body: &str) -> tempfile::TempDir {
     let app = tempfile::tempdir().unwrap();
     std::fs::write(
         app.path().join("app.json"),
-        r#"{"app":{"id":"test.local.routes","name":"Routes"}}"#,
+        serde_json::json!({"app":{"id":"test.local.routes","name":"Routes"},
+            "web_routes":{"client_shell":shell}})
+        .to_string(),
     )
     .unwrap();
     let mut source = String::from("routes nav:\n  home \"/\" render=client\n");
     for i in 1..8 {
         source.push_str(&format!("  page{i} \"/page{i}\" render=client\n"));
     }
-    source.push_str(
+    source.push_str(body);
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    app
+}
+
+fn local_routes(shell: bool, rows: usize) -> tempfile::TempDir {
+    let mut source = String::from(
         r#"component App:
   state count = 0
   action increment:
@@ -712,11 +737,16 @@ fn local_state_routes_leave_other_screens_out_of_the_cold_load() {
     );
     for i in 1..8 {
         source.push_str(&format!("      if top(nav).name == \"page{i}\":\n"));
-        for row in 0..20 {
+        for row in 0..rows {
             source.push_str(&format!("        text \"Screen {i} row {row}\"\n"));
         }
     }
-    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    local_app(shell, &source)
+}
+
+#[test]
+fn local_state_routes_leave_other_screens_out_of_the_cold_load() {
+    let app = local_routes(false, 20);
     let (cold, modules) = cold_home(app.path().to_str().unwrap(), Default::default());
     assert!(!cold.contains("Screen "), "home fetches another screen");
     assert!(cold.contains("routeRows"));
@@ -729,8 +759,91 @@ fn local_state_routes_leave_other_screens_out_of_the_cold_load() {
 }
 
 #[test]
+fn shared_calls_keep_their_receiver_and_live_writes() {
+    let start = "export default function(r){let n=0;function read(){return [this,n,r]}n++;return {read,value:read()}}";
+    let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);
+    let (library, routes) = super::super::data_library::share(&modules, &[])
+        .unwrap()
+        .unwrap();
+    assert!(library.contains("set n($v){n=$v}"));
+    assert!(routes["home"].contains("$.n++;return {read:$.read,value:(0,$.read)()}"));
+}
+
+#[test]
+fn seeded_client_shell_shares_one_session_and_splits_large_views() {
+    let app = local_routes(true, 48);
+    let (regions, files) = published(app.path(), Default::default());
+    assert_eq!(regions["data"], true);
+    assert_eq!(regions["entries"].as_object().unwrap().len(), 1);
+    let read = |url: &Value| {
+        std::str::from_utf8(&files[Path::new(url.as_str().unwrap().trim_start_matches('/'))])
+            .unwrap()
+    };
+    let html = read(&Value::from("index.html"));
+    let runtime = read(&regions["continuation"]);
+    assert!(!runtime.contains("const regionPaths="));
+    assert_eq!(
+        html.matches("function routeURL(").count() + runtime.matches("function routeURL(").count(),
+        1
+    );
+    assert!(!html.contains("Screen ") && !runtime.contains("Screen "));
+    for i in 1..8 {
+        let view = read(&regions["templates"][format!("page{i}")]);
+        assert!(view.contains(&format!("Screen {i} row 0")));
+        assert_eq!(view.matches("Screen ").count(), 48);
+    }
+    assert_cached_session(local_routes(true, 1).path());
+    let seeded = PublicationWork {
+        keep_data_views: true,
+        ..Default::default()
+    };
+    assert!(published(app.path(), seeded).0.is_null());
+}
+
+fn assert_cached_session(app: &Path) {
+    let (regions, files) = published(app, Default::default());
+    assert!(regions.is_null());
+    assert!(files.keys().any(|path| path.starts_with("assets")));
+    let (_, reference) = publish_at(app, ColdEntries::Full, Default::default());
+    for (path, body) in files {
+        let expected = std::fs::read(site(&reference).join(&path));
+        assert!(
+            expected.is_ok_and(|bytes| bytes == body),
+            "changed {}",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn client_shell_with_an_extra_document_keeps_each_activation() {
+    let app = local_routes(true, 48);
+    let path = app.path().join("app.json");
+    let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    manifest["web_entries"] = serde_json::json!(["/page1"]);
+    std::fs::write(path, manifest.to_string()).unwrap();
+    assert_cached_session(app.path());
+}
+
+#[test]
+fn standalone_client_shell_keeps_a_classic_script() {
+    let app = local_app(
+        true,
+        r#"  redirect "/old" -> home
+component App:
+  state count = 0
+  action increment:
+    count = count + 1
+  view:
+    button count.toString() press=increment
+"#,
+    );
+    assert_cached_session(app.path());
+}
+
+#[test]
 fn shared_start_keeps_global_reads_outside_the_loaders_scope() {
-    let start = "export default function(regionScript,regionLibrary){regionModule(regionScript)}";
+    let start = "export default function(r,regionLibrary){regionModule(r)}";
     let mut modules = BTreeMap::from([("home", start.to_owned()), ("item", start.to_owned())]);
     let mut library = String::new();
     super::share_start(&mut library, &mut modules).unwrap();
@@ -876,6 +989,14 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
         };
         let runtime = read(regions["continuation"].as_str().unwrap());
         assert_eq!(runtime.contains("v[2]=!v[2]"), app == READ, "{app}");
+        assert_eq!(
+            runtime
+                .matches("const r=regionScript.parentElement,")
+                .count(),
+            1
+        );
+        assert_eq!(runtime.matches("regionScript.remove();").count(), 1);
+        assert_eq!(runtime.matches("m.default(r,regionLibrary)").count(), 1);
         let library = unwrapped(statements(library_of(&runtime).unwrap()));
         let templates = regions["templates"].as_object().unwrap().values();
         let views = views(templates.map(|path| read(path.as_str().unwrap())));
@@ -895,7 +1016,7 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
                 .and_then(|rest| rest.strip_suffix("})();"))
                 .unwrap();
             let route_body = module
-                .strip_prefix("export default function(regionScript,regionLibrary){")
+                .strip_prefix("export default function(r,regionLibrary){")
                 .and_then(|rest| rest.strip_suffix('}'))
                 .unwrap();
             let mut route = statements(route_body);
@@ -905,26 +1026,19 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
                 route[0]
             );
             route.remove(0);
-            let normal = |s: &String| {
-                unhandled(s)
-                    .replace(
-                        "regionScript.parentElement",
-                        "document.currentScript.parentElement",
-                    )
-                    .replace("regionScript.remove()", "document.currentScript.remove()")
-                    .trim_end_matches(';')
-                    .to_owned()
-            };
             let mut joined: Vec<String> = route
                 .iter()
                 .chain(&library)
                 .chain(&views)
-                .map(normal)
+                .map(|s| unhandled(s).trim_end_matches(';').to_owned())
                 .collect();
             let mut monolithic: Vec<String> = statements(body)
                 .iter()
                 .map(|s| s.trim_end_matches(';').to_owned())
                 .collect();
+            // The runtime performs these operations once for all routes.
+            joined.push("const r=document.currentScript.parentElement".into());
+            joined.push("document.currentScript.remove()".into());
             joined.sort();
             monolithic.sort();
             assert_eq!(joined, monolithic, "{app} {file}");
@@ -1200,6 +1314,9 @@ component ArticlePage(slug: string):
         "shared module publication ({total} B) must be < half of monolithic ({whole} B)"
     );
 }
+
+#[path = "data_split_icon_tests.rs"]
+mod icons;
 
 #[test]
 fn nested_tab_stacks_read_the_tab_beyond_the_panel_and_condition() {

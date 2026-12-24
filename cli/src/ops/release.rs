@@ -440,8 +440,9 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
             format!("{prefix}: native binary required ({count} blocker(s))")
         };
         for reason in &classification.native_reasons {
-            if (reason.kind == "svg_bake_refused"
-                && reason.detail.contains(exact_vector::lower::SERIES_HINT))
+            if reason.kind == "video_setting_unsupported"
+                || (reason.kind == "svg_bake_refused"
+                    && reason.detail.contains(exact_vector::lower::SERIES_HINT))
                 || (matches!(
                     reason.kind.as_str(),
                     "core_engine_unsupported" | "uikit_style_unsupported"
@@ -634,7 +635,7 @@ fn build_target(request: &Request) -> Outcome {
         return usage("--link-resources requires android --host-pack STAGE.");
     }
     let ios_development = host_str == "ios" && !request.flag("release");
-    if contract::Manifest::needs_standalone_build(&request.cwd, ios_development) {
+    if contract::Manifest::needs_standalone_build(&request.cwd, host_str, request.flag("release")) {
         let direct = request.string("profile").unwrap_or("direct") == "direct";
         if cfg!(windows) && ios_development && direct && !request.flag("plan") {
             return host_unavailable(Refusal::new("setup.remote-ios-required", WINDOWS_IOS));
@@ -1063,9 +1064,22 @@ fn macos_build_refusal(cwd: &Path, failure: exact_macos::build::PresentationFail
     };
     let mut out = Outcome::default();
     for r in failure.refusals {
-        let ranges = admit::refusal_ranges(&ctx, r.key.as_deref(), &r.sites);
-        let finding = admit::host_finding(r.message, r.key, r.guidance, ranges);
-        out.findings.push(finding.fix(check_source_fix("macos")));
+        if let Some(gaps) = r.gaps {
+            admit::push_admission_missing(
+                &ctx,
+                &gaps.missing,
+                &gaps.sites,
+                |key, _, _| exact_macos::format_refusal_guidance(key).1,
+                &mut out.findings,
+            );
+        } else {
+            let ranges = admit::refusal_ranges(&ctx, r.key.as_deref(), &r.sites);
+            out.findings
+                .push(admit::host_finding(r.message, r.key, r.guidance, ranges));
+        }
+    }
+    for finding in &mut out.findings {
+        finding.fixes.push(check_source_fix("macos"));
     }
     out
 }
@@ -1339,9 +1353,9 @@ pub fn push(request: &Request) -> Outcome {
     };
     match expressions::Build::load(&request.cwd, selected) {
         Ok(build) => build.receipt(compare(request, Some(&build))),
-        Err(error) => {
-            expressions::unchecked(refuse(format!("iOS expressions not checked. {error}")))
-        }
+        Err(error) => expressions::unchecked(refuse(format!(
+            "iOS expressions and styles not checked. {error}"
+        ))),
     }
 }
 

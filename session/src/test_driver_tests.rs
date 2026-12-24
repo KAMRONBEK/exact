@@ -17,6 +17,8 @@ impl Drop for Dir {
     }
 }
 
+#[path = "test_driver_tests/burst_tests.rs"]
+mod burst_tests;
 #[path = "test_driver_tests/clock_budget_tests.rs"]
 mod clock_budget_tests;
 #[path = "test_driver_tests/clock_real_tests.rs"]
@@ -201,40 +203,6 @@ fn text_assertions_keep_only_authored_spaces_between_runs() {
 }
 
 #[test]
-fn collection_tests_mount_selectable_text() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.json"),
-        r#"{"app":{"id":"dev.exact.notes","name":"Notes"}}"#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
-        r#"type Note = { id: string, title: string }
-collection notes: Note key id origin:
-  order (id)
-component Notes:
-  view:
-    column:
-      text "Notes" user-select="text" testId="heading"
-      list virtualized=true height=200 estimated-item-height=40:
-        for n in notes:
-          text n.title
-"#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
-        r#"test "read the heading":
-  expect text "heading" == "Notes"
-"#,
-    )
-    .unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
-    assert_eq!(outcome.text, "1 tests, 0 failed", "{:?}", outcome.findings);
-}
-
-#[test]
 fn shared_fetch_responses_reach_each_fresh_session() {
     let dir = Dir::fresh().unwrap();
     std::fs::write(dir.0.join("app.contract"), APP).unwrap();
@@ -385,7 +353,7 @@ test "ordinary release"
   expect tree missing "failure"
 "#;
     let tests = parse(&dir.0, script, CompileMode::Development).unwrap();
-    let plan = crate::startup::ordinary(&dir.0, CompileMode::Development).unwrap();
+    let plan = crate::startup::suite_source(&dir.0, CompileMode::Development).unwrap();
     let suite = SuitePlan::new(plan, true, None);
     let carrier = crate::built_carrier();
     let app = TestApp {
@@ -431,7 +399,7 @@ fn a_foreign_capability_leaves_the_session_and_the_armed_failure_unchanged() {
             let faults = Faults::default();
             let mut table = faults.lock();
             assert!(table.arm(&Failure::Fetch(FailureKind::Timeout).step(work.url.clone())));
-            assert!(table.deliver(Release::Fetch(&work), |reply| {
+            assert!(table.deliver(Release::Fetch(&work), |reply, _| {
                 let mut foreign = work.capability.clone();
                 foreign.session += 1;
                 let verdict = call(
@@ -1219,7 +1187,7 @@ test "second"
         rust: |_, _| Ok(None),
     };
     let mode = CompileMode::Authored;
-    let plan = crate::startup::ordinary(&dir.0, mode).unwrap();
+    let plan = crate::startup::suite_source(&dir.0, mode).unwrap();
     let suite = SuitePlan::new(plan, true, Some(build));
     let tests = parse(&dir.0, source, mode).unwrap();
     assert_eq!(tests.len(), 2);

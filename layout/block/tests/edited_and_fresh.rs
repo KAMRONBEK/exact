@@ -3,8 +3,12 @@
 use exact_layout::*;
 use std::rc::Rc;
 
+#[path = "edited_and_fresh/grid_tracks.rs"]
+mod grid_tracks;
 #[path = "edited_and_fresh/long_lists.rs"]
 mod long_lists;
+#[path = "edited_and_fresh/records.rs"]
+mod records;
 #[path = "edited_and_fresh/wrapping_columns.rs"]
 mod wrapping_columns;
 
@@ -94,8 +98,14 @@ fn insert(tree: &mut SimpleTree, parent: Option<NodeKey>, node: &Node, all: &mut
 enum Edit {
     Style(usize, BoxStyle),
     Text(usize, i32),
+    /// Puts the box into the box at the second index, at a place among its children.
+    Move(usize, usize, usize),
+    /// Adds a box, whose index is the next one, at the end of the box at this index.
+    Add(usize, BoxStyle),
     /// One turn, laid out after each edit and then rolled back.
     Undone(Vec<Edit>),
+    /// One turn, laid out after each edit.
+    Together(Vec<Edit>),
 }
 
 type Boxes = Vec<(NodeKey, LayoutPoint, LayoutSize, LayoutRect)>;
@@ -139,19 +149,26 @@ fn turns(space: &ConstraintSpace, root: &Node, edits: &[Edit], how: Lay) -> (Vec
         exact_layout_flex::flex_factory
     };
     exact_layout_grid::register_grid(&mut registry);
+    registry.table = registry.grid;
     registry.register_measured_leaves();
     let (mut tree, mut all) = (SimpleTree::default(), vec![]);
     insert(&mut tree, None, root, &mut all);
     let words = |n: i32| -> Option<Rc<dyn MeasureLeaf>> { Some(Rc::new(Words(n))) };
     if fresh {
-        for edit in edits {
+        let one_by_one = edits.iter().flat_map(|edit| match edit {
+            Edit::Together(edits) => &edits[..],
+            edit => core::slice::from_ref(edit),
+        });
+        for edit in one_by_one {
             match edit {
                 Edit::Style(i, s) => tree.set_style(all[*i], s.clone()),
                 Edit::Text(i, n) => {
                     let epoch = tree.epoch(all[*i]);
                     tree.set_measured_leaf(all[*i], epoch, words(*n)).unwrap();
                 }
-                Edit::Undone(_) => {}
+                Edit::Move(i, parent, at) => tree.reparent(all[*i], all[*parent], *at),
+                Edit::Add(parent, s) => all.push(tree.insert(Some(all[*parent]), s.clone())),
+                Edit::Undone(_) | Edit::Together(_) => {}
             }
         }
     }
@@ -163,6 +180,7 @@ fn turns(space: &ConstraintSpace, root: &Node, edits: &[Edit], how: Lay) -> (Vec
         let (now, undone) = match edit {
             None => (&[][..], false),
             Some(Edit::Undone(edits)) => (&edits[..], true),
+            Some(Edit::Together(edits)) => (&edits[..], false),
             Some(edit) => (core::slice::from_ref(edit), false),
         };
         let mut charges = 0;
@@ -174,7 +192,13 @@ fn turns(space: &ConstraintSpace, root: &Node, edits: &[Edit], how: Lay) -> (Vec
                 None => {}
                 Some(Edit::Style(i, s)) => job.txn_set_style(all[*i], s.clone()),
                 Some(Edit::Text(i, n)) => job.txn_set_leaf(all[*i], words(*n)),
-                Some(Edit::Undone(_)) => unreachable!(),
+                Some(Edit::Move(i, parent, at)) => {
+                    job.txn_reparent(all[*i], all[*parent], *at);
+                }
+                Some(Edit::Add(parent, s)) => {
+                    all.push(job.txn_insert(Some(all[*parent]), s.clone()));
+                }
+                Some(Edit::Undone(_) | Edit::Together(_)) => unreachable!(),
             }
             let solver = job.tree().style(all[0]).display.child_solver();
             let (roots, slices) = (
@@ -852,133 +876,6 @@ fn positioned(inside: Vec<Node>) -> Node {
     node(s, inside)
 }
 
-/// A positioned box is laid out at the width it is offered, then at the width its content
-/// takes there. At the second the inner box is as wide with an automatic width as before.
-#[test]
-fn an_edit_shows_in_the_layout_that_only_sized_its_container() {
-    let tree = block(vec![positioned(vec![positioned(vec![block(vec![
-        block(vec![]),
-    ])])])]);
-    let wide = sized(px(200.), LengthValue::Auto);
-    let edits = [Edit::Style(4, wide), Edit::Style(4, style(Display::Block))];
-    assert_fresh(tree, &edits);
-}
-
-/// The first edit has the row place an earlier layout of the inner row again, and not ask
-/// for the box in it.
-#[test]
-fn an_edit_shows_where_its_container_has_an_earlier_layout() {
-    let mut margin = style(Display::Block);
-    margin.margin[2] = px(-8.);
-    let mut aligned = margin.clone();
-    aligned.align_items = AlignItems::FlexStart;
-    let tall = node(least(LengthValue::Auto, px(50.)), vec![]);
-    let tree = row(vec![tall, row(vec![node(margin, vec![])])]);
-    let edits = [
-        Edit::Style(1, style(Display::Block)),
-        Edit::Style(3, aligned),
-    ];
-    assert_fresh(tree, &edits);
-}
-
-/// After the first edit the inner row's answers are not all of its last run.
-#[test]
-fn an_edit_shows_where_its_container_answered_from_two_runs() {
-    let half = BoxStyle {
-        min_size: [LengthValue::Auto, LengthValue::Percent(0.5)],
-        ..flex(FlexDirection::Row)
-    };
-    let tree = block(vec![row(vec![row(vec![
-        node(sized(LengthValue::Auto, px(60.)), vec![]),
-        node(half, vec![block(vec![hidden(vec![]), hidden(vec![])])]),
-    ])])]);
-    let mut padded = style(Display::Block);
-    padded.padding[2] = px(3.);
-    let edits = [Edit::Style(3, style(Display::None)), Edit::Style(6, padded)];
-    assert_fresh_in(ConstraintSpace::default(), tree, &edits);
-}
-
-/// The second edit asks the box two questions. The run that answers the second does not ask
-/// the unedited text again.
-#[test]
-fn an_edit_shows_in_a_box_that_an_earlier_edit_did_not_ask() {
-    let text = |display| {
-        let unshrinking = BoxStyle {
-            flex_shrink: 0.,
-            ..style(display)
-        };
-        text(unshrinking, 5)
-    };
-    let tree = block(vec![positioned(vec![
-        hidden(vec![text(Display::Block)]),
-        text(Display::None),
-    ])]);
-    let shrinking = BoxStyle {
-        leaf_sizing: LeafSizing::BlockText,
-        ..style(Display::Block)
-    };
-    let edits = [
-        Edit::Style(2, flex(FlexDirection::Row)),
-        Edit::Text(4, 6),
-        Edit::Style(3, shrinking),
-    ];
-    assert_fresh_in(ConstraintSpace::default(), tree, &edits);
-}
-
-/// Another run of the innermost row comes between two that share a serial, and its record
-/// of the block no longer holds what the first asked.
-#[test]
-fn an_edit_shows_in_a_box_asked_by_another_run_in_between() {
-    let grows = |height| BoxStyle {
-        flex_grow: 1.,
-        size: [LengthValue::Auto, height],
-        ..flex(FlexDirection::Row)
-    };
-    let mut padded = style(Display::Block);
-    padded.padding[2] = px(4.);
-    let inner = node(
-        grows(LengthValue::Auto),
-        vec![block(vec![node(padded, vec![])])],
-    );
-    let outer = node(grows(LengthValue::Auto), vec![hidden(vec![]), inner]);
-    let tree = block(vec![block(vec![row(vec![outer])])]);
-    let edits = [
-        Edit::Style(5, grows(LengthValue::Percent(1.))),
-        Edit::Style(7, style(Display::Block)),
-    ];
-    assert_fresh_in(ConstraintSpace::default(), tree, &edits);
-}
-
-/// At its content height the inner column has a line for each item, and at the row's a
-/// second one. It asks its last item more questions than a record holds.
-#[test]
-fn an_edit_shows_in_a_box_asked_more_than_its_record_holds() {
-    let mut top = flex(FlexDirection::Row);
-    top.align_items = AlignItems::FlexStart;
-    let columns = BoxStyle {
-        flex_wrap: FlexWrap::Wrap,
-        max_size: [LengthValue::Percent(0.6), LengthValue::Auto],
-        ..flex(FlexDirection::Column)
-    };
-    let mut pushed = style(Display::Block);
-    pushed.margin[2] = LengthValue::Auto;
-    let tree = node(
-        top,
-        vec![node(
-            columns,
-            vec![row(vec![
-                node(least(LengthValue::Auto, px(10.)), vec![]),
-                node(
-                    pushed,
-                    vec![node(least(px(10.), LengthValue::Auto), vec![])],
-                ),
-            ])],
-        )],
-    );
-    let edits = [Edit::Style(4, flex(FlexDirection::Column))];
-    assert_fresh_in(ConstraintSpace::default(), tree, &edits);
-}
-
 /// Back at a width it had before, a text is asked for that width alone.
 #[test]
 fn an_edit_between_two_widths_costs_what_it_does_at_one() {
@@ -1488,4 +1385,48 @@ fn a_text_that_grew_in_a_row_gets_its_own_width_in_a_block() {
             &[Edit::Style(0, block.clone())],
         );
     }
+}
+
+/// An empty item has no content to measure. Its first child gives it an automatic minimum width,
+/// though its height stays.
+#[test]
+fn an_empty_flex_item_is_as_wide_as_the_first_box_added_to_it() {
+    let narrow = |direction| BoxStyle {
+        size: [px(30.), LengthValue::Auto],
+        align_items: AlignItems::FlexStart,
+        ..flex(direction)
+    };
+    let mut grows = style(Display::Block);
+    grows.flex_grow = 1.;
+    for direction in [FlexDirection::Row, FlexDirection::Column] {
+        for item in [style(Display::Block), grows.clone()] {
+            let list = node(flex(direction), vec![node(item, vec![])]);
+            let edits = [
+                Edit::Style(1, narrow(direction)),
+                Edit::Add(2, sized(px(200.), px(0.))),
+            ];
+            assert_fresh(node(style(Display::Block), vec![list]), &edits);
+        }
+    }
+}
+
+/// The root contains a float two boxes down. The float still makes it taller after an edit of the
+/// box between them, which reuses the layout of the box around the float.
+#[test]
+fn a_float_reaches_the_root_through_a_box_with_new_padding() {
+    let float = BoxStyle {
+        float: FloatSide::Left,
+        ..sized(px(60.), px(16.))
+    };
+    let around = node(style(Display::Block), vec![node(float, vec![])]);
+    let root = node(
+        style(Display::Block),
+        vec![node(style(Display::Block), vec![around])],
+    );
+    let narrow = sized(px(200.), LengthValue::Auto);
+    let padded = BoxStyle {
+        padding: [px(0.), px(5.), px(0.), px(0.)],
+        ..narrow.clone()
+    };
+    assert_fresh(root, &[Edit::Style(1, narrow), Edit::Style(1, padded)]);
 }

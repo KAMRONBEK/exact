@@ -5,8 +5,8 @@
 //! A document keeps an import map and a small inline boot where its activation was. The boot
 //! fetches the shared runtime module and the modules of its document's routes at once, holds
 //! the presses that arrive before activation, and leaves typing to the fields, whose text the
-//! activation adopts (LLP 1177.022 I2). The runtime names each route's module first (`const
-//! regionPaths=`, as a continuation does, so the host checks it the same way), runs the
+//! activation adopts (LLP 1177.022 I2). The route manifest starts the runtime, or the boot
+//! in a client shell where the browser selects the opening route. The runtime runs the
 //! document's, and delivers the held presses in order, once, to the controls still present.
 //! A navigation fetches any missing views of its route, including shared views
 //! (`data_arms`). Every module is authenticated by the import map's integrity
@@ -14,9 +14,10 @@
 //! fetches again (I1).
 use super::{chunk, cold, data_arms::GROUP, Files};
 use crate::control_emission::pick;
+use crate::projection::props::artwork::{pressed, Pressed};
 use crate::{census::Census, plan::Plan, resource};
 use exact_kernel_style::PropId;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 /// The end of an inline activation; its opening is `crate::expr::SCRIPT_START`.
@@ -37,9 +38,11 @@ const SCRIPT_END: &str = "})();</script>";
 fn runtime(
     library: Option<&str>,
     mouse: bool,
+    drawings: Pressed,
     checkbox: bool,
     groups: &BTreeMap<&str, Vec<&str>>,
     cooperative: bool,
+    shell: bool,
 ) -> String {
     let restore = if groups.is_empty() {
         String::new()
@@ -47,11 +50,24 @@ fn runtime(
         let names = serde_json::to_string(groups).unwrap();
         format!("const regionGroups={names};for(const r of routes)if(Object.hasOwn(regionGroups,r))for(const g of regionGroups[r])if(!routes.includes(g))routes.push(g);")
     };
+    // A shell hands the loader its manifest. Bind the resulting importer to this session.
+    let (begin, export, argument) = if shell {
+        (
+            "let regionOpening=null;export default function(regionScript,routes,door,regionPaths){",
+            "",
+            ",Object.assign(regionLibrary.bind(null,regionModule),{start:regionLibrary.start})",
+        )
+    } else {
+        (
+            "",
+            "let regionOpening=null;export default function(regionScript,routes,door){",
+            library.map_or("", |_| ",regionLibrary"),
+        )
+    };
+    let remove = "if(map?.type==='importmap')map.remove();r.exactLaunchScript?.remove();regionScript.remove();";
+    let open = format!("m.default(r{argument})");
     // Keep the capture listener installed between tasks. Read the last draft
     // after the last yield, before activation can publish a new field value.
-    let argument = library.map_or("", |_| ",regionLibrary");
-    let remove = "if(map?.type==='importmap')map.remove();r.exactLaunchScript?.remove();";
-    let open = format!("m.default(regionScript{argument})");
     let (before, after) = if cooperative {
         let start = format!(";{YIELD_BOOT}{remove}const [match,resume]={open}??[];if(background&&match)await pause();const ");
         (start, "if(resume?.()===false)return;".to_owned())
@@ -60,19 +76,14 @@ fn runtime(
     };
     format!(
         concat!(
-            "{library}const regionLoaded=globalThis.__exactLoaded=new Map(),regionLoads=new Map();",
-            "function regionModule(name){{let load=regionLoads.get(name);if(!load){{",
-            "load=import(regionPaths[name]).then(m=>{{regionLoaded.set(name,m);return m}},",
-            "e=>{{regionLoads.delete(name);throw e}});regionLoads.set(name,load);}}return load}}",
-            "let regionOpening=null;",
-            "export default function(regionScript,routes,door){{",
+            "{library}const regionLoaded=globalThis.__exactLoaded=new Map(),regionLoads=Object.create(null);",
+            "{begin}function regionModule(name){{return regionLoads[name]??=import(regionPaths[name])",
+            ".then(m=>{{regionLoaded.set(name,m);return m}},e=>{{delete regionLoads[name];throw e}})}}",
+            "{export}",
             "const rs=(globalThis.navigation?navigation.currentEntry?.getState():history.state)?.router;",
-            "const stack=rs?.stack;",
-            "if(Array.isArray(stack))for(const e of stack)",
-            "if(Object.hasOwn(regionPaths,e?.[1])&&!routes.includes(e[1]))routes.push(e[1]);",
-            "if(Array.isArray(rs?.tabs))for(const t of rs.tabs)",
-            "if(t?.[0]===rs.tab&&Array.isArray(t?.[1]))for(const e of t[1])",
-            "if(Object.hasOwn(regionPaths,e?.[1])&&!routes.includes(e[1]))routes.push(e[1]);",
+            "function add(stack){{if(Array.isArray(stack))for(const e of stack)",
+            "if(Object.hasOwn(regionPaths,e?.[1])&&!routes.includes(e[1]))routes.push(e[1])}}",
+            "add(rs?.stack);if(Array.isArray(rs?.tabs))for(const t of rs.tabs)if(t?.[0]===rs.tab)add(t?.[1]);",
             "{restore}return regionOpening??=Promise.all(routes.map(regionModule)).then({wait}([m])=>{{",
             "const r=regionScript.parentElement,held=door.held,map=regionScript.previousElementSibling{before}",
             "now=door.values(),put=(values,was)=>{{for(const[i,[n,value,checked]]of values.entries())",
@@ -81,18 +92,36 @@ fn runtime(
             "for(const type of['input','change'])n.dispatchEvent(new Event(type,{{bubbles:true}}));}}}};",
             "r.removeEventListener('click',door,true);door.held=null;",
             "{after}",
-            "let last;for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;if(n.isConnected&&r.contains(n){enabled})n.{click};}}",
+            "{redrawn}let last;for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;if(n.isConnected&&r.contains(n){enabled})n.{click};}}",
             "if(last)put(now,last);}},error=>{{regionOpening=null;throw error;}});}}"
         ),
         write = crate::control::restore_held(),
         event = if mouse { ",e" } else { "" },
+        // The activation can draw an icon again, under the same parent. The new icon has the
+        // printed one's key with a prefix.
+        redrawn = pick(
+            drawings.redrawn,
+            "for(const h of held)if(!h[0].isConnected)h[0]=[...h[3].children].find(c=>c.dataset.k==='svg:'+h[0].dataset.k)??h[0];"
+        ),
         unclicked = pick(
             checkbox,
             "if(n.type==='checkbox')for(const v of values)if(v[0]===n)v[2]=!v[2];"
         ),
-        enabled = if mouse { "&&!n.closest(':disabled')" } else { "" },
-        click = crate::active::events::replay_click(mouse),
+        enabled = if drawings.in_control {
+            "&&!n.closest(':disabled,[inert]')"
+        } else if mouse {
+            "&&!n.closest(':disabled')"
+        } else {
+            ""
+        },
+        click = if drawings.any && !mouse {
+            "click?.()"
+        } else {
+            crate::active::events::replay_click(mouse)
+        },
         library = library.unwrap_or_default(),
+        begin = begin,
+        export = export,
         restore = restore,
         before = before,
         after = after,
@@ -140,30 +169,122 @@ pub(crate) fn tab_panel_active_expr(
 /// The inline boot, around the runtime's address and the document's routes, each with its
 /// module, the document's own first. It fetches them all at once. A press on a link navigates
 /// natively; any other press is held for the activation with the values its fields held when
-/// it was pressed, and a failed fetch refuses the presses held until then.
-fn boot(runtime: &str, routes: &[(&str, &str)], mouse: bool) -> String {
+/// it was pressed, and a failed fetch refuses the presses held until then. Artwork can be
+/// replaced when a shared component mounts or an earlier press changes an image source.
+/// Keep its original control. An HTML element inside a drawing keeps its own press.
+fn boot(
+    runtime: &str,
+    routes: &[(&str, &str)],
+    mouse: bool,
+    drawings: Pressed,
+    markup: &[u8],
+) -> String {
     let imports: String = routes
         .iter()
         .map(|(_, path)| format!(",import({})", resource::quote(path)))
         .collect();
     let names: Vec<_> = routes.iter().map(|(route, _)| *route).collect();
+    let names = serde_json::to_string(&names).unwrap();
+    let runtime = resource::quote(runtime);
+    let open =
+        format!("Promise.all([import({runtime}){imports}]).then(([m])=>m.default(s,{names},d))");
+    capture("", &open, mouse, drawings, markup)
+}
+
+fn capture(setup: &str, open: &str, mouse: bool, drawings: Pressed, markup: &[u8]) -> String {
+    // Only fields in the opening markup can receive edits before activation.
+    let mut fields = BTreeSet::new();
+    for tag in markup.split(|&b| b == b'<').skip(1) {
+        match tag.split(|&b| b == b' ' || b == b'>').next() {
+            Some(b"input") => fields.insert("input:not([type=file])"),
+            Some(b"select") => fields.insert("select"),
+            Some(b"textarea") => fields.insert("textarea"),
+            _ => continue,
+        };
+    }
+    let values = if fields.is_empty() {
+        "[]".to_owned()
+    } else {
+        let selector = resource::comma(fields);
+        format!("Array.from(r.querySelectorAll('{selector}'),n=>[n,n.value,n.checked])")
+    };
     format!(
         concat!(
-            "<script>{{const s=document.currentScript,r=s.parentElement,",
-            "open=()=>Promise.all([import({runtime}){imports}]).then(([m])=>m.default(s,{names},d))",
-            ".catch(e=>{{d.held?.splice(0);console.error(e)}}),",
-            "d=e=>{{if(e.target.closest('a[href]'))return;",
-            "e.preventDefault();e.stopImmediatePropagation();d.held.push([e.target,d.values(){event}]);open();}};",
-            "d.values=()=>Array.from(r.querySelectorAll('input:not([type=file]),select,textarea'),",
-            "n=>[n,n.value,n.checked]);",
-            "d.held=[];r.addEventListener('click',d,true);open();}}",
+            "<script>{{{setup}const s=document.currentScript,r=s.parentNode,d=e=>{{",
+            "if(e){{if(e.target.closest('a[href]'))return;",
+            "e.preventDefault();e.stopImmediatePropagation();{icon}d.held.push([{pressed},d.values(){event}]);}}",
+            "{open}.catch(e=>{{d.held=[];console.error(e)}})}};",
+            "d.values=()=>{values};",
+            "d.held=[];r.addEventListener('click',d,true);d()}}",
             "</script>"
         ),
-        event = if mouse { ",e" } else { "" },
-        runtime = resource::quote(runtime),
-        names = serde_json::to_string(&names).unwrap(),
-        imports = imports,
+        icon = pick(
+            drawings.fallback,
+            "const t=e.target,a=t.click?t.matches('img')&&t:t.closest('svg[data-k]'),n=a&&a.closest('button,[role]:not([role=img])')||a||t;"
+        ),
+        pressed = if drawings.fallback { "n" } else { "e.target" },
+        event = match (drawings.redrawn, mouse) {
+            (true, _) => ",e,n.parentNode",
+            (_, true) => ",e",
+            _ => "",
+        },
+        setup = setup,
+        open = open,
+        values = values,
     )
+}
+
+/// Move the session's URL reader to the boot unless an early request already supplies it.
+pub(crate) fn shell_codec(plan: &Plan, launch: bool, activation: &mut String) -> String {
+    if launch {
+        return "document.currentScript.parentElement.exactLaunchScript.exactLaunch".into();
+    }
+    let encoder = pick(crate::routes::prelude_encodes(plan), ",urlEncode");
+    let decoder = pick(
+        crate::route_window::enabled(plan)
+            && plan.route_params.iter().any(|p| p.is_query && p.identity),
+        ",urlDecode",
+    );
+    let names = format!("routeRows,paramNames,routePathname,routeURL{encoder}{decoder}");
+    activation.push_str(&format!("const {{{names}}}=r.codec;"));
+    let prelude = crate::routes::url_prelude(plan);
+    format!("document.currentScript.parentElement.codec=(()=>{{{prelude}return{{{names}}}}})()")
+}
+
+fn shell_boot(
+    plan: &Plan,
+    runtime: &str,
+    manifest: &str,
+    codec: &str,
+    mouse: bool,
+    drawings: Pressed,
+    markup: &[u8],
+) -> String {
+    let continuation = super::continuation_declaration(runtime);
+    let manifest = crate::sanitize::escape_inline_script(manifest);
+    let mut setup = format!("{continuation}const regionPaths={manifest};const codec={codec};");
+    // Only stack views can draw an ancestor on a direct visit.
+    let parents = if !crate::active::reached(plan).stack {
+        String::new()
+    } else {
+        let root = crate::routes::first_root(plan).unwrap();
+        // A literal can own a captured parent's URL. The formatter checks ownership.
+        let check = pick(
+            plan.facts.route_options.reserve_literals && crate::routes::has_pattern_shell(plan),
+            "if(p.parts.some(k=>k.startsWith(':')))try{codec.routePathname(p,d.params)}catch{continue}",
+        );
+        format!("const rows=codec.routeRows;for(let p=d.row.notfound?rows[{root}]:rows[d.row.parent];p;p=rows[p.parent]){{{check}names.push(p.name)}}")
+    };
+    setup.push_str(&format!(
+        "const opening=()=>{{const d=codec.routeURL(location.pathname+location.search,true),names=[d.row.name];{parents}return names}};"
+    ));
+    let open = concat!(
+        "Promise.resolve().then(()=>{let names;try{names=opening()}",
+        "catch(e){r.removeEventListener('click',d,true);r.textContent=JSON.stringify(e);return}",
+        "return Promise.all([import(regionContinuation),...names.map(n=>import(regionPaths[n]))])",
+        ".then(([m])=>m.default(s,names,d,regionPaths))})"
+    );
+    capture(&setup, open, mouse, drawings, markup)
 }
 
 /// The routes a cold entry of `route` stands on, itself first: its parents, and the root under
@@ -190,6 +311,15 @@ pub(crate) fn admitted(
     documents: &[(String, String)],
     map: &contract::SourceMap,
 ) -> bool {
+    if plan.facts.route_options.client_shell {
+        return documents.len() == 1
+            && plan.route_guards.is_empty()
+            && !plan.routes.iter().any(|r| r.tab)
+            && plan.routes.iter().filter(|r| !r.notfound).nth(1).is_some()
+            && crate::routes::activated(plan, false)
+            && super::data_eligible(plan)
+            && !crate::routes::standalone(plan);
+    }
     let written = map.wrote_notfound();
     #[cfg(test)]
     let written = written && !plan.facts.publication_work.count_written_notfound;
@@ -227,9 +357,9 @@ fn activation_body<'a>(html: &'a [u8], range: Range<usize>, file: &str) -> Resul
 fn route_module(body: &str, _census: &Census) -> String {
     #[cfg(test)]
     if _census.publication_work.evaluate_in_data_module {
-        return format!("export default function(regionScript){{{body}eval('0');}}");
+        return format!("export default function(r){{{body}eval('0');}}");
     }
-    format!("export default function(regionScript){{{body}}}")
+    format!("export default function(r){{{body}}}")
 }
 
 // The listener stays in each module and the capture and stamp functions can
@@ -304,7 +434,13 @@ pub(crate) fn split(
         .filter_map(|(route, (module, agrees))| Some((route, module.filter(|_| agrees)?)))
         .collect();
     let mut views = BTreeMap::new();
-    let library = match super::data_library::share(&modules, &RUNTIME_NAMES)? {
+    let shell = census.shell_codec.is_some();
+    let shared = if shell || modules.len() > 1 {
+        super::data_library::share(&modules, &RUNTIME_NAMES)?
+    } else {
+        None
+    };
+    let library = match shared {
         Some((library, split)) => {
             modules = split;
             let split = super::data_arms::split(&library, &modules, &mut views, plan, census)?;
@@ -321,6 +457,18 @@ pub(crate) fn split(
         None => None,
     };
     let moved = !views.is_empty();
+    if shell {
+        if !moved {
+            return Ok(outcome);
+        }
+        // The shell has one activation. Extract it once before adding each view.
+        let start = modules.values().next().unwrap();
+        modules = plan
+            .routes
+            .iter()
+            .map(|r| (plan.str(r.name), start.clone()))
+            .collect();
+    }
     let library = library
         .as_deref()
         .map(|text| select_waits(text, moved))
@@ -350,19 +498,26 @@ pub(crate) fn split(
         }
     }
     let manifest = serde_json::to_string(&templates).unwrap();
-    let mouse = plan.takes_mouse_record();
+    let drawings = pressed(plan);
+    let mouse = drawings.in_control || plan.takes_mouse_record();
     let checkbox = plan.view_nodes().any(|(site, _)| {
         let kind = crate::projection::props::literal(plan, site, PropId::Type);
         matches!(kind.as_deref(), Some("checkbox" | "switch"))
     });
     let cooperative = census.cooperative_boot;
-    let runtime = chunk(
-        &mut region_files,
-        format!(
-            "const regionPaths={manifest};{}",
-            runtime(library.as_deref(), mouse, checkbox, &groups, cooperative)
-        ),
+    let mut source = runtime(
+        library.as_deref(),
+        mouse,
+        drawings,
+        checkbox,
+        &groups,
+        cooperative,
+        shell,
     );
+    if !shell {
+        source.insert_str(0, &format!("const regionPaths={manifest};"));
+    }
+    let runtime = chunk(&mut region_files, source);
     let integrity = cold::integrity(region_files.keys().map(String::as_str));
     #[cfg(test)]
     let integrity = {
@@ -378,10 +533,10 @@ pub(crate) fn split(
         let html = files.get_mut(&file).ok_or("Missing data split document")?;
         let route = plan.str(plan.routes[index].name);
         let Some(template) = templates.get(route) else {
-            // Its own script stands in for the boot the activation names.
+            // Give the inline activation the same root as the module.
             let body = activation_body(html, range.clone(), &file)?;
             let inline = format!(
-                "{}const regionScript=document.currentScript;{}{}",
+                "{}const r=document.currentScript.parentElement;document.currentScript.remove();{}{}",
                 crate::expr::SCRIPT_START,
                 select_waits(body, false)?,
                 SCRIPT_END
@@ -404,7 +559,12 @@ pub(crate) fn split(
                 }
             }
         }
-        let boot = boot(&runtime, &routes, mouse);
+        let markup = &html[..range.start];
+        let boot = if let Some(codec) = &census.shell_codec {
+            shell_boot(plan, &runtime, &manifest, codec, mouse, drawings, markup)
+        } else {
+            boot(&runtime, &routes, mouse, drawings, markup)
+        };
         map.attach(import_map, &file, range.start);
         html.splice(range, map.markup.bytes().chain(boot.bytes()));
         entries.insert(
@@ -421,6 +581,9 @@ pub(crate) fn split(
     manifest["press"] = serde_json::Value::Null;
     manifest["shared_url"] = serde_json::Value::Null;
     manifest["data"] = true.into();
+    if shell {
+        manifest["client_shell"] = true.into();
+    }
     census.regions = Some(manifest);
     files.append(&mut region_files);
     Ok(outcome)
@@ -449,8 +612,8 @@ fn share_start(library: &mut String, modules: &mut BTreeMap<&str, String>) -> Re
     library.insert_str(0, &format!("regionLibrary.start={function};"));
     for module in modules.values_mut() {
         *module = concat!(
-            "export default function(regionScript,regionLibrary){",
-            "return regionLibrary.start.call(this,regionScript,regionLibrary)}"
+            "export default function(r,regionLibrary){",
+            "return regionLibrary.start.call(this,r,regionLibrary)}"
         )
         .into();
     }

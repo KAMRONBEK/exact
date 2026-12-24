@@ -60,9 +60,14 @@ pub fn rotates(b: &BindingsRow) -> bool {
         && (b.id == StyleId::Rotate as u16 || b.id == StyleId::RotateAxis as u16)
 }
 
+fn degrees(n: f64) -> Option<f32> {
+    let angle = n as f32;
+    angle.is_finite().then_some(angle)
+}
+
 pub fn rotation(value: &Value) -> Option<([f32; 3], f32)> {
     match value {
-        Value::Number(n) if (*n as f32).is_finite() => Some(([0., 0., 1.], *n as f32)),
+        Value::Number(n) => Some((IDENTITY_ROTATION.0, degrees(*n)?)),
         _ => exact_schema::rotation::parse(value.as_str()?),
     }
 }
@@ -837,6 +842,12 @@ impl PaintRows {
             return None;
         }
         let (id, written) = (binding.id, binding.written);
+        // A drag can produce a new angle every frame. Keep its bits on the row
+        // so neither the intern table nor a design reload owns the sample.
+        if id == crate::vocab::StyleId::Rotate as u16 {
+            let Value::Number(n) = value else { return None };
+            return degrees(*n).map(f32::to_bits);
+        }
         let parse = || {
             let decl = match value {
                 Value::Option(None) if id == crate::vocab::StyleId::Animation as u16 => {
@@ -1026,6 +1037,8 @@ pub fn direct_filter_calls(p: &Plan, b: &BindingsRow) -> Option<bool> {
 
 pub const FIXED: PaintUnit = fixed_with::<0>();
 pub const BOUND: PaintUnit = bound_with::<0>();
+/// Local to the paint selection. Only a product with this match reads its arms at mount.
+pub const OPTIONAL_SCHEME: u32 = 1;
 /// [`FIXED`] for a plan that declares the rows with no unit `ROWS` names
 /// ([`crate::unread_rows`]): the walk passes each by.
 pub const fn fixed_with<const ROWS: u32>() -> PaintUnit {
@@ -1149,7 +1162,7 @@ fn is_paint_style<const ROWS: u32>(b: BindingsRow) -> bool {
         && !matches!(binding(b.kind, b.id), Some(Lower::Style(_)))
 }
 
-fn read<'a, const BOUND: bool>(
+fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
     rows: &'a PaintRows,
     plan: &Plan,
     declaration: u32,
@@ -1172,6 +1185,12 @@ fn read<'a, const BOUND: bool>(
                     continue;
                 };
                 rows.ops.get(index)?
+            }
+            Source::Dynamic(o) if DYNAMIC && o == crate::vocab::StyleId::Rotate as u16 => {
+                out.rotation = props
+                    .style_choice(o)
+                    .map(|bits| Rotation::Axis(IDENTITY_ROTATION.0, f32::from_bits(bits)));
+                continue;
             }
             Source::Dynamic(o) if BOUND && preview_filter(o) => {
                 out.foreground_blur = props
@@ -1224,6 +1243,7 @@ type Literal<'a> = exact_core::style_ir::literal::Literal<'a>;
 #[path = "paint_choices.rs"]
 mod choice;
 use crate::StyleWrite;
+pub use choice::optional_scheme;
 use choice::{Choices, Keys};
 
 impl crate::BoundStyle for (Keys, Choices) {
@@ -1394,7 +1414,7 @@ fn prepare<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
         cache: Default::default(),
         prepare_node: prepare_node::<BOUND, DYNAMIC, ROWS>,
         reads_body_cold: reads_body_cold::<BOUND, DYNAMIC, ROWS>,
-        read: read::<BOUND>,
+        read: read::<BOUND, DYNAMIC>,
     })
 }
 

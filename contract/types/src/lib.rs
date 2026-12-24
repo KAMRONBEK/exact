@@ -179,6 +179,8 @@ pub struct Shapes {
     pub routes: Option<exact_route::Table>,
     /// Declared router slot name (`routes <slot>`), when declared.
     pub route_slot: Option<String>,
+    /// Split rows in plan order, independent of the position of their parent route.
+    pub route_splits: BTreeMap<String, usize>,
     /// Components bound directly to declarative routes (`LLP 1212` D2).
     pub route_components: std::collections::BTreeSet<String>,
     /// Declared typed path parameters `(route_name, param_name) -> kind` (`LLP 1209` D2).
@@ -846,17 +848,18 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
             if t == Ty::Unknown {
                 return Ok(Ty::Unknown);
             }
-            match (op, &t) {
-                (UnOp::Neg, Ty::Number) => Ty::Number,
-                (UnOp::Not, Ty::Bool) => Ty::Bool,
-                _ => {
-                    return err(
-                        "type-operand",
-                        format!("cannot apply `{op:?}` to `{t}`"),
-                        *span,
-                    )
-                }
+            let (sign, takes) = match op {
+                UnOp::Neg => ("-", Ty::Number),
+                UnOp::Not => ("!", Ty::Bool),
+            };
+            if t != takes {
+                return err(
+                    "type-operand",
+                    format!("cannot apply `{sign}` to `{t}`"),
+                    *span,
+                );
             }
+            t
         }
         Expr::Binary(op, a, b, span) => {
             // `==` and `!=` judge a string literal against an enum operand.
@@ -944,9 +947,10 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
                 }
                 BinOp::And | BinOp::Or => {
                     if ta != Ty::Bool || tb != Ty::Bool {
+                        let sign = if *op == BinOp::And { "&&" } else { "||" };
                         return err(
                             "type-operand",
-                            format!("`{op:?}` needs bools, given `{ta}` and `{tb}`"),
+                            format!("`{sign}` needs bools, given `{ta}` and `{tb}`"),
                             *span,
                         );
                     }
@@ -1221,15 +1225,9 @@ pub fn check_declarations(
     shapes.refused = collections::unheld_fields(file, &shapes);
     static_data::declare(file, &mut shapes)?;
     declared::record(file, &mut shapes);
-    // `fn`s (LLP 1017 P5): signatures first, then each body in a scope of
-    // its parameters only — pure by construction — against the declared
-    // result; a cycle through calls is refused, since a body is expanded
-    // where it is called.
-    //
-    // A `fn` named like a roster entry shadows it, in every expression of
-    // the program, as a JavaScript function declared over a global does:
-    // a later roster that gains the name never breaks an app that had it
-    // first.
+    // Declare all signatures first so a file `fn` shadows even a later
+    // addition to the roster. Each body sees only its parameters. Expansion
+    // at the call site requires an acyclic call graph (LLP 1017 P5).
     for f in &file.fns {
         // @ref LLP 1035.005.000 D3 — `Name(…)` builds a declared shape.
         if shapes.declared.contains(&f.name) || records::COMPILER_RECORDS.contains(&f.name.as_str())

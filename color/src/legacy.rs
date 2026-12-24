@@ -160,7 +160,7 @@ pub(super) fn component(t: &str) -> Option<Arg> {
 pub(super) const SPACE: [char; 5] = [' ', '\t', '\n', '\r', '\x0c'];
 
 #[inline]
-const fn is_css_space(b: u8) -> bool {
+pub(super) const fn is_css_space(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | b'\r' | b'\x0c')
 }
 
@@ -334,10 +334,16 @@ pub(super) fn function_key(
                 Arg::Num(h) | Arg::Angle(h) => h,
                 Arg::Pct(_) => return None,
             };
-            // Chrome converts a computed, space-separated hsl() to RGB
-            // before clipping. Comma syntax still caps both percentages.
+            // Chrome caps both percentages only on its fast path: the comma
+            // syntax, or literal percentages after a hue with a number alpha.
+            // A number, a `none`, a percentage alpha or a computed value
+            // converts to RGB before clipping; CSS Color 4 §7.1 sets no upper
+            // bound.
             let is_hwb = space == LegacySpace::Hwb;
-            let top = if is_hwb || (computed && !legacy) {
+            let fast = matches!(c, [Arg::Num(_) | Arg::Angle(_), Arg::Pct(_), Arg::Pct(_)])
+                && !alpha_missing
+                && !alpha.is_some_and(|a| a.ends_with('%'));
+            let top = if is_hwb || !(legacy || fast && !computed) {
                 f64::INFINITY
             } else {
                 1.0

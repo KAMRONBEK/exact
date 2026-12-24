@@ -13,7 +13,8 @@ pub mod test_permission;
 
 mod apple;
 pub use apple::{
-    apple_access, apple_provider, check_ios_location, AppleAccess, AppleAccessError, AppleProvider,
+    apple_access, apple_provider, check_ios_location, ios_background_audio,
+    requests_background_audio, AppleAccess, AppleAccessError, AppleProvider,
 };
 pub mod install;
 mod linux;
@@ -22,7 +23,7 @@ mod parse;
 mod release;
 #[cfg(test)]
 use release::release_for;
-pub use release::{inspect, protocol_routes, release, Release};
+pub use release::{inspect, protocol_routes, release, release_record, Release};
 
 fn valid_scheme(scheme: &str) -> bool {
     scheme
@@ -570,10 +571,42 @@ pub fn inputs(app: &Path, package_id: &str) -> Result<Vec<PathBuf>, String> {
     Workspace::read(app, package_id).map(|(_, files)| files)
 }
 
+/// Only the app root can authorize a selected Android library.
+pub fn android_manifest(app: &Path) -> Result<Option<Vec<u8>>, String> {
+    if !app
+        .join("android/AndroidManifest.xml")
+        .try_exists()
+        .map_err(|e| e.to_string())?
+    {
+        return Ok(None);
+    }
+    let file = child(&child(app, "android")?, "AndroidManifest.xml")?;
+    fs::read(file).map(Some).map_err(|e| e.to_string())
+}
+
 /// Record only permissions explicitly approved by the app, before manifest merging.
 pub fn android_permissions(
     app: &Path,
     schema: &mut ModuleSchema,
+    requests: &BTreeSet<(String, String)>,
+) -> Result<Vec<String>, String> {
+    let names = approved_android_permissions(app, &schema.package_id, requests)?;
+    let slice = schema
+        .slices
+        .first_mut()
+        .ok_or("missing app capability slice")?;
+    for name in &names {
+        let contribution = BundleContribution::AndroidPermission { name: name.clone() };
+        if !slice.contributions.contains(&contribution) {
+            slice.contributions.push(contribution);
+        }
+    }
+    Ok(names)
+}
+
+pub fn approved_android_permissions(
+    app: &Path,
+    owner: &str,
     requests: &BTreeSet<(String, String)>,
 ) -> Result<Vec<String>, String> {
     if requests.is_empty() {
@@ -588,24 +621,13 @@ pub fn android_permissions(
     for (name, source) in requests {
         if name.is_empty() || !allowed.is_some_and(|a| a.iter().any(|v| v.as_str() == Some(name))) {
             missing.push(format!(
-                "{} -> {source}: missing approval for {name}. Approve it in app.json android.permissions or use a library without it.",
-                schema.package_id
+                "{owner} -> {source}: missing approval for {name}. Approve it in app.json android.permissions or use a library without it."
             ));
         }
         names.insert(name.clone());
     }
     if !missing.is_empty() {
         return Err(missing.join("\n"));
-    }
-    let slice = schema
-        .slices
-        .first_mut()
-        .ok_or("missing app capability slice")?;
-    for name in &names {
-        let contribution = BundleContribution::AndroidPermission { name: name.clone() };
-        if !slice.contributions.contains(&contribution) {
-            slice.contributions.push(contribution);
-        }
     }
     Ok(names.into_iter().collect())
 }
@@ -653,8 +675,8 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
             continue;
         };
         let linked = match (m.package.as_str(), slice, m.declared.as_str()) {
-            (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP) => ios,
-            (browser::PACKAGE_ID, browser::CORE, browser::OPEN) => {
+            (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP | media::LEVEL)
+            | (browser::PACKAGE_ID, browser::CORE, browser::OPEN) => {
                 matches!(target, "ios" | "macos" | "android")
             }
             (NOTIFICATIONS, "local", SCHEDULE) => matches!(target, "ios" | "macos"),
@@ -681,6 +703,20 @@ pub fn browser_provider(
     )
 }
 
+pub fn recording_schema(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        schema,
+        &[(media::AUDIO, &[media::START, media::STOP, media::LEVEL])],
+        include_bytes!("../../registry/declarations/media.json"),
+    )
+}
+
 /// Verify the declaration before generating a decoder. A stored plan can only
 /// link operations from the selected slice of the installed package.
 fn linked_slice(
@@ -693,6 +729,7 @@ fn linked_slice(
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(declaration);
     let mut selected = BTreeSet::new();
+    let mut streams = BTreeSet::new();
     for row in plan.modules.iter().filter(|m| plan.str(m.package) == id) {
         let Some(&(slice, _)) = allowed
             .iter()
@@ -703,7 +740,18 @@ fn linked_slice(
                 plan.str(row.declared)
             ));
         };
-        if !row.send || row.live || plan.str(row.request) != format!("schema:{slice}:{digest:x}") {
+        let name = plan.str(row.declared);
+        let live = schema
+            .streams
+            .iter()
+            .any(|s| s.slice == slice && s.name == name);
+        if live {
+            streams.insert(name);
+        }
+        if row.send == live
+            || row.live != live
+            || plan.str(row.request) != format!("schema:{slice}:{digest:x}")
+        {
             return Err(format!("Recompile {id} with the installed {slice} schema"));
         }
         selected.insert(slice);
@@ -718,7 +766,7 @@ fn linked_slice(
     if schema.slices.is_empty() {
         return Err(format!("No linked operations in {id}"));
     }
-    schema.streams.clear();
+    schema.streams.retain(|s| streams.contains(s.name.as_str()));
     schema.views.clear();
     Ok(schema)
 }

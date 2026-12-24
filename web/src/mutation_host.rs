@@ -123,8 +123,13 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
     } else {
         "  mounted:sites=>[...r.querySelectorAll('[data-site]')]."
     });
-    runtime.push_str(&crate::routes::select_template(
+    let mount = crate::routes::select_template(
         include_str!("host-dev-mount.js"),
+        "slot-frames",
+        !plan.keyed_fills().is_empty(),
+    );
+    runtime.push_str(&crate::routes::select_template(
+        &mount,
         "component-frames",
         components,
     ));
@@ -264,12 +269,74 @@ pub(super) fn checkpoint(
 pub(super) fn page_request_template(plan: &Plan, writes: bool, managed: bool) -> String {
     // Host-managed pages and writes that can land later need the scheduler.
     let scheduled = managed
+        || !plan.mutation_failures.is_empty()
         || crate::admission::auth::declared(plan)
         || plan
             .mutations
             .iter()
             .any(|m| m.mode == exact_plan::MutationMode::Queue || m.then.is_some());
     request_template(include_str!("mutation.js"), writes, scheduled)
+}
+
+// Each decoded failure is a fresh record. Its identity lets the handler acknowledge
+// that send without overwriting a later answer or cancelling a retry (LLP 1172.013 E11).
+pub(super) fn failure_actions(
+    template: &mut String,
+    preparation: bool,
+    resources: bool,
+) -> Checked<()> {
+    template.patch_all(&[
+        (
+            "if(success&&mutation.then)mutation.due=sample();",
+            "recordReply(mutation,answer.failure);",
+        ),
+        ("result=turn(m.then);", "result=runReply(m);"),
+        (
+            "if(hidden)return verdict='Accepted';",
+            "if(hidden||!r.isConnected)return verdict='Accepted';",
+        ),
+    ])?;
+    // A chain of synchronous failures can keep just one completion outstanding.
+    template.after(
+        "pumping=true;",
+        &format!("let remaining={};", exact_plan_analysis::TIMER_FIRE_LIMIT),
+    )?;
+    template.after("if(!due)break;", "if(--remaining<0)return stopLanding();")?;
+    template.before(
+        "if(mutation.mode==='queue'",
+        "if(mutation.completed?.length>=64)throw Error('completion queue full');",
+    )?;
+    template.patch(
+        "mutation.active.length>=64",
+        "mutation.active.length+(mutation.completed?.length||0)>=64",
+    )?;
+    template.after("m.waiting=[];", "if(m.completed)m.completed=[];")?;
+    if preparation {
+        // A synchronous preparation failure changes status. Wait until the action
+        // has read its snapshot, then prepare every send in statement order.
+        template.patch_all(&[
+            ("function send(", "function prepareSend("),
+            (
+                "/*mode.body*/",
+                "try{/*mode.body*/for(const args of sends)prepareSend(...args);}finally{sends.length=0;}",
+            ),
+            ("head.request=requestFor(source,args);", ""),
+            ("mutation.active.push(head);", "startSend(mutation,head);"),
+            (
+                "head.request=requestFor(head.source,head.args);m.active.push(head);",
+                "startSend(m,head);",
+            ),
+            ("if(m.active.some(e=>!e.capability))m.failure=null;", ""),
+        ])?;
+    }
+    let script =
+        crate::routes::select_template(include_str!("mutation-failures.js"), "refresh", resources);
+    template.push_script(&crate::routes::select_template(
+        &script,
+        "preparation",
+        preparation,
+    ));
+    Ok(())
 }
 
 pub(super) fn request_template(source: &str, writes: bool, scheduled: bool) -> String {
@@ -523,6 +590,9 @@ pub(super) fn route_turn(
         ("gates();", "routeGates();")
     };
     let commit = crate::routes::commit_body(plan, true);
+    if plan.facts.route_options.slide {
+        runtime.before("const saved=snapshot();", "slideFlush();")?;
+    }
     let blur = plan.facts.route_blur.get();
     let paint = pick(blur, "function routePaint(){patch(r,prepared);}");
     runtime.patch(prepare_hook, gates)?;
@@ -606,6 +676,69 @@ pub(super) fn draft(runtime: &str) -> Checked<String> {
         "restore(edits);",
     )?;
     Ok(runtime)
+}
+
+/// Remove what this page never reads from its turn, or count the work of a development turn.
+pub(super) fn trim(
+    plan: &Plan,
+    runtime: String,
+    development: bool,
+    local: bool,
+) -> Checked<String> {
+    let numeric = plan.fetches.iter().any(|f| {
+        plan.sources[f.source.0 as usize]
+            .params
+            .iter()
+            .any(|p| plan.type_(plan.source_params[p.0 as usize].ty).kind == TypeKind::Number)
+    });
+    let strip_finite = !(crate::resource::guarded(plan, None) && numeric);
+    let runtime = if !development && local && plan.resources.is_empty() && plan.mutations.is_empty()
+    {
+        runtime
+            .replace(",forced=new Set()", "")
+            .replace("forced=new Set();", "")
+            .replace("forced.clear();", "")
+    } else {
+        runtime
+    };
+    if development {
+        let runtime = crate::turn_work::instrument(runtime)?;
+        Ok(if strip_finite {
+            replace_many(&runtime, &[("args.forEach(finite);", "")], false).unwrap_or(runtime)
+        } else {
+            runtime
+        })
+    } else {
+        // Retire entries now to keep release scans O(live) (LLP 1247.002 D1).
+        const RELEASE_PAIRS: &[(&str, &str)] = &[
+            (",capabilities=[],work=[],cancelled=[],deliveries=[]", ""),
+            ("capabilities.push(capability);", ""),
+            ("cancelled.push(entry.capability.ticket);", ""),
+            ("work.push({ticket,forced,method:request.method,url:request.url,body:request.body,headers:request.headers});", ""),
+            ("function complete(capability,reply){const result=deliver(capability,reply);deliveries.push({ticket:capability.ticket,kind:reply.kind||'Response',verdict:result});return result;}", "const complete=deliver;"),
+            ("deliveries.push({ticket:capability.ticket,kind:reply.kind||'Response',verdict:result});", ""),
+            ("function complete(capability,reply){const result=deliver(capability,reply);return result;}", "const complete=deliver;"),
+            ("defer=false,", ""),
+            ("defer?'Accepted':", ""),
+            ("hidden||defer||pumping", "hidden||pumping"),
+            (
+                "for(const entry of book.values())if(entry.status==='Pending'&&!wanted.includes(entry)){entry.status='Cancelled';",
+                "for(const entry of book.values())if(entry.status==='Pending'&&!wanted.includes(entry)){book.delete(entry.capability);",
+            ),
+            ("entry.status='Consumed';", "book.delete(capability);"),
+            (
+                "for(const entry of book.values())if(entry.status==='Pending'){entry.status='OwnerGone';",
+                "for(const entry of book.values())if(entry.status==='Pending'){book.delete(entry.capability);",
+            ),
+            ("args.forEach(finite);", ""),
+        ];
+        Ok(replace_many(
+            &runtime,
+            &RELEASE_PAIRS[..RELEASE_PAIRS.len() - usize::from(!strip_finite)],
+            false,
+        )
+        .unwrap_or(runtime))
+    }
 }
 
 /// Match only the original source. At the same position a complete hook wins over its prefix.

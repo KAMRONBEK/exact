@@ -1,8 +1,6 @@
-//! Records built in expressions (LLP 1035.005.000 D3, LLP 1249 D2):
-//! `Shape(field=expr, …)` names every field of a declared shape once, none
-//! defaulted, and postfix `base with { field: expr, … }` copies `base` with
-//! the named fields replaced. Lowering reads the same arguments
-//! (`contract-lower`'s `record` / `compile_record_update`).
+//! Record constructors and updates (LLP 1249 D2). After normalization fills
+//! declared defaults, a constructor must supply each field exactly once.
+//! A postfix update copies the fields it leaves out from its base.
 
 use super::{checks, err, infer, Scope, Shapes, Ty, TypeError};
 use contract_syntax::{Expr, Span};
@@ -97,6 +95,21 @@ pub const COMPILER_RECORDS: &[&str] = &[
 pub fn is_record_call(name: &str, shapes: &Shapes) -> bool {
     (shapes.declared.contains(name) || COMPILER_RECORDS.contains(&name))
         && !shapes.fns.contains_key(name)
+}
+
+/// Whether this call resolves to the constructor in its lexical scope. A
+/// binding of the name takes a call without arguments, and a positional call
+/// beside a compiler record.
+pub fn builds_record(
+    name: &str,
+    args: &[Expr],
+    span: Span,
+    scope: &Scope,
+    shapes: &Shapes,
+) -> bool {
+    is_record_call(name, shapes)
+        && (!args.is_empty() && constructs(name, args, shapes)
+            || scope.call_binding(name, span, shapes).is_none())
 }
 
 /// Declared shapes own their names. Compiler records require named fields,
@@ -256,7 +269,7 @@ pub(crate) fn infer_fields(
                 format!("`{shape}(…)` is missing {fields}. For unknown values, add `{args}=none`.")
             } else if matches!(mode, Fields::Record) {
                 format!(
-                    "`{shape}(…)` names every field, and {} {} missing: a field is never defaulted; `base with {{ field: value }}` copies the rest from `base`",
+                    "{} {} missing from `{shape}(…)`. Supply fields with no declared default or use `base with {{ field: value }}` to copy the rest from `base`",
                     fields,
                     if missing.len() == 1 { "is" } else { "are" }
                 )
@@ -403,8 +416,8 @@ pub(crate) fn nominal(e: &mut TypeError, shapes: &Shapes, file: &contract_syntax
             .map(|s| s.span.source_id == e.span.source_id)
     };
     let edit = match (here(a), here(b)) {
-        (Some(false), Some(true)) => format!("write `{a}` for `{b}`, naming `{a}` in the `use` of the file that declares it, and delete `shape {b}`"),
-        (Some(true), Some(false)) => format!("write `{b}` for `{a}`, naming `{b}` in the `use` of the file that declares it, and delete `shape {a}`"),
+        (Some(false), Some(true)) => format!("write `{a}` for `{b}`, naming `{a}` in the `use` of the file that declares it, and delete `type {b}`"),
+        (Some(true), Some(false)) => format!("write `{b}` for `{a}`, naming `{b}` in the `use` of the file that declares it, and delete `type {a}`"),
         _ => "declare it once, in a file both use, and `use` it in the other".to_string(),
     };
     e.message.push_str(&format!(

@@ -124,7 +124,7 @@ impl TxDoc {
 /// Whether `plan` qualifies for single-session transactional route-template splitting.
 ///
 /// Refuses plans with guards, redirects, tabbed/split/windowed/drawn/visit-state routers,
-/// or any non-link action (button, timer, `mutation.then`, module event, tool, sequence)
+/// or any non-link action (button, timer, mutation handler, module event, tool, sequence)
 /// that writes the router slot or invokes a router navigation verb, guaranteeing that every
 /// route transition enters exclusively through the async-aware `<a href>` or History handler.
 pub(crate) fn check_eligible(
@@ -175,7 +175,7 @@ pub(crate) fn check_eligible(
         }
     }
     actions.extend(plan.timers.iter().map(|t| t.action));
-    actions.extend(plan.mutations.iter().filter_map(|m| m.then));
+    actions.extend(plan.mutation_actions());
     actions.extend(plan.module_events.iter().map(|e| e.action));
     actions.extend(plan.tools.iter().map(|t| t.action));
     actions.extend(plan.sequences.iter().filter_map(|s| s.ended));
@@ -489,12 +489,13 @@ fn split_tx(
                 )
             });
             let materials = crate::projection::props::install_materials(&selected_plan);
+            let login = crate::control::submit::split_guard(&selected_plan);
             let tab_install = tabs
                 .script
                 .and(all_tabs.script)
                 .map(tab_keys::idempotent_inline_install)
                 .unwrap_or_default();
-            Ok(format!("(()=>{{{css_install}{materials}{tab_install}{tables}{row_tables}{helpers}{derives}{val_install}{mut_install}{view_code}return ()=>({view_expr});}})()"))
+            Ok(format!("(()=>{{{css_install}{materials}{tab_install}{login}{tables}{row_tables}{helpers}{derives}{val_install}{mut_install}{view_code}return ()=>({view_expr});}})()"))
         })();
         census.css_sheet = std::mem::take(&mut local.css_sheet);
         unshown.retain(|node| !regions::emitted_node(&selected_plan, node));

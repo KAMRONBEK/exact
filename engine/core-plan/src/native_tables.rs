@@ -122,6 +122,11 @@ pub fn plan_uses_window_links(plan: &Plan) -> bool {
     window_links(plan, true)
 }
 
+/// Android sends a press, so Core resolves the window target before root navigation.
+pub fn plan_uses_android_window_links(plan: &Plan) -> bool {
+    window_links(plan, false)
+}
+
 /// Whether a tap on a UIKit link can request a scene. Contract admits `navigate` only on
 /// the navigation root. Core gives that handler every followed link before the link's target,
 /// also in a shared component, whose declaration has no parent chain back to the root.
@@ -130,7 +135,7 @@ pub fn plan_uses_scene_links(plan: &Plan) -> bool {
         && window_links(plan, false)
 }
 
-// Only internal links send Navigate to Core. A computed href or target can
+// Only internal links open app windows. A computed href or target can
 // start opening windows after launch, so only rule out known literals here.
 fn window_links(plan: &Plan, appkit: bool) -> bool {
     plan.nodes.iter().any(|node| {
@@ -236,6 +241,10 @@ pub fn bound_vector_metrics(plan: &Plan) -> bool {
     })
 }
 
+pub fn uses_field_length(plan: &Plan) -> bool {
+    node_has(plan, NodeType::TextInput, PropId::Maxlength)
+}
+
 pub fn node_has(plan: &Plan, kind: NodeType, prop: PropId) -> bool {
     plan.nodes.iter().any(|n| {
         n.node_type == kind as u8
@@ -268,9 +277,12 @@ pub fn invocation_scope(
 
 #[cfg(exact_invokers)]
 pub fn uses_invokers(plan: &Plan) -> bool {
-    plan.bindings
-        .iter()
-        .any(|b| b.is_prop(PropId::Commandfor) || b.is_prop(PropId::Popovertarget))
+    plan.bindings.iter().any(|b| {
+        b.is_prop(PropId::Commandfor)
+            || b.is_prop(PropId::Popovertarget)
+            || (cfg!(any(not(exact_core_product), exact_interest))
+                && b.is_prop(PropId::Interestfor))
+    })
 }
 
 /// Single source of truth for UIKit popover presentation semantics (`P11`), shared
@@ -999,6 +1011,73 @@ pub(crate) fn desktop_media(plan: &Plan, n: &NodesRow, tables: &NativeTables) ->
         })
 }
 
+/// A carried column alone cannot configure the native player (LLP 1258.003 D4).
+#[cfg(not(exact_core_product))]
+pub(crate) fn check_video(
+    plan: &Plan,
+    node: NodesId,
+    host: crate::AdmissionHost,
+    admission: &mut crate::Admission,
+    site: &mut impl FnMut(crate::AdmissionSite, &str),
+) {
+    use crate::AdmissionHost::{AndroidCanvas, AppKit, UIKit};
+    use PropId::*;
+    if !matches!(host, UIKit | AppKit | AndroidCanvas) {
+        return;
+    }
+    for id in plan.node(node).bindings.iter() {
+        let b = plan.binding(id);
+        if b.kind != BindingKind::Prop {
+            continue;
+        }
+        match PropId::from_wire(b.id) {
+            Some(Disablepictureinpicture)
+                if matches!(host, UIKit | AppKit)
+                    && crate::literal_value(plan, &b) == Some(exact_plan::Value::Bool(true)) =>
+            {
+                continue;
+            }
+            Some(
+                Poster
+                | Preload
+                | Crossorigin
+                | Controlslist
+                | Disableremoteplayback
+                | Disablepictureinpicture
+                | PreservesPitch
+                | PlaybackVisibilityThreshold
+                | PreferredPeakBitRate
+                | PreferredForwardBufferDuration
+                | AutomaticallyWaitsToMinimizeStalling
+                | RequiresLinearPlayback
+                | ShowsTimecodes
+                | AllowsVideoFrameAnalysis
+                | ExitsFullScreenWhenPlaybackEnds
+                | CanStartPictureInPictureAutomaticallyFromInline
+                | PreventsDisplaySleepDuringVideoPlayback,
+            ) => {
+                let key = crate::ordinal("video", crate::catalog::PROPS, b.id);
+                site(crate::AdmissionSite::NodeBinding(node, id), &key);
+                admission.count(key, 1, false);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Target checks and prebuilt hosts explain the same player restriction.
+#[cfg(not(exact_core_product))]
+pub fn video_repair(key: &str, host: &str) -> Option<alloc::string::String> {
+    let name = key.strip_prefix("video.")?;
+    Some(
+        if name == "disablepictureinpicture" && matches!(host, "ios" | "macos") {
+            "Remove `disablepictureinpicture` or set it to `true`. The player always disables picture in picture.".into()
+        } else {
+            alloc::format!("Remove `{name}` from the video.")
+        },
+    )
+}
+
 pub fn requests_playback_controls(plan: &Plan, binding: &BindingsRow) -> bool {
     binding.is_prop(crate::vocab::PropId::Controls)
         && crate::literal_value(plan, binding) != Some(exact_plan::Value::Bool(false))
@@ -1024,16 +1103,41 @@ pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
 
 /// A rectangular workspace page (LLP 1115.002). A scroll keeps the button-list
 /// projection. A table has a fixed header and one keyed row template.
-#[cfg(any(not(exact_core_product), exact_mac_table))]
-pub fn workspace_columns(
+#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
+#[derive(Default)]
+pub struct WorkspaceTable {
+    pub columns: alloc::vec::Vec<alloc::string::String>,
+    button: Option<NodesId>,
+}
+
+#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
+impl WorkspaceTable {
+    pub fn unsupported_type_select(&self, p: &Plan, enabled: bool) -> Option<NodesId> {
+        p.nodes.iter().enumerate().find_map(|(i, node)| {
+            let id = NodesId(i as u32);
+            ((!enabled || Some(id) != self.button)
+                && node_bindings(p, &node).any(|b| b.is_prop(PropId::TypeSelect)))
+            .then_some(id)
+        })
+    }
+
+    pub fn unsupported_double_click(&self, p: &Plan, enabled: bool) -> Option<NodesId> {
+        listeners(p, EventKind::Dblclick)
+            .find(|(id, _)| !enabled || Some(*id) != self.button)
+            .map(|(id, _)| id)
+    }
+}
+
+#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
+pub fn workspace_table(
     p: &Plan,
     table: NodesId,
-) -> Result<alloc::vec::Vec<alloc::string::String>, (NodesId, &'static str)> {
+) -> Result<WorkspaceTable, (NodesId, &'static str)> {
     use crate::sites::{enclosing_row, literal_text};
     use alloc::vec::Vec;
     let root = p.node(table);
     if root.node_type == NodeType::ScrollView as u8 {
-        return Ok(Vec::new());
+        return Ok(WorkspaceTable::default());
     }
     let tag = |id| literal_text(p, &p.node(id), PropId::SemanticTag);
     let mut children = alloc::vec![Vec::new(); p.nodes.len()];
@@ -1091,7 +1195,8 @@ pub fn workspace_columns(
     if headers.is_empty() || cells.len() != headers.len() {
         return Err((row, "give each header one matching body cell"));
     }
-    let buttons = |cell| {
+    let mut button = None;
+    let mut buttons = |cell, body| {
         let mut count = 0;
         let mut pending = children(cell).to_vec();
         while let Some(child) = pending.pop() {
@@ -1099,6 +1204,13 @@ pub fn workspace_columns(
             if crate::has_press_action(p, &node) {
                 if node.parent != Some(cell) || !crate::sites::press_handler(p, &node) {
                     return Err((child, "put each button directly inside its cell"));
+                }
+                if body
+                    && (crate::sites::button(p, &node)
+                        || node.node_type == NodeType::Pressable as u8
+                            && !node_bindings(p, &node).any(|b| b.is_prop(PropId::Href)))
+                {
+                    button = Some(child);
                 }
                 count += 1;
             }
@@ -1124,15 +1236,18 @@ pub fn workspace_columns(
             .filter(|s| !s.trim().is_empty() && !s.contains(char::is_control) && !ids.contains(s))
             .ok_or((th, "give each th a distinct, nonempty literal id"))?;
         ids.push(name);
-        if buttons(th)? > 1 {
+        if buttons(th, false)? > 1 {
             return Err((th, "give a sortable th a single button"));
         }
-        actions += buttons(td)?;
+        actions += buttons(td, true)?;
     }
     if actions != 1 {
         return Err((row, "put one selection button in a body cell"));
     }
-    Ok(ids.into_iter().map(alloc::string::String::from).collect())
+    Ok(WorkspaceTable {
+        columns: ids.into_iter().map(alloc::string::String::from).collect(),
+        button,
+    })
 }
 
 /// Two specified values among width, height and ratio determine the image box.

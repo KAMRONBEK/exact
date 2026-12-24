@@ -226,6 +226,12 @@ impl Interim {
                 }
             }
             Record::Open(url) => Answered::Opened(said!(self, Op::Open(url), Said::Opened)),
+            Record::OpenLive(_) => {
+                return Err(explained(
+                    ids::SESSION_REFUSED,
+                    "Use `exact open ios / --live` for device time.",
+                ))
+            }
             Record::State(read) => Answered::State(said!(self, Op::State(read), Said::State)),
             Record::Texts(id) if id.is_empty() => Answered::Texts(
                 said!(self, Op::Screen, Said::Screen)
@@ -364,6 +370,12 @@ impl Interim {
                 property,
                 value,
             } => self.styled(&test_id, &property, &value, None, None)?.0,
+            Record::Screenshot { .. } | Record::Enter(_) | Record::Has(_) => {
+                return Err(explained(
+                    ids::SESSION_REFUSED,
+                    "Run screenshot, tree and Enter browser steps with `exact test web`",
+                ))
+            }
             Record::Revisions => Answered::Revisions,
             Record::ReplayDrafts => {
                 return Err(explained(

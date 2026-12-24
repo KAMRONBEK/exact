@@ -551,6 +551,11 @@ fn css_wide(raw: &str, also: &[&str]) -> bool {
             .any(|kw| raw.eq_ignore_ascii_case(kw))
 }
 
+/// A written family reset keeps the parent’s face across a native control boundary.
+pub fn inherits_family(b: &BindingsRow, raw: &str) -> bool {
+    b.written && css_wide(raw.trim(), &[])
+}
+
 /// Leave functions such as `light-dark(…)` intact when splitting shadow layers and tokens.
 fn split_top<'a>(raw: &'a str, sep: impl Fn(char) -> bool + 'a) -> impl Iterator<Item = &'a str> {
     let mut depth = 0usize;
@@ -800,6 +805,9 @@ fn parse_scalar(
                 .then_some(n as u16)
         } else {
             let raw = value.as_str()?;
+            if inherits_family(b, raw) {
+                return Some(Set(StyleValue::Auto));
+            }
             if css_wide(raw.trim(), &["initial", "revert", "revert-layer"]) {
                 return Some(Clear);
             }
@@ -823,10 +831,8 @@ pub fn bind_painted_style(
     at: Option<Mounted<'_>>,
 ) -> Option<Binding> {
     let property = crate::rule_of(b, None)?.style()?;
-    let is_border =
-        property.border_width_side().is_some() || property.border_style_side().is_some();
     let dimension = at.is_some_and(|at| crate::native_tables::tracks_dimension(p, b, at));
-    let tracked = (is_border || dimension).then_some((b.id, dimension));
+    let tracked = (property.paints_edge() || dimension).then_some((b.id, dimension));
     if let Some(table) =
         alternatives::<{ GUARD_CALLS | DISPLAY_TOGGLE | OPTIONAL_DISPLAY }>(p, b, parse)
     {

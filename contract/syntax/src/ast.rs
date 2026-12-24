@@ -515,9 +515,10 @@ pub struct Component {
     /// unless a nearer component's section provides it too. A bare name is
     /// `name = name`; the span is the name's.
     pub provides: Vec<Binding>,
-    /// Whether the component declares `slot`: the nodes indented under a use
-    /// of it fill its `children` node (LLP 1017 P4b).
+    /// Whether the component accepts any slot content.
     pub slot: bool,
+    /// Whether `slot` declares unnamed children, with or without bindings (LLP 1017 P4b).
+    pub unnamed_slot: bool,
     /// Bindings for matching injects in the caller's default fill only.
     pub exposes: Vec<Binding>,
     /// `state` declarations.
@@ -646,6 +647,8 @@ pub struct ResourceDecl {
     pub keep: bool,
     /// `when cond` (LLP 1161.002): asked only while `cond` holds.
     pub gate: Option<Expr>,
+    /// Normalizing `is Idle` erases the resource name before placement is known.
+    pub tests_idle: bool,
     /// Where.
     pub span: Span,
 }
@@ -1173,6 +1176,15 @@ pub enum Node {
 }
 
 impl Node {
+    /// A singleton keyed region has no author-visible row variable. Expansion
+    /// can append a fresh suffix to the binder when it renames a child's view.
+    pub(crate) const USE_BINDER: &str = "@componentKey";
+
+    /// Whether this region gives one component call an explicit identity.
+    pub fn is_keyed_use(&self) -> bool {
+        matches!(self, Self::Each { var, .. } if var.starts_with(Self::USE_BINDER))
+    }
+
     /// Where.
     pub fn span(&self) -> Span {
         match self {

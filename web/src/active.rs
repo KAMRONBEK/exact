@@ -222,6 +222,29 @@ pub(crate) fn form(plan: &Plan) -> bool {
     })
 }
 
+/// Whether a page that nothing else makes live has an action beyond the small script, such as one
+/// that takes several values or those of an event, writes in a branch or changes a list. The page
+/// then runs each action as a turn, like the pages with regions.
+pub(crate) fn refuses_action(plan: &Plan) -> bool {
+    use TypeKind::{Bool, Number, String};
+    *plan.facts.refused_action.get_or_init(|| {
+        if plan.router.is_some()
+            || crate::resource::independent_live(plan)
+            || crate::height_drag::selected(plan).is_some()
+        {
+            return false;
+        }
+        let mut probe = Active::default();
+        // A scalar that does not start from a constant is refused for itself, not for its actions.
+        for (id, slot) in plan.slots.iter().enumerate() {
+            if matches!(plan.type_(slot.ty).kind, Number | String | Bool) {
+                probe.slots.insert(id as u32, Expr::Unit);
+            }
+        }
+        crate::regions::emitted_handlers(plan).any(|id| probe.handler(plan, id).is_err())
+    })
+}
+
 fn record_binding(plan: &Plan, node: u32, prop: PropId, census: &mut crate::census::Census) {
     for id in plan.node(NodesId(node)).bindings.iter() {
         let binding = plan.binding(id);
@@ -535,7 +558,12 @@ impl Active {
             }
         }
         let mut helpers = crate::expr::Helpers::default();
-        let mut js = "const r=document.currentScript.parentElement;".to_string();
+        let mut js = match &census.fragment {
+            Some(id) if crate::control::submit::needed(plan) => {
+                format!("const r={};", crate::embed_build::fragment_root(id))
+            }
+            _ => "const r=document.currentScript.parentElement;".to_string(),
+        };
         let mut buttons = self
             .handlers
             .iter()
@@ -1272,12 +1300,7 @@ pub(crate) fn extend_async_inputs(plan: &Plan, codes: &mut Vec<Code>) {
     for r in &plan.resources {
         codes.extend(resource_inputs(plan, r));
     }
-    codes.extend(
-        plan.mutations
-            .iter()
-            .filter_map(|m| m.then)
-            .map(|id| plan.action(id).body),
-    );
+    codes.extend(plan.mutation_actions().map(|id| plan.action(id).body));
     codes.extend(plan.all_timer_codes());
 }
 
@@ -1314,6 +1337,9 @@ pub(crate) fn writable<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
     plan.facts.writable.get_or_init(|| {
         let mut bodies = handler_roots(plan, |_| true);
         bodies.extend(plan.facts.replies.actions().map(|id| plan.action(id).body));
+        if !plan.mutation_failures.is_empty() {
+            bodies.extend(plan.mutation_actions().map(|id| plan.action(id).body));
+        }
         stores(plan, bodies, false)
     })
 }
@@ -1327,7 +1353,10 @@ pub(crate) fn stores(plan: &Plan, bodies: Vec<Code>, mutations: bool) -> BTreeSe
             } else if mutations && i.op == Opcode::Send {
                 let row = &plan.mutations[i.args[0] as usize];
                 slots.insert(row.slot.0);
-                pending.extend(row.then.map(|id| plan.action(id).body));
+                pending.extend(
+                    plan.mutation_arms(i.args[0] as usize)
+                        .map(|id| plan.action(id).body),
+                );
             }
         }
     });
@@ -1395,12 +1424,31 @@ pub(crate) fn focus_placement(plan: &Plan) -> bool {
     if plan.regions.is_empty() || !can_hold_focus(plan) {
         return false;
     }
-    let inputs = plan
-        .regions
+    let mut changes = false;
+    view_inputs(plan, placement(plan), false, |op, id| match op {
+        Opcode::LoadSlot => changes |= !crate::bindings::fixed_slot(plan, id),
+        op => changes |= reads_request_state(op),
+    });
+    changes
+}
+
+pub(crate) fn placement(plan: &Plan) -> Vec<Code> {
+    plan.regions
         .iter()
         .filter(|r| crate::regions::included(plan, r.parent, r.arm))
         .flat_map(|r| [r.subject, r.key])
-        .collect();
+        .collect()
+}
+
+pub(crate) fn view_inputs(
+    plan: &Plan,
+    inputs: Vec<Code>,
+    initializers: bool,
+    mut read: impl FnMut(Opcode, u32),
+) {
+    if inputs.is_empty() {
+        return;
+    }
     // A shared component's prop reads the corresponding argument at each call.
     let mut args = BTreeMap::<_, Vec<_>>::new();
     for site in &plan.component_uses {
@@ -1411,18 +1459,19 @@ pub(crate) fn focus_placement(plan: &Plan) -> bool {
             }
         }
     }
-    let mut changes = false;
     visit(plan, inputs, |ops, pending| {
         for op in ops {
             let id = op.args[0] as u32;
             match op.op {
                 Opcode::LoadDerive => pending.extend(args.remove(&id).unwrap_or_default()),
-                Opcode::LoadSlot => changes |= !crate::bindings::fixed_slot(plan, id),
-                op => changes |= reads_request_state(op),
+                Opcode::LoadSlot if initializers => {
+                    read(op.op, id);
+                    pending.push(plan.slots[id as usize].init);
+                }
+                op => read(op, id),
             }
         }
     });
-    changes
 }
 
 // A static document settles its own route. Live navigation has a separate runtime.

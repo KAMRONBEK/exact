@@ -252,7 +252,10 @@ fn resolve_packages(
             provider.sources.push(app.join("AudioInput.swift"));
         }
         let module = codegen::pascal_slug(&schema.package_id);
-        let provider_type = codegen::swift_provider(&module);
+        let mut provider_type = codegen::swift_provider(&module);
+        if schema.package_id == local::media::PACKAGE_ID && !schema.streams.is_empty() {
+            provider_type.insert_str(0, "Metered");
+        }
         if let Some(first) = seen.insert(module.clone(), id) {
             return Err(format!("Swift target {module} belongs to both {first} and {id}").into());
         }
@@ -368,7 +371,12 @@ fn resolve_packages(
     result
         .routes
         .retain(|scheme, _| !result.callbacks.contains(scheme));
-    result.receipt = local::release(app, plan, target)?;
+    if let Some(record) = local::release_record(app, plan, target)? {
+        if record.background_audio {
+            result.background_modes.insert("audio".into());
+        }
+        result.receipt = Some(serde_json::to_vec_pretty(&record).map_err(|e| e.to_string())?);
+    }
     Ok(result)
 }
 

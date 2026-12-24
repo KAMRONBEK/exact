@@ -43,6 +43,22 @@ fn a_select_alone_needs_intrinsic_sizing_without_a_javascript_carrier() {
 }
 
 #[test]
+fn standalone_archives_admit_changing_options_only_when_the_menu_links_them() {
+    for (options, live) in [
+        ("option \"Dark\"", false),
+        ("for id in [\"dark\"] key=id:\n        option id", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    select aria-label=\"Theme\":\n      {options}\n"
+        ))
+        .unwrap();
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap();
+        let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", "rust-native", "session");
+        assert_eq!(args.iter().any(|a| a.contains("exact_live_options")), live);
+    }
+}
+
+#[test]
 fn a_switch_alone_selects_native_measurement() {
     let plan = contract::compile(
         "component App:\n  view:\n    input type=\"checkbox\" switch aria-label=\"On\"\n",
@@ -70,8 +86,9 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         }
     }
     let mut directories = std::collections::BTreeSet::new();
-    for mask in 1..2048 {
+    for mask in 1..4096 {
         let selected = SessionArchive {
+            field_defaults: mask & 2048 != 0,
             app_http: mask & 1024 != 0,
             bundle_version: mask & 128 != 0,
             development: mask & 256 != 0,
@@ -79,6 +96,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             gestures: mask & 1 != 0,
             ibex_carrier: mask & 2 != 0,
             select_control: mask & 4 != 0,
+            live_options: false,
             switch_control: mask & 32 != 0,
             grouped_rows: mask & 64 != 0,
             key_routes: mask & 16 != 0,
@@ -112,6 +130,10 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             .unwrap();
         assert_eq!(flags.contains("exact_app_http"), selected.app_http);
         assert!(flags.contains("exact_literal_timers"), "{flags}");
+        assert_eq!(
+            flags.contains("exact_no_field_defaults"),
+            !selected.field_defaults
+        );
         for flag in [
             "exact_vectors",
             "exact_typography",
@@ -232,6 +254,7 @@ fn resident_rust_flags_match_the_uikit_host() {
                 development && kind.draws()
             );
             assert_eq!(flags.contains("'exact_switch_control'"), !kind.draws());
+            assert_eq!(flags.contains("'exact_live_options'"), !kind.draws());
             assert_eq!(flags.contains("'exact_grouped_rows'"), !kind.draws());
             assert_eq!(
                 flags.contains("'exact_select_control'"),

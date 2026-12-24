@@ -1,3 +1,4 @@
+use super::typed_tests::{check_missing_design_on_edit, check_missing_input};
 use super::*;
 use exact_apple_tool::build;
 
@@ -537,55 +538,6 @@ fn assert_test_device_reaped(id: &str, app: &Path, dead: &str) {
     assert!(!has(&devices(), &live), "close deletes the test device");
 }
 
-fn check_missing_design(message: &str, root: &Path) {
-    assert!(
-        message.contains("captured compiler input design/ink.forma:"),
-        "{message}"
-    );
-    assert!(
-        message.contains("restore it or close and reopen the iOS host"),
-        "{message}"
-    );
-    assert!(!message.contains(root.to_str().unwrap()), "{message}");
-}
-
-// Reuse the refused app. An edit with one unreadable input must name that input.
-fn check_missing_design_on_edit(app: &Path) {
-    let source = app.join("app.contract");
-    let design = app.join("design/ink.forma");
-    fs::create_dir_all(design.parent().unwrap()).unwrap();
-    let before = "component App\n  view\n    column testId=\"sample\" row-gap=8\n      text \"First\" color=\"fixture.ink\"\n      text \"Second\"\n";
-    fs::write(&source, before).unwrap();
-    fs::write(
-        app.join("app.json"),
-        r#"{"app":{"id":"com.example.typed-prepare","name":"Typed prepare"},"forma":"design/ink.forma"}"#,
-    )
-    .unwrap();
-    fs::write(
-        &design,
-        "forma fixture\n\ntheme\n  fixture.ink = #1d4ed8  scheme=fixed\n",
-    )
-    .unwrap();
-
-    let record = Record::SetStyle {
-        test_id: "sample".into(),
-        property: "row-gap".into(),
-        value: "16".into(),
-    };
-    let prepare = || edit::prepare_style(&source, &record, None, None, None);
-    assert!(prepare().unwrap().after.contains("row-gap=16"));
-    fs::remove_file(&design).unwrap();
-    for directory in [false, true] {
-        if directory {
-            fs::create_dir(&design).unwrap();
-        }
-        let error = prepare().expect_err("captured input must refuse the edit");
-        assert_eq!(error.id, "session.refused");
-        check_missing_design(&error.message, app);
-        assert_eq!(fs::read_to_string(&source).unwrap(), before);
-    }
-}
-
 #[test]
 fn style_preparation_accepts_held_design_and_the_import_spelling_it_reads() {
     let scratch = caltrain::Scratch::at(
@@ -704,40 +656,67 @@ fn replacement_compile_refusal_leaves_no_output() {
         None,
     )
     .unwrap();
-    let candidate = || {
-        edit::replace_publication(
+    let refusal = |text: &str| {
+        let result = edit::replace_publication(
             &active,
             "edit-a",
             &replacement,
             &source,
-            Some(&prepared.after),
+            Some(text),
             None,
             None,
         )
+        .err()
+        .expect("invalid edit");
+        assert!(!replacement.exists(), "a refused edit left its output");
+        assert_eq!(fs::read_to_string(&source).unwrap(), prepared.before);
+        assert_eq!(
+            fs::read(active_root.join("product.json")).unwrap(),
+            published
+        );
+        result
     };
     let original = fs::read(&design).unwrap();
     fs::remove_file(&design).unwrap();
-    let result = candidate().err().expect("missing design");
-    assert!(!replacement.exists(), "a refused compile left its output");
-    check_missing_design(&result, &scratch.0);
-    assert_eq!(fs::read_to_string(&source).unwrap(), prepared.before);
-    assert_eq!(
-        fs::read(active_root.join("product.json")).unwrap(),
-        published
-    );
+    check_missing_input(&refusal(&prepared.after), &scratch.0, "design/ink.forma");
     assert!(matches!(
         fs::File::open(&active_root).unwrap().try_lock(),
         Err(fs::TryLockError::WouldBlock)
     ));
     fs::write(&design, original).unwrap();
-    fs::remove_file(capture.join("app.json")).unwrap();
-    let result = candidate().err().expect("missing manifest");
-    assert!(!replacement.exists(), "a refused replay left its output");
-    assert!(result.contains("app.json"), "{result}");
-    assert_eq!(
-        fs::read(active_root.join("product.json")).unwrap(),
-        published
+    let missing = format!(
+        "data names: string[] from \"./names.json\"\ndata tags: string[] from \"./tags.json\"\n{}",
+        prepared.after
     );
+    check_missing_input(&refusal(&missing), &scratch.0, "names.json");
+    let member = prepared
+        .after
+        .replace("  view", "  members \"./b.contract\"\n  view");
+    let pair = member.replace("component App", "component App\n  members \"./a.contract\"");
+    check_missing_input(&refusal(&pair), &scratch.0, "a.contract");
+    let imports = format!("use Card from \"./card.contract\"\n{member}");
+    check_missing_input(&refusal(&imports), &scratch.0, "card.contract");
+    let outside = refusal(&imports.replace("./b.contract", "../b.contract"));
+    assert!(
+        outside.contains("card.contract") && outside.contains("../b.contract"),
+        "{outside}"
+    );
+    for input in ["names.json", "tags.json"] {
+        let outside = refusal(&missing.replace(&format!("./{input}"), &format!("../{input}")));
+        assert!(
+            outside.contains("names.json") && outside.contains("tags.json"),
+            "{outside}"
+        );
+    }
+    let mixed = refusal(&missing.replace("tags.json", "tags.csv"));
+    assert!(
+        mixed.contains("[data-unreadable]") && mixed.contains("[data-unsupported-format]"),
+        "{mixed}"
+    );
+
+    fs::remove_file(capture.join("app.json")).unwrap();
+    let result = refusal(&prepared.after);
+    assert!(result.contains("app.json"), "{result}");
 }
 
 #[test]
@@ -878,6 +857,69 @@ fn seeded_frame_refusal_is_not_an_open_success() {
         stderr,
         "seed refused: ignores-open-frame-refusal :: open without a frame"
     );
+}
+
+#[test]
+#[ignore = "uses the simulator's monotonic clock and UIKit scroll reports"]
+fn live_ios_open_times_scroll_reports_and_wakes_without_clock_input() {
+    use exact_session_host::{ScrollMotion, StagedStyle, Through};
+    let scratch = caltrain::Scratch::new();
+    let app = scratch.0.join("app");
+    fs::create_dir_all(&app).unwrap();
+    fixture_manifest(&app, "Live pager", "live-pager");
+    fs::write(
+        app.join("app.contract"),
+        include_str!("../../../apple/development/tests/live.contract"),
+    )
+    .unwrap();
+    let mut host = scratch.launch_from("live-pager", &app).unwrap();
+    let bad = host.send(Record::OpenLive("/bad".into()));
+    assert!(
+        matches!(bad.result, Ok(Answered::Opened(Err(_)))),
+        "{bad:?}"
+    );
+    assert!(host.send(Record::Open("/".into())).result.is_err());
+    assert!(matches!(
+        host.send(Record::Relaunch).result,
+        Ok(Answered::Relaunched)
+    ));
+    let answer = host.send(Record::OpenLive("/".into()));
+    assert!(
+        matches!(answer.result, Ok(Answered::Opened(Ok(_)))),
+        "{answer:?}"
+    );
+    let read = |host: &mut Ios, id: &str| {
+        let reply = host.send(Record::Texts(id.into()));
+        let Ok(Answered::Texts(values)) = reply.result else {
+            panic!("{reply:?}")
+        };
+        values[0].parse::<f64>().unwrap()
+    };
+    let until = Instant::now() + Duration::from_secs(30);
+    while read(&mut host, "fired") == 0. {
+        assert!(Instant::now() < until, "the native timer did not fire");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    for _ in 0..2 {
+        let answer = host.send(Record::Scroll {
+            test_id: "s".into(),
+            motion: ScrollMotion::By(300.),
+        });
+        assert!(
+            matches!(
+                answer.result,
+                Ok(Answered::Scrolled {
+                    through: Through::Platform,
+                    ..
+                })
+            ),
+            "{answer:?}"
+        );
+    }
+    assert!(read(&mut host, "took") > 0.);
+    let edit = host.staged_style(Record::Url, "", Box::new(|| Ok(())));
+    assert!(edit.err().unwrap().1.message.contains("live iOS host"));
+    assert!(host.journal.is_empty());
 }
 
 #[test]

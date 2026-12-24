@@ -23,7 +23,7 @@ pub use build_advice::{
 };
 pub use collection::{
     compile_path_collection_mapped, compile_path_ported, compile_path_ported_for_target,
-    CompiledCollection, PortCompiled,
+    has_mounted_reorder, CompiledCollection, PortCompiled,
 };
 mod activities;
 /// Build-time agent capability manifest and platform projections (LLP 1213.001).
@@ -55,7 +55,7 @@ pub use grants::kept_names as kept_secret_names;
 /// `semantics/README.md`).
 pub mod lean;
 pub use exact_module_schema::local::test_permission;
-pub use lowered::compile_path_for_authored_test;
+pub use lowered::{compile_native, compile_path_for_authored_test};
 mod lowered;
 use lowered::{
     compile_file_inline, compile_file_once, compile_loaded, compile_path_warned,
@@ -88,7 +88,10 @@ mod retained;
 pub mod root;
 mod route_pages;
 mod shape_schema;
+mod shortcuts;
 pub use retained::{check_path_reusing, retention_build, Check, Kept, Retained, Stop};
+pub use shortcuts::shortcut_findings;
+use shortcuts::shortcut_warnings_with_manifest;
 mod properties;
 mod publication;
 pub use publication::{publish_plan, publish_plan_output};
@@ -132,8 +135,8 @@ pub use contract_types::strings::Strings;
 pub use exact_data_seam::DataSource;
 pub use manifest::{
     admit_external_paths, external_paths, reserved_literals_refusal, web_auth, Activity,
-    AuthManifest, CapturedManifest, Configuration, EventStream, Manifest, Parameter, WebAuth,
-    Widget, WEB_FIX, WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
+    AuthManifest, CapturedManifest, Configuration, EventStream, Manifest, Parameter,
+    TooltipPlacement, TooltipSettings, WebAuth, Widget, WEB_FIX, WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
 };
 pub use map::{
     binding_declarations, compile_path_mapped_inline, compile_path_mapped_with_omissions,
@@ -434,9 +437,11 @@ pub fn compile_at_tier(src: &str, tier: ComponentTier) -> Result<Plan, CompileEr
     vars(&mut file)?;
     sources::check_text_inputs(&file)?;
     check_text_profile(&file)?;
-    let checked = contract_types::check(&file, contract_lower::tags::style)?;
-    let analysis = contract_analyze::check(&checked)?;
-    contract_lower::lower_at_tier(&checked, &analysis, None, tier).map_err(CompileError::from)
+    contract_syntax::inline::or_shared(&file, |file| {
+        let checked = contract_types::check(file, contract_lower::tags::style)?;
+        let analysis = contract_analyze::check(&checked)?;
+        contract_lower::lower_at_tier(&checked, &analysis, None, tier).map_err(CompileError::from)
+    })
 }
 
 /// [`compile`] with full inline component expansion for targets not yet reading `component_defs`.
@@ -899,96 +904,6 @@ pub fn compile_path_terminal(path: &Path) -> Result<Plan, Vec<CompileError>> {
         .map(|(plan, _)| plan)
 }
 
-/// The buttons whose `aria-keyshortcuts` chord types a key the game's
-/// `Actions` also bind (LLP 1132 D11), as warnings: on every host the
-/// shortcut takes that press, the key with exactly the chord's modifiers,
-/// first, so the world does not hear it while the button shows; the key
-/// with other modifiers still reaches the world. With a stale or missing
-/// `.shells/keys.json`, a warning saying so. In an app with a Windows host,
-/// the chords that never reach it there (LLP 1115.004 D9.6). Empty for an
-/// app that declares no shortcut.
-pub fn shortcut_findings(path: &Path) -> Result<Vec<CompileError>, Vec<CompileError>> {
-    let src = read_source(path).map_err(|e| vec![e])?;
-    let app_root = app_root(path)?;
-    let (file, sources) = sources::load(path, &src, &app_root)?;
-    contract_lower::check_collection_port(&file).map_err(|e| sources.resolve(e.into()))?;
-    Ok(shortcut_warnings(&file, &app_root)
-        .into_iter()
-        .map(|e| sources.resolve(e))
-        .collect())
-}
-
-fn shortcut_warnings(file: &contract_syntax::File, app_root: &Path) -> Vec<CompileError> {
-    shortcut_warnings_with_manifest(file, app_root, None)
-}
-
-fn shortcut_warnings_with_manifest(
-    file: &contract_syntax::File,
-    app_root: &Path,
-    manifest: Option<&Manifest>,
-) -> Vec<CompileError> {
-    if !contract_analyze::declares_shortcuts(file) {
-        return Vec::new();
-    }
-    let mut out: Vec<CompileError> = match windows_host(app_root, manifest) {
-        true => contract_analyze::check_windows_shortcuts(file)
-            .into_iter()
-            .map(|e| CompileError {
-                pass: "warning",
-                ..e.into()
-            })
-            .collect(),
-        false => Vec::new(),
-    };
-    out.extend(game_shortcut_warnings(file, app_root));
-    out
-}
-
-/// Whether the app has a Windows host: `app.json` declares `host.windows`,
-/// or the app has a Windows crate (`windows/Cargo.toml`) to build one.
-fn windows_host(app_root: &Path, manifest: Option<&Manifest>) -> bool {
-    app_root.join("windows/Cargo.toml").is_file()
-        || manifest.map_or_else(
-            || Manifest::read(app_root).is_ok_and(|m| m.json.pointer("/host/windows").is_some()),
-            |m| m.json.pointer("/host/windows").is_some(),
-        )
-}
-
-fn game_shortcut_warnings(file: &contract_syntax::File, app_root: &Path) -> Vec<CompileError> {
-    let keys = app_root.join(".shells/keys.json");
-    let stale = |message: String| CompileError {
-        pass: "warning",
-        id: "analyze-shortcut-keys-stale".into(),
-        message,
-        span: Span::default(),
-        file: Some(keys.as_path().into()),
-        related: Box::new([]),
-    };
-    // A game built before its GPU build wrote the keys: say so, rather
-    // than check against none.
-    if !keys.is_file() {
-        return match app_root.join(".shells/surfaces.json").is_file() {
-            true => vec![stale("no .shells/keys.json, so button shortcuts are not checked against the game's `Actions`; a web or native build writes it".into())],
-            false => Vec::new(),
-        };
-    }
-    let mut out: Vec<CompileError> =
-        contract_analyze::check_shortcut_keys(file, &surface::keys(app_root))
-            .into_iter()
-            .map(|e| CompileError {
-                pass: "warning",
-                ..e.into()
-            })
-            .collect();
-    if let Some(newer) = surface::newer_rust_than(app_root, ".shells/keys.json") {
-        out.push(stale(format!(
-            ".shells/keys.json is older than {}: it names the keys of the game's last GPU build; a web or native build rewrites it",
-            newer.display()
-        )));
-    }
-    out
-}
-
 /// [`compile_path_all`] without the surface-argument check, which the
 /// author's commands make apart ([`surface_findings`]).
 pub fn compile_path_all_unchecked(
@@ -1240,21 +1155,18 @@ pub fn bake_with_warnings<D: DataSource>(
     let mut b = PlanBuilder::from_plan(plan);
     let pending: Vec<String> = runner.pending();
     let dated = runner.resources_reading_clock();
-    // A list member or page gets its request arguments at launch.
-    for (i, row) in runner.plan().resources.iter().enumerate() {
-        if matches!(
-            runner.plan().str(row.source),
-            "exactGeometry" | "exactNativeChain"
-        ) || sources.get(i).is_some_and(|source| source.account_scoped())
+    // The window supplies geometry at launch, when list and page arguments also become known.
+    let plan = runner.plan();
+    for (i, row) in plan.resources.iter().enumerate() {
+        if matches!(plan.str(row.source), "exactGeometry" | "exactNativeChain")
+            || plan.str(plan.type_(row.ty).name) == Plan::SPLIT_READ
+            || sources.get(i).is_some_and(|source| source.account_scoped())
             || !row.each.is_empty()
-            || runner.plan().pagination(ResourcesId(i as u32)).is_some()
+            || plan.pagination(ResourcesId(i as u32)).is_some()
         {
             continue;
         }
-        let name = runner
-            .plan()
-            .str(runner.plan().resources[i].name)
-            .to_string();
+        let name = plan.str(row.name).to_string();
         // A resource that observed secrets or external storage is the device's to answer,
         // not the build's (LLP 1018 D4): the bake's store is empty by
         // construction, so what is compiled for it is the empty-store answer
@@ -1410,6 +1322,10 @@ fn fact_shape(
         }
         let name = plan.str(row.name);
         let ty = plan.type_(row.ty);
+        if source == exact_plan_analysis::viewport::SOURCE && plan.str(ty.name) == Plan::SPLIT_READ
+        {
+            continue;
+        }
         if ty.kind != exact_plan::TypeKind::Record {
             return Err(BakeError::Lint {
                 site: None,
@@ -1483,6 +1399,11 @@ pub fn check_plan_target(
     }
     if let Some(map) = map {
         map.check_host_support(target)?;
+    }
+    if map.is_none() && target != "web" && has_mounted_reorder(plan) {
+        return Err(vec![
+            collection::grid_refusal(target, Span::default()).into()
+        ]);
     }
     module_targets::check_plan_target(plan, target, map, input)?;
     match map.and_then(SourceMap::unpruned) {

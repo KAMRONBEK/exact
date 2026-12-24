@@ -63,7 +63,8 @@ fn format7_table_masks_partition_tables_and_optional_edits_preserve_core_digest(
             | table_id::PAGINATED_MASK
             | table_id::FAILURE_MASK
             | table_id::REFUSAL_MASK
-            | table_id::TIMER_MASK,
+            | table_id::TIMER_MASK
+            | table_id::DEFAULT_MASK,
         table_id::ALL_MASK
     );
     assert_eq!(table_id::CORE_MASK & table_id::OPTIONAL_MASK, 0);
@@ -115,6 +116,31 @@ fn paginated_opcodes_negotiate_with_their_table() {
     assert_eq!(
         format_digest::core_abi_digest(value.clone()),
         exact_plan::FORMAT_DIGEST
+    );
+}
+
+#[test]
+fn page_target_decoder_and_counts_follow_the_page_provider() {
+    let linked = option_env!("EXACT_ORIGIN_CODE").is_some()
+        || option_env!("EXACT_CORE_LINKS").is_none_or(|file| {
+            std::fs::read_to_string(file)
+                .unwrap()
+                .contains(".with_page()")
+        });
+    let plan = exact_plan::builder::PlanBuilder::new(12, 34)
+        .finish()
+        .unwrap();
+    let tables = &table()["tables"];
+    let id = tables
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|table| table["name"] == "page_targets")
+        .unwrap();
+    assert_eq!(exact_plan::table_id::BASE_MASK & (1 << id) != 0, linked);
+    assert_eq!(
+        plan.section_counts().contains(&("table.page_targets", 0)),
+        linked
     );
 }
 
@@ -227,4 +253,33 @@ fn sheet_options_require_a_distinct_stop_on_the_declared_sheet() {
     let mut inspector = PlanBuilder::from_plan(plan);
     inspector.route_inspector(child);
     assert!(inspector.finish().is_err());
+}
+
+#[test]
+fn field_defaults_refuse_duplicate_mistyped_and_nonfinite_rows() {
+    use exact_plan::{builder::PlanBuilder, FieldsId, Plan, TypeKind};
+    let mut b = PlanBuilder::new(0, 0);
+    let ty = b.primitive(TypeKind::Number);
+    b.record("Row", &[("x", ty), ("y", ty)]);
+    b.field_default(FieldsId(0), TypeKind::Number, "1");
+    b.field_default(FieldsId(1), TypeKind::Number, "-0");
+    let overflow = b.str("1e400");
+    let plan = b.finish().unwrap();
+    let check = |p: Plan| {
+        let bytes = p.encode();
+        assert!(Plan::decode(&bytes).is_err());
+        assert!(Plan::decode_schema(&bytes).is_err());
+    };
+    let mut bad = plan.clone();
+    bad.field_defaults.swap(0, 1);
+    check(bad);
+    let mut bad = plan.clone();
+    bad.field_defaults[1].field = FieldsId(0);
+    check(bad);
+    let mut bad = plan.clone();
+    bad.field_defaults[0].kind = TypeKind::String;
+    check(bad);
+    let mut bad = plan;
+    bad.field_defaults[0].literal = overflow;
+    check(bad);
 }

@@ -123,11 +123,30 @@ impl LayoutRow {
     pub(super) fn output(&self) -> LayoutOutput {
         self.output_with_style(&self.style.get())
     }
+    fn sticky_flags(&self, style: &ComputedStyle) -> u8 {
+        use StyleValue::{Auto, Calc, Length, Percent, Points};
+        if style.position != 3 {
+            0
+        } else if matches!(style.insets, [Length(0), Auto, Auto, Auto])
+            && matches!(style.margin, [Length(0), _, Length(0), _])
+        {
+            LayoutOutput::STICKY_BOX_TOP
+        } else if cfg!(exact_native)
+            && self.kind == LayoutKind::Field
+            && match style.insets[0] {
+                Length(0) | Percent(0) => true,
+                Points(bits) => f32::from_bits(bits) == 0.,
+                Calc(c) => c.length == 0 && c.basis_points == 0,
+                _ => false,
+            }
+        {
+            LayoutOutput::STICKY_FIELD_TOP
+        } else {
+            LayoutOutput::STICKY
+        }
+    }
     pub(super) fn output_with_style(&self, style: &ComputedStyle) -> LayoutOutput {
-        use crate::style_ir::StyleValue::{Auto, Length};
-        let sticky_top = style.position == 3
-            && matches!(style.insets, [Length(0), Auto, Auto, Auto])
-            && matches!(style.margin, [Length(0), _, Length(0), _]);
+        use StyleValue::Auto;
         let pinned_bottom = cfg!(exact_native)
             && style.position == 2
             && style.insets[0] == Auto
@@ -140,8 +159,7 @@ impl LayoutRow {
             text: style.text,
             appearance: style.appearance
                 | (u8::from(style.appearance != 0 && style.written(StylePropId::APPEARANCE)) << 3)
-                | (u8::from(style.position == 3) << 4)
-                | (u8::from(sticky_top) << 5)
+                | self.sticky_flags(style)
                 | (u8::from(pinned_bottom) * LayoutOutput::PINNED_BOTTOM)
                 | (u8::from(measure && style.needs_image_size()) * LayoutOutput::IMAGE_SIZE),
             relative: style.relative,
@@ -773,7 +791,7 @@ impl CoreSession {
         Ok(())
     }
 
-    /// UIKit can show a raw value. AppKit always presents a menu item.
+    /// UIKit shows an option’s value when it has no label.
     #[cfg(all(exact_select_control, not(exact_host_appkit)))]
     pub(crate) fn reserve_select_value(
         &mut self,
@@ -787,7 +805,7 @@ impl CoreSession {
             return Ok(());
         };
         let parent = row.parent.and_then(|p| self.layout.rows.get(p));
-        if row.kind != LayoutKind::Select && !parent.is_some_and(|p| p.kind == LayoutKind::Select) {
+        if !parent.is_some_and(|p| p.kind == LayoutKind::Select) {
             return Ok(());
         }
         if let Some(driver) = self.layout_links.driver.as_mut() {
@@ -1040,6 +1058,13 @@ impl Turn<'_> {
                 s.layout.edit(id, j)?.kind = kind;
                 if let Some(driver) = s.layout_links.driver.as_mut() {
                     driver.set_kind(id, kind)?;
+                    // The driver puts a box that leaves the top layer after its siblings.
+                    if on.is_top_layer() && !enable {
+                        let row = s.layout.row(id)?;
+                        if let Some(parent) = row.parent {
+                            driver.place_before(id, parent, s.layout.in_flow(row.next))?;
+                        }
+                    }
                 }
                 // A computed href can change the alignment inherited by the label.
                 if off == LayoutKind::ButtonBox {

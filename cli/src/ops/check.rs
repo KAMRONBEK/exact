@@ -14,7 +14,7 @@ use super::check_admit::{self as admit, rel_display};
 mod overlays;
 
 const CANVAS_ROTATION: &str =
-    "On a view, text, image or button with no children, use a literal angle around the z axis or choose between literals, as in rotate=(open ? \"180deg\" : \"0deg\").";
+    "On a view, text, image or button with no children, rotate around the z axis. Supply a finite number of degrees as in rotate=(distance * 5), choose between literal angles or omit rotate.";
 const ANDROID_DETENT: &str =
     "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets.";
 
@@ -24,10 +24,9 @@ fn check_standalone(
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
 ) -> Result<(), String> {
-    let Some((manifest, _)) = map
-        .admitted_manifest()
-        .filter(|(m, _)| m.data_actor().is_some() || m.frame_health_core())
-    else {
+    let Some((manifest, _)) = map.admitted_manifest().filter(|(m, _)| {
+        m.data_actor().is_some() || m.frame_health_core() || m.json.get("share_target").is_some()
+    }) else {
         return Ok(());
     };
     let arg = |name| request.args.get(name).and_then(|_| request.string(name));
@@ -39,6 +38,14 @@ fn check_standalone(
         && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
     let release = flag("release");
     let direct = arg("profile").unwrap_or("direct") == "direct";
+    if manifest.json.get("share_target").is_some() && !matches!(host, "web" | "preview") {
+        if host != "ios" {
+            return Err("Remove share_target for this host. Only the web and standalone iOS apps receive shares.".into());
+        }
+        if !release && (!standalone || !direct || arg("sign-identity").is_some()) {
+            return Err("share_target needs a standalone iOS development build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source and sign device bundles separately.".into());
+        }
+    }
     manifest.admit_data_actor(standalone, !release && direct)?;
     manifest.admit_frame_health_host(
         host == "ios" && standalone && direct && arg("sign-identity").is_none(),
@@ -249,30 +256,29 @@ pub(super) fn check_source(
     stdin: bool,
     overlays: Option<contract::CompileSession>,
 ) -> Outcome {
-    let mut session = overlays;
     let path = request.cwd.join(target);
-
-    let mut report = if let Some(session) = session.as_mut() {
-        let source = session
+    let read_stdin = stdin && overlays.is_none();
+    let mut session = overlays.unwrap_or_default();
+    let source = if read_stdin {
+        match check_stdin() {
+            Ok(s) => Some(s),
+            Err(out) => return out,
+        }
+    } else {
+        session
             .contract_overlay(&path)
             .map(str::to_owned)
-            .or_else(|| std::fs::read_to_string(&path).ok());
-        match source {
-            Some(text) => session.check_path_source(&path, &text),
-            None => contract::check_path(&path),
-        }
-    } else if stdin {
-        let buf = match check_stdin() {
-            Ok(s) => s,
-            Err(out) => return out,
-        };
-        contract::check_path_source(&path, &buf)
-    } else {
-        contract::check_path(&path)
+            .or_else(|| std::fs::read_to_string(&path).ok())
+    };
+    let mut report = match source {
+        Some(text) => session.check_path_source_for_target(&path, &text, request.host),
+        None => contract::check_path(&path),
     };
 
     let is_error = |d: &Diagnostic| d.severity == exact_diag::Severity::Error;
     let mut target_findings = Vec::new();
+    const FORMAT: &str = "command.format";
+    let mut linux_gap = None;
     let preview = request.host.is_none() && request.flag("strict");
     let host = request.host.or(preview.then_some("preview"));
     let admission_plan = host.and_then(|host| {
@@ -284,11 +290,10 @@ pub(super) fn check_source(
         if !report.ok && (preview || report.diagnostics.iter().any(blocks_admission)) {
             return None;
         }
-        let session = session.get_or_insert_with(contract::CompileSession::new);
         // Admission needs the same entry the editor checked, even before the first save.
         session.set_contract_overlay(&path, report.files[&report.file].as_str());
         if host == "web" {
-            target_findings = exact_static_web::check_session(&path, session);
+            target_findings = exact_static_web::check_session(&path, &mut session);
             if !report.ok && target_findings.iter().any(is_error) {
                 report.diagnostics.retain(|d| d.error.is_warning());
             }
@@ -324,12 +329,16 @@ pub(super) fn check_source(
                     "windows" => Err(super::windows::COLLECTION.into()),
                     _ => Ok(()),
                 };
-                if let Err(message) = admission {
-                    let mut finding = Diagnostic::new(ids::CHECK_FINDING, message);
-                    finding.range =
-                        exact_apple_tool::build::collection_declaration_range(&coll.map);
-                    target_findings.push(finding);
-                    return None;
+                match admission {
+                    Ok(()) => {}
+                    Err(msg) if host == "linux" && msg.contains(FORMAT) => linux_gap = Some(msg),
+                    Err(message) => {
+                        let mut finding = Diagnostic::new(ids::CHECK_FINDING, message);
+                        finding.range =
+                            exact_apple_tool::build::collection_declaration_range(&coll.map);
+                        target_findings.push(finding);
+                        return None;
+                    }
                 }
                 Some((host, coll.plan.into_plan(), coll.map, true))
             }
@@ -361,6 +370,19 @@ pub(super) fn check_source(
         });
         lookup(span)
     };
+    if let (Some(host), Some(text)) = (request.host, report.files.get(&report.file)) {
+        for span in unsupported_bursts(text, target, host) {
+            let why = exact_session::test_driver::burst_refusal(host);
+            let mut diag = Diagnostic::new(ids::CHECK_FINDING, why);
+            diag.range = locate(&path, text, span);
+            findings.push(diag);
+        }
+        if !findings.is_empty() {
+            report
+                .diagnostics
+                .retain(|d| d.error.id != "analyze-no-component");
+        }
+    }
     let mut source_range = |file, span| {
         let text = report.files.get(Path::to_string_lossy(file).as_ref())?;
         locate(file, text.as_str(), span)
@@ -589,8 +611,27 @@ pub(super) fn check_source(
                         }
                         regions = app.regions;
                     }
+                    Err(message) if message.starts_with(exact_linux_api::VIDEO_REFUSAL) => {
+                        let hint = "Omit the player and its controls from the Linux entry.".into();
+                        refuse(message, Some("node.video".into()), Some(hint), [].into());
+                    }
+                    Err(message) if message.contains(FORMAT) => linux_gap = Some(message),
                     Err(message) => refuse(message, None, None, Default::default()),
                 }
+            }
+            // The presenter reports all missing engine bindings together.
+            if linux_gap.is_some()
+                || exact_core_plan::any_command(&plan, |name, _| name == "format")
+            {
+                let hint = admit::FORMAT_REPAIR;
+                let reason = linux_gap.as_deref().unwrap_or("Linux cannot run `format`");
+                let message = format!("{reason}. {hint}");
+                refuse(
+                    message,
+                    Some(FORMAT.into()),
+                    Some(hint.into()),
+                    Default::default(),
+                );
             }
         } else if host == "windows" {
             for refusal in super::windows::check(app_dir, map, &plan) {
@@ -727,12 +768,44 @@ pub(super) fn check_source(
 /// Maximum bytes accepted from `stdin` for `exact check --stdin` (16 MiB).
 const MAX_CHECK_STDIN_BYTES: usize = 16 * 1024 * 1024;
 
+// An app can include hostless tests. Only check the selected test file
+// or a case that explicitly asks for this host.
+fn unsupported_bursts(text: &str, target: &str, host: &str) -> Vec<contract_syntax::Span> {
+    if !text.contains("burst") {
+        return Vec::new();
+    }
+    let Some(file) = contract_syntax::parse_source_partial(text, 0)
+        .map_or_else(|partial| partial.file.map(|file| *file), Some)
+    else {
+        return Vec::new();
+    };
+    let tests_only = file.components.is_empty() || target.ends_with(".test.contract");
+    file.tests
+        .iter()
+        .filter(|t| {
+            if t.hosts.is_empty() {
+                tests_only
+            } else {
+                t.hosts.iter().any(|h| h == host)
+            }
+        })
+        .flat_map(|t| &t.steps)
+        .filter_map(|s| match s {
+            contract_syntax::Step::Burst { span, .. } => Some(*span),
+            _ => None,
+        })
+        .collect()
+}
+
 fn check_stdin() -> Result<String, Outcome> {
+    // Input that is not UTF-8 or is over the bound is the caller's, as for
+    // `--overlays-stdin`: a usage refusal, never `cli.internal`.
     read_bounded_stdin(std::io::stdin(), MAX_CHECK_STDIN_BYTES).map_err(|e| {
         Outcome::refused(vec![Diagnostic::new(
-            ids::CLI_INTERNAL,
+            ids::CLI_ARGUMENT_MALFORMED,
             format!("cannot read stdin: {e}"),
-        )])
+        )
+        .expected("UTF-8 text of at most 16 MiB")])
     })
 }
 

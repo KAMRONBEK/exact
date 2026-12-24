@@ -550,27 +550,6 @@ impl SimpleTree {
         self.node_mut(k).parent = None;
     }
 
-    /// Insert a node at the end of `parent`'s children without walking ancestor epochs.
-    /// Appends any ancestors whose normalized dependency mask changed to `crossed`.
-    pub fn insert_local(
-        &mut self,
-        parent: Option<NodeKey>,
-        style: BoxStyle,
-        crossed: &mut Vec<NodeKey>,
-    ) -> NodeKey {
-        self.insert_box(parent, Rc::new(style), Some(&mut |k| crossed.push(k)))
-    }
-    /// As [`Self::insert_local`], the node sharing a style other nodes may hold.
-    #[cfg(test)]
-    pub(crate) fn insert_shared(
-        &mut self,
-        parent: Option<NodeKey>,
-        style: alloc::rc::Rc<BoxStyle>,
-        crossed: &mut Vec<NodeKey>,
-    ) -> NodeKey {
-        self.insert_box(parent, style, Some(&mut |k| crossed.push(k)))
-    }
-
     pub(crate) fn clear_shared_dependencies(&mut self) {
         self.shared_deps.clear();
     }
@@ -688,17 +667,24 @@ impl SimpleTree {
     pub fn set_style_local(&mut self, k: NodeKey, style: BoxStyle, crossed: &mut Vec<NodeKey>) {
         self.set_shared_style_inner(k, Rc::new(style), None, Some(&mut |a| crossed.push(a)));
     }
-    /// As [`Self::set_style_local`], the node sharing a style other nodes may hold.
-    #[cfg(test)]
-    pub(crate) fn set_shared_style(
-        &mut self,
-        k: NodeKey,
-        style: alloc::rc::Rc<BoxStyle>,
-        prev_frag_size: Option<LayoutSize>,
-        crossed: &mut Vec<NodeKey>,
-    ) -> StyleChangeKind {
-        self.set_shared_style_inner(k, style, prev_frag_size, Some(&mut |a| crossed.push(a)))
+    /// What the tree holds of `k`'s own style must not depend on the pixels of its size.
+    #[cfg(debug_assertions)]
+    fn assert_same_summary(&self, k: NodeKey, next: &BoxStyle) {
+        let node = self.node(k);
+        let summary = |s: &BoxStyle| {
+            let deps = s.dependencies(&self.calc);
+            let mut hints = Self::style_hints(s, &self.calc, &deps);
+            hints.node_flags = Self::compute_node_flags(s, &node.text_style, &self.calc, &deps);
+            let refusal = s.admission(&node.text_style, node.text_class());
+            (deps, hints, refusal, excuses(s), s.has_flex_item_keywords())
+        };
+        #[cfg(test)]
+        let scans = self.calc.box_scans.get();
+        assert_eq!(summary(&node.style), summary(next));
+        #[cfg(test)]
+        self.calc.box_scans.set(scans);
     }
+
     pub(crate) fn set_shared_style_inner(
         &mut self,
         k: NodeKey,
@@ -708,6 +694,23 @@ impl SimpleTree {
     ) -> StyleChangeKind {
         let style = computed(style);
         let local = crossed.is_some();
+        let resized = self.style(k).same_but_for_pixels(&style);
+        // Where a flex basis stands in for a pixel height, `notify_block_reader` has more to do.
+        if resized
+            && (style.flex_basis == LengthValue::Auto || !style.size[1].is_nonneg_finite_px())
+        {
+            #[cfg(debug_assertions)]
+            self.assert_same_summary(k, &style);
+            let turn = self.turn;
+            let node = self.node_mut(k);
+            node.style = style;
+            node.style_epoch = turn;
+            self.touch_mode(k, local);
+            if let Some(p) = self.parent(k).filter(|_| local) {
+                self.touch_local(p);
+            }
+            return StyleChangeKind::AffectsParent;
+        }
         let readers = self.height_readers(k);
         let excused = excuses(self.style(k));
         let kept = local && (0..2).any(|i| excused[i] && !excuses(&style)[i]);
@@ -733,7 +736,6 @@ impl SimpleTree {
                 }
             }
         }
-        let resized = old == new && self.style(k).same_but_for_pixels(&style);
         let old_h = Self::style_hints(self.style(k), &self.calc, &old);
         let new_h =
             cached_meta.map_or_else(|| Self::style_hints(&style, &self.calc, &new), |m| m.1);
@@ -1228,7 +1230,7 @@ impl SimpleTree {
             + u32::from(n.text.as_deref().is_some_and(|t| !t.bytes.is_empty()));
         h
     }
-    /// Undo `insert_local` in O(depth + siblings), restoring exact slot/free-list state
+    /// Undo `insert_box` in O(depth + siblings), restoring exact slot/free-list state
     /// without advancing generation.
     pub(crate) fn undo_insert(&mut self, k: NodeKey, grew_slots: bool, walk: &mut AncestorUndo) {
         self.undo_detach(k, walk);

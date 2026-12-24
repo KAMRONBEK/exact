@@ -128,11 +128,14 @@ component Login
         let plan = contract::compile(
             r#"component App:
   state open = false
+  state distance = 0
   action toggle:
+    distance = open ? 0 : -2.5
     open = !open
   view:
     button press=toggle:
       text "Turn" rotate=(open ? "180deg" : "0deg")
+      text "Photo" rotate=(distance * 5) translate=`${distance * 40}px 0px`
       text "Shift" translate="8px 0px" rotate=(open ? "0 0 -1 45deg" : "none")
 "#,
         )
@@ -150,7 +153,7 @@ component Login
         let initial = delta(&mut session);
         let (button, generation) = find_button(&session, "Turn");
         let children = &session.snapshot().item(button).unwrap().children;
-        let (turn, shift) = (children[0], children[1]);
+        let (turn, photo, shift) = (children[0], children[1], children[2]);
         let shifted = |angle| (shift, [8., 0., 0., 0., 0., angle]);
         assert_eq!(initial.upserts, [shifted(0.)]);
         let mut toggle = |time| {
@@ -163,10 +166,14 @@ component Login
         let open = toggle(16);
         assert_eq!(
             open.upserts,
-            [(turn, [0., 0., 0., 0., 0., 180.]), shifted(-45.)]
+            [
+                (turn, [0., 0., 0., 0., 0., 180.]),
+                (photo, [-100., 0., 0., 0., 0., -12.5]),
+                shifted(-45.)
+            ]
         );
         let closed = toggle(32);
-        assert_eq!(closed.removals, [turn]);
+        assert_eq!(closed.removals, [turn, photo]);
         assert_eq!(closed.upserts, [shifted(0.)]);
     }
 
@@ -175,6 +182,7 @@ component Login
         let plan = contract::compile(TRANSFORM_HREF_APP).expect("compile transform/href contract");
         assert!(exact_core_link::plan_uses_standalone_translate(&plan));
         assert!(exact_core_link::plan_uses_hrefs(&plan));
+        assert!(exact_core_link::plan_uses_link_role(&plan));
         let encoded = plan.encode();
 
         let mut session = Session::boot(
@@ -344,11 +352,29 @@ component Login
 }
 
 #[test]
+fn a_link_role_alone_needs_no_external_launcher() {
+    let plan = contract::compile(
+        r#"component App
+  state active = true
+  derive enabled = active
+  derive ready = enabled
+  derive address = ready ? "/home" : ""
+  view
+    link href=address role=(active ? "button" : "link")
+      text "Details"
+"#,
+    )
+    .unwrap();
+    assert!(!exact_core_link::plan_uses_hrefs(&plan));
+}
+
+#[test]
 fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
     let plan = contract::compile("component App\n  view\n    text \"hello\"\n")
         .expect("compile plain contract");
     assert!(!exact_core_link::plan_uses_standalone_translate(&plan));
     assert!(!exact_core_link::plan_uses_hrefs(&plan));
+    assert!(!exact_core_link::plan_uses_link_role(&plan));
 
     // Internal-only route hrefs and gesture-owned detents translate do NOT trigger EXTF/href gating.
     let internal_href_plan = contract::compile(
@@ -356,6 +382,26 @@ fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
     )
     .expect("compile internal href contract");
     assert!(!exact_core_link::plan_uses_hrefs(&internal_href_plan));
+    assert!(exact_core_link::plan_uses_link_role(&internal_href_plan));
+    for (role, expected) in [
+        (r#""link""#, true),
+        (r#""button""#, false),
+        (r#"(active ? "button" : "link")"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state active = true
+  view:
+    text "Details" role={role}
+"#
+        ))
+        .unwrap();
+        assert_eq!(
+            exact_core_link::plan_uses_link_role(&plan),
+            expected,
+            "{role}"
+        );
+    }
 
     let gesture_translate_plan = contract::compile(
         "component App\n  state y = 0\n  action snap(t, v)\n    y = t\n  view\n    column width=200 height=80 gesture=\"detents(translate, -100, 0)\" detentrelease=snap translate=`0px ${y}px`\n      text \"Sheet\"\n",
@@ -507,8 +553,89 @@ fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
     }
 }
 
-#[cfg(all(exact_native, exact_transforms))]
+#[cfg(all(exact_native, any(exact_transforms, exact_hrefs)))]
 mod wire;
+
+#[cfg(all(exact_native, exact_hrefs))]
+#[test]
+fn guarded_links_keep_their_role_and_destination_on_the_mounted_node() {
+    use exact_android::{FixedMeasure, Session};
+    use exact_engine_api::Viewport;
+    use exact_scene::Role::{Button, Link};
+
+    const URL: &str = "https://example.com/details";
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    for (guard, yes, no, [on, off], roles) in [
+        ("active", "button", "", [URL, ""], [Button, Button]),
+        ("ready", "", "button", [URL, ""], [Link, Button]),
+        ("enabled", "button", "link", [URL, ""], [Button, Link]),
+        ("other", "button", "", [URL, ""], [Link, Button]),
+        ("negated", "", "button", ["", URL], [Button, Link]),
+        ("ready", "button", "", [URL, URL], [Button, Link]),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App
+  state active = true
+  state separate = false
+  derive enabled = active
+  derive ready = enabled
+  derive other = separate
+  derive negated = !active
+  derive address = ready ? "{on}" : "{off}"
+  derive displayRole = {guard} ? "{yes}" : "{no}"
+  action toggle
+    active = !active
+  view
+    column
+      button press=toggle testId="toggle"
+        text "Toggle"
+      link href=address role=displayRole testId="target"
+        text "Details"
+"#
+        ))
+        .unwrap();
+        assert!(exact_core_link::plan_uses_hrefs(&plan));
+        let mut host = Session::boot(
+            &plan.encode(),
+            1,
+            viewport,
+            Default::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let mut view = wire::Mirror::default();
+        let mut mounted = None;
+        for (time, role, url) in [(0, roles[0], on), (16, roles[1], off), (32, roles[0], on)] {
+            if time != 0 {
+                let id = view.by_test_id("toggle").unwrap();
+                assert!(host.press(view.revision, id, view.nodes[&id].generation, time));
+            }
+            let change = view.apply(&host.take_and_acknowledge_delta().unwrap());
+            assert_eq!(change.whole, time == 0);
+            let id = view.by_test_id("target").unwrap();
+            let node = &view.nodes[&id];
+            let identity = (id, node.generation);
+            assert_eq!(*mounted.get_or_insert(identity), identity);
+            assert_eq!(host.snapshot().role(id), Some(role), "{guard} at {time}");
+            assert_eq!(node.role, role as u8, "{guard} at {time}");
+            let destination = (!url.is_empty()).then_some(url);
+            let href = host.snapshot().row::<exact_scene::Href>(id);
+            assert_eq!(href.map(|(_, value)| value.as_str()), destination);
+            if destination.is_some() {
+                assert_ne!(node.flags & wire::PRESSABLE, 0);
+            }
+            assert_eq!(
+                host.press_or_external_href(view.revision, id, node.generation, time + 1)
+                    .as_deref(),
+                destination
+            );
+        }
+    }
+}
 
 #[cfg(all(exact_native, exact_transforms, exact_hrefs, exact_dialogs))]
 #[test]
@@ -629,4 +756,19 @@ fn transforms_only_build_still_encodes_pointer_none_without_hrefs_cfg() {
         mirror.nodes[&blocked_id].pointer_none,
         "wire textFlags bit 5 must encode pointer-events=none even when exact_hrefs is off"
     );
+}
+
+#[test]
+fn role_fallbacks_select_the_first_recognized_word() {
+    for (role, link) in [
+        ("button link", false),
+        ("future LINK", true),
+        ("link button", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App\n  view\n    text \"Details\" role=\"{role}\"\n"
+        ))
+        .unwrap();
+        assert_eq!(exact_core_link::plan_uses_link_role(&plan), link, "{role}");
+    }
 }

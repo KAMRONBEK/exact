@@ -2,7 +2,7 @@ family	equal	unit	differs	unverified	refused
 arithmetic	2	0	0	0	0
 controls	4	0	0	0	0
 corpus/actions	32	0	0	0	13
-corpus/components	38	0	1	8	1
+corpus/components	39	0	1	8	1
 corpus/counter.contract	1	0	0	0	0
 corpus/derives	5	0	0	0	0
 corpus/edge	31	0	12	12	0
@@ -10,8 +10,8 @@ corpus/fns	5	0	0	0	0
 corpus/format	13	0	0	0	0
 corpus/lists	15	0	0	1	0
 corpus/localized	1	0	0	0	0
-corpus/localized-formats	0	0	0	0	1
-corpus/localized-formats-at	0	0	0	0	1
+corpus/localized-formats	1	0	0	0	0
+corpus/localized-formats-at	1	0	0	0	0
 corpus/logic	11	0	0	0	0
 corpus/mutations	17	0	0	0	0
 corpus/numbers	29	0	0	0	0
@@ -111,6 +111,7 @@ case	corpus/components	"corpus/components/prop-sharing.contract: sharing preserv
 case	corpus/components	"corpus/components/props.contract: props follow"	equal
 case	corpus/components	"corpus/components/provide-inject.contract: provided values"	equal
 case	corpus/components	"corpus/components/provide-view-shadow.contract: a provided value keeps its defining scope under root view binders"	equal
+case	corpus/components	"corpus/components/slot-bindings.contract: selection belongs to the nearest group"	equal
 case	corpus/components	"corpus/components/slot-in-rows.contract: fills per row"	equal
 case	corpus/components	"corpus/components/state-fn.contract: state values leave function calls intact"	equal
 case	corpus/components	"corpus/components/tab-eligibility.contract: literal panels defer across components and fills, stopping at a route"	equal
@@ -229,8 +230,8 @@ case	corpus/lists	"corpus/lists/range.contract: past the bound"	unverified	refus
 case	corpus/lists	"corpus/lists/sort-by.contract: stable by one key, both directions"	equal
 case	corpus/lists	"corpus/lists/sort-by.contract: a direction chosen by state, and a sorted write"	equal
 case	corpus/localized	"corpus/localized/texts.contract: texts"	equal
-case	corpus/localized-formats	"corpus/localized-formats/formats.contract: formats"	refused	header.format
-case	corpus/localized-formats-at	"corpus/localized-formats-at/formats.contract: Austrian money"	refused	header.format
+case	corpus/localized-formats	"corpus/localized-formats/formats.contract: formats"	equal
+case	corpus/localized-formats-at	"corpus/localized-formats-at/formats.contract: Austrian money"	equal
 case	corpus/logic	"corpus/logic/bool-equality.contract: bool equality"	equal
 case	corpus/logic	"corpus/logic/bool-ops.contract: ff"	equal
 case	corpus/logic	"corpus/logic/bool-ops.contract: tf"	equal

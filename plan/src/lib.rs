@@ -33,6 +33,7 @@ extern crate alloc;
 
 use alloc::{borrow::Cow, collections::BTreeMap, string::String, vec, vec::Vec};
 mod components;
+mod defaults;
 mod mutation_failures;
 mod sheets;
 mod timers;
@@ -544,6 +545,7 @@ impl Plan {
     ) -> Result<(), PlanError> {
         self.validate_unsettled_in(code)?;
         self.validate_list_maxima()?;
+        self.validate_page_target()?;
         self.validate_sheet_routes()?;
         let activity = !self.activity_slots.is_empty();
         if self.snapshot_entry.is_empty() {
@@ -1235,7 +1237,7 @@ impl Plan {
     /// The bit a platform holds in a `hatches` row's mask (LLP
     /// 1075.003.000.001 §4.3), in the order the manifest's names are listed.
     pub fn hatch_platform_bit(platform: &str) -> u16 {
-        ["ios", "tvos", "macos", "web", "linux", "windows", "android"]
+        page::PLATFORMS
             .iter()
             .position(|p| *p == platform)
             .map_or(0, |i| 1 << i)

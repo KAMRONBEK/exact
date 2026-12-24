@@ -122,6 +122,13 @@ steps! {
 /// One step of a `test`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
+    /// Inputs committed in order before the test lets replies land.
+    Burst {
+        /// Plain taps, edits and key presses.
+        steps: Vec<Step>,
+        /// The block's opening line.
+        span: Span,
+    },
     /// `tap "testId"`, or one of the driver's other forms of it
     /// (`modifiers "Shift"` for a press with keys held).
     Tap {
@@ -470,6 +477,19 @@ pub enum Step {
     Screenshot {
         /// The file.
         path: String,
+        /// Where.
+        span: Span,
+    },
+    /// Save a crop for this test or compare it with a saved one.
+    ScreenshotRegion {
+        /// The node whose top left anchors the crop.
+        target: String,
+        /// Left, top, width and height in logical pixels.
+        rect: [u32; 4],
+        /// The reference local to this test.
+        name: String,
+        /// None saves the reference. Some compares each channel with this tolerance.
+        within: Option<u8>,
         /// Where.
         span: Span,
     },

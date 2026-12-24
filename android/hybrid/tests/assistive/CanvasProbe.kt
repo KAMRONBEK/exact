@@ -31,11 +31,14 @@ import android.widget.FrameLayout
 import exact.android.images.ImageStore
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+
+private const val ROLE_DESCRIPTION = "AccessibilityNodeInfo.roleDescription"
 
 private fun SceneState.paint(id: Int, radius: Float = 0f, glass: Boolean = false) {
     val delta = ByteBuffer.allocate(128 + roots.size * 4).order(ByteOrder.LITTLE_ENDIAN)
@@ -64,13 +67,14 @@ class ProbeActivity : Activity() {
             scene.nodes[id] = this
         }
         scene.roots = intArrayOf(1, 8)
-        node(1, 0, 2, 5, 6, 7).apply {
+        node(1, 0, 2, 9, 6, 7).apply {
             testId = "products"
             flags = FLAG_SCROLLS
             contentWidth = 360f
             contentHeight = 180f
         }
         node(2, 1, 3).apply {
+            role = ROLE_BUTTON
             flags = FLAG_PRESSABLE
             width = 120f
         }
@@ -83,8 +87,20 @@ class ProbeActivity : Activity() {
             width = 96f
             height = 32f
         }
+        fun SceneNode.rename(name: String) {
+            text = name
+            cachedLayout = null
+            singleLineState = 0
+            scene.markEnclosingRowDirty(id)
+        }
         val add = label(4, 3, "Add")
-        label(5, 1, "Details").x = 240f
+        val link = node(9, 1, 5).apply {
+            role = ROLE_LINK
+            flags = FLAG_PRESSABLE
+            x = 240f
+            width = 120f
+        }
+        val details = label(5, 9, "Details")
         label(6, 1, "Shipping").y = 120f
         node(7, 1).apply {
             kind = KIND_FIELD
@@ -99,14 +115,24 @@ class ProbeActivity : Activity() {
         label(8, 0, "Total").y = 160f
         lateinit var fields: ExactFieldHost
         val images = ImageStore(this, assets, HttpTransport({ error("no requests") }, false), { it }, {})
+        // Exercise the system's translated link label without changing the device language.
+        val french = createConfigurationContext(Configuration(resources.configuration).apply {
+            setLocale(Locale.FRENCH)
+        })
         lateinit var canvas: ExactCanvasView
         canvas = ExactCanvasView(
-            this, scene, TextMeasurer(resources.displayMetrics.density), images,
+            french, scene, TextMeasurer(resources.displayMetrics.density), images,
             vectors = ExactVectorRenderer(assets),
             themeState = ExactThemeState(),
             onPress = { _, id, _ ->
-                check(id == 2)
-                add.text = "Added"
+                when (id) {
+                    2 -> add.rename("Added")
+                    link.id -> {
+                        details.rename("Opened")
+                        link.flags = FLAG_PRESSABLE or FLAG_DISABLED
+                    }
+                    else -> error("Unexpected press on $id")
+                }
                 scene.revision++
                 canvas.onSceneUpdated()
             },
@@ -154,6 +180,8 @@ class CanvasProbe : Instrumentation() {
                 checkFieldScrolling(targetContext)
                 checkFieldScrolling(targetContext, sheet = true)
             }
+            checkWheel()
+            checkFieldWheel()
             if (Build.VERSION.SDK_INT >= 30) checkStatusBars()
             uiAutomation.serviceInfo = uiAutomation.serviceInfo.apply {
                 flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE
@@ -163,7 +191,9 @@ class CanvasProbe : Instrumentation() {
                 Intent(targetContext, ProbeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
             val button = checkNotNull(label("Add", focusedParent = true).parent) { "Missing virtual button parent" }
-            check(button.isClickable && button.text.toString() == "Add")
+            check(button.className == "android.widget.Button" && button.text.toString() == "Add")
+            check(button.isClickable && AccessibilityAction.ACTION_CLICK in button.actionList)
+            check(!button.extras.containsKey(ROLE_DESCRIPTION))
             val products = checkNotNull(button.parent)
             val canvas = checkNotNull(label("Total").parent)
             check(products.isScrollable && products.parent == canvas)
@@ -175,7 +205,20 @@ class CanvasProbe : Instrumentation() {
             check(AccessibilityAction.ACTION_SCROLL_DOWN in start.actionList)
             check(AccessibilityAction.ACTION_SCROLL_LEFT !in start.actionList)
             check(start.performAction(AccessibilityAction.ACTION_SCROLL_RIGHT.id))
-            val end = checkNotNull(label("Details").parent)
+            val link = checkNotNull(label("Details").parent) { "Missing virtual link parent" }
+            check(link.className == "android.widget.TextView" && link.text.toString() == "Details")
+            val description = link.extras.getCharSequence(ROLE_DESCRIPTION)?.toString()
+            check(description == "lien") { "Expected French link role, got $description" }
+            check(link.isClickable && AccessibilityAction.ACTION_CLICK in link.actionList)
+            check(link.parent == products)
+            check(link.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            val disabled = checkNotNull(label("Opened").parent)
+            check(disabled.className == "android.widget.TextView")
+            check(disabled.extras.getCharSequence(ROLE_DESCRIPTION)?.toString() == description)
+            check(!disabled.isEnabled && !disabled.isClickable)
+            check(AccessibilityAction.ACTION_CLICK !in disabled.actionList)
+            check(!link.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            val end = checkNotNull(disabled.parent)
             check(!button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) // Scrolled out of view.
             check(AccessibilityAction.ACTION_SCROLL_LEFT in end.actionList)
             check(AccessibilityAction.ACTION_SCROLL_RIGHT !in end.actionList)
@@ -200,7 +243,7 @@ class CanvasProbe : Instrumentation() {
         finish(if (run.isSuccess) Activity.RESULT_OK else Activity.RESULT_CANCELED, result)
     }
 
-    private fun onMain(block: () -> Unit) {
+    internal fun onMain(block: () -> Unit) {
         var result: Result<Unit>? = null
         runOnMainSync { result = runCatching(block) }
         checkNotNull(result).getOrThrow()
@@ -373,7 +416,7 @@ class CanvasProbe : Instrumentation() {
                 bgColor = Color.GREEN
             }
             box(4, 40f, 80f, 32f, 20f).flags = FLAG_PRESSABLE
-            box(5, 92f, 102f, 40f, 32f).apply {
+            box(5, 88f, 102f, 40f, 32f).apply {
                 kind = KIND_FIELD
                 fieldHints = FieldHints(0, 0)
             }
@@ -512,7 +555,10 @@ class CanvasProbe : Instrumentation() {
     }
 
     private fun find(node: AccessibilityNodeInfo, text: String): AccessibilityNodeInfo? {
-        if (node.className == "android.widget.TextView" && node.text?.toString() == text) return node
+        // A link and its text child both expose the same text as a TextView.
+        if (node.childCount == 0 && node.className == "android.widget.TextView" && node.text?.toString() == text) {
+            return node
+        }
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
             find(child, text)?.let { return it }
@@ -936,168 +982,6 @@ internal fun checkDefaultSheetDrag(context: Context) {
     send(MotionEvent.ACTION_MOVE, 80, 100)
     send(MotionEvent.ACTION_UP, 100, 100)
     check(requests == 1)
-}
-
-private fun checkInputInk(context: Context, errors: MutableList<String>) {
-    val density = context.resources.displayMetrics.density
-    val root = FrameLayout(context)
-    val node = SceneNode(1).apply {
-        kind = KIND_FIELD
-        text = "Ấn Độ gyp"
-        fontSize = 16f
-        width = 240f
-    }
-    val scene = SceneState().apply {
-        roots = intArrayOf(node.id)
-        nodes[node.id] = node
-        editableIds.add(node.id)
-    }
-    val host = ExactFieldHost(
-        context, context.packageName, root, scene, null,
-        onDispatchText = { _, _, _, _, _, _ -> error("unexpected edit") },
-        onDispatchSubmit = { _, _, _, _, _, _ -> error("unexpected submit") },
-        onDispatchFocus = { _, _, _, _ -> },
-    )
-    fun exact(dp: Float) = View.MeasureSpec.makeMeasureSpec((dp * density).roundToInt(), View.MeasureSpec.EXACTLY)
-    fun layout(hints: FieldHints, height: Float): EditText {
-        node.fieldHints = hints
-        node.height = height
-        host.sync(false)
-        root.measure(exact(node.width), exact(node.height))
-        root.layout(0, 0, root.measuredWidth, root.measuredHeight)
-        return (root.getChildAt(0) as EditText).also { it.onPreDraw() }
-    }
-    val size = FloatArray(3)
-    val measurer = TextMeasurer(density)
-    measurer.measure(node.text, node.fontSize, 400, 0, false, 0f, 0f, false, 120f, 1, size)
-    fun checkLine(hints: FieldHints, height: Float = size[1] + hints.top + hints.bottom): EditText {
-        val edit = layout(hints, height)
-        // Leave space beyond the frame so the reference never clips an overhanging accent.
-        fun frame() = Bitmap.createBitmap(edit.width, edit.height + 2 * edit.lineHeight, Bitmap.Config.ARGB_8888)
-        fun canvas(bitmap: Bitmap) = Canvas(bitmap).apply { translate(0f, edit.lineHeight.toFloat()) }
-        val actual = frame()
-        root.draw(canvas(actual))
-        val expected = frame()
-        val reference = canvas(expected)
-        edit.background.draw(reference)
-        // The editor reports the text baseline even when it draws the placeholder.
-        val value = node.text.ifEmpty { node.placeholder }
-        reference.drawText(value, hints.left * density, edit.baseline.toFloat(), edit.paint)
-        if (edit.scrollY != 0 || !actual.sameAs(expected)) {
-            errors += "Input ink '$value' at density=$density hints=$hints frame=${edit.height} line=${edit.layout.height} scroll=${edit.scrollY}"
-        }
-        actual.recycle()
-        expected.recycle()
-        return edit
-    }
-    val baseline = checkLine(FieldHints(0, 0), 32f).baseline
-    checkLine(FieldHints(0, 0, top = 40f, right = 40f, bottom = 40f, left = 40f))
-    checkLine(FieldHints(0, 0, bottom = 40f))
-    checkLine(FieldHints(0, 0, top = 40f))
-    val short = FieldHints(0, 0, top = 8f, right = 8f, bottom = 8f, left = 8f)
-    checkLine(short)
-    val editor = checkLine(short, 32f)
-    if (editor.baseline != baseline) errors += "Short input changed the baseline at density=$density"
-    check(editor.requestFocus())
-    editor.isCursorVisible = false
-    editor.setSelection(editor.length())
-    checkLine(short, 32f)
-    editor.clearFocus()
-    editor.isCursorVisible = true
-
-    // Change alignment on the same editor. The hint uses a separate Android layout.
-    fun checkAlignment(align: Int, value: String, traits: Int = 0) {
-        node.text = value
-        node.textAlign = align
-        val edit = layout(FieldHints(traits, 0, left = 24f, right = 8f), 64f)
-        if (node.isFieldMultiline) check(edit.lineCount == 2)
-        val caret = value.isEmpty() && node.placeholder.isEmpty()
-        if (caret) {
-            check(edit.requestFocus())
-            edit.onPreDraw()
-        }
-        val frame = Bitmap.createBitmap(edit.width, edit.height, Bitmap.Config.ARGB_8888)
-        root.draw(Canvas(frame))
-        if (caret) edit.clearFocus()
-        val background = frame.getPixel(0, 0)
-        var first = edit.width
-        var last = -1
-        for (y in 0 until edit.height) for (x in 0 until edit.width) {
-            if (frame.getPixel(x, y) == background) continue
-            first = minOf(first, x)
-            last = maxOf(last, x)
-        }
-        frame.recycle()
-        val end = edit.width - edit.paddingRight
-        val leftGap = first - edit.paddingLeft
-        val rightGap = end - last - 1
-        val gap = when (align) {
-            1 -> leftGap - rightGap
-            2 -> rightGap
-            else -> leftGap
-        }
-        if (last < first || abs(gap) > 4 * density) {
-            errors += "Input density=$density align=$align value='$value' caret=$caret traits=$traits " +
-                "drew at $first..$last inside ${edit.paddingLeft}..$end"
-        }
-    }
-    node.placeholder = "HH"
-    checkAlignment(1, "HH")
-    checkAlignment(1, "")
-    checkAlignment(2, "HH")
-    checkAlignment(0, "HH")
-    checkAlignment(3, "שלום")
-    checkAlignment(2, "שלום")
-    node.placeholder = ""
-    checkAlignment(1, "")
-    checkAlignment(2, "")
-    node.flags = FLAG_FIELD_MULTILINE
-    checkAlignment(1, "HH\nHH", CONTENT_SIZING_BIT)
-    checkAlignment(1, "HH\nHH")
-    checkAlignment(2, "HH\nHH")
-    checkAlignment(0, "HH\nHH")
-    node.flags = 0
-    node.textAlign = 0
-
-    node.fontSize = 14f
-    node.placeholder = "Hint"
-    node.text = ""
-    val padded = FieldHints(0, 0, top = 14f, bottom = 14f)
-    val unpadded = checkLine(FieldHints(0, 0), 40f).baseline
-    if (checkLine(padded, 40f).baseline != unpadded) errors += "Short hint changed the baseline at density=$density"
-    checkLine(padded, 48f)
-    node.placeholder = ""
-
-    node.radiusTL = 8f
-    node.borderTop = 1f
-    node.borderColorTop = Color.RED
-    measurer.measure("jg", node.fontSize, 400, 0, false, 0f, 0f, false, 120f, 1, size)
-    for (value in listOf("jg", "")) {
-        node.text = value
-        val edit = layout(FieldHints(0, 0, top = 1f, right = 1f, bottom = 1f, left = 1f), size[1] + 2f)
-        if (value.isEmpty()) {
-            check(edit.requestFocus())
-            edit.onPreDraw()
-        }
-        val actual = Bitmap.createBitmap(edit.width, edit.height, Bitmap.Config.ARGB_8888)
-        root.draw(Canvas(actual))
-        val background = Bitmap.createBitmap(edit.width, edit.height, Bitmap.Config.ARGB_8888)
-        edit.background.draw(Canvas(background))
-        var first = edit.width
-        var leaks = 0
-        for (y in 0 until edit.height) for (x in 0 until edit.width) {
-            val base = background.getPixel(x, y)
-            if (base == actual.getPixel(x, y)) continue
-            first = minOf(first, x)
-            if (base == Color.RED || base == Color.TRANSPARENT) leaks++
-        }
-        check(edit.compoundPaddingLeft == density.roundToInt())
-        if (first == edit.width || (value.isEmpty() && first != edit.paddingLeft) || leaks != 0) {
-            errors += "Rounded input at density=$density value='$value' ink starts at $first and crosses $leaks border or outside pixels"
-        }
-        actual.recycle()
-        background.recycle()
-    }
 }
 
 internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {

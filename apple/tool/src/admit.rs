@@ -9,6 +9,7 @@ use exact_apple_stamp::popovers::{self, all_closed_words, node_scope, single_con
 use exact_core_link::{self as link, PaintGap, COMPUTED, FILTER_VALUE};
 use exact_core_plan::{AdmissionSite, BindingKey};
 use exact_diag::Range;
+use exact_module_schema::local as modules;
 use exact_plan::{NodesId, NodesRow, Plan};
 use exact_scene::{Host, Kind, Role};
 use exact_schema::{ControlKind, NodeType, PropId, StyleId};
@@ -43,7 +44,7 @@ impl IosAdmissionRefusal {
     }
 }
 
-const ROTATION_HINT: &str = "Use one `rotate` declaration with a literal angle or a Boolean choice between literal angles. On macOS and on iOS gesture nodes, rotate around the z axis. If the guard reads a component prop, rotate a wrapper in the caller. Give the dataset literal keys and vary only their values. Move nonzero rotations off the transformDragFor handle and its ancestors.";
+const ROTATION_HINT: &str = "Use one `rotate` declaration with a finite number of degrees, a literal angle or a choice between literal angles. On macOS and on iOS gesture nodes, rotate around the z axis. If the guard reads a component prop, rotate a wrapper in the caller. Give the dataset literal keys and vary only their values. Move nonzero rotations off the transformDragFor handle and its ancestors.";
 
 const TRANSITION_HINT: &str = "Use a literal transition list or `none`. On iOS, you can choose among literal lists with the same properties and delay per property. Vary only duration and supported easing, such as `linear` or `ease-out`.";
 
@@ -63,6 +64,8 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("value.style.background_image", r#"Use a literal linear gradient on a view, as in background-image="linear-gradient(white, black)"."#),
         ("value.style.field_sizing", "use literal `field-sizing=\"content\"` on a textarea with `value` and an `input` handler that updates it, or use fixed sizing"),
         ("value.style.resize", "use literal `resize=\"none\"` on a textarea or omit `resize` to leave sizing to layout"),
+        ("value.style.scroll_behavior", r#"On iOS, set `scroll-behavior` to the literal "auto" or "smooth" on a `scroll`."#),
+        ("style.scroll_behavior", "Omit `scroll-behavior` on this host. Use `scrollLeft` or `scrollTop` for an immediate update."),
         ("style.backdrop_filter", "use `backgroundMaterial=\"thin\"` (or `\"regular\"` / `\"thick\"` / `\"ultra-thin\"`) for a system material or its translucent fallback"),
         ("list.window-insets", "put padding and gap on the row wrapper inside the virtualized `<list>` rather than `padding`/`gap` directly on `<list>`"),
         ("handlers.event.intersect", "For paging, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. The action receives no visibility record. To read offsets, put `scroll=` on the scroller."),
@@ -246,16 +249,15 @@ pub(crate) fn audio(
     manifest: &serde_json::Value,
     standalone: bool,
 ) -> Result<bool, &'static str> {
+    let background = modules::requests_background_audio(manifest);
+    if background && !standalone {
+        return Err("Remove audio from host.ios.backgroundModes or build a standalone UIKit app with a local/ audio provider.");
+    }
     let_or_return!(Some((_, unlinked)) = exact_apple_stamp::classify::unlinked_audio(plan) =>
         Ok(false));
     reject_if!(!standalone => unlinked);
-    if manifest["host"]["ios"]["backgroundModes"]
-        .as_array()
-        .is_some_and(|modes| modes.iter().any(|mode| mode == "audio"))
-    {
-        return Err(
-            "Remove audio from host.ios.backgroundModes. UIKit audio plays only in the foreground.",
-        );
+    if background {
+        return Err("Remove host.ios.backgroundModes. UIKit audio plays only in the foreground.");
     }
     if plan.nodes.iter().any(|n| {
         exact_core_plan::native_tables::is_audio(plan, &n)
@@ -329,6 +331,9 @@ pub fn check_ios_plan(
         .is_some_and(|worlds| !worlds.is_empty());
     let canvas = !has_world && selection::app_drawers_requested(plan, app_dir, false);
     let standalone = !is_origin && !canvas && !has_world;
+    if let Err(message) = build::share_target::check(&manifest.json, plan, standalone) {
+        refusals.push(app_error(Some("share_target".into()), message, None));
+    }
     if let Err(message) = manifest.admit_data_actor(standalone, true) {
         refusals.push(app_error(Some("dataActor".into()), message, None));
     }
@@ -365,13 +370,6 @@ pub fn check_ios_plan(
                 Some("Use openBrowser without collections, Canvas drawers or worlds.".into()),
             ));
         }
-    }
-    if let Err(message) = audio(plan, &manifest.json, standalone) {
-        refusals.push(app_error(
-            Some("node.Audio".into()),
-            message.into(),
-            Some(message.into()),
-        ));
     }
     if let Some((node, message)) = build::button_metrics::target_error(plan, &manifest) {
         let binding = plan
@@ -447,7 +445,29 @@ pub fn check_ios_plan(
     if is_origin {
         requests.uses.clear();
     }
-    if !requests.hatches.is_empty()
+    let background = modules::requests_background_audio(&manifest.json);
+    let mode_error = match audio(plan, &manifest.json, standalone) {
+        Err(message) if background => Some(message.to_owned()),
+        Err(message) => {
+            refusals.push(app_error(
+                Some("node.Audio".into()),
+                message.into(),
+                Some(message.into()),
+            ));
+            None
+        }
+        Ok(_) if background => {
+            modules::ios_background_audio(&manifest.json, modules::provider_ids(plan)).err()
+        }
+        Ok(_) => None,
+    };
+    if let Some(message) = mode_error {
+        refusals.push(app_error(
+            Some("host.ios.backgroundModes".into()),
+            message,
+            None,
+        ));
+    } else if !requests.hatches.is_empty()
         || !requests.uses.is_empty()
         || (!is_origin
             && (link::plan_uses_native_views(plan)
@@ -471,9 +491,7 @@ pub fn check_ios_plan(
             }
             Err(errors) => refusals.extend(errors.into_iter().map(IosAdmissionRefusal::from)),
         }
-    } else if let Err(message) =
-        exact_module_schema::local::check_ios_location(&manifest.json, false)
-    {
+    } else if let Err(message) = modules::check_ios_location(&manifest.json, false) {
         refusals.push(app_error(None, message, None));
     }
     return_if!(is_origin || !check_links => refusals.is_empty().then_some(omitted).ok_or(refusals));

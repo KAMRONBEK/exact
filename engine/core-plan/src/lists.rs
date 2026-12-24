@@ -1,5 +1,6 @@
 //! List constructs selected by the product mask.
 use crate::sites::BindingKey;
+use crate::style_selection::unthemed_literal;
 use alloc::{format, string::String, vec, vec::Vec};
 pub(crate) mod cells;
 #[cfg(not(exact_core_no_std))]
@@ -52,6 +53,8 @@ pub(crate) fn allows_nearby_images(p: &Plan, region: u32) -> bool {
 
 pub(crate) const JUMP_THRESHOLD: f64 = 0.45;
 pub(crate) const QUIET_MARGIN: f64 = 0.65;
+const RAMP_LIMIT: f64 = 1.5;
+const FAST_LEAD: f64 = 1.35;
 
 pub(crate) fn jumps_window(step: f64, height: f64) -> bool {
     step.abs() > height * 3.
@@ -64,9 +67,17 @@ pub(crate) fn directional_lead(step: f64, height: f64) -> Option<[f64; 2]> {
     if step.abs() < threshold {
         return None;
     }
-    let ramp = (step.abs() / threshold).min(1.5);
-    let lead = (step.abs() / height * 1.35).clamp(ramp, 3.2);
+    let ramp = (step.abs() / threshold).min(RAMP_LIMIT);
+    let lead = (step.abs() / height * FAST_LEAD).clamp(ramp, 3.2);
     Some(if step > 0. { [1., lead] } else { [lead, 1.] })
+}
+
+// Limit the next step so a coast can shed its fling lead. For a large
+// buffer, wait until the usual refill can reach its far edge again.
+// A fast step d covers d + max(RAMP_LIMIT, FAST_LEAD * d) viewports.
+pub(crate) fn quiet_fling_travel(lead: f64) -> f64 {
+    let to_edge = (lead - RAMP_LIMIT).min(lead / (1. + FAST_LEAD));
+    (lead * (1. - QUIET_MARGIN)).max(to_edge)
 }
 
 /// Predict the next refill interval for uniform rows without insets,
@@ -238,19 +249,13 @@ fn written_styles(
     p: &Plan,
     id: NodesId,
 ) -> impl Iterator<Item = (AdmissionSite, StyleId, BindingsRow)> + '_ {
-    binding_sites(p, id).filter_map(|(site, b)| {
-        (b.written && b.kind == BindingKind::Style)
-            .then(|| StyleId::from_bit(b.id.into()).map(|k| (site, k, b)))
-            .flatten()
-    })
+    binding_sites(p, id)
+        .filter(|(_, b)| b.written)
+        .filter_map(|(site, b)| Some((site, b.style_id()?, b)))
 }
 
 fn style_bindings(p: &Plan, id: NodesId) -> impl Iterator<Item = (StyleId, BindingsRow)> + '_ {
-    bindings(p, id).filter_map(|b| {
-        (b.kind == BindingKind::Style)
-            .then(|| StyleId::from_bit(b.id.into()).map(|k| (k, b)))
-            .flatten()
-    })
+    bindings(p, id).filter_map(|b| Some((b.style_id()?, b)))
 }
 
 // Keep the inset test inside the selected list paths in release products.
@@ -431,8 +436,21 @@ fn horizontal_direction(p: &Plan, id: NodesId) -> bool {
     })
 }
 
+fn unique_style_binding(p: &Plan, id: NodesId, key: StyleId) -> Option<BindingsRow> {
+    let mut values = bindings(p, id).filter(|b| b.is_style(key));
+    values.next().filter(|_| values.next().is_none())
+}
+
 fn fixed_height(p: &Plan, id: NodesId) -> bool {
     style(p, id, StyleId::Height).is_some_and(|b| every_value(p, &b, |v| fixed(v).is_some()))
+}
+
+fn matching_height_limit(p: &Plan, id: NodesId, limit: StyleId) -> bool {
+    let units = |key| {
+        let b = unique_style_binding(p, id, key).filter(|b| b.written)?;
+        layout_units(&unthemed_literal(p, &b)?)
+    };
+    units(limit).is_some_and(|n| units(StyleId::Height) == Some(n))
 }
 
 fn placed_by_parent(b: &BindingsRow) -> bool {
@@ -461,19 +479,12 @@ fn flow_block<const COMPONENTS: bool>(p: &Plan, id: NodesId) -> bool {
         NodeType::from_wire(p.node(id).node_type),
         Some(NodeType::View | NodeType::List)
     ) && !enabled(p, id)
-        && bindings(p, id).all(|b| {
-            if b.kind == BindingKind::Style {
-                match StyleId::from_bit(b.id.into()) {
-                    Some(StyleId::SafeArea) => return false,
-                    Some(StyleId::PositionType) => {
-                        return local_values::<COMPONENTS>(p, id, &b, |v| {
-                            matches!(v.as_str(), Some("static" | "relative"))
-                        })
-                    }
-                    _ => {}
-                }
-            }
-            block_binding::<COMPONENTS>(p, id, &b)
+        && bindings(p, id).all(|b| match b.style_id() {
+            Some(StyleId::SafeArea) => false,
+            Some(StyleId::PositionType) => local_values::<COMPONENTS>(p, id, &b, |v| {
+                matches!(v.as_str(), Some("static" | "relative"))
+            }),
+            _ => block_binding::<COMPONENTS>(p, id, &b),
         })
 }
 
@@ -498,6 +509,7 @@ fn exact_block_heights<const COMPONENTS: bool>(p: &Plan, id: NodesId) -> Option<
                         true
                     })
                 }) => {}
+            MinHeight | MaxHeight if matching_height_limit(p, id, key) => {}
             Height | MinHeight | MaxHeight | PaddingTop | PaddingBottom | BorderWidthTop
             | BorderWidthBottom | BorderStyleTop | BorderStyleBottom => return None,
             _ => {}
@@ -568,12 +580,15 @@ fn full_column_height<const COMPONENTS: bool>(
                             local_values::<COMPONENTS>(p, node, &b, |v| layout_units(v).is_some())
                         }
                         Some(PositionType) => kw("static") || kw("relative"),
+                        Some(key @ (MinHeight | MaxHeight)) => {
+                            node == track && matching_height_limit(p, track, key)
+                        }
                         Some(
-                            SafeArea | MinHeight | MaxHeight | FlexBasis | MarginTop | MarginBottom
-                            | PaddingTop | PaddingBottom | PaddingLeft | PaddingRight
-                            | BorderWidthTop | BorderWidthBottom | BorderWidthLeft
-                            | BorderWidthRight | BorderStyleTop | BorderStyleBottom
-                            | BorderStyleLeft | BorderStyleRight,
+                            SafeArea | FlexBasis | MarginTop | MarginBottom | PaddingTop
+                            | PaddingBottom | PaddingLeft | PaddingRight | BorderWidthTop
+                            | BorderWidthBottom | BorderWidthLeft | BorderWidthRight
+                            | BorderStyleTop | BorderStyleBottom | BorderStyleLeft
+                            | BorderStyleRight,
                         ) => false,
                         _ => true,
                     }
@@ -766,10 +781,7 @@ fn flex_units(p: &Plan, id: NodesId, role: FlexRole) -> Option<i32> {
             return None;
         }
         seen.set(key);
-        let v = crate::literal_value(p, &b).filter(|v| {
-            v.as_str()
-                .is_none_or(|s| crate::theme::any_token(p, s).is_none())
-        })?;
+        let v = unthemed_literal(p, &b)?;
         match key {
             PositionType if matches!(v.as_str(), Some("static" | "relative")) => {}
             Appearance if v.as_str() == Some("none") => {}
@@ -952,13 +964,8 @@ fn full_strip_height(
 ) -> bool {
     use exact_core::style_ir::StyleValue;
     let plain = |s: &str| crate::theme::any_token(p, s).is_none();
-    let unique = |node, key: StyleId| {
-        let mut values = bindings(p, node).filter(|b| b.is_style(key));
-        let first = values.next()?;
-        values.next().is_none().then_some(first)
-    };
     let keyword = |key, word: &str| {
-        unique(port, key)
+        unique_style_binding(p, port, key)
             .is_some_and(|b| every_value(p, &b, |v| v.as_str() == Some(word) && plain(word)))
     };
     if !keyword(StyleId::Display, "flex")
@@ -969,7 +976,7 @@ fn full_strip_height(
         return false;
     }
     for box_id in ancestors(p, id) {
-        let Some(b) = unique(box_id, StyleId::Height) else {
+        let Some(b) = unique_style_binding(p, box_id, StyleId::Height) else {
             return false;
         };
         let ok = every_value(p, &b, |v| {
@@ -1220,7 +1227,7 @@ pub(super) fn inspect<const SELECT: u32>(
     }
 }
 
-pub(super) fn repair<const SELECT: u32>(missing: &crate::Counts, reason: &mut String) {
+pub fn repair<const SELECT: u32>(missing: &crate::Counts, reason: &mut String) {
     if SELECT & crate::WINDOWS != 0
         && SELECT & crate::COMPONENTS != 0
         && missing.contains_key("list.window-slot")
@@ -1243,6 +1250,8 @@ pub fn repair_for(key: &str) -> Option<&'static str> {
 
 fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
     const REPAIRS: &[(&str, &str)] = &[
+        #[cfg(not(exact_core_product))]
+        ("prop.typeSelect", "Remove `-exact-type-select` and use visible search text outside macOS workspace tables"),
         ("list.window-unlinked", "Regenerate the product links with the virtual-window entry"),
         ("list.window-content", "Give the virtualized list one keyed loop as its only content"),
         ("list.row-root", "Give each windowed row one flow root and put its conditional content inside it"),
@@ -1254,7 +1263,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("list.content-alignment", "Start the list content at its block start instead of aligning overflowing rows to the center or end"),
         ("list.collapsing-margin", "Put the vertical spacing inside the row or use a flex parent to contain the list margin"),
         ("list.window-flex-percentage-height", "Give the flex row a fixed height or its descendants fixed height bounds"),
-        ("list.row-percentage-height", "Use fixed heights and limits. A single leaf can fill a fixed-height column in block flow with height 100% and no padding or borders. A horizontal flex strip allows 100% through definite boxes. For a block view, choose a fixed block parent without vertical padding, borders or height limits and a percentage that lands on the 1/64-point grid in every branch"),
+        ("list.row-percentage-height", "Use fixed heights and limits. A single leaf can fill a fixed-height column in block flow with height 100% and no padding or borders. For a block view, use a fixed block parent without vertical padding or borders and a percentage that lands on the 1/64-point grid in every branch. Omit min-height and max-height on the parent or column, or set each to the same literal length as height. A horizontal flex strip allows 100% through definite boxes"),
         ("list.row-percentage-inset", "Give vertical padding and margins inside the row fixed point lengths"),
         ("list.row-image", "Use a row with supported content until image layout and publication are available"),
         ("list.row-margin", "Give the outer row nonnegative fixed vertical margins"),

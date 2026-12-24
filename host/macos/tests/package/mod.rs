@@ -1331,3 +1331,137 @@ fn probe_submits_a_field_without_a_scroll_view() {
         assert!(probe_texts(&probe).contains(&"Count 2"), "{name} {probe}");
     }
 }
+
+#[test]
+#[ignore = "builds and launches a localized development app"]
+fn development_window_uses_the_device_language_and_hour_cycle() {
+    localized_window("", "")
+}
+
+#[test]
+#[ignore = "builds and launches a localized collection app"]
+fn collection_window_uses_the_device_language_and_hour_cycle() {
+    localized_window(
+        r#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+"#,
+        r#"      list virtualized=true height=240 estimated-item-height=48:
+        for n in notes:
+          row height=48:
+            text n.id
+"#,
+    )
+}
+
+fn localized_window(declarations: &str, list: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    let strings = app.join("strings");
+    fs::create_dir_all(&strings).unwrap();
+    fs::write(strings.join("en.json"), r#"{"label":"Title"}"#).unwrap();
+    fs::write(strings.join("de.json"), r#"{"label":"Titel"}"#).unwrap();
+    fs::copy(
+        workspace_root().join("apps/notes/fixtures/local/app.json"),
+        app.join("app.json"),
+    )
+    .unwrap();
+    let source = r#"component App:
+  state initial = t("label")
+  action english:
+    setLocale("en")
+  action restore:
+    setLocale("")
+  view:
+    column:
+      text initial
+      text t("label")
+      text formatTime(46800000, 0, "short")
+      button "English" press=english testId="english"
+      button "System" press=restore testId="restore"
+"#;
+    fs::write(
+        app.join("app.contract"),
+        format!("{declarations}{source}{list}"),
+    )
+    .unwrap();
+    let host =
+        exact_macos::build::build_or_stamp_dev_host(&app, &dir.path().join("cache")).unwrap();
+    for (script, label) in [
+        ("press:english", "Title"),
+        ("press:english;press:restore", "Titel"),
+    ] {
+        let report = dir.path().join("probe.json");
+        let mut cmd = Command::new(&host.executable);
+        cmd.args([
+            "-AppleLanguages",
+            "(de-AT)",
+            "-AppleLocale",
+            "en_US@hours=h23",
+            "--exact-background",
+            "--exact-script",
+            script,
+            "--exact-exit-after-probe",
+            "--exact-probe",
+        ])
+        .arg(&report)
+        .arg("--exact-origin-dir")
+        .arg(dir.path().join("data"));
+        assert!(run_probe_command(&host.executable, &mut cmd).success());
+        let probe = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+        let texts = probe_texts(&probe);
+        assert!(texts.starts_with(&["Titel", label, "13:00"]), "{texts:?}");
+    }
+}
+
+#[test]
+#[ignore = "builds a release app and re-signs its unsigned copy for a disk image"]
+fn mcp_relay_is_signed_inside_the_release_and_disk_image() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    for name in ["app.contract", "store.rs"] {
+        fs::copy(
+            workspace_root().join("host/macos/tests/mail").join(name),
+            app.join(name),
+        )
+        .unwrap();
+    }
+    fs::write(app.join("app.json"),
+        r#"{"app":{"name":"Mail","id":"test.mail"},"host":{"macos":{"store":true,"mcpRelay":true}}}"#,
+    ).unwrap();
+    let mut options = release_in(workspace_root().join("target/macos-mcp"));
+    options.signing_identity = Some("-".into());
+    let mut product = build_app(app, &options).unwrap();
+    let helper = product.bundle.join("Contents/Helpers/exact-mcp");
+    assert!(product.hardened_runtime && helper.is_file());
+    let symbols = Command::new("/usr/bin/unzip")
+        .arg("-Z1")
+        .arg(product.dsym_archive.as_ref().unwrap())
+        .output()
+        .unwrap();
+    let files = String::from_utf8_lossy(&symbols.stdout);
+    assert!(
+        symbols.status.success() && files.contains("DWARF/exact-mcp"),
+        "{files}"
+    );
+    let unsigned = app.join("Mail.app");
+    assert!(Command::new("/usr/bin/ditto")
+        .arg(&product.bundle)
+        .arg(&unsigned)
+        .status()
+        .unwrap()
+        .success());
+    product.bundle = unsigned;
+    let helper = product.bundle.join("Contents/Helpers/exact-mcp");
+    for path in [&product.bundle, &helper] {
+        assert!(Command::new("/usr/bin/codesign")
+            .arg("--remove-signature")
+            .arg(path)
+            .status()
+            .unwrap()
+            .success());
+    }
+    product.signed = false;
+    product.hardened_runtime = false;
+    exact_macos::package::package_dmg(&product, app, Some("-")).unwrap();
+}

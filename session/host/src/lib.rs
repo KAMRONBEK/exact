@@ -197,12 +197,14 @@ pub enum Record {
     Build,
     /// The committed values of these root state paths, in the persisted text form.
     State(StateRead),
-    /// Boot the app at a URL, or navigate it there.
     StyleTrace {
         test_id: String,
         property: String,
     },
+    /// Boot the app at a URL, or navigate it there.
     Open(String),
+    /// Open with native time and timer delivery. The host cannot replay this run.
+    OpenLive(String),
     /// Press the first node with this test id.
     Press(String),
     /// Type `text` as the whole value of the field with this test id.
@@ -221,6 +223,15 @@ pub enum Record {
     /// The texts under the first node with this test id, in tree order; none when no node
     /// has it.
     Texts(String),
+    /// Authored tests read the presented crop in logical pixels relative to the target.
+    Screenshot {
+        test_id: String,
+        rect: [u32; 4],
+    },
+    /// A complete Enter key press on a field.
+    Enter(String),
+    /// Whether a node with this test ID is mounted.
+    Has(String),
     Url,
     /// Released requests not yet answered or cancelled, in release order.
     Requests,
@@ -340,13 +351,14 @@ impl Record {
         Some(match self {
             Record::Build => "why",
             Record::StyleTrace { .. } => "style",
-            Record::Open(_) => "open",
+            Record::Open(_) | Record::OpenLive(_) => "open",
             Record::Press(_) => "press",
             Record::Type { .. } => "type",
             Record::Back => "back",
             Record::Scroll { .. } => "scroll",
             Record::Clock { .. } => "clock",
             Record::Texts(_) => "show",
+            Record::Screenshot { .. } | Record::Enter(_) | Record::Has(_) => "test",
             Record::State(_) => "wait",
             Record::Requests => "requests",
             Record::Reply { .. } => "answer",
@@ -407,6 +419,9 @@ pub enum Answered {
         now_ms: f64,
     },
     Texts(Vec<String>),
+    /// A base64 PNG of the requested crop, one pixel per logical pixel.
+    Screenshot(String),
+    Has(bool),
     Url(String),
     Requests(Vec<Work<CapabilityInfo>>),
     Cancelled(Vec<Ticket>),

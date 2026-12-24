@@ -134,6 +134,64 @@ fn video_controls_require_a_dedicated_development_host() {
 }
 
 #[test]
+fn seeded_workspace_row_readers_match_the_release_archive() {
+    let words = include_str!("../tests/words/app.contract");
+    let config =
+        super::MacosAppConfig::parse_json(include_str!("../tests/words/app.json"), "Words")
+            .unwrap();
+    let hello = super::MacosAppConfig::defaults_for("Hello");
+    let no_action = words.replace(" dblclick=edit(w.id)", "");
+    let reading = " -exact-type-select=w.reading";
+    for (source, settings, activation, type_select) in [
+        (
+            include_str!("../../../apps/hello/app.contract"),
+            &hello,
+            false,
+            false,
+        ),
+        (&no_action.replace(reading, ""), &config, false, false),
+        (&words.replace(reading, ""), &config, true, false),
+        (&no_action, &config, false, true),
+        (words, &config, true, true),
+    ] {
+        let plan = contract::compile(source).unwrap();
+        let (selected, args) = super::preview_recipe_args(&plan, settings, true).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let work = tmp.path();
+        let links = crate::links::emit_with_updates(&selected, true, false, true);
+        super::write_host_headers(work, &selected, links, false).unwrap();
+        let read = |file| fs::read_to_string(work.join(file)).unwrap();
+        let workspace = settings.workspace.is_some();
+        assert_eq!(work.join("Workspace.swift").exists(), workspace);
+        if workspace {
+            let table = read("Workspace.swift");
+            assert_eq!(table.contains("func activateRow("), activation);
+            assert_eq!(table.contains("typeSelectStringFor"), type_select);
+            let links = read("Links.swift");
+            assert!(links.contains(&format!("macTableActivation = {activation}")));
+            assert!(links.contains(&format!("macTableTypeSelect = {type_select}")));
+        }
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_mac_type_select")),
+            type_select
+        );
+        assert_eq!(
+            read("Bridge.h").contains("#define EXACT_MAC_TYPE_SELECT"),
+            type_select
+        );
+        let scene = read("Scene.h");
+        if let Some((before, guarded)) = scene.split_once("#ifdef EXACT_MAC_TYPE_SELECT") {
+            assert!(!before.contains("type_select_offset"));
+            let (extended, plain) = guarded.split_once("#else").unwrap();
+            assert!(extended.contains("type_select_offset"));
+            assert!(!plain.contains("type_select_offset"));
+        } else {
+            assert!(!type_select && !scene.contains("type_select_offset"));
+        }
+    }
+}
+
+#[test]
 fn origin_build_reports_unsupported_media_and_field_submits() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
@@ -438,6 +496,10 @@ fn delivery_records_the_host_features_a_plan_selects() {
         assert!(!has(&text, build) && !has(&tooltip, build), "{build}");
     }
 
+    // An installed app without the code would drop the text, so the plan must ask for it.
+    let subtitle = features(include_str!("../tests/subtitle/app.contract"), &config);
+    assert!(has(&subtitle, "header_subtitle") && !has(&text, "header_subtitle"));
+
     // A pan handler needs the engine's presentation table, which pointer input alone lacks.
     let pointer = |event: &str, arguments: &str| {
         let source = format!(
@@ -736,6 +798,8 @@ fn missing_native_features_prevent_reuse() {
         missing,
         ["core.clipboard_writer", "core.mac_table", "prepare_editor"]
     );
+    app.reader_navigations.push(1);
+    assert!(app.capabilities().contains("reader"));
 }
 
 #[test]
@@ -1146,4 +1210,200 @@ component Panel(shown: bool)
         .err()
         .expect("the sheet property needs a dialog");
     assert!(error.to_string().contains("navigationDetent"), "{error}");
+}
+
+#[test]
+fn interestfor_checks_the_shared_tooltip_settings() {
+    let parse = |settings| {
+        super::MacosAppConfig::parse_json(&format!(r#"{{"web_tooltips":{settings}}}"#), "hint")
+    };
+    for invalid in [
+        r#"{"hover_delay":100}"#,
+        r#"{"hover_delay_ms":-1}"#,
+        r#"{"focus_delay_ms":"120"}"#,
+        r#"{"focus_delay_ms":65536}"#,
+        "false",
+    ] {
+        let error = parse(invalid).unwrap_err();
+        assert!(error.contains("web_tooltips"), "{error}");
+    }
+    let config =
+        parse(r#"{"hover_delay_ms":0,"focus_delay_ms":65535,"placement":"below"}"#).unwrap();
+    assert_eq!(config.tooltip_delays, [Some(0), Some(65535)]);
+}
+
+#[test]
+fn interestfor_alone_selects_the_tooltip_timer_and_scene_field() {
+    let config = super::MacosAppConfig::parse_json(
+        r#"{"web_tooltips":{"hover_delay_ms":475,"focus_delay_ms":150}}"#,
+        "hint",
+    )
+    .unwrap();
+    for (attribute, expected) in [("aria-describedby", false), ("interestfor", true)] {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      button "Help" {attribute}="tip"
+      text "More" id="tip" role="tooltip" popover="manual"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let selected = super::select_for_plan(&plan, &config, true);
+        let (_, swift) = super::emit_links(&selected);
+        assert_eq!(selected.archive_plan.interest, expected);
+        for token in [
+            "NSInitialToolTipDelay",
+            "macHoverDelay: Int? = 475",
+            "macFocusDelay: Int? = 150",
+        ] {
+            assert_eq!(swift.contains(token), expected, "{attribute}: {token}");
+        }
+    }
+}
+
+#[test]
+fn seeded_mac_mcp_relay_requires_a_store_and_an_explicit_boolean() {
+    use serde_json::json;
+    for id in [".", ".."] {
+        let manifest = json!({"app":{"id":id},"host":{"macos":{"store":true,"mcpRelay":true}}});
+        let error = super::MacosAppConfig::parse_json(&manifest.to_string(), "Notes").unwrap_err();
+        assert!(
+            error.contains("app.id") && error.contains("mcpRelay"),
+            "{error}"
+        );
+    }
+    for macos in [
+        json!({"mcpRelay":true}),
+        json!({"store":true,"mcpRelay":"yes"}),
+    ] {
+        let manifest = json!({"host":{"macos":macos}});
+        let error = super::MacosAppConfig::parse_json(&manifest.to_string(), "Notes").unwrap_err();
+        assert!(error.contains("host.macos.mcpRelay"), "{error}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "compiles and signs the MCP relay, then runs it against a socket"]
+fn seeded_mcp_relay_waits_for_access_and_drains_the_last_reply() {
+    use std::io::{Read, Write};
+    use std::os::fd::OwnedFd;
+    use std::os::unix::fs::DirBuilderExt;
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    // Leave room for Application Support in sockaddr_un.
+    let root = tempfile::tempdir_in("/tmp").unwrap();
+    let home = root.path();
+    let contents = home.join("Notes.app/Contents");
+    fs::create_dir_all(&contents).unwrap();
+    let stage = |config: &super::MacosAppConfig| {
+        super::stage_mcp_relay(config, &["swiftc".into()], &contents, home, false).unwrap()
+    };
+    assert!(stage(&super::MacosAppConfig::defaults_for("Notes")).is_none());
+    assert!(!contents.join("Helpers").exists());
+    let config = super::MacosAppConfig::parse_json(
+        r#"{"app":{"id":"test.mcp"},"host":{"macos":{"store":true,"mcpRelay":true}}}"#,
+        "Notes",
+    )
+    .unwrap();
+    fs::write(
+        contents.join("Info.plist"),
+        crate::plist::render_info_plist(&config).unwrap(),
+    )
+    .unwrap();
+    let helper = stage(&config).unwrap();
+    let executable = contents.join("MacOS/Notes");
+    fs::create_dir(contents.join("MacOS")).unwrap();
+    fs::copy("/usr/bin/true", executable).unwrap();
+    let bundle = home.join("Notes.app");
+    crate::package::sign_app(&bundle, Some("-"), None).unwrap();
+    let signature = Command::new("/usr/bin/codesign")
+        .arg("-dvv")
+        .arg(&helper)
+        .output()
+        .unwrap();
+    let detail = String::from_utf8_lossy(&signature.stderr);
+    assert!(
+        signature.status.success() && detail.contains("runtime"),
+        "{detail}"
+    );
+    let link = home.join("notes-mcp");
+    symlink(&helper, &link).unwrap();
+    let mut command = Command::new(link);
+    command.env("CFFIXED_USER_HOME", home).env("PATH", "");
+    let missing = command.output().unwrap();
+    assert!(!missing.status.success() && missing.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&missing.stderr).contains("Open the app"),
+        "{missing:?}"
+    );
+    let dir = home.join("Library/Application Support/test.mcp/mcp");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .unwrap();
+    let listener = UnixListener::bind(dir.join("stdio")).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    for (grant, read_error) in [(false, false), (true, false), (true, true)] {
+        let request = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n";
+        let (input, mut client) = UnixStream::pair().unwrap();
+        client.write_all(request).unwrap();
+        if read_error {
+            // The second stdin read will return EAGAIN while the app owes a reply.
+            input.set_nonblocking(true).unwrap();
+        } else {
+            client.shutdown(std::net::Shutdown::Write).unwrap();
+        }
+        let mut relay = command
+            .stdin(OwnedFd::from(input))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut peer = loop {
+            match listener.accept() {
+                Ok((peer, _)) => break peer,
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline =>
+                {
+                    assert!(relay.try_wait().unwrap().is_none());
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(e) => panic!("accept relay: {e}"),
+            }
+        };
+        peer.set_nonblocking(false).unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let reply = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n";
+        if grant {
+            peer.write_all(b"\n").unwrap();
+            let mut received = Vec::new();
+            peer.read_to_end(&mut received).unwrap();
+            assert_eq!(received, request);
+            peer.write_all(reply).unwrap();
+        }
+        drop(peer);
+        let output = relay.wait_with_output().unwrap();
+        assert_eq!(output.status.success(), grant, "{output:?}");
+        assert_eq!(output.stdout, if grant { reply.as_slice() } else { &[] });
+    }
+}
+
+#[test]
+fn seeded_mcp_relay_is_independent_of_the_dev_host_template() {
+    let source = tempfile::tempdir().unwrap();
+    let key = || super::dev_host_cache_key("14.0", source.path()).unwrap();
+    let plain = key();
+    fs::write(
+        source.path().join("McpRelay.swift"),
+        "// separate executable",
+    )
+    .unwrap();
+    assert_eq!(key(), plain);
 }

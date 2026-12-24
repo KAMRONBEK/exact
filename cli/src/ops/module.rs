@@ -3,7 +3,11 @@ use exact_diag::{ids, Diagnostic};
 use exact_module_schema::local::{install, slug};
 use exact_op::{Outcome, Request};
 use serde_json::{json, Value};
-use std::{fs, io::Write, path::Path};
+use std::{
+    fs,
+    io::{Seek, Write},
+    path::Path,
+};
 
 pub fn run(request: &Request) -> Outcome {
     let app = request.cwd.join(request.string("app").unwrap_or("."));
@@ -63,10 +67,8 @@ fn inspect(app: &Path, name: &str, request: &Request) -> Result<Outcome, String>
     let release = local::inspect(app, &plan, target)?;
     let manifest = contract::Manifest::read(app)?;
     let linked = manifest.linked_locals().collect::<Vec<_>>();
-    let mut text = format!(
-        "App modules for {} on {name}\n",
-        release.surface.artifact_id
-    );
+    let id = &release.surface.artifact_id;
+    let mut text = format!("App modules for {id} on {name}\n");
     for package in &linked {
         text.push_str(&format!("  {package} selected by app.json link\n"));
     }
@@ -84,6 +86,9 @@ fn inspect(app: &Path, name: &str, request: &Request) -> Result<Outcome, String>
     }
     for (scheme, route) in &release.protocol_routes {
         text.push_str(&format!("  {scheme} opens {route}\n"));
+    }
+    if release.background_audio {
+        text.push_str("  UIBackgroundModes includes audio\n");
     }
     for grant in &release.grants {
         text.push_str(&format!("  requires {}\n", json!(grant)));
@@ -126,6 +131,10 @@ fn create(app: &Path, package: &str, files: Vec<(String, String)>) -> Result<Vec
         .open(&manifest)
         .map_err(|e| e.to_string())?;
     file.lock().map_err(|e| e.to_string())?;
+    let locked = file
+        .try_clone()
+        .and_then(same_file::Handle::from_file)
+        .map_err(|e| e.to_string())?;
     let mut original = vec![];
     std::io::Read::read_to_end(&mut file, &mut original).map_err(|e| e.to_string())?;
     let mut doc: Value = serde_json::from_slice(&original).map_err(|e| format!("app.json: {e}"))?;
@@ -168,10 +177,19 @@ fn create(app: &Path, package: &str, files: Vec<(String, String)>) -> Result<Vec
                 .and_then(|mut f| f.write_all(source.as_bytes()))
                 .map_err(|e| e.to_string())?;
         }
-        if fs::read(&manifest).map_err(|e| e.to_string())? != original {
+        // Windows refuses to read a locked file through a second handle. Compare
+        // identities to catch a replacement and read edits through `file`.
+        let current = same_file::Handle::from_path(&manifest).map_err(|e| e.to_string())?;
+        let mut now = vec![];
+        file.rewind().map_err(|e| e.to_string())?;
+        std::io::Read::read_to_end(&mut file, &mut now).map_err(|e| e.to_string())?;
+        if current != locked || now != original {
             return Err("app.json changed during module creation".into());
         }
-        next.persist(&manifest).map_err(|e| e.to_string())?;
+        // `fs::rename` can replace a file that is open on Windows. `persist` cannot.
+        let mut next = next.into_temp_path();
+        fs::rename(&next, &manifest).map_err(|e| e.to_string())?;
+        next.disable_cleanup(true);
         Ok(())
     };
     if let Err(error) = write() {

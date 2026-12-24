@@ -68,12 +68,20 @@ pub(super) fn source_finding(host: &str, message: String) -> Outcome {
     ])
 }
 
+pub(super) const FORMAT_REPAIR: &str = "Remove `format` here and edit the Markdown source directly, or keep formatting commands in a web entry.";
+
 /// A target may supply a more specific repair for the same binding.
 fn binding_repair(key: &str) -> Option<&'static str> {
     Some(match key {
+        "select.options" => "For a changing list, put a button for each choice in a column.",
+        "select.child" => "Return only option elements inside a select.",
+        "command.requestPictureInPicture" | "command.exitPictureInPicture"
+        | "handlers.event.enterpictureinpicture" | "handlers.event.leavepictureinpicture"
+        | "handlers.event.pictureinpictureerror" => "Keep the video inline on this host. Remove the picture-in-picture commands and listeners.",
         "command.requestFullscreen" | "handlers.event.fullscreenchange" => "Remove this use from the native entry. Only the web can show an individual element full screen.",
         "command.exitFullscreen" => "Remove this call from this entry. Only the web and macOS support it.",
         "handlers.event.compositionend" => "Use submit on a single-line input.",
+        "command.format" => FORMAT_REPAIR,
         "command.showModal.target" => "Give this id to a `dialog` for `showModal`. To open this popover, use a button with `popovertarget`.",
         "style.field_sizing" => "Omit `field-sizing`. For a fixed-height textarea set `rows` to the desired line count.",
         "value.style.control_size" => exact_apple_tool::admit::CONTROL_SIZE_HINT,
@@ -81,7 +89,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "handlers.event.paste" => "Use `input` or `change` to read the updated field value, including pasted text.",
         "prop.wakelock" => "Omit `wakelock`. This target cannot keep the screen awake on request.",
         "prop.orientationlock" => "Omit `orientationlock`. This target cannot change the orientation policy for a mounted view.",
-        _ => return exact_core_plan::lists::repair_for(key),
+        _ => return exact_core_plan::locale_repair(key).or_else(|| exact_core_plan::lists::repair_for(key)),
     })
 }
 
@@ -302,7 +310,13 @@ pub(super) fn push_admission_missing(
         // One rejected region template can contain several authored sites.
         let region = key == "regions.container" && !ranges.is_empty();
         let uses = occurrences(if region { ranges.len() } else { count });
-        let (msg, hint) = if host == "ios" && key == "handlers.event.paste" {
+        let (msg, hint) = if let Some(repair) =
+            exact_core_plan::native_tables::video_repair(key, host)
+        {
+            let message =
+                format!("The `{host}` player cannot apply this setting ({uses}). {repair}");
+            (message, Some(repair))
+        } else if host == "ios" && key == "handlers.event.paste" {
             let repair = format!("{} For attachments from Files, use a separate image picker (`input type=\"file\" accept=\"image/*\" change=picked`).", binding_repair(key).unwrap_or_default());
             let message = format!("iOS does not support `paste=` handlers ({uses}). {repair}");
             (message, Some(repair))
@@ -430,7 +444,7 @@ fn ranges_for_key(
     if matches!(key, "stdlib.t" | "table.texts") {
         return ctx.map.translation_calls().filter_map(to_range).collect();
     }
-    if matches!(key, "header.locale" | "table.locales") {
+    if matches!(key, "header.locale" | "header.format" | "table.locales") {
         let directory = ctx.map.compiled_app_root().join("strings");
         return ctx
             .plan
@@ -490,4 +504,14 @@ fn span_to_range(
     let (start, end) = contract::edits::span_byte_range(text, span)?;
     let display = rel_display(cwd, &file.to_string_lossy());
     Some(Range::in_text(&display, text, start, end))
+}
+
+#[test]
+fn select_repairs_distinguish_host_support_from_invalid_children() {
+    assert!(binding_repair("select.options")
+        .unwrap()
+        .contains("button for each choice"));
+    assert!(binding_repair("select.child")
+        .unwrap()
+        .contains("only option"));
 }

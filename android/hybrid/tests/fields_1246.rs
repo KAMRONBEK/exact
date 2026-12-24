@@ -448,6 +448,69 @@ component App:
 
 #[cfg(exact_native)]
 #[test]
+fn field_hints_omit_an_absent_limit_and_round_trip_zero() {
+    use exact_scene::FieldHints;
+    let mut hints = FieldHints::default();
+    let plain = serde_json::to_value(hints).unwrap();
+    assert!(plain.get("max_length_plus_one").is_none());
+    assert_eq!(serde_json::from_value::<FieldHints>(plain).unwrap(), hints);
+
+    hints.max_length_plus_one = 1;
+    let limited = serde_json::to_value(hints).unwrap();
+    assert_eq!(limited["max_length_plus_one"], 1);
+    assert_eq!(
+        serde_json::from_value::<FieldHints>(limited).unwrap(),
+        hints
+    );
+}
+
+#[cfg(exact_native)]
+#[test]
+fn maxlength_tracks_the_live_limit_without_truncating_the_value() {
+    let plan = compile_plan(
+        r#"component App:
+  state limit = 4
+  action reduce:
+    limit = limit - 4
+  view:
+    column:
+      input value="Assigned" maxlength=limit padding=12 aria-label="line" testId="line"
+      textarea maxlength=4096 padding=3 aria-label="area" testId="area"
+      input type="number" maxlength=2 aria-label="number" testId="number"
+      button "Reduce" press=reduce testId="reduce"
+"#,
+    );
+    let mut session = Session::boot(
+        &plan,
+        1,
+        viewport(),
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    let mut mirror = Mirror::default();
+    for (time, expected) in [Some(4), Some(0), None].into_iter().enumerate() {
+        if time > 0 {
+            let id = mirror.by_test_id("reduce").unwrap();
+            assert!(session.press(
+                mirror.revision,
+                id,
+                mirror.nodes[&id].generation,
+                time as u64
+            ));
+        }
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        let field = |name| &mirror.nodes[&mirror.by_test_id(name).unwrap()];
+        assert_eq!(field("line").text, "Assigned");
+        assert_eq!(field("line").max_length, expected);
+        assert_eq!(field("line").field_insets, [12.; 4]);
+        assert_eq!(field("area").max_length, Some(4096));
+        assert_eq!(field("number").max_length, None);
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
 fn field_hints_wire_projects_traits_placeholder_colour_and_refuses_seeded_drop() {
     let src = r##"
 component App
@@ -951,5 +1014,53 @@ fn caret_colour_follows_the_nearest_scope_and_the_fields_scheme() {
         for id in [hidden, default] {
             assert!(!delta.masks.contains_key(&id));
         }
+    }
+}
+
+#[cfg(all(exact_native, exact_scene_admission))]
+#[test]
+fn field_scheme_tracks_its_scope_across_window_and_local_changes() {
+    let plan = compile_plan(
+        r#"component App:
+  state night = true
+  action switchTheme:
+    night = !night
+  view:
+    column color-scheme=(night ? "dark" : "light"):
+      input type="search" aria-label="Search" testId="field"
+      button "Switch" press=switchTheme testId="switch"
+"#,
+    );
+    let mut session = Session::boot(
+        &plan,
+        1,
+        viewport(),
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    let mut scene = Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let id = scene.by_test_id("field").unwrap();
+    let switch = scene.by_test_id("switch").unwrap();
+    let generation = scene.nodes[&id].generation;
+    assert!(scene.nodes[&id].field_dark, "dark scope in a light window");
+    assert!(session.set_dark(true));
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert!(scene.nodes[&id].field_dark);
+    for (time, dark) in [(1, false), (2, true)] {
+        assert!(session.press(
+            scene.revision,
+            switch,
+            scene.nodes[&switch].generation,
+            time
+        ));
+        let delta = scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert!(!delta.whole);
+        let field = &scene.nodes[&id];
+        assert_eq!(field.field_dark, dark);
+        assert_eq!(field.generation, generation);
+        assert_eq!(field.field_hints.unwrap().keyboard, 7);
+        assert_eq!(field.caret_color, None);
     }
 }

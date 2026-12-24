@@ -432,7 +432,10 @@ impl Report<'_> {
         };
         match ONLY.iter().find_map(drawn) {
             None if !ANY.contains(&style) => {
-                let message = format!("Windows does not draw the style `{name}` yet.");
+                let mut message = format!("Windows does not draw the style `{name}` yet.");
+                if matches!(style, StyleId::Rotate | StyleId::RotateAxis) {
+                    message.push_str(" Remove `rotate` from the Windows entry.");
+                }
                 return self.refuse(message, Some(site));
             }
             Some(false) => {
@@ -497,6 +500,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     };
     for (index, node) in plan.nodes.iter().enumerate() {
         report.node(NodesId(index as u32), &node);
+    }
+    for id in exact_core_plan::select_mounts(plan).collect::<std::collections::BTreeSet<_>>() {
+        report.refuse(
+            "Windows does not support changing options in a select (select.options). Use fixed options or put a button for each choice in a column.".into(),
+            Some(AdmissionSite::Node(id)),
+        );
     }
     for (index, handler) in plan.handlers.iter().enumerate() {
         if !EVENTS.contains(&handler.event) {

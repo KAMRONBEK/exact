@@ -37,7 +37,7 @@ pub(crate) fn cold_component_key(
     node: &SsrNode<'_>,
     site: exact_plan::NodesId,
 ) -> Option<exact_kernel_style::PropValue> {
-    use exact_core_engine::style_snapshot::SsrOccurrence::{Component, Row};
+    use exact_core_engine::style_snapshot::SsrOccurrence::{Component, Fill, Row};
     if plan.route_splits.is_empty()
         || node.props.str(PropId::NavigationKey).is_some()
         || crate::mode::parent(plan, &plan.node(site)).is_some()
@@ -56,6 +56,7 @@ pub(crate) fn cold_component_key(
                     .then(|| id.to_string().into());
             }
             Row(..) => return None,
+            Fill(..) => {}
         }
     }
     None
@@ -176,6 +177,27 @@ pub(crate) fn active(plan: &Plan, census: &Census) -> bool {
 /// True when any declarative split pane opts into user resizing (`minPane`/`maxPane`).
 pub(crate) fn has_resizable(plan: &Plan) -> bool {
     plan.route_splits.iter().any(|s| s.max_pane > s.min_pane)
+}
+
+/// Keep the dividers, which are no rows, when the row patch reads its children.
+pub(crate) fn keep_rails(dom: &mut String) -> Result<(), String> {
+    // A style write clears the measured widths. A layout read before the
+    // commit would then clamp a strip against the default divider position.
+    dom.before("if(row.text!==undefined){", "routeSplitRestore(node);")?;
+    let record = "old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);";
+    if dom.contains(record) {
+        dom.before(record, "if(n.dataset.routeSplitRail===undefined)")?;
+    } else {
+        dom.patch(
+            "const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));",
+            "const old=new Map(Array.from(parent.children).filter(n=>n.dataset.routeSplitRail===undefined).map(n=>[n.dataset.k,n]));",
+        )?;
+    }
+    dom.after(
+        "for(const row of rows){",
+        "while(cursor&&cursor.dataset.routeSplitRail!==undefined)cursor=cursor.nextElementSibling;",
+    )?;
+    Ok(())
 }
 
 fn has_declaration(plan: &Plan) -> bool {
