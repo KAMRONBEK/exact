@@ -109,3 +109,83 @@ component App:
         assert_eq!(published.as_deref(), active.then_some(adapter.as_slice()));
     }
 }
+
+#[test]
+fn an_installed_package_keeps_its_provider_when_it_shares_a_standard_name() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: String| {
+        let path = app.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    let provider = "export const install = () => ({where: async () => 'vendor'});\n";
+    for (name, declaration) in [
+        (
+            "@vendor/location",
+            serde_json::json!({
+                "kind": "interface", "name": "@vendor/location", "version": "1.0.0",
+                "names": [{"source": "where", "answers": "string"}]
+            }),
+        ),
+        (
+            "@vendor/location-web",
+            serde_json::json!({
+                "kind": "implementation", "name": "@vendor/location-web", "version": "1.0.0",
+                "implements": "@vendor/location@^1.0.0", "targets": ["web"],
+                "sources": {"javascript": ["index.mjs"]}
+            }),
+        ),
+    ] {
+        let package =
+            serde_json::json!({"name": name, "version": "1.0.0", "exports": "./exact.json"});
+        write(
+            &format!("node_modules/{name}/package.json"),
+            package.to_string(),
+        );
+        write(
+            &format!("node_modules/{name}/exact.json"),
+            declaration.to_string(),
+        );
+    }
+    write(
+        "node_modules/@vendor/location-web/index.mjs",
+        provider.into(),
+    );
+    write(
+        "package.json",
+        serde_json::json!({"dependencies": {"@vendor/location": "1.0.0", "@vendor/location-web": "1.0.0"}})
+            .to_string(),
+    );
+    write(
+        "app.json",
+        serde_json::json!({
+            "app": {"id": "example.vendor", "name": "Vendor"}, "packages": ["@vendor/location"]
+        })
+        .to_string(),
+    );
+    write(
+        "app.contract",
+        "use where from \"@vendor/location\"\ncomponent App:\n  resource place = where() as shape string\n  view:\n    text `${place}`\n".into(),
+    );
+    let out = app.path().join("site");
+    let result = build(&Build {
+        app: app.path().into(),
+        out: out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let files: Vec<_> = fs::read_dir(out.join("exact-pkg"))
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .collect();
+    assert!(!out.join("exact-pkg/location").exists(), "{files:?}");
+    let host = fs::read_to_string(out.join("exact-modules.mjs")).unwrap();
+    assert!(!host.contains("extension === \"location\""));
+    assert!(
+        files
+            .iter()
+            .any(|f| fs::read_to_string(f).is_ok_and(|text| text == provider)),
+        "{files:?}"
+    );
+}

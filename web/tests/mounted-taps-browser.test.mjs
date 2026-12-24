@@ -482,7 +482,7 @@ for (const position of [true, false]) {
     label = ${position ? 'e.offsetX.toString() + "," + e.offsetY.toString()' : '"done"'}
   view:
     column width="100%" height="100%" justify-content="center" align-items="center":
-      column width="100%" height="100%" gesture="tap(taps=2)" dblclick=zoom testId="photo":
+      column width="100%" height="100%" border="6px solid red" gesture="tap(taps=2)" dblclick=zoom testId="photo":
         text label
 `, async (page, photo) => {
       expect(await photo.evaluate(el => el.hasAttribute('data-exact-tap'))).toBe(position);
@@ -490,7 +490,7 @@ for (const position of [true, false]) {
       await page.touchscreen.tap(x+100,y+75);
       expect(await photo.textContent()).toBe('waiting');
       await page.touchscreen.tap(x+100,y+75);
-      expect(await photo.textContent()).toBe(position ? '100,75' : 'done');
+      expect(await photo.textContent()).toBe(position ? '94,69' : 'done');
     });
   }, 60000);
 }

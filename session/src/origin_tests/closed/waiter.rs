@@ -16,7 +16,7 @@ const RUNS_ON: Duration = Duration::from_millis(500);
 fn a_client_waiting_on_a_handle_is_answered_before_the_end() {
     let (go, release) = mpsc::channel::<()>();
     let release = Mutex::new(release);
-    let verifier: crate::Verifier = Arc::new(move |_: &Path, _| {
+    let verifier: crate::Verifier = Arc::new(move |_: &Path, _, _| {
         let _ = release.lock().unwrap().recv();
         api::OpenVerdict {
             result: serde_json::json!({}),

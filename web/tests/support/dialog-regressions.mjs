@@ -2,6 +2,7 @@ import {expect, test} from 'bun:test';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {fixtureReady} from './browser.mjs';
+import {once} from './differential.mjs';
 
 export const dialogCopySource = readFileSync('web/tests/fixtures/dialog-copy.contract', 'utf8');
 export const frameOfDialogs = ({evaluate}) => evaluate(`Array.from(document.querySelectorAll('dialog'), d =>
@@ -167,17 +168,78 @@ export function registerDialogRegressions({modes, page, publish, publisher, pres
       expect(await inspect()).toEqual(['a','value',1]);
       await press(p, '#swap');
       expect(await inspect()).toEqual([null,null,2]);
-      // Route stacks retain inert visits. Only a live copy may own the public ID.
-      await p.evaluate(`const [a,b]=document.querySelectorAll('[id^=value]');
-        a.dataset.routeTop='false'; a.inert=true;`);
-      expect(await inspect()).toEqual(['b','value',2]);
-      await p.evaluate("b.dataset.routeTop='false'; b.inert=true; a.inert=false");
-      expect(await inspect()).toEqual(['a','value',2]);
-      await p.evaluate("b.inert=false");
-      expect(await inspect()).toEqual([null,null,2]);
       await press(p, '#swap');
       expect(await inspect()).toEqual(['a','value',1]);
     });
+  });
+
+  test('a covered page does not own an authored ID', async () => {
+    const source = `routes nav:
+  home "/" Home render=build
+  far "/far" Far render=build
+  notfound Far render=build
+component App:
+  action open:
+    nav = push(nav, "/far")
+  action leave:
+    nav = back(nav)
+  view:
+    column:
+      button "Open" id="open" press=open aria-controls="value"
+      button "Leave" id="leave" press=leave
+      outlet
+component Home:
+  view:
+    text "home" id="value"
+component Far:
+  view:
+    text "far" id="value"
+`;
+    const product = await publish('release', source, undefined, {mountedRefs:true});
+    await page('release', product, async p => {
+      const inspect = () => p.evaluate(`[document.getElementById('value')?.textContent,
+        document.getElementById('open').getAttribute('aria-controls'), document.querySelectorAll('[id^=value]').length]`);
+      expect(await inspect()).toEqual(['home','value',1]);
+      await press(p, '#open');
+      expect(await inspect()).toEqual(['far','value',2]);
+      await press(p, '#leave');
+      expect(await inspect()).toEqual(['home','value',1]);
+    });
+  });
+
+  test('a dialog command opens the dialog of the page on top', async () => {
+    const screen = (name, dialog) => `component ${name}:
+  inject:
+    open: action
+  view:
+    column:
+      button "Open" testId="open-${name}" press=open
+${dialog ? `      dialog id="notice" aria-label="${name}":
+        text "Notice"
+` : ''}`;
+    const unguarded = html => once(html, 'if(command&&inCoveredPage(node))return;', '');
+    for (const [both, opened, seed] of [[true, ['Far']], [false, []], [false, ['Home'], unguarded]]) {
+      const source = `routes nav:
+  home "/" Home render=build
+  far "/far" Far render=build
+  notfound Far render=build
+component App:
+  provide:
+    open = open
+  action open:
+    nav = push(nav, "/far")
+    showModal("notice")
+  view:
+    column:
+      outlet
+${screen('Home', true)}${screen('Far', both)}`;
+      const product = await publish('release', source, undefined, {mountedRefs:true});
+      await page('release', product, async p => {
+        await press(p, byTestId('open-Home'));
+        expect(await p.evaluate("[location.pathname, Array.from(document.querySelectorAll('dialog[open]'),n=>n.getAttribute('aria-label'))]"))
+          .toEqual(['/far', opened]);
+      }, {seed});
+    }
   });
 
   test('mounted dialog commands find a new dialog and skip a duplicate ID', async () => {

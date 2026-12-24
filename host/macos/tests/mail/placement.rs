@@ -22,6 +22,39 @@ fn exercise_list_placement(worker: bool) {
 }
 
 #[test]
+#[ignore = "rewraps a shaped paragraph above the clip of an AppKit list"]
+fn list_placement_of_shaped_text() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "ShapedReader",
+            r#"
+component App
+  state narrow = false
+  state step = 0
+  action side
+    narrow = !narrow
+  action advance
+    step = step + 1
+  view
+    column width="100%" height="100%"
+      list virtualized=true listStyle="none" width=(narrow ? 180 : 320) height=200 flex-shrink=0 estimated-item-height=40 testId="list"
+        for i in range(30) key=i
+          column width="100%" height=(i == 10 ? 640 : 40)
+            if i == 10
+              text "The morning train leaves the harbour and crosses the river. The afternoon train returns by the same bridge. We can see both from the station garden. There are benches beside the gate and a clock above the ticket office." width="40%" text-wrap="balance" font-size=16 line-height="20px" testId="shaped"
+            else
+              text `Row ${i}`
+      button "Side" press=side testId="side"
+      button "Advance" press=advance testId="advance"
+      text `Step ${step}` testId="step"
+"#,
+            include_str!("ShapedReaderWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "compares gradient and child paint ranks in an offscreen AppKit window"]
 fn gradient_behind_negative_children_on_appkit() {
     exercise_list_fixture(

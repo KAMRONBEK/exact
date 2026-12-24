@@ -597,21 +597,28 @@ pub fn breaks_at_content_height(
 /// width that widens `node`. Rows and grids pass their height on. A column passes it to an item
 /// that grows, but is not widened by it, and a block passes on none.
 pub fn stretches_a_ratio(tree: &dyn LayoutTree, node: NodeKey) -> bool {
+    reaches_a_ratio(tree, node, false)
+}
+
+/// As [`stretches_a_ratio`]. `in_columns` also looks into the rows and grids of a column, which
+/// is no wider for such a box, but shows it at another width.
+pub(crate) fn reaches_a_ratio(tree: &dyn LayoutTree, node: NodeKey, in_columns: bool) -> bool {
     let info = tree.node_info(node);
     let s = info.style;
-    let row =
-        matches!(s.display, Display::Flex | Display::InlineFlex) && !s.flex_direction.is_column();
+    let flex = matches!(s.display, Display::Flex | Display::InlineFlex);
+    let column = flex && s.flex_direction.is_column();
     // The hint includes every ratio.
     info.hints.intrinsic_depends_on_block != 0
-        && (row || s.display.is_grid_like())
+        && (flex && (in_columns || !column) || s.display.is_grid_like())
         && info.children.iter().any(|&child| {
             let cs = tree.style(child);
             in_flow(cs)
                 && cs.display != Display::None
                 && cs.size[1] == LengthValue::Auto
-                && ((cs.aspect_ratio.is_some() || cs.leaf_sizing.is_replaced())
+                && (!column
+                    && (cs.aspect_ratio.is_some() || cs.leaf_sizing.is_replaced())
                     && cs.size[0] == LengthValue::Auto
-                    || stretches_a_ratio(tree, child))
+                    || reaches_a_ratio(tree, child, in_columns))
         })
 }
 

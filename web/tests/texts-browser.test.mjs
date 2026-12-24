@@ -272,6 +272,32 @@ for (const [kind, source, flags] of [
           expect(result.regions.entries['index.html'].route).toBe('home');
           await page.getByText('Expand').click();
           await shows(page, 'More');
+          // A document that has only links still speaks the reader's language.
+          const detail = await page.context().newPage();
+          await detail.goto(new URL('detail', server.url).href);
+          await expectSpoken(detail, 'مرحبا', 'ar', 'rtl');
+          // The next page takes over the state together with the loaded language.
+          await detail.goto(server.url.href);
+          await expectSpoken(detail, 'مرحبا', 'ar', 'rtl');
+          await detail.evaluate('import(regionPress).then(() => {})');
+          await detail.getByText('Expand').click();
+          await detail.getByText('Detail').click();
+          await detail.waitForURL('**/detail');
+          await expectSpoken(detail, 'مرحبا', 'ar', 'rtl');
+          await detail.getByText('Home').click();
+          await shows(detail, 'More');
+          // A link can come before the language.
+          const table = Promise.withResolvers();
+          await detail.route('**/exact-texts/ar.json', async route => {
+            await table.promise;
+            await route.continue();
+          });
+          await detail.goto(server.url.href);
+          await detail.evaluate('import(regionPress).then(() => {})');
+          await detail.getByText('Detail').click();
+          await shows(detail, 'Home');
+          table.resolve();
+          await expectSpoken(detail, 'مرحبا', 'ar', 'rtl');
         }
         if (kind === 'routed') {
           await page.getByText('Item').click();
@@ -307,6 +333,65 @@ for (const [kind, source, flags] of [
     }
   }, 60000);
 }
+
+test('a link that waits for its page requests the language once', async () => {
+  const app = localized('waiting-link', {}, `routes nav:
+  home "/" render=request
+  old "/old" render=request
+  new "/new" render=request
+
+component App:
+  state count = 0
+  action more:
+    count = count + 1
+  action follow(url: string):
+    nav = go(nav, url == "/old" ? "/new" : url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=follow:
+      text t("hi") testId="hi"
+      if top(nav).name == "home":
+        link "Old page" href="/old"
+        button \`Count \${count}\` press=more
+      if top(nav).name == "old":
+        text "Old"
+      if top(nav).name == "new":
+        text "New"
+`, greetings);
+  const server = publish(app, 'waiting-link-site');
+  const page = await browser.newPage({ locale: 'ar' });
+  page.setDefaultTimeout(5000);
+  try {
+    const table = Promise.withResolvers(), scripts = Promise.withResolvers(), held = Promise.withResolvers();
+    let requests = 0;
+    await page.route('**/exact-texts/ar.json', async route => {
+      requests++;
+      await table.promise;
+      await route.continue();
+    });
+    await page.goto(server.url.href);
+    await page.evaluate('import(regionPress).then(() => {})');
+    await page.route('**/*.js', async route => {
+      const response = await route.fetch();
+      if ((await response.text()).includes('"New"')) {
+        held.resolve();
+        await scripts.promise;
+      }
+      await route.fulfill({ response });
+    });
+    await page.getByText('Old page').click();
+    await held.promise;
+    // The new language makes the page prepare the link again.
+    table.resolve();
+    await shows(page, 'مرحبا');
+    scripts.resolve();
+    await shows(page, 'New');
+    expect(requests).toBe(1);
+    expect(new URL(page.url()).pathname).toBe('/new');
+  } finally {
+    await page.context().close();
+    server.stop(true);
+  }
+}, 30000);
 
 test.each(['text', 'clock'])('a refused route change rolls back the language of a departing field (%s)', async kind => {
   const name = 'blur-' + kind;

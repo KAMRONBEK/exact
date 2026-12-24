@@ -23,6 +23,9 @@ interface ExactOperationEntry {
     /** A null entry runs on the worker and has no presenter. */
     fun presentation(packageId: String, operation: String): Set<String>?
 
+    /** Permissions an ordinary call can request if a press started it. */
+    fun prompts(packageId: String, operation: String): Set<String>? = null
+
     suspend fun invoke(
         context: ExactModuleContext,
         packageId: String,
@@ -142,6 +145,22 @@ internal class LocalCalls(context: Activity) {
                     }
                 }
             }
+        }
+    }
+
+    /** An ordinary call holds the presentation slot only while its permission dialog is open. */
+    private fun permit(
+        id: Long, activation: Long, observed: Long, lease: ExactModuleContext, names: Set<String>,
+    ) {
+        lease.permission = { name ->
+            val activity = lease.requireAndroidContext() as Activity
+            suspendCoroutine { ready ->
+                lease.postMain {
+                    ready.resumeWith(runCatching { authorize(id, activation, observed, lease, names) })
+                }
+            }
+            // Every reply arrives on the main thread.
+            try { checkNotNull(lease.permission)(name) } finally { releasePresentation(id, activity) }
         }
     }
 
@@ -268,6 +287,7 @@ internal class LocalCalls(context: Activity) {
                         try {
                             val permissions = entry.presentation(pkg, op)
                             if (permissions == null) {
+                                entry.prompts(pkg, op)?.let { permit(id, activation, observed, lease, it) }
                                 invoke.startCoroutine(reply)
                             } else {
                                 lease.postMain {

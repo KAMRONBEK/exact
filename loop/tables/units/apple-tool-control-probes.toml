@@ -1,7 +1,8 @@
-check = """cargo test -p exact-apple-tool --test button_metrics --test clipboard --test date_picker \
+check = """cargo test -p exact-apple-tool --test button_metrics --test clipboard --test clock_selection --test date_picker \
     --test images --test motion_ios --test pull_to_refresh --test scroll_edge --test slider \
     -- --ignored --exact --test-threads=1 \
     button_metrics_match_independent_controls_before_mount a_contract_control_writes_the_last_committed_text \
+    live_frame_span_requires_complete_intervals \
     empty_day_is_unselected_until_chosen read_only_pickers_keep_their_values \
     reuse::image_loader_confines_app_files_and_reads_replacements \
     ios_simulator_motion_host_runtime_probe ios_pull_to_refresh_runtime_probe \
@@ -19,4 +20,4 @@ package = "exact-apple-tool"
 paths = ["apple", "scene", "engine", "apps/hello", "apps/apple-images"]
 requires = ["xcrun --find simctl"]
 
-reason = "Use one simulator at a time for button metrics, clipboard writes, dates, image file access, motion, refresh, scroll edges and sliders."
+reason = "Use one simulator at a time for button metrics, clipboard writes, live frame spans, dates, image file access, motion, refresh, scroll edges and sliders."

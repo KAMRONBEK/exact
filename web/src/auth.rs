@@ -189,6 +189,7 @@ pub(crate) fn runtime(
         ("routed", plan.router.is_some()),
         ("observers", !plan.conditional_mutations().is_empty()),
         ("handlers", handlers),
+        ("current", !sources::failures(plan).current.is_empty()),
     ] {
         script = crate::routes::select_template(&script, feature, enabled);
     }

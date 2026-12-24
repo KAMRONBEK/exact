@@ -22,6 +22,12 @@ use exact_kernel_style::PropId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
+#[derive(Clone, Copy, Default)]
+struct Mouse {
+    event: bool,
+    offsets: bool,
+}
+
 /// The end of an inline activation; its opening is `crate::expr::SCRIPT_START`.
 const SCRIPT_END: &str = "})();</script>";
 
@@ -42,7 +48,7 @@ fn runtime(
     library: Option<&str>,
     enabled: &str,
     arrow: &str,
-    mouse: bool,
+    mouse: Mouse,
     drawings: Pressed,
     checkbox: bool,
     media: bool,
@@ -157,7 +163,7 @@ fn runtime(
             media,
             "const early=r._media;r._media=null;for(const[,send]of early??[])send();"
         ),
-        event = pick(mouse || media || !arrow.is_empty(), ",e"),
+        event = pick(mouse.event || media || !arrow.is_empty(), ",e"),
         arrow = arrow,
         // The activation can draw an icon again, under the same parent. The new icon has the
         // printed one's key with a prefix.
@@ -176,10 +182,10 @@ fn runtime(
             "if(n.type==='checkbox'&&!open(n))change(n,n.value,!n.checked);else "
         ),
         enabled = enabled,
-        click = if drawings.any && !mouse {
+        click = if drawings.any && !mouse.event {
             "click?.()"
         } else {
-            crate::active::events::replay_click(mouse)
+            crate::active::events::replay_click(mouse.event, mouse.offsets)
         },
         library = library.unwrap_or_default(),
         begin = begin,
@@ -244,7 +250,7 @@ pub(crate) fn tab_panel_active_expr(
 fn boot(
     runtime: &str,
     routes: &[(&str, &str)],
-    keep_event: bool,
+    mouse: Mouse,
     drawings: Pressed,
     cold: ColdControls,
     markup: &[u8],
@@ -258,13 +264,13 @@ fn boot(
     let runtime = resource::quote(runtime);
     let open =
         format!("Promise.all([import({runtime}){imports}]).then(([m])=>m.default(s,{names},d))");
-    capture("", &open, keep_event, drawings, cold, markup)
+    capture("", &open, mouse, drawings, cold, markup)
 }
 
 fn capture(
     setup: &str,
     open: &str,
-    keep_event: bool,
+    mouse: Mouse,
     drawings: Pressed,
     cold: ColdControls,
     markup: &[u8],
@@ -291,7 +297,7 @@ fn capture(
         concat!(
             "<script>{{{setup}const s=document.currentScript,r=s.parentNode,d=e=>{{",
             "if(e){{if(e.target.closest('a[href]'))return;",
-            "e.preventDefault();e.stopImmediatePropagation();{icon}d.held.push([{pressed},d.values(){event}]);}}",
+            "e.preventDefault();e.stopImmediatePropagation();{icon}{point}d.held.push([{pressed},d.values(){event}]);}}",
             "{open}.catch(e=>{{{refuse};console.error(e)}})}};",
             "d.values=()=>{snapshot}{values}{end};",
             "{take}{defer}d.held=[];r.addEventListener('click',d,true);d()}}",
@@ -310,8 +316,9 @@ fn capture(
             drawings.fallback,
             "const t=e.target,a=t.click?t.matches('img')&&t:t.closest('svg[data-k]'),n=a&&a.closest('button,[role]:not([role=img])')||a||t;"
         ),
+        point = crate::active::events::hold_point(mouse.offsets),
         pressed = if drawings.fallback { "n" } else { "e.target" },
-        event = match (drawings.redrawn, keep_event) {
+        event = match (drawings.redrawn, mouse.event) {
             (true, _) => ",e,n.parentNode",
             (_, true) => ",e",
             _ => "",
@@ -344,7 +351,7 @@ fn shell_boot(
     runtime: &str,
     manifest: &str,
     codec: &str,
-    keep_event: bool,
+    mouse: Mouse,
     drawings: Pressed,
     cold: ColdControls,
     markup: &[u8],
@@ -373,7 +380,7 @@ fn shell_boot(
         "return Promise.all([import(regionContinuation),...names.map(n=>import(regionPaths[n]))])",
         ".then(([m])=>m.default(s,names,d,regionPaths))})"
     );
-    capture(&setup, open, keep_event, drawings, cold, markup)
+    capture(&setup, open, mouse, drawings, cold, markup)
 }
 
 /// The routes a cold entry of `route` stands on, itself first: its parents, and the root under
@@ -613,7 +620,10 @@ pub(crate) fn split(
     }
     let manifest = serde_json::to_string(&templates).unwrap();
     let drawings = pressed(plan);
-    let mouse = drawings.in_control || plan.takes_mouse_record();
+    let mouse = Mouse {
+        event: drawings.in_control || plan.takes_mouse_record(),
+        offsets: plan.uses_mouse_offsets(),
+    };
     let checkbox = plan.view_nodes().any(|(site, _)| {
         let kind = crate::projection::props::literal(plan, site, PropId::Type);
         matches!(kind.as_deref(), Some("checkbox" | "switch"))
@@ -622,13 +632,13 @@ pub(crate) fn split(
     let enabled = if drawings.in_control {
         "&&!n.closest(':disabled:not(fieldset),[inert]')"
     } else {
-        pick(mouse, "&&!n.closest(':disabled:not(fieldset)')")
+        pick(mouse.event, "&&!n.closest(':disabled:not(fieldset)')")
     };
     let mut source = runtime(
         library.as_deref(),
         &crate::control_emission::disabled_guard(
             enabled,
-            mouse && !plan.disabled_fieldsets().is_empty(),
+            mouse.event && !plan.disabled_fieldsets().is_empty(),
         ),
         plan.facts.tab_keys.replay_arrow(),
         mouse,
@@ -706,13 +716,16 @@ pub(crate) fn split(
             }
         }
         let markup = &html[..range.start];
-        let keep_event = mouse || plan.facts.tab_keys.menus();
+        let mouse = Mouse {
+            event: mouse.event || plan.facts.tab_keys.menus(),
+            ..mouse
+        };
         let boot = if let Some(codec) = &census.shell_codec {
             shell_boot(
-                plan, &runtime, &manifest, codec, keep_event, drawings, cold, markup,
+                plan, &runtime, &manifest, codec, mouse, drawings, cold, markup,
             )
         } else {
-            boot(&runtime, &routes, keep_event, drawings, cold, markup)
+            boot(&runtime, &routes, mouse, drawings, cold, markup)
         };
         map.attach(import_map, &file, range.start);
         html.splice(range, map.markup.bytes().chain(boot.bytes()));

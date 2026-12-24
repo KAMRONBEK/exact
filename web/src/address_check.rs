@@ -78,9 +78,9 @@ pub(crate) fn carries(function: Stdlib) -> bool {
         | EncodeRouteSegment | Trim | First | T | Map | Filter | Join | FormatDate
         | FormatNumber | Frame | Measure | At | Slice | ReplaceAll | EscapeHtml | ToLowerCase
         | Concat | Split | ElementFromPoint | ElementsFromPoint | QuerySelectorAll
-        | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | ToFixed | FormatDecimal
-        | FormatDay | Sin | Cos | Sum | SortBy | ToUpperCase | Range | Flat | RangeFrame
-        | SharedFiles | Fragment => true,
+        | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | UtcOffsetAt | ToFixed
+        | FormatDecimal | FormatDay | Sin | Cos | Sum | SortBy | ToUpperCase | Range | Flat
+        | RangeFrame | SharedFiles | Fragment => true,
     }
 }
 

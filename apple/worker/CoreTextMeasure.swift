@@ -359,7 +359,7 @@ final class WorkerCoreTextMeasurer {
         fixedLH.flatMap {
           $0 > 0 && fit.height > 0 ? $0 * max(1, (fit.height / $0).rounded()) : nil
         } ?? fit.height
-      let mh = Float(ceil(rawH))
+      let mh = Float(fixedLH == nil ? ceil(rawH) : workerTextAdvance(self, rawH))
       return ExactSceneMetrics(
         width: Float(workerTextAdvance(self, fit.width)), height: mh,
         baseline: clampBaseline(first ?? baseAscender, height: mh))
@@ -389,7 +389,7 @@ final class WorkerCoreTextMeasurer {
       maxLineW = max(maxLineW, lw)
       totalH += fixedLH ?? ceil(m.ascent + m.descent + m.leading)
     }
-    let mh = Float(ceil(totalH > 0 ? totalH : naturalLH * CGFloat(n)))
+    let mh = Float(workerTextAdvance(self, totalH > 0 ? totalH : naturalLH * CGFloat(n)))
     return ExactSceneMetrics(
       width: Float(workerTextAdvance(self, min(maxLineW, maxW))), height: mh,
       baseline: clampBaseline(baseAscender, height: mh))

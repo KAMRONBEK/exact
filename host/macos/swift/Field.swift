@@ -681,7 +681,7 @@ final class SceneTextAreaScroll: NSScrollView, MacBorderSurface {
   var edgeLayers: MacBorderLayers?
   // Mounted scroll views always have a document. AppKit can still ask
   // about layout and accessibility while the empty shell is parked.
-  var textArea: SceneTextAreaView { documentView as! SceneTextAreaView }
+  var textArea: MacAreaView { documentView as! MacAreaView }
   private var sparePlaceholder: NSTextField?
   var box: (paint: ExactScenePaint, dark: Bool)?
 

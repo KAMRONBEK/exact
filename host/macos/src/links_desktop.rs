@@ -66,12 +66,76 @@ pub(crate) fn emit_route_owners(selected: &SelectedPlan, header: &mut String, sw
         else include_str!("../swift/NoInspector.swift"));
 }
 
+pub(crate) fn emit_workspace_links(selected: &SelectedPlan, swift: &mut String) {
+    hooks! { swift, selected.workspace_activation;
+        @MainActor "activateMacListRow(_ host: SessionView, _ target: ExactSceneTarget, _ event: NSEvent?)" =>
+            "if event?.clickCount == 2 { (host.workspaceStorage as? MacWorkspace)?.activateListRow(target) }";
+    }
+    hooks! { swift, selected.workspace || !selected.route_dividers.is_empty();
+        @MainActor "syncMacWorkspace(_ host: SessionView, _ snapshot: Snapshot, _ whole: Bool, _ changed: Set<UInt32>, _ removed: [UInt32], _ revision: Revision)" =>
+            ["{\n  host.routeDividers.sync(host, snapshot)\n  syncWorkspacePanes(host, snapshot, whole, changed, removed, revision)\n}"];
+    }
+    hooks! { swift, selected.workspace;
+        @MainActor "syncWorkspacePanes(_ host: SessionView, _ snapshot: Snapshot, _ whole: Bool, _ changed: Set<UInt32>, _ removed: [UInt32], _ revision: Revision)" =>
+            "(host.workspaceStorage as? MacWorkspace)?.sync(snapshot, whole: whole, changed: changed, removed: removed, revision: revision)";
+
+        @MainActor "installMacDocumentCommands()" => ["{ ExactTextDocument.installCommands() }"];
+        @MainActor "installMacWorkspace(_ window: ExactWindow, _ host: SessionView)" =>
+            [r#"{
+  let name = (window.delegate as? MacWindowRegistry)?.windowName(host.sessionId) ?? ""
+  let workspace = MacWorkspace(host: host, name: name)
+  host.workspaceStorage = workspace
+  workspace?.install(in: window)
+}"#];
+        @MainActor "canCloseMacWorkspace(_ window: ExactWindow) -> Bool" =>
+            "(window.sessionView?.workspaceStorage as? MacWorkspace)?.windowShouldClose(window) ?? true", "true";
+        @MainActor "reviewMacQuit(_ completion: @escaping @MainActor (Bool) -> Void) -> NSApplication.TerminateReply" => [r#"{
+  MacWorkspace.review(windows: NSApp.windows.compactMap { $0 as? ExactWindow }, completion: completion)
+}"#], ".terminateNow";
+    }
+    swift_sources!(swift; !selected.workspace => ["@inline(__always) func trimMacWorkspaceCaches(_ host: SessionView) {}\n"]);
+    if selected.workspace {
+        use exact_scene::state::*;
+        let mask = SELECTED | PRESSED;
+        if selected.archive_plan.mac_table {
+            let ids = serde_json::to_string(&selected.workspace_columns).unwrap();
+            writeln!(swift, "let macTableIDs = {ids}").unwrap();
+            writeln!(swift, "let macAscending: UInt32 = {SORTASCENDING}").unwrap();
+            writeln!(swift, "let macDescending: UInt32 = {SORTDESCENDING}").unwrap();
+        }
+        writeln!(swift, "let macTableSelectionMask: UInt32 = {mask}").unwrap();
+    }
+}
+
 pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
     if selected.scroll {
         swift_sources!(swift; selected.route_inspectors => [include_str!("../swift/InspectorReader.swift")]
             else include_str!("../swift/NoInspectorReader.swift"));
     }
     let prefix = selected.session_prefix();
+    swift_sources!(swift; selected.workspace || !selected.route_dividers.is_empty() => [include_str!("../swift/Dividers.swift")]);
+    if !selected.route_dividers.is_empty() {
+        bindings! { header, swift, prefix;
+            true, "int32_t", "set_split_width", "void *, uint32_t, uint32_t" => "private let macSetSplitWidth";
+        }
+        swift.push_str("private let macRouteDividers: [UInt32: (CGFloat, CGFloat, CGFloat)] = [\n");
+        for (route, width, min, max) in &selected.route_dividers {
+            writeln!(swift, "  {route}: ({width}, {min}, {max}),").unwrap();
+        }
+        swift.push_str("]\n");
+        swift.push_str(include_str!("../swift/RouteDivider.swift"));
+    } else {
+        swift.push_str(
+            r#"struct AppRouteDividers {
+  @inline(__always) func sync(_: SessionView, _: Snapshot) {}
+  @inline(__always) func appendStops(to _: inout [NSView], in _: NSWindow) {}
+  @inline(__always) func retry() {}
+}
+@inline(__always) func macRouteDividerCursor(_: NSView?) -> NSCursor? { nil }
+@inline(__always) func isMacRouteDivider(_: NSView?) -> Bool { false }
+"#,
+        );
+    }
     if selected.archive_plan.wakelock {
         exact_apple_tool::build::wakelock::register(prefix, header, swift);
         swift.push_str(include_str!("../../../apple/wakelock/WakeCombiner.swift"));
@@ -120,6 +184,9 @@ struct MacInlineRuns: Hashable {
     swift_sources!(swift; selected.hrefs && (selected.inline_paragraphs || selected.origin) => [include_str!("../swift/InlineLinks.swift")]
         else r#"struct MacInlineHits {
   @inline(__always) func link(in view: SceneTextView, at point: NSPoint) -> SceneLinkTextView? { nil }
+}
+extension SceneLinkTextView {
+  var inlineBox: (NSView, NSRect)? { nil }
 }
 "#);
     swift_sources!(swift; selected.text_selection && selected.native_hints => [

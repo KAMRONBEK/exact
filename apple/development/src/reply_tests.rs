@@ -324,10 +324,15 @@ fn a_live_read_precedes_the_cached_response_it_delivers() {
     assert!(matches!(opened, Ok(Answered::Opened(Ok(_)))));
     // Cache a response for each of two URLs, and end on the first one again.
     for text in ["first", "second"] {
+        let Answered::Requests(live) = resident.request(&mut session, Record::LiveRequests) else {
+            panic!("a timed drag must see the released requests")
+        };
         let requests = resident.requests(&mut session);
         let [capability] = requests.as_slice() else {
             panic!("one request for {text}: {requests:?}");
         };
+        assert_eq!(live.len(), 1);
+        assert_eq!(live[0].capability, *capability);
         let reply = Record::Reply {
             capability: capability.clone(),
             reply: Reply::Response {

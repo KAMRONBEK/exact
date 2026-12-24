@@ -370,9 +370,9 @@ extension SessionView {
     }
   }
 
-  private func pointerPress<T>(_ target: T, detail: UInt32) -> Bool { false }
+  private func pointerPress<T>(_ target: T, value: String) -> Bool { false }
 
-  func controlPress(_ control: UIControl, detail: UInt32) {
+  func controlPress(_ control: UIControl, value: String) {
     guard let snapshot = snapshot,
       views[UInt32(clamping: control.tag)] === control,
       let n = snapshot.node(UInt32(control.tag)), !snapshot.inert(n.node),
@@ -407,11 +407,11 @@ extension SessionView {
             else { return nil }
             return node.node
           }
-          self.dispatchPress(node, target: captured, shown: shown, detail: detail)
+          self.dispatchPress(node, target: captured, shown: shown, value: value)
         }
       }
     #endif
-    dispatchPress(n.node, generation: n.generation, snapshot: snapshot, detail: detail)
+    dispatchPress(n.node, generation: n.generation, snapshot: snapshot, value: value)
   }
 
   private func pressTarget(_ node: UInt32, _ generation: UInt32, in snapshot: Snapshot)
@@ -420,19 +420,19 @@ extension SessionView {
     ExactSceneTarget(revision: snapshot.header.revision, node: node, generation: generation)
   }
 
-  func dispatchPress(_ node: UInt32, generation: UInt32, snapshot: Snapshot, detail: UInt32 = 0) {
+  func dispatchPress(_ node: UInt32, generation: UInt32, snapshot: Snapshot, value: String = "") {
     let target = pressTarget(node, generation, in: snapshot)
-    dispatchPress(node, target: target, snapshot: snapshot, detail: detail)
+    dispatchPress(node, target: target, snapshot: snapshot, value: value)
   }
 
   private func dispatchPress(
     _ node: UInt32?, target: ExactSceneTarget, snapshot: Snapshot? = nil,
-    shown: CapturedPress? = nil, detail: UInt32
+    shown: CapturedPress? = nil, value: String
   ) {
     if let node {
       if followHref(node) { return }
       #if ALERTS
-        if dialogues.activate(node, detail: detail) { return }
+        if dialogues.activate(node, value: value) { return }
       #endif
     }
     #if DEVELOPMENT
@@ -442,12 +442,12 @@ extension SessionView {
       #endif
     #endif
     #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
-      if let input = shown ?? snapshot?.shown(target), !pointerPress(input, detail: detail) {
+      if let input = shown ?? snapshot?.shown(target), !pointerPress(input, value: value) {
         deliverPress(input)
       }
     #elseif !CAPTURED_SESSION
       guard let session = session else { return }
-      if pointerPress(target, detail: detail) { return }
+      if pointerPress(target, value: value) { return }
       var press = target
       guard exact_session_press(session, &press) else { return refuse(sessionError()) }
       runPosted(activation: true)

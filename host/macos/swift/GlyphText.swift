@@ -236,3 +236,18 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   override func accessibilityValue() -> Any? { sourceText }
   override func accessibilityLabel() -> String? { sourceText }
 }
+
+extension MacGlyphTextView: MacReadingText {
+  func readingLine(at point: CGPoint) -> (() -> CGFloat?) {
+    guard point.y > 0, let offset = document.hitTestCharacter(at: point), !sourceText.isEmpty
+    else { return { 0 } }
+    // The far half of a cluster reports its end, which can start the next line.
+    let index =
+      [offset, offset - 1].first { index in
+        document.selectionRects(for: index..<(index + 1)).contains {
+          $0.minY <= point.y && point.y <= $0.maxY
+        }
+      } ?? min(offset, sourceText.utf8.count - 1)
+    return { self.document.selectionRects(for: index..<(index + 1)).first?.minY }
+  }
+}

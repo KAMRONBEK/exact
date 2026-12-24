@@ -28,6 +28,28 @@ fn an_aligned_box_is_no_narrower_than_its_content() {
     );
 }
 
+/// `justify-self` fits a text with a ratio to its content also under a keyword limit, as in
+/// Chromium. Firefox does not align blocks.
+#[test]
+fn an_aligned_text_with_a_ratio_and_a_keyword_limit_fits_its_content() {
+    let auto = LengthValue::Auto;
+    let max_content = LengthValue::Keyword(SizeKeyword::MaxContent);
+    for (outer, [w, h], limits, aligned) in [
+        (320., [1., 2.], [MIN_CONTENT, auto], [60., 0., 200., 400.]),
+        (320., [2., 1.], [auto, max_content], [60., 0., 200., 100.]),
+        (24., [2., 1.], [auto, max_content], [-8., 0., 40., 80.]),
+    ] {
+        let mut around = style(Display::Block);
+        around.size[0] = px(outer);
+        let mut child = justify(ratio(Display::Block, w, h), AlignSelf::Center);
+        [child.min_size[0], child.max_size[0]] = limits;
+        assert_boxes(
+            node(around, vec![text(child)]),
+            &[[0., 0., outer, aligned[3]], aligned],
+        );
+    }
+}
+
 /// Both browsers leave the margin out of the content height, and it does not leave the box
 /// either: for collapsing, the height from a ratio is not automatic (CSS Sizing 4 §4.2.1).
 #[test]
@@ -755,6 +777,28 @@ fn an_image_with_a_percentage_width_keeps_its_row_as_wide_as_it_is() {
                 [0., 0., outer, size[1]],
                 [0., 0., size[0], size[1]],
             ],
+        );
+    }
+}
+
+/// An image that shrinks in a wrapping column is as wide as its new height makes it, also where
+/// the column has only a maximum height, which is not definite.
+#[test]
+fn an_image_that_a_wrapping_column_shrinks_gets_narrower() {
+    for (height, maximum) in [(px(10.), LengthValue::Auto), (LengthValue::Auto, px(10.))] {
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        column.flex_wrap = FlexWrap::Wrap;
+        column.size[1] = height;
+        column.max_size[1] = maximum;
+        let mut item = style(Display::Block);
+        item.min_size[1] = px(0.);
+        item.align_self = AlignSelf::Start;
+        let mut item = image(item);
+        item.0.aspect_ratio = None;
+        assert_boxes(
+            node(column, vec![item]),
+            &[[0., 0., 320., 10.], [0., 0., 20., 10.]],
         );
     }
 }

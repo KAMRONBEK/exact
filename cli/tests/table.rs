@@ -12,6 +12,8 @@ mod examples;
 mod ios;
 #[path = "table/ios_development.rs"]
 mod ios_development;
+#[path = "table/ios_filters.rs"]
+mod ios_filters;
 #[path = "table/lengths.rs"]
 mod lengths;
 #[path = "table/macos.rs"]

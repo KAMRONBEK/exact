@@ -108,11 +108,10 @@ component App:
             "params": {"title": "subject", "text": "body", "url": "link"}
         })
     );
-    let mut plain = manifest.clone();
-    plain.as_object_mut().unwrap().remove("share_target");
-    assert!(linked_manifest(&publish(&plain).unwrap())
-        .get("share_target")
-        .is_none());
+    let mut other = manifest.clone();
+    other.as_object_mut().unwrap().remove("share_target");
+    let published = linked_manifest(&publish(&other).unwrap());
+    assert!(published.get("share_target").is_none());
 
     let refused = |input: &serde_json::Value, field: &str| {
         let Err(errors) = publish(input) else {
@@ -125,6 +124,8 @@ component App:
         missing.as_object_mut().unwrap().remove(key);
         refused(&missing, key);
     }
+    other["share_target"] = json!({"action": "/", "params": {"text": "t"}, "handle": "read"});
+    refused(&other, "share_target.handle");
     manifest["share_target"]["action"] = "/share/".into();
     refused(&manifest, "share_target.action");
     manifest["share_target"]["action"] = r"/share\..\share".into();

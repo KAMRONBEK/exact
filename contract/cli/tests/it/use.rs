@@ -582,3 +582,65 @@ fn child_resource_errors_name_the_component_at_its_declaration() {
         assert!(!issue.message.contains("__ui"),"{issue:?}");
     }
 }
+
+/// A root action named like a standard function or method leaves the calls that other
+/// components write to that function alone, in another file or in the root's.
+#[test]
+fn a_root_action_does_not_capture_another_components_standard_call() {
+    const CALLS: [(&str, &str); 21] = [
+        ("isEmpty", "`${words.isEmpty()}`"),
+        ("toString", "n.toString()"),
+        ("includes", "`${words.includes(\"b\")}`"),
+        ("startsWith", "`${word.startsWith(\" \")}`"),
+        ("endsWith", "`${word.endsWith(\"x\")}`"),
+        ("trim", "word.trim()"),
+        ("toLowerCase", "word.toLowerCase()"),
+        ("toUpperCase", "word.toUpperCase()"),
+        ("slice", "word.slice(1, 3)"),
+        ("concat", "`${words.concat(words).length}`"),
+        ("indexOf", "`${words.indexOf(\"b\")}`"),
+        ("split", "`${word.split(\"a\").length}`"),
+        ("replaceAll", "word.replaceAll(\"a\", \"o\")"),
+        ("at", "`${words.at(0) == some(\"a\")}`"),
+        ("map", "`${words.map(w => w == \"a\").length}`"),
+        ("filter", "`${words.filter(w => w == \"a\").length}`"),
+        ("join", "words.join(\", \")"),
+        ("toFixed", "n.toFixed(1)"),
+        ("flat", "`${[words, words].flat().length}`"),
+        ("length", "`${words.length}`"),
+        ("round", "`${round(n)}`"),
+    ];
+    let dir = temp_dir("standard");
+    let shown = |action: &str, call: &str| {
+        let child = format!(
+            "component Child(words: string[], word: string, n: number):\n  derive line = {call}\n  view:\n    if line != \"\":\n      text `<${{line}}>` testId=\"line\"\n"
+        );
+        let root = format!(
+            "use {{ Child }} from \"./child.contract\"\ncomponent App:\n  state n = 2.5\n  action {action}:\n    n = n + 1\n  view:\n    column:\n      Child(words=[\"a\", \"b\"], word=\" cab \", n=n)\n      button \"More\" press={action}\n"
+        );
+        let app = dir.join("app.contract");
+        std::fs::write(dir.join("child.contract"), child).unwrap();
+        std::fs::write(&app, root).unwrap();
+        let plan = contract::compile_path(&app).unwrap_or_else(|e| panic!("{action}: {e:?}"));
+        let mut r = Runner::boot(
+            plan,
+            Stations,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        r.act(action, vec![]).unwrap();
+        let k = r.kernel();
+        let key = k.find_by_test_id("line")[0];
+        let node = k.node_by_key(key).unwrap();
+        node.props
+            .str(exact_kernel_style::PropId::Text)
+            .unwrap()
+            .to_string()
+    };
+    for (name, call) in CALLS {
+        assert_eq!(shown(name, call), shown("other", call), "{name}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

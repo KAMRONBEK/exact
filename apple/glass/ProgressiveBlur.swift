@@ -206,13 +206,13 @@ private struct Backdrop {
       if layer.masksToBounds, !layer.bounds.intersects(visible) { return false }
       if let effect {
         context.setFillColor(effect.standIn.resolvedColor(with: effect.traitCollection).cgColor)
-        context.addPath(layer.outline)
+        context.addPath(effect.outline)
         context.fillPath()
         return draw(effect.contentView.layer, above: nil)
       }
     }
     if layer.masksToBounds {
-      context.addPath(layer.outline)
+      context.addPath((layer.delegate as? UIVisualEffectView)?.outline ?? layer.outline)
       context.clip()
     }
     if let mask = layer.mask as? CAShapeLayer, let shape = mask.path {
@@ -260,6 +260,15 @@ extension UIVisualEffectView {
   fileprivate var standIn: UIColor {
     if #available(iOS 26, *), let tint = (effect as? UIGlassEffect)?.tintColor { return tint }
     return effect == nil ? .clear : .systemBackground.withAlphaComponent(0.5)
+  }
+
+  /// Glass has its corners in its configuration, not in its layer.
+  fileprivate var outline: CGPath {
+    guard #available(iOS 26, *), effect is UIGlassEffect else { return layer.outline }
+    let corners: [UIRectCorner] = [.topLeft, .topRight, .bottomRight, .bottomLeft]
+    let radii = corners.map { effectiveRadius(corner: $0) }
+    return roundedBoxPath(
+      bounds.minX, bounds.minY, bounds.width, bounds.height, radii.map { ($0, $0) })
   }
 }
 

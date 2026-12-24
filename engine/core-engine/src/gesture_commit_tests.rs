@@ -3,18 +3,30 @@ use exact_scene::NativeEvent;
 
 #[test]
 fn press_records_require_four_modifier_bits_and_a_positive_click_count() {
-    for value in ["", "1,2", "1,2,3", "1,2,3,4,5", "1,2,16,1", "1,2,0,0"] {
+    let mouse = |s: &str| super::mouse(s, [4., 6.]);
+    for value in [
+        "",
+        "1,2,0",
+        "1,2,3,4,5",
+        "1,2,16,1,0,0",
+        "1,2,0,0,0,0",
+        "1,2,0,1,1e80,0",
+    ] {
         assert!(mouse(value).is_none(), "{value}");
     }
-    for invalid in ["-1", "1.5", "NaN", "1e80"] {
-        assert!(mouse(&format!("1,2,{invalid},1")).is_none());
-        assert!(mouse(&format!("1,2,0,{invalid}")).is_none());
-    }
-    assert!(mouse("1,NaN,0,1").is_none());
-    assert!(mouse("1e80,2,1,1").is_none());
     assert_eq!(
-        mouse("-17,2.5,6,2"),
-        Some(exact_core_plan::mouse_record(6, -17., 2.5, 2.))
+        mouse("1,2,0,1"),
+        Some(exact_core_plan::mouse_record(0, 1., 2., 1., [0.; 2]))
+    );
+    for invalid in ["-1", "1.5", "NaN", "1e80"] {
+        assert!(mouse(&format!("1,2,{invalid},1,0,0")).is_none());
+        assert!(mouse(&format!("1,2,0,{invalid},0,0")).is_none());
+    }
+    assert!(mouse("1,NaN,0,1,0,0").is_none());
+    assert!(mouse("1e80,2,1,1,0,0").is_none());
+    assert_eq!(
+        mouse("-17,2.5,6,2,12,5"),
+        Some(exact_core_plan::mouse_record(6, -17., 2.5, 2., [8., -1.]))
     );
 }
 
@@ -32,9 +44,9 @@ fn pointer_records_refuse_invalid_edges_and_coordinates() {
         (Contextmenu, "3,4,5,6,0,0,0"),
         (Contextmenu, "3,4,5,6"),
     ] {
-        assert!(parse_core_gesture_commit(kind, payload).is_none());
+        assert!(parse_core_gesture_commit(kind, payload, [0.; 2]).is_none());
     }
-    assert!(parse_core_gesture_commit(PointerMove, "-120,4,5,6,0.5,1,3").is_some());
+    assert!(parse_core_gesture_commit(PointerMove, "-120,4,5,6,0.5,1,3", [0.; 2]).is_some());
     let click = |button, buttons, flags| {
         super::super::pointer_record(
             "mouse",
@@ -52,7 +64,7 @@ fn pointer_records_refuse_invalid_edges_and_coordinates() {
         ("3,4,5,6,0,1,2", click(0., 1., 2)),
     ] {
         assert_eq!(
-            parse_core_gesture_commit(Contextmenu, payload),
+            parse_core_gesture_commit(Contextmenu, payload, [0.; 2]),
             Some(vec![record])
         );
     }
@@ -87,10 +99,13 @@ fn gesture_commit_core_parser_validates_domains_and_bounds() {
     ] {
         assert_eq!(super::super::native_kind(kind), Some(event));
         let expected = args.iter().copied().map(Value::Number).collect();
-        assert_eq!(parse_core_gesture_commit(kind, payload), Some(expected));
+        assert_eq!(
+            parse_core_gesture_commit(kind, payload, [0.; 2]),
+            Some(expected)
+        );
     }
     assert_eq!(
-        parse_core_gesture_commit(DoubleTap, "100.5,-7"),
+        parse_core_gesture_commit(DoubleTap, "100.5,-7", [0.; 2]),
         Some(vec![Value::record(vec![
             Value::Number(100.5),
             Value::Number(-7.)
@@ -110,7 +125,7 @@ fn gesture_commit_core_parser_validates_domains_and_bounds() {
         (TransformRelease, "10,20,0,1,2,0.1"),
     ] {
         assert!(
-            parse_core_gesture_commit(kind, payload).is_none(),
+            parse_core_gesture_commit(kind, payload, [0.; 2]).is_none(),
             "{kind:?} {payload}"
         );
     }
@@ -129,7 +144,7 @@ fn a_positionless_double_tap_runs_only_a_fully_bound_action() {
   view:
     column:
       button "Edit" testId="row" dblclick=edit(7)
-      view testId="photo" height=80 gesture="tap(taps=2)" dblclick=zoom
+      view testId="photo" border="6px solid red" height=80 gesture="tap(taps=2)" dblclick=zoom
 "#,
     )
     .unwrap();
@@ -139,7 +154,7 @@ fn a_positionless_double_tap_runs_only_a_fully_bound_action() {
     for (name, value, verdict, result) in [
         ("row", "", Verdict::Accepted, 7.),
         ("photo", "", Verdict::CommitRefused, 7.),
-        ("photo", "100,75", Verdict::Accepted, 100.),
+        ("photo", "100,75", Verdict::Accepted, 94.),
     ] {
         let node = host.node(name);
         let generation = host.scene.item(node).unwrap().node.generation;

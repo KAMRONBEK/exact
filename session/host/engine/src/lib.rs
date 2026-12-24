@@ -226,7 +226,12 @@ impl Interim {
                 }
             }
             Record::Open(url) => Answered::Opened(said!(self, Op::Open(url), Said::Opened)),
-            Record::OpenLive(_) => {
+            Record::OpenLive(_)
+            | Record::LiveRequests
+            | Record::StartFrames { .. }
+            | Record::StopFrames(_)
+            | Record::Drag { .. }
+            | Record::FinishDrag => {
                 return Err(explained(
                     ids::SESSION_REFUSED,
                     "Use `exact open ios / --live` for device time.",

@@ -152,3 +152,50 @@ fn medium_and_small_plans_keep_static_body_tables() {
     assert!(!hello_links.contains("exact_core_eval::lower"));
     assert!(!hello_links.contains("static BODIES:"));
 }
+
+#[test]
+fn only_a_named_zone_lookup_links_time_zone_rules() {
+    let source = r#"component App:
+  state at = 1772944200000
+  view:
+    text formatDate(at, utcOffsetAt(at, "America/New_York") ?? 0, "iso")
+"#;
+    let lookup = r#"utcOffsetAt(at, "America/New_York") ?? 0"#;
+    let plan = contract::compile(source).unwrap();
+    let fixed = contract::compile(&source.replace(lookup, "-300")).unwrap();
+    assert!(fixed.time_zones.is_empty());
+    assert_eq!(plan.time_zones.len(), 1);
+    assert!(plan.bytes(plan.time_zones[0].rules).starts_with(b"TZif"));
+    let dynamic = source
+        .replace("\"America/New_York\"", "time.timeZone")
+        .replace("  view:", "  resource time = exactTime()\n  view:");
+    let encoded = contract::compile(&dynamic).unwrap().encode();
+    let decoded = Plan::decode(&encoded).unwrap();
+    let rules = |name: &str| {
+        decoded
+            .time_zones
+            .iter()
+            .find(|row| decoded.str(row.name) == name)
+            .unwrap()
+            .rules
+    };
+    assert_eq!(rules("america/new_york"), rules("us/eastern"));
+    assert_ne!(rules("america/new_york"), rules("utc"));
+    for (p, needed) in [(&plan, true), (&fixed, false)] {
+        for links in [
+            exact_core_link::emit_android(p),
+            exact_core_link::emit(p),
+            exact_core_link::emit_appkit(p, false, false, true, false),
+            exact_core_link::emit_uikit(p, false, false, true, false),
+        ] {
+            assert_eq!(links.unwrap().contains("calls::utc_offset_at"), needed);
+        }
+    }
+    for bad in [
+        "utcOffsetAt(at)",
+        "utcOffsetAt(at, 0)",
+        r#"utcOffsetAt("0", "UTC")"#,
+    ] {
+        assert!(contract::compile(&source.replace(lookup, &format!("{bad} ?? 0"))).is_err());
+    }
+}

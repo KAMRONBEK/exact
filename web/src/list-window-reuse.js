@@ -83,10 +83,14 @@ function windowTakePool(pool,state,i){
   if(reuse)windowResolve(slot,stub);
   else patch(slot,[]);
   slot.dataset.k='w:'+item.key;
-  slot.setAttribute('aria-posinset',i+1);
+  /*sections{*/if(slot.hasAttribute('data-section-pos')){
+    slot.dataset.sectionPos=i+1;
+  }else{
+    /*}else{*//*}sections*/slot.setAttribute('aria-posinset',i+1);
   const size=String(state.next.length);
   if(slot.getAttribute('aria-setsize')!==size)slot.setAttribute('aria-setsize',size);
-  windowSlotStyle(state.offsetAt(i),slot);
+  /*sections{*/}
+  /*}else{*//*}sections*/windowSlotStyle(state.offsetAt(i),slot);
   if(reuse){
     windowReuse(child,item);
     slot._windowItem=item;

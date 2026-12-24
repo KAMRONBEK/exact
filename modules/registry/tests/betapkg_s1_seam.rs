@@ -430,3 +430,42 @@ fn translation_checks_the_sdk_and_requires_a_press_for_setup() {
         run(&mut Command::new(probe));
     }
 }
+
+#[test]
+#[ignore = "needs the macOS SDK"]
+fn a_location_request_ends_with_its_deadline_or_its_last_caller() {
+    let out = scratch().join("location");
+    std::fs::create_dir_all(&out).unwrap();
+    let runtime = runtime_for(&out, "macosx", MAC_TARGET);
+    let swift = || {
+        let mut command = Command::new("xcrun");
+        command
+            .args(["--sdk", "macosx", "swiftc", "-swift-version", "6"])
+            .args(["-parse-as-library", "-target", MAC_TARGET, "-I"])
+            .arg(&out);
+        command
+    };
+    let sdk = modules_root().join("apple-runtime");
+    let app = out.join("libExactAppModules.a");
+    run(swift()
+        .args(["-emit-library", "-static", "-emit-module"])
+        .args(["-module-name", "ExactAppModules", "-emit-module-path"])
+        .arg(out.join("ExactAppModules.swiftmodule"))
+        .arg(sdk.join("ExactAppModules.swift"))
+        .arg(sdk.join("ExactSDK.swift"))
+        .arg("-o")
+        .arg(&app));
+    let package = modules_root().join("packages/location");
+    let bindings = out.join("Bindings.swift");
+    let stub = generate_swift6(&exact_pkg_location::schema(), "core", "ExactModules").unwrap();
+    std::fs::write(&bindings, stub.content).unwrap();
+    let probe = out.join("requests");
+    run(swift()
+        .arg(bindings)
+        .arg(package.join("swift/Location.swift"))
+        .arg(package.join("tests/Requests.swift"))
+        .args([app, runtime])
+        .arg("-o")
+        .arg(&probe));
+    run(&mut Command::new(probe));
+}

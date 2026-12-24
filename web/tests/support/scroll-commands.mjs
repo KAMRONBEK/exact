@@ -1,6 +1,8 @@
 import {expect, test} from 'bun:test';
 import {mkdtempSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
+import {fixtureReady} from './browser.mjs';
+import {once} from './differential.mjs';
 import {byTestId} from './dialog-regressions.mjs';
 
 // Each command opens the other page and then scrolls something on it. `show` stays.
@@ -38,7 +40,7 @@ component Page
     found: bool
     find: action
 ${each(name => `    ${name}: action`)}  view
-    column
+    column position="absolute" left=0 right=0
 ${each(name => `      button "${name}" press=${name} testId="${name}"`)}      input id="search" value="" focus=find aria-label="Search"
       if found
         column id="results" testId="results" height=120 overflow-y="auto"
@@ -52,6 +54,96 @@ ${each(name => `      button "${name}" press=${name} testId="${name}"`)}      in
           button row.toString() press=show id=\`row-\${row}\` height="40px"
       box height=3000 flex-shrink=0
       button "Deep" press=show id="deep"
+`;
+
+// The same app with an action that goes back.
+const returning = source.replace('  view\n    column\n      outlet', `  action leave
+    nav = back(nav)
+  view
+    column
+      button "Leave" press=leave
+      outlet`);
+
+// `open` names a field of the page that it covers. `remind` runs in the home page when its
+// image fails, after that page is covered. `search` draws the search field of the page on top,
+// and `home` that of the home page.
+const coveredSource = (search, target = 'search', home = search) => `routes nav
+  home "/" Home
+    render=build
+  far "/far" Far
+    render=build
+  notfound Far
+    render=build
+component App
+  state told = false
+  provide
+    open = open
+    tell = tell
+  action open
+    nav = push(nav, path("far"))
+    focus("draft")
+  action tell
+    told = true
+  view
+    column
+      text (told ? "Told" : "Waiting") testId="told"
+      input id="shell" value="" aria-label="Shell"
+      outlet
+component Finder
+  state typed = ""
+  action edit(value: string)
+    typed = value
+  view
+    input id="search" value=typed input=edit aria-label="Search"
+component Home
+  inject
+    open: action
+    tell: action
+  action remind(message: string)
+    tell()
+    focus("${target}")
+  view
+    column
+      button "Open" press=open testId="open"
+      image "/late.svg" alt="Late" width=10 height=10 error=remind
+      input id="draft" value="" aria-label="Draft"
+      ${home}
+component Far
+  view
+    column
+      ${search}
+`;
+const plainSearch = 'input id="search" value="" aria-label="Search"';
+
+// A wide window shows the detail beside its list.
+const splitSource = `routes nav
+  home "/" Home
+    render=build
+  far "/far" Far
+    render=build
+  notfound Far
+    render=build
+component App
+  provide
+${['search', 'draft'].map(id => `    ${id} = ${id}`).join('\n')}
+${['search', 'draft'].map(id => `  action ${id}\n    nav = push(nav, path("far"))\n    focus("${id}")`).join('\n')}
+  view
+    column height="100vh"
+      outlet
+component Home
+  inject
+    search: action
+    draft: action
+  view
+    column navigationSplit=280
+      button "Search" press=search testId="search"
+      button "Draft" press=draft testId="draft"
+      input id="draft" value="" aria-label="Draft"
+      ${plainSearch}
+component Far
+  view
+    column
+      ${plainSearch}
 `;
 
 // A page long enough that its navigation code loads with the first link.
@@ -88,12 +180,14 @@ const head = `<head><script>{const frame=requestAnimationFrame,held=[];
 const held = html => html.replace('<head>', head);
 
 const root = `(document.getElementById('host')?.shadowRoot ?? document)`;
-const press = command => `${root}.querySelector('${byTestId(command)}').click()`;
+// The page below stays in the document, inert.
+const shown = testId => `[...${root}.querySelectorAll('${byTestId(testId)}')].find(n => !n.closest('[inert]'))`;
+const press = command => `${shown(command)}.click()`;
 const run = ({evaluate}, command) => evaluate(`(async()=>{
   ${press(command)};
   await release();
-  const top = box => Math.round(${root}.querySelector(box)?.scrollTop ?? 0);
-  return [top('${byTestId('box')}'), top('${byTestId('rows')}'), top('${byTestId('results')}'), scrollY > 2000, document.activeElement.id.split('@')[0]];
+  const top = box => Math.round(box?.scrollTop ?? 0);
+  return [top(${shown('box')}), top(${shown('rows')}), top(${shown('results')}), scrollY > 2000, document.activeElement.id.split('@')[0]];
 })()`);
 
 const cases = {
@@ -109,12 +203,72 @@ const cases = {
 export function registerScrollCommands({modes, page, publisher, temp}) {
   for (const mode of modes)
     test(`${mode} a command that scrolls keeps its place on the page that it opened`, async () => {
-      for (const [command, place] of Object.entries(cases))
-        await page(mode, source, async p => {
-          await p.evaluate('release().then(hold)');
-          expect(await run(p, command), command).toEqual(place);
-        }, {seed:held});
+      for (const app of [source, returning])
+        for (const [command, place] of Object.entries(cases))
+          await page(mode, app, async p => {
+            await p.evaluate('release().then(hold)');
+            expect(await run(p, command), command).toEqual(place);
+          }, {seed:held});
     });
+
+  for (const mode of modes)
+    test(`${mode} a command does not reach a covered page, nor leave it`, async () => {
+      const active = `document.activeElement.id.split('@')[0]`;
+      const unscoped = html => once(html, 'const holds=page=>', 'const holds=page=>false&&');
+      const confined = html => once(html, '(!own(page)||', '(page&&');
+      for (const [source, focused, seed] of [
+        [coveredSource(plainSearch), ''],
+        [coveredSource('Finder()'), ''],
+        [coveredSource(plainSearch, 'search', ''), ''],
+        [coveredSource(plainSearch, 'search', ''), 'search', unscoped],
+        [coveredSource(plainSearch, 'shell'), 'shell'],
+        [coveredSource(plainSearch, 'shell'), '', confined],
+      ]) {
+        const image = Promise.withResolvers(), asked = Promise.withResolvers();
+        await page(mode, source, async p => {
+          // The browser does not ask for the image of a covered page.
+          await asked.promise;
+          await p.evaluate(press('open'));
+          expect(await p.evaluate(`[location.pathname, ${active}]`)).toEqual(['/far', '']);
+          expect(await p.evaluate('focusWarnings')).toEqual(mode === 'development'
+            ? [expect.stringMatching(/draft is inert/)] : []);
+          image.resolve(new Response(null, {status:404}));
+          await fixtureReady(p, 'the covered page answers', `${shown('told')}.textContent === 'Told'`);
+          expect(await p.evaluate(active)).toBe(focused);
+        }, {seed, onRequest(path) {
+          if (path !== '/late.svg') return;
+          asked.resolve();
+          return image.promise;
+        }});
+      }
+    });
+
+  test('a command that opens a detail beside its list prefers the detail', async () => {
+    const list = html => once(html, '[data-route-pane=""][inert],[data-route-top="false"]', '[inert]');
+    for (const [command, place, seed] of [
+      ['search', ['search', 'true']],
+      ['search', ['search', 'false'], list],
+      ['draft', ['draft', 'false']],
+    ])
+      await page('release', splitSource, async p => {
+        await p.send('Emulation.setDeviceMetricsOverride', {width:1200, height:600, deviceScaleFactor:1, mobile:false});
+        expect(await p.evaluate(`(async()=>{
+          await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+          ${press(command)};
+          const active = document.activeElement;
+          return [active.id.split('@')[0], active.closest('[data-route-top]')?.dataset.routeTop];
+        })()`), command).toEqual(place);
+      }, {seed});
+  });
+
+  test('a lookup that keeps the covered page loses the command', async () => {
+    for (const app of [source, returning])
+      await page('release', app, async p => {
+        await p.evaluate('release().then(hold)');
+        expect(await run(p, 'enter')).toEqual([0, 0, 0, false, '']);
+      }, {seed:html => held(html).replace(
+        'commandTargets(group,key)', 'focusRowTargets(group.rows,key)||group.nodes')});
+  });
 
   test('the frame that places a page undoes a scroll that the turn did not mark', async () => {
     for (const [command, place] of Object.entries(cases))
@@ -134,7 +288,7 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
           await release();
           hold();
           ${press(command)};
-          const box = ${root}.querySelector('${byTestId('box')}');
+          const box = ${shown('box')};
           box.scrollTo(150, 200);
           await release();
           return [box.scrollLeft, box.scrollTop];
@@ -145,7 +299,7 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
   test('a scroll does not reach the page that the user returns to', async () => {
     await page('release', source, async p => {
       expect(await p.evaluate(`(async()=>{
-        const box = () => ${root}.querySelector('${byTestId('box')}');
+        const box = () => ${shown('box')};
         await release();
         box().scrollTop = 200;
         await release();
@@ -167,7 +321,7 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
         while (link.isConnected) await new Promise(done => setTimeout(done));
         await release();
       })()`);
-      const show = `(${press('show')},${root}.querySelector('${byTestId('box')}').scrollTop)`;
+      const show = `(${press('show')},${shown('box')}.scrollTop)`;
       const before = await p.evaluate(loaded);
       expect(await p.evaluate(show)).toBe(300);
       await follow('/second');

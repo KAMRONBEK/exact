@@ -204,6 +204,44 @@ impl Plan {
         self.takes_event_record(super::EventKind::Press, 0)
     }
 
+    /// A direct projection only needs the fields it reads. Any other use can
+    /// forward the whole record to another action.
+    fn reads_mouse_field(&self, id: ActionsId, first: u32) -> bool {
+        let action = self.action(id);
+        let event = action.params.len - 1;
+        let mut code = crate::bytecode::instructions_of(self.code_at(action.body))
+            .flatten()
+            .peekable();
+        while let Some(op) = code.next() {
+            if op.op == crate::Opcode::LoadParam
+                && op.args[0] as u32 == event
+                && !code.peek().is_some_and(|next| {
+                    next.op == crate::Opcode::Field && (next.args[0] as u32) < first
+                })
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether a native press must supply a pointer sample.
+    pub fn reads_mouse_record(&self) -> bool {
+        let presses = self
+            .handlers
+            .iter()
+            .filter(|h| h.event == super::EventKind::Press);
+        self.takes_record(presses, 0, |id| self.reads_mouse_field(id, 0))
+    }
+
+    /// Whether this handler uses the local point or forwards the whole record.
+    pub fn reads_mouse_offsets(&self, handler: &super::HandlersRow) -> bool {
+        handler.event == super::EventKind::Press
+            && self.takes_record(core::iter::once(handler), 0, |id| {
+                self.reads_mouse_field(id, 7)
+            })
+    }
+
     /// Whether the host needs to project recognized taps into local coordinates.
     pub fn uses_tap_positions(&self) -> bool {
         self.takes_event_record(super::EventKind::Dblclick, 0)

@@ -229,11 +229,21 @@ pub(crate) fn fold_function(plan: &Plan, f: Stdlib, args: &[Value]) -> Option<Va
         return None;
     }
     exact_core_eval::calls::handler(f)?;
+    fold_values(plan, args, |asm| {
+        asm.call(f);
+    })
+}
+
+pub(crate) fn fold_values(
+    plan: &Plan,
+    args: &[Value],
+    emit: impl FnOnce(&mut exact_plan::asm::Asm),
+) -> Option<Value> {
     let mut asm = exact_plan::asm::Asm::new();
-    for i in 0..f.arity() {
+    for i in 0..args.len() {
         asm.load_param(i as u16);
     }
-    asm.call(f);
+    emit(&mut asm);
     let bytes = asm.finish();
     let steps = exact_core_eval::lower(&bytes).ok()?;
     let mut scope = crate::bindings::ConstantScope {
@@ -362,14 +372,6 @@ pub(crate) fn can_refuse(plan: &Plan, instruction: &Instruction) -> bool {
     }
 }
 
-pub(super) fn has_current(plan: &Plan, id: exact_plan::ResourcesId) -> bool {
-    let row = plan.resource(id);
-    crate::resource::sources::platform(plan, row)
-        || plan.facts.app_module.has_owned_sources()
-            && row.each.is_empty()
-            && crate::app_data::esm::resource(plan, row)
-}
-
 pub(crate) fn page_read(plan: &Plan, op: Opcode, id: u32) -> Option<String> {
     if op == Opcode::CurrentResource
         && crate::resource::sources::platform(plan, plan.resource(exact_plan::ResourcesId(id)))
@@ -379,6 +381,9 @@ pub(crate) fn page_read(plan: &Plan, op: Opcode, id: u32) -> Option<String> {
         ));
     }
     let field = match op {
+        Opcode::CurrentResource if plan.pagination(exact_plan::ResourcesId(id)).is_none() => {
+            return Some(format!("$current({id})"));
+        }
         Opcode::CurrentResource => "current",
         Opcode::HasMoreResource => "hasMore",
         Opcode::CappedResource => "capped",

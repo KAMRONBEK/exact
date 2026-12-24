@@ -574,6 +574,7 @@ component App:
     positive.insert("table.mutation_failures".into());
     positive.insert("table.page_targets".into());
     positive.insert("table.functions".into());
+    positive.insert("table.time_zones".into());
     positive.extend(
         Stdlib::ALL
             .into_iter()

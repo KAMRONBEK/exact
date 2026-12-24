@@ -1,10 +1,12 @@
-//! An accepted standalone bake's receipt is beside its served directory.
+//! An accepted standalone bake's receipt is beside its served directory. A person may publish
+//! that parent directory, so the receipt holds no source text and no absolute path. The text a
+//! later build compares with is kept in the app's `.exact/web-sources`, named by its SHA-256.
 use exact_diag::{ids, Applicability, Diagnostic, Fix};
 use exact_session_host::{BuildInput, BuildRecord, BuildStatus, BuildStep};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::{self, BufWriter, Write},
     path::{Path, PathBuf},
@@ -18,21 +20,33 @@ pub struct Recording<'a> {
     pub app_source_maps: bool,
 }
 
-#[derive(PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Input {
-    Text(String),
-    Binary(String),
+fn digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn source(app: &Path, digest: &str) -> PathBuf {
+    app.join(".exact/web-sources").join(digest)
+}
+
+fn kept_source(app: &Path, sha256: &str) -> Option<String> {
+    let text = fs::read_to_string(source(app, sha256)).ok()?;
+    (digest(text.as_bytes()) == sha256).then_some(text)
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Receipt {
     toolchain: String,
-    app: PathBuf,
+    /// The SHA-256 of the app's path. Earlier toolchains wrote the path.
+    app: String,
     directory: Directory,
     build: BuildRecord,
-    inputs: BTreeMap<String, Input>,
+    /// SHA-256 of each input.
+    #[serde(default)]
+    input_digests: BTreeMap<String, String>,
+    /// Earlier toolchains wrote the text of each input here.
+    #[serde(default, rename = "inputs", skip_serializing)]
+    _inputs: serde::de::IgnoredAny,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     app_data_wasm_sha256: Option<String>,
     /// Sorted concrete URLs enumerated by `pages="@static"` routes (`LLP 1235` D2).
@@ -41,6 +55,11 @@ pub(crate) struct Receipt {
     /// SHA-256 of each published file.
     #[serde(default)]
     files: BTreeMap<String, String>,
+    #[serde(skip)]
+    root: PathBuf,
+    /// Texts to keep in the app, by digest.
+    #[serde(skip)]
+    sources: BTreeMap<String, String>,
     #[serde(skip)]
     started: Option<Instant>,
 }
@@ -83,23 +102,25 @@ fn read(out: &Path, app: Option<&Path>, toolchain: Option<&str>) -> Result<Recei
         }
         _ => format!("Cannot read the build record: {error}"),
     })?;
-    let receipt: Receipt =
+    let mut receipt: Receipt =
         serde_json::from_slice(&bytes).map_err(|_| "The build record is truncated or invalid")?;
     if toolchain.is_some_and(|toolchain| receipt.toolchain != toolchain) {
         return Err("The build record belongs to a different toolchain revision".into());
     }
     if let Some(app) = app {
-        if receipt.app
-            != app
-                .canonicalize()
-                .map_err(|_| "Cannot resolve the app directory")?
-        {
+        let app = app
+            .canonicalize()
+            .map_err(|_| "Cannot resolve the app directory")?;
+        if receipt.app != app_digest(&app) && Path::new(&receipt.app) != app {
             return Err("The build record belongs to a different app".into());
         }
     }
-    if receipt.directory != actual || Path::new(&receipt.build.target) != out {
+    if receipt.directory != actual
+        || Path::new(&receipt.build.target).file_name() != out.file_name()
+    {
         return Err("The build record belongs to a different output directory".into());
     }
+    receipt.build.target = out.to_string_lossy().into();
     match receipt.build.steps.as_slice() {
         [step] if step.name == "publication" && step.status == BuildStatus::Rebuilt => {}
         _ => {
@@ -111,6 +132,10 @@ fn read(out: &Path, app: Option<&Path>, toolchain: Option<&str>) -> Result<Recei
 
 pub fn why(out: &Path, app: Option<&Path>, toolchain: &str) -> Result<BuildRecord, String> {
     Ok(read(out, app, Some(toolchain))?.build)
+}
+
+fn app_digest(app: &Path) -> String {
+    digest(app.as_os_str().as_encoded_bytes())
 }
 
 /// The first entry under `dir` that is not a file published with these bytes.
@@ -128,9 +153,7 @@ fn unpublished(
             if found.is_some() {
                 return Ok(found);
             }
-        } else if !kind.is_file()
-            || files.get(&name) != Some(&format!("{:x}", Sha256::digest(fs::read(entry.path())?)))
-        {
+        } else if !kind.is_file() || files.get(&name) != Some(&digest(&fs::read(entry.path())?)) {
             return Ok(Some(name));
         }
     }
@@ -161,49 +184,44 @@ impl Receipt {
                 &enumerated_urls,
             )?;
         }
-        let mut inputs: BTreeMap<_, _> = inputs
+        let mut sources = BTreeMap::new();
+        let mut input_digests: BTreeMap<_, _> = inputs
             .into_iter()
             .map(|(file, bytes)| {
-                let input = match String::from_utf8(bytes) {
-                    Ok(text) => Input::Text(text),
-                    Err(binary) => {
-                        Input::Binary(format!("{:x}", Sha256::digest(binary.as_bytes())))
-                    }
-                };
-                (file, input)
+                let digest = digest(&bytes);
+                if let Ok(text) = String::from_utf8(bytes) {
+                    sources.insert(digest.clone(), text);
+                }
+                (file, digest)
             })
             .collect();
         for (name, asset) in assets {
-            inputs
-                .entry(name.clone())
-                .or_insert_with(|| Input::Binary(asset.digest.clone()));
+            let digest = || asset.digest.clone();
+            input_digests.entry(name.clone()).or_insert_with(digest);
         }
-        let mut changed = previous.as_ref().map_or_else(Vec::new, |before| {
-            before
-                .inputs
+        let mut changed = Vec::new();
+        if let Some(before) = &previous {
+            let files: BTreeSet<_> = before
+                .input_digests
                 .keys()
-                .chain(
-                    inputs
-                        .keys()
-                        .filter(|file| !before.inputs.contains_key(*file)),
-                )
-                .filter_map(|file| {
-                    let old = before.inputs.get(file);
-                    let new = inputs.get(file);
-                    match (old, new) {
-                        (Some(Input::Text(old)), Some(Input::Text(new))) => {
-                            BuildInput::changed(file, old, new)
-                        }
-                        (Some(Input::Text(old)), None) => BuildInput::changed(file, old, ""),
-                        _ if old == new => None,
-                        _ => Some(BuildInput {
-                            file: file.clone(),
-                            range: None,
-                        }),
-                    }
-                })
-                .collect()
-        });
+                .chain(input_digests.keys())
+                .collect();
+            for file in files {
+                let (old, new) = (before.input_digests.get(file), input_digests.get(file));
+                // No range is known without the old text, or for bytes that are not text.
+                let range = || {
+                    let old = kept_source(&app, old?)?;
+                    let new = new.map_or(Some(""), |new| sources.get(new).map(String::as_str))?;
+                    BuildInput::changed(file, &old, new)?.range
+                };
+                if old != new {
+                    changed.push(BuildInput {
+                        file: file.clone(),
+                        range: range(),
+                    });
+                }
+            }
+        }
         if previous
             .as_ref()
             .is_some_and(|before| before.app_data_wasm_sha256.as_deref() != app_data_wasm_sha256)
@@ -215,7 +233,9 @@ impl Receipt {
         }
         Ok(Self {
             toolchain: recording.toolchain.into(),
-            app,
+            app: app_digest(&app),
+            root: app,
+            sources,
             directory: (0, 0, 0, 0),
             build: BuildRecord {
                 target: String::new(),
@@ -233,7 +253,8 @@ impl Receipt {
                 #[cfg(not(target_os = "ios"))]
                 publication: None,
             },
-            inputs,
+            input_digests,
+            _inputs: Default::default(),
             app_data_wasm_sha256: app_data_wasm_sha256.map(str::to_owned),
             enumerated_urls,
             files: BTreeMap::new(),
@@ -249,12 +270,25 @@ impl Receipt {
         if entry.is_symlink() {
             return Err("The output is a symbolic link".into());
         }
-        let before = read(out, Some(&self.app), None)?;
+        let before = read(out, Some(&self.root), None)?;
         match unpublished(out, "", &before.files) {
             Ok(None) => Ok(sidecar(Path::new(&before.build.target), before.directory)),
             Ok(Some(name)) => Err(format!("The last build did not write {name} as it is now")),
             Err(error) => Err(format!("Cannot read the output: {error}")),
         }
+    }
+
+    /// Keeps this build's text for the next `--previous`. An app that cannot be written to still
+    /// builds; its next record names the changed files without their ranges.
+    fn keep_sources(&self) {
+        for (digest, text) in &self.sources {
+            let path = source(&self.root, digest);
+            if !path.exists() {
+                let _ = fs::create_dir_all(path.parent().unwrap());
+                let _ = fs::write(path, text);
+            }
+        }
+        let _ = fs::write(source(&self.root, ".gitignore"), "*\n");
     }
 
     pub(crate) fn stage(
@@ -276,12 +310,12 @@ impl Receipt {
             out.file_name()
                 .ok_or_else(|| write_refusal("missing output name"))?,
         );
-        self.build.target = out
-            .to_str()
-            .ok_or_else(|| write_refusal("use a UTF-8 output path"))?
+        self.build.target = (out.file_name().and_then(|name| name.to_str()))
+            .ok_or_else(|| write_refusal("use a UTF-8 output name"))?
             .into();
         self.directory = directory(stage).map_err(write_refusal)?;
         self.files = files;
+        self.keep_sources();
         let mut staged = tempfile::NamedTempFile::new_in(parent).map_err(write_refusal)?;
         let mut writer = BufWriter::new(&mut staged);
         serde_json::to_writer(&mut writer, &self).map_err(write_refusal)?;

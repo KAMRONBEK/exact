@@ -2,8 +2,8 @@
 use super::press::{press_rows, PressRows};
 use super::{
     chunk, codes_for, cold, cold_timers, continuation, included, literal, loader, navigation,
-    needs_router, quote_rows, route_name, scalar, selection, stack_views, template_selection,
-    writes_router, Document, Files, Handoff, GUARD,
+    needs_router, quote_rows, refusable, route_name, scalar, selection, stack_views,
+    template_selection, writes_router, Document, Files, Handoff, GUARD,
 };
 use crate::control_emission::optional;
 use crate::events::Template;
@@ -130,17 +130,18 @@ pub(super) fn split_drafts(
     let factory = crate::routes::select_template(&factory, "redirect", redirects);
     let factory = crate::routes::select_template(&factory, "literal", literal_build);
     let factory: String = factory.lines().map(str::trim).collect();
-    let routed_press = plan.any_instruction(codes_for(plan, true, &BTreeSet::new()), |op| {
-        writes_router(plan, op)
-    });
+    let moves = !plan.route_guards.is_empty()
+        || plan.any_instruction(codes_for(plan, true, &BTreeSet::new()), |op| {
+            writes_router(plan, op)
+        });
     let view_for = |context: &str| {
         let factory =
             format!("let regionScope;const regionContext=()=>regionScope??={context};{factory}");
         if literal_build {
             return literal::continuation_view(&factory);
         }
-        let view = if routed_press {
-            // A routed press can reach a view that a link has not requested.
+        let view = if moves {
+            // A press or a guard can reach a view that a link has not requested.
             format!("()=>{{const local=regionViews.get(routeTop()[1]);return local?local():({full_view})();}}")
         } else {
             "()=>{const name=routeTop()[1];if(!regionViews.has(name))throw Error('Region not loaded: '+name);return regionViews.get(name)();}".into()
@@ -235,7 +236,8 @@ pub(super) fn split_drafts(
             kept()?;
             continue;
         }
-        let needs_entry = needs_router(&selected_plan, timers, &stack_views);
+        let needs_entry =
+            refusable(plan, &name) || needs_router(&selected_plan, timers, &stack_views);
         if literal_build && (dynamic_url || needs_entry) {
             return Err("The document needs the full route entry".into());
         }

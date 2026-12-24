@@ -226,6 +226,8 @@ pub fn project_splits(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value
             route: row.route.0 as usize,
             width: row.width,
             min_width: row.min_width,
+            min_pane: row.min_pane,
+            max_pane: row.max_pane,
         };
         let [w, h] = sample.points;
         let width = Constraints::from_points(w, h).map_or(0, |c| (c.width / 64) as u32);

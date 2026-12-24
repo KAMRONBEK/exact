@@ -698,7 +698,7 @@ fn served_cli_merge_exact_state_earns_exhaustive_and_rejects_unknown_mode() {
     let run = |merge: &str| {
         let request =
             exact_session::api::VerifyRequest { merge: Some(merge.into()), ..Default::default() };
-        exact_session_verify::served(&hello, request)
+        exact_session_verify::served(&hello, request, Default::default())
     };
     let v = run("exact-state");
     assert!(v.findings.is_empty(), "hello exact-state should pass: {:?}", v.findings);

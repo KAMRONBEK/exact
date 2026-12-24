@@ -131,6 +131,10 @@ impl Item {
             *kind = QuestionKind::Measure(*space);
             return Some(offer);
         }
+        // An image is as wide as its flexed height makes it, whether or not that is definite.
+        if let Some((_, definite)) = &mut space.fixed[1] {
+            definite.0 |= style.leaf_sizing.is_replaced();
+        }
         // The intrinsic input drops indefinite assignments. Prevent the
         // preferred height they replaced from resolving percentages again.
         space.ignore_own_size[1] |= space.fixed[1].is_some_and(|(_, definite)| !definite.0);

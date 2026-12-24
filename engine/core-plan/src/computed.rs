@@ -806,7 +806,7 @@ fn parse_scalar(
                         F::Border(i) => PaintOp::border(i, rgb()?),
                         F::AccentColor if auto => PaintOp::accent_color(ScopeColor::Auto),
                         F::AccentColor => PaintOp::accent_color(ScopeColor::Pair(pair(raw)?)),
-                        F::GlassTint => PaintOp::glass_tint(pair(raw)?),
+                        F::GlassTint => PaintOp::glass_tint(rgb().or_else(|| pair(raw))?),
                         F::Tint if current => PaintOp::tint(Tint::Current),
                         F::Tint => PaintOp::tint(Tint::Pair(pair(raw)?)),
                         F::CaretColor if auto => PaintOp::caret_color(None),
@@ -1207,6 +1207,12 @@ fn node_display<const SELECT: u32>(
 ) -> Option<()> {
     let display = crate::vocab::StyleId::Display as u16;
     for b in node_bindings(p, node) {
+        // The empty detail starts hidden. Opening the split reveals a flex column.
+        if b.is_prop(crate::vocab::PropId::NavigationSplit)
+            && b.direct_text(p) == Some("placeholder")
+        {
+            word("flex");
+        }
         if b.kind != BindingKind::Style || b.id != display {
             continue;
         }

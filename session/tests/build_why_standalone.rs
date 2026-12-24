@@ -142,10 +142,20 @@ fn standalone_build_why_holds_and_refuses_bad_records() {
                     .contains("exact-build")
                     && serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap()["build"]
                         ["target"]
-                        == second.canonicalize().unwrap().to_str().unwrap()
+                        .as_str()
+                        .unwrap()
+                        .ends_with("second")
             })
             .expect("the sibling receipt addresses the accepted output");
         let bytes = fs::read(&sidecar).unwrap();
+        for (name, bytes) in
+            std::iter::once(("the record".into(), bytes.clone())).chain(snapshot(&second))
+        {
+            let text = String::from_utf8(bytes).unwrap();
+            let folder = scratch.0.file_name().unwrap().to_str().unwrap();
+            assert!(!text.contains(folder), "{name} names a private folder");
+            assert!(!text.contains("component App"), "{name} holds source text");
+        }
         let mut record: Value = serde_json::from_slice(&bytes).unwrap();
         record["build"]["steps"][0]["status"] = "reused".into();
         fs::write(&sidecar, serde_json::to_vec(&record).unwrap()).unwrap();
@@ -238,9 +248,13 @@ fn a_rebuild_replaces_only_what_the_last_build_wrote() {
         assert_eq!(hidden.next(), None, "a replaced build left files behind");
         record
     };
-    // An upgraded toolchain still replaces its predecessor's output.
+    // An upgraded toolchain still replaces its predecessor's output. Earlier ones recorded
+    // absolute paths and the source text.
     let mut record: Value = serde_json::from_slice(&fs::read(records()).unwrap()).unwrap();
     record["toolchain"] = "another-revision".into();
+    record["app"] = app.canonicalize().unwrap().to_str().into();
+    record["build"]["target"] = out.canonicalize().unwrap().to_str().into();
+    record["inputs"]["app.contract"] = serde_json::json!({"text": AFTER});
     fs::write(records(), serde_json::to_vec(&record).unwrap()).unwrap();
     assert!(bake(&app, &out, &[]).status.success());
     records();

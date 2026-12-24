@@ -31,7 +31,7 @@ pub(crate) fn check(file: &mut Cow<'_, File>, types: &mut Types, sink: &mut Sink
             }
             for expr in default.walk() {
                 if let Expr::Call(_, _, span) = expr {
-                    types.shapes.default_calls.insert(*span);
+                    types.shapes.unbound_calls.insert(*span);
                 }
             }
         }
@@ -137,7 +137,7 @@ impl Scope {
         shapes: &Shapes,
     ) -> Option<(crate::Ref, &Ty)> {
         self.lookup(name)
-            .filter(|_| !shapes.default_calls.contains(&span))
+            .filter(|_| !shapes.unbound_calls.contains(&span))
     }
 }
 

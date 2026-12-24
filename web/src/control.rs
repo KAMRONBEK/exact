@@ -108,6 +108,7 @@ pub(crate) struct ColdControls {
     pub routed: bool,
     pub press: bool,
     pub control_press: bool,
+    pub press_point: bool,
     pub reader: bool,
     pub submit: bool,
     pub login: bool,
@@ -427,6 +428,10 @@ pub(crate) fn cold_doors(
             let button = format!("{open}e.target.closest('button:enabled{extra}'){close}");
             script.push_script(
                 &include_str!("control/early-press.js")
+                    .replace(
+                        "/*control.point*/",
+                        &crate::active::events::hold_point(cold.press_point),
+                    )
                     .replace("/*control.button*/", &button)
                     .replace("/*control.event*/", event)
                     .replace("/*control.sample*/", pick(cold.ordered(), "sample(),")),

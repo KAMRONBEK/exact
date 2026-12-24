@@ -222,3 +222,41 @@ fn absolute_boxes_without_insets_do_not_depend_on_the_budget() {
         }
     }
 }
+
+/// A grid that contains its fixed children, as a transformed one does, places them in the grid
+/// area they name, like absolute ones (CSS Grid 2 §10). The boxes are Chromium's and Firefox's.
+#[test]
+fn a_fixed_box_is_placed_in_the_grid_area_of_the_grid_that_contains_it() {
+    let mut grid = columns(Display::Grid, &[80., 40.]);
+    grid.contains_fixed = true;
+    grid.size = [px(200.), px(30.)];
+    grid.padding[0] = px(3.);
+    let mut last = style(Display::Block);
+    last.grid_item.placement[0] = [GridLine::Line(2), GridLine::Line(-1)];
+    last.size = [LengthValue::Percent(0.5), px(10.)];
+    let fixed = BoxStyle {
+        position: Position::Fixed,
+        ..last.clone()
+    };
+    let mut right = fixed.clone();
+    right.inset[1] = px(5.);
+    let end = BoxStyle {
+        align_self: AlignSelf::End,
+        ..fixed
+    };
+    let absolute = BoxStyle {
+        position: Position::Absolute,
+        ..last
+    };
+    let items = [right, end, absolute].map(|s| node(s, vec![])).into();
+    assert_boxes(
+        node(style(Display::Block), vec![node(grid, items)]),
+        &[
+            [0., 0., 320., 33.],
+            [0., 0., 200., 33.],
+            [95., 0., 20., 10.],
+            [80., 23., 20., 10.],
+            [80., 0., 20., 10.],
+        ],
+    );
+}

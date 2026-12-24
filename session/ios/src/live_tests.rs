@@ -73,6 +73,7 @@ fn live_ios_open_times_scroll_reports_and_wakes_without_clock_input() {
         );
     }
     assert!(read(&mut host, "took") > 0.);
+    live_frames::check(&mut host);
     let edit = host.staged_style(Record::Url, "", Box::new(|| Ok(())));
     assert!(edit.err().unwrap().1.message.contains("live iOS host"));
     assert!(host.journal.is_empty());

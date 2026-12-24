@@ -364,6 +364,7 @@ extension FoldHost {
 }
 
 final class SessionView: UIView {
+  func fittedCorners(_ id: UInt32) -> [CGFloat]? { nil }
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot?
   var acknowledgement: CFRunLoopObserver?

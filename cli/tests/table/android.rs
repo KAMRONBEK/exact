@@ -847,3 +847,35 @@ component App:
         }
     }
 }
+
+#[test]
+fn android_check_warns_about_each_animation_it_does_not_play() {
+    let source = r#"keyframes pulse:
+  from opacity=0.4
+  to opacity=1
+
+component App:
+  state busy = false
+  action flip:
+    busy = !busy
+  view:
+    main:
+      button "Flip" press=flip
+      text "Busy" animation=(busy ? "pulse 1s" : "none")
+      text "Still" animation="none"
+      if busy:
+        text "Leaving" -exact-exit-animation="pulse 200ms"
+"#;
+    let warned = |command| {
+        let out = run_app(command, source);
+        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+        let line = |f: &exact_diag::Diagnostic| {
+            assert_eq!(f.id, "check.warning", "{f:?}");
+            f.range.as_ref().unwrap().line
+        };
+        out.findings.iter().map(line).collect::<Vec<_>>()
+    };
+    assert_eq!(warned("exact check android"), [12, 15]);
+    // The animated text plays on a host with keyframes.
+    assert!(warned("exact check macos").is_empty());
+}

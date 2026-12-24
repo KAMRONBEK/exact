@@ -7,7 +7,7 @@ use crate::diagnostic::reject_if;
 use crate::events::Template;
 use crate::expr::request_expr;
 use crate::plan::Plan;
-use exact_plan::{Code, MutationMode, TypeKind, TypesId};
+use exact_plan::{Code, MutationMode, ResourcesId, TypeKind, TypesId};
 
 #[path = "sources_pages.rs"]
 mod pages;
@@ -468,12 +468,14 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
 pub(crate) struct Failures {
     payload: bool,
     head: std::collections::BTreeSet<usize>,
+    /// Resources that `current` reads.
+    pub(crate) current: std::collections::BTreeSet<usize>,
     tail: std::collections::BTreeSet<usize>,
 }
 
 // A status check observes a failure without requesting its payload.
 // Initial requests and later pages have independent observers.
-fn failures<'a>(plan: &'a Plan) -> &'a Failures {
+pub(crate) fn failures<'a>(plan: &'a Plan) -> &'a Failures {
     use exact_plan::Opcode::*;
     plan.facts.failures.get_or_init(|| {
         let mut readers = Failures {
@@ -488,6 +490,7 @@ fn failures<'a>(plan: &'a Plan) -> &'a Failures {
                 );
                 let set = match op.op {
                     FailedResource | FailureResource => &mut readers.head,
+                    CurrentResource => &mut readers.current,
                     FailedMoreResource | FailureMoreResource => &mut readers.tail,
                     _ => continue,
                 };
@@ -703,6 +706,24 @@ pub(crate) fn wire(
     }
     if routed_reads && !crate::routes::requests::refreshable(plan) {
         runtime = crate::routes::requests::omit_refresh(runtime)?;
+    }
+    // `asked` names the arguments of the last ask, and `answered` those of the value on screen.
+    // An ask has run for each changed argument when its turn ends. Before that, a TypeScript
+    // source can answer at once, and `lastKey` tells whether it has asked with these. The
+    // schedule of a paginated resource tracks its first page.
+    let ordinary = |id: &&usize| plan.pagination(ResourcesId(**id as u32)).is_none();
+    let mut asked = String::new();
+    for &id in failures(plan).current.iter().filter(ordinary) {
+        let row = &plan.resources[id];
+        let own = (row.args.iter()).take(row.args.len as usize - row.context as usize);
+        let args = own.map(|arg| request_expr(plan, plan.arg(arg).expr));
+        let args = args.collect::<Checked<Vec<_>>>()?.join(",");
+        asked += &format!("{id}:()=>[{args}],");
+    }
+    if !asked.is_empty() {
+        let current = include_str!("current.js").replace("/*asked*/", &asked);
+        runtime = runtime.replace("prepared=view()", "$settled();prepared=view()");
+        runtime += &crate::events::compact_script(&current);
     }
     if !extended {
         if !has_record(plan) {

@@ -4,6 +4,8 @@ struct MacInspectorReader {
   private var held:
     (route: UInt32, visit: UInt64, generation: UInt32, distance: CGFloat, expected: CGFloat)?
 
+  var holdsPosition: Bool { held != nil }
+
   // AppKit rounds the clip and document edges separately. At the limit
   // they can differ by one backing pixel, even at fractional page zoom.
   @MainActor private func matches(_ clip: NSClipView, _ delta: CGFloat, pixels: CGFloat = 1) -> Bool

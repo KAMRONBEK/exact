@@ -147,9 +147,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     #[cfg(exact_host_appkit)]
     pub fn note_list_top(&mut self, id: SlotId) {
         let top = self.list_top(id);
-        if let Some((list, _)) = self.window_mut(id) {
+        // AppKit clamps this write to the end, where a pinned list already rests.
+        let to_end = top.is_some_and(|y| {
+            self.observed_window_position(id)
+                .is_some_and(|(_, end)| f64::from(y) >= end)
+        });
+        if let Some(list) = self.placing_mut(id) {
             let p = &mut list.placement;
-            if core::mem::replace(&mut p.top, top) != top && top.is_some() && !p.revealed {
+            let changed = core::mem::replace(&mut p.top, top) != top;
+            if changed && top.is_some() && !p.revealed && !(to_end && p.planner.pinned()) {
                 p.reveal(false);
             }
         }
@@ -168,23 +174,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Which offset to measure before publication and how to follow its movement.
     /// Settling the destination measures the deferred host band in the same pass.
     pub fn list_preparation(&self, id: SlotId) -> Option<(f64, WindowTarget)> {
-        if !PLACES && !self.hostless_lists() {
-            return None;
-        }
         let list = self.list(id)?;
-        if list.placement.revealed || list.len() == 0 {
+        let placement = &list.placement;
+        if placement.revealed || list.len() == 0 || (!PLACES && !self.hostless_lists()) {
             return None;
         }
         #[cfg(all(exact_android_canvas, exact_android_placement))]
-        if list
-            .placement
-            .writes_top(self.list_top(id).map(f32::to_bits))
-        {
+        if placement.writes_top(self.list_top(id).map(f32::to_bits)) {
             return None;
         }
         let height = self.placement_height(id)?;
         let index = list.index.borrow();
-        if list.placement.planner.from_end() {
+        if placement.planner.from_end() {
             let end = index.max_offset(height);
             let settled = list.port.is_some() && list.offset == end && end_measured(&index, height);
             if !settled {

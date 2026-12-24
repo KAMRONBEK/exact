@@ -421,15 +421,23 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         runtime.after("do{changed=false;", "for(const i of platformRows){const row=resources[i],before=row.enabled;platformGate(row,forced.has(i));if(row.enabled!==before)changed=true;}",
         )?;
     }
-    let first_paint = plan
+    let adoption = plan
         .facts
         .adoption
         .get()
-        .filter(|a| (a.initialize || a.window) && !plan.facts.route_blur.get());
-    if first_paint.is_some() {
+        .filter(|a| a.initialize || a.window || a.projects(plan));
+    let route_blur = plan.facts.route_blur.get();
+    let awaits = adoption.is_some() && !route_blur;
+    if awaits {
         runtime.push_str("let awaitingSample=true;");
         runtime.after("commitView();", "awaitingSample=false;")?;
     }
+    // A refused document shows nothing until the view that the guard names has arrived.
+    let guarded = !plan.route_guards.is_empty();
+    if guarded {
+        runtime.after("commitView();", "r._refused=false;")?;
+    }
+    let drawable = pick(guarded, "if(!r._refused||!error.regionPending)");
     if transactional_sample {
         runtime.after(
             "const saved=snapshot();",
@@ -576,8 +584,23 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
     runtime.push_str(PLATFORM_LIFETIME);
     runtime.push_if(!topology.is_empty(), "true");
     runtime.push_str(PLATFORM_LIFETIME_END);
-    // Rebuilding here would retire the mounted owners before the blur rollback restores its rows.
-    if plan.facts.route_blur.get() {
+    // Install handlers on a refused first paint without committing its
+    // component scopes or initializing locals in the restored snapshot.
+    let first = match adoption {
+        Some(inputs) if inputs.restore_window => {
+            runtime.push_str("let restoringWindow=false;");
+            "restoringWindow=true;try{prepared=publishedView(patch);}finally{restoringWindow=false;}"
+        }
+        Some(_) => "patch(r,prepared=publishedView());",
+        None => "patch(r,prepared=view());",
+    };
+    // Rebuilding a committed view here would retire the mounted owners before the blur rollback
+    // restores its rows. A refused first paint has no rows yet.
+    if route_blur {
+        runtime.patch(
+            "putBack(saved);forced.clear();",
+            &format!("putBack(saved);if(!saved.rows){drawable}{{{first}}}forced.clear();"),
+        )?;
         return Ok(runtime);
     }
     let routed = crate::routes::activated(plan, plan.facts.development)
@@ -588,17 +611,12 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
     } else {
         "commitView();"
     };
-    // Install handlers on a refused first paint without committing its
-    // component scopes or initializing locals in the restored snapshot.
     let mut rollback = format!("prepared=view();{repaint}");
-    if let Some(inputs) = first_paint {
-        let first = if inputs.restore_window {
-            runtime.push_str("let restoringWindow=false;");
-            "restoringWindow=true;try{prepared=publishedView(patch);}finally{restoringWindow=false;}"
-        } else {
-            "patch(r,prepared=publishedView());"
-        };
+    if awaits {
         rollback = format!("if(awaitingSample){{{first}}}else{{{rollback}}}");
+    }
+    if guarded {
+        rollback = format!("{drawable}{{{rollback}}}");
     }
     runtime.patch(
         "putBack(saved);forced.clear();",

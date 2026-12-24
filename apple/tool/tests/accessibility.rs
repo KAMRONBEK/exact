@@ -16,6 +16,8 @@ use std::fs;
 
 #[path = "navigation_forms/observer.rs"]
 mod inline_observer;
+#[path = "accessibility/press_point.rs"]
+mod press_point;
 
 #[test]
 #[ignore = "checks the ink and touch target of a standalone text button on the simulator"]

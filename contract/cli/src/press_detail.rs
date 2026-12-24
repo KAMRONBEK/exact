@@ -1,6 +1,6 @@
 //! Native action callbacks that carry no touch must not look like keyboard presses.
 use exact_core_plan::{ancestor_nodes, closed_string_words, node_bindings, BindingKey};
-use exact_kernel_style::{PropId, StyleId};
+use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{ActionsId, EventKind, NodesRow, Plan, Value};
 use std::collections::BTreeSet;
 
@@ -27,6 +27,12 @@ pub(super) fn unsupported(
         let presses = handlers.filter(|h| h.event == EventKind::Press);
         if !plan.takes_record(presses, 0, |id| readers.contains(&id)) {
             continue;
+        }
+        if target == "ios"
+            && node.node_type == NodeType::Control as u8
+            && can_be(&node, PropId::AccessibilityRole, "switch")
+        {
+            return Some((id.0 as usize, "switch"));
         }
         if target == "ios"
             && (can_be(&node, PropId::BackgroundMaterial, "glass")

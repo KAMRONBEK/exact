@@ -92,12 +92,19 @@ pub(crate) fn select<'a>(plan: &'a Plan, persisted: bool, baked: bool) -> &'a Ad
         }
         a.locals &= a.initialize;
         a.window = baked && a.structural;
-        a.restore_window = a.window && platforms && !plan.facts.route_blur.get();
+        a.restore_window = a.window && platforms;
         a
     })
 }
 
 impl Adoption {
+    /// Whether the served rows were drawn from other inputs than a live turn has.
+    pub(crate) fn projects(&self, plan: &Plan) -> bool {
+        let slots = crate::resource::slots(plan);
+        self.defaults.iter().any(|id| slots.contains(id))
+            || !self.projection(plan, String::new()).is_empty()
+    }
+
     pub(crate) fn projection(&self, plan: &Plan, mut init: String) -> String {
         use std::fmt::Write;
         for (i, row) in plan.resources.iter().enumerate() {

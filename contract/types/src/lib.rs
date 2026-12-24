@@ -217,8 +217,9 @@ pub struct Shapes {
     /// Validated build-time `data` bindings: name → (resolved type, canonical `Value::to_bytes()`) (`LLP 1234`).
     /// Stored as `Arc<[u8]>` so `Shapes` / `Checked` remain `Send + Sync` across thread boundaries.
     pub static_data: BTreeMap<String, (Ty, Arc<[u8]>)>,
-    /// Calls in prop defaults keep their file scope wherever expansion copies them.
-    default_calls: std::collections::BTreeSet<Span>,
+    /// Calls that name no component's action wherever expansion copies them: those in prop
+    /// defaults, and those another component writes to a standard function the root shadows.
+    unbound_calls: std::collections::BTreeSet<Span>,
     /// Which attribute names set style rows (lowering's table): their
     /// branches may mix a number and a string, one CSS value space.
     pub style_attr: Option<fn(&str) -> bool>,

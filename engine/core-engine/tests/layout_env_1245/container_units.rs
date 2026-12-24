@@ -856,3 +856,108 @@ fn duo_filter_bar_reserves_only_its_height_for_the_selected_list() {
         assert!(scene.row::<Hatch>(list.node).is_none());
     }
 }
+
+#[test]
+fn split_width_follows_the_route_in_one_window() {
+    use exact_engine_api::Event;
+    let plan = compile(
+        r#"
+routes nav:
+  tab library "/" split width=440 minPane=390 maxPane=610:
+    article "/article"
+    second "/second"
+  tab other "/other"
+component App:
+  action next:
+    nav = push(nav, "/second")
+  action switchTab:
+    nav = select(nav, "other")
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "library":
+          column navigationKey=`${e.id}` position="absolute" inset=0 testId="list":
+            button testId="next" press=next "Next"
+            button testId="switch" press=switchTab "Switch"
+        else:
+          column navigationKey=`${e.id}` position="absolute" inset=0 testId="article":
+            text "Reading"
+"#,
+    );
+    let viewport = |w| sample_at(w, 800.).viewport();
+    let mut engine = CoreEngine::new(&plan, 1, host(viewport(1200.))).unwrap();
+    engine.open("/article").unwrap();
+    let mut scene = Snapshot::default();
+    let mut check = |engine: &mut CoreEngine, list, detail| {
+        sync_snapshot(engine, &mut scene);
+        assert_eq!(engine.column_rects()[0].width_px, list);
+        assert_eq!(node_frame(engine, &scene, "list").2, list as f32);
+        assert_eq!(node_frame(engine, &scene, "article").2, detail as f32);
+    };
+    check(&mut engine, 440, 760);
+    assert_eq!(engine.set_split_width(2, 500), Verdict::AppRefused);
+    for (report, list) in [(200, 390), (500, 500), (900, 610), (500, 500)] {
+        let pass = engine.viewport_layout_pass();
+        assert_eq!(engine.set_split_width(1, report), Verdict::Accepted);
+        check(&mut engine, list, 1200 - list);
+        assert_eq!(engine.viewport_layout_pass(), pass + 1);
+    }
+    assert_eq!(engine.set_split_width(1, 500), Verdict::Idle);
+    assert!(engine.take_revision().unwrap().is_none());
+    let node = node_id(&mut engine, "next");
+    engine.post(Event::Press { node });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(engine.url(), "/second");
+    check(&mut engine, 500, 700);
+    engine.post(Event::Back);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(engine.url(), "/article");
+    check(&mut engine, 500, 700);
+    engine.resize(viewport(700.));
+    check(&mut engine, 460, 240);
+    engine.resize(viewport(500.));
+    check(&mut engine, 500, 500);
+    assert_eq!(engine.set_split_width(1, 410), Verdict::AppRefused);
+    engine.resize(viewport(1200.));
+    check(&mut engine, 500, 700);
+    let node = node_id(&mut engine, "switch");
+    engine.post(Event::Press { node });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(engine.url(), "/other");
+    assert_eq!(engine.set_split_width(1, 410), Verdict::AppRefused);
+    engine.reset("/article");
+    check(&mut engine, 500, 700);
+}
+
+#[test]
+fn dragging_the_outer_split_can_shrink_the_inner_split_to_its_minimum() {
+    let plan = compile(
+        r#"
+routes nav:
+  folders "/" split width=240 minPane=200 maxPane=600:
+    folder "/folder" split width=300 minPane=220 maxPane=420:
+      note "/note"
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" width=1000 height=800:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          text e.name
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(1200., 800.).viewport())).unwrap();
+    engine.open("/note").unwrap();
+    let widths = |e: &CoreEngine| {
+        e.column_rects()
+            .into_iter()
+            .map(|c| c.width_px)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(widths(&engine), [240, 300, 460]);
+    assert_eq!(engine.set_split_width(1, 600), Verdict::Accepted);
+    assert_eq!(widths(&engine), [540, 220, 240]);
+    assert_eq!(engine.set_split_width(1, 240), Verdict::Accepted);
+    assert_eq!(widths(&engine), [240, 300, 460]);
+    assert_eq!(engine.set_split_width(2, 420), Verdict::Accepted);
+    assert_eq!(widths(&engine), [240, 420, 340]);
+}

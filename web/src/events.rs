@@ -70,6 +70,18 @@ const PAN_RELEASE_ARGS: &[&str] = &["e.detail[0]", "e.detail[1]"];
 const MEDIA_TIME_ARGS: &[&str] = &["Number.isFinite(e.target?.currentTime)?e.target.currentTime:0"];
 const MEDIA_DURATION_ARGS: &[&str] = &["Number.isFinite(e.target?.duration)?e.target.duration:0"];
 const MEDIA_ERROR_ARGS: &[&str] = &["e.message??e.mediaError??mediaErrorCode(e.target)"];
+// Dispatch on the handler so the browser inverts the entire transform chain,
+// even when a descendant received the click.
+macro_rules! press_point {
+    ($target:literal) => {
+        concat!(
+            "((t,m)=>(t.dispatchEvent(m),[m.offsetX,m.offsetY]))(",
+            $target,
+            ",new MouseEvent('exactoffset',{clientX:e.clientX,clientY:e.clientY}))"
+        )
+    };
+}
+
 const MOUSE_ARGS: &[&str] =
     &["[!!e.shiftKey,!!e.ctrlKey,!!e.altKey,!!e.metaKey,e.clientX??0,e.clientY??0,e.detail??0]"];
 pub(crate) const WITHIN: &str = "FocusEvent.within";
@@ -311,7 +323,8 @@ pub(crate) fn parameters(
         };
         return Ok((String::new(), capture));
     }
-    let prefix = arguments(row, count, window)?
+    let offsets = count > 0 && plan.reads_mouse_offsets(h);
+    let prefix = arguments(row, count, window, offsets)?
         .iter()
         .enumerate()
         .map(|(i, v)| format!("const p{}={v};", authored + i))
@@ -325,9 +338,16 @@ pub(crate) fn arguments(
     row: Lowered,
     count: usize,
     window: bool,
+    offsets: bool,
 ) -> Result<Vec<&'static str>, String> {
     const INPUT_DETAIL: &str = "e.selection??((v,t)=>[e.target.value??t.value,!!(e.target.checked??t.checked),t.selectionStart??0,t.selectionEnd??0,t.selectionDirection??'none',v.inputType??'',v.data??null,!!v.cancelable,!!(v.isComposing||t.composing||t._eventComposing)])(e.raw??e,e.field??e.target)";
     let values: &[&str] = match row.carried {
+        // A turn that loads another route can retry after currentTarget clears.
+        Carried::Fixed(_) if offsets => &[concat!(
+            "[!!e.shiftKey,!!e.ctrlKey,!!e.altKey,!!e.metaKey,e.clientX??0,e.clientY??0,e.detail??0,...(e.detail?e._point??=",
+            press_point!("e.currentTarget??e.target"),
+            ":[0,0])]"
+        )],
         Carried::Fixed(values) => values,
         Carried::Focus => &[FOCUS_IDS],
         Carried::Composition => &[crate::control_emission::PAYLOAD, "[e.data]"],
@@ -478,9 +498,20 @@ pub(crate) fn keyboard(kind: EventKind) -> bool {
     )
 }
 
-/// A held press needs the original click's count, point and modifiers.
-/// Keep the native click shortcut for plans without a press record.
-pub(crate) fn replay_click(mouse: bool) -> &'static str {
+/// Capture before activation can move the handler. A child may have its own role.
+pub(crate) fn hold_point(offsets: bool) -> String {
+    optional(offsets, || {
+        let point = press_point!("h");
+        format!(
+            "if(e.detail){{const h=e.target.closest?.('[data-exact-point]');if(h)e._point={point};}}"
+        )
+    })
+}
+
+pub(crate) fn replay_click(mouse: bool, offsets: bool) -> &'static str {
+    if offsets {
+        return "dispatchEvent(Object.assign(new MouseEvent('click',e),{_point:e._point}))";
+    }
     choose(mouse, "dispatchEvent(new MouseEvent('click',e))", "click()")
 }
 

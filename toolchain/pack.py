@@ -388,6 +388,7 @@ def stage_mac_sources(core):
         "modules/packages/webview/swift/ExactWebView.swift",
         "modules/packages/maps/swift/MapProvider.swift",
         "modules/packages/in-app-browser/swift/Browser.swift",
+        "modules/packages/location/swift/Location.swift",
         "modules/packages/media/swift/ExactMedia.swift",
         "modules/packages/media/swift/RecordingProvider.swift",
         "modules/packages/media/swift/RecordingLevel.swift",

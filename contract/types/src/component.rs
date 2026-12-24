@@ -1362,7 +1362,7 @@ pub(crate) fn initializer_scope(
             && !crate::records::is_record_call(name, shapes)
             && !shapes.fns.contains_key(name)
             && c.actions.iter().any(|a| a.name == name)
-            && !shapes.default_calls.contains(&span)
+            && !shapes.unbound_calls.contains(&span)
             && scope.lookup(name).is_none()
     };
     let (name, span) = first_free(&c.states[i].expr, &calls, &mut |name| {

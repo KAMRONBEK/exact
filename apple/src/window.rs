@@ -689,6 +689,8 @@ macro_rules! window_entries {
 
         $crate::controller_entry!($prefix, $session, $export);
         $crate::window_entries!(@reports $prefix, $session, $export;
+            exact_session_set_split_width(route: u32, width: u32)
+                => "set_split_width", -1, None => set_split_width(route, width);
             exact_session_set_modal_bounds(modal_group: u32, width: f32, height: f32)
                 => "set_modal_bounds", 0, None => set_modal_container_bounds(modal_group, width, height);
             exact_session_set_search_selection(visit: u64, field: $crate::ContentOwnerId, active: bool)

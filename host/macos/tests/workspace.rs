@@ -567,3 +567,66 @@ fn seeded_workspace_type_selection_belongs_to_the_appkit_row() {
     let error = contract::compile(&retired).err().unwrap().to_string();
     assert!(error.contains("Remove `swipeIndicator`"), "{error}");
 }
+
+#[test]
+fn only_bounded_routes_link_a_divider() {
+    use exact_macos::build::{emit_links, select_for_plan};
+    for (bounds, draggable) in [("", false), (" minPane=390 maxPane=610", true)] {
+        let source = |body: &str| {
+            format!(
+                r#"routes nav:
+  library "/" split Library width=440{bounds} empty=Empty:
+    article "/article" Article
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      outlet
+component Library:
+  view:
+    {body}
+component Empty:
+  view:
+    text "Choose an article"
+component Article:
+  view:
+    text "Reading"
+"#
+            )
+        };
+        let config = MacosAppConfig::defaults_for("Library");
+        let plain = source(r#"text "Article""#);
+        let unhandled = select_for_plan(&contract::compile(&plain).unwrap(), &config, true);
+        assert!(unhandled.captured.is_none());
+        assert_eq!(unhandled.no_std, !draggable);
+
+        let linked = source("link href=\"/article\":\n      text \"Article\"");
+        let plan = contract::compile(&linked).unwrap();
+        for emit in [exact_core_link::emit_appkit, exact_core_link::emit_uikit] {
+            let links = emit(&plan, false, false, true, false).unwrap();
+            assert!(
+                links.contains("flex: true"),
+                "empty detail needs the flex solver"
+            );
+        }
+        let selected = select_for_plan(&plan, &config, true);
+        let (header, swift) = emit_links(&selected);
+        assert_eq!(header.contains("set_split_width"), draggable);
+        assert_eq!(swift.contains("class MacRouteDivider"), draggable);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "exercises a divider in an offscreen AppKit window"]
+fn route_divider_tracks_mouse_keyboard_and_accessibility() {
+    let dir = tempfile::tempdir().unwrap();
+    run_swift(
+        dir.path(),
+        &[
+            "swift/WorkspaceRules.swift",
+            "swift/Dividers.swift",
+            "swift/RouteDivider.swift",
+            "tests/RouteDividerTests.swift",
+        ],
+    );
+}

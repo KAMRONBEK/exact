@@ -1090,7 +1090,9 @@ fn only_controlled_content_editors_link_mac_growth() {
         ("", false),
         (r#"field-sizing="fixed""#, false),
         (r#"resize="none""#, false),
+        (r#"markup="markdown""#, false),
         (r#"field-sizing="content""#, true),
+        (r#"field-sizing="content" markup="markdown""#, true),
         (r#"field-sizing="content" resize="none""#, true),
     ] {
         let plan = contract::compile(&format!(
@@ -1114,6 +1116,8 @@ fn only_controlled_content_editors_link_mac_growth() {
         )
         .unwrap_or_else(|error| panic!("{style}: {error}"));
         assert_eq!(swift.contains("applyGrowingEditor("), growing);
+        assert_eq!(swift.contains("class MacGrowingArea:"), growing);
+        assert_eq!(swift.contains("defaultParagraphStyle"), growing, "{style}");
         if growing {
             assert!(selection.native_hints);
         }

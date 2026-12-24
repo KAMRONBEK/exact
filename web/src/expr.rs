@@ -34,8 +34,8 @@ pub(crate) use calls::{
 };
 use printer::{call, literal, merge_entries, optional_result};
 pub(crate) use printer::{
-    can_refuse, check_format, conditional, event_arguments, fold_function, page_read, primitive,
-    primitive_arity, print, request_expr,
+    can_refuse, check_format, conditional, event_arguments, fold_function, fold_values, page_read,
+    primitive, primitive_arity, print, request_expr,
 };
 pub(crate) use scripts::{finite_helper, script, SCRIPT_START};
 
@@ -1367,9 +1367,9 @@ fn lower_checked(
                     let js = page_read(plan, op, id).ok_or_else(unlowered)?;
                     let row = exact_plan::ResourcesId(id);
                     if plan.pagination(row).is_none()
-                        && !(op == Opcode::CurrentResource && printer::has_current(plan, row))
+                        && !(op == Opcode::CurrentResource && plan.resource(row).each.is_empty())
                     {
-                        return Err("current requires a paginated resource on the web".into());
+                        return Err("current(x) on the web cannot read a resource with `for`. Compare a field of each answer with what the row asks for".into());
                     }
                     Some(if op == Opcode::FailureMoreResource {
                         printer::resource_failure(js)

@@ -6,7 +6,7 @@
 //! the replay ended its session as it must. Either way the session starts another child,
 //! which takes what the journal names instead of running it, until one answers.
 use crate::replay::Reached;
-use exact_session::api::{Answer, Op, OpenVerdict, VerifyRequest, LONGEST_WAIT_MS};
+use exact_session::api::{Answer, Code, Op, OpenVerdict, VerifyRequest};
 use exact_session::client::Client;
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
@@ -15,6 +15,7 @@ use std::path::Path;
 #[cfg(test)]
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The variable naming a child's journal: where it is set, the walk runs in this process.
 pub const JOURNAL: &str = "EXACT_VERIFY_JOURNAL";
@@ -92,8 +93,15 @@ fn one_line(text: &str) -> String {
     text.replace(['\t', '\n', '\r', '\x1f'], " ")
 }
 
-/// The walk for `app` in children of this process, in session mode.
-pub fn served(app: &Path, request: VerifyRequest) -> Result<OpenVerdict, String> {
+/// Check for cancellation between bounded waits on a child.
+const CHILD_WAIT_MS: u64 = 250;
+
+/// The walk for `app` in children of this process, in session mode, until `cancelled` is set.
+pub fn served(
+    app: &Path,
+    request: VerifyRequest,
+    cancelled: &AtomicBool,
+) -> Result<OpenVerdict, String> {
     let exe = std::env::current_exe().map_err(|e| format!("this process's binary: {e}"))?;
     let dir = crate::replay::Dir(crate::replay::fresh()?);
     let journal = dir.0.join("journal");
@@ -125,18 +133,18 @@ pub fn served(app: &Path, request: VerifyRequest) -> Result<OpenVerdict, String>
         let stdout = child.stdout.take().ok_or("the child's output")?;
         let _ = BufReader::new(stdout).read_line(&mut ready);
         let answered = match ready.trim() {
-            "ready" => walked(&session, request.clone()),
+            "ready" => walked(&session, request.clone(), cancelled),
             other => Err(format!("the child session said `{other}`")),
         };
-        if let Ok(verdict) = answered {
-            let _ = exact_session::close(&session);
-            let _ = child.wait();
-            return Ok(verdict);
-        }
+        // Even a refused request can leave a live session waiting for its next command.
+        let _ = exact_session::close(&session);
         let status = child.wait().map_err(|e| e.to_string())?;
+        if status.success() || cancelled.load(Ordering::Relaxed) {
+            return answered;
+        }
         let printed = std::fs::read_to_string(&printed).unwrap_or_default();
         if !noted(&journal, &printed)? {
-            let why = answered.err().unwrap_or_default();
+            let why = answered.err().unwrap_or_else(|| "the child exited after answering".into());
             return Err(format!(
                 "the walk's process ended ({status}) outside a fork: {why}; it printed {printed:?}"
             ));
@@ -144,16 +152,24 @@ pub fn served(app: &Path, request: VerifyRequest) -> Result<OpenVerdict, String>
     }
 }
 
-/// Ask the child to walk and wait for its receipt.
-fn walked(session: &Path, request: VerifyRequest) -> Result<OpenVerdict, String> {
+/// Ask the child to walk and wait for its receipt, or until `cancelled` is set.
+fn walked(
+    session: &Path,
+    request: VerifyRequest,
+    cancelled: &AtomicBool,
+) -> Result<OpenVerdict, String> {
     let client = Client::connect(session).map_err(|e| e.to_string())?;
     let handle = match client.call(Op::StartVerify(request)) {
         Ok(Answer::Handle(h)) => h.handle,
         other => return Err(format!("the child answered the walk with {other:?}")),
     };
-    match client.call(Op::WaitHandle { handle, within_ms: LONGEST_WAIT_MS }) {
-        Ok(Answer::OpenDone(verdict)) => Ok(verdict),
-        other => Err(format!("the child's walk ended with {other:?}")),
+    loop {
+        let wait = Op::WaitHandle { handle: handle.clone(), within_ms: CHILD_WAIT_MS };
+        match client.call(wait) {
+            Ok(Answer::OpenDone(verdict)) => return Ok(verdict),
+            Err(r) if r.code == Code::Missed && !cancelled.load(Ordering::Relaxed) => {}
+            other => return Err(format!("the child's walk ended with {other:?}")),
+        }
     }
 }
 

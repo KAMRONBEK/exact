@@ -19,6 +19,7 @@ mod carrier;
 #[cfg(test)]
 mod control_session_tests;
 mod design;
+mod drag;
 mod edit;
 mod pool;
 mod releases;
@@ -662,6 +663,11 @@ impl Host for Ios {
                         "Close the live iOS host and reopen without --live.",
                     ))
                 }
+                _ if record.needs_live_host() && !self.live => Err(Box::new(Diagnostic::new(
+                    ids::SESSION_REFUSED,
+                    "Use `exact open ios / --live` before recording or dragging.",
+                ))),
+                Record::FinishDrag => Err(refused("Only the iOS driver can finish a drag.")),
                 Record::Build => self.why_build(),
                 Record::Relaunch => self.relaunch().map_err(refused),
                 Record::ReplayDrafts => {

@@ -866,6 +866,9 @@ fn compile_call(
             }
         }
     }
+    if f == Stdlib::UtcOffsetAt {
+        crate::formats::time_zones(&mut l.b, &args[1]);
+    }
     if f.localized() {
         l.narrow_weekdays |= f == Stdlib::FormatDate
             && matches!(args.get(2), Some(Expr::Str(s, _)) if s == "weekday-narrow");

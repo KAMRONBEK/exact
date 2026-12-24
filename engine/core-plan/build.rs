@@ -355,6 +355,9 @@ fn main() {
     );
     let tables = format["tables"].as_array_mut().unwrap();
     let selected = product::selected("../../plan");
+    if !selected.zones {
+        tables.retain(|t| t["name"] != "time_zones");
+    }
     if !selected.functions {
         tables.retain(|t| t["function_extension"] != true);
     }

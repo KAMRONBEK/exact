@@ -128,6 +128,7 @@ mod session_archive;
 pub(crate) mod widgets;
 use session_archive::SessionArchive;
 pub(crate) mod share_target;
+pub use share_target::check_handler as check_share_handler;
 pub(crate) mod sharing;
 mod swift_flags;
 mod swift_hooks;
@@ -244,6 +245,7 @@ fn build_at(
         origin,
         haptics,
         app_bytecode,
+        share_bytecode,
         standalone_drawers,
     } = admission::admit(
         &mut own,
@@ -536,7 +538,7 @@ fn build_at(
         let media = hooks.video || own.config.playback.audio;
         let input_controls =
             hooks.slider || hooks.switch_control || hooks.file_picker || hooks.date_picker.any();
-        hooks.press_detail = reloadable || plan.takes_mouse_record();
+        hooks.press_detail = reloadable || plan.reads_mouse_record();
         own.config.press_detail = hooks.press_detail;
         let direct_input =
             hooks.press_detail || hooks.alerts || hooks.hrefs || hooks.hover || hooks.refresh;
@@ -817,6 +819,13 @@ fn build_at(
                     worker: worker_engine,
                 },
             );
+            if hooks.resizable_split() {
+                let prefix = CapturedInputs::session_prefix(Some(selected), false);
+                header +=
+                    &format!("int32_t {prefix}set_split_width(void *, uint32_t, uint32_t);\n");
+                registry +=
+                    &format!("let exact_session_set_split_width = {prefix}set_split_width\n");
+            }
             if placement {
                 list_placement::emit(selected, companion, &mut header, &mut registry);
             }
@@ -1247,6 +1256,7 @@ fn build_at(
     publication::add_launch_sources(&mut sources, &out, options, launch_marks, audit_launch)?;
     let result = swift_link::compile_and_link(
         &swift_link::SwiftLinkInputs {
+            share_bytecode: share_bytecode.as_deref(),
             flags,
             shared_host,
             manifest: &manifest,

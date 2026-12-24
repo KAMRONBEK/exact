@@ -170,6 +170,7 @@ class PackHost(unittest.TestCase):
                          "apple/include/Session.h", "apple/swift/Clock.c",
                          "apple/swift/FittingWidth.swift", "apple/scene/SceneReads.swift",
                          "modules/packages/in-app-browser/swift/Browser.swift",
+                         "modules/packages/location/swift/Location.swift",
                          "modules/packages/media/swift/RecordingProvider.swift",
                          "modules/packages/media/swift/RecordingLevel.swift",
                          "modules/packages/notifications/swift/PushOnly.swift",

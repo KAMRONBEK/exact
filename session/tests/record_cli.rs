@@ -52,7 +52,7 @@ fn walk(app: &Path) -> Result<Walked, Wrong> {
     let holds = [
         "state draft",
         "not written since launch: [\"Clean\",\"\",\"\"] at turn 0",
-        "declared at app.contract:31:3",
+        "declared at app.contract:33:3",
     ];
     reads(app, name, &["why", "draft"], &at[2], &holds)?;
     step(app, at, "press a row", &["press", "row-2"], |r| {
@@ -184,7 +184,7 @@ fn checks(app: &Path, w: &Walked) -> Result<String, Wrong> {
         "state draft",
         "written by turn 8",
         "[\"Editing\",\"2\",\"Draft\"] -> [\"Editing\",\"2\",\"Ideas, sorted\"]",
-        "at app.contract:59:5",
+        "at app.contract:61:5",
     ];
     let why = reads(app, name, &["why", "draft"], &last, &holds)?;
     let earlier = format!("turn 7 at {}", w.at[8]);
@@ -202,7 +202,7 @@ fn checks(app: &Path, w: &Walked) -> Result<String, Wrong> {
         "state saved",
         "written by turn 11",
         "input deliver 4",
-        "null -> [2,\"Ideas, sorted\"] at absent",
+        "null -> [2,\"Ideas, sorted\",false] at absent",
     ];
     reads(app, name, &["why", "saved"], &last, &holds)?;
     let name = "why a row's title names the turn that mounted it";
@@ -213,16 +213,16 @@ fn checks(app: &Path, w: &Walked) -> Result<String, Wrong> {
     let holds = [
         "node title-2 (node ",
         "site 5 [0, 2])",
-        "declared at app.contract:87:11",
+        "declared at app.contract:89:11",
         &mounted,
-        "handler lands list at app.contract:35:3",
+        "handler lands list at app.contract:37:3",
     ];
     reads(app, name, &["why", "title-2"], &last, &holds)?;
     let name = "why the save's error is absent names the condition that keeps it out";
     let holds = [
         "absent error",
-        "declared at app.contract:107:9",
-        "excluded by the condition at app.contract:106:7, false now",
+        "declared at app.contract:111:9",
+        "excluded by the condition at app.contract:110:7, false now",
         "    state saved",
         "      written by turn 11",
     ];

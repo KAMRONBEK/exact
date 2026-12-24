@@ -23,7 +23,10 @@ exact --static-web build apps/hello --out target/site/left --fragment left --jso
 The output destination must be new, or a directory that an earlier build
 from the same app folder wrote there. An added or edited file makes the
 build refuse, and so can a removed one. The build also needs the hidden
-`.exact-build-*.json` record left beside the directory by that build. Any
+`.exact-build-*.json` record left beside the directory by that build. It names
+the source files and the published files with their SHA-256, and holds no source
+text and no absolute path. The text is kept in the app's `.exact/web-sources`,
+where a later `--previous` build reads it to name the lines that changed. Any
 other existing path is refused, so a build does not replace unrelated files.
 A build stages all its files beside the destination and renames the complete
 directory into place. A rebuild first moves the old site aside, and tries to
@@ -231,7 +234,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.rust-bake-reply` | Answer each query with exactly one plan value. Arguments and replies are bounded at 16 MiB. |
 | `web.rust-bake-history` | Answer the same query with the same reply every time. The build asks a fresh instance and a retained one and refuses when their replies differ. |
 | `web.usage` | Use `exact --static-web build APP --out DIRECTORY`. Start fragment ids with an ASCII letter or `_`, then use ASCII letters, digits, `_` or `-`. |
-| `web.route-not-separate` | A route in `web_routes.separate` is still in another page. Remove what the message says blocks the split, draw the route in its own `if top(nav).name == "…"`, or remove it from the list. |
+| `web.route-not-separate` | A route in `web_routes.separate` is still in another page. Remove what the message says blocks the split, draw the route in its own `if top(nav).name == "…"`, or remove it from the list. A page behind a route guard carries the view of every route, because the guard can open another page. An app with a guard on one route therefore cannot list another. |
 | `web.region-fallback` (warning) | The build published the full route session. To publish active regions, fix the reason given for refusing the region build. |
 | `web.share-target-get` (warning) | The static site receives shares by GET. Use distinct query parameter names for the shared title, text and URL. The web manifest omits file fields. |
 | `web.motion-ignored` (warning) | The browser skips a layout transition or an exit without independent scale factors. The change takes effect immediately. The notice gives each style's count in the source. See [elements and styles](ELEMENTS-AND-STYLES.md). |

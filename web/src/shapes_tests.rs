@@ -370,3 +370,26 @@ fn seeded_shared_cache_requires_once_per_selected_signature() {
         }
     }
 }
+
+#[test]
+fn only_local_reads_and_forwarded_mouse_records_project_the_point() {
+    let source = r#"component App:
+  state x = 0
+  action place(e: MouseEvent):
+    x = e.offsetX
+  action pick(e: MouseEvent):
+    x = e.clientX
+  view:
+    column:
+      button "Pick" press=pick
+      text x.toString()
+"#;
+    for (body, reads) in [
+        ("x = e.clientX", false),
+        ("x = e.offsetY", true),
+        ("place(e)", true),
+    ] {
+        let html = document(&app(&source.replace("x = e.clientX", body)), false);
+        assert_eq!(html.contains("exactoffset"), reads, "{body}");
+    }
+}

@@ -7,10 +7,10 @@
     };let activate;
     for(;;){
       const slots=regionState.slots.slice();
-      activate=await prepare({r,regionState,destination:url.pathname+url.search,regionInitial:initial,regionFallback/*region.hints*/})(/*region.event*/.signal,fetchCode);
+      activate=await prepare({r,regionState,destination:url.pathname+url.search/*region.part*/,regionInitial:initial,regionFallback/*region.hints*/})(/*region.event*/.signal,fetchCode);
       if(slots.every((value,i)=>Object.is(value,regionState.slots[i])))break;
     }
-    /*}else{*/const activate=kernel.default({r,regionState,destination:url.pathname+url.search,regionInitial:initial,signal:/*region.event*/.signal,regionFallback});
+    /*}else{*/const activate=kernel.default({r,regionState,destination:url.pathname+url.search/*region.part*/,regionInitial:initial,signal:/*region.event*/.signal,regionFallback});
     /*}redirect*/
     /*region.detach*/
     const refusal=activate();

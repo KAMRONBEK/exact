@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 exact-pkg-in-app-browser = { path = "../../modules/packages/in-app-browser" }
+exact-pkg-location = { path = "../../modules/packages/location" }
 exact-native-cache = { path = "../../js/native-cache" }
 exact-static-web = { path = "../../web" }
 exact-js-ts-build = { path = "../../js/ts-build" }

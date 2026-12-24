@@ -74,7 +74,7 @@ impl Configuration {
         let field_keys = crate::selection::window_keys(plan);
         let hover = crate::selection::listens(plan, Hover);
         let image_load = super::images::plan_uses_image_load(plan);
-        let press_detail = resident || plan.takes_mouse_record();
+        let press_detail = resident || plan.reads_mouse_record();
         let field_events = press_detail
             || field_change
             || field_submit

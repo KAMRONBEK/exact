@@ -118,6 +118,48 @@ extension ExactMacAppDelegate {
       until(expected) { text("record") == expected }
     }
     precondition(text("record")!.hasPrefix("70 20 "))
+    // AppKit lays out a window through its constraint engine once any view in it has a constraint.
+    let pin = NSView()
+    pin.translatesAutoresizingMaskIntoConstraints = false
+    let content = window.contentView!
+    content.addSubview(pin)
+    NSLayoutConstraint.activate([
+      pin.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+      pin.topAnchor.constraint(equalTo: content.topAnchor),
+      pin.widthAnchor.constraint(equalToConstant: 1),
+      pin.heightAnchor.constraint(equalToConstant: 1),
+    ])
+    func checkSizes(_ stage: String) {
+      window.layoutIfNeeded()
+      for name in ["sentence", "plain", "system", "blocked", "missing", "nested", "local", "inner"]
+      {
+        let paragraph = reader(name)
+        let laidOut = host.snapshot!.node(find(name)!)!
+        let shown = paragraph.superview!.frame.size
+        guard shown.width > 0, abs(shown.width - CGFloat(laidOut.width)) <= 1,
+          abs(shown.height - CGFloat(laidOut.height)) <= 1, paragraph.frame.size == shown
+        else { fatalError("\(stage): \(name) is \(shown), its reader \(paragraph.frame.size)") }
+      }
+    }
+    checkSizes("with a constraint")
+    let wide = host.snapshot!.node(find("plain")!)!.width
+    let size = content.frame.size
+    window.setContentSize(NSSize(width: size.width + 40, height: size.height))
+    until("wider text") { host.snapshot!.node(find("plain")!)!.width > wide }
+    checkSizes("after a resize")
+    let plain = reader("plain")
+    precondition(window.makeFirstResponder(nil) && window.firstResponder !== plain)
+    let spot = click(plain, 2).locationInWindow
+    func press(_ kind: NSEvent.EventType) -> NSEvent {
+      NSEvent.mouseEvent(
+        with: kind, location: spot, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 1, clickCount: 1, pressure: kind == .leftMouseDown ? 1 : 0)!
+    }
+    // The text view reads the release from the queue.
+    NSApp.postEvent(press(.leftMouseUp), atStart: false)
+    window.sendEvent(press(.leftMouseDown))
+    precondition(window.firstResponder === plain, "the press missed the text")
     print("Kept 本 through Save, dismissal and Copy. Checked native, cancelled and enclosing menus.")
   }
 }

@@ -114,6 +114,7 @@ fn transactional_fact(plan: &Plan) -> bool {
         || sources::platforms(plan)
         || crate::admission::auth::declared(plan)
         || sources::keyed(plan)
+        || !sources::failures(plan).current.is_empty()
         || plan
             .resources
             .iter()

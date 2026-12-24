@@ -238,6 +238,7 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         (calls, "Calls"),
         (s.scroll, "Scroll"),
         (s.scroll, "ScrollReports"),
+        (s.scroll, "ListReader"),
         (s.scroll, "RowRecycle"),
         (s.router, "Router"),
         (s.dialogs, "Dialogs"),
@@ -786,6 +787,7 @@ fn build_compiled(
     let ordinary_core = !selected.origin && !selected.worlds && delivery_json.is_none();
     if !ordinary_core || use_pack || generation.is_some() {
         selected.worker_engine = false;
+        selected.archive_plan.mac_split_resize = false;
     }
     // Origin, stores, worlds and signed updates can supply app-specific host inputs.
     let local_dev = !options.release && ordinary_core && manifest.data_actor().is_none();

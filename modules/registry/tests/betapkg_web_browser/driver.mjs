@@ -252,6 +252,42 @@ const checks = {
     }
   },
 
+  // Each engine asks for permission in its own way, so a stand-in answers these requests.
+  async location() {
+    const pkg = "location";
+    const { implementation } = await load(pkg, "location.mjs");
+    let ask, state = "prompt";
+    const navigator = {
+      geolocation: { getCurrentPosition: (found, failed, options) => (ask = { found, failed, options }) },
+      permissions: { query: async ({ name }) => ({ state: name === "geolocation" ? state : "unknown" }) },
+    };
+    const api = (nav) => implementation({ root: { ownerDocument: { defaultView: { navigator: nav } } } });
+    const nearby = api(navigator);
+    const found = nearby.getCurrentPosition();
+    check(pkg, "a request gives up after a limit", ask.options.timeout > 0 && ask.options.timeout <= 30_000);
+    ask.found({ coords: { latitude: 37.5, longitude: -122.25, accuracy: 80, altitude: 3 } });
+    const place = JSON.stringify(await found);
+    check(pkg, "a position carries only its declared fields", place === '{"status":"located","coords":{"latitude":37.5,"longitude":-122.25,"accuracy":80}}', place);
+    for (const [code, status] of [[1, "denied"], [2, "unavailable"], [3, "timeout"]]) {
+      const failed = nearby.getCurrentPosition();
+      ask.failed({ code });
+      const answer = await failed;
+      check(pkg, `error ${code} answers ${status} without a position`, answer.status === status && answer.coords === null, answer.status);
+    }
+    const controller = new AbortController();
+    const held = messageOf(() => nearby.getCurrentPosition(undefined, controller.signal));
+    controller.abort();
+    check(pkg, "an abort cancels a waiting request", await Promise.race([held, sleep(1_000)]) === "Cancelled");
+    ask = null;
+    for (state of ["prompt", "granted", "denied"]) {
+      check(pkg, `the permission reads ${state}`, (await nearby.geolocationPermission()).state === state);
+    }
+    check(pkg, "reading the permission asks for nothing", ask === null);
+    const bare = api({});
+    check(pkg, "a browser without geolocation answers unavailable", (await bare.getCurrentPosition()).status === "unavailable");
+    check(pkg, "a browser that cannot say answers prompt", (await bare.geolocationPermission()).state === "prompt");
+  },
+
   async "auth-session"() {
     const m = await load("auth-session", "auth-session.mjs");
     check("auth-session", "https and strict loopback auth URLs pass", Boolean(m.validateAuthUrl("https://idp.example/a") && m.validateAuthUrl("http://127.0.0.1:9/a")));

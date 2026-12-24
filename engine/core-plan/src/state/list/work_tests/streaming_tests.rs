@@ -1117,3 +1117,27 @@ component Panel:
     plan.component_slots[0].arm = arm;
     assert!(!crate::lists::allows_nearby_images(&plan, region));
 }
+
+#[test]
+fn front_edits_keep_the_measurements_of_later_sections() {
+    let source = DOC
+        .replace("listStyle=\"none\"", "listStyle=\"grouped\"")
+        .replace(
+            "view height=(taller ? 25 : 24)",
+            "section margin-top=18 margin-bottom=12:\n          row:\n            text `Item ${i}`",
+        );
+    let plan = contract::compile(&source).unwrap();
+    let mut s = crate::boot(&plan, 1, Constraints::new(120 * 64, 96 * 64)).unwrap();
+    let id = s.target("list").unwrap();
+    s.action(ActionsId(0), &[numbers(0..100)]).unwrap();
+    for start in [-1, 0] {
+        settle(&mut s, id, 0.);
+        let original = s.list(id).unwrap().whole_invalidations;
+        s.action(ActionsId(0), &[numbers(start..100)]).unwrap();
+        let list = s.list(id).unwrap();
+        assert_eq!(list.whole_invalidations, original);
+        let index = list.index.borrow();
+        assert!(!index.is_measured_at((-start) as usize));
+        assert!(index.is_measured_at((1 - start) as usize));
+    }
+}

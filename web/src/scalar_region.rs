@@ -24,6 +24,16 @@ pub(super) fn script(
     let mut handlers = vec![];
     let mut written = BTreeSet::new();
     let visible = runner.visible_views(|_, _| false);
+    let shown = || {
+        let sites = visible.iter().map(|&view| runner.view_site(view).unwrap());
+        sites
+            .flat_map(|site| crate::plan::bindings(plan, &plan.node(site)).map(|b| b.expr))
+            .chain(active::placement(plan))
+    };
+    // The small script cannot load the texts of another language.
+    if crate::texts::translated(plan, shown()) {
+        return Ok(None);
+    }
     let unique = |site| emitted.is_none_or(|sites| sites.get(&site) == Some(&true));
     for &view in &visible {
         let site = runner.view_site(view).ok_or("region site")?;
@@ -65,12 +75,7 @@ pub(super) fn script(
     }
     let reads_url = |code| crate::url_inputs::reads(plan, code, false).is_some();
     if handlers.is_empty() {
-        if plan.query_params.is_empty()
-            && (visible.iter().any(|&view| {
-                let site = runner.view_site(view).unwrap();
-                crate::plan::bindings(plan, &plan.node(site)).any(|b| reads_url(b.expr))
-            }) || active::placement(plan).any(reads_url))
-        {
+        if plan.query_params.is_empty() && shown().any(reads_url) {
             return Ok(None);
         }
         return Ok(native_navigation(plan, runner)?.then(String::new));
@@ -117,9 +122,11 @@ pub(super) fn script(
             bindings.push((site, b.expr));
         }
     }
-    if plan
-        .router
-        .is_some_and(|router| reached.contains(&router.0))
+    let locale = plan.locale.filter(|_| crate::texts::loads(plan));
+    if [plan.router, locale]
+        .iter()
+        .flatten()
+        .any(|slot| reached.contains(&slot.0))
     {
         return Ok(None);
     }

@@ -302,14 +302,14 @@ pub(crate) fn emit_guards(plan: &Plan, reached: &[u32]) -> Result<String, String
             "const routeSettled=new Set();let routeHolding=false;function routeSetHold(v){{routeHolding=!!v;{hold_set}}}"
         ));
     }
-    js.push_str("const routeGuards={");
+    js.push_str("const routeGuards=new Map([");
     for (i, (rname, rules)) in by_route.iter().enumerate() {
         if i > 0 {
             js.push(',');
         }
-        js.push_str(&format!("{}:[{}]", quote(rname), rules.join(",")));
+        js.push_str(&format!("[{},[{}]]", quote(rname), rules.join(",")));
     }
-    js.push_str("};");
+    js.push_str("]);");
     let (hold_check, set_hold_true, set_hold_false, hold_replace) = if has_settled {
         (
             if super::operations(plan).reset {
@@ -335,13 +335,12 @@ if(target.row.name!==cur.row.name&&g[2]&&!t.includes('next='))t+=(t.includes('?'
     };
     // The session opens the initial URL before the slots and guard table exist.
     // Hoist only the binding so routeMove's typeof check waits for this assignment.
-    // routeGuardEnforce checks the initial stack before the first view.
     js.push_str(&format!(
         "var routeAdmit=d=>{{\
 {original}\
 let cur=d,hop=0,red=false;\
 while(hop++<routeRows.length){{\
-const gs=routeGuards[cur.row.name];if(!gs)break;\
+const gs=routeGuards.get(cur.row.name);if(!gs)break;\
 let moved=false;\
 for(const g of gs){{\
 {hold_check}\

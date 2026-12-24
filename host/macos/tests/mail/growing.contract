@@ -1,6 +1,9 @@
 component App:
   state rows = range(40)
   state visible = false
+  state rich = "**One**\nTwo\nThree"
+  action write(v: string):
+    rich = v
   state saved = "A\nB"
   action open:
     visible = true
@@ -45,7 +48,9 @@ component App:
       textarea aria-label="Fixed" testId="fixed" value="One\nTwo\nThree\nFour\nFive\nSix\nSeven\nEight" height=44 width=200
       button "Open" press=open testId="open"
       if visible:
-        textarea id="message" testId="message" aria-label="Message body" value=saved input=save field-sizing="content" rows=1 resize="none" width="100%" box-sizing="border-box" flex="none" padding=0 border-width=0 font-size=13 line-height="16px"
+        textarea id="message" testId="message" aria-label="Message body" value=saved input=save field-sizing="content" max-height=(short ? 31 : 32) rows=1 resize="none" width="100%" box-sizing="border-box" flex="none" padding=0 border-width=0 font-size=13 line-height="16px"
+        textarea testId="rich" aria-label="Formatted draft" value=rich input=write markup="markdown" field-sizing="content" resize="none" width=240 max-height=(short ? 68 : 90) padding=0 border-width=0 font-size=15 line-height="22.75px"
+        textarea testId="decimal" aria-label="Plain draft" value=rich input=write field-sizing="content" width=240 flex="none" padding=0 border-width=0 font-size=14 line-height=1.55
       list id="messages" virtualized=true listStyle="none" width=320 height=180 estimated-item-height=40:
         for i in rows key=`r${i}`:
           row height=40:

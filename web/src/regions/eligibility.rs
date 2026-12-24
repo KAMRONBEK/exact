@@ -23,7 +23,7 @@ pub(crate) fn own_selection(
     if plan.facts.publication_work.restrict_kept_documents {
         return Some(selection(plan, runner));
     }
-    if guarded_frames(plan) {
+    if guarded_frames(plan) || guarded_page(plan, runner) {
         return None;
     }
     let arms = selection(plan, runner);
@@ -180,6 +180,7 @@ pub(crate) fn admit_stack_entry(plan: &mut Plan) -> Result<(), Box<exact_diag::D
     if crate::routes::stateful(plan) {
         let mut inputs = codes(plan);
         inputs.extend(plan.all_timer_codes());
+        inputs.extend(plan.route_guards.iter().map(|guard| guard.predicate));
         plan.facts.route_options.stack_hash = reads_entry_fragment(plan, inputs);
     }
     Ok(())
@@ -246,6 +247,35 @@ pub(super) fn reads_entry_fragment(plan: &Plan, codes: Vec<Code>) -> bool {
                                             == entry)
                         }))
         })
+}
+
+/// Whether a guard can refuse the page. Its document asks the guard and draws the page
+/// that the guard names, so it keeps the full entry and every route's view.
+pub(crate) fn guarded_page(plan: &Plan, runner: &DevStyleSnapshot) -> bool {
+    route_name(runner).is_ok_and(|name| refusable(plan, &name))
+}
+
+pub(super) fn refusable(plan: &Plan, name: &str) -> bool {
+    let mut rows = plan.routes.iter();
+    !plan.route_guards.is_empty()
+        && (rows.position(|row| plan.str(row.name) == name))
+            .is_some_and(|page| opening_guards(plan, page).next().is_some())
+}
+
+/// The guards that `routeGuardEnforce` asks when a page opens: its own, those of the pages below
+/// it, and those of the first page of each tab.
+pub(crate) fn opening_guards<'a>(
+    plan: &'a Plan,
+    page: usize,
+) -> impl Iterator<Item = &'a exact_plan::RouteGuardsRow> {
+    let below = match plan.route_guards.is_empty() {
+        true => Vec::new(),
+        false => super::cold::ancestors(plan, page),
+    };
+    plan.route_guards.iter().filter(move |guard| {
+        let route = guard.route.0 as usize;
+        route == page || below.contains(&route) || plan.routes[route].tab
+    })
 }
 
 // A cold entry has the current route projection only.

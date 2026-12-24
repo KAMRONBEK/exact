@@ -219,6 +219,41 @@ pub(super) fn route_name_guard(plan: &Plan, code: Code, split: bool) -> Option<b
     (reads_router && (!split || only_route_names(plan, code, router))).then_some(short_circuit)
 }
 
+/// The arms of a guarded live page beside documents whose Markdown differs, which no live view can
+/// draw. It leaves out the views of the other `pages=` routes. If such Markdown is still there, it
+/// keeps the view of its own route alone.
+pub(crate) fn beside_documents(plan: &Plan, runner: &DevStyleSnapshot) -> BTreeMap<u32, usize> {
+    let own = route_name(runner).ok();
+    let documents: BTreeSet<_> = (plan.routes.iter())
+        .filter(|route| crate::static_pages::is_static_pages_route(plan, route))
+        .map(|route| plan.str(route.name))
+        .filter(|&name| own.as_deref() != Some(name))
+        .collect();
+    let names = &name_guards(plan).names;
+    let arms: BTreeMap<_, _> = names
+        .iter()
+        .filter(|(_, name)| documents.contains(name.as_str()))
+        .map(|(&id, _)| (id, 1))
+        .collect();
+    if draws_markdown(plan, &arms) {
+        arms
+    } else {
+        selection(plan, runner)
+    }
+}
+
+/// Whether a live view of the page can draw all of its Markdown.
+pub(crate) fn has_live_view(plan: &Plan, runner: &DevStyleSnapshot) -> bool {
+    draws_markdown(plan, &selection(plan, runner))
+}
+
+fn draws_markdown(plan: &Plan, arms: &BTreeMap<u32, usize>) -> bool {
+    let mut view = plan.selection();
+    view.facts.route_arms = Some(arms.clone());
+    plan.view_nodes()
+        .all(|(id, node)| !emitted_node(&view, &node) || crate::markup::content(plan, id).is_ok())
+}
+
 pub(crate) fn selection(plan: &Plan, runner: &DevStyleSnapshot) -> BTreeMap<u32, usize> {
     let guards = name_guards(plan);
     if guards.names.is_empty() && guards.other.is_empty() {

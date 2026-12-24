@@ -4,6 +4,7 @@ use crate::events::Template;
 use crate::{active, plan::Plan, route_scroll};
 use exact_plan::{bytecode::Instruction, Opcode, Stdlib};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
 
 /// Drawing arguments participate in binding dependencies. The delivery and
 /// cold patch predicates below still keep the drawing hooks in the runtime.
@@ -295,17 +296,32 @@ fn mutation_row(
     }
 }
 
+/// How a start sets `keptBoot` and `coldPatch`. After a refusal (`r._refused`) nothing published is
+/// adopted, and only the turn draws, because it can wait for a view.
+pub(crate) fn cold_values(guards: bool) -> (&'static str, &'static str) {
+    if guards {
+        ("!r._refused&&keptHasAny()", "!r._refused")
+    } else {
+        ("keptHasAny()", "true")
+    }
+}
+
 /// Emit single-pass settled cold activation boot code.
 pub(crate) fn emit_cold_boot(
     js: &mut String,
     controls: &crate::control::Hooks,
     presses: bool,
     keep_hydration: bool,
+    guards: bool,
 ) {
+    let (kept, cold) = cold_values(guards);
     if keep_hydration {
-        js.push_str("const keptBoot=keptHasAny();if(keptBoot){coldPatch=true;try{patch(r,view());}finally{coldPatch=false;}turn(()=>{});}else{coldPatch=true;try{turn(()=>{});}finally{coldPatch=false;}}");
+        let _ = write!(js, "const keptBoot={kept};if(keptBoot){{coldPatch=true;try{{patch(r,view());}}finally{{coldPatch=false;}}turn(()=>{{}});}}else{{coldPatch={cold};try{{turn(()=>{{}});}}finally{{coldPatch=false;}}}}");
     } else {
-        js.push_str("coldPatch=true;try{turn(()=>{});}finally{coldPatch=false;}");
+        let _ = write!(
+            js,
+            "coldPatch={cold};try{{turn(()=>{{}});}}finally{{coldPatch=false;}}"
+        );
     }
     controls.finish_adoption(js, presses, "verdict!=='Accepted'");
 }
@@ -642,7 +658,6 @@ pub(crate) fn cold_nav_init(
     let root_idx = chain[0];
     let root_name = plan.str(plan.routes[root_idx].name);
 
-    use std::fmt::Write;
     boot.wrapped_shape = crate::routes::expanded(plan);
     let mut visit = |js: &mut String, id: usize, index: usize, root: &str| {
         let row = &plan.routes[index];

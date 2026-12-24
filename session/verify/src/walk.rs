@@ -419,6 +419,10 @@ where
     M: Fn() -> Result<E, String>,
 {
     let start = Instant::now();
+    let make = &|| {
+        options.wanted()?;
+        make()
+    };
     let mut found = Found::default();
     let allow_refused = options.merge == Merge::ExactState;
     for url in roots {

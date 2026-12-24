@@ -397,6 +397,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("views", "tag extension package displayed binds agent"),
         ("texts", "key text"),
         ("locales", "name rtl format texts"),
+        ("time_zones", "name rules"),
     ].into_iter().map(|(table, fields)| (table, fields.to_string())).collect();
     assert_eq!(
         rows, classified,

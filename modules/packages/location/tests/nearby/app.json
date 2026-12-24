@@ -1,0 +1,7 @@
+{
+  "app": {"id": "dev.exact.nearby", "name": "Nearby"},
+  "packages": ["@exact/location"],
+  "grants": ["geolocation"],
+  "apple": {"launchLink": false, "permissions": {"NSLocationWhenInUseUsageDescription": "Shows what is near you."}},
+  "permissions": {"android.permission.ACCESS_COARSE_LOCATION": "Shows what is near you."}
+}

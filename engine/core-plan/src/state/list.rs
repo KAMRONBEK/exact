@@ -53,6 +53,7 @@ struct RowFacts {
 pub(crate) struct List {
     site: Rc<SoleSite>,
     options: Options,
+    following_top: Option<f64>,
     #[cfg(not(exact_core_product))]
     keep_initial_page: bool,
     items: Rc<Vec<Keyed>>,
@@ -484,11 +485,12 @@ impl List {
         live: &mut Instances<Value>,
         limit: usize,
     ) -> Result<(Vec<Node<Value>>, Self), Trap> {
+        let parent = p.regions[site.region as usize]
+            .parent
+            .ok_or(Trap::Malformed { pc: 0 })?;
         let options = Options::read(
             p,
-            p.regions[site.region as usize]
-                .parent
-                .ok_or(Trap::Malformed { pc: 0 })?,
+            parent,
             crate::AdmissionHost::CURRENT,
             crate::lists::Follow::Mount(program.bodies),
         )
@@ -496,6 +498,7 @@ impl List {
         let index = SizeIndex::new(options.estimate).map_err(corrupt)?;
         let placement = placement::Placement::new(&options);
         let mut list = List {
+            following_top: crate::lists::cells::section_top(program.program, parent),
             site,
             options,
             #[cfg(not(exact_core_product))]
@@ -882,6 +885,9 @@ impl List {
                     || front && (program.positions || !self.measured_reads.rows.is_empty())
                 {
                     self.invalidate(&mut index).map_err(corrupt)?;
+                } else if count > 0 && self.changed_opening(old_start, new_start) {
+                    self.invalidate_row(&mut index, &self.row(new_start).identity)
+                        .map_err(corrupt)?;
                 }
                 if let (Some(anchor), Some((port, ..))) = (anchor, self.port) {
                     let resolve = |i: usize| (count > 0).then(|| new_start + (i - old_start));
@@ -964,7 +970,9 @@ impl List {
         } else if !summary.survived_measured.is_empty() {
             for (old_idx, new_idx) in summary.survived_measured {
                 let old = self.row(old_idx);
-                if !exact_core_eval::equivalent(&old.item, &items[new_idx].item) {
+                if self.changed_opening(old_idx, new_idx)
+                    || !exact_core_eval::equivalent(&old.item, &items[new_idx].item)
+                {
                     self.invalidate_row(&mut index, &old.identity)
                         .map_err(corrupt)?;
                     if prefix_same {
@@ -1196,6 +1204,7 @@ impl List {
                         (self.compare_unchanged && !self.fresh.is_empty()).then(|| self.row(b))
                     });
                     a != b && program.positions
+                        || self.changed_opening(a, b)
                         || incoming.is_some_and(|row| {
                             #[cfg(debug_assertions)]
                             {

@@ -72,11 +72,34 @@ function focusRowTargets(rows,key){
   }
 }
 
-function focusById(id,key/*control.target-arg*/){
+/*covered{*/const inCoveredPage=node=>node.closest('COVERED');
+function liveTargets(nodes){
+  return nodes.size<2?nodes:new Set([...nodes].filter(node=>!inCoveredPage(node)));
+}
+let commandVisit=null;
+function commandTargets({nodes,rows},key){
+  const row=focusRowTargets(rows,key);
+  const only=keep=>new Set([...nodes].filter(keep));
+  if(commandVisit!==null&&commandVisit!==routeTop()[0]){
+    const under=node=>node.closest('UNDER');
+    if(row&&![...row].some(under))return row;
+    const opened=only(node=>!under(node));
+    if(opened.size)return opened;
+  }
+  if(row)return row;
+  const own=page=>page?.dataset.k?.replace(/^n[0-9]+/,'').slice(0,-1);
+  const holds=page=>own(page)&&key?.startsWith(own(page));
+  return only(node=>{
+    const page=node.closest('PAGE');
+    return holds(page)||!inCoveredPage(node)&&(!own(page)||![...r.querySelectorAll('COVERED')].some(holds));
+  });
+}
+
+/*}else{*//*}covered*/function focusById(id,key/*control.target-arg*/){
   refreshFocusRecords(focusObserver.takeRecords());
   const group=focusTargets.get(id);
   if(!group||!r.isConnected){/*control.focus-missing*/}
-  const nodes=focusRowTargets(group.rows,key)||/*control.targets*/;
+  const nodes=/*control.targets*/;
   if(nodes.size!==1){/*control.focus-ambiguous*/}
   const node=nodes.values().next().value;
   for(let parent=node;;parent=parent.parentElement){

@@ -1345,10 +1345,11 @@ component App:
           column navigationKey=`${entry.id}`:
             button "Edit" press=edit
 "#;
+    let opening = crate::routes::requests::guard_opening(false);
     for (app, first, early) in [
         (COMPARED, "let s0=", true),
         (&later, "let s0=", false),
-        (guarded, "routeGuardEnforce();", true),
+        (guarded, opening, true),
     ] {
         for development in [false, true] {
             let (_dir, mut request) = crate::regressions_tests::fixture(app);
@@ -1359,6 +1360,51 @@ component App:
             let helper = html.find("const equal=").unwrap();
             assert_eq!(helper < html.find(first).unwrap(), early, "{app}");
         }
+    }
+}
+
+#[test]
+fn a_guarded_page_that_cannot_change_still_asks_its_guard() {
+    const APP: &str = r#"routes nav:
+  home "/" render=request
+  private "/private" render=request
+    when "no" == "yes" else redirect home
+component App:
+  view:
+    column:
+      h1 top(nav).name
+"#;
+    let (_dir, request) = crate::regressions_tests::fixture(APP);
+    let site = crate::prepare(&request).unwrap();
+    let page = std::str::from_utf8(&site.files["private/index.html"]).unwrap();
+    assert!(page.contains(crate::routes::requests::guard_opening(false)));
+}
+
+#[test]
+fn markdown_documents_above_a_page_with_an_open_guard_are_published_settled() {
+    const APP: &str = r#"routes nav:
+  home "/" render=client
+    when fragment(top(nav)) == "" else redirect login
+  article "/a/:slug" render=build pages=["first", "second"]
+  login "/login" render=client
+component App:
+  view:
+    column:
+      if top(nav).name == "home":
+        h1 "home"
+      elif top(nav).name == "article":
+        text(top(nav).params.slug, markup="markdown")
+      else:
+        h1 "login"
+"#;
+    let (_dir, mut request) = crate::regressions_tests::fixture(APP);
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    for slug in ["first", "second"] {
+        let article = &site.files[&format!("a/{slug}/index.html")];
+        let article = std::str::from_utf8(article).unwrap();
+        let end = format!("<span>{slug}</span></div></div></body></html>");
+        assert!(article.ends_with(&end), "{article}");
     }
 }
 

@@ -3,6 +3,9 @@ component App:
   state enabled = true
   state name = "Draft"
   state hint = "Uses the default time"
+  action activate(e: MouseEvent):
+    count = e.offsetX == 0 && e.offsetY == 0 && e.detail == 0 ? count + 1 : -1
+    hint = ""
   action increment:
     hint = count == 0 ? "Uses your chosen time" : ""
     count = count + 1
@@ -63,4 +66,5 @@ component App:
               text "Trend" role="img" aria-description=hint testId="metric"
             else:
               text "Total" testId="metric"
+      text "Add" role="button" press=activate testId="text-button"
       text "Decoration" aria-hidden=true

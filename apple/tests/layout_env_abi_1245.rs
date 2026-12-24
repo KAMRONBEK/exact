@@ -143,7 +143,7 @@ fn duo_fold() -> ViewportFold {
 fn resize_with_sample_c_abi_applies_fractional_segments_regions_and_rolls_back_on_refusal_1245() {
     let src = r##"
 routes nav:
-  inbox "/" split Inbox width=240 minWidth=600 empty=Empty:
+  inbox "/" split Inbox width=240 minPane=200 maxPane=390 minWidth=600 empty=Empty:
     item "/item/:id: uint" Item
   notfound NotFound
 
@@ -221,6 +221,18 @@ component NotFound:
         let snap = exact_snapshot_create();
         assert!(sync_take(session, snap));
 
+        let mut cols = [ColumnRectC::default(); 2];
+        assert_eq!(
+            exact_apple_session::exact_session_set_split_width(session, 1, 500),
+            1
+        );
+        assert!(sync_take(session, snap));
+        assert_eq!(
+            exact_session_column_rects(session, cols.as_mut_ptr(), cols.len()),
+            2
+        );
+        assert_eq!((cols[0].width_px, cols[1].width_px), (390, 561));
+
         // 1. Null sample pointer is refused fail-closed (-1).
         assert_eq!(exact_session_resize_with_sample(session, ptr::null()), -1);
         let mut err_len = 0usize;
@@ -263,7 +275,11 @@ component NotFound:
         assert_eq!((*exact_snapshot_node(snap, detail)).width, 455.5);
         assert_eq!(read_text(snap, facts), "folded:2x1:2:18:291");
 
-        // Column rects reflect canonical Duo hinge split.
+        // The physical hinge takes precedence over a drag.
+        assert_eq!(
+            exact_apple_session::exact_session_set_split_width(session, 1, 300),
+            -1
+        );
         let mut cols = [ColumnRectC::default(); 4];
         let count = exact_session_column_rects(session, cols.as_mut_ptr(), cols.len());
         assert_eq!(count, 2);

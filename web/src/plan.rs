@@ -421,6 +421,7 @@ pub(crate) struct Facts {
     pub(crate) login_forms: OnceCell<crate::control::submit::Logins>,
     pub(crate) scalar_fallback: OnceCell<bool>,
     mouse_record: OnceCell<bool>,
+    mouse_offsets: OnceCell<bool>,
     pub(crate) derive_transaction: OnceCell<bool>,
     pub(crate) dynamic_setter: Cell<bool>,
     pub(crate) changing_mode: OnceCell<bool>,
@@ -801,6 +802,13 @@ impl<'p> Plan<'p> {
         let mut plan = self.route_selection(false);
         plan.timers.selected = Some(ids);
         plan
+    }
+
+    pub(crate) fn uses_mouse_offsets(&self) -> bool {
+        *self
+            .facts
+            .mouse_offsets
+            .get_or_init(|| self.handlers.iter().any(|h| self.reads_mouse_offsets(&h)))
     }
 
     /// A split session keeps the opening document's listeners when it mounts another route.
