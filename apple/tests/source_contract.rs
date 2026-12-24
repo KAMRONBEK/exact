@@ -176,6 +176,7 @@ fn swift_files_are_formatted() {
         "swift",
         "scene",
         "share",
+        "widgets",
         "controls",
         "auth/swift",
         "account-origin/swift",

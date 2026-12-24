@@ -135,6 +135,22 @@ fn a_calendar_count_completes_when_the_later_day_reaches_the_earlier() {
 }
 
 #[test]
+fn calendar_days_round_trip_through_the_full_date_range() {
+    use CalendarUnit::*;
+    for year in 0..10000 {
+        let start = format!("{year:04}-03-01");
+        let n = (year * 137 + 365) % 731 - 365;
+        let key = calendar_add(&start, n as f64, Days).unwrap();
+        assert_eq!(calendar_diff(&start, &key, Days), Some(n));
+    }
+    for n in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, f64::MAX, 0.5] {
+        assert_eq!(calendar_add("2028-02-29", n, Years), None);
+    }
+    assert_eq!(calendar_add("0000-01-01", -1.0, Months), None);
+    assert_eq!(calendar_add("9999-12-31", 1.0, Years), None);
+}
+
+#[test]
 fn a_time_is_printed_at_its_offset_and_empty_out_of_range() {
     for (epoch, offset, two_digit, expected) in [
         (0.0, 0.0, false, "12:00 AM"),

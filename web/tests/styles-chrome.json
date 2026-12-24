@@ -7019,6 +7019,24 @@
    "same": true,
    "absent": true,
    "inherited": false
+  },
+  "writing_mode=\"horizontal-tb\"": {
+   "generated": "position:relative;writing-mode:horizontal-tb;",
+   "same": true,
+   "absent": false,
+   "inherited": true
+  },
+  "writing_mode=\"vertical-rl\"": {
+   "generated": "position:relative;writing-mode:vertical-rl;",
+   "same": true,
+   "absent": false,
+   "inherited": true
+  },
+  "writing_mode=<absent>": {
+   "generated": "position:relative;",
+   "same": true,
+   "absent": true,
+   "inherited": true
   }
  }
 }

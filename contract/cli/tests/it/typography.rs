@@ -437,3 +437,157 @@ fn font_smoothing_is_inherited_and_refuses_what_no_host_draws() {
         );
     }
 }
+
+#[test]
+fn writing_mode_accepts_a_closed_choice_on_a_paragraph_with_runs() {
+    contract::compile(
+        r#"component App:
+  state vertical = true
+  view:
+    column:
+      text writing-mode=(vertical ? "vertical-rl" : "horizontal-tb"):
+        text "本"
+        strong "ABC"
+      text "Font size"
+"#,
+    )
+    .unwrap();
+}
+
+#[test]
+fn writing_mode_names_the_block_and_incompatible_declaration() {
+    let source = |body: &str| format!("component App:\n  state yes = true\n  view:\n    {body}\n");
+    let refused = |body: &str, reason: &str| {
+        let e = contract::compile(&source(body)).unwrap_err();
+        assert!(
+            e.message.contains("writing-mode") && e.message.contains(reason),
+            "{body}: {e}"
+        );
+    };
+    for element in [
+        "column",
+        "button \"Go\"",
+        "input",
+        "textarea",
+        "text:\n      text \"A\"",
+        "text:\n      strong \"A\"",
+    ] {
+        refused(
+            &format!(r#"{element} writing-mode="vertical-rl""#),
+            "boxes flow horizontally",
+        );
+    }
+    for value in ["vertical-lr", "sideways-lr", "sideways-rl"] {
+        let e = contract::compile(&source(&format!(
+            r#"text "A" writing-mode=(yes ? "vertical-rl" : "{value}")"#
+        )))
+        .unwrap_err();
+        for word in ["writing-mode", "horizontal-tb", "vertical-rl"] {
+            assert!(e.message.contains(word), "{e}");
+        }
+    }
+    for attr in [
+        r#"markup="markdown""#,
+        r#"text-overflow="ellipsis""#,
+        "padding-inline=12",
+        "padding-block=12",
+        "margin-inline=12",
+        "margin-block=12",
+        "line-clamp=(yes ? 0 : 1)",
+        "line-clamp=2",
+        r#"text-box-trim="trim-end""#,
+        r#"hyphens="auto""#,
+        r#"text-wrap="balance""#,
+        r#"text-wrap-style=(yes ? "auto" : "balance")"#,
+        r#"display="inline""#,
+        r#"columns="2""#,
+        "column-count=2",
+        "column-width=32",
+    ] {
+        refused(
+            &format!(r#"text "A" {attr} writing-mode="vertical-rl""#),
+            attr.split('=').next().unwrap(),
+        );
+    }
+    refused(
+        "text writing-mode=\"vertical-rl\":\n      image \"a.png\" width=10 height=10 alt=\"\"",
+        "image",
+    );
+    for attr in ["height", "min-height", "max-height"] {
+        let e = contract::compile(&source(&format!(
+            r#"text "A" writing-mode="vertical-rl" {attr}="stretch""#
+        )))
+        .unwrap_err();
+        assert!(
+            e.message.contains(attr) && e.message.contains("stretch"),
+            "{e}"
+        );
+    }
+}
+
+#[test]
+fn writing_mode_requires_vertical_text_in_the_terminal_too() {
+    let source = "component App:\n  view:\n    text \"A\" writing-mode=\"vertical-rl\"\n";
+    let app = crate::diagnostics::App::new("terminal-writing-mode");
+    let path = app.write("app.contract", source);
+    let errors = contract::compile_path_terminal(&path).unwrap_err();
+    assert_eq!(errors[0].id, "terminal-refused");
+    assert!(errors[0].message.contains("writing-mode"), "{errors:?}");
+}
+
+#[test]
+fn writing_mode_checks_the_effective_paragraph_style() {
+    let check = |attrs: &str| {
+        contract::compile(&format!(
+            r#"style Book:
+  writing-mode="vertical-rl"
+  text-wrap="balance"
+component App:
+  state vertical = false
+  view:
+    text "A" class=Book {attrs}
+"#
+        ))
+    };
+    for attrs in [
+        r#"writing-mode="horizontal-tb" display="flex" line-clamp=2"#,
+        r#"writing-mode="unset""#,
+        r#"writing-mode="inherit""#,
+        r#"text-wrap="auto" display="unset" padding-top=12"#,
+        r#"text-wrap-style="auto" text-overflow="clip" text-box-trim="none" line-clamp=0"#,
+    ] {
+        check(attrs).unwrap();
+    }
+    for attrs in [
+        r#"writing-mode=(vertical ? "vertical-rl" : "horizontal-tb")"#,
+        r#"writing-mode="vertical-lr""#,
+    ] {
+        assert!(check(attrs).unwrap_err().message.contains("writing-mode"));
+    }
+}
+
+#[test]
+fn writing_mode_checks_each_clamp_and_spacing_choice() {
+    let source = r#"style Zero:
+  line-clamp=0
+style Vertical:
+  writing-mode="vertical-rl"
+style Padded:
+  padding-inline=12
+style Left:
+  padding-left=10
+component App:
+  state book = true
+  view:
+    column:
+      text "A" class=(book ? Zero : Vertical)
+      text "B" class=Vertical line-clamp=(book ? 0 : 0)
+"#;
+    contract::compile(source).unwrap();
+    let padded = source.replace(
+        "Zero : Vertical)",
+        r#"Padded : Left) writing-mode="vertical-rl""#,
+    );
+    let error = contract::compile(&padded).unwrap_err();
+    assert!(error.message.contains("padding-inline"), "{error}");
+}

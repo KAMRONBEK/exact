@@ -285,6 +285,8 @@ pub(crate) struct ViewIndex {
     pub(crate) constant_guards: OnceLock<Vec<(u32, usize)>>,
     pub(crate) every_page_lists: OnceLock<bool>,
     session_fieldset: OnceLock<bool>,
+    /// Whether the window scrolls a page of the app, and whether one has a header.
+    pub(crate) page_scroll: OnceLock<(bool, bool)>,
     pub(crate) dialog_rows: OnceLock<crate::commands::DialogRows>,
     baked_arms: OnceLock<BTreeMap<exact_plan::RegionsId, usize>>,
     pub(crate) row_labels:

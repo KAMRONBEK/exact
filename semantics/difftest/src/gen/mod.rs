@@ -220,6 +220,8 @@ pub(crate) struct Gen<'s> {
     /// Which root states say `persist` (LLP 1116 D5): drawn apart from
     /// `rng`, so a seed's program is the one it was with the word added.
     pub(crate) persist: Rng,
+    /// Shift dates independently so each seed keeps the same actions and events.
+    calendar: Rng,
 }
 
 /// `length` among them: a record's field `x.length` reads, beside a list's
@@ -256,6 +258,7 @@ impl<'s> Gen<'s> {
             writes: Default::default(),
             next: 0,
             persist: Rng::new(seed ^ 0x7065_7273_6973_7421),
+            calendar: Rng::new(seed ^ 0x6361_6c65_6e64_6172),
         }
     }
 

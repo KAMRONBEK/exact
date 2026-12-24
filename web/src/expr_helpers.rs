@@ -129,6 +129,7 @@ helpers! {
         "const a={role,'data-exact-press':r==='link'?'link':''};",
         "if(index)a.tabindex=$tabStop.test(r)?0:null;return a}",
     ),
+    CalendarAdd => include_str!("calendar-add.js"),
     CalendarDiff => include_str!("calendar-diff.js"),
     Date => include_str!("format-date.js"),
     Weekday => concat!(
@@ -178,6 +179,7 @@ pub(crate) fn call_form(
         Stdlib::ToFixed => Some(Fixed),
         Stdlib::FormatNumber => Some(Decimal),
         Stdlib::Range => Some(Range),
+        Stdlib::CalendarAdd => Some(CalendarAdd),
         Stdlib::CalendarDiff => Some(CalendarDiff),
         Stdlib::FormatTime => Some(Time),
         Stdlib::FormatDate => Some(Date),

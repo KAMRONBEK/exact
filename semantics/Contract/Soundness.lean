@@ -473,6 +473,18 @@ theorem stdlib_good {env : Env} {p : Program} {name : String} {vs : List Value} 
     · split <;> simp [GoodR, ValTy]
     · simp [GoodR, Legit]
   rw [ite_neg hn] at h
+  by_cases hn : name = "calendarAdd"
+  · subst hn; rw [ite_pos rfl] at h
+    split at h <;> simp at h; subst h
+    obtain ⟨w, ws, rfl, hw, hws⟩ := hv.cons_inv
+    obtain ⟨w', ws', rfl, hw', hws'⟩ := hws.cons_inv
+    obtain ⟨w'', ws'', rfl, hw'', hws''⟩ := hws'.cons_inv; rw [hws''.nil_inv]
+    obtain ⟨_, rfl⟩ := hw.str_inv; obtain ⟨_, rfl⟩ := hw'.num_inv; obtain ⟨u, rfl⟩ := hw''.str_inv
+    simp only [stdlib]
+    split
+    · split <;> simp [GoodR, ValTy]
+    · simp [GoodR, Legit]
+  rw [ite_neg hn] at h
   by_cases hn : name = "max" ∨ name = "min"
   · rw [ite_pos hn] at h
     split at h <;> simp at h; subst h

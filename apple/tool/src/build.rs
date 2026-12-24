@@ -125,6 +125,7 @@ pub mod prebuilt;
 mod publication;
 mod scene_headers;
 mod session_archive;
+pub(crate) mod widgets;
 use session_archive::SessionArchive;
 pub(crate) mod share_target;
 pub(crate) mod sharing;

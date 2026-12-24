@@ -393,8 +393,9 @@ than the beta still needs that reason answered.
   archives (0 B when unconfigured).
 - **Table-generated beta editor basics**
   ([LLP 1209.009](../llp/1209.009-authoring-ergonomics-and-ide-tooling.rfc.md) D3): compiler-table
-  syntax grammar (`P11`/`P15`), `exact fmt`, and save-time `exact check --json` diagnostics. Full
-  `exact lsp` remains deferred until after LLP 1207 D6 settles.
+  syntax grammar (`P11`/`P15`), `exact fmt`, and save-time `exact check --json` diagnostics.
+  The owner waiver of 2026-12-23 admits `exact lsp` for live Contract checks,
+  symbol navigation, rename, formatting and suggested edits.
 - **Reactive documents, server-driven screens, and streamed widgets**
   ([LLP 1210](../llp/1210-server-driven-ui-and-streamed-widgets.research.md),
   [LLP 1210.000](../llp/1210.000-reactive-documents-and-streamed-widgets.rfc.md) D1–D7; owner

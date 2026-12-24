@@ -7,7 +7,7 @@ use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{
     bytecode::Instruction, ActionsId, BindingKind, BindingsId, NodesId, Opcode, Plan, StrId,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// Expand shared declarations in plan order. A node-specific refusal stays
@@ -78,6 +78,64 @@ fn alert_checkbox_refusal(target: &str, span: Span) -> CompileError {
     .into()
 }
 
+fn writing_mode_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
+    let mode = StyleId::WritingMode;
+    if target == "web"
+        || !plan
+            .bindings
+            .iter()
+            .any(|b| b.kind == BindingKind::Style && b.id == mode as u16)
+        || crate::target_links(target, plan)
+            .0
+            .native
+            .is_some_and(|n| n.vertical_text)
+    {
+        return Vec::new();
+    }
+    let mut uses = BTreeMap::<Span, BTreeSet<Span>>::new();
+    if let Some(map) = map {
+        let choices: BTreeMap<_, _> = map
+            .sites
+            .selections
+            .iter()
+            .filter(|s| s.key as u32 == mode as u32)
+            .map(|s| ((s.key >> 32) as usize, &s.candidates))
+            .collect();
+        for (index, site) in map.sites.nodes.iter().enumerate() {
+            let Some(origin) = map.style_origin(index, mode) else {
+                continue;
+            };
+            if let Some(rows) = choices.get(&index) {
+                for &span in rows.iter() {
+                    uses.entry(span).or_default().insert(site.span);
+                }
+            } else {
+                let span = map.authored_style(origin).map_or(site.span, |w| w.span);
+                let related = uses.entry(span).or_default();
+                if matches!(origin, contract_lower::Origin::Class(..)) && span != site.span {
+                    related.insert(site.span);
+                }
+            }
+        }
+    }
+    if uses.is_empty() {
+        uses.entry(Span::default()).or_default();
+    }
+    uses.into_iter().map(|(span, nodes)| {
+        let mut error = CompileError::from(contract_lower::LowerError {
+            id: "lower-attr-tag",
+            span,
+            message: format!("`{target}` does not support `writing-mode`. Remove `writing-mode` for horizontal text or target web."),
+        });
+        error.related = nodes.into_iter().map(|span| RelatedLocation {
+            span,
+            file: None,
+            note: "This `text` uses the style.".into(),
+        }).collect();
+        error
+    }).collect()
+}
+
 pub(crate) fn check_saved_host_support(
     plan: &Plan,
     target: &str,
@@ -85,6 +143,7 @@ pub(crate) fn check_saved_host_support(
     target_result: Result<(), Vec<CompileError>>,
 ) -> Result<(), Vec<CompileError>> {
     let mut errors = image_refusals(plan, target, None);
+    errors.extend(writing_mode_refusals(plan, target, None));
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
     }
@@ -154,6 +213,7 @@ impl SourceMap {
         let (full, map) = self.unpruned().map_or((plan, self), |(p, m)| (p, m));
         let sites = &map.sites;
         let mut errors = image_refusals(full, target, Some(map));
+        errors.extend(writing_mode_refusals(full, target, Some(map)));
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };

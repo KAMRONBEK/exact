@@ -18,7 +18,7 @@ pub(super) fn script(
     literal_build: bool,
     presses: bool,
 ) -> Result<Option<String>, String> {
-    if has_timers {
+    if has_timers || crate::page_scroll::offset(plan) {
         return Ok(None);
     }
     let mut handlers = vec![];

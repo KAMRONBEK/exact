@@ -292,6 +292,11 @@ impl CoreLayoutDriver {
             aspect_ratio_content_box,
             ..Default::default()
         };
+        if matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
+            && style.extension(StylePropId::WRITING_MODE) == Some(StyleValue::Keyword(1))
+        {
+            out.set_vertical_text();
+        }
         if style.margin != [StyleValue::Length(0); 4] {
             out.margin = [
                 self.grouped_length(style.margin[0], |m| m[2])?,

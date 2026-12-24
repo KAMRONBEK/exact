@@ -102,7 +102,7 @@ pub struct TypographyRows {
     pub hyphens: u8,
     /// `0` = `auto`, `1` = `balance` (CSS Text 4 `text-wrap-style`).
     pub text_wrap_style: u8,
-    /// Two trim bits followed by the edge ordinal fit the spare byte in this row.
+    /// Two trim bits, three edge bits and the vertical writing bit.
     pub text_box: u8,
     /// `0` = `none`, `1` = `uppercase`, `2` = `lowercase`, `3` = `capitalize`.
     pub text_transform: u8,
@@ -114,7 +114,11 @@ impl TypographyRows {
     }
 
     pub fn text_box_edge(&self) -> u8 {
-        self.text_box >> 2
+        (self.text_box >> 2) & 7
+    }
+
+    pub fn writing_mode(&self) -> u8 {
+        self.text_box >> 5
     }
 }
 
@@ -180,6 +184,7 @@ impl ComputedStyle {
                 (P::OVERFLOW_WRAP, Some(V::Keyword(n))) => rows.overflow_wrap = n as u8,
                 (P::HYPHENS, Some(V::Keyword(n))) => rows.hyphens = n as u8 + 1,
                 (P::TEXT_WRAP_STYLE, Some(V::Keyword(n))) => rows.text_wrap_style = n as u8,
+                (P::WRITING_MODE, Some(V::Keyword(n))) => rows.text_box |= (n as u8) << 5,
                 (P::TEXT_BOX_TRIM, Some(V::Keyword(n))) => rows.text_box |= n as u8,
                 (P::TEXT_BOX_EDGE, Some(V::Keyword(n))) => rows.text_box |= (n as u8) << 2,
                 (P::TEXT_TRANSFORM, Some(V::Keyword(n))) => rows.text_transform = n as u8,
@@ -219,6 +224,7 @@ impl ComputedStyle {
             P::OVERFLOW_WRAP,
             P::HYPHENS,
             P::TEXT_WRAP_STYLE,
+            P::WRITING_MODE,
             P::TEXT_TRANSFORM,
             P::TEXT_BOX_EDGE,
         ]
@@ -233,6 +239,7 @@ impl ComputedStyle {
                 && P::OVERFLOW_WRAP.0 >= P::LETTER_SPACING.0
                 && P::HYPHENS.0 >= P::LETTER_SPACING.0
                 && P::TEXT_WRAP_STYLE.0 >= P::LETTER_SPACING.0
+                && P::WRITING_MODE.0 >= P::LETTER_SPACING.0
                 && P::TEXT_TRANSFORM.0 >= P::LETTER_SPACING.0
                 && P::TEXT_BOX_EDGE.0 >= P::LETTER_SPACING.0
         );
@@ -254,6 +261,7 @@ impl ComputedStyle {
                     | P::OVERFLOW_WRAP
                     | P::HYPHENS
                     | P::TEXT_WRAP_STYLE
+                    | P::WRITING_MODE
                     | P::TEXT_TRANSFORM
                     | P::TEXT_BOX_EDGE,
                     Some(v),

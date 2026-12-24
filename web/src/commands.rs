@@ -908,7 +908,8 @@ pub(crate) fn wire(
             selection.request_fullscreen,
             include_str!("request-fullscreen.js"),
         );
-        script.push_if(selection.element_command, "function elementCommand([method,id,...args],key){focusById(id,key,node=>{if(method==='showPicker'){if(node.type==='file')node.value='';node.showPicker?.()}else if(method==='scrollBy'||node.selectionStart!=null)node[method](...args)})}");
+        let command = crate::page_scroll::select(plan, "page", "function elementCommand([method,id,...args],key){focusById(id,key,node=>{/*page{*/if(method==='scrollBy'&&node.matches('$page')&&node.getClientRects().length)node=window;/*}else{*//*}page*/if(method==='showPicker'){if(node.type==='file')node.value='';node.showPicker?.()}else if(method==='scrollBy'||node.selectionStart!=null)node[method](...args)})}");
+        script.push_if(selection.element_command, command.as_str());
     }
     if popovers
         && plan

@@ -169,7 +169,11 @@ pub(crate) fn sheets(
         &page.split_style
     };
     let ground = &page.ground.css;
-    let mut root_css = format!("{root_css}{ground}{layout_css}{route_css}{}", fonts);
+    let page_css = crate::page_scroll::css(plan);
+    let mut root_css = format!(
+        "{root_css}{page_css}{ground}{layout_css}{route_css}{}",
+        fonts
+    );
     if plan.facts.route_options.slide {
         root_css.extend(include_str!("route-slide.css").lines());
     }
@@ -274,6 +278,7 @@ pub(crate) fn project(
                     && (!options.development || all_tabs.script.is_some())
                     && snapshot.is_none()
                     && !window_mode::enabled(plan)
+                    && !crate::page_scroll::offset(plan)
                     && !route_draws)
                     .then(|| native_route::prove(plan, map, app, url, Some(&runner)));
                 let native = proof.as_ref().is_some_and(native_route::Proof::is_static);

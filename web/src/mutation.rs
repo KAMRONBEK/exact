@@ -1,5 +1,5 @@
 //! Transactional mutation lowering, compared with the runner (LLP 1172.011 E10).
-use crate::control_emission::{optional, pick};
+use crate::control_emission::{choose, optional, pick};
 use crate::events::Template;
 use crate::plan::Plan;
 use crate::{
@@ -547,8 +547,13 @@ pub(crate) fn script(
     }
     let offsets = crate::projection::props::offsets(plan);
     if offsets {
-        js.push_str(crate::projection::props::SCROLL_OFFSETS);
-        adopt_site.push_str("scrollOffsets(node,row.attrs);");
+        js.push_str(&crate::projection::props::scroll_offsets(plan));
+        let page = crate::page_scroll::selected(plan);
+        adopt_site.push_str(choose(
+            page,
+            "scrollOffsets(node,row.attrs,true);",
+            "scrollOffsets(node,row.attrs);",
+        ));
     }
     adopt_site.push_if(focus, "rememberFocusRow(node,row);");
     crate::media::push_adopt_hooks(plan, &mut adopt_site);

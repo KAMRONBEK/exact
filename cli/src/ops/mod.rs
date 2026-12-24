@@ -11,6 +11,7 @@ pub mod fix;
 pub mod fmt;
 pub mod help;
 mod linux;
+pub mod lsp;
 pub mod module;
 pub mod operations;
 mod providers;

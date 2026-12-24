@@ -2058,6 +2058,7 @@ dependencies = [
  "syn 2.0.119",
  "tempfile",
  "toml",
+ "url",
  "zlib-rs",
 ]
 

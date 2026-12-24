@@ -11,6 +11,7 @@ impl Helper {
             Helper::Decimal => ("$decimal", r#"formatNumber(count, "decimal")"#),
             Helper::Styled => ("$styled", r#"formatNumber(count, "percent")"#),
             Helper::Range => ("$range", "range(count).length"),
+            Helper::CalendarAdd => ("$calendarAdd", r#"calendarAdd(slug, count, "days")"#),
             Helper::CalendarDiff => (
                 "$calendarDiff",
                 r#"calendarDiff(slug, "2026-01-01", "days")"#,

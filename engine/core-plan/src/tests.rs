@@ -608,6 +608,7 @@ component App:
             }
         }
         let mut expected = positive.clone();
+        assert!(expected.remove("style.writing_mode"));
         if matches!(host, AdmissionHost::AppKit | AdmissionHost::Portable) {
             expected.extend(support::LOCALIZED.iter().copied().map(String::from));
         }

@@ -115,3 +115,42 @@ fn standalone_action_calendar_diff() {
         "{errors}"
     );
 }
+
+#[test]
+#[ignore = "Chrome compares calendar shifts with the runner in New York and Tokyo."]
+fn standalone_action_calendar_add() {
+    let scratch = tempfile::tempdir().unwrap();
+    let ids = [
+        "leap", "week", "month", "year", "invalid", "fraction", "first", "last", "zero", "spring",
+        "fall", "century", "span", "infinite",
+    ];
+    let case = press("shift", crate::expr_tests::days::CALENDAR_ADD, &ids);
+    let record = read_case(scratch.path(), case);
+    for zone in ["America/New_York", "Asia/Tokyo"] {
+        let input = json!({"zone":zone,"records":[record]});
+        drive_browser(scratch.path(), &input);
+    }
+
+    for (from, to, wrong) in [
+        (
+            "Math.min(day,d.getUTCDate())",
+            "day",
+            r#"["month","2027-02-28","2027-03-03"]"#,
+        ),
+        // On a 25-hour Sunday, 24 hours after local midnight is still Sunday.
+        (
+            "d.setUTCDate(day+n)",
+            "const t=new Date(+new Date(key+'T00:00')+n*86400000);d.setTime(+t-t.getTimezoneOffset()*60000)",
+            r#"["fall","2026-11-02","2026-11-01"]"#,
+        ),
+    ] {
+        let mut input = json!({"zone":"America/New_York","records":[record]});
+        let html = &mut input["records"][0]["publications"][0]["html"];
+        *html = json!(crate::events::replace_once(html.as_str().unwrap(), from, to).unwrap());
+        let seeded = browser_command(scratch.path(), &input).output().unwrap();
+        let errors = String::from_utf8(seeded.stderr).unwrap();
+        assert!(!seeded.status.success());
+        let expected = format!("Unexpected: shift release turn {wrong}");
+        assert!(errors.lines().any(|line| line == expected), "{errors}");
+    }
+}
