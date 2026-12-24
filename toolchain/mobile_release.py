@@ -542,11 +542,29 @@ def nonempty(path):
     check(path.is_file() and path.stat().st_size > 0, f"missing or empty {path.name}")
 
 
-def require_simple_app(info, signed, entries):
+def linked_capabilities(bundle):
+    record = bundle / "ExactModules.json"
+    if not record.exists():
+        return set()
+    return {item["name"] for item in json.loads(record.read_bytes())["grants"]
+            if item["kind"] == "capability"}
+
+
+def require_simple_app(info, signed, entries, selected=()):
     if not signed:
         check(not any(n.startswith("_CodeSignature/") or n == "embedded.mobileprovision"
                       for n in entries), "expected an unsigned archive")
-    check(not any(info.get(k) for k in ("UIBackgroundModes", "NSExtension", "WKCompanionAppBundleIdentifier")),
+    calls = "device.calls" in selected
+    expected = ["audio", "voip"] if calls else []
+    check(not any(key.startswith(("UIBackgroundModes~", "UIBackgroundModes-")) for key in info)
+          and info.get("UIBackgroundModes", []) == expected,
+          "Only a device.calls provider can add audio and voip to UIBackgroundModes. "
+          "Rebuild the app or use an externally signed archive for additional capabilities.")
+    if calls:
+        purpose = info.get("NSMicrophoneUsageDescription")
+        check("media.microphone" in selected and isinstance(purpose, str) and purpose.strip(),
+              "Rebuild the device.calls provider with media.microphone and NSMicrophoneUsageDescription.")
+    check(not any(info.get(k) for k in ("NSExtension", "WKCompanionAppBundleIdentifier")),
           "use an externally signed archive for additional capabilities")
     check(not any(n.startswith(("PlugIns/", "Watch/", "Frameworks/", "AppClips/"))
                   or n.endswith(".dylib") or any(p.endswith((".framework", ".appex", ".app"))
@@ -574,7 +592,7 @@ def apple_files(app, meta, signed):
     if launch.exists():
         nonempty(launch)
     if meta.get("product") == "ios":
-        require_simple_app(info, signed, inventory(app))
+        require_simple_app(info, signed, inventory(app), linked_capabilities(app))
     if signed or meta.get("product") == "ios":
         check(info.get("CFBundleIcons"), "missing application icon")
         nonempty(app / "Assets.car")
@@ -666,8 +684,9 @@ def check_apple_declarations(archive, config, product):
 
 def apple_resources(app):
     launch = app / "launch.exls"
+    receipt = app / "ExactModules.json"
     return (sha(app / "PrivacyInfo.xcprivacy"), sha(launch) if launch.exists() else None,
-            apple_declarations(app))
+            apple_declarations(app), sha(receipt) if receipt.exists() else None)
 
 
 def sign_apple(root, meta, work, out):
@@ -706,7 +725,7 @@ def sign_apple(root, meta, work, out):
     (app / binary).chmod(0o755)
     check(apple_product(app, meta, True) == expected, "export changed native identity or plan")
     check(apple_resources(app) == approved,
-          "export changed approved launch data, privacy manifest, background modes or usage descriptions")
+          "export changed approved launch data, privacy manifest, background modes, usage descriptions or module receipt")
     if unsigned:
         shutil.make_archive(str(out / "signed.xcarchive"), "zip", root, archive.name)
     shutil.make_archive(str(out / "symbols"), "zip", archive, "dSYMs")
@@ -767,13 +786,17 @@ def approve(app, root, approval, platform, version, build):
             grants = config.get("grants", [])
             if "notifications.push" in grants:
                 meta["push"] = True
-            record = only(root / "App.xcarchive/Products/Applications", "*.app") / "ExactModules.json"
-            if record.exists():
-                selected = json.loads(record.read_bytes())["grants"]
-                if {"kind": "capability", "name": "signin.apple"} in selected:
-                    check(isinstance(grants, list) and "signin.apple" in grants,
-                          "Approve signin.apple in app.json grants or remove the provider and rebuild.")
-                    meta["apple_sign_in"] = True
+            selected = linked_capabilities(only(root / "App.xcarchive/Products/Applications", "*.app"))
+            if "signin.apple" in selected:
+                check(isinstance(grants, list) and "signin.apple" in grants,
+                      "Approve signin.apple in app.json grants or remove the provider and rebuild.")
+                meta["apple_sign_in"] = True
+            if "device.calls" in selected or "device.calls" in grants:
+                check(isinstance(grants, list) and "device.calls" in selected
+                      and "device.calls" in grants and "media.microphone" in grants,
+                      "Require device.calls and media.microphone in one provider and approve both in app.json.")
+                check("NSMicrophoneUsageDescription" in config.get("apple", {}).get("permissions", {}),
+                      "Explain calls in app.json apple.permissions.NSMicrophoneUsageDescription.")
     origin = "local-unattested"
     if os.getenv("EXACT_WORKER_PUBLIC_KEY") or os.getenv("EXACT_WORKER_SIGNATURE"):
         run("openssl", "dgst", "-sha256", "-verify", require("EXACT_WORKER_PUBLIC_KEY"),

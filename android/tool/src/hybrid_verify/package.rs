@@ -240,12 +240,12 @@ fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
         InlineControlsStubKt LinkRoleStubKt ExactControlsStubKt RoundedClipsStubKt VirtualHitTestStubKt
         StatusBarStubKt BoxShadowStubKt TapPositionsStubKt
         PressDetailStubKt ExactExternalLinkStubKt
-        SettingsStubKt WheelScrollStubKt ScrollSnapStubKt LayoutPanStubKt PopoverStubKt TextBoxStubKt TextDecorationStubKt TextDecorationKt
-        ExactDocumentActivityStubKt orientation/ScreenActivityStubKt power/WakeActivityStubKt HapticsStubKt OpenUrlStubKt AppSchemeStubKt ExactGradientsStubKt
+        SettingsStubKt WheelScrollStubKt ScrollSnapStubKt LayoutPanStubKt PopoverStubKt RouteSheetsStubKt TextBoxStubKt TextDecorationStubKt TextDecorationKt
+        ExactDocumentActivityStubKt orientation/ScreenActivityStubKt power/WakeActivityStubKt HapticsStubKt OpenUrlStubKt ExactGradientsStubKt AppSchemeStubKt
          SelectMenuStubKt ExactBackdropBlurStubKt CanvasEffectsKt
          ExactPickerHostStubKt CaretStubKt CompositionStubKt FieldLengthStubKt FieldCommandsStubKt ProgressStubKt ChildOrderStubKt MaterialBackdropStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
         FieldSchemeStubKt ExactDynamicPaletteStubKt
-         ExactLocalCallsStubKt ExactWallClockStubKt OffsetWakeStubKt ExactPageStubKt WindowSchemeStubKt MotionPreferenceStubKt KeyboardMotionStubKt
+         ExactLocalCallsStubKt ExactWallClockStubKt PreferredLanguagesStubKt OffsetWakeStubKt ExactPageStubKt WindowSchemeStubKt MotionPreferenceStubKt KeyboardMotionStubKt
          ExactNativeViewHostStubKt GrowingFieldStubKt InputEditTextStubKt"
         .split_whitespace()
         .chain(placement.then_some("PlacementStub"))

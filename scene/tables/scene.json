@@ -4956,6 +4956,17 @@
       }
     },
     {
+      "name": "FieldDecorations",
+      "rows": "field_decorations",
+      "feature": "field_decorations",
+      "presented": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["wire", "str", "Base64 little-endian FieldSpan records in paint order (LLP 1114.007)."]
+      ]
+    },
+    {
       "name": "ColourRoles",
       "rows": "colour_roles",
       "sparse_extension": true,
@@ -5540,6 +5551,19 @@
       ]
     },
     {
+      "name": "FieldSpan",
+      "feature": "field_decorations",
+      "fields": [
+        ["start", "u32", "Inclusive UTF-16 offset."],
+        ["end", "u32", "Exclusive UTF-16 offset."],
+        ["flags", "u32", "Presence of foreground, background and line in bits 0 to 2. TextDecorationLine starts at bit 3."],
+        ["light", "u32"],
+        ["dark", "u32"],
+        ["background_light", "u32"],
+        ["background_dark", "u32"]
+      ]
+    },
+    {
       "name": "MarkdownRun",
       "standalone": "markdown_labels",
       "feature": "native",
@@ -5739,6 +5763,7 @@
   "hatches_version_bit": 131072,
   "shortcuts_version_bit": 262144,
   "advisory_version_bit": 524288,
+  "field_decorations_version_bit": 2097152,
   "markdown_labels_version_bit": 1048576,
   "native_version": 317,
   "admission_version": 318,

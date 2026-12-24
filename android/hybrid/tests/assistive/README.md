@@ -25,7 +25,9 @@ direct Back and a swipe through commit.
 
 The shadow checks cover opacity, a translucent parent, spread at fitted corners and a scrolled box
 whose shadow stays visible. A hardware frame checks the edge behind tinted
-glass, its rounded clip and the foreground colour. Two more
+glass, its rounded clip and the foreground colour. Another checks that an
+italic letter keeps the ink past its box, unless the label hides its overflow
+or its line is wider than the box. Two more
 panels check the solid fill with 80% opacity on the panel or its parent.
 Run with blur enabled and disabled on API 37.2 or later to check both
 paints. Older systems check the opaque fallback. The menu of a select is opened
@@ -77,7 +79,7 @@ kotlinc -jvm-target 17 -no-stdlib -no-reflect -classpath "$sdk:$std" -d "$out/te
     "$host/paragraph/Paragraph.kt" "$host/paragraph/InlineControls.kt" "$host/geometry/VirtualHitTest.kt" \
     "$host/lists/ListReveals.kt" "$host/scroll/SceneOverflow.kt" "$host/scroll/RoundedClips.kt" \
     "$host/glass/MaterialBackdrop.kt" "$host/dialogs/SheetDetentState.kt" "$host/dialogs/SheetPredictiveBackState.kt" \
-    "$host/dialogs/ExactDialogHost.kt" "$probe/CanvasProbe.kt" "$probe/BarProbe.kt" "$probe/FieldProbe.kt" "$probe/FieldScrollProbe.kt" "$host/pickers/SelectMenu.kt" "$probe/SelectMenuProbe.kt" "$probe/WheelProbe.kt" android/hybrid/tests/jvm/AccessibilityScrollTest.kt
+    "$host/dialogs/ExactDialogHost.kt" "$probe/CanvasProbe.kt" "$probe/BarProbe.kt" "$probe/FieldProbe.kt" "$probe/InkProbe.kt" "$probe/FieldScrollProbe.kt" "$host/pickers/SelectMenu.kt" "$probe/SelectMenuProbe.kt" "$probe/WheelProbe.kt" android/hybrid/tests/jvm/AccessibilityScrollTest.kt
 java -cp "$out/test.jar:$sdk:$std" exact.android.AccessibilityScrollTest
 d8 --lib "$sdk" --min-api 29 --output "$out" "$out/test.jar" "$std"
 aapt2 link -I "$sdk" --manifest "$probe/AndroidManifest.xml" -o "$out/probe.apk"

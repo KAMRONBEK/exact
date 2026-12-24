@@ -3,6 +3,7 @@ gate = false
 platform = "linux"
 package = "exact-core-engine"
 paths = [
+    "apple/tool/tests/navigation/native_history.contract",
     "apps",
     "canvas",
     "color",

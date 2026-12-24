@@ -192,8 +192,16 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
         r.join("apple/tool/tests/navigation/BackTransition.swift"),
         r.join("apple/swift/SplitHost.swift"),
         animation,
+        r.join("apple/swift/HistoryPop.swift"),
     ];
-    let defines = ["NAV_CHROME", "BACK_GUARDS", "NATIVE_HINTS", "VIEWPORT"];
+    let defines = [
+        "NAV_CHROME",
+        "BACK_GUARDS",
+        "NATIVE_HINTS",
+        "VIEWPORT",
+        "RESIDENT",
+        "DEVELOPMENT",
+    ];
     let bin = tmp.path().join("pre_push_probe");
     let refs: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
     compile_sim_swift(&sdk, &refs, &defines, &bin)?;
@@ -344,6 +352,12 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
             "swipe posted Back before completion",
         ),
         (
+            "omit-history",
+            "historyPops[id] = stack.flatMap { HistoryPop(self, $0, page, change, animated) }",
+            "historyPops[id] = nil",
+            "history delivered the wrong traversal for selected",
+        ),
+        (
             "repeat-back",
             "guard !posted, let (outlet, entries)",
             "guard let (outlet, entries)",
@@ -375,8 +389,8 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
         ),
         (
             "drop-second-swipe",
-            "let hidden = barHidden(previous, depth: entries.count - 1)",
-            "let hidden = barHidden(previous, depth: entries.count - 1)\n    guard nav.isNavigationBarHidden != hidden else { return }",
+            "let hidden = barHidden(entries[index], depth: index + 1)",
+            "let hidden = barHidden(entries[index], depth: index + 1)\n    guard nav.isNavigationBarHidden != hidden else { return }",
             "a second cancelled Back lost its bar",
         ),
         (

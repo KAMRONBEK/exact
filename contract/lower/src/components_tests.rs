@@ -71,7 +71,7 @@ fn designed(source: &str, design: Option<&str>) -> contract_syntax::File {
 fn kept(file: &contract_syntax::File) -> (Vec<String>, AdmissionWork) {
     let checked = contract_types::check(file, crate::is_module_tag).unwrap();
     let mut work = AdmissionWork::default();
-    let prepared = prepare(&checked, false, &mut work);
+    let prepared = prepare(&checked, true, &mut work);
     let kept = prepared.map_or_else(Vec::new, |p| {
         p.defs
             .into_keys()
@@ -176,6 +176,44 @@ fn admission_checks_each_distinct_expanded_style_value_once() {
     let small = "(match Size.Small { case Small => 4, case Large => 8 })";
     let large = "(match Size.Small { case Large => 4, case Small => 8 })";
     assert_eq!(checks(&[small, small, large]), 2);
+}
+
+#[test]
+fn expanded_styles_share_checks_only_within_a_declaration() {
+    let source = r#"type Viewport = { width: number }
+component App
+  state gap = 1
+  view
+    column
+      Badge(n=gap)
+      Card()
+      Card()
+      Tile()
+      Tile()
+component Card
+  state gap = 2
+  resource vp = exactViewport() when gap > 0 as shape Viewport
+  mutation save as shape number
+  view
+    column
+      Badge(n=gap)
+      Badge(n=vp.width)
+      Badge(n=(match save { case some(n) => n, case none => 0 }))
+component Tile
+  state gap = 3
+  view
+    column
+      Badge(n=gap)
+component Badge(n: number)
+  view
+    text "Badge" margin-top=n margin-bottom=(n + 1)
+"#;
+    let (names, work) = kept(&contract_syntax::parse(source).unwrap());
+    assert_eq!(names, ["Badge"]);
+    assert_eq!(
+        work.style_checks, 10,
+        "two attributes read three states, a resource and a mutation"
+    );
 }
 
 #[test]
@@ -666,8 +704,8 @@ fn selective_nested_parent_fallback_preserves_siblings_and_depth_boundary() {
   state dyn_tint = "#ef4444"
   view
     column
-      BadButtonParent(label="bad1")
-      BadButtonParent(label="bad2")
+      Wrapper(label="bad1")
+      Wrapper(label="bad2")
       BadTintParent(tint=dyn_tint)
       BadTintParent(tint="#2563eb")
       GoodCard(title="one")
@@ -690,6 +728,11 @@ component ShellIcon
   view
     svg width=size height=size viewBox="0 0 24 24" color=color
       path d="M2 2h20v20H2z" fill="currentColor"
+
+component Wrapper(label: string)
+  view
+    row
+      BadButtonParent(label=label)
 
 component BadButtonParent
   props
@@ -722,6 +765,10 @@ component GoodCard
     let census = census.unwrap();
     assert_eq!(census.final_defs, vec!["Badge", "GoodCard", "ShellIcon"]);
     let by_name = |name: &str| census.components.iter().find(|c| c.name == name).unwrap();
+    assert_eq!(
+        by_name("Wrapper").rejection_reason.as_deref(),
+        Some("nested-dag-pruned")
+    );
     assert_eq!(
         by_name("BadButtonParent").rejection_reason.as_deref(),
         Some("nested-parent-uncovered-body-site")
@@ -763,6 +810,45 @@ component GoodCard
     let d0 = c17.components.iter().find(|c| c.name == "D0").unwrap();
     assert_eq!(d0.stage, crate::FramingStage::Fallback);
     assert_eq!(d0.rejection_reason.as_deref(), Some("nested-dag-pruned"));
+}
+
+#[test]
+fn expanded_style_refusals_deduplicates_lifted_identifiers_across_instances() {
+    let src = r#"component App
+  view
+    column
+      Chip(label="a")
+      Chip(label="b")
+      Chip(label="c")
+      Chip(label="d")
+      Chip(label="e")
+      Chip(label="f")
+
+component Chip
+  props
+    label: string
+  state active = false
+  derive w = active ? 120 : 80
+  action toggle
+    active = !active
+  view
+    button appearance="none" press=toggle width=(w + 4)
+      text label
+"#;
+    let file = contract_syntax::parse(src).unwrap();
+    let checked = contract_types::check(&file, crate::is_module_tag).unwrap();
+    let mut work = AdmissionWork::default();
+    let prepared = prepare_with_expanded_tier(
+        &file,
+        &checked.types,
+        &checked.expanded,
+        true,
+        true,
+        None,
+        &mut work,
+    );
+    assert_eq!(prepared.unwrap().defs.len(), 1);
+    assert_eq!(work.style_checks, 1);
 }
 
 #[test]

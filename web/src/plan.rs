@@ -184,6 +184,7 @@ pub(crate) fn style_literal(plan: &RawPlan, code: Code) -> Option<Value> {
 pub(crate) struct Plan<'p> {
     plan: &'p exact_plan::Plan,
     pub(crate) idref_sources: Option<&'p contract::SourceMap>,
+    pub(crate) event_fields: Option<&'p contract_lower::EventFields>,
     pub(crate) router_cache: Option<&'p RouterCache>,
     pub(crate) timers: Timers<'p>,
     pub(crate) locations: Option<&'p dyn crate::routes::LocationLookup>,
@@ -316,6 +317,7 @@ pub(crate) struct Facts {
     pub(crate) unscoped_dialog: Cell<bool>,
     pub(crate) authored_tab_keys: BTreeSet<u32>,
     pub(crate) action_clock: OnceCell<bool>,
+    focus_paths: OnceCell<BTreeSet<HandlersId>>,
     pub(crate) wall_fields: OnceCell<BTreeSet<String>>,
     pub(crate) adoption: OnceCell<crate::viewport_list::Adoption>,
     pub(crate) viewport_bake: BTreeMap<u32, (exact_plan::Value, bool)>,
@@ -420,6 +422,7 @@ pub(crate) struct Facts {
     pub(crate) window_regions: OnceCell<BTreeSet<usize>>,
     pub(crate) outlet_key: OnceCell<Option<exact_plan::Code>>,
     pub(crate) ink_boundaries: OnceCell<Result<Vec<crate::mode::Ink>, String>>,
+    pub(crate) local_actions: bool,
     pub(crate) mounted_turn: bool,
     pub(crate) live_length: bool,
     pub(crate) dead_length_arms: Rc<OnceCell<BTreeSet<exact_plan::ArmsId>>>,
@@ -645,6 +648,7 @@ impl<'p> Plan<'p> {
         Plan {
             plan,
             idref_sources: None,
+            event_fields: None,
             router_cache: None,
             timers: Timers {
                 rows: &plan.timers,
@@ -687,6 +691,7 @@ impl<'p> Plan<'p> {
         let mut plan = self.unselected();
         self.facts.share_view_with(&mut plan.facts);
         plan.router_cache = self.router_cache;
+        plan.event_fields = self.event_fields;
         plan.timers = self.timers;
         plan.locations = self.locations;
         plan.facts.name_guards.clone_from(&self.facts.name_guards);
@@ -1179,6 +1184,58 @@ impl<'p> Plan<'p> {
             .flat_map(move |(_, node)| bindings(self, &node))
     }
 
+    /// A shared component reads the field only for callers that need it.
+    pub(crate) fn event_field_read(&self, action: ActionsId, field: &str) -> Option<String> {
+        let read = self.event_fields?.get(field)?;
+        if let Some(slots) = read.forwarded.get(&action) {
+            let (_, name) = field.split_once('.')?;
+            return Some(
+                slots
+                    .iter()
+                    .map(|slot| format!("$f[{slot}].{name}"))
+                    .collect::<Vec<_>>()
+                    .join("||"),
+            );
+        }
+        read.actions.contains(&action).then(|| "true".into())
+    }
+
+    /// Listeners below a reader of the same event, including through slot fills.
+    pub(crate) fn focus_paths(&self) -> &BTreeSet<HandlersId> {
+        self.facts.focus_paths.get_or_init(|| {
+            use exact_plan::EventKind::{Focusin, Focusout};
+            let mut paths = BTreeSet::new();
+            let Some(read) = self
+                .event_fields
+                .and_then(|fields| fields.get(crate::events::WITHIN))
+            else {
+                return paths;
+            };
+            for node in self.nodes.iter() {
+                for id in node.handlers.iter() {
+                    let event = self.handler(id).event;
+                    if !matches!(event, Focusin | Focusout) {
+                        continue;
+                    }
+                    let parents = exact_core_plan::ancestor_nodes(self, node.parent, node.arm);
+                    if parents.into_iter().any(|p| {
+                        self.node(p).handlers.iter().any(|ancestor| {
+                            let h = self.handler(ancestor);
+                            h.event == event && read.actions.contains(&h.action)
+                        })
+                    }) {
+                        paths.insert(id);
+                    }
+                }
+            }
+            paths
+        })
+    }
+
+    pub(crate) fn shared_focus_path(&self) -> bool {
+        !self.component_uses.is_empty() && !self.focus_paths().is_empty()
+    }
+
     // An action prop has an empty body. Its callers supply the actions that run,
     // possibly through another component's prop at the same use site.
     pub(crate) fn action_targets(&self, mut pending: Vec<ActionsId>) -> Vec<ActionsId> {
@@ -1244,10 +1301,20 @@ impl<'p> Plan<'p> {
         (nodes, regions)
     }
 
+    /// The nodes and regions under a parent, if they are all that it draws. A component use or a
+    /// slot beside them draws rows too.
+    pub(crate) fn sole_children(
+        &self,
+        parent: Option<exact_plan::NodesId>,
+        arm: Option<exact_plan::ArmsId>,
+    ) -> Option<(&[usize], &[usize])> {
+        let (nodes, regions, uses, slots) = self.children_all(parent, arm);
+        (uses.is_empty() && slots.is_empty()).then_some((nodes, regions))
+    }
+
     /// Whether an element of the root view holds this region and nothing else.
     pub(crate) fn only_region(&self, parent: exact_plan::NodesId, id: usize) -> bool {
-        let (nodes, regions, uses, slots) = self.children_all(Some(parent), None);
-        nodes.is_empty() && regions == &[id] && uses.is_empty() && slots.is_empty()
+        self.sole_children(Some(parent), None) == Some((&[], &[id]))
     }
 
     pub(crate) fn empty_arm(&self, arm: ArmsId) -> bool {

@@ -17,6 +17,7 @@ void exact_revision_release(void *);
 bool exact_session_press(void *, const ExactSceneTarget *);
 bool exact_session_text(void *, const ExactSceneTarget *, const uint8_t *, size_t);
 bool exact_session_back(void *);
+bool exact_session_traverse(void *, ExactSceneAcknowledgement, uint32_t, uint64_t, uint64_t);
 bool exact_session_dismiss_modal(void *, uint64_t, uint32_t);
 void *exact_app_create(const uint8_t *, size_t);
 void exact_app_destroy(void *);

@@ -425,6 +425,9 @@ pub(super) fn decoder_link(p: &Plan, property_mask: u32) -> String {
     if !p.refusals.is_empty() {
         decoder.push_str(".with_refusals()");
     }
+    if p.has_live_sources() {
+        decoder.push_str(exact_plan::code_links::LIVE_READS);
+    }
     decoder
 }
 
@@ -559,6 +562,9 @@ pub(super) fn admit_product(
             sites.insert(site);
         }
     })?;
+    if host == AdmissionHost::UIKit && admission.missing.contains_key("table.profiles") {
+        super::check_uikit_decorations(plan)?;
+    }
     reported.retain(|key, _| admission.missing.contains_key(key));
     if host == AdmissionHost::AppKit && !admission.missing.is_empty() {
         sites.appkit = Some(Box::new(AppkitGaps {

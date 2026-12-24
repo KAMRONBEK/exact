@@ -629,6 +629,8 @@ pub unsafe extern "C" fn exact_snapshot_side_text(
         Some(Table::AdvisoryTitle) => read::<exact_scene::AdvisoryTitle>(scene, node),
         #[cfg(exact_native)]
         Some(table) => match table {
+            #[cfg(exact_field_decorations)]
+            Table::FieldDecorations => read::<exact_scene::FieldDecorations>(scene, node),
             #[cfg(exact_apple_markdown)]
             Table::MarkdownRuns => read::<exact_scene::MarkdownRuns>(scene, node),
             Table::DragOffer => read::<exact_scene::DragOffer>(scene, node),

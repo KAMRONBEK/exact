@@ -169,7 +169,9 @@ fn binding_in<const SELECT: u32>(
             }
         }
         (Lower::PlaceholderColour, Value::Str(s)) if SELECT & STYLE_MASK != 0 => {
-            let decl = styles?(plan, binding, &exact_plan::Value::str(plan.str(s)))?;
+            let raw = exact_plan::Value::str(plan.str(s));
+            let value = resolve_theme_literal(plan, binding, links.theme, raw);
+            let decl = styles?(plan, binding, &value)?;
             matches!(decl, Declaration::PlaceholderColour(_)).then_some(Binding::NoLayout)
         }
         (Lower::Paint(_), _) if SELECT & STYLE_MASK != 0 => {
@@ -219,7 +221,8 @@ fn binding_in<const SELECT: u32>(
                         } else if t.contextual {
                             crate::theme::token(plan, raw, true)
                         } else if id == StylePropId::COLOR {
-                            (t.colour)(plan, raw).map(|text| (0, text))
+                            // Only scalar colours resolve again at mount. Other tokens need a linked declaration.
+                            crate::theme::colour(plan, raw).map(|text| (0, text))
                         } else {
                             crate::theme::fixed_scalar(plan, raw)
                         }

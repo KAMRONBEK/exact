@@ -1151,8 +1151,10 @@ the framework when the query or its dependencies change.
 ## Build for a phone
 
 Start with the toolchain pinned by the app. Use Xcode on a Mac for iOS
-modules or the Android SDK, NDK, Kotlin and JDK 17 for Android. The first
-build fetches the matching platform part. Later builds reuse verified files.
+modules or the Android SDK, NDK, Kotlin and JDK 17 for Android. On macOS
+and Linux, Android builds also need `python3` and `zip` on your `PATH`.
+Run `exact setup --check` to check these Android tools. The first build
+fetches the matching platform part. Later builds reuse verified files.
 
 ```sh
 exact build ios --profile app-drop --unsigned
@@ -2099,6 +2101,50 @@ modal GTK dialog, `WriteText` for `clipboard.write` or `RequestCamera` for
 granted, the module's view calls `events.camera(mode, receive)` to stream
 frames or scan barcodes. A second presentation while one is pending returns
 a busy error.
+
+### Bring a call transport to iOS
+
+If your Swift provider handles calls while the app is running, declare
+both requirements in its `module.contract`. For example, a calling app
+can expose a button to start a call.
+
+```text
+module:
+  requires media.microphone
+  requires device.calls
+  present start() -> bool
+```
+
+Approve both capabilities in `app.json`. Put the microphone explanation
+in `apple.permissions`. Use the bare grant names in both files.
+
+```json
+{
+  "packages": ["local/transport"],
+  "grants": ["media.microphone", "device.calls"],
+  "apple": {
+    "permissions": {
+      "NSMicrophoneUsageDescription": "Let the other caller hear you."
+    }
+  }
+}
+```
+
+Use the provider in the app and run `exact check ios`. Rebuild the binary.
+Exact adds `audio` and `voip` to
+[`UIBackgroundModes`](https://developer.apple.com/documentation/bundleresources/information-property-list/uibackgroundmodes).
+Leave both out of `host.ios.backgroundModes`. The transport already supplies
+both modes. Microphone access alone adds neither.
+
+Keep call handling in one provider. It owns microphone authorization, audio
+and call teardown. UIKit video, the `@exact/media` recorder and a separate
+provider that requires both `speech.recognize` and `media.microphone` can
+replace the call's audio session. Exact refuses to link them alongside the
+transport. This includes the installed `local/speech` provider.
+
+This grant adds no launch code. A stopped app still needs
+[PushKit registration at launch](https://developer.apple.com/documentation/pushkit/pkpushregistry)
+and a host that reports the call to CallKit. Exact 3 refuses `device.calls-push`.
 
 ### Continue audio playback on iOS
 

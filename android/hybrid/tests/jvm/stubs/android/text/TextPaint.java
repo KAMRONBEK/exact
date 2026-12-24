@@ -5,6 +5,7 @@ import android.graphics.Typeface;
 
 public class TextPaint extends Paint {
     public int bgColor;
+    public float density = 1;
 
     public TextPaint() {}
 

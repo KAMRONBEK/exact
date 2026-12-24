@@ -37,7 +37,7 @@ fn seeded_geometry_links_follow_handlers_only() {
             observed
         );
         let (_, links) = emit_links(&selected);
-        assert_eq!(links.contains("final class MacGeometryObservers"), observed);
+        assert_eq!(links.contains("final class GeometryObservers"), observed);
         assert_eq!(links.contains("let geometryObservers ="), observed);
         assert_eq!(links.contains("func geometryCanDefer("), observed);
         if observed {
@@ -98,6 +98,7 @@ fn appkit_samples_only_live_mounts_and_owning_clips() {
         &source,
         [
             include_str!("../../swift/GeometryObservers.swift"),
+            include_str!("../../../../apple/scene/GeometryObservers.swift"),
             &bridge,
             include_str!("../GeometryObservers.swift"),
         ]

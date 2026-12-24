@@ -224,6 +224,8 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
         };
         let input = match cause {
             Cause::Open(url) => return (Input::Open { url: url.clone() }, Handler::Router),
+            #[cfg(any(exact_native, target_os = "ios"))]
+            Cause::Event(Event::Traverse { .. }) => return (Input::Back, Handler::Router),
             Cause::Event(Event::Back | Event::DismissModal { .. }) => {
                 return (Input::Back, Handler::Router)
             }

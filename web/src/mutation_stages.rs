@@ -30,7 +30,7 @@ pub(super) fn retained_rows(
     retire: bool,
 ) -> Checked<()> {
     if split && crate::routes::split::has_resizable(plan) {
-        crate::routes::split::keep_rails(dom)?;
+        crate::routes::split::keep_rails(dom, crate::viewport_list::enabled(plan))?;
     }
     let shared_door = row_hooks.text_input && row_hooks.control_dispatch == Some(true);
     if shared_door {

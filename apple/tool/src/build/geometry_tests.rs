@@ -903,7 +903,7 @@ component App:
         let result =
             contract::check_plan_target(&plan, host, None, std::path::Path::new("app.contract"));
         match *host {
-            "ios" | "macos" | "linux" | "windows" => result.unwrap(),
+            "ios" | "macos" | "linux" | "windows" | "web" => result.unwrap(),
             _ => assert_eq!(result.unwrap_err()[0].message, Plan::SPLIT_REMEDY),
         }
     }

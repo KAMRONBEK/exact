@@ -11,6 +11,7 @@ import android.graphics.PorterDuffColorFilter
 import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.RenderNode
 import android.graphics.Shader
 import android.text.Layout
 import android.text.StaticLayout
@@ -18,30 +19,43 @@ import android.text.TextUtils
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
+/** Whether a line that is wider than the box is cut at its edges, without an ellipsis. */
+internal val SceneNode.cutsLine: Boolean get() = singleLine && !ellipsize
+
+/** A box that is fitted to its line can be narrower than the line by the rounding of the two widths. */
+internal const val LINE_ROUNDING_PX = 0.5f
+
+/** Glyphs can reach past the box of a container that is fitted to them, so its recording does not clip. */
+internal fun SceneNode.newRecording() = RenderNode("node-$id").also {
+    it.setClipToBounds(false)
+    renderNode = it
+}
+
 internal inline fun Canvas.drawLabel(
     node: SceneNode,
     density: Float,
     wPx: Float,
     hPx: Float,
+    overflows: (Float) -> Boolean,
     drawGlyphs: () -> Boolean,
     drawText: (Float) -> Unit,
 ) {
+    val edges = node.fieldHints
+    val width = (if (edges == null) node.width else node.width - edges.left - edges.right).coerceAtLeast(0f) * density
     var saved = -1
-    if (node.animatingLayout || (node.singleLine && !node.ellipsize)) {
+    // The ink of a line that fits can still reach past the box, as an italic letter's does.
+    if (node.animatingLayout || (node.cutsLine && (node.clipEnabled || overflows(width)))) {
         saved = save()
         clipRect(0f, 0f, wPx, hPx)
     }
     // Glyph positions already include the insets. The fallback wraps at the
     // committed content width even while the visible bounds animate.
     if (!drawGlyphs()) {
-        var width = node.width
-        val edges = node.fieldHints
         if (edges != null) {
             if (saved < 0) saved = save()
             translate(edges.left * density, edges.top * density)
-            width = node.width - edges.left - edges.right
         }
-        drawText(width.coerceAtLeast(0f) * density)
+        drawText(width)
     }
     if (saved >= 0) restoreToCount(saved)
 }
@@ -323,7 +337,9 @@ internal class CanvasPrimitives(
     fun saveLayer(canvas: Canvas, scene: SceneState, node: SceneNode, wPx: Float, hPx: Float, opacity: Float): Int {
         val alpha = (opacity * 255f).roundToInt().coerceIn(0, 255)
         if (BOX_SHADOWS && scene.shadowBranch(node)) return canvas.saveLayerAlpha(null, alpha)
-        return canvas.saveLayerAlpha(0f, 0f, wPx, hPx, alpha)
+        // The layer clips, and the ink of a letter can reach past the box, though by less than the letter is high.
+        val ink = if (node.children.isEmpty() && node.kind != KIND_TEXT) 0f else minOf(hPx, 32f * density)
+        return canvas.saveLayerAlpha(-ink, -ink, wPx + ink, hPx + ink, alpha)
     }
 
     fun punchClearShape(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float) {
@@ -524,25 +540,40 @@ internal class CanvasPrimitives(
         return PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN).also { lastTintFilter = it }
     }
 
+    /** Whether the one line of a nowrap label is wider than its content box, which is [wPx] wide. */
+    fun overflows(scene: SceneState, node: SceneNode, wPx: Float, fallbackInk: Int): Boolean {
+        scene.tier2.overflows(node, density)?.let { return it }
+        if (INLINE_PARAGRAPHS && node.children.isNotEmpty()) {
+            drawParagraph(null, scene, node, wPx, fallbackInk)
+        } else {
+            if (node.singleLineState == 1) return false
+            val color = if (node.hasTextColor) node.textColor else fallbackInk
+            if (fitsLine(node, measurer.drawPaintFor(node, color), wPx)) return false
+            obtainLayout(node, wPx, color) { node.text }
+        }
+        return node.singleLineWidthPx > wPx + LINE_ROUNDING_PX
+    }
+
+    private fun fitsLine(node: SceneNode, paint: Paint, wPx: Float): Boolean {
+        if (node.singleLineState == 0) {
+            val text = node.text
+            node.singleLineState = 2
+            if (text.indexOf('\n') < 0 && (!node.singleLine || text.indexOf('\r') < 0)) {
+                val tw = paint.measureText(text)
+                if (tw <= wPx || (!node.singleLine && tw <= wPx + 1.5f)) {
+                    node.singleLineState = 1
+                    node.singleLineWidthPx = tw
+                }
+            }
+        }
+        return node.singleLineState == 1
+    }
+
     fun drawTextFast(canvas: Canvas, node: SceneNode, wPx: Float, fallbackInk: Int) {
         val color = if (node.hasTextColor) node.textColor else fallbackInk
         if (node.singleLineState != 2) {
             val drawPaint = measurer.drawPaintFor(node, color)
-            if (node.singleLineState == 0) {
-                val text = node.text
-                if (text.indexOf('\n') < 0 && (!node.singleLine || text.indexOf('\r') < 0)) {
-                    val tw = drawPaint.measureText(text)
-                    if (tw <= wPx || (!node.singleLine && tw <= wPx + 1.5f)) {
-                        node.singleLineState = 1
-                        node.singleLineWidthPx = tw
-                    } else {
-                        node.singleLineState = 2
-                    }
-                } else {
-                    node.singleLineState = 2
-                }
-            }
-            if (node.singleLineState == 1) {
+            if (fitsLine(node, drawPaint, wPx)) {
                 val tw = node.singleLineWidthPx
                 val tx = when (node.textAlign) {
                     1 -> ((wPx - tw) * 0.5f).coerceAtLeast(0f)
@@ -600,8 +631,9 @@ internal class CanvasPrimitives(
         val text = if (source is String) node.layoutText(source) else source
         if (INLINE_CONTROLS) drawPaint.density = density
         // Without an ellipsis, setMaxLines still wraps. Give nowrap text its natural width and clip the ink.
-        val lineWidth = if (node.singleLine && !node.ellipsize) {
-            maxOf(widthInt, ceil(Layout.getDesiredWidth(text, drawPaint)).toInt())
+        val lineWidth = if (node.cutsLine) {
+            node.singleLineWidthPx = Layout.getDesiredWidth(text, drawPaint)
+            maxOf(widthInt, ceil(node.singleLineWidthPx).toInt())
         } else widthInt
         val linePaint = if (FONT_LINES && node.lineHeight == 0f) measurer.linePaint(text, drawPaint) else null
         val lineHeight = linePaint?.normalLine(density) ?: node.lineHeight

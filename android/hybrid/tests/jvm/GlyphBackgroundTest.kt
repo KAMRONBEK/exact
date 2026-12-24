@@ -64,8 +64,7 @@ internal fun testGlyphBackgrounds() {
     for (utf8 in listOf(false, true)) {
         val ranges = mutableListOf<Triple<Int, Int, Int>>()
         scene.inlineRanges(paragraph, utf8) { link, start, end -> ranges.add(Triple(link.id, start, end)) }
-        val start = if (utf8) 2 else 0
-        requireHybridEquals(listOf(Triple(3, start, start + 1)), ranges, "covered run before link, UTF-8=$utf8")
+        requireHybridEquals(listOf(Triple(3, 0, 1)), ranges, "covered run before link, UTF-8=$utf8")
     }
 
     report(31)

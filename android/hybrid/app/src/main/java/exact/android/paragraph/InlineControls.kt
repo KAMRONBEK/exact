@@ -73,11 +73,10 @@ internal fun SceneState.inlineRanges(
     node: SceneNode, utf8: Boolean, visit: (SceneNode, Int, Int) -> Unit,
 ) {
     var offset = 0
-    // The glyph source retains covered runs. StaticLayout skips them.
-    textRuns(node, accessible = false, covered = utf8) { run, _ ->
+    textRuns(node, accessible = false) { run, _ ->
         val start = offset
         offset += if (!utf8) run.text.length else run.text.encodeToByteArray().size
-        if (utf8 && isHiddenByCoverOrInert(run.id, node.id)) return@textRuns
+        if (utf8 && run.inert) return@textRuns
         var action = run
         while (!action.isPressable) {
             if (action.parentId == node.id) return@textRuns

@@ -451,10 +451,15 @@ pub fn plan_uses_colour_roles(p: &Plan) -> bool {
             let role = p.str(row.role);
             let matches_row = p.str(row.name).eq_ignore_ascii_case(trimmed)
                 || (!role.is_empty() && role.eq_ignore_ascii_case(trimmed));
-            matches_row
-                && (row.slices.len != 0
-                    || !role.is_empty()
-                    || exact_core_plan::theme_fixed_literal(p, trimmed).is_none())
+            if !matches_row {
+                return false;
+            }
+            let fixed = if row.kind == 0 {
+                crate::style::theme_colour_value(p, trimmed)
+            } else {
+                exact_core_plan::theme_fixed_literal(p, trimmed)
+            };
+            row.slices.len != 0 || !role.is_empty() || fixed.is_none()
         })
     };
     let parse_checked = |b: &BindingsRow, v: &Value| {
@@ -543,6 +548,13 @@ pub fn plan_uses_colour_roles(p: &Plan) -> bool {
 /// `popovertarget`, or imperative `showModal`/`close` dialog commands (`P9`, `P11`).
 pub fn plan_uses_dialogs(p: &Plan) -> bool {
     exact_core_plan::dialog_commands_required(p) || exact_core_plan::needs_dialogs(p)
+}
+
+/// Whether a modal route in `p` declares the heights at which its sheet rests.
+pub fn plan_uses_route_sheets(p: &Plan) -> bool {
+    p.routes
+        .iter()
+        .any(|route| p.sheet_stops(route).next().is_some())
 }
 
 fn video_nodes(p: &Plan) -> impl Iterator<Item = exact_plan::NodesRow> + '_ {

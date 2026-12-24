@@ -522,30 +522,6 @@ pub(crate) fn prune_nested_dag(
     }
 }
 
-/// A shared body needs a definition for each nested call. Drop parents
-/// with uncovered sites, then prune any parents that depend on them.
-pub(crate) fn drop_uncovered_nested_parents(
-    file: &contract_syntax::File,
-    next_keep: &mut BTreeSet<String>,
-    bad_parents: BTreeSet<&str>,
-    copied: &BTreeSet<&str>,
-) -> Vec<(String, &'static str)> {
-    if bad_parents.is_empty() {
-        return Vec::new();
-    }
-    let mut dropped = Vec::with_capacity(bad_parents.len());
-    for parent in bad_parents {
-        next_keep.remove(parent);
-        dropped.push((parent.to_owned(), "nested-parent-uncovered-body-site"));
-    }
-    let after_parents = next_keep.clone();
-    prune_nested_dag(file, next_keep, copied);
-    for extra in after_parents.difference(next_keep) {
-        dropped.push((extra.clone(), "nested-dag-pruned"));
-    }
-    dropped
-}
-
 /// Resolve an action-prop argument expression (`actionName` or `actionName(arg0, arg1, ...)`)
 /// into `(action_name, curried_arg_exprs)`.
 pub(crate) fn split_action_arg(expr: &Expr) -> Option<(&str, &[Expr])> {
@@ -752,6 +728,13 @@ fn checked_instances(full: &Expanded, selected: &Expanded) -> Vec<Option<usize>>
     corresponding
 }
 
+pub(crate) fn has_lifted(ex: &Expanded) -> bool {
+    ex.state_instances.last().is_some_and(|&i| i != 0)
+        || ex.action_instances.last().is_some_and(|&i| i != 0)
+        || !ex.requests.is_empty()
+        || ex.root.resources.iter().any(|r| r.name.contains('#'))
+}
+
 /// A lifted declaration's numeric suffix belongs to one expansion. Its
 /// checked type belongs to the declaring instance and the written name.
 pub(crate) fn project_types(
@@ -759,12 +742,6 @@ pub(crate) fn project_types(
     types: &contract_types::Types,
     selected: &Expanded,
 ) -> Result<Option<contract_types::Types>, ()> {
-    let has_lifted = |ex: &Expanded| {
-        ex.state_instances.last().is_some_and(|&i| i != 0)
-            || ex.action_instances.last().is_some_and(|&i| i != 0)
-            || !ex.requests.is_empty()
-            || ex.root.resources.iter().any(|r| r.name.contains('#'))
-    };
     if !has_lifted(full) && !has_lifted(selected) {
         return Ok(None);
     }

@@ -116,18 +116,22 @@ MainActor.assumeIsolated {
   }
   @MainActor final class Observer: NSObject {
     var panel: NSPopover?
-    @objc func shown(_ note: Notification) { panel = note.object as? NSPopover }
+    // An animated popover finishes neither opening nor closing while the display sleeps.
+    @objc func opens(_ note: Notification) {
+      panel = note.object as? NSPopover
+      panel?.animates = false
+    }
   }
   let shown = Observer()
   NotificationCenter.default.addObserver(
-    shown, selector: #selector(Observer.shown),
-    name: NSPopover.didShowNotification, object: nil)
+    shown, selector: #selector(Observer.opens),
+    name: NSPopover.willShowNotification, object: nil)
   defer { NotificationCenter.default.removeObserver(shown) }
   @MainActor func open(button title: String = String(localized: "Done")) -> (NSDatePicker, NSButton)
   {
     shown.panel = nil
     tap(time)
-    wait { shown.panel != nil }
+    precondition(shown.panel?.isShown == true)
     func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
     let all = views(shown.panel!.contentViewController!.view)
     let field = all.compactMap { $0 as? NSDatePicker }.first!

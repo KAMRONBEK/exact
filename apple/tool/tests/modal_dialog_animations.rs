@@ -47,7 +47,10 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-const MODAL_RACES_HARNESS: &str = include_str!("navigation/ModalRacesHarness.swift");
+const MODAL_RACES_HARNESS: &str = concat!(
+    include_str!("navigation/ModalStack.swift"),
+    include_str!("navigation/ModalRacesHarness.swift")
+);
 const DIALOG_RACES_HARNESS: &str = include_str!("alerts/DialogRacesHarness.swift");
 const CROSS_PRESENTER_HARNESS: &str = include_str!("navigation/CrossPresenterHarness.swift");
 
@@ -375,7 +378,8 @@ fn run_probe(
 fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_tool::Result<()> {
     let swift_dir = repo_root().join("apple/swift");
     let applier_src = fs::read_to_string(swift_dir.join("Applier.swift")).unwrap();
-    let nav_src = fs::read_to_string(swift_dir.join("Navigation.swift")).unwrap();
+    let nav_src = fs::read_to_string(swift_dir.join("Navigation.swift")).unwrap()
+        + &fs::read_to_string(swift_dir.join("HistoryPop.swift")).unwrap();
     let modal_src = fs::read_to_string(swift_dir.join("ModalPresent.swift")).unwrap();
     let dialogs_src = fs::read_to_string(swift_dir.join("Dialogs.swift")).unwrap();
     let app_src = fs::read_to_string(swift_dir.join("App.swift")).unwrap();

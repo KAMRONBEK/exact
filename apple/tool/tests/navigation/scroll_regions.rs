@@ -6,7 +6,7 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
 
     let apple = root().join("apple");
     let app_src = fs::read_to_string(apple.join("swift/App.swift")).unwrap();
-    let fold_src = fs::read_to_string(apple.join("swift/FoldHost.swift")).unwrap();
+    let fold_src = fs::read_to_string(apple.join("fold/FoldHost.swift")).unwrap();
     let viewport_src = fs::read_to_string(apple.join("swift/Viewport.swift")).unwrap();
     let applier_src = fs::read_to_string(apple.join("swift/Applier.swift")).unwrap();
 
@@ -37,7 +37,7 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
         "x86_64"
     };
     let target = format!("{arch}-apple-ios26.0-macabi");
-    let fold_continuous = apple.join("swift/FoldContinuous.swift");
+    let fold_continuous = apple.join("fold/FoldContinuous.swift");
 
     let run_variant = |name: &str,
                        fold: &str,

@@ -1233,17 +1233,6 @@ pub unsafe extern "C" fn exact_worker_run_shown(_raw: *mut c_void, ran: *mut boo
     true
 }
 
-#[cfg(all(exact_native, exact_geometry_observers, any(exact_host_appkit, test)))]
-fn geometry_observation(input: &Event) -> bool {
-    matches!(
-        input,
-        Event::Native {
-            kind: exact_scene::NativeEvent::Resize | exact_scene::NativeEvent::Intersect,
-            ..
-        }
-    )
-}
-
 impl WorkerSession {
     fn shown(&self) -> Option<ShownIdentity> {
         let m = self.meta.0.lock().unwrap();
@@ -1287,8 +1276,14 @@ impl WorkerSession {
             } => true,
             _ => false,
         };
-        #[cfg(all(exact_native, exact_geometry_observers, any(exact_host_appkit, test)))]
-        let geometry = geometry_observation(&input);
+        #[cfg(all(exact_native, exact_geometry_observers))]
+        let geometry = matches!(
+            input,
+            Event::Native {
+                kind: exact_scene::NativeEvent::Resize | exact_scene::NativeEvent::Intersect,
+                ..
+            }
+        );
         #[cfg(exact_mac_reader)]
         let reader = mac::reader_target(&input);
         let event = Event::Shown {
@@ -1299,7 +1294,7 @@ impl WorkerSession {
         // Keep each shown identity and its edit sequence paired with the queued input.
         let mut meta = self.meta.0.lock().unwrap();
         let post = || {
-            #[cfg(all(exact_native, exact_geometry_observers, any(exact_host_appkit, test)))]
+            #[cfg(all(exact_native, exact_geometry_observers))]
             if geometry {
                 return worker.post_before_revision(event).map(|seq| (seq, false));
             }
@@ -1331,7 +1326,7 @@ impl WorkerSession {
                 true
             }
             // The observer keeps the unposted reading and reports it on a later pass.
-            #[cfg(all(exact_native, exact_geometry_observers, any(exact_host_appkit, test)))]
+            #[cfg(all(exact_native, exact_geometry_observers))]
             Err(Verdict::QueueFull | Verdict::Dropped) if geometry => false,
             // Only a live reader retains these events for retry.
             #[cfg(exact_mac_reader)]
@@ -1391,6 +1386,14 @@ worker_ffi! {
             meta.appkit.probe_backs += 1;
         }
         posted
+    }
+
+    #[cfg(any(exact_native, target_os = "ios"))]
+    unsafe fn exact_worker_traverse(
+        &mut s, shown: Acknowledgement, outlet: u32, source: u64, destination: u64,
+    ) -> bool {
+        let event = Event::Traverse { shown, outlet, source, destination };
+        s.worker.as_ref().is_some_and(|w| w.post_reserving_slot(event).is_ok())
     }
 
     unsafe fn exact_worker_dismiss_modal(&mut s, modal_root_visit: u64, _count: u32) -> bool {
@@ -1466,6 +1469,12 @@ pub use haptics::exact_worker_take_haptics;
 mod mac;
 #[cfg(any(exact_host_appkit, test))]
 pub use mac::*;
+
+#[cfg(all(exact_native, any(exact_host_appkit, exact_geometry_observers)))]
+#[path = "worker_native.rs"]
+mod native;
+#[cfg(all(exact_native, any(exact_host_appkit, exact_geometry_observers)))]
+pub use native::exact_worker_native;
 
 #[path = "worker_carrier.rs"]
 mod carrier_ffi;

@@ -216,6 +216,8 @@ pub struct ListRows {
 mod columns;
 mod links;
 pub use columns::{carried_kind, needs_columns, ColumnLink, COLUMNS};
+#[cfg(exact_live_reads)]
+pub use exact_core_data::feeds::{Heard, Hearing};
 pub use exact_core_data::host_facts;
 pub use exact_core_data::kept;
 pub use exact_core_data::terminal_surface;
@@ -235,9 +237,11 @@ pub use links::{
 pub(crate) use links::{forest, held};
 pub use regions::{paragraph_regions, select_mounts, DescriptionMargins, RegionLinks, RegionTree};
 pub use theme::{
+    colour_with as theme_colour_with, css_colours as theme_css_colours,
     fixed_literal as theme_fixed_literal, fixed_number as theme_fixed_number,
     fixed_scalar as theme_fixed_scalar, fixed_value as theme_fixed_value, generic_font_stack,
-    paint_value as theme_paint_value, takes_number as theme_takes_number, FULL_THEME,
+    linked_colour as theme_linked_colour, paint_value as theme_paint_value,
+    takes_number as theme_takes_number, FULL_THEME,
 };
 mod theme;
 use columns::rule_of;
@@ -279,6 +283,8 @@ impl Decoder {
             failures,
             timer_delays: timer_delays && !cfg!(exact_literal_timers),
             refusals: false,
+            #[cfg(exact_live_reads)]
+            lives: false,
             #[cfg(exact_field_defaults)]
             field_defaults: false,
             #[cfg(exact_functions)]
@@ -319,6 +325,16 @@ impl Decoder {
             reader
         }
         #[cfg(not(exact_functions))]
+        self
+    }
+
+    #[cfg_attr(not(exact_live_reads), allow(unused_mut))]
+    pub const fn with_live_reads(mut self) -> Self {
+        #[cfg(exact_live_reads)]
+        {
+            self.tables.lives = true;
+            self.validate = self.tables.validator();
+        }
         self
     }
 
@@ -403,6 +419,10 @@ fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
 /// Screen requests select independent reducers and host readers (LLP 1172.008.001).
 pub fn wakelock_required(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::Wakelock)
+}
+
+pub fn field_decorations(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::Decorations)
 }
 
 pub fn orientationlock_required(plan: &Plan) -> bool {
@@ -587,6 +607,13 @@ impl Links {
         let authored = host == AdmissionHost::UIKit
             && self.native.and_then(|t| t.host) == Some(AdmissionHost::UIKit);
         move |key| {
+            // A build tool can inspect a UIKit target. A running session needs the reader.
+            if authored
+                && !cfg!(all(exact_native, exact_field_decorations))
+                && key == "prop.decorations"
+            {
+                return None;
+            }
             // UIKIT_TEST drives resize and pointer handlers directly. A native presenter
             // still has to implement each capability.
             if authored && matches!(key, "handlers.event.resize" | "value.style.user_select") {
@@ -630,6 +657,10 @@ impl Links {
             }
             #[cfg(exact_functions)]
             if self.decoder.tables.functions && key == "table.functions" {
+                return Some(Lower::Metadata);
+            }
+            #[cfg(exact_live_reads)]
+            if self.decoder.tables.lives && key == "table.lives" {
                 return Some(Lower::Metadata);
             }
             let terminal = self.style_column == Some(StyleColumn::Terminal);

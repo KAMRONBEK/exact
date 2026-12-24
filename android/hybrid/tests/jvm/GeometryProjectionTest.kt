@@ -5,10 +5,13 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.text.StaticLayout
+import android.text.TextPaint
 import com.sun.management.ThreadMXBean
 import java.lang.management.ManagementFactory
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Base64
 
 internal fun testSiblingPaintOrder() {
     val scene = SceneState()
@@ -258,7 +261,9 @@ internal fun testLabelInsets() {
     fun checkRun(glyphs: Boolean, end: Int) {
         val pixels = Bitmap.createBitmap(104, 24, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(pixels)
-        canvas.drawLabel(label, 2f, label.shownWidth * 2f, label.shownHeight * 2f, drawGlyphs = {
+        canvas.drawLabel(label, 2f, label.shownWidth * 2f, label.shownHeight * 2f, overflows = {
+            error("only nowrap text is cut")
+        }, drawGlyphs = {
             if (glyphs) canvas.drawRect(38f, 6f, 104f, 8f, paint)
             glyphs
         }) { width ->
@@ -281,6 +286,122 @@ internal fun testLabelInsets() {
     change(24f, true)
     change(null, true)
     check(label.fieldHints == null)
+}
+
+/** The ink of a letter can reach past its advance. Only a nowrap line that does not fit is cut. */
+internal fun testNowrapInk() {
+    val scene = SceneState()
+    val primitives = CanvasPrimitives(
+        2f, TextMeasurer(2f), ExactVectorRenderer(Resources.getSystem().assets), ExactThemeState(),
+    )
+    val label = SceneNode(1).apply {
+        kind = KIND_TEXT
+        textFlags = 64
+        width = 20f
+        height = 10f
+    }
+    scene.nodes[1] = label
+    val paint = Paint().apply { color = -1 }
+
+    /** Whether the box cuts ink that reaches 8 px past it. */
+    fun cuts(glyphs: Boolean = false): Boolean {
+        val pixels = Bitmap.createBitmap(110, 20, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(pixels)
+        val end = label.shownWidth * 2f
+        canvas.drawLabel(label, 2f, end, 20f, overflows = { primitives.overflows(scene, label, it, -1) }, drawGlyphs = {
+            if (glyphs) canvas.drawRect(0f, 0f, end + 8f, 20f, paint)
+            glyphs
+        }) {
+            check(!glyphs)
+            canvas.drawRect(0f, 0f, end + 8f, 20f, paint)
+        }
+        check(pixels.getPixel(end.toInt() - 1, 6) != 0)
+        return pixels.getPixel(end.toInt() + 4, 6) == 0
+    }
+
+    // The letters of the JVM's paint are 10 px wide.
+    fun line(words: String, dp: Float = 20f) = with(label) {
+        text = words
+        width = dp
+        singleLineState = 0
+        cachedLayout = null
+    }
+    line("four")
+    check(!cuts()) { "the ink of a line that fits" }
+    label.clipEnabled = true
+    check(cuts()) { "a label that hides its overflow" }
+    label.clipEnabled = false
+    line("fives")
+    check(cuts()) { "a line wider than its box" }
+    label.textFlags = 64 or 128
+    check(!cuts()) { "an ellipsis already fits the line" }
+    label.textFlags = 64
+    line("fives", dp = 24.625f)
+    check(cuts()) { "a line 0.75 px wider than its box, whose layout rounds to the same width" }
+    line("fives", dp = 24.9f)
+    check(!cuts()) { "a box fitted to its line" }
+    line("four")
+    label.layoutSample = doubleArrayOf(0.0, 0.0, 15.0, 10.0)
+    check(cuts()) { "a box that animates cuts its text" }
+    label.layoutSample = null
+
+    // The runs of a paragraph are laid out on a device only.
+    label.children = intArrayOf(2)
+    label.cachedLayout = StaticLayout.Builder.obtain("", 0, 0, TextPaint(), 1).build()
+    label.cachedLayoutWidthPx = 40
+    label.singleLineWidthPx = 41f
+    check(cuts()) { "a paragraph wider than its box" }
+    label.singleLineWidthPx = 40f
+    check(!cuts()) { "a paragraph that fits" }
+    label.children = intArrayOf()
+
+    fun shaped(start: Float, used: Float) {
+        val line = ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN)
+            .put("EXGL".toByteArray()).putShort(3).putShort(0).putInt(1).putInt(0)
+            .putFloat(start).putFloat(0f).putFloat(8f).putFloat(used).putFloat(10f).putInt(0)
+        val wire = Base64.getEncoder().encode(line.array())
+        val tail = ByteBuffer.allocate(24 + wire.size).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(ExglWire.TAIL_MAGIC).putInt(0).putInt(1).putInt(1).putInt(wire.size).put(wire).putInt(0)
+        tail.flip()
+        scene.tier2.applyTail(tail, scene) {}
+    }
+    shaped(start = 0f, used = 20f)
+    check(!cuts(glyphs = true)) { "a shaped line that fits" }
+    shaped(start = 0f, used = 21f)
+    check(cuts(glyphs = true)) { "a shaped line wider than its box" }
+    shaped(start = -1f, used = 20f)
+    check(cuts(glyphs = true)) { "a shaped line that starts before its box" }
+    scene.applyTextMetadata(4, right = 4f)
+    val left = checkNotNull(label.fieldHints).left
+    label.width = left + 24f
+    shaped(start = left, used = 20f)
+    check(!cuts(glyphs = true)) { "a shaped line that fits between its insets" }
+    shaped(start = left, used = 23f)
+    check(cuts(glyphs = true)) { "a shaped line that reaches into its right inset" }
+}
+
+/** A translucent layer leaves room for ink past the box, and stays small where nothing can draw past it. */
+internal fun testTranslucentLayers() {
+    val primitives = CanvasPrimitives(
+        2f, TextMeasurer(2f), ExactVectorRenderer(Resources.getSystem().assets), ExactThemeState(),
+    )
+    var layer = emptyList<Float>()
+    val canvas = object : Canvas() {
+        override fun saveLayerAlpha(left: Float, top: Float, right: Float, bottom: Float, alpha: Int): Int {
+            // A list tells -0 from 0, and a layer does not.
+            layer = listOf(left, top, right, bottom).map { it + 0f }
+            return 0
+        }
+    }
+    fun bounds(type: Int, height: Float, vararg inside: Int): List<Float> {
+        val box = SceneNode(1).apply { kind = type; children = inside }
+        primitives.saveLayer(canvas, SceneState(), box, 48f, height, 0.5f)
+        return layer
+    }
+    check(bounds(KIND_BOX, 48f) == listOf(0f, 0f, 48f, 48f)) { "a box without content" }
+    check(bounds(KIND_TEXT, 20f) == listOf(-20f, -20f, 68f, 40f)) { "a label" }
+    check(bounds(KIND_BOX, 20f, 2) == listOf(-20f, -20f, 68f, 40f)) { "a box around a label" }
+    check(bounds(KIND_BOX, 900f, 2) == listOf(-64f, -64f, 112f, 964f)) { "at most 32 dp" }
 }
 
 internal fun testNativeViewAndVideoGeometryProjectionParity() {

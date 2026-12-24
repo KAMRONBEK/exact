@@ -19,19 +19,19 @@ Look up: `contract vocab <name> …`; list: `--all`.
 
 ## functions
 at: xs.at(i) -> T?  (-1 is last)
-calendarDiff: calendarDiff(from, to, "years"|"months") -> number?  (whole; YYYY-MM-DD)
+calendarDiff: calendarDiff(from, to, "years"|"months"|"days") -> number?  (YYYY-MM-DD)
 concat: xs.concat(ys) -> T[]
 filter: xs.filter(x => bool) -> T[]
 flat: xs.flat() -> T[]
 first: first(xs) -> T?
-formatDate: formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso") -> string
+formatDate: formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow") -> string
 formatDay: formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string  (Today)
 formatDecimal: (cents to "12.34"; literal digits)
-formatNumber: formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits) -> string  (1,234.5; 26%)
+formatNumber: formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits?) -> string  (99.6%)
 formatTime: formatTime(ms, offset, "short"|"2-digit") -> string  ("2:13 PM"; offset: min east of UTC)
 frame: (action)
 includes: s.includes(x) -> bool  (text or list)
-indexOf: s.indexOf(x) -> number  (-1 for none)
+indexOf: s.indexOf(x) -> number
 isEmpty: s.isEmpty() -> bool
 join: xs.join(sep) -> string
 length: s.length -> number  (text or list)
@@ -43,7 +43,7 @@ rangeFrame: (action)
 reset: reset(r, url) -> Router
 round: (half up)
 slice: s.slice(start, end?) -> text|list
-sortBy: sortBy(xs, x => key, "desc"?) -> T[]  (stable)
+sortBy: sortBy(xs, x => key, "desc"?) -> T[]
 t: t("key", name=value) -> string  (localized)
 toFixed: (literal digits)
 toString: x.toString() -> string
@@ -174,7 +174,7 @@ column:
       text(e.message)
 ```
 ### a dated record
-Read the clock on write (`performanceNow()` restarts at 0); `"iso"` is the day key, `formatDay` formats Today/Yesterday. Tests pin `epoch` and `time-zone`.
+Log an `"iso"` day key. Use `formatDay` for Today and Yesterday. Pin `epoch` and `time-zone` in tests.
 ```contract
 type Time = { epochAtZero: number, utcOffset: number }
 state days = []

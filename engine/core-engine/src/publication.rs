@@ -526,9 +526,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         core.table_work()
             .count(|c| c.bytes_copied += last.tables.extent().1);
         let reader = core.reader();
-        #[cfg(exact_tier2_text)]
-        self.add_text_ancestors(core, &mut updates);
-        self.add_button_parents(core, numbers, last, &mut updates);
+        self.add_parents(core, numbers, last, &mut updates);
         for (at, row) in next.rows.changes(updates).map_err(fault)? {
             let node = numbers.number(&reader, row.id).map_err(fault)?;
             let children = core::mem::take(&mut tables.items[at].children);
@@ -572,10 +570,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         navigation: bool,
         #[cfg(exact_native)] (scene, pushed): (&exact_scene::Snapshot, &BTreeSet<u64>),
     ) -> Result<Option<Staged>, String> {
-        #[cfg(all(exact_native, exact_tier2_text))]
-        self.add_text_ancestors(core, updates);
         #[cfg(exact_native)]
-        self.add_button_parents(core, numbers, last, updates);
+        self.add_parents(core, numbers, last, updates);
         #[cfg(exact_native)]
         if !self.keeps_bars(core, numbers, last, updates, pushed, scene) {
             return Ok(None);
@@ -778,6 +774,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                 let control = dynamic_type.as_deref().or_else(|| site.control(&self.plan));
                 let margins = extended.map(|e| e.field_margins()).unwrap_or_default();
                 crate::native::field(sides, node, margins, site, control, row, linked)?;
+                #[cfg(exact_field_decorations)]
+                crate::native::decorations::publish(sides, node, &row.properties, self.columns)?;
             }
             if kind == Kind::Box && SELECT & exact_core_plan::STYLE_MASK != 0 {
                 helpers::mount_view_reader(core, row.id, node, sides);

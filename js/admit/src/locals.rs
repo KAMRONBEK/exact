@@ -1,20 +1,26 @@
 use oxc_allocator::Allocator;
 use oxc_ast::{
     ast::{
-        AssignmentOperator, AssignmentTarget, BinaryOperator, BindingPattern, Expression,
-        ForStatementInit, Statement, UnaryOperator, VariableDeclarationKind,
+        AssignmentOperator, AssignmentTarget, BinaryOperator, BindingPattern,
+        ComputedMemberExpression, Expression, ForStatementInit, LogicalOperator, Statement,
+        UnaryOperator, VariableDeclarationKind,
     },
     AstKind,
 };
 use oxc_parser::{Parser, ParserReturn};
 use oxc_semantic::{NodeId, Semantic, SemanticBuilder, SymbolFlags, SymbolId};
 use oxc_span::{GetSpan, SourceType, Span};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
 pub(crate) struct Locals {
     pub uses_intl: bool,
     pub native_intl: Option<super::Finding>,
+    pub view_comparisons: HashSet<usize>,
+    pub crypto_probes: HashSet<usize>,
+    pub crypto_calls: HashSet<usize>,
+    pub methods: HashSet<usize>,
+    pub failed_inputs: HashMap<usize, usize>,
     pub names: HashSet<(usize, usize)>,
     // Closing brackets of proven members and of arrays, which have no key.
     pub safe_brackets: HashSet<usize>,
@@ -53,10 +59,10 @@ pub(crate) enum Scope {
     Segment,
 }
 
-/// Conservative byte-level prefilter for `intl_usage`: every identifier or property
-/// inspected by `intl_usage` contains one of these ASCII substrings unless escaped with `\`.
+/// Escapes and concatenations can split any of the literal names.
 pub(crate) fn might_use_intl(src: &str) -> bool {
     src.contains("Intl")
+        || src.contains('[') && (src.contains('+') || src.contains("${"))
         || src.contains("Locale")
         || src.contains("locale")
         || src.contains("format")
@@ -169,6 +175,18 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
     };
     for node in nodes.iter() {
         let span = match node.kind() {
+            AstKind::StaticMemberExpression(m) if matches!(scope, Scope::Module) => {
+                if m.property.name == "constructor" && view_comparison(&built.semantic, m).is_some()
+                {
+                    locals
+                        .view_comparisons
+                        .insert(m.property.span.start as usize);
+                }
+                if m.property.name == "crypto" && m.object.is_specific_id("globalThis") {
+                    crypto_probe(&built.semantic, node.id(), &mut locals);
+                }
+                continue;
+            }
             // The complete bundle owns key proofs. Callers and writes
             // can be in a different origin from the member.
             AstKind::ComputedMemberExpression(member) if matches!(scope, Scope::Module) => {
@@ -178,6 +196,7 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
                     classify(&member.expression, known, 0),
                     Some(Fact::Index | Fact::Name(_))
                 ) && !(typescript && in_merged(&built.semantic, node.id()))
+                    || !typescript && record_lookup(&built.semantic, member, &mut locals).is_some()
                 {
                     locals.safe_brackets.insert(member.span.end as usize);
                 } else if typescript {
@@ -196,10 +215,12 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
             // initializer or method body can still read a host global.
             AstKind::IdentifierName(id) if checked_name(&id.name) || id.name == "with" => {
                 match nodes.parent_kind(node.id()) {
-                    AstKind::MethodDefinition(_) => id.span,
-                    AstKind::ObjectProperty(p) if p.method => id.span,
+                    AstKind::MethodDefinition(_) => {}
+                    AstKind::ObjectProperty(p) if p.method || p.kind.is_accessor() => {}
                     _ => continue,
                 }
+                locals.methods.insert(id.span.start as usize);
+                id.span
             }
             AstKind::ExportSpecifier(spec) if spec.exported.name() == "crypto" => {
                 spec.exported.span()
@@ -288,6 +309,23 @@ fn intl_property(name: &str) -> IntlUse {
     }
 }
 
+fn joined_name(src: &str, expression: &Expression<'_>) -> Option<IntlUse> {
+    let expr = expression.get_inner_expression();
+    if !matches!(
+        expr,
+        Expression::BinaryExpression(_) | Expression::TemplateLiteral(_)
+    ) {
+        return None;
+    }
+    let tokens = super::tokenize(expr.span().source_text(src)).ok()?;
+    let mut end = 0;
+    let super::ConstStrEval::Value(key) = super::eval_const_string_expr(&tokens, &mut end, 0)
+    else {
+        return None;
+    };
+    (end == tokens.len()).then(|| intl_property(&key))
+}
+
 fn directly_called(semantic: &Semantic<'_>, mut id: NodeId) -> bool {
     let nodes = semantic.nodes();
     loop {
@@ -346,10 +384,10 @@ fn intl_usage(src: &str, semantic: &Semantic<'_>, known: &[Option<Fact>], locals
                     if let Some(name) = member.static_property_name().and_then(|n| n.as_str()) {
                         intl_property(name)
                     } else if let AstKind::ComputedMemberExpression(m) = kind {
-                        let Some(Fact::Name(usage)) = classify(&m.expression, known, 0) else {
-                            continue;
-                        };
-                        usage
+                        match classify(&m.expression, known, 0) {
+                            Some(Fact::Name(usage)) => usage,
+                            _ => joined_name(src, &m.expression).unwrap_or(IntlUse::None),
+                        }
                     } else {
                         continue;
                     };
@@ -479,6 +517,302 @@ fn after_write(parent: AstKind<'_>, fact: Fact, known: &[Option<Fact>]) -> Optio
     }
 }
 
+// Only the boolean escapes. Keep both property reads and the short circuit
+// intact because even a real view can override its constructor.
+fn view_comparison(
+    sem: &Semantic<'_>,
+    ctor: &oxc_ast::ast::StaticMemberExpression<'_>,
+) -> Option<()> {
+    let nodes = sem.nodes();
+    let mut parents = nodes.ancestor_kinds(ctor.node_id.get());
+    let AstKind::StaticMemberExpression(name) = parents.next()? else {
+        return None;
+    };
+    let AstKind::BinaryExpression(eq) = parents.next()? else {
+        return None;
+    };
+    let AstKind::LogicalExpression(and) = parents.next()? else {
+        return None;
+    };
+    let Expression::CallExpression(test) = &and.left else {
+        return None;
+    };
+    let Expression::StaticMemberExpression(method) = &test.callee else {
+        return None;
+    };
+    let [arg] = test.arguments.as_slice() else {
+        return None;
+    };
+    (name.property.name == "name"
+        && eq.operator == BinaryOperator::StrictEquality
+        && matches!(eq.right, Expression::StringLiteral(_))
+        && and.operator == LogicalOperator::And
+        && test
+            .callee
+            .is_specific_member_access("ArrayBuffer", "isView")
+        && sem.is_unresolved_reference(method.object.node_id())
+        && binding(sem, arg.as_expression()?)? == binding(sem, &ctor.object)?)
+    .then_some(())
+}
+
+pub(super) fn crypto_method(name: &str) -> bool {
+    matches!(name, "getRandomValues" | "randomUUID" | "randomBytes")
+}
+
+// A package can cache the result of a presence test. Send calls through
+// the same grant and trap checks as a free crypto reference at that site.
+fn crypto_probe(sem: &Semantic<'_>, id: NodeId, locals: &mut Locals) -> Option<()> {
+    let nodes = sem.nodes();
+    let scopes = sem.scoping();
+    let AstKind::ConditionalExpression(cond) = nodes.parent_kind(id) else {
+        return None;
+    };
+    let Expression::LogicalExpression(test) = &cond.test else {
+        return None;
+    };
+    let Expression::BinaryExpression(has) = &test.right else {
+        return None;
+    };
+    let decl = nodes.parent_id(nodes.parent_id(id));
+    let AstKind::VariableDeclarator(var) = nodes.kind(decl) else {
+        return None;
+    };
+    if cond.consequent.node_id() != id
+        || !cond.alternate.is_void_0()
+        || test.operator != LogicalOperator::And
+        || has.operator != BinaryOperator::In
+        || !has.left.is_specific_string_literal("crypto")
+        || !has.right.is_specific_id("globalThis")
+        || !sem.is_unresolved_reference(has.right.node_id())
+        || !matches!(
+            nodes.parent_kind(nodes.parent_id(decl)),
+            AstKind::Program(_)
+        )
+    {
+        return None;
+    }
+    let symbol = var.id.get_binding_identifier()?.symbol_id.get()?;
+    if !scopes.symbol_redeclarations(symbol).is_empty() {
+        return None;
+    }
+    let mut calls = Vec::new();
+    for r in scopes.get_resolved_references(symbol) {
+        let id = r.node_id();
+        match nodes.parent_kind(id) {
+            AstKind::LogicalExpression(e)
+                if e.operator == LogicalOperator::And && e.left.node_id() == id => {}
+            AstKind::StaticMemberExpression(m) if crypto_method(&m.property.name) => {
+                match nodes.parent_kind(m.node_id.get()) {
+                    AstKind::UnaryExpression(u) if u.operator == UnaryOperator::Typeof => {}
+                    AstKind::CallExpression(c) if c.callee.node_id() == m.node_id.get() => {
+                        calls.push(m.span.start as usize)
+                    }
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        }
+    }
+    locals.crypto_calls.extend(calls);
+    locals
+        .crypto_probes
+        .insert(cond.consequent.span().start as usize);
+    Some(())
+}
+
+fn binding(sem: &Semantic<'_>, expr: &Expression<'_>) -> Option<SymbolId> {
+    let Expression::Identifier(id) = expr else {
+        return None;
+    };
+    sem.scoping()
+        .get_reference(id.reference_id.get()?)
+        .symbol_id()
+}
+
+// A fresh literal has no aliases. The frozen Object prototype contributes
+// no enumerable keys. Reject a prototype setter even with a static name.
+fn closed_record(arg: &Expression<'_>) -> bool {
+    let Expression::ObjectExpression(obj) = arg else {
+        return false;
+    };
+    !obj.properties.is_empty()
+        && obj.properties.iter().all(|prop| {
+            let Some(p) = prop.as_property() else {
+                return false;
+            };
+            let Some(name) = p.key.static_name() else {
+                return false;
+            };
+            !p.computed
+                && !p.kind.is_accessor()
+                && p.value.is_function()
+                && name.as_str().is_some_and(|s| {
+                    s != "__proto__"
+                        && !super::restricted_property(s)
+                        && intl_property(s) == IntlUse::None
+                })
+        })
+}
+
+// The record only occurs as the loop source and the receiver of this
+// read. A second write to the iteration variable would break the proof.
+fn enumerated_key(
+    sem: &Semantic<'_>,
+    member: &ComputedMemberExpression<'_>,
+    input: SymbolId,
+) -> Option<()> {
+    let scopes = sem.scoping();
+    let nodes = sem.nodes();
+    let key = binding(sem, &member.expression)?;
+    let decl = scopes.symbol_declaration(key);
+    let AstKind::ForInStatement(stmt) = nodes.parent_kind(nodes.parent_id(decl)) else {
+        return None;
+    };
+    if binding(sem, &stmt.right)? != input
+        || !stmt.body.span().contains_inclusive(member.span)
+        || !scopes.symbol_redeclarations(key).is_empty()
+        || scopes.get_resolved_references(key).any(|r| r.is_write())
+        || scopes.get_resolved_reference_ids(input).len() != 2
+    {
+        return None;
+    }
+    let AstKind::VariableDeclarator(d) = nodes.kind(decl) else {
+        return None;
+    };
+    matches!(d.id, BindingPattern::BindingIdentifier(_)).then_some(())
+}
+
+// For a deferred initializer the record survives in a closure. Only the
+// truth test, the own-name lookup and clearing it to zero may also use it.
+fn first_own_key(
+    sem: &Semantic<'_>,
+    member: &ComputedMemberExpression<'_>,
+    input: SymbolId,
+) -> Option<()> {
+    let nodes = sem.nodes();
+    let scopes = sem.scoping();
+    let Expression::ComputedMemberExpression(key) = &member.expression else {
+        return None;
+    };
+    let Expression::CallExpression(call) = &key.object else {
+        return None;
+    };
+    let [arg] = call.arguments.as_slice() else {
+        return None;
+    };
+    let arg = arg.as_expression()?;
+    if !key.expression.is_number_0() || binding(sem, arg)? != input {
+        return None;
+    }
+    let get = binding(sem, &call.callee)?;
+    let id = scopes.symbol_declaration(get);
+    let AstKind::VariableDeclarator(alias) = nodes.kind(id) else {
+        return None;
+    };
+    let Expression::StaticMemberExpression(method) = alias.init.as_ref()? else {
+        return None;
+    };
+    if !matches!(alias.id, BindingPattern::BindingIdentifier(_))
+        || !matches!(nodes.parent_kind(nodes.parent_id(id)), AstKind::Program(_))
+        || !scopes.symbol_redeclarations(get).is_empty()
+        || scopes.symbol_is_mutated(get)
+        || method.property.name != "getOwnPropertyNames"
+        || !method.object.is_specific_id("Object")
+        || !sem.is_unresolved_reference(method.object.node_id())
+        || scopes
+            .root_unresolved_references()
+            .get("Object")?
+            .iter()
+            .any(|&r| scopes.get_reference(r).is_write())
+    {
+        return None;
+    }
+    for r in scopes.get_resolved_references(input) {
+        let id = r.node_id();
+        if id == arg.node_id() || id == member.object.node_id() {
+            continue;
+        }
+        match nodes.parent_kind(id) {
+            AstKind::LogicalExpression(e)
+                if e.operator == LogicalOperator::And && e.left.node_id() == id => {}
+            AstKind::AssignmentExpression(e)
+                if r.is_write()
+                    && e.operator == AssignmentOperator::Assign
+                    && e.right.is_number_0() => {}
+            _ => return None,
+        }
+    }
+    Some(())
+}
+
+fn record_lookup(
+    sem: &Semantic<'_>,
+    member: &ComputedMemberExpression<'_>,
+    locals: &mut Locals,
+) -> Option<()> {
+    let scopes = sem.scoping();
+    let nodes = sem.nodes();
+    let input = binding(sem, &member.object)?;
+    let param = scopes.symbol_declaration(input);
+    let AstKind::FormalParameter(p) = nodes.kind(param) else {
+        return None;
+    };
+    let arrow = nodes.parent_id(nodes.parent_id(param));
+    let AstKind::ArrowFunctionExpression(f) = nodes.kind(arrow) else {
+        return None;
+    };
+    let decl = nodes.parent_id(arrow);
+    let AstKind::VariableDeclarator(d) = nodes.kind(decl) else {
+        return None;
+    };
+    if p.initializer.is_some()
+        || !matches!(p.pattern, BindingPattern::BindingIdentifier(_))
+        || !scopes.symbol_redeclarations(input).is_empty()
+        || !matches!(
+            nodes.parent_kind(nodes.parent_id(decl)),
+            AstKind::Program(_)
+        )
+    {
+        return None;
+    }
+    let helper = d.id.get_binding_identifier()?.symbol_id.get()?;
+    if scopes.symbol_is_unused(helper) || !scopes.symbol_redeclarations(helper).is_empty() {
+        return None;
+    }
+    // A method call would expose the record as `this`.
+    match nodes.parent_kind(member.node_id.get()) {
+        AstKind::ObjectProperty(_) => enumerated_key(sem, member, input)?,
+        AstKind::SequenceExpression(_) => first_own_key(sem, member, input)?,
+        _ => return None,
+    }
+    let pos = f
+        .params
+        .items
+        .iter()
+        .position(|p| p.node_id.get() == param)?;
+    for r in scopes.get_resolved_references(helper) {
+        let AstKind::CallExpression(call) = nodes.parent_kind(r.node_id()) else {
+            return None;
+        };
+        if call.callee.node_id() != r.node_id() {
+            return None;
+        }
+        if call.arguments.iter().take(pos).any(|a| a.is_spread())
+            || !call
+                .arguments
+                .get(pos)
+                .and_then(|a| a.as_expression())
+                .is_some_and(closed_record)
+        {
+            locals
+                .failed_inputs
+                .insert(member.span.end as usize, call.span.start as usize);
+            return None;
+        }
+    }
+    Some(())
+}
+
 // A private unary function has a closed set of inputs only when every
 // reference calls it directly. Passing the function on loses the proof.
 fn parameter_fact(semantic: &Semantic<'_>, decl: NodeId, known: &[Option<Fact>]) -> Option<Fact> {
@@ -503,7 +837,10 @@ fn parameter_fact(semantic: &Semantic<'_>, decl: NodeId, known: &[Option<Fact>])
         return None;
     }
     let mut result: Option<Fact> = None;
-    for r in scopes.get_resolved_references(symbol) {
+    for r in scopes
+        .get_resolved_references(symbol)
+        .filter(|r| r.is_value())
+    {
         let AstKind::CallExpression(call) = nodes.parent_kind(r.node_id()) else {
             return None;
         };

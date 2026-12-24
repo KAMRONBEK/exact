@@ -160,6 +160,7 @@ extension SessionView {
       let autofocus: [UInt32]
     #endif
     seedCanvasRevision(&revision)
+    let intersections = pendingIntersections(self, revision)
     let applyStops = pendingSheetStops(self, revision)
     do {
       try loadVectorsIfNeeded()
@@ -192,6 +193,7 @@ extension SessionView {
       guard hatchSessionAlive(self, session) else { return }
     } catch {
       guard hatchSessionAlive(self, session) else { return }
+      intersections.apply(self, false)
       notifyCanvasRefused(error)
       var ack = ExactSceneAcknowledgement(
         session: revision.header.session, revision: revision.header.revision,
@@ -315,6 +317,7 @@ extension SessionView {
       #endif
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }
       let takeSheetLayout = consumeSheetLayout(self)
+      intersections.apply(self, accepted)
       self.acknowledgement = nil
       setViewportAck(self, nil)
       settleSheetReturn(self, accepted)
@@ -548,6 +551,13 @@ private func drainHapticCommands(_: some UIView) {}
 @MainActor private func resumeImageLoadHost(_: some UIView) {}
 @MainActor private func beginRefreshPostedTurnHook(_: some UIView) -> UInt64 { 0 }
 @MainActor private func reconcileRefreshHost(_: some UIView, _: UInt64) {}
+private struct NoIntersections {
+  @inline(__always) func apply(_: SessionView, _: Bool) {}
+}
+@inline(__always) private func pendingIntersections(_: some UIView, _: Revision) -> NoIntersections
+{
+  NoIntersections()
+}
 private func sampleScrollGeometry(_: some UIView) {}
 private func renewNearbyImagesHook(_: some UIView) {}
 func applyListPlacementsHook(_: some UIView) {}

@@ -415,7 +415,7 @@ component App:
 }
 
 #[test]
-fn a_page_whose_first_view_is_the_published_one_keeps_text_typed_into_its_rows() {
+fn a_page_adopts_the_rows_of_a_fixed_list() {
     let rows = "for row in [1, 2] key=row:\n        input aria-label=`Note ${row}`";
     let feed = "source read(kind: string) -> number[]:\n  url \"https://rows.example/{kind}\"\n\n";
     let read = "\n  resource feed = read(\"a\") as shape number[] else empty()";
@@ -425,13 +425,16 @@ fn a_page_whose_first_view_is_the_published_one_keeps_text_typed_into_its_rows()
     let failed = image.replace("load=pick(1, 1)", "error=fail");
     let outside =
         "for row in [1, 2] key=row:\n        text `${row}`\n      input aria-label=\"Note\"";
-    for (name, source, state, part, keeps) in [
+    let never = "if false:\n        for row in [1, 2] key=row:\n          text `${row}`";
+    for (name, source, state, part, adopts) in [
         ("rows", "", "", rows, true),
         ("restored state", "", " persist", rows, false),
         ("a resource", feed, read, late.as_str(), false),
-        ("a load", "", "", image.as_str(), false),
-        ("an error", "", "", failed.as_str(), false),
-        ("a field outside the rows", "", "", outside, false),
+        ("a load", "", "", image.as_str(), true),
+        ("an error", "", "", failed.as_str(), true),
+        ("a field outside the rows", "", "", outside, true),
+        ("rows that are never drawn", "", "", never, false),
+        ("no rows", "", "", "input aria-label=\"Note\"", false),
     ] {
         let (_dir, mut request) = crate::regressions_tests::fixture(&format!(
             r#"{source}component App:
@@ -442,7 +445,7 @@ fn a_page_whose_first_view_is_the_published_one_keeps_text_typed_into_its_rows()
     picked = 0
   view:
     column:
-      button "Pick" press=pick(2, 3)
+      button "Pick" press=pick(2, 3) -exact-press-haptic="selection"
       {part}
       text `${{picked}}`
 "#
@@ -450,15 +453,17 @@ fn a_page_whose_first_view_is_the_published_one_keeps_text_typed_into_its_rows()
         request.development = false;
         let site = crate::prepare(&request).unwrap();
         let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
-        let waits = html.contains("if(r._log?.length)adopt(r,view())");
-        assert_eq!(!waits, keeps, "{name}");
-        assert_eq!(html.contains("n.value!==n.defaultValue)"), keeps, "{name}");
-        if keeps {
-            // An embed writes its markup and starts at once, so nobody can type before it.
+        assert!(html.contains("adopt(r,view());"), "{name}");
+        let waits = "if(r._log?.length)adopt(r,view());";
+        assert_eq!(!html.contains(waits), adopts, "{name}");
+        // The haptic's script stands among the elements that adoption counts.
+        let leaves = html.contains("document.currentScript.remove();</script>");
+        assert_eq!(leaves, adopts, "{name}");
+        if name == "rows" {
             let built = crate::build_embed(&request, &Default::default());
             assert_eq!(built.exit_code, 0, "{:?}", built.findings);
             let module = std::fs::read_to_string(request.out.join("index.js")).unwrap();
-            assert!(!module.contains("n.defaultValue"));
+            assert!(module.contains(waits), "an embed");
         }
     }
 }
@@ -747,6 +752,61 @@ component App:
         assert!(page.contains("@media (pointer: coarse)"));
         assert_eq!(page.contains("body{background-color:"), follows, "{props}");
     }
+}
+
+/// The page can hold both branches of a pointer condition and hide the boxes of one. A component or
+/// a fill at the top of a branch has no box to hide and would show in both.
+#[test]
+fn a_pointer_condition_draws_a_component_in_its_own_branch_only() {
+    for (branch, held, drawn) in [
+        ("text \"Tap\"", true, 2),
+        ("column:\n          Dot()", true, 3),
+        ("column:\n          if true:\n            Dot()", true, 3),
+        ("Dot()", false, 2),
+    ] {
+        let page = crate::expr_tests::build(&format!(
+            r#"type Device = {{ pointer: string }}
+component App:
+  resource device = exactViewport() as shape Device
+  view:
+    column:
+      Dot()
+      Dot()
+      if device.pointer == "coarse":
+        {branch}
+      else:
+        text "Click"
+component Dot:
+  view:
+    text "dot"
+"#
+        ))
+        .unwrap();
+        assert_eq!(page.contains("@media (pointer: coarse)"), held, "{branch}");
+        assert_eq!(page.matches(">dot<").count(), drawn, "{branch}");
+    }
+    let page = crate::expr_tests::build(
+        r#"type Device = { pointer: string }
+component App:
+  view:
+    column:
+      Touch():
+        text "first"
+      Touch():
+        text "second"
+component Touch:
+  slot
+  resource device = exactViewport() as shape Device
+  view:
+    column:
+      if device.pointer == "coarse":
+        children
+      else:
+        text "Click"
+"#,
+    )
+    .unwrap();
+    assert!(!page.contains(">first<") && !page.contains(">second<"));
 }
 
 #[test]

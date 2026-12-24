@@ -121,7 +121,9 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         link::check_android_commands(plan, cfg!(exact_field_commands), cfg!(exact_list_reveals))
     {
         error
-    } else if !cfg!(exact_dialogs) && link::plan_uses_dialogs(plan) {
+    } else if !cfg!(exact_dialogs)
+        && (link::plan_uses_dialogs(plan) || link::plan_uses_route_sheets(plan))
+    {
         "Android dialogs require --cfg exact_native --cfg exact_dialogs"
     } else if !cfg!(exact_vectors) && link::plan_uses_vectors(plan) {
         "inline SVG requires --cfg exact_vectors on Android"

@@ -1,8 +1,7 @@
 use std::{env, fs, path::PathBuf};
 
-#[path = "../../plan/src/code_links.rs"]
-#[allow(dead_code)] // The plan crate reads the rest.
-mod code_links;
+#[path = "../../plan/build/product.rs"]
+mod product;
 
 /// Without a product's links the engine accepts every plan.
 fn family_headings() -> bool {
@@ -13,7 +12,7 @@ fn family_headings() -> bool {
     println!("cargo:rerun-if-changed={}", path.display());
     fs::read_to_string(path)
         .expect("read the generated core links")
-        .contains(code_links::FAMILY_HEADINGS)
+        .contains(product::code_links::FAMILY_HEADINGS)
 }
 
 fn enabled(name: &str) -> bool {
@@ -22,6 +21,7 @@ fn enabled(name: &str) -> bool {
 
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
+    println!("cargo:rustc-check-cfg=cfg(exact_field_decorations)");
     println!("cargo:rustc-check-cfg=cfg(exact_positions)");
     println!("cargo:rustc-check-cfg=cfg(exact_invokers)");
     println!("cargo:rustc-check-cfg=cfg(exact_interest)");
@@ -45,6 +45,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
     println!("cargo:rustc-check-cfg=cfg(exact_dynamic_host)");
     println!("cargo:rustc-check-cfg=cfg(exact_engine_development)");
+    product::selected("../../plan");
     println!("cargo:rustc-check-cfg=cfg(exact_family_headings)");
     if family_headings() {
         println!("cargo:rustc-cfg=exact_family_headings");
@@ -145,6 +146,7 @@ fn sides_visit() -> String {
                 Some("sdui") => "#[cfg(any(not(target_os = \"android\"), exact_sdui))] ".into(),
                 Some("tier2_text") => "#[cfg(exact_tier2_text)] ".into(),
                 Some("audio") => "#[cfg(exact_audio)] ".into(),
+                Some("field_decorations") => "#[cfg(exact_field_decorations)] ".into(),
                 Some("hatches") => "#[cfg(exact_hatches)] ".into(),
                 Some(other) => panic!("map the scene feature {other} to its selection"),
             }

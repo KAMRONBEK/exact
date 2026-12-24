@@ -327,6 +327,19 @@ fn seeded_visit_derive_ownership_controls_shape_admission() {
     assert_eq!(admitted(&compiled), 6);
 }
 
+/// The shared function draws a button and its text. A component beside the button would keep what
+/// it first showed.
+#[test]
+fn a_column_that_uses_a_component_draws_itself() {
+    assert_eq!(selected(LABELS).sites.len(), 6);
+    let badge = "component Badge(label: string):\n  view:\n    text label\n";
+    let button = "        button press=choose(";
+    let source = LABELS.replace(button, &format!("        Badge(label=title)\n{button}"));
+    // Another use keeps the component. The compiler inlines one.
+    let source = format!("{source}      Badge(label=\"other\")\n{badge}");
+    assert_eq!(selected(&source).sites.len(), 0, "{source}");
+}
+
 #[test]
 fn seeded_shared_cache_requires_once_per_selected_signature() {
     for (runtime, rows) in [

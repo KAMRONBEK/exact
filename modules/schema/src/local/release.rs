@@ -273,7 +273,8 @@ fn selected_release(
     } else {
         None
     };
-    let mut recording = false;
+    let mut transport = None;
+    let mut speech = None;
     for id in packages {
         if *id == MAPS_PROVIDER {
             let schema = maps::schema();
@@ -314,7 +315,14 @@ fn selected_release(
         }
         if target.is_apple() && !grants.is_empty() {
             let approvals = apple_access(&app, id, target, grants).map_err(|e| e.message)?;
-            recording |= approvals.background_modes.contains("location");
+            let requires = |grant| approvals.names.iter().any(|name| name == grant);
+            if requires(apple::CALLS) {
+                if let Some(first) = transport.replace(id) {
+                    return Err(format!("Both {first} and {id} require device.calls. Keep call handling in one iOS provider."));
+                }
+            } else if requires("speech.recognize") && requires("media.microphone") {
+                speech = Some(id);
+            }
             for scheme in &approvals.schemes {
                 protocol_routes.remove(scheme);
             }
@@ -328,8 +336,11 @@ fn selected_release(
         slices.push((pkg, "core".to_string()));
         schemas.push(unit.schema);
     }
+    if let (Some(calls), Some(capture)) = (transport, speech) {
+        return Err(format!("{capture} uses speech.recognize with the microphone and can replace the audio session for {calls}. Remove {capture} or the provider requiring device.calls."));
+    }
+
     let background_audio = if target == Target::Ios {
-        check_ios_location(&manifest, recording)?;
         // `inspect` has the plan and refuses a request that nothing plays for.
         ios_background_audio(&manifest, [], true)?
     } else {
@@ -358,6 +369,9 @@ fn selected_release(
     };
     let mut result =
         solve_closure(&schemas.iter().collect::<Vec<_>>(), &plan).map_err(|e| e[0].to_string())?;
+    if target == Target::Ios {
+        check_ios_background(&manifest, &result.grants)?;
+    }
     let surface = result
         .artifact_surfaces
         .pop()
@@ -404,7 +418,7 @@ pub fn release_record(
     if recorded_providers(plan, target).next().is_none() {
         if target == Target::Ios {
             let manifest = read_manifest(app)?;
-            check_ios_location(&manifest, false)?;
+            check_ios_background(&manifest, &BTreeSet::new())?;
             ios_background_audio(&manifest, [], plays_media(plan))?;
         }
         return Ok(None);
@@ -415,6 +429,17 @@ pub fn release_record(
 /// The empty candidate remains inspectable when an update removes its last use.
 pub fn inspect(app: &Path, plan: &exact_plan::Plan, target: Target) -> Result<Release, String> {
     inspect_selected(app, plan, target, vec![])
+}
+
+/// Check an app's call provider before the Apple builder links the platform
+/// packages. Only an app-owned provider can require `device.calls`.
+pub fn check_ios_calls(app: &Path, plan: &exact_plan::Plan) -> Result<(), String> {
+    let packages = provider_ids(plan)
+        .filter(|id| app_owned(id))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    selected_release(app, Target::Ios, "calls", &packages, vec![]).map(drop)
 }
 
 fn inspect_selected(

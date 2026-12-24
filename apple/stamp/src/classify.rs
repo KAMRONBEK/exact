@@ -165,6 +165,25 @@ pub fn classify_with_manifest(
     Ok((compiled.classification, compiled.manifest))
 }
 
+/// A second session owner could replace the call's play-and-record category.
+pub fn check_call_audio(plan: &Plan) -> Result<(), String> {
+    let recorder = plan.modules.iter().any(|op| {
+        local::provider_interface(plan.str(op.package)) == local::media::PACKAGE_ID
+            && matches!(
+                plan.str(op.declared),
+                local::media::START | local::media::STOP
+            )
+    });
+    let owner = if recorder {
+        local::media::PACKAGE_ID
+    } else if exact_core_link::plan_uses_video(plan) {
+        "UIKit video"
+    } else {
+        return Ok(());
+    };
+    Err(format!("{owner} also configures AVAudioSession. Remove it or the provider that requires device.calls."))
+}
+
 pub(crate) fn classify_and_compile(
     req: &ClassifyRequest<'_>,
 ) -> Result<ClassifiedCompiled, StampError> {
@@ -207,6 +226,11 @@ pub(crate) fn classify_and_compile(
             (c.plan.plan().clone(), c.map, true, account)
         }
     };
+    let invalid = |why| StampError::new("stamp.manifest-invalid", why);
+    if local::ios_calls_requested(&manifest.json).map_err(invalid)? {
+        local::check_ios_calls(req.app_dir, &plan).map_err(invalid)?;
+        check_call_audio(&plan).map_err(invalid)?;
+    }
     if let Err(errors) = contract::check_plan_target(&plan, "ios", Some(&map), &contract_path) {
         for err in errors {
             contract_reason(&mut reasons, "target_unsupported", err.to_string());
@@ -700,6 +724,13 @@ pub fn unlinked_split_reader(plan: &Plan) -> Option<(&'static str, &'static str)
     ))
 }
 
+pub fn unlinked_intersect(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    plan.handlers.iter().any(|h| h.event == exact_plan::EventKind::Intersect).then_some((
+        "handlers.event.intersect",
+        "Build a standalone UIKit app for `intersect`. For paging alone use `reachend=` on a virtualized list.",
+    ))
+}
+
 pub fn unlinked_video_policy(plan: &Plan) -> Option<(&'static str, &'static str)> {
     plan.bindings
         .iter()
@@ -720,6 +751,13 @@ pub fn unlinked_wakelock(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_plan::wakelock_required(plan).then_some((
         "prop.wakelock",
         "Omit `wakelock` or build a standalone UIKit app with a wake reader.",
+    ))
+}
+
+pub fn unlinked_field_decorations(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::field_decorations(plan).then_some((
+        "prop.decorations",
+        "Omit `decorations` or build a standalone UIKit app with field decorations linked.",
     ))
 }
 
@@ -801,10 +839,12 @@ fn classify_plan(
     }
     for (kind, check) in [
         ("delivery_check_unlinked", unlinked_delivery(plan)),
+        ("intersect_unlinked", unlinked_intersect(plan)),
         ("audio_unlinked", unlinked_audio(plan)),
         ("video_policy_unlinked", unlinked_video_policy(plan)),
         ("list_placement_unlinked", unlinked_list_placement(plan)),
         ("split_reader_unlinked", unlinked_split_reader(plan)),
+        ("decorations_unlinked", unlinked_field_decorations(plan)),
         ("orientationlock_unlinked", unlinked_orientationlock(plan)),
         ("wakelock_unlinked", unlinked_wakelock(plan)),
     ] {

@@ -169,7 +169,7 @@ pub(crate) fn viewport_text(plan: &Plan, id: usize) -> bool {
         && plan.regions.len() == 1
         && plan.facts.flat_view.get()
         && !crate::expr::indexed(plan)
-        && plan.children(r.parent, None) == (&[][..], &[id][..])
+        && plan.sole_children(r.parent, None) == Some((&[], &[id]))
         && matches!(eligible(plan, id), Some((_, Rows::Text(_))))
 }
 
@@ -319,7 +319,7 @@ fn sole_text(plan: &Plan, site: NodesId, node: &exact_plan::NodesRow) -> Option<
     let kind = NodeType::from_wire(node.node_type)?;
     (matches!(kind, NodeType::Pressable | NodeType::Control) && !node.bindings.iter().any(text))
         .then_some(())?;
-    let (children, regions) = plan.children(Some(site), node.arm);
+    let (children, regions) = plan.sole_children(Some(site), node.arm)?;
     regions.is_empty().then_some(())?;
     let [child] = children.as_array()?;
     let child = NodesId(*child as u32);
@@ -327,7 +327,7 @@ fn sole_text(plan: &Plan, site: NodesId, node: &exact_plan::NodesRow) -> Option<
     (label.node_type == NodeType::Text as u8
         && label.handlers.len == 0
         && label.bindings.len == 1
-        && matches!(plan.children(Some(child), node.arm), ([], [])))
+        && plan.sole_children(Some(child), node.arm) == Some((&[], &[])))
     .then_some(())?;
     label.bindings.iter().find(|&id| text(id))
 }

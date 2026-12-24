@@ -254,6 +254,8 @@ pub(super) fn populate_all_sides_for_node(
     sides.audio_playback.insert(key, (AudioPlayback::new(node, 0.5, 1.5), String::new()));
     #[cfg(exact_hatches)]
     sides.hatches.insert(key, (Hatch::new(node), "marker\0{}".into()));
+    #[cfg(exact_field_decorations)]
+    sides.field_decorations.insert(key, (FieldDecorations::new(node), String::new()));
     #[cfg(exact_native)]
     {
         sides

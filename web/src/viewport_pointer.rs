@@ -455,6 +455,7 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan) -> Sheet {
 
 // Holding an invisible branch in the DOM is safe only for presentation
 // without local state, events, network effects, IDs or dynamic content.
+// A component at the top of a branch has no box that the page could hide.
 fn passive(
     plan: &Plan,
     inputs: &Inputs,
@@ -463,9 +464,10 @@ fn passive(
     parent: Option<NodesId>,
     mut roots: Option<&mut Vec<u32>>,
 ) -> bool {
-    if parent.is_none()
-        && (plan.slots.iter().any(|row| row.owner == Some(arm))
-            || plan.derives.iter().any(|row| row.owner == Some(arm)))
+    if roots.is_some() && plan.sole_children(None, Some(arm)).is_none()
+        || parent.is_none()
+            && (plan.slots.iter().any(|row| row.owner == Some(arm))
+                || plan.derives.iter().any(|row| row.owner == Some(arm)))
     {
         return false;
     }
@@ -540,6 +542,14 @@ fn mount_visible_arms(plan: &mut exact_plan::Plan, visibility: Vec<(usize, Optio
     for node in plan.nodes.to_mut() {
         node.order *= 2;
         move_arm(&mut node.arm);
+    }
+    for site in &mut plan.component_uses {
+        site.order *= 2;
+        move_arm(&mut site.arm);
+    }
+    for site in &mut plan.component_slots {
+        site.order *= 2;
+        move_arm(&mut site.arm);
     }
 }
 
