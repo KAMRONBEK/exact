@@ -1286,13 +1286,23 @@ struct Header<A = App> {
 }
 
 pub fn encode(app: &App, plan: &Plan) -> Result<Vec<u8>, String> {
+    package(app, plan, plan.root_settings_required())
+}
+
+/// A signed update runs without a settings store. Leave out the marker, which
+/// a runner installed before it existed would refuse.
+pub fn encode_update(app: &App, plan: &Plan) -> Result<Vec<u8>, String> {
+    package(app, plan, false)
+}
+
+fn package(app: &App, plan: &Plan, settings: bool) -> Result<Vec<u8>, String> {
     let mut body = vec![0; 32];
     serde_json::to_writer(
         &mut body,
         &Header {
             protocol: package_protocol(app, plan),
             field_groups: field_groups(plan),
-            settings: plan.root_settings_required(),
+            settings,
             schema: app
                 .regions
                 .map(|p| p.digest().to_string())
@@ -1409,7 +1419,7 @@ fn validate_header<const MOTION: bool, const DATA: bool>(
 ) -> Result<App, String> {
     if header.protocol != package_protocol(&header.app, p)
         || header.field_groups != field_groups(p)
-        || header.settings != p.root_settings_required()
+        || (header.settings && !p.root_settings_required())
         || header.schema != header.app.binding.as_ref().map(Binding::fingerprint)
     {
         return Err("incompatible Linux application".into());

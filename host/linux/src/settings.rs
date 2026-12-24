@@ -4,11 +4,12 @@ use exact_plan::{Plan, SlotsId, Value};
 use exact_plan_observe::{decode, encode, PERSIST_LIMIT};
 use rustix::fs::{openat, renameat, unlinkat, AtFlags, Mode, OFlags};
 use std::{
+    collections::BTreeMap,
     fs::{DirBuilder, File, TryLockError},
     io::{self, ErrorKind, Read, Write},
     os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 pub(crate) type Store = Arc<Files>;
@@ -17,6 +18,8 @@ pub(crate) struct Files {
     path: Option<PathBuf>,
     // The first worker opens the directory. All windows keep the same lease.
     folder: OnceLock<Option<Folder>>,
+    // Encoded values that no file holds. The app's windows share them until it closes.
+    unsaved: Mutex<BTreeMap<u32, String>>,
 }
 
 struct Folder {
@@ -35,6 +38,7 @@ pub(crate) fn open(plan: &Plan, data: impl FnOnce() -> Result<PathBuf, String>) 
     Some(Arc::new(Files {
         path,
         folder: OnceLock::new(),
+        unsaved: Mutex::default(),
     }))
 }
 
@@ -114,6 +118,9 @@ impl Files {
 impl RootSettings for Files {
     fn load(&self, plan: &Plan, id: SlotsId) -> Option<Value> {
         let slot = plan.slot(id);
+        if let Some(text) = self.unsaved.lock().unwrap().get(&id.0) {
+            return decode(plan, slot.ty, text.as_bytes());
+        }
         let name = plan.str(slot.name);
         match self.folder()?.read(name) {
             Ok(text) if text.len() <= PERSIST_LIMIT => decode(plan, slot.ty, &text),
@@ -126,16 +133,27 @@ impl RootSettings for Files {
     }
 
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
-        let Some(folder) = self.folder().filter(|f| f.writable) else {
-            return;
-        };
         let name = plan.str(plan.slot(id).name);
         let mut text = String::new();
         encode(value, &mut text);
-        if text.len() > PERSIST_LIMIT {
-            eprintln!("Could not save {name}: the encoded setting exceeds {PERSIST_LIMIT} bytes.");
-        } else if let Err(error) = folder.write(name, &text) {
-            eprintln!("Could not save {name}: {error}");
+        let kept = match self.folder().filter(|f| f.writable) {
+            None => false,
+            Some(_) if text.len() > PERSIST_LIMIT => {
+                eprintln!(
+                    "Could not save {name}: the encoded setting exceeds {PERSIST_LIMIT} bytes."
+                );
+                false
+            }
+            Some(folder) => folder
+                .write(name, &text)
+                .inspect_err(|e| eprintln!("Could not save {name}: {e}"))
+                .is_ok(),
+        };
+        let mut unsaved = self.unsaved.lock().unwrap();
+        if kept {
+            unsaved.remove(&id.0);
+        } else {
+            unsaved.insert(id.0, text);
         }
     }
 }

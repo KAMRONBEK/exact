@@ -38,7 +38,7 @@ pub(in super::super) fn package(source: &str, slots: &[(&str, &str)]) -> Result<
     };
     assert!(api::delivery::product(root, &plan, false, Some(release)).is_err());
     let app = api::delivery::live_product(root, &plan, release, slots)?;
-    let bytes = api::encode(&app, &plan)?;
+    let bytes = api::encode_update(&app, &plan)?;
     assert!(api::delivery::decode(&bytes).is_err());
     Ok(bytes)
 }

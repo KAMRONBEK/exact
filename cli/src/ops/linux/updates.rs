@@ -140,7 +140,7 @@ impl Setting {
                     .collect::<Vec<_>>(),
             )?,
         };
-        let bytes = api::encode(&app, plan)?;
+        let bytes = api::encode_update(&app, plan)?;
         let embedded = package::blob(&bytes);
         let provider = app.provider(plan);
         if boot.target == "linux" {

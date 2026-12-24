@@ -1,7 +1,7 @@
 use super::*;
 use crate::{font::Measurer, Host};
 use std::fs;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 const APP: &str = "component App:
   state count = 1 persist
@@ -22,9 +22,13 @@ const APP: &str = "component App:
 
 fn launch(plan: &Plan, data: &std::path::Path) -> Host {
     let store = open(plan, || Ok(data.into())).unwrap();
+    start(plan, 1, |engine| engine.set_root_settings(store))
+}
+
+fn start(plan: &Plan, id: u64, attach: impl FnOnce(&mut exact_core_engine::CoreEngine)) -> Host {
     let mut host = Host::start_measured(
         plan.clone(),
-        (1, "/", |engine| engine.set_root_settings(store)),
+        (id, "/", attach),
         (),
         (),
         (540, 480),
@@ -88,6 +92,59 @@ fn seeded_only_the_first_copy_of_an_app_saves() {
     press(&mut second, "add");
     drop(second);
     assert_eq!(shown(&mut launch(&plan, data.path())), "3 6 1 0");
+}
+
+/// Two windows of one process over the store that `data` finds.
+fn windows(plan: &Plan, data: Result<PathBuf, String>) -> [Host; 2] {
+    let store = open(plan, || data).unwrap();
+    let app = crate::host::ExactApp::new(plan.clone());
+    [1, 2].map(|id| {
+        let attach = |engine: &mut exact_core_engine::CoreEngine| {
+            engine.set_root_settings(store.clone());
+            engine.attach_app(app.clone(), false, || {});
+        };
+        start(plan, id, attach)
+    })
+}
+
+#[test]
+fn seeded_windows_share_what_the_app_cannot_save() {
+    let plan = contract::compile(APP).unwrap();
+    let saved = || {
+        let data = tempfile::tempdir().unwrap();
+        let mut host = launch(&plan, data.path());
+        press(&mut host, "add");
+        (data, host)
+    };
+    let (held, first) = saved();
+    let (blocked, _) = saved();
+    fs::create_dir(blocked.path().join("settings/count.new")).unwrap();
+    // Other people could read this one, so it is neither read nor written.
+    let (public, _) = saved();
+    let mode = fs::Permissions::from_mode(0o755);
+    fs::set_permissions(public.path().join("settings"), mode).unwrap();
+    for (data, opens) in [
+        (Ok(held.path().into()), 2),
+        (Ok(blocked.path().into()), 2),
+        (Ok(public.path().into()), 1),
+        (Err("no home".into()), 1),
+    ] {
+        let mut hosts = windows(&plan, data);
+        for turn in 0..4 {
+            for host in &mut hosts {
+                host.settle().unwrap();
+                let shown = shown(host);
+                let count = shown.split(' ').next().unwrap();
+                assert_eq!(count, (opens + turn).to_string());
+            }
+            press(&mut hosts[turn % 2], "add");
+        }
+    }
+    drop(first);
+    for data in [held, blocked, public] {
+        let file = data.path().join("settings/count.json");
+        assert_eq!(fs::read_to_string(file).unwrap(), "2");
+    }
 }
 
 #[test]
@@ -190,29 +247,34 @@ fn seeded_a_saved_value_and_an_interrupted_save_cannot_alias_another_file() {
 }
 
 #[test]
-fn seeded_a_package_with_settings_requires_a_presenter_that_saves() {
+fn seeded_only_an_installed_package_marks_its_settings() {
     use sha2::{Digest, Sha256};
     let root = tempfile::tempdir().unwrap();
     let id = r#"{"app": {"id": "dev.exact.kept", "name": "Kept"}}"#;
     fs::write(root.path().join("app.json"), id).unwrap();
+    let header = |bytes: &[u8]| -> (serde_json::Value, Vec<u8>) {
+        let mut parts = bytes[32..].splitn(2, |b| *b == b'\n');
+        let header = serde_json::from_slice(parts.next().unwrap()).unwrap();
+        (header, parts.next().unwrap().into())
+    };
     for (source, keeps) in [(APP, true), (&APP.replace(" persist", ""), false)] {
         let plan = contract::compile(source).unwrap();
         let app = exact_linux_api::describe(root.path(), &plan, false).unwrap();
-        let bytes = exact_linux_api::encode(&app, &plan).unwrap();
-        exact_linux_api::decode(&bytes).unwrap();
-        let mut parts = bytes[32..].splitn(2, |b| *b == b'\n');
-        let mut header: serde_json::Value = serde_json::from_slice(parts.next().unwrap()).unwrap();
-        assert_eq!(
-            header.get("settings").map(|v| v.as_bool().unwrap()),
-            keeps.then_some(true)
-        );
-        header["settings"] = (!keeps).into();
-        let mut body = serde_json::to_vec(&header).unwrap();
-        body.push(b'\n');
-        body.extend_from_slice(parts.next().unwrap());
-        let mut changed = Sha256::digest(&body).to_vec();
-        changed.extend(body);
-        let error = exact_linux_api::decode(&changed).err().unwrap();
-        assert_eq!(error, "incompatible Linux application");
+        // A presenter without a store refuses the field, so an update leaves it out.
+        let update = exact_linux_api::encode_update(&app, &plan).unwrap();
+        exact_linux_api::decode(&update).unwrap();
+        assert_eq!(header(&update).0.get("settings"), None);
+        let package = exact_linux_api::encode(&app, &plan).unwrap();
+        exact_linux_api::decode(&package).unwrap();
+        let (mut fields, rest) = header(&package);
+        let marked = fields.get("settings").map(|v| v.as_bool().unwrap());
+        assert_eq!(marked, keeps.then_some(true));
+        if !keeps {
+            fields["settings"] = true.into();
+            let body = [&serde_json::to_vec(&fields).unwrap()[..], b"\n", &rest].concat();
+            let changed = [&Sha256::digest(&body)[..], &body].concat();
+            let error = exact_linux_api::decode(&changed).err().unwrap();
+            assert_eq!(error, "incompatible Linux application");
+        }
     }
 }
