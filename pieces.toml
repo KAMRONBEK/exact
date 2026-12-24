@@ -445,6 +445,7 @@ grow = [
   [11, "An editor can close while the session finishes its save without sending results or handlers to a reopened editor, and static web directs authors to a root mutation when that lifetime is unavailable."],
   [37, "Links, presses, typed text and loops on web sites with several pages show the right page and rows."],
   [16, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
+  [116, "Prerendered pages update their title and metadata after local actions, preserve the previous input on a refused edit and leave unrelated pages free of script."],
 ]
 
 [[piece]]
