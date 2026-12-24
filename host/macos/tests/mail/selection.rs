@@ -29,3 +29,16 @@ fn editor_insets_on_appkit() {
         );
     }
 }
+
+#[test]
+#[ignore = "opens a reader window with direct and worker sessions"]
+fn selectable_paragraph_menus_on_appkit() {
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "ParagraphMenus",
+            include_str!("paragraph-menus.contract"),
+            include_str!("ParagraphMenusWindow.swift"),
+        );
+    }
+}

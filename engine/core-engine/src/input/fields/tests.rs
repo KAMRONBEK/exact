@@ -55,6 +55,17 @@ impl Fields {
         self.engine.slot_by_name(name).unwrap().as_str().unwrap()
     }
 
+    #[cfg(exact_engine_development)]
+    fn type_text(&mut self, text: &str) {
+        let node = self.node("field");
+        let event = Event::Text {
+            node,
+            text: text.into(),
+        };
+        assert_eq!(self.engine.post(event), Verdict::Queued);
+        assert_eq!(self.engine.run(), Verdict::Accepted);
+    }
+
     pub fn present(&mut self) {
         while let Some(revision) = self.engine.take_revision().unwrap() {
             let h = revision.header;
@@ -335,7 +346,7 @@ fn an_edit_for_a_field_that_became_read_only_is_dropped() {
 }
 
 #[cfg(exact_native)]
-fn found<const SELECT: u32>(field: &str) -> usize {
+fn found<const SELECT: u32>(field: &str) -> bool {
     let source = format!(
         r#"component App:
   state draft = ""
@@ -348,7 +359,7 @@ fn found<const SELECT: u32>(field: &str) -> usize {
     );
     let plan = contract::compile(&source).unwrap();
     assert!(exact_core_plan::needs_property_words(&plan));
-    super::declared::<SELECT>(&plan).len()
+    super::declared::<SELECT>(&plan).is_some()
 }
 
 /// A release product selects the bits that its plan needs. One with a fixed
@@ -356,7 +367,7 @@ fn found<const SELECT: u32>(field: &str) -> usize {
 #[cfg(exact_native)]
 #[test]
 fn a_product_with_only_a_fixed_password_field_finds_it() {
-    assert_eq!(found::<PROPERTY_WORDS>(r#"input type="password""#), 1);
+    assert!(found::<PROPERTY_WORDS>(r#"input type="password""#));
 }
 
 #[cfg(exact_native)]
@@ -368,8 +379,228 @@ fn fields_that_can_never_hide_their_text_are_no_password_fields() {
         r#"textarea type="password""#,
         r#"input type=(draft == "password" ? "search" : "text")"#,
     ] {
-        assert_eq!(found::<CARRIED>(field), 0, "{field}");
+        assert!(!found::<CARRIED>(field), "{field}");
     }
     let toggled = r#"input type=(open ? "text" : "password")"#;
-    assert_eq!(found::<CARRIED>(toggled), 1);
+    assert!(found::<CARRIED>(toggled));
+}
+
+#[cfg(exact_engine_development)]
+#[test]
+fn screen_and_target_mask_the_same_password() {
+    let mut fields = Fields::open(
+        r#"component App:
+  state draft = "sample secret"
+  state revealed = false
+  action reveal:
+    revealed = true
+  view:
+    column:
+      input type=(revealed ? "text" : "password") value=draft aria-label="Password" testId="field"
+      button "Reveal" press=reveal testId="reveal"
+"#,
+    );
+    let check = |fields: &mut Fields, expected: &str| {
+        let node = fields.node("field");
+        let read = fields.engine.sync(Question::Text { node }).unwrap();
+        assert_eq!(read, Answered::Texts(vec![expected.into()]));
+        assert_eq!(fields.engine.screen().unwrap(), [expected, "Reveal"]);
+        let scene = fields.engine.walk().unwrap().unwrap();
+        assert_eq!(scene.sides.texts[&u64::from(node)].1, expected);
+    };
+    check(&mut fields, "•••");
+    fields.press("reveal");
+    fields.present();
+    check(&mut fields, "sample secret");
+}
+
+#[cfg(any(exact_native, exact_engine_development))]
+#[test]
+fn a_password_hidden_between_turns_stays_out_of_the_timer_record() {
+    let mut fields = Fields::open(
+        r#"component App:
+  state draft = "sample secret"
+  state revealed = true
+  state sent = ""
+  action changed(e: KeyboardGeometryEvent):
+    revealed = e.height > 0
+  action send:
+    sent = draft
+    draft = ""
+  task late mount:
+    after(10, send)
+  view:
+    main keyboardgeometrychange=changed:
+      input type=(revealed ? "text" : "password") value=draft aria-label="Password"
+"#,
+    );
+    let engine = &mut fields.engine;
+    for height in [200., 0.] {
+        let mut sample = engine.viewport_sample();
+        sample.keyboard_height = height;
+        engine.resize_placed(sample, height);
+        assert_eq!(engine.keyboard_settled(height), Verdict::Accepted);
+    }
+    engine.post(Event::Clock { by_ms: Some(10.) });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(fields.state("sent"), "sample secret");
+    let turn = fields.engine.latest_turn().unwrap();
+    let sent = turn.writes.iter().find(|w| w.slot == "sent").unwrap();
+    assert_eq!(sent.value, "\"•••\"", "{turn:?}");
+    assert!(!format!("{turn:?}").contains("secret"));
+    #[cfg(exact_engine_development)]
+    assert!(!format!("{:?}", fields.engine.detail(turn.index)).contains("secret"));
+}
+
+#[cfg(exact_native)]
+#[test]
+fn a_password_trimmed_and_sent_in_one_turn_stays_out_of_the_record() {
+    let mut fields = Fields::open(
+        r#"component App:
+  state draft = " sample secret "
+  state sent = ""
+  action tidy:
+    draft = draft.trim()
+  action send:
+    sent = draft
+    draft = ""
+  view:
+    column focusout=send:
+      input type="password" value=draft blur=tidy aria-label="Password" testId="field"
+"#,
+    );
+    let blurred = fields.shown("field", |target| {
+        ShownInput::from(Event::Native {
+            target,
+            kind: exact_scene::NativeEvent::Blur,
+            request: 0,
+            value: String::new(),
+        })
+    });
+    assert_eq!(blurred, Verdict::Accepted);
+    assert_eq!(fields.state("sent"), "sample secret");
+    let turn = fields.engine.latest_turn().unwrap();
+    let sent = turn.writes.iter().find(|w| w.slot == "sent").unwrap();
+    assert_eq!(sent.value, "\"•••\"", "{turn:?}");
+    assert!(!format!("{turn:?}").contains("secret"));
+    #[cfg(exact_engine_development)]
+    assert!(!format!("{:?}", fields.engine.detail(turn.index)).contains("secret"));
+}
+
+#[cfg(any(exact_native, exact_engine_development))]
+#[test]
+fn an_unmounted_email_or_text_field_keeps_its_value_readable() {
+    let fields = Fields::open(
+        r#"component App:
+  state draft = "plain text"
+  state mounted = false
+  view:
+    column:
+      if mounted:
+        input type=(draft.includes("@") ? "email" : "text") value=draft aria-label="Draft"
+"#,
+    );
+    let turn = fields.engine.latest_turn().unwrap();
+    let draft = turn.writes.iter().find(|w| w.slot == "draft").unwrap();
+    assert_eq!(draft.value, "\"plain text\"");
+    assert!(fields.engine.log.passwords.is_none());
+}
+
+#[cfg(exact_engine_development)]
+#[test]
+fn a_password_edit_preserves_other_writes_and_their_old_values() {
+    let mut fields = Fields::open(
+        r#"component App:
+  state draft = ""
+  state dirty = false
+  state error = "Try again"
+  state sent = ""
+  state message = ""
+  action edit(value: string):
+    if dirty:
+      sent = value
+      draft = ""
+    else:
+      draft = value
+    dirty = true
+    error = ""
+    message = "PIN=" + value
+  view:
+    input type="password" value=draft input=edit aria-label="Password" testId="field"
+"#,
+    );
+    fields.type_text("first secret");
+    let turn = fields.engine.latest_turn().unwrap();
+    let old = &fields.engine.detail(turn.index).unwrap().old;
+    let change = |i: usize| {
+        let w = &turn.writes[i];
+        (
+            w.slot.as_str(),
+            old[i].as_deref().unwrap(),
+            w.value.as_str(),
+        )
+    };
+    assert_eq!(change(0), ("draft", "\"\"", "\"•••\""));
+    assert_eq!(change(1), ("dirty", "false", "true"));
+    assert_eq!(change(2), ("error", "\"Try again\"", "\"\""));
+    assert_eq!(change(3), ("message", "\"\"", "\"•••\""));
+    fields.type_text("next secret");
+    let turn = fields.engine.latest_turn().unwrap();
+    let detail = fields.engine.detail(turn.index).unwrap();
+    assert_eq!(fields.state("sent"), "next secret");
+    let draft = turn.writes.iter().position(|w| w.slot == "draft").unwrap();
+    assert_eq!(detail.old[draft].as_deref(), Some("\"•••\""));
+    assert!(!format!("{turn:?} {detail:?}").contains("secret"));
+}
+
+#[cfg(exact_engine_development)]
+#[test]
+fn forgetting_the_edit_keeps_password_copies_hidden_until_replaced() {
+    let mut fields = Fields::open(
+        r#"type Form = { user: string, pin: string }
+
+component App:
+  state form = Form(user="reader", pin="")
+  state sent = ""
+  state hint = ""
+  action edit(value: string):
+    form = Form(user=form.user, pin="PIN=" + value)
+    sent = value.trim()
+    hint = "At least 8 characters"
+  action update(e: KeyboardGeometryEvent):
+    form = Form(user="updated", pin=form.pin)
+  action clear:
+    form = Form(user=form.user, pin="")
+    sent = ""
+  view:
+    main keyboardgeometrychange=update:
+      input type="password" input=edit aria-label="Password" testId="field"
+      button "Clear" press=clear testId="clear"
+"#,
+    );
+    fields.type_text("a");
+    let turn = fields.engine.latest_turn().unwrap();
+    let hint = turn.writes.iter().find(|w| w.slot == "hint").unwrap();
+    assert_eq!(hint.value, "\"At least 8 characters\"");
+    fields.type_text(" sample secret ");
+    assert_eq!(fields.state("sent"), "sample secret");
+    let engine = &mut fields.engine;
+    let turn = engine.latest_turn().unwrap();
+    assert!(!format!("{turn:?}").contains("secret"), "{turn:?}");
+    assert_eq!(turn.writes[0].value, "[\"reader\",\"•••\"]");
+    let mut sample = engine.viewport_sample();
+    sample.keyboard_height = 200.;
+    engine.resize_placed(sample, 200.);
+    assert_eq!(engine.keyboard_settled(200.), Verdict::Accepted);
+    engine.post(Event::Clock { by_ms: Some(1.) });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    engine.forget_turns(engine.next_turn_index());
+    assert_eq!(engine.turns(0).len(), 1);
+    engine.replace_design_plan(&engine.plan().encode()).unwrap();
+    fields.press("clear");
+    let turn = fields.engine.latest_turn().unwrap();
+    let old = &fields.engine.detail(turn.index).unwrap().old;
+    assert_eq!(old[0].as_deref(), Some("[\"updated\",\"•••\"]"));
+    assert_eq!(old[1].as_deref(), Some("\"•••\""));
+    assert_eq!(turn.writes[0].value, "[\"updated\",\"\"]");
 }

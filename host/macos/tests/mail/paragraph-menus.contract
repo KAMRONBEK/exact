@@ -1,0 +1,38 @@
+component App:
+  state rows = range(20)
+  state target = ""
+  state saved = ""
+  state clicks = 0
+  action aim(id: string):
+    target = id
+    clicks = clicks + 1
+  action block(id: string):
+    preventDefault()
+    clicks = clicks + 1
+    target = id
+  action save:
+    saved = target
+  view:
+    column width="100%" height="100%":
+      text "今日も本を読む。" user-select="text" contextmenu=aim("first") contextPopover="actions" testId="sentence"
+      column id="actions" popover="auto" role="menu":
+        button "Save sentence" press=save popovertarget="actions" popovertargetaction="hide"
+      text "Plain example" user-select="text" testId="plain"
+      Reader(name="system", onMenu=aim("system"))
+      Reader(name="blocked", onMenu=block("blocked"))
+      text "Missing menu" user-select="text" contextmenu=block("missing") contextPopover="missing" testId="missing"
+      column contextmenu=aim("ancestor") contextPopover="actions":
+        text "Book example" user-select="text" contextmenu=aim("child") testId="nested"
+      column contextPopover="actions":
+        text "Book example" user-select="text" contextmenu=aim("local") testId="local"
+      text target testId="target"
+      text saved testId="saved"
+      text clicks testId="clicks"
+      list id="examples" virtualized=true listStyle="none" width="100%" height=180 estimated-item-height=40:
+        for i in rows key=i:
+          row height=40:
+            text "Example"
+
+component Reader(name: string, onMenu: action()):
+  view:
+    text "Book example" user-select="text" contextmenu=onMenu testId=name

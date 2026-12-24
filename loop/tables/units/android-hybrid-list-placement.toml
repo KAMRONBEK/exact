@@ -8,6 +8,7 @@ paths = [
     "engine/core-engine/src/input_scroll.rs",
     "engine/core-plan/src/lists.rs",
     "engine/core-plan/src/state/list",
+    "engine/list-index",
     "engine/scroll-placement",
 ]
 reason = "The default Android tests link the plain host. This selection also checks measured windows, scroll observations and acknowledgements in the windowed product."

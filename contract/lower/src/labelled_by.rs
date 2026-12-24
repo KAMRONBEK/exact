@@ -12,7 +12,7 @@ impl crate::Lowerer<'_> {
             }
             _ => false,
         };
-        if self.cx.scene_names && Node::walk(nodes).any(has_reference) {
+        if self.cx.native_scene && Node::walk(nodes).any(has_reference) {
             let mut view = nodes.to_vec();
             bind(&mut view);
             Cow::Owned(view)

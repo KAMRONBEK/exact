@@ -391,6 +391,23 @@ fn routed_data_apps_share_authenticated_modules() {
         let reading = data_split_failures(&result, &site(&temp))
             .unwrap_or_else(|failures| panic!("{app}: {}", failures.join("\n")));
         if app == NOTES {
+            let regions = &result.result["regions"];
+            let script = |url: &Value| {
+                let path = site(&temp).join(url.as_str().unwrap().trim_start_matches('/'));
+                std::fs::read_to_string(path).unwrap()
+            };
+            let shared = script(&regions["continuation"]);
+            assert!(
+                shared.contains("exact:kept:v1:"),
+                "share the saved reply key"
+            );
+            assert!(
+                !shared.contains("keptHasAny"),
+                "adoption needs no storage scan"
+            );
+            for url in regions["templates"].as_object().unwrap().values() {
+                assert!(!script(url).contains("exact:kept:v1:"));
+            }
             for (file, fields) in [("404.html", false), ("routes/1.html", true)] {
                 let html = std::fs::read_to_string(site(&temp).join(file)).unwrap();
                 let boot = inline_scripts(&html).last().unwrap().1;

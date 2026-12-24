@@ -307,6 +307,7 @@ final class SessionView: UIView {
 }
 
 extension DialogHost {
+  func installDefault(_ part: ExactSceneDialogPart, _ action: UIAlertAction, on alert: UIAlertController) {}
   func allowsRetiredAlertHandler() -> Bool { false }
   func auditDialogDetached(_ host: SessionView) {}
   func auditDialogInnerCover(_ content: SceneContent) {}
@@ -884,6 +885,7 @@ final class SessionView: UIView {
 }
 
 extension DialogHost {
+  func installDefault(_ part: ExactSceneDialogPart, _ action: UIAlertAction, on alert: UIAlertController) {}
   func allowsRetiredAlertHandler() -> Bool { false }
   func auditDialogDetached(_ host: SessionView) {}
   func auditDialogInnerCover(_ content: SceneContent) {}

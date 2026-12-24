@@ -104,6 +104,8 @@ pub fn tag(name: &str) -> Option<Tag> {
         "header" => view(&[], &[(PropId::SemanticTag, "header")]),
         "nav" => view(&[], &[(PropId::SemanticTag, "nav")]),
         "section" => view(&[], &[(PropId::SemanticTag, "section")]),
+        "fieldset" => view(&[], &[(PropId::SemanticTag, "fieldset")]),
+        "legend" => view(&[], &[(PropId::SemanticTag, "legend")]),
         "footer" => view(&[], &[(PropId::SemanticTag, "footer")]),
         "article" => view(&[], &[(PropId::SemanticTag, "article")]),
         "aside" => view(&[], &[(PropId::SemanticTag, "aside")]),
@@ -583,6 +585,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "playbackRate" => Prop(PlaybackRate),
         "currentTime" => Prop(CurrentTime),
         "paused" => Prop(Paused),
+        "audiovisualBackgroundPlaybackPolicy" => Prop(AudiovisualBackgroundPlaybackPolicy),
         "playbackVisibilityThreshold" => Prop(PlaybackVisibilityThreshold),
         "preservesPitch" => Prop(PreservesPitch),
         "canStartPictureInPictureAutomaticallyFromInline" => {

@@ -15,7 +15,84 @@ const read = p => p.evaluate(`[[...document.querySelectorAll('[data-testid]')].m
   [...document.querySelectorAll('input')].map(node => node.value).join(),
   published.filter(node => !node.isConnected).length, document.querySelectorAll('[data-k]').length - published.length]`);
 
-export function registerPublishedRows({mode, page}) {
+export function registerPublishedRows({mode, page, press, publish}) {
+  test(`${mode} localId keeps focus in the pressed copy across row moves and remounts`, async () => {
+    const source = `component App:
+  state rows = ["a", "b"]
+  action swap:
+    rows = ["b", "a"]
+  action reset:
+    rows = ["a", "b"]
+  action duplicate:
+    rows = ["a", "a"]
+  action remove:
+    rows = ["a"]
+  view:
+    column:
+      button "Swap" press=swap testId="swap"
+      button "Reset" press=reset testId="reset"
+      button "Duplicate" press=duplicate testId="duplicate"
+      for row in rows key=(row == "a" ? "x:k%" : "x"):
+        for part in [1] key=(row == "a" ? "z" : "%:kz"):
+          Pair(tag=row, remove=remove)
+
+component Pair(tag: string, remove: action()):
+  view:
+    column:
+      Entry(title="Same", tag=\`\${tag}1\`, remove=remove)
+      Entry(title="Same", tag=\`\${tag}2\`, remove=remove)
+
+component Entry(title: string, tag: string, remove: action()):
+  derive fieldID = localId("field")
+  action edit:
+    focus(fieldID)
+  action discard:
+    remove()
+    focus(fieldID)
+  view:
+    column:
+      input id=fieldID aria-label=title testId=tag
+      button "Edit" press=edit testId=\`edit\${tag}\`
+      button "Discard" press=discard testId=\`discard\${tag}\`
+`;
+    const fields = p => p.evaluate(`[...document.querySelectorAll('input')].map(n=>[n.dataset.testid,n.id])`);
+    for (const mountedRefs of [false, true]) {
+      const product = await publish(mode, source, undefined, {mountedRefs});
+      const cold = await page(mode, product, fields, {cold:true});
+      const ids = Object.fromEntries(cold);
+      expect(Object.keys(ids)).toEqual(['a1','a2','b1','b2']);
+      expect(new Set(Object.values(ids)).size).toBe(4);
+      await page(mode, product, async p => {
+        const check = async order => {
+          expect(await fields(p)).toEqual(order.map(name=>[name,ids[name]]));
+          for (const name of order) {
+            await press(p, `[data-testid=edit${name}]`);
+            expect(await p.evaluate('document.activeElement.dataset.testid')).toBe(name);
+          }
+        };
+        await check(['a1','a2','b1','b2']);
+        await press(p, '[data-testid=swap]');
+        await check(['b1','b2','a1','a2']);
+        await p.evaluate("globalThis.retired=document.querySelector('[data-testid=editb2]');focusCalls.length=0");
+        await press(p, '[data-testid=discardb2]');
+        expect(await p.evaluate('[retired.isConnected,focusCalls]')).toEqual([false,[]]);
+        await check(['a1','a2']);
+        await press(p, '[data-testid=reset]');
+        await p.evaluate('focusCalls.length=0;retired.click()');
+        expect(await p.evaluate('focusCalls')).toEqual([]);
+        await check(['a1','a2','b1','b2']);
+        await press(p, '[data-testid=duplicate]');
+        const repeated = (await fields(p)).map(([, id]) => id);
+        expect(new Set(repeated).size).toBe(4);
+        await p.evaluate("document.querySelectorAll('[data-testid=edita2]')[1].click()");
+        expect(await p.evaluate('document.activeElement.id')).toBe(repeated[3]);
+        await p.evaluate("focusCalls.length=0;document.querySelectorAll('[data-testid=discarda2]')[1].click()");
+        expect(await p.evaluate('focusCalls')).toEqual([]);
+        await check(['a1','a2']);
+      });
+    }
+  }, 30000);
+
   test(`${mode} rows known at build appear once beside a pending resource`, async () => {
     const field = 'input aria-label=name testId=name';
     const names = '["a", "b", "c"]';

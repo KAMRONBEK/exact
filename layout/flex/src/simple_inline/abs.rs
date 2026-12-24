@@ -93,9 +93,7 @@ pub(super) fn place_simple_abs_children(
         if cs.display == Display::None || cs.position != Position::Absolute {
             continue;
         }
-        let automatic = |side: usize| cs.inset[side] == LengthValue::Auto;
-        let entry = (automatic(3) && automatic(1) || automatic(0) && automatic(2))
-            .then(|| static_entry(parent, ch, cs, content));
+        let entry = static_entry(parent, ch, cs, content);
         let mut abs = containing.resolve(cs, entry, tree.calc_table());
         let abs = abs.as_mut()?;
         let solver = cs.display.child_solver();
@@ -194,11 +192,7 @@ pub(super) fn solve_abs_only_flex(
     {
         budget.layout_work.child_questions += abs_count as u32;
     }
-    let scroll = bounds.finish(s, size, scroll_axes(s));
-    let overflow = scroll.as_deref().map_or_else(
-        || bounds.border_overflow(size),
-        |sc| sc.border_overflow(size),
-    );
+    let (scroll, overflow) = bounds.finish_box(s, size, scroll_axes(s));
     let definite = c.definite[1] && (c.ratio_axis != Some(1) || c.definite[0]);
     let proof = if definite && c.inner[1] == Some(h_inner) {
         HeightProof::Definite
@@ -238,13 +232,8 @@ fn shrinks_to_max_content(cs: &BoxStyle) -> bool {
 /// reads that alignment's size: it changes one only between opposing insets.
 fn aligned_without_stretch(cs: &BoxStyle) -> bool {
     (cs.inset[0] == LengthValue::Auto || cs.inset[2] == LengthValue::Auto)
-        && cs.position == Position::Absolute
-        && cs.writing == Writing::default()
-        && cs.aspect_ratio.is_none()
-        && cs.block.is_none()
-        && !cs.margin.contains(&LengthValue::Auto)
         && cs.grid_item == GridItemStyle::default()
-        && (0..2).all(|axis| !cs.uses_stretch(axis) && !cs.uses_intrinsic_keyword(axis))
+        && cs.is_simple_absolute_but_for_alignment()
 }
 
 /// The static position of a box with both insets of an axis automatic: the sole item of
@@ -267,7 +256,6 @@ fn static_entry(parent: &BoxStyle, node: NodeKey, cs: &BoxStyle, content: Layout
             x: content.x,
             y: content.y,
         },
-        static_writing: Writing::default(),
         static_rect: Some(StaticPositionRect {
             size: LayoutSize {
                 width: content.width,
@@ -275,6 +263,6 @@ fn static_entry(parent: &BoxStyle, node: NodeKey, cs: &BoxStyle, content: Layout
             },
             align,
         }),
-        containing_block: None,
+        ..Default::default()
     }
 }

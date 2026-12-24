@@ -1,6 +1,6 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -859,8 +859,5 @@
+@@ -882,9 +882,6 @@
      fn accept_staging_trust(&self, before: &TrustState, next: &TrustState) -> Result<()> {
          let _lock = self.transaction()?;
          let mut boot = self.boot_record()?;
@@ -9,3 +9,4 @@
 -        }
          self.accept_trust(&mut boot, before, next)
      }
+ 

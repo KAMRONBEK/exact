@@ -58,7 +58,7 @@ fn detect_host_env(target: ReleasePlatform) -> HostEnvironment {
     }
 }
 
-fn current_target() -> Target {
+pub(super) fn current_target() -> Target {
     Target::parse(TARGET).unwrap_or(Target::MacArm64)
 }
 
@@ -247,6 +247,14 @@ fn resolve_host_pack_for_stamp(
             .map_err(|e| e.to_string())?;
         return Ok((request.cwd.join(dir), core_commit, None));
     }
+    installed_host_pack(&request.cwd, sdk, emit_step_event)
+}
+
+pub(super) fn installed_host_pack(
+    app: &Path,
+    sdk: SdkTarget,
+    emit: impl Fn(&StepEvent),
+) -> Result<(PathBuf, Option<String>, Option<HostPartPin>), String> {
     let Some(root) = std::env::var_os("EXACT_TOOLCHAIN_ROOT").map(PathBuf::from) else {
         return Err(
             "no `--host-pack <dir>` supplied and no packed toolchain in `EXACT_TOOLCHAIN_ROOT`"
@@ -259,10 +267,10 @@ fn resolve_host_pack_for_stamp(
         SdkTarget::Simulator => exact_toolchain::Use::IosSimStamp,
     };
     let part_name = sdk.part_name();
-    emit_step_event(&StepEvent::start("fetch-host"));
+    emit(&StepEvent::start("fetch-host"));
     let t = Instant::now();
-    let installed = exact_toolchain::install_core_parts(&root, &core, usage, &request.cwd)
-        .map_err(|e| e.to_string())?;
+    let installed =
+        exact_toolchain::install_core_parts(&root, &core, usage, app).map_err(|e| e.to_string())?;
     let entry = installed
         .get(part_name)
         .ok_or_else(|| format!("toolchain did not install `{part_name}`"))?;
@@ -271,7 +279,7 @@ fn resolve_host_pack_for_stamp(
     } else {
         "reused"
     };
-    emit_step_event(&StepEvent::done(
+    emit(&StepEvent::done(
         "fetch-host",
         status,
         t.elapsed().as_millis() as u64,
@@ -280,7 +288,12 @@ fn resolve_host_pack_for_stamp(
     Ok((entry.directory.clone(), Some(core.commit), pin))
 }
 
-fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> Outcome {
+fn build_ios(
+    request: &Request,
+    profile: DistributionProfile,
+    manifest: Option<&contract::Manifest>,
+) -> Outcome {
+    let release = request.flag("release");
     let planning = release || request.flag("plan");
     let refuse = |message: String, fix: &str, argv: &[&str]| {
         let lost = if planning {
@@ -298,6 +311,9 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
         Ok(s) => s,
         Err(e) => return refuse(e.message, "Use --sdk device or --sdk simulator", &help),
     };
+    if let Some(refusal) = super::check::browser_refusal(request, manifest) {
+        return refusal;
+    }
     let unsigned = request.flag("unsigned");
     let device_signing = request.string("sign-identity").is_some();
     if cfg!(windows) && !planning && (device_signing || (sdk == SdkTarget::Device && !unsigned)) {
@@ -573,7 +589,9 @@ pub fn build(request: &Request) -> Outcome {
         return usage("--link-resources requires android --host-pack STAGE.");
     }
     let release = request.flag("release");
-    if contract::Manifest::needs_standalone_build(&request.cwd, host_str, release) {
+    let manifest = contract::Manifest::read_diagnostics(&request.cwd);
+    let standalone = contract::Manifest::needs_standalone_build(&manifest, host_str, release);
+    if standalone {
         let mut target = request.clone();
         target.host = Some(host_str);
         let (checked, tools) = super::check::check_source(&target, "app.contract", false, None);
@@ -606,18 +624,23 @@ pub fn build(request: &Request) -> Outcome {
             return result;
         }
     }
+    let manifest = manifest.as_ref().ok().filter(|_| !standalone);
     let Some(warning) = super::check::build_grant_warning(request) else {
-        return build_target(request, host_str);
+        return build_target(request, host_str, manifest);
     };
     if request.flag("strict") {
         return Outcome::refused(vec![warning]);
     }
-    let mut outcome = build_target(request, host_str);
+    let mut outcome = build_target(request, host_str, manifest);
     outcome.findings.push(warning);
     outcome
 }
 
-fn build_target(request: &Request, host_str: &str) -> Outcome {
+fn build_target(
+    request: &Request,
+    host_str: &str,
+    manifest: Option<&contract::Manifest>,
+) -> Outcome {
     let platform = match host_str {
         "web" => ReleasePlatform::Web,
         "ios" => ReleasePlatform::Ios,
@@ -639,10 +662,6 @@ fn build_target(request: &Request, host_str: &str) -> Outcome {
     };
     let release = request.flag("release");
     let dmg = request.flag("dmg");
-    let sign_identity = request
-        .string("sign-identity")
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
     if (dmg || request.string("notary-profile").is_some() || request.flag("export-host-pack"))
         && platform != ReleasePlatform::Macos
     {
@@ -663,7 +682,7 @@ fn build_target(request: &Request, host_str: &str) -> Outcome {
         return build_web(request, profile, release);
     }
     if platform == ReleasePlatform::Macos {
-        return build_macos(request, profile, release, dmg, sign_identity);
+        return build_macos(request, profile, release, dmg, manifest);
     }
     if platform == ReleasePlatform::Windows {
         if profile != DistributionProfile::Direct {
@@ -682,7 +701,7 @@ fn build_target(request: &Request, host_str: &str) -> Outcome {
             false => super::windows::build(request),
         };
     }
-    build_mobile(request, platform, profile, release)
+    build_mobile(request, platform, profile, release, manifest)
 }
 
 fn usage(message: impl Into<String>) -> Outcome {
@@ -710,11 +729,28 @@ fn package_refusal(
         ))])
 }
 
+/// Why `delivery.sh` leaves the app's `delivery.json` out of an APK.
+fn no_android_updates(app: &Path) -> Option<String> {
+    let bytes = std::fs::read(app.join("delivery.json")).ok()?;
+    let file: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    match file["target"].as_str() {
+        Some(target) if target != "android-arm64" => {
+            Some(format!("The file is for {target}, not android-arm64"))
+        }
+        _ if cfg!(windows) => Some("A Windows build has no Android update library".into()),
+        _ if std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() => {
+            Some("Only a source checkout has the Android update library".into())
+        }
+        _ => None,
+    }
+}
+
 fn build_mobile(
     request: &Request,
     platform: ReleasePlatform,
     profile: DistributionProfile,
     release: bool,
+    manifest: Option<&contract::Manifest>,
 ) -> Outcome {
     let ios = platform == ReleasePlatform::Ios;
     let app_drop = profile == DistributionProfile::AppDrop
@@ -730,17 +766,6 @@ fn build_mobile(
     if ios && release && request.string("sdk").is_some_and(|sdk| sdk != "device") {
         return usage("An iOS release requires --sdk device.");
     }
-    let mut root = if let Some(dir) = request.string("host-pack").filter(|_| !ios) {
-        if !cfg!(windows) || release || profile != DistributionProfile::Direct {
-            return usage("Use an Android host pack only for a Windows development build with the direct profile.");
-        }
-        if let Err(reason) = exact_android_tool::check_plain_app(&request.cwd) {
-            return usage(reason);
-        }
-        Some(request.cwd.join(dir))
-    } else {
-        None
-    };
     if !ios
         && (request.flag("unsigned")
             || request.flag("allow-unpinned-host-pack")
@@ -750,8 +775,24 @@ fn build_mobile(
     {
         return usage("Android plans do not accept Apple SDK, stamp or bundle options.");
     }
+    let pack = request.string("host-pack").filter(|_| !ios);
+    if pack.is_some() {
+        if release || profile != DistributionProfile::Direct {
+            return usage("Use --profile direct and omit --release with an Android host pack.");
+        }
+        if let Some(refusal) = super::check::browser_refusal(request, manifest) {
+            return refusal;
+        }
+        if !cfg!(windows) {
+            return usage("Use an Android host pack only on Windows.");
+        }
+        if let Err(reason) = exact_android_tool::check_plain_app(&request.cwd) {
+            return usage(reason);
+        }
+    }
+    let mut root = pack.map(|dir| request.cwd.join(dir));
     if ios && !release {
-        return build_ios(request, profile, false);
+        return build_ios(request, profile, manifest);
     }
     if !ios && !request.flag("plan") && !request.cwd.join("app.contract").is_file() {
         if let Err(e) = plan_host(platform, root.as_deref(), Some(&request.cwd)) {
@@ -759,20 +800,17 @@ fn build_mobile(
         }
     }
     let (mut check, _) = super::check::check_source(request, "app.contract", false, None);
-    if !ios && request.cwd.join("delivery.json").is_file() {
-        check.findings.push(
-            Diagnostic::new(
-                ids::CHECK_WARNING,
-                "The Android hybrid builder omits delivery.json, so this build cannot receive signed updates. See toolchain/guides/app.md.",
-            )
-            .actual("delivery.json"),
-        );
+    if let Some(reason) = (!ios).then(|| no_android_updates(&request.cwd)).flatten() {
+        let message = format!("{reason}, so the APK leaves out delivery.json and cannot receive signed updates. See toolchain/guides/app.md.");
+        check
+            .findings
+            .push(Diagnostic::new(ids::CHECK_WARNING, message).actual("delivery.json"));
     }
     if Verdict::of(&check.findings, request.flag("strict")) != Verdict::Pass {
         return Outcome::refused(check.findings);
     }
     let mut outcome = if ios {
-        build_ios(request, profile, true)
+        build_ios(request, profile, None)
     } else {
         if let Err(message) = contract::Manifest::read(&request.cwd) {
             return source_finding("android", message);
@@ -1049,11 +1087,15 @@ fn build_macos(
     profile: DistributionProfile,
     release: bool,
     dmg: bool,
-    sign_identity: Option<&str>,
+    manifest: Option<&contract::Manifest>,
 ) -> Outcome {
     use exact_macos::build::{self, BuildError};
 
     let plan_only = request.flag("plan");
+    let sign_identity = request
+        .string("sign-identity")
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let options = exact_macos::MacosBuildOptions {
         profile: Some(profile),
         release,
@@ -1089,6 +1131,11 @@ fn build_macos(
         return malformed(
             "notarization requires --profile direct, --sign-identity and a named Keychain profile",
         );
+    }
+    if plan_only || !cfg!(target_os = "macos") {
+        if let Some(refusal) = super::check::browser_refusal(request, manifest) {
+            return refusal;
+        }
     }
     let mode = match plan_host(ReleasePlatform::Macos, None, None) {
         Ok(m) => Some(m),

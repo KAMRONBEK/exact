@@ -382,6 +382,7 @@ def stage_mac_sources(core):
         "apple/native-views/*.swift", "modules/apple-runtime/*.swift",
         "apple/transport/Carrier.h", "apple/transport/Carrier.swift", "apple/worker/CoreTextMeasure.swift",
         "apple/image-pipeline/ExactAppFiles.swift",
+        "apple/scene/SceneReads.swift",
         "apple/vectors/swift/VectorRecord.swift", "apple/clipboard/ClipboardCommands.swift",
         "modules/packages/webview/swift/ExactWebView.swift",
         "modules/packages/maps/swift/MapProvider.swift",
@@ -485,7 +486,7 @@ def stage_android(core, directory, commit):
             raise SystemExit("toolchain.android-recipe: invalid or duplicate host recipe")
         dest.mkdir(parents=True)
         shutil.copyfile(kit / "libexact_android.so", dest / "libexact_android.so")
-    for name in ("android/hybrid/build.sh", "android/hybrid/kotlin.sh",
+    for name in ("android/hybrid/build.sh", "android/hybrid/delivery.sh", "android/hybrid/kotlin.sh",
                  "android/hybrid/compile/ExactProtocol.kt",
                  "android/hybrid/compile/ImageResultsStub.kt",
                  "modules/packages/clipboard/android/ClipboardText.kt"):

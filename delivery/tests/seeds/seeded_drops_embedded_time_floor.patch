@@ -1,9 +1,9 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -810,7 +810,6 @@
+@@ -833,7 +833,6 @@
          }
          let time_floor = boot.bootstrap_time_floor.max(self.bootstrap.time_floor);
-         if upgrade_root || trust.time_floor < time_floor {
+         if upgrade_root || upgrade_targets || trust.time_floor < time_floor {
 -            trust.time_floor = trust.time_floor.max(time_floor);
              self.write_trust(&trust)?;
          }

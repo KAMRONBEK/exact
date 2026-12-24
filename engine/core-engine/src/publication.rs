@@ -60,8 +60,6 @@ pub(super) struct Sites<const SELECT: u32> {
     #[cfg(exact_native)]
     pub submit: bool,
     #[cfg(exact_native)]
-    pub passwords: Vec<crate::input::fields::Password>,
-    #[cfg(exact_native)]
     pub native_views: bool,
     #[cfg(exact_native)]
     pub field_policy: bool,
@@ -226,11 +224,6 @@ impl<const SELECT: u32> Sites<SELECT> {
                 && crate::native::needs_dialogs(plan),
             #[cfg(exact_native)]
             submit: false,
-            #[cfg(exact_native)]
-            passwords: match has("prop.type") {
-                true => crate::input::fields::declared::<SELECT>(plan),
-                false => Vec::new(),
-            },
             #[cfg(exact_native)]
             native_views: has("node.NativeView"),
             #[cfg(exact_native)]
@@ -526,9 +519,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         core.table_work()
             .count(|c| c.bytes_copied += last.tables.extent().1);
         let reader = core.reader();
-        #[cfg(exact_tier2_text)]
-        self.add_text_ancestors(core, &mut updates);
-        self.add_button_parents(core, numbers, last, &mut updates);
+        self.add_parents(core, numbers, last, &mut updates);
         for (at, row) in next.rows.changes(updates).map_err(fault)? {
             let node = numbers.number(&reader, row.id).map_err(fault)?;
             let children = core::mem::take(&mut tables.items[at].children);
@@ -572,10 +563,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         navigation: bool,
         #[cfg(exact_native)] (scene, pushed): (&exact_scene::Snapshot, &BTreeSet<u64>),
     ) -> Result<Option<Staged>, String> {
-        #[cfg(all(exact_native, exact_tier2_text))]
-        self.add_text_ancestors(core, updates);
         #[cfg(exact_native)]
-        self.add_button_parents(core, numbers, last, updates);
+        self.add_parents(core, numbers, last, updates);
         #[cfg(exact_native)]
         if !self.keeps_bars(core, numbers, last, updates, pushed, scene) {
             return Ok(None);
@@ -778,6 +767,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                 let control = dynamic_type.as_deref().or_else(|| site.control(&self.plan));
                 let margins = extended.map(|e| e.field_margins()).unwrap_or_default();
                 crate::native::field(sides, node, margins, site, control, row, linked)?;
+                #[cfg(exact_field_decorations)]
+                crate::native::decorations::publish(sides, node, &row.properties, self.columns)?;
             }
             if kind == Kind::Box && SELECT & exact_core_plan::STYLE_MASK != 0 {
                 helpers::mount_view_reader(core, row.id, node, sides);
@@ -1059,6 +1050,12 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             _ => crate::carried::separator_role(kind, row, core),
         };
+        #[cfg(exact_canvas_images)]
+        let loading = if kind == Kind::Image {
+            crate::carried::ImageLoading::read(carried_ref)
+        } else {
+            Default::default()
+        };
         // Carried columns put focus and disabled flags on the node and accessibility state on its row.
         let (flags, mut state) = match (carried_ref.is_some(), self.columns) {
             (true, Some(columns)) => {
@@ -1072,7 +1069,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     flags |= f::AUTOFOCUS;
                 }
                 #[cfg(exact_canvas_images)]
-                if kind == Kind::Image && crate::carried::image_is_lazy(&row.properties) {
+                if loading == crate::carried::ImageLoading::Lazy {
                     flags |= f::IMAGELAZY;
                 }
                 (flags, (columns.state)(&row.properties))
@@ -1187,7 +1184,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
                 insert(
                     sides,
-                    exact_scene::ImageSource::new(node, image.kind),
+                    exact_scene::ImageSource::new(node, loading.kind(image.kind)),
                     image.source,
                 );
                 let fit = paint.as_ref().map_or(0, |p| p.object_fit);

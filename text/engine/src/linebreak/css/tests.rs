@@ -155,7 +155,7 @@ fn streaming_ascii_breaks_match_explicit_tokenized_path() {
             let mut slow = Vec::new();
             crate::work::finish(tailored_from(
                 text,
-                (|_| config, |_, _, _| None),
+                (|_| config, |_, _, _| None, |_| None),
                 &explicit,
                 &[],
                 BreakState::default(),

@@ -274,9 +274,7 @@ fn generated_helper(prefix: &str, byte: usize) -> Option<String> {
                 && decl.init.as_ref().is_some_and(Expression::is_function)
             {
                 let name = &decl.id.get_binding_identifier()?.name;
-                return name
-                    .starts_with("__")
-                    .then(|| format!("generated helper `{name}`"));
+                return Some(format!("generated helper `{name}`"));
             }
         }
     }
@@ -308,20 +306,6 @@ fn admit(
     let raw_fail = |origin, f: &exact_js_admit::Finding, base: usize| {
         let l = base + f.line.max(1);
         let mut loc = decoded.location(l.saturating_sub(1));
-        if let Some(src) = &mut loc {
-            if let Some((path, _)) = mounts.resolve(&src.file) {
-                src.file = path;
-            }
-        }
-        let where_str = match &loc {
-            Some(src) => format!(
-                "{}:{}:{} (bundle line {l})",
-                src.file.display(),
-                src.line,
-                src.col
-            ),
-            None => format!("bundle line {l}"),
-        };
         let helper = if base == 0 && loc.is_none() {
             let end = lines
                 .iter()
@@ -332,6 +316,32 @@ fn admit(
             generated_helper(&bundle_mjs[..end], f.byte_start)
         } else {
             None
+        };
+        if helper.is_some() {
+            if let Some(call) = bundle.unproved_input(f.byte_end) {
+                let line = bundle_mjs[..call].bytes().filter(|&b| b == b'\n').count();
+                loc = decoded.location(line);
+            }
+        }
+        if let Some(src) = &mut loc {
+            if let Some((path, _)) = mounts.resolve(&src.file) {
+                src.file = path;
+            }
+        }
+        let where_str = match &loc {
+            Some(src) if helper.is_some() => format!(
+                "bundle line {l}, called from {}:{}:{}",
+                src.file.display(),
+                src.line,
+                src.col
+            ),
+            Some(src) => format!(
+                "{}:{}:{} (bundle line {l})",
+                src.file.display(),
+                src.line,
+                src.col
+            ),
+            None => format!("bundle line {l}"),
         };
         let hint = if f.symbol == "[<dynamic>]" && helper.is_none() {
             ". Use a finite `switch` or `Map.get(k)`. For array reads with a nonnegative integer index, use `.at(i)`. Negative indices count from the end."

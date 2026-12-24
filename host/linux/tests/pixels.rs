@@ -121,6 +121,9 @@ fn seeded_joined_runs_break_and_scale_like_one_label() {
                 == label("ab", "font-size=16")
         );
     }
+    // A hidden first run gives neither its font nor its line height.
+    let hidden = ("big", "font-size=32 display=\"none\"");
+    assert!(joined("", &[hidden, ("ab", "font-size=16")]) == label("ab", "font-size=16"));
 }
 
 #[test]

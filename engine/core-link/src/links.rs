@@ -30,7 +30,9 @@ pub const DYNAMIC: Links = Links {
         true,
     )
     .with_refusals()
-    .with_field_defaults(),
+    .with_live_reads()
+    .with_field_defaults()
+    .with_functions(),
     product: None,
     clipboard: Some(exact_core_plan::admit_clipboard::<true>),
     opcodes: exact_core_eval::supports,
@@ -85,7 +87,10 @@ pub const DYNAMIC: Links = Links {
             })
         },
     )),
-    theme: Some(development::dynamic_theme(exact_core_plan::THEME)),
+    theme: Some(development::dynamic_theme(exact_core_plan::ThemeLink {
+        colour: style::theme_colour_value,
+        ..THEME
+    })),
     columns: Some(&exact_core_plan::TAB_COLUMNS),
     native: Some(&NativeTables::DYNAMIC),
 };
@@ -141,7 +146,7 @@ fn delivered(p: &Plan) -> impl Iterator<Item = (u32, u32)> {
 pub(crate) const BOUND_ROWS: u32 =
     exact_core_plan::UNREAD_ROWS | exact_core_plan::GUARD_CALLS | exact_core_plan::ROOT_FONT;
 const IMAGE_ROWS: u32 = BOUND_ROWS | exact_core_plan::IMAGES;
-const REGION_ROWS: u32 = IMAGE_ROWS | COMPONENTS | HIDDEN_TEXT;
+const REGION_ROWS: u32 = IMAGE_ROWS | COMPONENTS | HIDDEN_TEXT | exact_core_plan::TIMERS;
 
 const fn loader_paint<const ROWS: u32, const PREVIEW: bool>() -> paint::PaintUnit {
     paint::loader_with::<ROWS, PREVIEW>()

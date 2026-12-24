@@ -257,23 +257,29 @@ fn selected_release(
     let mut schemas = Vec::new();
     let mut implementations = BTreeMap::new();
     let mut slices = vec![];
+    let manifest = read_manifest(&app)?;
     for (schema, digests) in providers {
         let id = &schema.package_id;
         for slice in &schema.slices {
+            if target == Target::Linux {
+                for grant in &slice.grants {
+                    approved_capability(&manifest, id, grant)?;
+                }
+            }
             slices.push((id.clone(), slice.name.clone()));
         }
         implementations.extend(digests);
         schemas.push(schema);
     }
     let mut uses_swift_sdk = false;
-    let manifest = read_manifest(&app)?;
     let mut protocol_routes = routes(&manifest)?;
     let approvals = if target == Target::Android && !packages.is_empty() {
         android_manifest(&app)?
     } else {
         None
     };
-    let mut recording = false;
+    let mut transport = None;
+    let mut speech = None;
     for id in packages {
         if *id == MAPS_PROVIDER {
             let schema = maps::schema();
@@ -314,7 +320,14 @@ fn selected_release(
         }
         if target.is_apple() && !grants.is_empty() {
             let approvals = apple_access(&app, id, target, grants).map_err(|e| e.message)?;
-            recording |= approvals.background_modes.contains("location");
+            let requires = |grant| approvals.names.iter().any(|name| name == grant);
+            if requires(apple::CALLS) {
+                if let Some(first) = transport.replace(id) {
+                    return Err(format!("Both {first} and {id} require device.calls. Keep call handling in one iOS provider."));
+                }
+            } else if requires("speech.recognize") && requires("media.microphone") {
+                speech = Some(id);
+            }
             for scheme in &approvals.schemes {
                 protocol_routes.remove(scheme);
             }
@@ -328,9 +341,13 @@ fn selected_release(
         slices.push((pkg, "core".to_string()));
         schemas.push(unit.schema);
     }
+    if let (Some(calls), Some(capture)) = (transport, speech) {
+        return Err(format!("{capture} uses speech.recognize with the microphone and can replace the audio session for {calls}. Remove {capture} or the provider requiring device.calls."));
+    }
+
     let background_audio = if target == Target::Ios {
-        check_ios_location(&manifest, recording)?;
-        ios_background_audio(&manifest, packages.iter().copied())?
+        // `inspect` has the plan and refuses a request that nothing plays for.
+        ios_background_audio(&manifest, [], true)?
     } else {
         false
     };
@@ -357,6 +374,9 @@ fn selected_release(
     };
     let mut result =
         solve_closure(&schemas.iter().collect::<Vec<_>>(), &plan).map_err(|e| e[0].to_string())?;
+    if target == Target::Ios {
+        check_ios_background(&manifest, &result.grants)?;
+    }
     let surface = result
         .artifact_surfaces
         .pop()
@@ -374,6 +394,12 @@ fn selected_release(
 
 fn recorded_providers(plan: &exact_plan::Plan, target: Target) -> impl Iterator<Item = &str> {
     provider_ids(plan).filter(move |id| target.is_apple() || *id == MAPS_PROVIDER || app_owned(id))
+}
+
+/// Admission decides which of these elements can play in the background.
+fn plays_media(plan: &exact_plan::Plan) -> bool {
+    let media = exact_schema::NodeType::Video as u8;
+    plan.nodes.iter().any(|node| node.node_type == media)
 }
 
 /// No release record and no file for apps without a recorded provider.
@@ -397,8 +423,8 @@ pub fn release_record(
     if recorded_providers(plan, target).next().is_none() {
         if target == Target::Ios {
             let manifest = read_manifest(app)?;
-            check_ios_location(&manifest, false)?;
-            ios_background_audio(&manifest, [])?;
+            check_ios_background(&manifest, &BTreeSet::new())?;
+            ios_background_audio(&manifest, [], plays_media(plan))?;
         }
         return Ok(None);
     }
@@ -408,6 +434,17 @@ pub fn release_record(
 /// The empty candidate remains inspectable when an update removes its last use.
 pub fn inspect(app: &Path, plan: &exact_plan::Plan, target: Target) -> Result<Release, String> {
     inspect_selected(app, plan, target, vec![])
+}
+
+/// Check an app's call provider before the Apple builder links the platform
+/// packages. Only an app-owned provider can require `device.calls`.
+pub fn check_ios_calls(app: &Path, plan: &exact_plan::Plan) -> Result<(), String> {
+    let packages = provider_ids(plan)
+        .filter(|id| app_owned(id))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    selected_release(app, Target::Ios, "calls", &packages, vec![]).map(drop)
 }
 
 fn inspect_selected(
@@ -425,5 +462,53 @@ fn inspect_selected(
         .as_str()
         .or_else(|| manifest["id"].as_str())
         .ok_or("local modules need an app.id for a release")?;
+    if target == Target::Ios {
+        ios_background_audio(&manifest, packages.iter().copied(), plays_media(plan))?;
+    }
     selected_release(app, target, id, &packages, providers)
+}
+
+/// Keep the provider's schema, grants and reachable symbols bound to the same executable.
+pub fn linux_providers(
+    app: &Path,
+    plan: &exact_plan::Plan,
+    notifications: impl FnOnce() -> ModuleSchema,
+    source: &[u8],
+) -> Result<(Release, Option<ModuleSchema>), String> {
+    let standard = provider_ids(plan)
+        .find(|id| provider_interface(id) == NOTIFICATIONS)
+        .map(|id| {
+            let mut schema = linked_slice(
+                plan,
+                id,
+                notifications(),
+                &[("local", &[SCHEDULE])],
+                include_bytes!("../../../registry/declarations/notifications.json"),
+            )?;
+            // Another target's rule can name a slice that this executable leaves out.
+            let slices: BTreeSet<_> = schema.slices.iter().map(|s| &s.name).collect();
+            for target in schema.providers.iter_mut().flat_map(|p| &mut p.targets) {
+                for rule in &mut target.predicates {
+                    if rule.field == crate::SLICE_PREDICATE {
+                        rule.allowed_values.retain(|name| slices.contains(name));
+                    }
+                }
+            }
+            // The app checks the schema again when it starts. Refuse a bad one in the build.
+            schema
+                .validate()
+                .map_err(|errors| format!("{id}: {}", errors[0]))?;
+            Ok::<_, String>(schema)
+        })
+        .transpose()?;
+    let mut providers = vec![];
+    if let Some(schema) = &standard {
+        let digest = crate::digest::sha256_hex(source);
+        providers.push((
+            schema.clone(),
+            BTreeMap::from([(schema.package_id.clone(), digest)]),
+        ));
+    }
+    let release = inspect_selected(app, plan, Target::Linux, providers)?;
+    Ok((release, standard))
 }

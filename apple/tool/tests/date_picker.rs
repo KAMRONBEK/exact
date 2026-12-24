@@ -28,7 +28,7 @@ fn date_picker_release_links_only_for_date_inputs() {
   action files(values: Picked[]):
     count = values.length
   view:
-    input type="file" multiple accept="image/*" change=files aria-label="Upload"
+    input type="file" multiple accept=".zip" change=files aria-label="Upload"
 "#,
     )
     .unwrap();
@@ -56,6 +56,14 @@ fn date_picker_release_links_only_for_date_inputs() {
         let nm = Command::new("xcrun").arg("nm").arg(&obj).output().unwrap();
         assert!(nm.status.success());
         let symbols = String::from_utf8(nm.stdout).unwrap();
+        for unused in [
+            "ExactPickedFiles",
+            "ExactAppFiles",
+            "registerPickedFiles",
+            "fclonefileat",
+        ] {
+            assert!(!symbols.contains(unused), "{name} links {unused}");
+        }
         for symbol in ["UIDocumentPickerViewController", "SceneFilePicker"] {
             assert_eq!(
                 symbols.contains(symbol),
@@ -129,12 +137,14 @@ fn file_picker_copies_all_files_or_none() {
         ) + include_str!("FilePickerHarness.swift"),
     )
     .unwrap();
-    assert!(Command::new("xcrun")
-        .arg("swift")
+    let result = Command::new("xcrun")
+        .args(["swift", "-swift-version", "6", "-D", "DEVELOPMENT"])
         .arg(&source)
-        .status()
-        .unwrap()
-        .success());
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let log = String::from_utf8(result.stdout).unwrap();
+    assert_eq!(log.matches("application/x-unknown-thing").count(), 1);
 }
 
 #[test]
@@ -183,8 +193,8 @@ fn empty_day_is_unselected_until_chosen() {
         .replace("let input = finish(request)", "finish(request) != nil")
         .replace(r#"deliver(input, "","#, r#"deliver(request.input, "","#);
     let stale_import = file.replace(
-        "let input, self?.deliver(input, files.payload)",
-        "input != nil, self?.deliver(request.input, files.payload)",
+        "let input, let self, self.deliver(input, files.payload)",
+        "input != nil, let self, self.deliver(request.input, files.payload)",
     );
     assert_ne!(date, selected);
     assert_ne!(file, retained);

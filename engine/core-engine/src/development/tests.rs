@@ -567,3 +567,68 @@ fn a_password_replaced_by_autofocus_stays_out_of_the_first_record() {
     let record = format!("{:?}", engine.turns(0));
     assert!(!record.contains("secret"), "{record}");
 }
+
+#[test]
+fn a_live_scroll_arms_new_rows_at_the_turn_sample() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    list virtualized=true width=160 height=96 estimated-item-height=24 testId="port":
+      for id in range(100) key=id:
+        Avatar(id=id)
+component Avatar(id: number):
+  state late = false
+  task fallback mount:
+    after(600, show)
+  action show:
+    late = true
+  view:
+    text (late ? "late" : "early") height=24 testId=`row-${id}`
+"#,
+    )
+    .unwrap();
+    let mut h = Host::new(&plan);
+    h.engine.open("/").unwrap();
+    assert!(h.apply(&Op::Present).starts_with("taken"));
+    assert_eq!(h.engine.deadline().unwrap().at_ms, 600.);
+    h.engine.live_clock(Box::new(|| 300.));
+    assert_eq!(h.apply(&Op::Scroll("port")), "(Queued, Accepted)");
+    h.node("row-99");
+    assert_eq!(h.engine.deadline().unwrap().at_ms, 900.);
+}
+
+#[test]
+fn row_timer_limit_names_the_task_and_its_instances() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = compile(
+        &dir,
+        r#"component App:
+  view:
+    column:
+      for id in range(1) key=id:
+        Avatar()
+      view id="tip" popover="manual":
+        for id in range(5000) key=id:
+          Avatar()
+component Avatar:
+  state late = false
+  task fallback mount:
+    after(600, show)
+  action show:
+    late = true
+  view:
+    text "row"
+"#,
+    );
+    let mut engine = CoreEngine::compiled(&app, 1).unwrap();
+    engine.open("/").unwrap();
+    assert_eq!(engine.session.as_ref().unwrap().armed_timers().len(), 5001);
+    let error = engine.test_clock(TestClock::Advance(600.)).unwrap_err();
+    assert!(
+        error.contains("4096")
+            && error.contains("Avatar.fallback")
+            && error.contains("5001 mounted instances"),
+        "{error}"
+    );
+}

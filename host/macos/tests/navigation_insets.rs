@@ -173,6 +173,8 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
         include_str!("../swift/MacDeferredWrites.swift"),
         include_str!("../swift/Borders.swift").split_once("func macPaintMatches").unwrap().0,
         "enum MacBoxBorder { static func suppress(_ layer: CAShapeLayer) -> CAShapeLayer { layer } }",
+        include_str!("../../../apple/list-placement/SwipeRow.swift"),
+        include_str!("../swift/Swipe.swift"),
         &scroll,
         include_str!("../swift/GeometryClip.swift"),
         include_str!("../swift/InspectorReader.swift"),
@@ -389,7 +391,17 @@ fn image_extension_links_data_only_for_inline_rasters() {
         .unwrap();
         let (_, swift) = emit_links(&select_for_plan(&plan, &cfg, true));
         assert_eq!(swift.contains("Data(base64Encoded:"), enabled);
+        assert!(swift.contains("cacheOnlyImage(_ kind: UInt32) -> Bool { false }"));
     }
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    image "https://cards.example/cover.png" loading="only-if-cached"
+"#,
+    )
+    .unwrap();
+    let (_, swift) = emit_links(&select_for_plan(&plan, &cfg, true));
+    assert!(swift.contains("cacheOnlyImage(_ kind: UInt32) -> Bool { kind == 3 }"));
 }
 
 #[test]
@@ -416,7 +428,7 @@ fn image_extension_links_only_for_authored_edges() {
 #[cfg(target_os = "macos")]
 #[test]
 fn image_extension_follows_the_local_title_bar_with_one_bitmap() {
-    let mut source = exact_apple_tool::build::image_data_swift(true);
+    let mut source = exact_apple_tool::build::image_loader_swift(true, true);
     source.push_str(concat!(
         include_str!("../../../apple/image-pipeline/ExactAppFiles.swift"),
         include_str!("../../../apple/image-pipeline/ImagePixels.swift"),
@@ -448,14 +460,14 @@ fn route_owner_retry_keeps_the_latest_sample_or_clear_for_the_live_generation() 
 #[cfg(target_os = "macos")]
 #[test]
 fn root_order_stops_at_mounted_views() {
-    let applier = include_str!("../swift/Applier.swift");
-    let start = applier
+    let placement = include_str!("../swift/Placement.swift");
+    let start = placement
         .find("  private func orderedDirectChildren")
         .unwrap();
-    let end = applier.find("  func refreshAllAppearances").unwrap();
+    let end = placement.rfind('}').unwrap();
     run_appkit(&[
         "import AppKit\nfinal class SessionView: NSView {\n  var views: [UInt32: NSView] = [:]",
-        &applier[start..end],
+        &placement[start..end],
         "}",
         include_str!("RootOrder.swift"),
     ]);
@@ -752,12 +764,8 @@ fn wire_samples() -> [String; 5] {
 #[test]
 fn take_wire_decoders_and_retire_pool_parity() {
     let [shadow_wire, shadow_trunc, shadow_bad_magic, exgl_wire, exgl_trunc] = wire_samples();
-    let applier = include_str!("../swift/Applier.swift");
-    let pool_start = applier.find("private struct MacRetirePool").unwrap();
-    let pool_end = applier[pool_start..]
-        .find("\nprotocol MacAccessibilityLeaf")
-        .unwrap();
-    let pool_src = &applier[pool_start..pool_start + pool_end];
+    let recycling = include_str!("../swift/ViewRecycling.swift");
+    let pool_src = &recycling[recycling.find("struct MacRetirePool").unwrap()..];
 
     let harness = format!(
         r#"

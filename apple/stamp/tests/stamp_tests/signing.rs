@@ -25,6 +25,9 @@ fn seeded_module_link_publishes_signing_inputs_with_the_binary_and_ipa() {
     fs::write(
         app.path().join("app.contract"),
         r#"use read from "local/barcode"
+routes nav:
+  home "/"
+  open "/open" ?source: string = ""
 component App:
   mutation answer as shape string
   action start:
@@ -193,7 +196,18 @@ fn development_plan(
     sdk: SdkTarget,
     manifest: serde_json::Value,
 ) -> exact_apple_stamp::classify::PlanClassification {
-    write_hello_app(app, manifest);
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"routes nav:
+  home "/"
+  open "/open" ?source: string = ""
+component App:
+  view:
+    text top(nav).name
+"#,
+    )
+    .unwrap();
     classify(&ClassifyRequest {
         app_dir: app,
         sdk,
@@ -224,7 +238,7 @@ fn seeded_protocol_handler_selects_a_link_without_a_provider_or_clipboard() {
                     "app": {"id": "org.example.diary", "name": "Diary"},
                     "protocol_handlers": [{
                         "protocol": scheme,
-                        "url": "/open?source=%s",
+                        "url": if link { "/open?source=%s" } else { "/unstaged?url=%s" },
                         "distribution_only": distribution_only
                     }]
                 }),

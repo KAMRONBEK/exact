@@ -235,6 +235,7 @@ source-line = ( "url" STRING
               | "graphql" STRING
               | "pointer" STRING
               | "refusal" ( STRING | "none" )
+              | "live"
               | "next" ( "link" | "from" STRING "query" STRING )
               | "max-pages" NUMBER ) NL ;
 ```
@@ -249,6 +250,7 @@ source-line = ( "url" STRING
 | `graphql "query …"` | Sends a GraphQL operation by `POST` with the parameters as its variables. Omit `method` and `body`. |
 | `pointer "/data"` | Reads the reply from this JSON Pointer. |
 | `refusal "error"` | Checks `error` for a refusal code after `reason`. Use `refusal none` to clear the fallback set by an `api`. |
+| `live` | [Keeps the answer up to date](contract.md#keep-a-resource-up-to-date) while a resource shows it. Exact asks again on its own. |
 | `next link` | Follows the next link in a served collection's `GET` response. |
 | `next from "/cursor" query "cursor"` | Reads the next cursor at the given JSON Pointer and sends it as a query parameter. Use a separate `pointer` for the items. |
 | `max-pages 25` | Limits a source with `next` to 25 pages. The default is 50 and the range is 1 to 1,000. |
@@ -349,8 +351,36 @@ color-profile = "color-profile" "--" NAME row ;
 - `theme` names colours for the app. [Name colours, lengths and modes](forma.md) covers `app.forma`, which does more.
 - A `font` names a TTF or OTF file. A face starts with its weight, or the two ends of a variable font's weight range.
 - `timeline` names a scroll timeline that an `animation-timeline` can follow.
-- `decoration` styles a range of text in a plain `textarea`.
+- `decoration` [colours a range](#decorations) in a plain `textarea` on iOS.
 - `atom` styles an inline token in Markdown text. It takes `prefix="@"` or `link="user:"`, which say which text or links become tokens. The web and Linux refuse text that uses one.
+
+### decorations
+
+In a standalone iOS app, a plain `textarea` needs both `value` and an `input` handler to use `decorations`. A `decoration` names the paint. Pass `decorations` the text you used to find the ranges and a list of spans. Here the handler saves each edit so the first mention grows as you type, up to the next space.
+
+```contract
+decoration mention color="light-dark(#d52052, #ff85ad)"
+component App:
+  state note = "hi @sam"
+  derive atSign = note.indexOf("@")
+  derive start = atSign < 0 ? note.length : atSign
+  derive space = note.slice(start).indexOf(" ")
+  derive end = space < 0 ? note.length : start + space
+  action typed(value: string):
+    note = value
+  view:
+    textarea value=note input=typed aria-label="Note" decorations=TextDecorations(value=note, spans=[TextDecorationSpan(name="mention", start=start, end=end)])
+```
+
+Offsets count UTF-16 code units from zero. The span includes `start` and stops before `end`. Exact truncates fractions, clips ranges to the text and skips empty spans and unknown names. If a span’s `start` or `end` expression yields infinity or `NaN`, the field shows the new text without decorations. If you calculate an offset in a separate `derive`, guard against division by zero. A non-finite result in a `derive` rejects the whole update.
+
+Use `color` and `background-color` for the text and its background. For colours from a declared `color-profile`, supply an sRGB value or a `light-dark` pair instead. Later spans win for each colour they set. To use `background-color="currentcolor"`, set an explicit `color` on the same decoration. An `unset` colour leaves that part of the range unchanged, as do `color="inherit"` and `color="currentcolor"` for the text.
+
+Use `text-decoration-line="underline"`, `"line-through"` or `"underline line-through"` to add lines. Overlapping lines combine. A span with `"none"` adds no line and leaves the others in place. Omit `text-shadow` or set it to `"none"`.
+
+The paint leaves the text and typing style unchanged. While the keyboard marks text for composition, the field hides its decorations. They return when composition ends.
+
+Other targets require you to omit `decorations`. A single-line `input` and a Markdown editor also require plain values without `decorations`.
 
 ### routes
 
@@ -418,12 +448,15 @@ A route line takes these fields:
 | `pending` | A component | Drawn while a guard waits for an answer. |
 | `detents` | `"medium"`, `"large"`, `"fit-content"`, a height or a percentage, separated by commas | The heights where a modal rests. |
 | `sizing` | `"form"`, `"page"` | The size of a modal on a large screen. |
+| `width` on a form | A positive number literal | The preferred width in points on iOS and macOS or CSS pixels on the web. Omit it on other hosts. |
 | `undimmed` | One of the route's detents | The largest detent that leaves the screen behind it undimmed. |
 | `edgeAttached`, `scrollExpands`, `widthFollowsPreferredContentSize` | `true`, `false` | How a modal attaches, grows and sizes itself. |
 | `width`, `minWidth`, `minPane`, `maxPane` | A whole number | The pane widths of a `split` route. Set `minPane` and `maxPane` together. |
 | `empty` | A component | Drawn in the second pane of a `split` route before a child opens. |
 
 `detents`, `sizing` and the sheet options need `modal` or `modal-on-compact`. See [Routes and overlays](contract.md#routes-and-overlays).
+
+Use `results "/results" modal sizing="form" width=640 detents="fit-content"` to fit the height to the text at the width the form gets. Compact presentations use the available width. On macOS, resizing the sheet by hand takes precedence over the preference.
 
 ### component
 
@@ -903,6 +936,8 @@ An option cannot hold another option directly (`syntax-nested-optional`, `type-o
 
 `book with { rating: 5 }` copies a record and changes the fields you name. The braces need at least one field (`syntax-record-empty-update`), and each uses `:` (`syntax-record-field-colon`).
 
+On a file input, `accept=".zip"` or `accept="application/zip"` filters that picker without registering the app to open ZIP files. Separate extensions, MIME types and the wildcards `image/*`, `audio/*` and `video/*` with commas. Omit `accept`, leave it empty or write `*/*` for any file. iOS skips types it cannot resolve and lists them once in the development log. If none resolve, the picker offers every file. Check the contents before importing.
+
 A file input passes a list of `Picked` records to its `change` action. To add a file your app already holds to the same list, supply all seven fields. For example, `Picked(path="app:/tmp/a.jpg", name="a.jpg", type="image/jpeg", size=42000, width=some(640), height=some(480), duration=none)` describes a photo.
 
 Give the size in bytes, dimensions in pixels and duration in seconds. Use `none` for unknown dimensions or duration. Building or updating a `Picked` record does not read the file or grant access to it.
@@ -976,8 +1011,8 @@ A program can follow the grammar and still be refused. These rules cover names, 
 | `persist`, `tool` | The root component (`type-persist-child`, `tool-root`). |
 | `routes`, `app` | Once in an app. |
 | A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. An option `match` arm or a tab panel cannot own it. |
-| A child's `mutation` | At a use that stays mounted for the session (`syntax-child-request-place`). |
-| A child's `task` | At a fixed use or under `if` and view `match` arms. A row, an option `match` arm, a tab panel or a route screen cannot own it. |
+| A child's `mutation` | At a fixed use or, except in a static web build, under `if` and view `match` arms. A row, an option `match` arm, a tab panel, a route screen or a component `key=` cannot own it (`syntax-child-request-place`). |
+| A child's `task` | At a fixed use or under `if` and view `match` arms. In a keyed `for` row, a child that keeps its own state in a component frame can own `after`, `every` or `every(frame)` without scheduling options. A virtualized list accepts the call directly. On hosts that accept `listStyle="none"` (all except Windows), a non-virtualized list with that style can wrap the call in a `column`, `row` or `view`. Keep tasks outside option `match` arms, tab panels and route screens. |
 | `chrome` | A component that a route draws (`lower-chrome-non-route`). |
 
 If a child cannot own a request or task, declare it in the root and pass the value or action as a prop.
@@ -1125,6 +1160,7 @@ The compiler has 102 tags, including the headings `h1` to `h6`. Other tags with 
 An attribute is a CSS property (`padding`, `font-size`), an HTML or ARIA attribute (`href`, `aria-label`), an [event](#events), or one of Exact's own. Exact's own names start with `-exact-` or are in camel case, such as `testId`.
 
 - A length without a unit is in pixels: `padding=12`.
+- `position` takes `"static"`, `"relative"`, `"absolute"`, `"sticky"` or, on the web, [`"fixed"`](styles.md#pin-a-header-or-button-on-the-web).
 - `data-` attributes need an entry in the `data` list of [app.json](../../@main/contract/reference/APP-JSON.md).
 - A few attributes belong to one platform and carry its name, such as `apple.allowsMagnification` on an `iframe`.
 
@@ -1249,8 +1285,31 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `focus`, `blur` | The control itself | | | All five |
-| `focusin`, `focusout` | An element that holds the control | | `FocusEvent` | All five |
+| `focus`, `blur` | The control itself | | `FocusEvent` | All five |
+| `focusin`, `focusout` | The control or an ancestor | | `FocusEvent` | All five. On iOS, Android and Linux, listen for focus on text fields. |
+
+On the web, use `within` to close a popup only when focus leaves it. Tabbing from Edit to Delete keeps this popup open. Tabbing to Outside closes it.
+
+```contract
+component App
+  state open = true
+  action left(e: FocusEvent)
+    if !e.within
+      open = false
+  view
+    column
+      if open
+        column focusout=left
+          button "Edit"
+          button "Delete"
+      button "Outside"
+```
+
+On `focusout` and `blur`, the other element is where focus goes. On `focusin` and `focus`, it is where focus came from. Each listener gets `within = true` if that element is the listener itself or one of its descendants. This follows the document tree even for popovers and dialogs. No IDs are needed. If there is no other element, `within` is false.
+
+`target` is the focused control's ID, or `""` if it has none. On the web, `relatedTarget` is the other element's ID, or `none` if the element or its ID is missing. If you save a focus event in state, `within` keeps the answer from when the listener ran. Comparing two focus events with `==` or `!=` compares all three fields.
+
+Native hosts always supply `none` for `relatedTarget` and refuse reads of `within` at check time, including comparisons of whole events. You can compare the ID fields or check whether a saved event is `none`.
 
 ### Keys
 
@@ -1300,7 +1359,7 @@ These events end a drag that resizes or moves an element:
 | `reachstart`, `reachend` | A virtualized `list` with one `for` | | | All five |
 | `refresh` | `scroll`, `list` | | | Web, iOS, macOS, Linux |
 | `resize` | Any element | `width: number`, `height: number` | `DOMRectReadOnly` | Web, macOS |
-| `intersect` | Any element | | `IntersectionObserverEntry` | macOS. The web accepts it in a row of a virtualized `list`. |
+| `intersect` | Any element | | `IntersectionObserverEntry` | macOS, standalone iOS. On the web, use a virtualized `list` row or a marker with `intersect-margin`. |
 | `keyboardgeometrychange` | The root `main` | | `KeyboardGeometryEvent` | iOS, macOS, Android, Linux |
 
 ### Drag, drop and reorder
@@ -1345,8 +1404,8 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 | `timeupdate` | `video`, `audio` | `currentTime: number` | Web |
 | `durationchange` | `video`, `audio` | `duration: number` | Web |
 | `fullscreenchange` | The element entering or leaving full screen | `fullscreen: bool` | Web |
-| `enterpictureinpicture`, `leavepictureinpicture` | `video`, `image` | | None yet |
-| `pictureinpictureerror` | `image` | `message: string` | None yet |
+| `enterpictureinpicture`, `leavepictureinpicture` | `video`, `image` | | Web on a `video` with a `src` |
+| `pictureinpictureerror` | `video`, `image` | `message: string` | Web on a `video` with a `src` |
 | `seekbackward`, `seekforward`, `seekto`, `previoustrack`, `nexttrack`, `stop` | `video` or `audio` with `metadata` | Record: `MediaSessionActionDetails` | None yet |
 | `midimessage` | Any element | Record: `MIDIMessageEvent` | None yet |
 
@@ -1383,7 +1442,7 @@ The fields of each record, in order. A field is a `number` unless the table says
 | `WheelEvent` | `offsetX`, `offsetY`, `deltaX`, `deltaY`, `deltaMode` (0 pixels, 1 lines, 2 pages), `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (bool), `phase` (string), `momentum` (bool) |
 | `KeyboardEvent` | `key` (string), `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (bool), `code` (string), `repeat`, `isComposing` (bool) |
 | `InputEvent` | `value` (string), `checked` (bool), `selectionStart`, `selectionEnd`, `selectionDirection` (`"forward"`, `"backward"` or `"none"`), `inputType` (string), `data` (`string?`), `cancelable`, `isComposing` (bool) |
-| `FocusEvent` | `target` (string), `relatedTarget` (`string?`) |
+| `FocusEvent` | `target` (string), `relatedTarget` (`string?`), `within` (bool, [web only](#focus)) |
 | `Selection` | `text` (string), `start`, `end`, `rects` (`Geometry[]`) |
 | `Geometry` | `x`, `y`, `width`, `height`, `provisional`, `unavailable` (bool) |
 | `MarkdownSelection` | `formats` (string), `mixed` (bool), `link`, `unavailable`, `atom` (string) |
@@ -1524,7 +1583,7 @@ and returns immediately.
 | --- | --- | --- |
 | `load(id)`, `fastSeek(id, seconds)` | Loads a `video` or `audio` again, or moves it to a time. | None yet |
 | `requestFullscreen(id)` | Asks the browser to show an element full screen. Call it from a press. To [keep custom video controls visible](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web), pass the container's ID. | Web |
-| `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. | None yet |
+| `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. The options are for an `image`. | Web for a [`video`](../../@main/web/INTERACTIONS.md#float-a-video) with a `src`, without options |
 | `playSound(src[, at=, gain=, group=, playbackRate=, pan=])`, `playSounds(hits)` | Plays one or more declared sounds. | None yet |
 | `setSounds(group=, gain=, playbackRate=, pan=, ramp=)`, `stopSounds([group=])` | Changes and stops sounds. | None yet |
 | `requestMIDIAccess()`, `sendMIDI(output, bytes[, at=])` | Asks for MIDI devices, and sends to one. Both need the `device.midi` grant. | None yet |

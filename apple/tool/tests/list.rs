@@ -193,3 +193,84 @@ mod flick;
 
 #[path = "list/row_recycle.rs"]
 mod row_recycle;
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "runs the shared observer against a UIKit scroll view on an iOS simulator"]
+fn intersect_tracks_only_the_current_row_in_the_moving_clip() {
+    use exact_apple_tool::simulator::simctl;
+    use std::process::Command;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let binary = tmp.path().join("Observer");
+    let header = tmp.path().join("Scene.h");
+    fs::write(
+        &header,
+        format!(
+            "#define EXACT_GEOMETRY_OBSERVERS 1\n{}",
+            exact_scene::NATIVE_C_HEADER
+        ),
+    )
+    .unwrap();
+    let apple = root().join("apple");
+    let arch = if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x86_64"
+    };
+    let compiled = Command::new("xcrun")
+        .args([
+            "--sdk",
+            "iphonesimulator",
+            "swiftc",
+            "-parse-as-library",
+            "-target",
+            &format!("{arch}-apple-ios17.0-simulator"),
+            "-import-objc-header",
+        ])
+        .arg(header)
+        .arg(apple.join("scene/GeometryObservers.swift"))
+        .arg(apple.join("swift/Intersections.swift"))
+        .arg(apple.join("tool/tests/list/IntersectionProbe.swift"))
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let owned;
+    let id = match std::env::var("EXACT_TEST_BOOTED_SIMULATOR") {
+        Ok(id) => id,
+        Err(_) => {
+            owned = Simulator::fresh_named("list-intersections").unwrap();
+            owned.id.clone()
+        }
+    };
+    let result = simctl(&["spawn", &id, binary.to_str().unwrap()]).unwrap();
+    assert!(result.contains("INTERSECTIONS_PASSED"), "{result}");
+}
+
+#[path = "support/ui.rs"]
+mod ui;
+
+#[test]
+#[ignore = "drives the linked release app on the iOS simulator"]
+fn intersect_follows_scroll_and_sheet_viewports() -> Result<()> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "intersections",
+        &root().join("apple/tool/tests/list/intersections.contract"),
+    )?;
+    let test =
+        include_str!("list/Intersections.swift").replace("PRODUCT_IDENTIFIER", &product.identifier);
+    let device = Simulator::named_for_automation(&format!("intersections-{}", std::process::id()))?;
+    device.install(&product)?;
+    ui::run_xctest(&device, "testIntersections", &test)
+}

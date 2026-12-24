@@ -23,8 +23,8 @@ mod selection_sites;
 #[path = "style_sites.rs"]
 mod style_sites;
 
-pub use admission_sites::binding_declarations;
-pub(crate) use admission_sites::section_reorder_error;
+pub(crate) use admission_sites::check_saved_host_support;
+pub use admission_sites::{binding_declarations, cache_only_image};
 pub use component_locations::ComponentLocations;
 
 /// Whether an attribute writes paint rows alone (LLP 1122 D14): `set-row`
@@ -370,14 +370,6 @@ impl SourceMap {
     fn source_at(&self, span: Span) -> Option<(&Path, &str, Span)> {
         let text = self.sources.texts.get(span.source_id as usize)?;
         Some((self.sources.path(span), text, span))
-    }
-
-    /// The selected detent fields of modal routes in the admission map.
-    pub fn modal_detents(&self) -> impl Iterator<Item = (&Path, &str, Span)> {
-        self.sites
-            .modal_detents
-            .iter()
-            .filter_map(|&span| self.source_at(span))
     }
 
     /// The declaration that selected the collection port, in its original source.

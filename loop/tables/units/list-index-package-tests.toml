@@ -1,0 +1,8 @@
+check = "cargo test -p exact-list-index"
+measured_ms = 243
+budget_ms = 500
+readings_ms = [243, 186, 213, 225, 221]
+
+gate = true
+
+package = "exact-list-index"

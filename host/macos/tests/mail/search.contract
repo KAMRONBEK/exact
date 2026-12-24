@@ -29,6 +29,11 @@ component App:
     scope = "current"
   state inline = false
   state events = ""
+  state completions = ""
+  action compose(value: string, e: CompositionEvent):
+    if e.data != "fuji":
+      query = value
+      completions = completions + value + "|" + e.data
   action changeQuery(value: string):
     query = value
     searches = searches + (all ? "all" : "one") + value
@@ -38,6 +43,8 @@ component App:
     events = events + "B"
   action submitSearch:
     events = events + "S"
+  action hold:
+    query = "server"
   action swap:
     localSearch = !localSearch
   action toggle:
@@ -57,18 +64,20 @@ component App:
               column height=10
             header inert=blocked:
               h2 "Mail"
-              input id="q" type="search" value=query input=changeQuery focus=focusSearch blur=blurSearch submit=submitSearch placeholder="Find mail" aria-label="Find mail" testId="search" aria-controls="matches" searchResultsPlacement="detail"
+              input id="q" type="search" value=query input=changeQuery compositionend=compose focus=focusSearch blur=blurSearch submit=submitSearch placeholder="Find mail" aria-label="Find mail" testId="search" aria-controls="matches" searchResultsPlacement="detail"
               button aria-label="All decks" aria-pressed=all aria-controls="q" toolbarPlacement="search" press=decks testId="scope":
                 image "symbol:sf/folder" width=20 height=20
             text searches testId="searches"
             input value="" input=changeQuery blur=move aria-label="Previous" testId="prior"
             button press=disable testId="block":
               text "Block"
+            button "Hold" press=hold testId="hold"
             button press=move testId="move":
               text "Move"
             link href="/page" testId="open":
               text "Page"
             text events testId="events"
+            text completions testId="completions"
             column id="matches":
               text `Query: ${query}` testId="echo"
             list id="messages" virtualized=true listStyle="none" width=240 height=200 estimated-item-height=40 testId="rows":

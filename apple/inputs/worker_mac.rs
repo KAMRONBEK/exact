@@ -337,7 +337,7 @@ pub(super) struct WindowRequests {
     projected_shortcut: Option<u64>,
     pub(super) probe_press: bool,
     in_flight: bool,
-    #[cfg(any(exact_mac_selection, exact_mac_replacements))]
+    #[cfg(any(exact_mac_selection, exact_mac_replacements, exact_composition))]
     pub(super) input_through: Option<u64>,
 }
 
@@ -433,9 +433,19 @@ impl WorkerCore {
         }
         // Command-only turns can wake AppKit before the mailbox is drained.
         // Cover only inputs consumed by this projection, never newer queued edits.
-        #[cfg(any(exact_mac_selection, exact_mac_replacements))]
+        #[cfg(any(exact_mac_selection, exact_mac_replacements, exact_composition))]
         if let Some(through) = self.requests.input_through.take() {
-            self.meta.0.lock().unwrap().appkit.settle_edits(through);
+            let mut meta = self.meta.0.lock().unwrap();
+            let pending = meta.appkit.edits.len();
+            meta.appkit.settle_edits(through);
+            // A handler can leave the binding unchanged. AppKit still owes the held write.
+            if cfg!(exact_composition) && meta.appkit.edits.len() < pending {
+                let wake = meta.wake.clone();
+                drop(meta);
+                if let Some(wake) = wake {
+                    wake.call();
+                }
+            }
         }
         // No older frame is holding up publication. A resize without
         // a visual delta must not suppress the next authored transition.
@@ -882,7 +892,7 @@ pub(super) struct Projection {
     #[cfg(any(exact_native, test))]
     shown_reveals: Option<FrameReveals>,
     #[cfg(exact_native)]
-    bound: Option<fn(exact_scene::NativeEvent, usize) -> Result<(), &'static str>>,
+    pub(super) bound: Option<fn(exact_scene::NativeEvent, usize) -> Result<(), &'static str>>,
     #[cfg(exact_native)]
     pub(super) updates: Vec<WindowUpdate>,
     #[cfg(exact_native)]
@@ -918,7 +928,7 @@ pub(super) struct Frame {
     has_lists: bool,
     pub(super) quiet: Arc<[(u32, (f64, f64))]>,
     #[cfg(exact_native)]
-    revision: u64,
+    pub(super) revision: u64,
     #[cfg(exact_native)]
     cover: bool,
     #[cfg(exact_native)]
@@ -1301,45 +1311,6 @@ unsafe fn post_viewport(
 }
 
 worker_ffi! {
-    /// # Safety
-    /// The session and shown target are live. The value is readable and queued is writable.
-    #[cfg(exact_native)]
-    unsafe fn exact_worker_native(
-        &mut s,
-        target: *const Target,
-        identity: *const ShownIdentity,
-        kind: u32,
-        request: u64,
-        value: *const u8,
-        len: usize,
-        queued: *mut bool,
-    ) -> bool {
-        *queued = false;
-        let (bound, _shown_rev) = {
-            let meta = s.meta.0.lock().unwrap();
-            (
-                meta.appkit.bound,
-                meta.appkit.visible.as_ref().map(|frame| frame.revision),
-            )
-        };
-        match exact_apple_session::captured_session::native_input(
-            *target, kind, request, value, len, bound,
-        ) {
-            #[cfg(exact_mac_selection)]
-            // A shared field editor can detach while a newer scene is being applied.
-            Ok(Event::Native {
-                target,
-                kind:
-                    exact_scene::NativeEvent::SelectionChange | exact_scene::NativeEvent::RangeReplacement,
-                ..
-            }) if _shown_rev != Some(target.revision) => false,
-            Ok(input) => s.queue_input(*target, identity, input, queued),
-            Err(error) => {
-                s.error = error;
-                false
-            }
-        }
-    }
 
     /// # Safety
     /// The caller holds the live session and shown target. queued is writable.

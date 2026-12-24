@@ -905,7 +905,7 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     let field_src = include_str!("../../swift/FieldCommands.swift");
     let focus = include_str!("../../swift/FieldFocus.swift");
     let autofocus = include_str!("../../swift/FieldAutofocus.swift");
-    let search = include_str!("../../swift/HeaderSearch.swift");
+    let search = include_str!("../../search/HeaderSearch.swift");
     let start = search
         .find("@MainActor\nfunc floatingSearchEditor(")
         .unwrap();
@@ -919,7 +919,7 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         .expect("rotation helper before viewport scrolling");
     let kb_src =
         format!("{rotation}\n{kb_src}\n{field_src}\n{focus}\n{autofocus}\n{offsets}\n{owners}");
-    let fold_src = include_str!("../../swift/FoldHost.swift");
+    let fold_src = include_str!("../../fold/FoldHost.swift");
 
     let caret = include_str!("navigation/KeyboardCaret.swift");
     let harness = format!("{KEYBOARD_RESIZE_HARNESS_SWIFT}{caret}");

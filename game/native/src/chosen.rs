@@ -9,7 +9,7 @@ use crate::vulkan::{self as platform, Here, System as Mac, VulkanScreen as Nativ
 const NAME: &str = "Metal";
 #[cfg(target_os = "linux")]
 const NAME: &str = "Vulkan";
-use crate::{held, window, Command, Display, Options, Wgpu};
+use crate::{held, window, Command, Display, Options};
 use exact_game_core::Game;
 use std::sync::mpsc::{self, Sender};
 use std::thread::JoinHandle;
@@ -35,7 +35,7 @@ impl Both for Here {
         Box::new(crate::Gpu::on(screen, None))
     }
     fn wgpu(&self, pixels: [u32; 2]) -> Made {
-        let display = <Wgpu as crate::Executor>::offscreen(pixels)?;
+        let display = crate::Gpu::offscreen_with(pixels, self.timed)?;
         Ok(Box::new(display) as Box<dyn Display>)
     }
     fn log(&self, line: &str) {
@@ -236,7 +236,7 @@ pub(crate) fn run<G: Game<Args: Send>>(
     command: Command,
     started: Instant,
 ) -> Result<(), String> {
-    let system: Here = Default::default();
+    let system: Here = Here::offscreen(command.gpu_timings);
     #[cfg(debug_assertions)]
     if command.reload_stdio {
         return crate::reload::run_stdio_chosen(&system, &options, &command);

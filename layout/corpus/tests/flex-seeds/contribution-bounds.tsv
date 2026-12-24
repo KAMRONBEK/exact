@@ -10,3 +10,15 @@ flex-item-ratio-transfer	intrinsic Column WrapReverse offer 119 bounds 21 52 bot
 flex-item-ratio-transfer	intrinsic Column WrapReverse offer 119 bounds 51 33 both true	1 width 3968 4736
 flex-item-ratio-transfer	intrinsic Column WrapReverse offer 42 bounds 21 52 both true	1 width 3968 4736
 flex-item-ratio-transfer	intrinsic Column WrapReverse offer 42 bounds 51 33 both true	1 width 3968 4736
+flex-item-ratio-transfer	intrinsic Row Nowrap offer 119 bounds 21 52 both false	1 width 4800 4928
+flex-item-ratio-transfer	intrinsic Row Nowrap offer 119 bounds 51 33 both false	1 width 4736 4928
+flex-item-ratio-transfer	intrinsic Row Nowrap offer 42 bounds 21 52 both false	1 width 4800 4928
+flex-item-ratio-transfer	intrinsic Row Nowrap offer 42 bounds 51 33 both false	1 width 4736 4928
+flex-item-ratio-transfer	intrinsic Row Wrap offer 119 bounds 21 52 both false	1 width 4800 4928
+flex-item-ratio-transfer	intrinsic Row Wrap offer 119 bounds 51 33 both false	1 width 4736 4928
+flex-item-ratio-transfer	intrinsic Row Wrap offer 42 bounds 21 52 both false	1 width 3328 3456
+flex-item-ratio-transfer	intrinsic Row Wrap offer 42 bounds 51 33 both false	1 width 3264 3456
+flex-item-ratio-transfer	intrinsic Row WrapReverse offer 119 bounds 21 52 both false	1 width 4800 4928
+flex-item-ratio-transfer	intrinsic Row WrapReverse offer 119 bounds 51 33 both false	1 width 4736 4928
+flex-item-ratio-transfer	intrinsic Row WrapReverse offer 42 bounds 21 52 both false	1 width 3328 3456
+flex-item-ratio-transfer	intrinsic Row WrapReverse offer 42 bounds 51 33 both false	1 width 3264 3456

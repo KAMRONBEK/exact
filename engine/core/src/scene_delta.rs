@@ -847,29 +847,10 @@ impl Pending {
         epoch: u64,
         #[cfg(debug_assertions)] counts: &mut CoreCounters,
     ) -> Result<(), CoreFault> {
-        self.splice_edits(
+        self.splice_batches(
             batch.base,
             batch.parent,
-            &batch.edits,
-            reader,
-            epoch,
-            #[cfg(debug_assertions)]
-            counts,
-        )
-    }
-    pub(crate) fn splice_edits(
-        &mut self,
-        base: SceneBase,
-        parent: SlotId,
-        edits: &[SpliceEdit],
-        reader: &mut ReaderProjection,
-        epoch: u64,
-        #[cfg(debug_assertions)] counts: &mut CoreCounters,
-    ) -> Result<(), CoreFault> {
-        self.splice_batches(
-            base,
-            parent,
-            &[edits],
+            &[&batch.edits],
             reader,
             epoch,
             #[cfg(debug_assertions)]

@@ -98,6 +98,8 @@ object AndroidHybridRegressionTest {
         testSingleLineStyleChanges()
         testDrawPaintDecorations()
         testLabelInsets()
+        testNowrapInk()
+        testTranslucentLayers()
         testPlainLineWidth()
         // A 40px trailing span puts the baseline below the requested 20px line box.
         requireHybridEquals(48f, paragraphHeight(48, 1, 20f, true, true), "retain the larger run's descent")
@@ -721,7 +723,7 @@ object AndroidHybridRegressionTest {
         requireHybridEquals(group.bgColor, background(), "a run shows its group's background")
         run.bgColor = blue
         requireHybridEquals(blue, background(), "the nearest background wins")
-        requireHybridEquals(mapOf(4 to 0, 6 to blue, 11 to group.bgColor, 17 to 0), scene.runBackgrounds(paragraph), "runs by UTF-8 end")
+        requireHybridEquals(mapOf(4 to 0, 6 to blue, 11 to group.bgColor), scene.runBackgrounds(paragraph), "runs by UTF-8 end")
         group.bgColor = 0
         run.bgColor = 0
         requireHybridEquals(null, scene.runBackgrounds(paragraph), "an unpainted paragraph builds nothing")

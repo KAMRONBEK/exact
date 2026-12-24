@@ -587,7 +587,7 @@ miss() {{
 miss cold
 host_product classes save
 mkdir -p "$stage/dex" android/hybrid/app
-touch r8.jar android/hybrid/app/proguard-rules.pro android/hybrid/app/proguard-ibex.pro android/hybrid/app/proguard-hrefs.pro
+touch r8.jar android/hybrid/app/proguard-rules.pro android/hybrid/app/proguard-ibex.pro android/hybrid/app/proguard-hrefs.pro android/hybrid/app/proguard-delivery.pro
 printf dex > "$stage/dex/classes.dex"
 if host_product dex load; then exit 1; fi
 host_product dex save
@@ -660,6 +660,7 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 app_dir=$stage
 use_core=1
+has_delivery=0
 has_ibc=0
 has_pan=0
 has_native_views=0
@@ -683,6 +684,7 @@ has_tier2=0
 force_tier2=0
 has_markdown=0
 host_tool() {{ :; }}
+delivery_assets() {{ :; }}
 printf '%s\n' single_line_inputs=0 keyboard=0 child_order=0 tap_positions=0 field_length=0 viewport_scheme=0 "$1" "$2" "$4" > "$stage/providers.meta"
 {metadata}
 if [ "$3" = font ]; then

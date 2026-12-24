@@ -34,6 +34,11 @@ pub fn plan_uses_image_events(p: &Plan) -> bool {
 /// Conservative for dynamic roles/sources and repeated `for`-generated tab templates so a
 /// build never omits `TabBarHost.swift` when the engine projects `Table::TabBar`.
 pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
+    any_native_tab_bar(p, |_| true)
+}
+
+/// Check individual lists because a page can also have text-only tabs.
+pub fn any_native_tab_bar(p: &Plan, include: impl Fn(exact_plan::NodesId) -> bool) -> bool {
     if p.routes.iter().filter(|r| r.tab).nth(1).is_none() {
         return false;
     }
@@ -65,7 +70,10 @@ pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
         })
     };
     p.nodes.iter().enumerate().any(|(bar_idx, n)| {
-        if !may_have_role(&n, "tablist") || is_literal_appearance_none(&n) {
+        if !include(exact_plan::NodesId(bar_idx as u32))
+            || !may_have_role(&n, "tablist")
+            || is_literal_appearance_none(&n)
+        {
             return false;
         }
         let mut sym_tabs = 0usize;
@@ -178,11 +186,12 @@ pub fn plan_uses_android_palette(p: &Plan) -> bool {
     plan_uses_colour_roles(p)
         || plan_uses_android_progress(p)
         || p.bindings.iter().any(|b| {
-            b.is_prop(PropId::ButtonStyle)
-                && word_binding_active(p, &b, |name| {
-                    exact_kernel_style::generated::button_style(name)
-                        .is_some_and(|style| matches!(style.look, "fill" | "soft" | "ua"))
-                })
+            b.is_style(StyleId::CaretColor) && crate::style::caret_follows_host(p, &b)
+                || b.is_prop(PropId::ButtonStyle)
+                    && word_binding_active(p, &b, |name| {
+                        exact_kernel_style::generated::button_style(name)
+                            .is_some_and(|style| matches!(style.look, "fill" | "soft" | "ua"))
+                    })
         })
 }
 
@@ -442,10 +451,15 @@ pub fn plan_uses_colour_roles(p: &Plan) -> bool {
             let role = p.str(row.role);
             let matches_row = p.str(row.name).eq_ignore_ascii_case(trimmed)
                 || (!role.is_empty() && role.eq_ignore_ascii_case(trimmed));
-            matches_row
-                && (row.slices.len != 0
-                    || !role.is_empty()
-                    || exact_core_plan::theme_fixed_literal(p, trimmed).is_none())
+            if !matches_row {
+                return false;
+            }
+            let fixed = if row.kind == 0 {
+                crate::style::theme_colour_value(p, trimmed)
+            } else {
+                exact_core_plan::theme_fixed_literal(p, trimmed)
+            };
+            row.slices.len != 0 || !role.is_empty() || fixed.is_none()
         })
     };
     let parse_checked = |b: &BindingsRow, v: &Value| {
@@ -536,6 +550,13 @@ pub fn plan_uses_dialogs(p: &Plan) -> bool {
     exact_core_plan::dialog_commands_required(p) || exact_core_plan::needs_dialogs(p)
 }
 
+/// Whether a modal route in `p` declares the heights at which its sheet rests.
+pub fn plan_uses_route_sheets(p: &Plan) -> bool {
+    p.routes
+        .iter()
+        .any(|route| p.sheet_stops(route).next().is_some())
+}
+
 fn video_nodes(p: &Plan) -> impl Iterator<Item = exact_plan::NodesRow> + '_ {
     let video = NodeType::Video as u8;
     p.nodes
@@ -561,6 +582,12 @@ pub fn video_control_sites(p: &Plan) -> impl Iterator<Item = exact_core_plan::Ad
             exact_core_plan::native_tables::requests_playback_controls(p, &p.binding(id))
         })
         .map(exact_core_plan::AdmissionSite::Binding)
+}
+
+pub fn plan_uses_composition_end(p: &Plan) -> bool {
+    p.handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Compositionend)
 }
 
 /// Whether `p` declares any `textarea` with literal `field-sizing="content"` (`LLP 1245.001`, `P9`).

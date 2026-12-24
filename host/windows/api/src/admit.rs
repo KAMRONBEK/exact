@@ -321,10 +321,14 @@ const GRANTS: &[(&str, &str)] = &[
     ("saveFile", "fs.write doc:/"),
 ];
 
+/// Each rule for the standard program that no list above holds. A program built
+/// before the rule then has another digest.
+const STANDARD: &[&str] = &["translated"];
+
 /// The engine compares the plan's own schema digest when it admits the plan.
 pub(crate) fn digest() -> String {
     let lists =
-        format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}");
+        format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}{STANDARD:?}");
     Sha256::digest(lists)[..8]
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -423,6 +427,13 @@ impl Report<'_> {
                 None => self.refuse("Windows does not know this style.".into(), Some(site)),
             },
             BindingKind::Prop => match PropId::from_wire(b.id) {
+                Some(_) if exact_core_plan::presentation::swipe_group(self.plan, b).is_some() => {
+                    self.refuse(
+                        "Windows does not support SwipeActions. Use explicit action buttons."
+                            .into(),
+                        Some(site),
+                    )
+                }
                 Some(prop) if PROPS.contains(&prop) => (),
                 Some(prop) if on == NodeType::TextInput && FIELD.contains(&prop) => (),
                 Some(prop) if on == NodeType::Image && IMAGE.contains(&prop) => (),
@@ -725,7 +736,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let saved = plan.root_settings_required();
     let controls = report.controls;
     let page = !plan.fetches.is_empty() || fields || art || controls;
-    let plain = !page && !saved && !outside;
+    let translated = plan.locales.len() > 1 && (!plan.texts.is_empty() || plan.format.is_some());
+    let plain = !page && !saved && !outside && !translated;
     if plain && supported(bare.admit_selected::<false>(plan)).is_ok() {
         return Ok(Runner::Plain);
     }

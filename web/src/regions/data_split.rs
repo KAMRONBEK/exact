@@ -40,6 +40,7 @@ const SCRIPT_END: &str = "})();</script>";
 /// The media events from before the first held press come first.
 fn runtime(
     library: Option<&str>,
+    enabled: &str,
     mouse: bool,
     drawings: Pressed,
     checkbox: bool,
@@ -172,13 +173,7 @@ fn runtime(
             checkbox && media,
             "if(n.type==='checkbox'&&!open(n))change(n,n.value,!n.checked);else "
         ),
-        enabled = if drawings.in_control {
-            "&&!n.closest(':disabled,[inert]')"
-        } else if mouse {
-            "&&!n.closest(':disabled')"
-        } else {
-            ""
-        },
+        enabled = enabled,
         click = if drawings.any && !mouse {
             "click?.()"
         } else {
@@ -618,8 +613,17 @@ pub(crate) fn split(
         matches!(kind.as_deref(), Some("checkbox" | "switch"))
     });
     let cooperative = census.cooperative_boot;
+    let enabled = if drawings.in_control {
+        "&&!n.closest(':disabled:not(fieldset),[inert]')"
+    } else {
+        pick(mouse, "&&!n.closest(':disabled:not(fieldset)')")
+    };
     let mut source = runtime(
         library.as_deref(),
+        &crate::control_emission::disabled_guard(
+            enabled,
+            mouse && !plan.disabled_fieldsets().is_empty(),
+        ),
         mouse,
         drawings,
         checkbox,

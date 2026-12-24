@@ -17,16 +17,33 @@ fn seeded_source_counter() {
         android::compile(app, None, true)
     };
 
-    compile(
-        r#"component Counter:
+    let kotlin = crate::workspace().unwrap().join(android::KOTLIN);
+    for (signature, amount, counted) in [("", "1", false), ("(e: MouseEvent)", "e.detail", true)] {
+        let plan = compile(&format!(
+            r#"component Counter:
   state count = 0
-  action increment:
-    count = count + 1
+  action increment{signature}:
+    count = count + {amount}
   view:
     button "Increment" press=increment
 "#,
-    )
-    .unwrap();
+        ))
+        .unwrap();
+        let features = Features::for_plan(&plan);
+        let sources = features.kotlin_sources(&kotlin, app).unwrap();
+        assert_eq!(
+            features.link_flags.contains(&"--cfg=exact_press_detail"),
+            counted
+        );
+        assert_eq!(
+            sources.contains(&kotlin.join("press/PressDetail.kt")),
+            counted
+        );
+        assert_eq!(
+            sources.contains(&kotlin.join("PressDetailStub.kt")),
+            !counted
+        );
+    }
     let mut plan = compile(COUNTER).unwrap();
     let mut session = exact_core_link::boot(
         &plan,
@@ -123,6 +140,12 @@ fn seeded_source_editor() {
             .collect();
         assert_eq!(texts, [format!("One: {value}"), format!("Two: {value}")]);
     }
+    write_contract(app, &EDITOR.replace("input=edit", "compositionend=edit"));
+    let error = android::compile(app, None, true).unwrap_err();
+    assert!(
+        error.contains("compositionend") && error.contains("host-pack"),
+        "{error}"
+    );
     for seed in [
         EDITOR.replace("input value", "input type=\"password\" value"),
         EDITOR.replace("value=draft", "value=\"fixed\""),

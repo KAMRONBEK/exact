@@ -19,8 +19,6 @@ pub(super) struct Paragraph {
     pub runs: Vec<Run>,
     /// The first source run, which measurement takes the font from. Its text can collapse away.
     pub face: Option<u32>,
-    /// Inside a run with `display: none`. It shows nothing, but layout still measures it.
-    hidden: bool,
     /// The nodes read, for the count of a frame's work.
     pub visited: usize,
     /// The painter shapes a run of any kind.
@@ -73,6 +71,10 @@ impl Paragraph {
         for &id in children {
             self.visited += 1;
             let item = view.snapshot.item(id)?;
+            // As in layout, a hidden run gives the paragraph no text, face or line height.
+            if view.snapshot.display_none(id) {
+                continue;
+            }
             let node = item.node;
             let run = Kind::of(node.kind) == Some(Kind::Text);
             let boxed = (node.width, node.height) != (0., 0.) || node.flags & interactive != 0;
@@ -84,10 +86,8 @@ impl Paragraph {
             let meta = view.companion.node(id);
             let alpha = opacity(from.alpha, meta);
             let depth = self.backgrounds.len();
-            let (hidden, decoration) = (self.hidden, self.decoration);
+            let decoration = self.decoration;
             self.decoration |= meta.map_or(0, |m| m.text_decoration_line);
-            let authored = view.snapshot.row::<Authored>(id);
-            self.hidden |= authored.is_some_and(|(r, _)| r.state & state::DISPLAYNONE != 0);
             let (change, paint) = sample(id);
             if let Some(p) = paint {
                 let color = change
@@ -110,12 +110,12 @@ impl Paragraph {
             } else if run || text.is_some() {
                 self.face.get_or_insert(id);
             }
-            if let Some(raw) = text.filter(|_| !self.hidden) {
+            if let Some(raw) = text {
                 let ink = faded(ink.unwrap_or_else(|| palette.canvas_text()), alpha);
                 self.append(id, raw, space, ink);
             }
             self.backgrounds.truncate(depth);
-            (self.hidden, self.decoration) = (hidden, decoration);
+            self.decoration = decoration;
         }
         Some(())
     }

@@ -226,6 +226,9 @@ import UIKit
       func accessContent(_ ids: [UInt32]) -> [Any] {
         ids.flatMap { id -> [Any] in
           guard covered?.contains(id) != true, accessExposed(id, in: snapshot) else { return [] }
+          if !forAutomation, let actions = swipeAccessibility(self, id, accessContent) {
+            return actions
+          }
           let role = snapshot.role(id)
           let children = { accessContent(snapshot.children(id)) }
           // UIKit owns the presented subtree. A sheet asks for its own contents.
@@ -631,3 +634,5 @@ private func setSceneTraits<T: UIView>(_: T, _ view: UIView, _ traits: UIAccessi
   false
 }
 @MainActor private func chromeReadoutInert(_: some UIView, _: UInt32, _: Snapshot) -> Bool? { nil }
+
+private func swipeAccessibility(_: some UIView, _: UInt32, _: ([UInt32]) -> [Any]) -> [Any]? { nil }

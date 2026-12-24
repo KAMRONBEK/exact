@@ -13,9 +13,11 @@ pub(crate) const KOTLIN: &str = "android/hybrid/app/src/main/java/exact/android"
 
 #[derive(Default)]
 pub(crate) struct Features {
+    localized: bool,
     stub_inputs: bool,
     field_length: bool,
     field_scheme: bool,
+    caret: bool,
     keyboard: bool,
     tap_positions: bool,
     images: bool,
@@ -36,6 +38,7 @@ pub(crate) struct Features {
     tier2: bool,
     colours: bool,
     viewport_scheme: bool,
+    set_scheme: bool,
     material: Option<String>,
     pub link_flags: Vec<&'static str>,
 }
@@ -63,8 +66,17 @@ impl Features {
             tier2 || images || material.is_some() || link::plan_uses_android_typography(plan);
         let keyboard = crate::uses_ime(plan);
         let scheme = link::plan_uses_color_scheme(plan);
-        let admission = scheme || link::plan_uses_accent_color(plan);
+        let caret = link::binds_style(plan, &[exact_core_plan::vocab::StyleId::CaretColor]);
+        let admission = caret || scheme || link::plan_uses_accent_color(plan);
         let mut flags = vec!["--cfg=exact_android_canvas", "--cfg=exact_native"];
+        flags.extend(
+            plan.takes_mouse_record()
+                .then_some("--cfg=exact_press_detail"),
+        );
+        let localized = plan.locale.is_some();
+        if localized {
+            flags.extend(["--cfg=exact_localized", "--cfg=exact_wall_clock"]);
+        }
         flags.extend((!colours).then_some("--cfg=exact_no_scene_colours"));
         flags.extend(typography.then_some("--cfg=exact_typography"));
         flags.extend(decoration.then_some("--cfg=exact_text_decoration"));
@@ -72,11 +84,14 @@ impl Features {
         flags.extend(images.then_some("--cfg=exact_canvas_images"));
         flags.extend(image_sizes.then_some("--cfg=exact_android_image_sizes"));
         flags.extend(admission.then_some("--cfg=exact_scene_admission"));
+        flags.extend(caret.then_some("--cfg=exact_caret_color"));
         Self {
+            localized,
             stub_inputs: !crate::uses_single_line_inputs(plan),
             field_length: exact_core_plan::native_tables::uses_field_length(plan),
             keyboard,
             field_scheme: scheme && keyboard,
+            caret,
             tap_positions: plan.uses_tap_positions(),
             images,
             image_sizes,
@@ -96,6 +111,7 @@ impl Features {
             decoration,
             colours,
             viewport_scheme: crate::reads_viewport_scheme(plan),
+            set_scheme: link::plan_uses_set_scheme(plan),
             material,
             link_flags: flags,
         }
@@ -103,8 +119,14 @@ impl Features {
 
     pub(crate) fn jni_map(&self) -> String {
         let mut map = String::from("{ global: Java_exact_android_Native_*;");
+        if self.localized {
+            map.push_str(" Java_exact_android_WallClockNative_*;");
+        }
         if self.viewport_scheme {
             map.push_str(" Java_exact_android_WindowScheme_setDark;");
+        }
+        if self.set_scheme {
+            map.push_str(" Java_exact_android_SchemeNative_take;");
         }
         if self.colours {
             map.push_str(" Java_exact_android_DynamicPaletteNative_*;");
@@ -118,6 +140,10 @@ impl Features {
 
     pub(crate) fn kotlin_sources(&self, src: &Path, dir: &Path) -> Result<Vec<PathBuf>> {
         let mut sources = kotlin_files(src)?;
+        if self.link_flags.contains(&"--cfg=exact_press_detail") {
+            sources.retain(|p| !p.ends_with("PressDetailStub.kt"));
+            sources.push(src.join("press/PressDetail.kt"));
+        }
         if self.stub_inputs {
             sources.retain(|p| !p.ends_with("InputEditText.kt"));
             sources.push(src.join("fields/InputEditTextStub.kt"));
@@ -128,8 +154,14 @@ impl Features {
         } else if src.join("Tier2HostStub.kt").is_file() {
             sources.retain(|p| !p.ends_with("Tier2Shaper.kt"));
         }
+        if self.localized {
+            sources.push(src.join("clock/OffsetWakeStub.kt"));
+            sources.push(src.join("clock/InstalledVersionStub.kt"));
+            sources.push(src.join("clock/PreferredLanguages.kt"));
+        }
         let hit_test = self.inline_controls || self.rounded_clips;
         for (selected, directory, name) in [
+            (self.localized, "clock", "ExactWallClock"),
             (self.overflow, "scroll", "WheelScroll"),
             (self.overflow, "scroll", "SceneOverflow"),
             (self.scroll_snap, "scroll", "ScrollSnap"),
@@ -142,6 +174,7 @@ impl Features {
             (self.backdrop_blur, "backdrop", "ExactBackdropBlur"),
             (self.colours, "colours", "ExactDynamicPalette"),
             (self.viewport_scheme, "scheme", "WindowScheme"),
+            (self.set_scheme, "scheme", "AppScheme"),
             (self.paragraphs, "paragraph", "Paragraph"),
             (self.inline_controls, "paragraph", "InlineControls"),
             (self.link_role, "links", "LinkRole"),
@@ -152,6 +185,7 @@ impl Features {
             (self.tap_positions, "gestures", "TapPositions"),
             (self.field_length, "fields", "FieldLength"),
             (self.field_scheme, "fields", "FieldScheme"),
+            (self.caret, "fields", "Caret"),
         ] {
             if selected {
                 let stub = format!("{name}Stub.kt");
@@ -366,6 +400,7 @@ pub(crate) fn compile_rust(
         (!features.stub_inputs, "--cfg=exact_single_line_inputs"),
         (features.colours, "--cfg=exact_dynamic_colours"),
         (features.viewport_scheme, "--cfg=exact_viewport_scheme"),
+        (features.set_scheme, "--cfg=exact_app_scheme"),
         (features.child_order, "--cfg=exact_android_child_order"),
         (features.select, "--cfg=exact_select_control"),
         (features.gradients, "--cfg=exact_gradients"),

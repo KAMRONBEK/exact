@@ -182,7 +182,7 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
     fs::write(&access_swift, exact_scene::ACCESSIBILITY_SWIFT).unwrap();
     let generated_frame_view = exact_apple_tool::build::TRANSFORM_FRAME_VIEW_HOOK;
     let header_search_src =
-        fs::read_to_string(repo_root().join("apple/swift/HeaderSearch.swift")).unwrap();
+        fs::read_to_string(repo_root().join("apple/search/HeaderSearch.swift")).unwrap();
     let gate_anchor = "@MainActor\nfunc applySearchGate(";
     let gate_start = header_search_src
         .find(gate_anchor)

@@ -1450,3 +1450,47 @@ fn a_local_button_inside_a_window_keeps_the_rows_lazy_label() {
         assert_eq!(live.reader().get(row).unwrap().text, "old");
     }
 }
+
+#[test]
+fn window_row_timers_mount_and_retire_on_scroll() {
+    use exact_core::layout_seam::Constraints;
+    use exact_core_plan::StyleColumn;
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    list virtualized=true width=160 height=96 estimated-item-height=24 testId="port":
+      for id in range(100) key=id:
+        Avatar(id=id)
+component Avatar(id: number):
+  state late = false
+  task fallback mount:
+    after(600, show)
+  action show:
+    late = true
+  view:
+    text (late ? "late" : "early") height=24 testId=`row-${id}`
+"#,
+    )
+    .unwrap();
+    let mut live = boot(
+        &plan,
+        1,
+        Constraints::new(320 * 64, 640 * 64),
+        StyleColumn::Web,
+    )
+    .unwrap();
+    let port = live.target("port").unwrap();
+    for (offset, name, at) in [
+        (0., "row-0", 600.),
+        (2400., "row-99", 900.),
+        (0., "row-0", 1200.),
+    ] {
+        while let Some(r) = live.take_revision() {
+            live.acknowledge(r.epoch).unwrap();
+        }
+        live.report_window(port, offset).unwrap();
+        assert!(live.target(name).is_some());
+        assert_eq!(live.due().unwrap().0, at);
+        live.advance(300.).unwrap();
+    }
+}

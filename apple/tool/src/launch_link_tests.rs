@@ -27,14 +27,14 @@ fn host_floor_comes_from_minos_not_the_sdk() {
 }
 
 #[test]
-fn only_the_stamped_simulator_links_live_transport_and_gestures() {
+fn only_hosts_a_person_runs_link_live_transport() {
     use prebuilt::Recipe;
     use ResidentKind::*;
     let template = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     let notes = contract::compile_path(&root().join("apps/notes/app.contract")).unwrap();
     assert!(transport::should_link(true, false, &notes));
     assert!(!transport::should_link(false, false, &notes));
-    let pack = Recipe::SIMULATOR_PACK;
+    let pack = Recipe::LIVE;
     assert_ne!(pack.cache_recipe(), Recipe::new(Core).cache_recipe());
     assert!(pack.cache_recipe().contains(pack.rust_features().unwrap()));
     assert!(!transport::should_link(true, false, &template));
@@ -45,14 +45,10 @@ fn only_the_stamped_simulator_links_live_transport_and_gestures() {
         (Recipe::new(Canvas), false),
         (Recipe::new(CanvasCalls), false),
     ] {
-        assert_eq!(
-            transport::should_link(recipe.stampable, true, &template),
-            live
-        );
-        assert_eq!(
-            recipe.rust_features() == Some("exact-apple-session/gestures"),
-            live
-        );
+        assert_eq!(transport::should_link(recipe.live, true, &template), live);
+        let rust = recipe.rust_flags(true, None);
+        assert_eq!(rust.contains("exact_app_http"), live);
+        assert_eq!(rust.contains("exact_root_settings"), live);
         let flags: Vec<_> = recipe.swift_defines().collect();
         assert_eq!(flags.windows(2).any(|w| w == ["-D", "TRANSPORT"]), live);
     }
@@ -192,7 +188,7 @@ component Summary:
 }
 
 #[test]
-fn seeded_ios_share_target_requires_a_routable_text_field() {
+fn seeded_ios_share_target_requires_routable_fields() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("app.contract");
     fs::write(
@@ -209,7 +205,10 @@ component Home:
     text "Ready"
 component Share:
   view:
-    text searchParam(top(nav), "draft")
+    column:
+      text searchParam(top(nav), "draft")
+      text searchParam(top(nav), "link")
+      text searchParam(top(nav), "name")
 "#,
     )
     .unwrap();
@@ -226,17 +225,31 @@ component Share:
     fs::write(&path, app.to_string()).unwrap();
     assert_missing_extension(&source, "share_target", "share extension");
 
-    app["share_target"] = json!({"action": "/share", "params": {"text": "draft"}});
-    fs::write(&path, app.to_string()).unwrap();
-    assert_eq!(prepare_simulator(&source).to_string(), "reached prebuild");
+    app["share_target"] = json!({"action": "/share"});
+    for params in [
+        json!({"url": "link"}),
+        json!({"title": "name"}),
+        json!({"url": "link", "title": "name"}),
+        json!({"url": "link", "text": "draft"}),
+        json!({"title": "name", "text": "draft"}),
+        json!({"url": "link", "title": "name", "text": "draft"}),
+        json!({"text": "draft"}),
+    ] {
+        app["share_target"]["params"] = params.clone();
+        fs::write(&path, app.to_string()).unwrap();
+        let prepared = prepare_simulator(&source).to_string();
+        assert_eq!(prepared, "reached prebuild", "{params}");
+    }
     app["worlds"] = json!({"world": "exact-game-plant-life"});
     fs::write(&path, app.to_string()).unwrap();
     assert_missing_extension(&source, "share_target", "worlds");
     app.as_object_mut().unwrap().remove("worlds");
     for params in [
         json!({"text": "unknown"}),
-        json!({"text": "draft", "url": "link"}),
-        json!({"title": "draft"}),
+        json!({"text": "draft", "url": "unknown"}),
+        json!({"text": "draft", "url": "draft"}),
+        json!({"text": "draft", "files": [{"name": "files", "accept": ["image/*"]}]}),
+        json!({}),
     ] {
         app["share_target"]["params"] = params;
         fs::write(&path, app.to_string()).unwrap();
@@ -281,7 +294,67 @@ fn unsigned_share_product_separates_app_and_extension_grants() {
     app.enable_apple_sign_in();
     app.associated_domains.push("applinks:example.org".into());
     let opts = publication::plist_options(id, "Sample", false, false, vec![], &manifest).unwrap();
-    let info = share_target::info(&opts, &app);
+    let info = |params| share_target::info(&json!({"params": params}), &opts, &app);
+    let rule = |info: &serde_json::Value| {
+        info["NSExtension"]["NSExtensionAttributes"]["NSExtensionActivationRule"].clone()
+    };
+    let link = "NSExtensionActivationSupportsWebURLWithMaxCount";
+    let page = "NSExtensionActivationSupportsWebPageWithMaxCount";
+    let text = "NSExtensionActivationSupportsText";
+    for (params, parts, activation) in [
+        (
+            json!({"url": "u"}),
+            json!(["url"]),
+            json!({link: 1, page: 1}),
+        ),
+        (
+            json!({"title": "t"}),
+            json!(["title"]),
+            json!({link: 1, page: 1}),
+        ),
+        (
+            json!({"text": "b", "title": "t"}),
+            json!(["title", "text"]),
+            json!({link: 1, page: 1, text: true}),
+        ),
+        (
+            json!({"text": "b", "url": "u"}),
+            json!(["url", "text"]),
+            json!({link: 1, page: 1, text: true}),
+        ),
+    ] {
+        let info = info(params);
+        assert_eq!(info["ExactShareParts"], parts);
+        assert_eq!(rule(&info), activation);
+        let script =
+            &info["NSExtension"]["NSExtensionAttributes"]["NSExtensionJavaScriptPreprocessingFile"];
+        assert_eq!(script, "Page");
+    }
+    let link = |params| {
+        let manifest = json!({"share_target": {"action": "/inbox", "params": params}});
+        let (mut registry, mut sources) = (String::new(), Vec::new());
+        share_target::link(&manifest, id, &mut registry, &mut sources);
+        let names: Vec<_> = (sources.iter().map(|path| path.file_stem().unwrap()))
+            .map(|name| name.to_str().unwrap().to_owned())
+            .collect();
+        (registry, names)
+    };
+    let group = "let shareGroup = \"group.org.example.receiver.share\"\n";
+    let (registry, names) = link(json!({"text": "body"}));
+    assert_eq!(names, ["Inbox", "Receive"]);
+    assert_eq!(
+        registry,
+        format!("{group}let sharePrefix = \"/inbox?body=\"\n")
+    );
+    let (registry, names) = link(json!({"text": "b", "url": "u"}));
+    assert_eq!(names, ["Inbox", "Receive", "Query"]);
+    assert_eq!(
+        registry,
+        format!("let shareNames = [\"u\", \"\", \"b\"]\n{group}let sharePrefix = \"/inbox\"\n")
+    );
+    let info = info(json!({"text": "body"}));
+    assert!(info.get("ExactShareParts").is_none());
+    assert_eq!(rule(&info), json!({text: true}));
     assert_eq!(info["CFBundleIdentifier"], "org.example.receiver.share");
     assert_eq!(info["ExactShareGroup"], "group.org.example.receiver.share");
     assert_eq!(

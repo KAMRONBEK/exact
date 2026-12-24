@@ -238,7 +238,7 @@ fn language_model_tools(plan: &Plan, out: &mut String) {
                 .is_some_and(|p| p.values().any(nullable))
     }
     if tools.iter().any(|tool| nullable(&tool["inputSchema"])) {
-        out.push_str("  : S extends { type: readonly [infer T, 'null'] } ? SchemaInput<{ type: T }, D> | null\n");
+        out.push_str("  : S extends { type: readonly [infer T, 'null'] } ? SchemaInput<Omit<S, 'type'> & { type: T }, D> | null\n");
     }
     out.push_str(concat!(
         "  : S extends { enum: readonly (infer E)[] } ? E\n",

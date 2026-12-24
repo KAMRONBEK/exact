@@ -1,6 +1,8 @@
 use super::scene_headers;
 use crate::build::{
+    core_archive_recipe,
     core_product::{Own, Selected},
+    swift_hooks::SwiftHooks,
     BuildAction,
 };
 
@@ -132,7 +134,7 @@ fn audio_changes_only_the_audio_bit_of_each_native_schema_version() {
         let mode = if tier2 { Own::Tier2 } else { Own::Core };
         let mut own = Selected::of(&BuildAction::LinkOwn(mode));
         let [plain, audio] = [false, true].map(|enabled| {
-            own.config.audio = enabled;
+            own.config.playback.audio = enabled;
             own.config.button_hints = true;
             let (header, swift) = own.scene_headers(admission, vectors, true, true, images);
             assert!(header.contains("drag_start"), "{flags:?}");
@@ -165,4 +167,126 @@ fn hatches_changes_only_the_hatches_bit_of_each_native_schema_version() {
         });
         assert_eq!(plain ^ hatches, 1 << 17, "{flags:?}");
     }
+}
+
+#[test]
+fn only_decorated_fields_link_the_span_reader_and_scene_rows() {
+    let source = include_str!("../../tests/fields/decorations.contract");
+    let plain = source
+        .lines()
+        .map(|line| line.split(" decorations=").next().unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    for (text, decorated) in [(plain.as_str(), false), (source, true)] {
+        let plan = contract::compile(text).unwrap();
+        assert_eq!(!plan.theme.is_empty(), decorated);
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap();
+        assert_eq!(own.config.field_decorations, decorated);
+        let mut hooks = SwiftHooks {
+            field: true,
+            textarea: true,
+            field_decorations: own.config.field_decorations,
+            ..Default::default()
+        };
+        let mut sources = Vec::new();
+        hooks.select_editors(false, false, &mut sources);
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert_eq!(links.contains("DecoratedTextArea"), decorated);
+        assert_eq!(
+            sources
+                .iter()
+                .any(|s| s.ends_with("DecoratedTextArea.swift")),
+            decorated
+        );
+        own.config.catalogue = "rust-native".into();
+        own.config.target = "aarch64-apple-ios".into();
+        own.config.piece = "session".into();
+        let args = core_archive_recipe("out", &own.config, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_field_decorations")),
+            decorated
+        );
+        for audio in [false, true] {
+            for hatches in [false, true] {
+                own.config.playback.audio = audio;
+                own.config.hatches = hatches;
+                let (header, swift) = own.scene_headers(false, false, true, true, false);
+                assert_eq!(header.contains("ExactSceneFieldDecorations"), decorated);
+                assert_eq!(header.contains("ExactSceneFieldSpan"), decorated);
+                assert_eq!(swift.contains("case `fielddecorations`"), decorated);
+                assert_eq!(version(swift) & (1 << 21) != 0, decorated);
+            }
+        }
+    }
+}
+
+#[test]
+fn decorations_require_a_per_app_reader() {
+    use exact_apple_stamp::{
+        classify::{classify, ClassifyRequest, DevelopmentHost, Target},
+        host_manifest::HostPackManifest,
+        SdkTarget,
+    };
+    let source = include_str!("../../tests/fields/decorations.contract");
+    let plan = contract::compile(source).unwrap();
+    let canvas =
+        contract::compile(&format!("{source}      canvas surface=rectangle(2)\n")).unwrap();
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    std::fs::write(dir.join("app.contract"), source).unwrap();
+    std::fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"org.exact.test","name":"Test"}}"#,
+    )
+    .unwrap();
+    let sdk = SdkTarget::Simulator;
+    let stamp = classify(&ClassifyRequest {
+        app_dir: dir,
+        sdk,
+        overrides: Default::default(),
+        host_target: Target::MacArm64,
+        host_env: Default::default(),
+        development_host: Some(DevelopmentHost {
+            manifest: &HostPackManifest::default_for(sdk),
+            part_pin: None,
+        }),
+    })
+    .unwrap();
+    let refused = |p, path: &std::path::Path, origin| {
+        crate::admit_ios_plan(p, path, origin).is_err_and(|errors| {
+            errors
+                .iter()
+                .any(|e| e.key.as_deref() == Some("prop.decorations"))
+        })
+    };
+    let select = |mode| {
+        let mut own = Selected::of(&BuildAction::LinkOwn(mode));
+        own.select_app_providers(&plan, &serde_json::Value::Null, true)
+            .map(|()| own.config)
+    };
+    let shared = |mode| select(mode).is_err_and(|message| message.contains("decorations"));
+    let mut archive = select(Own::Core).unwrap();
+    archive.catalogue = "rust-native".into();
+    archive.piece = "session".into();
+    let no_links = core_archive_recipe("out", &archive, None)
+        .is_err_and(|e| e.to_string().contains("field decorations"));
+    let drawers = crate::root().join("apple/tool/tests/canvas/resident");
+    let world = crate::root().join("apps/vector-swarm");
+    let unlinked = stamp
+        .native_reasons
+        .iter()
+        .any(|r| r.kind == "decorations_unlinked");
+    let refusals = [
+        ("origin", refused(&plan, dir, true)),
+        ("Canvas", refused(&canvas, &drawers, false)),
+        ("world", refused(&plan, &world, false)),
+        ("stamp", !stamp.stampable && unlinked),
+        ("seed", shared(Own::Seed)),
+        ("dynamic core", shared(Own::DynamicCore)),
+        ("no links", no_links),
+    ];
+    assert!(refusals.iter().all(|(_, refused)| *refused), "{refusals:?}");
 }

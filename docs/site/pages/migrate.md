@@ -227,7 +227,7 @@ No host performs an in-place Exact 2 upgrade for you. Test with a copy of the ap
 | `storage.sqlite` | Provide a native reader called `@exact/migrate-v2` and browser export scripts. Neither ships today. The app must define how its tables map to the new records. |
 | Over-the-air updates | Transfer trust through a store binary and retire the old update directory after a successful launch. Keep the two update streams separate today. |
 
-Ship a new mobile binary for Exact 3. For [signed Exact 3 updates](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), source builds on iOS and macOS can bundle `delivery.json`. The prebuilt iOS development host refuses it and the Android hybrid builder omits it. Linux requires `host.linux.updates`. A full web page can stage updates but still runs the embedded build.
+Ship a new mobile binary for Exact 3. For [signed Exact 3 updates](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), source builds on iOS, macOS and Android can bundle `delivery.json`. The prebuilt iOS development host refuses it, and an installed toolchain leaves it out of an APK. Linux requires `host.linux.updates`. A full web page can stage updates but still runs the embedded build.
 
 ## Read the host kind in TypeScript
 

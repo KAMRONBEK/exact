@@ -300,7 +300,7 @@ fn search_font_survives_editor_changes_and_style_removal() {
 fn search_fonts() -> Probe {
     let root = repo_root();
     let probe = root.join("apple/tool/tests/navigation/SearchFontProbe.swift");
-    let source = root.join("apple/swift/SearchFont.swift");
+    let source = root.join("apple/search/SearchFont.swift");
     let mutations = [
         ("return true\n}", "return !$active\n}", "native default"),
         (
@@ -820,7 +820,14 @@ extension SessionView {
     scene.submenu = nil
     scene.covered = true
     host.entries = [home, detail, ExactSceneEntry(visit: 30)]
-    precondition(barChoice().attributes.contains(.disabled), "only the previous visit can return")
+    let history = barChoice()
+    precondition(!history.attributes.contains(.disabled), "history lost the returning visit")
+    choose(history)
+    precondition(host.presses.isEmpty, "history pressed through the cover")
+    finishPop()
+    precondition(host.presses == [3], "history lost the deferred selection")
+    host.presses = []
+    scene.covered = true
     host.entries = [home, detail]
     scene.enabled = false
     precondition(barChoice().attributes.contains(.disabled), "explicitly disabled choice")

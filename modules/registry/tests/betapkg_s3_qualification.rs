@@ -43,7 +43,7 @@ struct BetaSlice3Spec {
     rust_native_rel: &'static str,
     swift_rel: Option<&'static str>,
     kotlin_rel: Option<&'static str>,
-    web_rel: &'static str,
+    web_rel: Option<&'static str>,
     web_test_rel: &'static str,
     web_forbidden_symbol: Option<&'static str>,
     web_declared_refusal: Option<&'static str>,
@@ -60,7 +60,7 @@ const SLICE3_SPECS: &[BetaSlice3Spec] = &[
         rust_native_rel: "src/native.rs",
         swift_rel: Some("swift/ExactAuthSession.swift"),
         kotlin_rel: Some("android/ExactAuthSession.kt"),
-        web_rel: "web/auth-session.mjs",
+        web_rel: Some("web/auth-session.mjs"),
         web_test_rel: "web/auth-session.test.mjs",
         web_forbidden_symbol: None,
         web_declared_refusal: None,
@@ -75,7 +75,7 @@ const SLICE3_SPECS: &[BetaSlice3Spec] = &[
         rust_native_rel: "src/native.rs",
         swift_rel: Some("swift/ExactOAuth.swift"),
         kotlin_rel: Some("android/ExactOAuth.kt"),
-        web_rel: "web/oauth.mjs",
+        web_rel: Some("web/oauth.mjs"),
         web_test_rel: "web/oauth.test.mjs",
         web_forbidden_symbol: None,
         web_declared_refusal: None,
@@ -90,7 +90,7 @@ const SLICE3_SPECS: &[BetaSlice3Spec] = &[
         rust_native_rel: "src/native.rs",
         swift_rel: Some("swift/ExactSignIn.swift"),
         kotlin_rel: None,
-        web_rel: "web/apple.mjs",
+        web_rel: Some("web/apple.mjs"),
         web_test_rel: "web/sign-in.test.mjs",
         web_forbidden_symbol: Some("signInWithGoogle"),
         web_declared_refusal: None,
@@ -105,7 +105,7 @@ const SLICE3_SPECS: &[BetaSlice3Spec] = &[
         rust_native_rel: "src/native.rs",
         swift_rel: Some("swift/ExactSignInGoogle.swift"),
         kotlin_rel: Some("android/ExactSignIn.kt"),
-        web_rel: "web/google.mjs",
+        web_rel: Some("web/google.mjs"),
         web_test_rel: "web/sign-in.test.mjs",
         web_forbidden_symbol: Some("signInWithApple"),
         web_declared_refusal: None,
@@ -120,7 +120,7 @@ const SLICE3_SPECS: &[BetaSlice3Spec] = &[
         rust_native_rel: "src/native.rs",
         swift_rel: Some("swift/ExactLocalAuth.swift"),
         kotlin_rel: Some("android/ExactLocalAuth.kt"),
-        web_rel: "web/local-auth.mjs",
+        web_rel: Some("web/local-auth.mjs"),
         web_test_rel: "web/local-auth.test.mjs",
         web_forbidden_symbol: None,
         web_declared_refusal: Some("Use @exact/passkeys for browser user verification."),
@@ -133,9 +133,9 @@ const SLICE3_SPECS: &[BetaSlice3Spec] = &[
         kotlin_package: "exact.modules.exact_media",
         kotlin_interface: Some("ExactMediaAudioSlice"),
         rust_native_rel: "src/native.rs",
-        swift_rel: Some("swift/ExactMedia.swift"),
+        swift_rel: Some("swift/Voice.swift"),
         kotlin_rel: Some("android/ExactMedia.kt"),
-        web_rel: "web/audio.mjs",
+        web_rel: Some("web/audio.mjs"),
         web_test_rel: "web/media.test.mjs",
         web_forbidden_symbol: Some("takePhoto"),
         web_declared_refusal: None,
@@ -150,10 +150,25 @@ const SLICE3_SPECS: &[BetaSlice3Spec] = &[
         rust_native_rel: "src/native.rs",
         swift_rel: Some("swift/ExactMediaCamera.swift"),
         kotlin_rel: Some("android/ExactMediaCamera.kt"),
-        web_rel: "web/camera.mjs",
+        web_rel: Some("web/camera.mjs"),
         web_test_rel: "web/media.test.mjs",
         web_forbidden_symbol: Some("startAudioRecording"),
         web_declared_refusal: None,
+    },
+    BetaSlice3Spec {
+        package_id: "@exact/media",
+        dir: "media",
+        slice: "video",
+        swift_protocol: Some("ExactMediaVideoSlice"),
+        kotlin_package: "exact.modules.exact_media",
+        kotlin_interface: None,
+        rust_native_rel: "src/native.rs",
+        swift_rel: Some("swift/VideoProvider.swift"),
+        kotlin_rel: None,
+        web_rel: None,
+        web_test_rel: "web/media.test.mjs",
+        web_forbidden_symbol: None,
+        web_declared_refusal: Some("Use startVideoRecording, setVideoRecordingMuted and stopVideoRecording only in an iOS app."),
     },
 ];
 
@@ -505,6 +520,26 @@ fn build_impl_inputs(
                 "{swift_rel} must conform to generated {swift_protocol}"
             );
             inputs.impl_files.insert(swift_rel.into(), swift_bytes);
+            let shared: &[&str] = match swift_rel {
+                "swift/Voice.swift" => &[
+                    "swift/ExactMedia.swift",
+                    "swift/RecordingProvider.swift",
+                    "swift/VoiceProvider.swift",
+                    "swift/AudioProvider.swift",
+                ],
+                "swift/VideoProvider.swift" => &[
+                    "swift/ExactMedia.swift",
+                    "swift/RecordingProvider.swift",
+                    "swift/Movie.swift",
+                    "swift/MovieProvider.swift",
+                ],
+                _ => &[],
+            };
+            for &file in shared {
+                inputs
+                    .impl_files
+                    .insert(file.into(), read_non_empty(&pkg_dir.join(file)));
+            }
             let gen = generate_swift6(schema, spec.slice, "ExactModules").unwrap();
             assert!(gen.content.contains(swift_protocol));
             inputs
@@ -545,21 +580,22 @@ fn build_impl_inputs(
             inputs.compiler_sdk_tuple = "kotlin-android-api35".into();
         }
         Target::Web => {
-            let web_bytes = read_non_empty(&pkg_dir.join(spec.web_rel));
+            let web_rel = spec.web_rel.expect("supported web slice needs an adapter");
+            let web_bytes = read_non_empty(&pkg_dir.join(web_rel));
             let web_src = String::from_utf8(web_bytes.clone()).unwrap();
             assert!(
                 web_src.contains("export function implementation("),
                 "{} must export web host `implementation` entrypoint",
-                spec.web_rel
+                web_rel
             );
             if let Some(forbidden) = spec.web_forbidden_symbol {
                 assert!(
                     !web_src.contains(forbidden),
                     "P9 slice isolation violation: {} must not contain unrelated symbol {forbidden}",
-                    spec.web_rel
+                    web_rel
                 );
             }
-            inputs.impl_files.insert(spec.web_rel.into(), web_bytes);
+            inputs.impl_files.insert(web_rel.into(), web_bytes);
             let gen = generate_typescript_dts(schema);
             inputs
                 .generated_bindings
@@ -1122,7 +1158,10 @@ fn betapkg_slice3_hostless_digests_parity_codegen_and_honest_declared_only_gate(
                     reason: expected_reason.into(),
                 }
             );
-            let web_js = String::from_utf8(read_non_empty(&pkg_dir.join(spec.web_rel))).unwrap();
+            let Some(web_rel) = spec.web_rel else {
+                continue;
+            };
+            let web_js = String::from_utf8(read_non_empty(&pkg_dir.join(web_rel))).unwrap();
             assert!(
                 web_js.contains(expected_reason),
                 "{} web adapter must mirror schema DeclaredRefusal reason",
@@ -1205,8 +1244,16 @@ fn betapkg_slice3_hostless_digests_parity_codegen_and_honest_declared_only_gate(
 
     assert_eq!(
         required_cells.len(),
-        19,
-        "3+3+2+3+2+3+3 = 19 supported Slice 3 cells derived from HostSupportTable (including @exact/sign-in google on iOS + Web and split P9 web slices)"
+        20,
+        "supported Slice 3 cells derived from HostSupportTable"
+    );
+    assert_eq!(
+        required_cells
+            .iter()
+            .filter(|c| c.package_id == "@exact/media" && c.slice == "video")
+            .map(|c| c.target)
+            .collect::<Vec<_>>(),
+        [Target::Ios]
     );
 
     // Explicitly assert `@exact/sign-in:google` is present on all 3 targets (iOS, Android, Web).
@@ -1392,6 +1439,10 @@ fn swift6_slice3_adapters_typecheck_against_live_generated_protocols_with_warnin
             .arg(&tmp)
             .arg(&gen_path)
             .arg(&impl_path)
+            .args(
+                (impl_rel == "media/swift/ExactMedia.swift")
+                    .then(|| packages_root().join("media/swift/Voice.swift")),
+            )
             .output()
             .unwrap();
         assert!(

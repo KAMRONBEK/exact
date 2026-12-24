@@ -3,6 +3,7 @@ use exact_core_plan::{vocab::NodeType, AdmissionSite};
 use exact_plan::{BindingsRow, EventKind, Plan};
 use std::collections::BTreeSet;
 
+#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 pub fn appkit_workspace_refusal(
     plan: &Plan,
     table: &exact_core_plan::native_tables::WorkspaceTable,
@@ -93,7 +94,11 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
         exact_core_plan::native_tables::listeners(plan, EventKind::Selectionchange)
             .filter_map(|(id, node)| {
                 (node.node_type != NodeType::TextInput as u8
-                    && !exact_core_plan::selectable_text::<{ u32::MAX }>(plan, id))
+                    && !exact_core_plan::selectable_text::<{ u32::MAX }>(
+                        plan,
+                        id,
+                        exact_core_plan::AdmissionHost::AppKit,
+                    ))
                 .then_some(AdmissionSite::Node(id))
             })
             .collect(),
@@ -131,6 +136,7 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
         );
     }
     let mut wheels = BTreeSet::new();
+    let mut menus = BTreeSet::new();
     let mut submits = BTreeSet::new();
     for (index, node) in (0..).zip(plan.nodes.iter()) {
         for id in node.handlers.iter() {
@@ -140,6 +146,12 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
                 && exact_core_plan::wheel_consumption(plan, handler.action).is_none()
             {
                 wheels.insert(site);
+            } else if is_origin
+                && handler.event == EventKind::Contextmenu
+                && exact_core_plan::paragraph_context_menu(plan, &node)
+                && exact_core_plan::paragraph_menu_veto(plan, &node).is_none()
+            {
+                menus.insert(site);
             } else if is_origin
                 && handler.event == EventKind::Submit
                 && node.node_type == NodeType::TextInput as u8
@@ -153,6 +165,12 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
         "host.macos.field-submit",
         "A macOS Origin app cannot run a field's `submit` handler.",
         "Move the action to a button with `press=`.",
+    );
+    report(
+        menus,
+        "handlers.contextmenu-conditional",
+        "AppKit must decide whether to show the text menu before `contextmenu` runs.",
+        "Move `preventDefault()` before any branch or omit it.",
     );
     report(
         wheels,

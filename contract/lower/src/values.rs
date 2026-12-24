@@ -785,18 +785,7 @@ fn style_value(
                         if let Some(edit) = edits::value_edit(&a.name, value, rows, &e) {
                             return err("lower-attr-value", edit, span);
                         }
-                        // A viewport-pinned box. A pixel row
-                        // takes `14px` as CSS does (LLP 1102 §3.10), and a maximum takes
-                        // `none` (§3.11), so neither needs a hint here.
-                        let hint = (a.name == "position"
-                            && matches!(value, Expr::Str(t, _) if t.trim() == "fixed"))
-                        .then(|| {
-                            "; `fixed` is not a row (LLP 1001): pin a box to the viewport \
-                             with `absolute`, directly inside a viewport-sized root that \
-                             does not scroll (its content scrolls in a `scroll` beside it)"
-                                .to_string()
-                        })
-                        .or_else(|| match value {
+                        let hint = match value {
                             // A notification haptic reports a task's outcome, which a
                             // press has not had at touch-down.
                             Expr::Str(t, _) if rows == [StyleId::PressHaptic] && matches!(t.as_str(), "success" | "warning" | "error") => {
@@ -806,7 +795,7 @@ fn style_value(
                                 edits::role_hint(t, false).map(|e| format!("; {}", e.clause()))
                             }
                             _ => None,
-                        });
+                        };
                         return err(
                             "lower-attr-value",
                             format!(
@@ -1309,7 +1298,7 @@ pub(crate) fn check_prop_value(
     Ok(())
 }
 /// The string literals `e` can be: itself, or the arms of a `?:`, `match` or `let`.
-fn string_leaves<'e>(e: &'e Expr, out: &mut Vec<(&'e str, Span)>) {
+pub(crate) fn string_leaves<'e>(e: &'e Expr, out: &mut Vec<(&'e str, Span)>) {
     match e {
         Expr::Str(s, span) => out.push((s, *span)),
         Expr::Ternary(_, a, b, _)

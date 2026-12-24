@@ -305,6 +305,8 @@ fn raises(table: &Value, rust: &mut String, swift: &mut String) {
         named_bit("ContextMenu"),
         named_bit("PointerTarget"),
     );
+    let display_none = list(&table["states"]).iter().position(|st| s(st) == "displayNone");
+    let display_none = display_none.expect("the `displayNone` state");
     for (idx, t) in all_tables.iter().enumerate().filter(|(_, t)| raises_tier(t)) {
         let (name, rows, r) = (s(t), s(&t["rows"]), &t["raises"]);
         let (low, up) = (name.to_lowercase(), s(&r["uikit"]).to_lowercase());
@@ -390,6 +392,8 @@ fn raises(table: &Value, rust: &mut String, swift: &mut String) {
         static let contextMenuBit: UInt64 = 0x{menu_bit:x}\n    \
         static let pointerTargetBit: UInt64 = 0x{pointer_bit:x}\n    \
         @inline(__always)\n    func raisesTier(_ raw: UnsafeRawPointer?) -> Bool {{\n        guard let raw else {{ return false }}\n        switch self {{\n{conditions}        default: return false\n        }}\n    }}\n}}\n\
+        extension ExactSceneAuthored {{\n    /// The `state` bit of a `display: none` node, for apps without `SceneState`.\n    \
+        static let displayNone: UInt32 = 1 << {display_none}\n}}\n\
         extension ExactSceneNode {{\n    /// The node's UIKit tier, raised by its active rows.\n    @inline(__always)\n    func tier(_ has: (SceneTable) -> Bool) -> SceneTier {{\n        {tier_bind}\n        if t == .view {{ return .view }}\n{uikit}        return t\n    }}\n    \
         /// The node's UIKit tier, probing only tables present in `activeTables`.\n    @inline(__always)\n    func tier(activeTables: UInt64, row: (SceneTable) -> UnsafeRawPointer?) -> SceneTier {{\n{active_tier_body}    }}\n}}\n");
 }
@@ -424,7 +428,7 @@ fn side(t: &Value, native: bool) -> String {
     let text_validation = match t["text_codec"].as_str() {
         Some("exka") => format!(
             "fn validate_text(&self, text: &str) -> Result<(), String> {{ \
-             let (enter, exit) = crate::motion::decode_base64_wire(text)\
+             let crate::motion::WireMotion {{ enter, exit, .. }} = crate::motion::decode_base64_wire(text)\
              .map_err(|e| format!(\"{name}.wire invalid: {{e}}; publish a valid EXKA payload\"))?; \
              let has_enter = self.flags & crate::motion::anim_flag::HAS_ENTER != 0; \
              let has_exit = self.flags & crate::motion::anim_flag::HAS_EXIT != 0; \
@@ -674,6 +678,7 @@ fn main() {
         "typography",
         "audio",
         "hatches",
+        "field_decorations",
         "native",
         "geometry_observers",
         "host_appkit",
@@ -765,7 +770,7 @@ fn main() {
     table["uikit_styles"]["native"] =
         table["native_style_groups"].as_object().unwrap().keys().cloned().collect();
     if !images && env::var_os("CARGO_FEATURE_NATIVE_HEADERS").is_some() {
-        optional_headers(&table, &out);
+        optional::optional_headers(&table, &out);
     }
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android")
         && env::var_os("CARGO_CFG_EXACT_HATCHES").is_some()
@@ -777,6 +782,9 @@ fn main() {
     }
     if env::var_os("CARGO_CFG_EXACT_HATCHES").is_none() {
         omit(&mut table, &["tables"], "hatches");
+    }
+    if env::var_os("CARGO_CFG_EXACT_FIELD_DECORATIONS").is_none() {
+        omit(&mut table, &["tables", "records"], "field_decorations");
     }
     let mut vectors_base = table.clone();
     omit(&mut vectors_base, &["tables"], "tier2_text");
@@ -924,6 +932,7 @@ pub(crate) fn selected_android(mut source: Value, runtime: &Runtime) -> Value {
     select_geometry(&mut source, cfg!(exact_geometry_observers));
     let mut selected = runtime.catalogue(&source);
     omit(&mut selected, &["tables"], "audio");
+    omit(&mut selected, &["tables", "records"], "field_decorations");
     omit(&mut selected, &["tables"], "hatches");
     runtime.filter(&mut selected);
     #[cfg(all(target_os = "android", not(exact_sdui)))]
@@ -1002,61 +1011,7 @@ fn select_standalone(table: &mut Value, selected: impl Fn(&str) -> bool) {
     }
 }
 
-fn optional_headers(source: &Value, out: &std::path::Path) {
-    let mut arms = String::new();
-    let pairs = [(true, false), (false, true), (true, true)];
-    let native = pairs.map(|pair| (pair, (false, false)));
-    let standalone = pairs.map(|pair| ((false, false), pair));
-    for ((audio, hatches), (shortcuts, advisory)) in native.into_iter().chain(standalone) {
-        let native = audio || hatches;
-        let mut base = source.clone();
-        select_standalone(&mut base, |name| {
-            (shortcuts && name == "shortcuts") || (advisory && name == "advisory")
-        });
-        if !audio {
-            omit(&mut base, &["tables"], "audio");
-        }
-        if !hatches {
-            omit(&mut base, &["tables"], "hatches");
-        }
-        for mask in 0..16 {
-            let [vectors, extra, tier2, images] = [1, 2, 4, 8].map(|bit| mask & bit != 0);
-            let runtime = Runtime {
-                admission: native && extra,
-                native,
-                typography: native || extra,
-                images,
-                vectors,
-                tier2_text: tier2,
-            };
-            let mut selected = runtime.catalogue(&base);
-            runtime.filter(&mut selected);
-            // Like the regular image headers, preserve the image schema for
-            // plain text and the core schema for Tier 2 without typography.
-            let table = if images && !runtime.typography {
-                if tier2 {
-                    selected["version"] = selected["core_version"].clone();
-                }
-                selected
-            } else {
-                runtime.reader_table(selected)
-            };
-            let key = if native {
-                format!("Native({audio},{hatches},{extra},{vectors},{images},{tier2})")
-            } else {
-                format!("Standalone({shortcuts},{advisory},{extra},{vectors},{images},{tier2})")
-            };
-            let suffix = format!("-opt-{}", key.replace([',', '(', ')'], "-"));
-            generate(&table, &suffix);
-            w!(arms, "{key} => scene_header_pair!({suffix:?}),\n");
-        }
-    }
-    fs::write(
-        out.join("optional_headers.rs"),
-        format!("match selection {{ {arms} _ => unreachable!() }}"),
-    )
-    .unwrap();
-}
+mod optional;
 
 fn generate_tier2_headers(source: &Value) {
     let base = vector_build::select(source, false, 0);
@@ -1153,7 +1108,9 @@ fn generate(table: &Value, suffix: &str) {
 }
 fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
     let mut version = table["version"].as_u64().unwrap();
-    for feature in ["audio", "hatches", "shortcuts", "advisory", "markdown_labels"] {
+    for feature in
+        ["audio", "hatches", "shortcuts", "advisory", "markdown_labels", "field_decorations"]
+    {
         if list(&table["tables"]).iter().any(|row| row["feature"] == feature) {
             version |= table[format!("{feature}_version_bit")].as_u64().unwrap();
         }

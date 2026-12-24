@@ -263,7 +263,39 @@ fn seeded_failure_handlers_need_unique_delivery_and_landing_hooks() {
     ] {
         for replacement in [String::new(), hook.repeat(2)] {
             let mut seeded = source.replace(hook, &replacement);
-            assert!(failure_actions(&mut seeded, true, true).is_err(), "{hook}");
+            assert!(
+                failure_actions(&mut seeded, true, true, true).is_err(),
+                "{hook}"
+            );
+        }
+    }
+}
+
+#[test]
+fn seeded_conditional_saves_need_unique_observer_hooks() {
+    for preparation in [false, true] {
+        let mut source = request_template(include_str!("mutation.js"), true, true);
+        failure_actions(&mut source, true, preparation, true).unwrap();
+        mutation_owners(&mut source.clone(), preparation).unwrap();
+        let mut hooks = vec![
+            "m.pending=!!(m.active.length||m.waiting.length);",
+            "if(mutation.active.length)ended.add(index);mutation.active=[];",
+            "if(conclude(mutation,entry.number))",
+            "if(success){for(const r of mutation.refresh)forced.add(r);}",
+        ];
+        if preparation {
+            hooks.extend([
+                "if (conclude(m, head.number))",
+                "m.failure = null;m.active.push(head);",
+            ]);
+        } else {
+            hooks.push("m.active.some(e=>!e.capability)");
+        }
+        for hook in hooks {
+            for replacement in [String::new(), hook.repeat(2)] {
+                let mut seeded = source.replacen(hook, &replacement, 1);
+                assert!(mutation_owners(&mut seeded, preparation).is_err(), "{hook}");
+            }
         }
     }
 }

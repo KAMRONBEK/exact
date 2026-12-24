@@ -523,12 +523,12 @@ fn refusing_or_cancelling_an_inset_keeps_the_accepted_fragment() {
     fresh.insert(Some(fresh_root), moved.clone());
     assert_eq!(
         actual,
-        run(
+        run_only(
             fresh,
             fresh_root,
             ConstraintSpace::default(),
             flex_factory,
-            1
+            |job| job.step(&mut Budget::new(1)),
         )
         .0
     );

@@ -1,12 +1,14 @@
 //! Every generated event has a web disposition. Only reached attachment mechanisms ship.
-use crate::control_emission::{choose, optional, pick, select_template, RowHooks};
+use crate::control_emission::{choose, disabled_guard, optional, pick, select_template, RowHooks};
 use exact_plan::{BindingsRow, EventKind, HandlersRow, NodesRow, Plan};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Carried {
     /// Fixed arguments need no specialization for controls, windows or data flow.
     Fixed(&'static [&'static str]),
+    Focus,
     None,
     Text,
+    Composition,
     Control,
     Selection,
     Checked,
@@ -69,7 +71,8 @@ const MEDIA_DURATION_ARGS: &[&str] = &["Number.isFinite(e.target?.duration)?e.ta
 const MEDIA_ERROR_ARGS: &[&str] = &["e.message??e.mediaError??mediaErrorCode(e.target)"];
 const MOUSE_ARGS: &[&str] =
     &["[!!e.shiftKey,!!e.ctrlKey,!!e.altKey,!!e.metaKey,e.clientX??0,e.clientY??0,e.detail??0]"];
-const FOCUS_ARGS: &[&str] = &["[e.target.id??'',e.relatedTarget?.id||null]"];
+pub(crate) const WITHIN: &str = "FocusEvent.within";
+const FOCUS_IDS: &str = "[e.target.id??'',e.relatedTarget?.id||null]";
 
 #[rustfmt::skip]
 #[deny(unreachable_patterns)]
@@ -79,8 +82,8 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Press => Disposition::Lowered(Lowered { dom: "click", inline: true, carried: Carried::Fixed(MOUSE_ARGS), attachment: Attachment::Listener }),
         E::Change => Disposition::Lowered(Lowered { dom: "change", inline: false, carried: Carried::Control, attachment: Attachment::Listener }),
         E::Hover => Disposition::Lowered(Lowered { dom: "pointerenter", inline: false, carried: Carried::Fixed(&["e.type==='pointerenter'"]), attachment: Attachment::Hover }),
-        E::Focus => Disposition::Lowered(Lowered { dom: "focus", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
-        E::Blur => Disposition::Lowered(Lowered { dom: "blur", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
+        E::Focus => Disposition::Lowered(Lowered { dom: "focus", inline: false, carried: Carried::Focus, attachment: Attachment::Listener }),
+        E::Blur => Disposition::Lowered(Lowered { dom: "blur", inline: false, carried: Carried::Focus, attachment: Attachment::Listener }),
         E::Key => Disposition::Lowered(Lowered { dom: "keydown", inline: false, carried: Carried::Key, attachment: Attachment::Listener }),
         E::Submit => Disposition::Lowered(Lowered { dom: "submit", inline: false, carried: Carried::None, attachment: Attachment::Form }),
         E::Load => Disposition::Lowered(Lowered { dom: "load", inline: false, carried: Carried::None, attachment: Attachment::Media }),
@@ -138,8 +141,8 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Keyup => Disposition::Lowered(Lowered { dom: "keyup", inline: false, carried: Carried::Key, attachment: Attachment::Listener }),
         E::Keycapture => Disposition::Lowered(Lowered { dom: "keydown", inline: false, carried: Carried::Key, attachment: Attachment::Capture }),
         E::Intersect => Disposition::Lowered(Lowered { dom: "intersect", inline: false, carried: Carried::Fixed(INTERSECTION_ARGS), attachment: Attachment::Intersection }),
-        E::Focusin => Disposition::Lowered(Lowered { dom: "focusin", inline: false, carried: Carried::Fixed(FOCUS_ARGS), attachment: Attachment::Listener }),
-        E::Focusout => Disposition::Lowered(Lowered { dom: "focusout", inline: false, carried: Carried::Fixed(FOCUS_ARGS), attachment: Attachment::Listener }),
+        E::Focusin => Disposition::Lowered(Lowered { dom: "focusin", inline: false, carried: Carried::Focus, attachment: Attachment::Listener }),
+        E::Focusout => Disposition::Lowered(Lowered { dom: "focusout", inline: false, carried: Carried::Focus, attachment: Attachment::Listener }),
         E::Close => Disposition::Lowered(Lowered { dom: "close", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
         E::Toggle => Disposition::Lowered(Lowered { dom: "toggle", inline: false, carried: Carried::Fixed(&["[e.oldState,e.newState]"]), attachment: Attachment::Listener }),
         E::Keyboardgeometrychange => Disposition::Refused("keyboardgeometrychange requires a host keyboard geometry source"),
@@ -163,7 +166,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Pictureinpictureerror => Disposition::Lowered(Lowered { dom: "pictureinpictureerror", inline: false, carried: Carried::Fixed(&["e.detail"]), attachment: Attachment::Listener }),
         E::Historyswipe => Disposition::Refused("historyswipe needs its own web delivery mechanism"),
         E::Swipeleft => Disposition::Lowered(Lowered { dom: "swipeleft", inline: false, carried: Carried::None, attachment: Attachment::Gesture }),
-        E::Compositionend => Disposition::Refused("compositionend requires UIKit. Use submit on a single-line input."),
+        E::Compositionend => Disposition::Lowered(Lowered { dom: "compositionend", inline: false, carried: Carried::Composition, attachment: Attachment::Listener }),
         E::Scrolldragstart => Disposition::Refused("scrolldragstart needs its own web delivery mechanism"),
         E::Scrolldragend => Disposition::Refused("scrolldragend needs its own web delivery mechanism"),
         E::Detentrelease => Disposition::Lowered(Lowered { dom: "detentrelease", inline: false, carried: Carried::Fixed(&["e.target", "e.velocity"]), attachment: Attachment::Gesture }),
@@ -279,6 +282,36 @@ impl Template for String {
     }
 }
 
+/// Return the declarations for the turn and those needed during DOM dispatch.
+pub(crate) fn parameters(
+    plan: &Plan,
+    h: &HandlersRow,
+    row: Lowered,
+    window: bool,
+    within: Option<&str>,
+) -> Result<(String, String), String> {
+    let authored = h.args.len as usize;
+    let count = (plan.action(h.action).params.len as usize)
+        .checked_sub(authored)
+        .ok_or("event arguments exceed action parameters")?;
+    // The browser clears currentTarget after dispatch. A patch can defer the turn.
+    if let Some(test) = within.filter(|_| row.carried == Carried::Focus && count == 1) {
+        let value = "e.relatedTarget!=null&&e.currentTarget.contains(e.relatedTarget)";
+        let capture = if test == "true" {
+            format!("const p{authored}=[e.target.id??'',e.relatedTarget?.id||null,{value}];")
+        } else {
+            format!("const p{authored}={FOCUS_IDS};if({test})p{authored}[2]={value};")
+        };
+        return Ok((String::new(), capture));
+    }
+    let prefix = arguments(row, count, window)?
+        .iter()
+        .enumerate()
+        .map(|(i, v)| format!("const p{}={v};", authored + i))
+        .collect();
+    Ok((prefix, String::new()))
+}
+
 /// The runner appends carried values after authored arguments. Scroll always
 /// carries two offsets, followed by its record only when the action declares it.
 pub(crate) fn arguments(
@@ -289,6 +322,8 @@ pub(crate) fn arguments(
     const INPUT_DETAIL: &str = "e.selection??((v,t)=>[e.target.value??t.value,!!(e.target.checked??t.checked),t.selectionStart??0,t.selectionEnd??0,t.selectionDirection??'none',v.inputType??'',v.data??null,!!v.cancelable,!!(v.isComposing||t.composing||t._eventComposing)])(e.raw??e,e.field??e.target)";
     let values: &[&str] = match row.carried {
         Carried::Fixed(values) => values,
+        Carried::Focus => &[FOCUS_IDS],
+        Carried::Composition => &[crate::control_emission::PAYLOAD, "[e.data]"],
         Carried::Selection => &[INPUT_DETAIL],
         Carried::None => &[],
         Carried::Location => &["e.location"],
@@ -349,6 +384,7 @@ pub(crate) fn extended_events(
         EventKind::Submit,
         EventKind::Select,
         EventKind::Selectionchange,
+        EventKind::Compositionend,
         EventKind::Fullscreenchange,
         EventKind::Wheel,
         EventKind::Resize,
@@ -486,7 +522,13 @@ pub(crate) fn direct_form_runtime() -> String {
         &RowHooks::plain(),
     )
 }
-pub(crate) fn runtime_for_plan(plan: &Plan, multi: bool, input: bool, early: String) -> String {
+pub(crate) fn runtime_for_plan(
+    plan: &Plan,
+    multi: bool,
+    input: bool,
+    early: String,
+    fieldset: bool,
+) -> String {
     runtime_for(
         &kinds(plan),
         multi,
@@ -498,6 +540,7 @@ pub(crate) fn runtime_for_plan(plan: &Plan, multi: bool, input: bool, early: Str
             root_capture: root_capture(plan),
             modal_keys: modal_keys(plan),
             layout_pan: layout_pan(plan),
+            fieldset,
             source_selection: selects_source(plan),
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
             early_media: early,
@@ -564,15 +607,21 @@ fn runtime_for(
             if focusout {
                 // Retirement walks parents first. Replay only listeners that could not
                 // receive the native event on this branch, after the turn commits.
+                let save = choose(
+                    hooks.focus_path,
+                    "out.push(e=>{e.currentTarget=p;p._retireOut(e)})",
+                    "out.push(p._retireOut.bind(p))",
+                );
+                let kind = pick(hooks.focus_path, "type:'focusout',");
                 format!(
                     r#"if(node===document.activeElement){{
                     const out=[];
                     for(let p=node;p?._retired;p=p.parentElement)
-                        if(p._retireOut)out.push(p._retireOut.bind(p));
+                        if(p._retireOut){save};
                     const blur=node._retireBlur{owner};
                     if(blur||out.length)retiredBlur=()=>{{
                         {guard}blur?.call(node,{{target:node,stopPropagation(){{}}}});
-                        const e={{target:node,relatedTarget:null,stopPropagation(){{this.cancelBubble=true}}}};
+                        const e={{{kind}target:node,relatedTarget:null,stopPropagation(){{this.cancelBubble=true}}}};
                         for(const run of out)if({guard}!e.cancelBubble)run(e);
                     }};
                 }}"#
@@ -589,16 +638,32 @@ fn runtime_for(
         };
         let unobserve = if resize { "retireResize(node);" } else { "" };
         let unlisten = if window { "node._offWindow?.();" } else { "" };
+        let clear_end = pick(
+            kinds.contains(&EventKind::Compositionend),
+            "node._composition=null;",
+        );
         let picture = pick(
             ownership && picture_lifecycle(kinds),
             "if(node.localName==='video')node._pictureOwner=retireOwner();",
         );
-        removal.push_str(&format!("function retireEvents(node){{node._retired=true;{picture}{focus}{release}{pointer}{unobserve}{unlisten}for(const child of node.children??node._slots.values())retireEvents(child);}}"));
+        removal.push_str(&format!("function retireEvents(node){{node._retired=true;{clear_end}{picture}{focus}{release}{pointer}{unobserve}{unlisten}for(const child of node.children??node._slots.values())retireEvents(child);}}"));
     }
     if attachments.is_empty() {
         return removal;
     }
+    removal.push_if(
+        hooks.focus_path,
+        r#"function stopFocus(e){
+        for(let p=e.currentTarget.parentElement;p&&p!==r;p=p.parentElement)
+            if(p['_within'+e.type])return;
+        e.stopPropagation();
+    }"#,
+    );
     let mut out = String::from("function attachEvent(n,row){");
+    out.push_if(
+        hooks.focus_path,
+        "if('within'in row)n['_within'+row.event[0]]=row.within;",
+    );
     out.push_if(
         hooks.text_input,
         "if(n._control&&row.event[0]==='input')return;",
@@ -650,6 +715,12 @@ fn runtime_for(
         "if((n._eventAttached??=new Set()).has(id))return;n._eventAttached.add(id);",
         "if(n._eventAttached)return;n._eventAttached=true;",
     );
+    // A window scroll callback belongs to the list state the continuation replaces.
+    let attach = if owned && hooks.window_scroll {
+        format!("if(row.event[1]!=='Frame'||!windowLists.get(n)?.scrollRecord){{{attach}}}")
+    } else {
+        attach.to_owned()
+    };
     let call = choose(multi, "n._events[id]", "n._eventRun");
     let mut guard = String::new();
     // A video's event bubbles to the player even when only the video fills the screen.
@@ -751,6 +822,17 @@ fn runtime_for(
         out.push_str(INPUT_END);
     }
     out.push_if(hooks.route_blur && kinds.contains(&EventKind::Blur), "if(row.event[0]==='blur'){n.addEventListener('blur',e=>e.isTrusted?routeFieldEvent(e,run):run(e),row.event[1]==='Capture');return;}");
+    if kinds.contains(&EventKind::Compositionend) {
+        // Managed fields can deliver inside finish, before releasing a held write.
+        out.push_str(&crate::control_emission::owned(
+            "if(row.event[0]==='compositionend'){\
+             const end=e=>{if(!n._composition)return;\
+             n._composition=null;run({target:{value:n.value},data:e.data,stopPropagation:()=>e.stopPropagation()});};\
+             n.addEventListener('compositionstart',()=>{n._composition={end}});\
+             n.addEventListener('focusout',()=>{if(!document.hidden)n._composition=null;});\
+             n.addEventListener('compositionend',end);return;}",
+        ));
+    }
     if kinds.contains(&EventKind::Selectionchange) || kinds.contains(&EventKind::Select) {
         removal.push_if(hooks.source_selection, include_str!("source-selection.js"));
         removal.push_str(&select_template(
@@ -803,13 +885,19 @@ fn runtime_for(
         include_str!("drag-velocity.js"),
     );
     if hooks.layout_pan {
-        removal.push_str(include_str!("layout-pan.js"));
+        removal.push_str(&disabled_guard(
+            include_str!("layout-pan.js"),
+            hooks.fieldset,
+        ));
         out.push_str("if(row.event[1]==='LayoutPan'){const type=row.event[0];if(type==='panrelease'&&n.dataset.exactGesture!==undefined)n.$panrelease=(...detail)=>run({detail,stopPropagation(){}});else attachLayoutPan(n,type,run);return;}");
     } else if kinds.contains(&EventKind::Panrelease) {
         out.push_str("if(row.event[1]==='LayoutPan'){n.$panrelease=(...detail)=>run({detail,stopPropagation(){}});return;}");
     }
     if kinds.contains(&EventKind::Heightrelease) {
-        removal.push_str(include_str!("height-drag.js"));
+        removal.push_str(&disabled_guard(
+            include_str!("height-drag.js"),
+            hooks.fieldset,
+        ));
         out.push_str("if(row.event[1]==='HeightDrag'){if(n.dataset.exactGesture!==undefined){n.$heightrelease=(h,v)=>run({stopPropagation(){},height:h,velocity:v});return;}attachHeightDrag(n,run);return;}");
     }
     out.push_if(has(Attachment::Gesture) || has(Attachment::Reorder), "if(row.event[1]==='Gesture'){const k=row.event[0];const h=(...a)=>run({stopPropagation(){},detail:a,target:a[0],velocity:a[1],height:a[0]});if(k==='swiperight')n.$swipe=h;else if(k==='swipeleft')n.$swipeleft=h;else if(k==='detentrelease')n.$detentrelease=h;else if(k==='transformrelease')n.$trelease=h;else if(k==='transformgeometry')n.$tgeometry=h;else if(k==='dblclick')n.$dblclick=h;else if(k==='longpress')n.$longpress=h;else if(k==='heightrelease')n.$heightrelease=h;return;}if(row.event[1]==='Reorder'){n.$reorderdrop=(item,before,ev)=>run({stopPropagation(){},item,before,from:ev?.from??'',to:ev?.to??''});return;}");
@@ -886,8 +974,9 @@ pub(crate) fn wire(
     runtime: &str,
     anchor: &str,
     early: String,
+    fieldset: bool,
 ) -> Result<String, String> {
-    let helper = runtime_for_plan(plan, multi, true, early);
+    let helper = runtime_for_plan(plan, multi, true, early, fieldset);
     if helper.is_empty() {
         return Ok(runtime.into());
     }

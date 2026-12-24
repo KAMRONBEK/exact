@@ -1489,6 +1489,20 @@ dependencies = [
  "exact-text-android",
  "exact-vector",
  "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "exact-android-delivery"
+version = "0.1.0"
+dependencies = [
+ "exact-delivery",
+ "exact-trust",
+ "jni",
+ "ring",
+ "rustix",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -1542,7 +1556,6 @@ dependencies = [
  "dunce",
  "exact-core-link",
  "exact-core-plan",
- "exact-core-route",
  "exact-delivery",
  "exact-js-ibex",
  "exact-js-ibex-compile",
@@ -1553,6 +1566,7 @@ dependencies = [
  "exact-pkg-media",
  "exact-pkg-notifications",
  "exact-plan",
+ "exact-schema",
  "exact-toolchain-api",
  "exact-vector",
  "flate2",
@@ -1739,6 +1753,7 @@ dependencies = [
  "exact-kernel-style",
  "exact-layout",
  "exact-loader",
+ "exact-location",
  "exact-markdown",
  "exact-motion",
  "exact-pkg-clipboard",
@@ -2014,6 +2029,7 @@ dependencies = [
  "exact-module-schema",
  "exact-native-cache",
  "exact-op",
+ "exact-pkg-notifications",
  "exact-plan",
  "exact-schema",
  "exact-session",
@@ -2295,6 +2311,7 @@ dependencies = [
  "exact-core-link",
  "exact-core-regions",
  "exact-kernel-style",
+ "exact-list-index",
  "exact-motion",
  "exact-num",
  "exact-plan",
@@ -3067,6 +3084,7 @@ dependencies = [
  "exact-painted",
  "exact-partition-writer",
  "exact-pkg-clipboard",
+ "exact-pkg-notifications",
  "exact-plan",
  "exact-plan-observe",
  "exact-scene",
@@ -3119,6 +3137,7 @@ dependencies = [
  "exact-delivery",
  "exact-js-ibex",
  "exact-kernel-style",
+ "exact-module-schema",
  "exact-motion",
  "exact-origin-state",
  "exact-plan",
@@ -3136,6 +3155,10 @@ dependencies = [
  "sha2 0.10.9",
  "url",
 ]
+
+[[package]]
+name = "exact-list-index"
+version = "0.1.0"
 
 [[package]]
 name = "exact-loader"
@@ -3308,6 +3331,8 @@ dependencies = [
  "contract-syntax",
  "exact-grants",
  "exact-plan",
+ "exact-plan-analysis",
+ "exact-schema",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -4012,6 +4037,7 @@ dependencies = [
  "exact-style",
  "exact-style-api",
  "exact-toolchain",
+ "exact-web-sdui",
  "icu_casemap",
  "icu_normalizer",
  "oxc_allocator",
@@ -4448,6 +4474,10 @@ dependencies = [
  "tempfile",
  "toml",
 ]
+
+[[package]]
+name = "exact-web-sdui"
+version = "0.1.0"
 
 [[package]]
 name = "exact-windows"

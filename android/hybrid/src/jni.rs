@@ -886,12 +886,13 @@ session_jni!(Java_exact_android_HrefNative_pressOrExternalHref(
     node: JInt,
     generation: JInt,
     now_ms: JLong,
+    mouse: JString,
 ) -> JString, fallback(ptr::null_mut()) {
-    match session.press_or_external_href(
-        revision as u64,
-        node as u32,
-        generation as u32,
+    let mouse = if cfg!(exact_press_detail) { read_jstring(env, mouse) } else { String::new() };
+    match session.press_or_href(
+        exact_scene::Target::new(revision as u64, node as u32, generation as u32),
         now_ms.max(0) as u64,
+        mouse,
     ) {
         Some(url) => new_jstring(env, &url),
         None => ptr::null_mut(),
@@ -945,6 +946,31 @@ session_jni!(Java_exact_android_NativeMeasurement_report(
         session.engine.set_native_intrinsic(target, (width, height))
             == exact_engine_api::Verdict::Accepted,
     )
+});
+
+#[cfg(all(exact_native, exact_composition))]
+session_jni!(Java_exact_android_CompositionNative_finish(
+    env, session: &mut Session,
+    revision: JLong,
+    node: JInt,
+    generation: JInt,
+    value: JString,
+    data: JString,
+    secure: JBoolean,
+    now_ms: JLong,
+) -> JBoolean, fallback(0) {
+    let Some(mut segment) = try_read_jstring_utf16(env, data) else { return 0 };
+    let Some(text) = try_read_jstring_utf16(env, value) else { return 0 };
+    let target = exact_scene::Target::new(revision as u64, node as u32, generation as u32);
+    let request = (segment.len() as u64) << 1 | u64::from(secure != 0);
+    segment.push_str(&text);
+    let event = exact_engine_api::Event::Native {
+        target,
+        kind: exact_scene::NativeEvent::CompositionEnd,
+        request,
+        value: segment,
+    };
+    u8::from(session.run_displayed(revision as u64, generation as u32, event.into(), now_ms.max(0) as u64, false))
 });
 
 session_jni!(Java_exact_android_Native_nativeEvent(
@@ -1063,6 +1089,13 @@ session_jni!(Java_exact_android_Native_setDark(
     u8::from(session.set_dark(dark != 0))
 });
 
+#[cfg(exact_app_scheme)]
+session_jni!(Java_exact_android_SchemeNative_take(
+    _env, session: &mut Session
+) -> JInt, fallback(-1) {
+    session.take_scheme().map_or(-1, JInt::from)
+});
+
 #[cfg(all(target_os = "android", not(exact_core_product)))]
 #[no_mangle]
 pub static EXACT_RELOADABLE: u8 = 1;
@@ -1077,9 +1110,9 @@ session_jni!(Java_exact_android_WindowScheme_setDark(
 });
 
 session_jni!(Java_exact_android_Native_lastError(
-    env, session: &Session
+    env, session: &mut Session
 ) -> JString, fallback(new_jstring(env, "")) {
-    new_jstring(env, session.last_error())
+    new_jstring(env, &session.take_error())
 });
 
 session_jni!(Java_exact_android_Native_setSurfaceRecord(

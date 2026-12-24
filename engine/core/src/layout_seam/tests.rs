@@ -1442,3 +1442,47 @@ fn text_settlement_keeps_the_accepted_box_until_a_layout_write() {
     session.acknowledge(flight.epoch).unwrap();
     assert!(session.take_revision().is_some());
 }
+
+/// A refused turn is undone in parts, and can be dropped between any two of them.
+#[test]
+fn a_refused_turn_dropped_at_any_poll_is_undone() {
+    use core::{future::Future, task};
+    let mut session = CoreSession::new(1);
+    session.set_layout_driver(Some(Box::new(MockDriver::default())));
+    let [one, two] = [1, 2].map(|px: i32| {
+        let rule = StyleRule {
+            selector: Default::default(),
+            specificity: 1,
+            order: 0,
+            property: StylePropId::PAD_TOP,
+            operand: StyleOperand::Value(StyleValue::Length(px * 64)),
+        };
+        StyleSite::new(StyleIr::compile(&[rule]).unwrap())
+    });
+    let nodes = session.turn(|t| {
+        let (kind, space) = (LayoutKind::Container, Constraints::new(64, 64));
+        let node = |_| t.layout_node("", None, kind, space, one.clone());
+        (0..100).map(node).collect::<Result<Vec<_>, _>>()
+    });
+    let nodes = nodes.unwrap();
+    for polls in 1.. {
+        let ended = {
+            let mut turn = core::pin::pin!(session.turn_async::<(), _>(async |t| {
+                for &node in &nodes {
+                    t.set_layout_style(node, two.clone())?;
+                }
+                Err(CoreFault::InvalidPlan)
+            }));
+            let mut cx = task::Context::from_waker(task::Waker::noop());
+            (0..polls).any(|_| turn.as_mut().poll(&mut cx).is_ready())
+        };
+        for &node in &nodes {
+            let padding = session.computed_style(node).unwrap().padding[0];
+            assert_eq!(padding, StyleValue::Length(64), "after {polls} polls");
+        }
+        if ended {
+            assert!(polls > 2, "undone in one part");
+            return;
+        }
+    }
+}

@@ -1,8 +1,20 @@
 //! Assemble Android permissions, features and package visibility before the application.
-//! Private activities, metadata and trusted package fragments go inside it (LLP 1172.008 E10).
+//! Approved components, metadata and trusted package fragments go inside it (LLP 1172.008 E10).
 
 use crate::BundleContribution;
-use std::collections::BTreeSet;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// A validated library component. Filters contain only the canonical XML of
+/// admitted actions, categories and URI data.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Component {
+    pub element: String,
+    pub name: String,
+    pub attributes: BTreeMap<String, String>,
+    pub metadata: BTreeMap<String, String>,
+    pub filters: Vec<String>,
+}
 
 /// `base` with the permissions and manifest fragments `contributions` declare. A
 /// permission `base` already requests is skipped, and so is a fragment whose path and text
@@ -21,6 +33,7 @@ pub fn assemble_android_manifest<'a>(
     let mut permissions = BTreeSet::new();
     let mut merged = BTreeSet::new();
     let mut components = String::new();
+    let mut rtl = false;
     let mut features = String::new();
     let mut queries = String::new();
     for contribution in contributions {
@@ -68,6 +81,29 @@ pub fn assemble_android_manifest<'a>(
                 }
                 components.push_str("/>");
             }
+            BundleContribution::AndroidSupportsRtl => rtl = true,
+            BundleContribution::AndroidComponent(Component {
+                element,
+                name,
+                attributes,
+                metadata,
+                filters,
+            }) => {
+                components.push_str(&format!(r#"<{element} android:name="{name}""#));
+                for (key, value) in attributes {
+                    components.push_str(&format!(r#" android:{key}="{value}""#));
+                }
+                components.push('>');
+                for (key, value) in metadata {
+                    components.push_str(&format!(
+                        r#"<meta-data android:name="{key}" android:value="{value}"/>"#
+                    ));
+                }
+                for filter in filters {
+                    components.push_str(filter);
+                }
+                components.push_str(&format!("</{element}>"));
+            }
             BundleContribution::AndroidManifestFragment { path, xml }
                 if merged.insert((path.as_str(), xml.as_str())) =>
             {
@@ -92,7 +128,12 @@ pub fn assemble_android_manifest<'a>(
     if !queries.is_empty() {
         out.push_str(&format!("<queries>{queries}</queries>"));
     }
-    out.push_str(&base[open..close]);
+    if rtl {
+        out.push_str(r#"<application android:supportsRtl="true""#);
+        out.push_str(&base[open + "<application".len()..close]);
+    } else {
+        out.push_str(&base[open..close]);
+    }
     out.push_str(&components);
     out.push_str(&base[close..]);
     Ok(out)

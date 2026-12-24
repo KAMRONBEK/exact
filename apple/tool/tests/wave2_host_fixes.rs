@@ -26,6 +26,8 @@ mod bar_title_arrangement;
 mod native_appearance;
 #[path = "navigation/readout_bar_seeds.rs"]
 mod readout_bar_seeds;
+#[path = "navigation/spring_link.rs"]
+mod spring_link;
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -673,7 +675,10 @@ fn variable_font_weights_match_in_the_label_and_worker() {
 // 4. Style.swift: rounded corner clipping on SceneScroll and SceneBox
 // ---------------------------------------------------------------------------
 
-const STYLE_CORNER_CLIP_HARNESS: &str = include_str!("navigation/StyleCornerClip.swift");
+const STYLE_CORNER_CLIP_HARNESS: &str = concat!(
+    include_str!("navigation/StyleCornerClip.swift"),
+    include_str!("../../swift/SnapAreas.swift"),
+);
 
 #[test]
 fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
@@ -687,8 +692,16 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
     fs::write(&harness_path, STYLE_CORNER_CLIP_HARNESS).unwrap();
     let modes = &["BOX_PAINT", "NAV_CHROME", "VIEWPORT", "SCROLL"];
     let visibility = repo_root().join("apple/development/Visibility.swift");
+    let snap = tmp.path().join("Snap.swift");
+    let reveal = tmp.path().join("Reveal.swift");
+    fs::write(&snap, include_str!("../../swift/Snap.swift")).unwrap();
+    fs::write(&reveal, include_str!("../../swift/Reveal.swift")).unwrap();
     let compile = |style: &Path, out: &Path| {
-        compile_swift(&[style, &visibility, &harness_path], modes, out);
+        compile_swift(
+            &[style, &visibility, &harness_path, &snap, &reveal],
+            modes,
+            out,
+        );
     };
     compile(&style_path, &bin);
 
@@ -723,6 +736,66 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
         "W1 seeded Style.swift omitting rounded corner clipping MUST fail"
     );
     for (name, anchor, replacement, expected) in [
+        (
+            "outer_port",
+            "portBorder = CGFloat(b)",
+            "portBorder = 0",
+            "port missed its padding edge",
+        ),
+        (
+            "border_hit",
+            "return bounds.insetBy(dx: -portBorder, dy: -portBorder).contains(point)",
+            "return bounds.contains(point)",
+            "border lost its pan",
+        ),
+        (
+            "row_hit",
+            "&& !view.bounds.contains(point)",
+            "&& false",
+            "border lost its pan",
+        ),
+        (
+            "exact_column",
+            "size == port || placement(id)?.1.insetBy(dx: border, dy: border).size == port",
+            "size == port",
+            "snapped width added a mask",
+        ),
+        (
+            "glass_resize",
+            "border > 0 ? snapshot?.node(id)?.frame.size ?? bounds.size : bounds.size",
+            "bounds.size",
+            "glass clip used stale height",
+        ),
+        (
+            "resizing",
+            "size == port || placement(id)?.1.insetBy(dx: border, dy: border).size == port",
+            "abs(size.width - width) < 1, abs(size.height - view.bounds.height) < 1",
+            "resized border used the wrong bounds",
+        ),
+        (
+            "paint_grid",
+            "b * 64 == (Float(layer.borderWidth) * 64).rounded()",
+            "CGFloat(b) == layer.borderWidth",
+            "fractional border masked",
+        ),
+        (
+            "paging",
+            "origin: scrollBorder(scroll)",
+            "origin: 0",
+            "border disabled paging",
+        ),
+        (
+            "snap",
+            "inset.left + credit.left + border",
+            "inset.left + credit.left",
+            "border shifted snap",
+        ),
+        (
+            "reveal",
+            "let local = rect.offsetBy(dx: -border, dy: -border)",
+            "let local = rect",
+            "border shifted reveal",
+        ),
         (
             "lost_title",
             "return CGRect(x: original.minX, y: 0, width: original.width, height: edge)",
@@ -802,14 +875,17 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
             "authored bottom gap was removed",
         ),
     ] {
-        assert_eq!(
-            style_src.matches(anchor).count(),
-            1,
-            "missing {name} anchor"
-        );
-        fs::write(&seeded_path, style_src.replace(anchor, replacement)).unwrap();
+        let path = match name {
+            "snap" | "paging" => &snap,
+            "reveal" => &reveal,
+            _ => &style_path,
+        };
+        let src = fs::read_to_string(path).unwrap();
+        assert_eq!(src.matches(anchor).count(), 1, "missing {name} anchor");
+        fs::write(path, src.replace(anchor, replacement)).unwrap();
         let mutant = tmp.path().join(name);
-        compile(&seeded_path, &mutant);
+        compile(&style_path, &mutant);
+        fs::write(path, src).unwrap();
         let result = run_on_sim(&sim, &mutant);
         let stderr = String::from_utf8_lossy(&result.stderr);
         assert!(
@@ -860,7 +936,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     fs::write(&harness_path, &harness).unwrap();
     let badge_path = swift.join("ChromeBadge.swift");
     let support = [
-        "ArrangementBar.swift",
+        "../panes/ArrangementBar.swift",
         "ChromeReadout.swift",
         "LeadingTitle.swift",
         "Control.swift",
@@ -939,11 +1015,11 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
 #[test]
 fn detail_search_keeps_a_push_visible_across_result_replacement() {
     let root = repo_root();
-    let source = root.join("apple/swift/SearchResults.swift");
+    let source = root.join("apple/search/SearchResults.swift");
     let probe = root.join("apple/tool/tests/navigation/DetailSearch.swift");
     let tmp = tempfile::tempdir().unwrap();
     let bin = tmp.path().join("detail_search");
-    let header = root.join("apple/swift/HeaderSearch.swift");
+    let header = root.join("apple/search/HeaderSearch.swift");
     let controls = root.join("apple/controls/SearchControls.swift");
     let options = root.join("apple/scene/SearchOptions.swift");
     let segments = root.join("apple/controls/SearchSegments.swift");
@@ -986,10 +1062,10 @@ extension SessionView {{
         &applier[search..after]
     );
     // Exercise the mounted child without requiring the arrangement container SDK.
-    let arrangement = include_str!("../../swift/ArrangementHost.swift");
+    let arrangement = include_str!("../../panes/ArrangementHost.swift");
     let pane = arrangement.find("func reportArrangedOwners(").unwrap();
     let end = arrangement[pane..].find("@available(iOS 27.1, *)").unwrap() + pane;
-    let sidebar = include_str!("../../swift/TabSidebar.swift");
+    let sidebar = include_str!("../../panes/TabSidebar.swift");
     let report = sidebar.find("@MainActor func reportTabOwners(").unwrap();
     let text = format!(
         r#"{text}
@@ -1008,7 +1084,7 @@ extension SessionView {{
 }}
 {}
 "#,
-        include_str!("../../swift/ContentPane.swift"),
+        include_str!("../../panes/ContentPane.swift"),
         &arrangement[pane..end],
         &sidebar[report..]
     );
@@ -1217,35 +1293,6 @@ extension SessionView {{
 }
 
 #[test]
-fn spring_link_rechecks_the_window_hit_and_presented_destination() {
-    let root = repo_root();
-    let source = root.join("apple/swift/SpringLinks.swift");
-    let hit = root.join("apple/swift/LinkHit.swift");
-    let offer = root.join("apple/swift/LinkOffer.swift");
-    let preview = root.join("apple/swift/LinkPreview.swift");
-    let lift = root.join("apple/swift/DragLinks.swift");
-    let probe = root.join("apple/tool/tests/navigation/SpringLinkProbe.swift");
-    let tmp = tempfile::tempdir().unwrap();
-    let bin = tmp.path().join("spring_link");
-    let path = root.join("apple/motion/LocalDrop.swift");
-    let drop = root.join("apple/motion/DropLinks.swift");
-    compile_swift(
-        &[&source, &hit, &offer, &preview, &lift, &path, &drop, &probe],
-        &["REPORTS"],
-        &bin,
-    );
-    let Some(sim) = acquire_simulator() else {
-        eprintln!("no simulator runtime, verified compilation only");
-        return;
-    };
-    let out = run_on_sim(&sim, &bin);
-    assert!(
-        out.status.success() && String::from_utf8_lossy(&out.stdout).contains("Spring link passed"),
-        "{out:?}"
-    );
-}
-
-#[test]
 fn grouped_row_lines_follow_the_label_and_card_lifetime() {
     // The image build links the leading-symbol test beside the painter.
     let source = ["swift/GroupedLines", "image-pipeline/GroupedSymbol"]
@@ -1255,7 +1302,7 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
     let harness = repo_root().join("apple/tool/tests/appearance/GroupedLineProbe.swift");
     let source = source
         + "\n"
-        + &fs::read_to_string(repo_root().join("apple/swift/SidebarList.swift")).unwrap();
+        + &fs::read_to_string(repo_root().join("apple/panes/SidebarList.swift")).unwrap();
     let file = tmp.path().join("Lines.swift");
     let sim = acquire_simulator();
     for (name, before, after) in [
@@ -1332,7 +1379,7 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
 #[test]
 fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
     let root = repo_root();
-    let source = root.join("apple/swift/ArrangementBar.swift");
+    let source = root.join("apple/panes/ArrangementBar.swift");
     let probe = root.join("apple/tool/tests/navigation/ArrangementChecks.swift");
     let tmp = tempfile::tempdir().unwrap();
     let bin = tmp.path().join("arrangement");

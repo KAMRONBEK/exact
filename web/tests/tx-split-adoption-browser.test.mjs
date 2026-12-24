@@ -849,7 +849,7 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
     }
 
     // 4. A page follows a string that another page's rows leave to their leaves.
-    for (const app of ['columns', 'grouped', 'shared']) for (const start of ['/second', '/']) {
+    for (const app of ['columns', 'paired', 'grouped', 'shared']) for (const start of ['/second', '/']) {
       currentRoot = join(dir, app);
       const {targetId, evaluate} = await openPage(start);
       try {
@@ -860,7 +860,7 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
         for (const word of ['ab', 'abb']) {
           await evaluate(`document.querySelector('[data-testid="next"]').click()`);
           // The first press can load the script of the page.
-          const shown = JSON.stringify(app === 'columns' ? [word, word] : [word]);
+          const shown = JSON.stringify(['columns', 'paired'].includes(app) ? [word, word] : [word]);
           await fixtureReady(page, `${app} from ${start} with ${word}`, `JSON.stringify(${words}) === '${shown}'`);
         }
       } finally {

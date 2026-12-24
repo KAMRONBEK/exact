@@ -261,7 +261,7 @@ fn route_detent_refusal_gives_a_working_android_repair() {
     let issue = finding(&bad, key).unwrap();
     let hint = issue.expected.as_deref().unwrap();
     assert!(
-        hint.contains("Remove `navigationDetent`") && hint.contains("dialog"),
+        hint.contains("Remove `navigationDetent`") && hint.contains("`detents="),
         "{hint}"
     );
     assert!(!issue.message.contains("`detents`"), "{}", issue.message);
@@ -284,48 +284,21 @@ fn route_detent_refusal_gives_a_working_android_repair() {
 }
 
 #[test]
-fn route_detents_warn_only_on_android_and_keep_the_build_admitted() {
+fn route_detents_are_clean_on_every_host() {
     let source = ROUTED.replace("modal", r#"modal detents="medium large""#);
     let shared = source.replace("modal", r#"modal android.detents="50%,large""#);
-    for (source, field) in [(&source, "detents"), (&shared, "android.detents")] {
-        let checked = run_app("exact check android", source);
-        assert_eq!(checked.exit_code, 0, "{:?}", checked.findings);
-        assert_eq!(checked.result["errors"], 0);
-        let [warning] = checked.findings.as_slice() else {
-            panic!("expected one warning, got {:?}", checked.findings);
-        };
-        assert_eq!(warning.severity, exact_diag::Severity::Warning);
-        assert!(warning
-            .message
-            .contains("Android does not yet apply the sheet heights"));
-        let range = warning.range.as_ref().unwrap();
-        assert_eq!(&source[range.start..range.end], field);
+    for source in [&source, &shared] {
+        for command in [
+            "exact check android",
+            "exact build android --profile app-drop --plan --strict",
+            "exact check ios",
+            "exact check web",
+        ] {
+            let run = run_app(command, source);
+            assert_eq!(run.exit_code, 0, "{command}: {:?}", run.findings);
+            assert!(run.findings.is_empty(), "{command}: {:?}", run.findings);
+        }
     }
-
-    let build = run_app(
-        "exact build android --profile app-drop --plan --strict",
-        &source,
-    );
-    assert_eq!(build.exit_code, 0, "{:?}", build.findings);
-    for command in ["exact check ios", "exact check web", "exact check"] {
-        let other = run_app(command, &source);
-        assert!(other.findings.is_empty(), "{command}: {:?}", other.findings);
-    }
-
-    let both = source
-        .replace("modal", "modal-on-compact")
-        .replace("column ", r#"column navigationDetent="medium" "#);
-    let mixed = run_app("exact check android", &both);
-    assert_eq!(mixed.exit_code, 1);
-    assert_eq!(mixed.result["errors"], 1);
-    assert_eq!(
-        finding_sites(&mixed, "route.detents"),
-        [("app.contract", 3)]
-    );
-    assert_eq!(
-        finding_sites(&mixed, "prop.navigationDetent"),
-        [("app.contract", 9)]
-    );
 }
 
 #[test]
@@ -605,6 +578,7 @@ fn android_check_and_build_admit_field_caret_colours() {
     column caret-color="light-dark(#123456, #abcdef)":
       input aria-label="Name"
       textarea aria-label="Body" caret-color="transparent"
+      input aria-label="City" caret-color="-exact-platform-color(ios systemMintColor, #123456)"
 "##;
     for command in [
         "exact check android --strict",
@@ -616,7 +590,24 @@ fn android_check_and_build_admit_field_caret_colours() {
 }
 
 #[test]
-fn android_refuses_system_colours_in_caret_color_and_reads_open_values() {
+fn android_checks_the_initial_colour_field_of_a_record() {
+    let source = r#"type Palette = { ink: string, title: string }
+component App:
+  state palette = Palette(ink="bad-ink", title="Not a colour")
+  view:
+    input aria-label=palette.title caret-color=palette.ink
+"#;
+    let out = run_app("exact check android", source);
+    assert_eq!(
+        finding_sites(&out, "host.android.initial-colour"),
+        [("app.contract", 5)]
+    );
+    let fixed = source.replace("bad-ink", "#123456");
+    assert_eq!(run_app("exact check android", &fixed).exit_code, 0);
+}
+
+#[test]
+fn android_checks_system_colours_in_caret_color_and_reads_open_values() {
     let app = |theme: &str, caret: &str| {
         format!(
             r##"{theme}component App:
@@ -639,7 +630,10 @@ fn android_refuses_system_colours_in_caret_color_and_reads_open_values() {
     let alias = "theme:\n  brand = \"AccentColor\"\n  AccentColor = \"#a92d21\"\n\n";
     let settled =
         app(fixed, "tint").replace("  action", "  derive tint = \"accentcolor\"\n  action");
-    let refused = [
+    // Product themes still require fixed tokens, even on a field with a role-aware caret.
+    let contextual = run_app("exact check android", &app(role, r#""brand""#));
+    assert!(finding(&contextual, "theme.contextual").is_some());
+    let admitted = [
         settled,
         app(choose, r#"(choose(ink, "AccentColor"))"#),
         app(canvas, "ink").replace("#abc", "canvastext"),
@@ -648,29 +642,10 @@ fn android_refuses_system_colours_in_caret_color_and_reads_open_values() {
         app("", r#"(ink == "" ? "auto" : "CanvasText")"#),
         app("", r#"(ink == "" ? "AccentColor" : ink)"#),
         app("", r#"(ink == "" ? none : "AccentColor")"#),
-        app(role, r#""brand""#),
         app("", "ink").replace("\"#abc\"", "\"AccentColor\""),
         app("", "ink").replace("= next", r#"= next == "auto" ? "auto" : "AccentColor""#),
         app("", "ink").replace("  ink = next", kept),
         app(fixed, "ink").replace("#abc", "accentcolor"),
-    ];
-    for source in refused {
-        let out = run_app("exact check android", &source);
-        let key = "host.android.caret-role";
-        let line = source
-            .lines()
-            .position(|l| l.contains("caret-color"))
-            .unwrap()
-            + 1;
-        assert_eq!(
-            finding_sites(&out, key),
-            [("app.contract", line)],
-            "{source}"
-        );
-        let repair = finding(&out, key).unwrap().expected.as_deref().unwrap();
-        assert!(repair.contains("light-dark"), "{repair}");
-    }
-    let admitted = [
         app("", "ink"),
         app(fixed, r#""AccentColor""#),
         app(alias, "ink").replace("#abc", "brand"),

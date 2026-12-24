@@ -222,8 +222,17 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
                 .clone()
                 .unwrap_or_else(|| format!("node {node}"))
         };
+        let recorded = |text: &str| {
+            if detail.secure_input {
+                "•••".into()
+            } else {
+                text.to_owned()
+            }
+        };
         let input = match cause {
             Cause::Open(url) => return (Input::Open { url: url.clone() }, Handler::Router),
+            #[cfg(any(exact_native, target_os = "ios"))]
+            Cause::Event(Event::Traverse { .. }) => return (Input::Back, Handler::Router),
             Cause::Event(Event::Back | Event::DismissModal { .. }) => {
                 return (Input::Back, Handler::Router)
             }
@@ -261,11 +270,11 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             },
             Cause::Event(Event::Text { node, text }) => Input::Type {
                 target: label(*node),
-                text: text.clone(),
+                text: recorded(text),
             },
             Cause::Event(Event::Paste { node, text }) => Input::Paste {
                 target: label(*node),
-                text: text.clone(),
+                text: recorded(text),
             },
             Cause::Event(Event::Field { .. }) => return other("field"),
             Cause::Event(Event::Shown { .. }) => return other("shown"),

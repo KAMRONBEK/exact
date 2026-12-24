@@ -70,9 +70,14 @@ pub(crate) fn instances(
     let snapshot = slots.snapshot(plan);
     let mut runtime = kept::instances(plan, development, delayed, startup, slots);
     let own = slots.keeps();
-    if plan.facts.binding_graph.get() {
+    let graph = plan.facts.binding_graph.get();
+    let observers = !plan.conditional_mutations().is_empty();
+    if graph {
         runtime =
             crate::bindings::scope_runtime(plan, &runtime, snapshot.then_some(reached.len()))?;
+        if observers {
+            runtime.patch("routeLocals.delete(k);", "detachMutation(k);")?;
+        }
     }
     if framed_slots {
         runtime.patch(
@@ -123,10 +128,16 @@ pub(crate) fn instances(
     if snapshot {
         *tail = kept::wire(std::mem::take(tail), commit, own)?;
     }
-    let scope = if plan.facts.binding_graph.get() {
+    let scope = if graph {
         *tail = crate::bindings::scope_wire(plan, tail, commit, snapshot)?;
         "scopeNew()"
     } else {
+        if observers {
+            tail.patch(
+                "if(!routeSeen.has(key))routeLocals.delete(key);",
+                "if(!routeSeen.has(key))detachMutation(key);",
+            )?;
+        }
         "new Set()"
     };
     Ok(format!("{{routeSeen={scope};return {view}}}"))

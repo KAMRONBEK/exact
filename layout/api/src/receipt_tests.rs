@@ -48,7 +48,7 @@ fn a_rotated_window_matches_sparse_keys_across_the_page_threshold() {
         {
             let store = arena.store.borrow();
             for _ in 0..half {
-                job.step_diff_batch(&store, &mut None, false, 1);
+                job.step_diff_batch(&store, &mut None, 1);
             }
         }
         assert_eq!(job.unmatched.len(), ids.len());
@@ -81,7 +81,7 @@ fn neighboring_edges_share_one_page_at_the_first_growth() {
             id,
             place: Placement::default(),
         };
-        table.insert(arena.with(id, key), Edge { visit, old: true });
+        table.insert(arena.with(id, key), Edge { visit, side: 0 });
     }
     assert_eq!(table.take_page_changes(), 1);
     table.retire(&arena);
@@ -106,15 +106,15 @@ fn matching_requires_the_full_key_and_ignores_stale_heap_entries() {
     };
     let mut table = Unmatched::default();
     for i in 0..=Unmatched::LIMIT as u32 {
-        table.insert((node, i), Edge { visit, old: true });
+        table.insert((node, i), Edge { visit, side: 0 });
         assert!(table.take((other, i), None).is_none());
         assert!(table.take((node, i + 1), None).is_none());
         assert!(table.take((node, i), Some(stale)).is_none());
     }
     for i in 0..=Unmatched::LIMIT as u32 {
         let pair = table.take((node, i), Some(id)).unwrap();
-        assert_eq!(pair.old.unwrap().id, id);
-        assert!(pair.new.is_none());
+        assert_eq!(pair[0].unwrap().id, id);
+        assert!(pair[1].is_none());
     }
     table.retire(&arena);
 }

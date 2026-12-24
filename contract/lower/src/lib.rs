@@ -68,6 +68,7 @@ pub mod expr;
 mod fetches;
 pub use fetches::{header_secrets, send_using};
 mod fields;
+mod fieldset;
 mod font_axes;
 mod fonts;
 pub mod formats;
@@ -152,7 +153,9 @@ pub use lint::{lint, lint_unused, lint_unused_with_views, lint_with_views};
 pub use native::{is_module_tag, module_tags, names_tokens_outside_views};
 pub use native_typed::{DeclaredView, EVENT_MARKER};
 pub use selection::{AttributeArms, Selection};
-pub use sites::{ButtonSite, CaptureSites, Declared, NodeSite, Origin, Sites, Written};
+pub use sites::{
+    ButtonSite, CaptureSites, Declared, EventFields, NodeSite, Origin, Sites, Written,
+};
 pub use states::PRESS_OPACITY_TO;
 pub use stmts::merge_updates;
 pub use swipe_rows::expand_row_deletes;
@@ -330,6 +333,7 @@ pub(crate) struct Lowerer<'a> {
     /// decided it: `Some(None)` when no table formats otherwise than `en`
     /// (LLP 1054.000.003 D6).
     format: Option<Option<exact_plan::SlotsId>>,
+    narrow_weekdays: bool,
     /// Only keys read by runtime `t` calls enter the locale tables.
     texts_used: std::collections::BTreeSet<String>,
     /// The surface the plan is for: a terminal entry's block link is not tinted.
@@ -431,6 +435,19 @@ fn lower_with_sites(
     #[cfg(test)] sharing_meter: Option<&mut sharing::SharingMeter>,
 ) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
     let ex = selective.map_or(full_ex, |p| &p.expanded);
+    if !ex.task_frames.is_empty() {
+        return Err(file.components.iter().filter_map(|c| {
+            let &span = ex.task_frames.get(&c.name)?;
+            Some(LowerError {
+                id: "syntax-child-request-place",
+                message: format!(
+                    "`{}` owns task `{}`. This use cannot keep a component frame. Move the task to the parent and pass the value as a prop.",
+                    c.declared_name(), c.tasks[0].name
+                ),
+                span,
+            })
+        }).take(MAX_REFUSALS).collect());
+    }
     let root = &ex.root;
     let types = selective.and_then(|p| p.types.as_ref()).unwrap_or(types);
     let is_fn = |name: &str| file.fns.iter().any(|f| f.name == name);
@@ -439,7 +456,7 @@ fn lower_with_sites(
         .iter()
         .map(|f| contract_syntax::share_calls(&f.body, &is_fn))
         .collect();
-    cx.scene_names = profile != Profile::Terminal && !matches!(capture, CaptureSites::Publication { .. });
+    cx.native_scene = profile != Profile::Terminal && !matches!(capture, CaptureSites::Publication { .. });
     let mut l = Lowerer {
         authored_choices: (capture == CaptureSites::Selection).then(|| selection::Authored::new(file)),
         b: PlanBuilder::new(exact_kernel_style::SCHEMA_DIGEST, compiler_identity()),
@@ -448,7 +465,7 @@ fn lower_with_sites(
         field_defaults: file.names.vnext().map(|vn| &vn.field_defaults),
         theme: Vec::new(),
         inherited_dials: Vec::new(),
-        sites: capture.is_mapped().then(|| Sites::declared(file, ex, capture, cx.android_target)),
+        sites: capture.is_mapped().then(|| Sites::declared(file, ex, capture)),
         text_styles,
         origin: origin.map(|origin| &mut origin.state),
         types,
@@ -487,7 +504,7 @@ fn lower_with_sites(
             .zip(&shared)
             .map(|(f, body)| (f.name.as_str(), (f, body)))
             .collect(),
-        fn_budget: expr::FnBudget::default(),
+        fn_budget: expr::FnBudget::new(file, root, selective, &types.shapes),
         svg_depth: 0,
         in_dl_group: false,
         element_children: false,
@@ -519,6 +536,7 @@ fn lower_with_sites(
         locale: None,
         sets_locale: false,
         format: None,
+        narrow_weekdays: false,
         texts_used: Default::default(),
         profile,
         control_parts: Vec::new(),
@@ -968,6 +986,8 @@ impl<'a> Lowerer<'a> {
                                 FieldLiteral::Bool(false) => (TypeKind::Bool, "false"),
                                 FieldLiteral::Number(_, text) => (TypeKind::Number, text.as_str()),
                                 FieldLiteral::String(text) => (TypeKind::String, text.as_str()),
+                                FieldLiteral::None => (TypeKind::Option, ""),
+                                FieldLiteral::EmptyList => (TypeKind::List, ""),
                             };
                             self.b.field_default(field, kind, text);
                         }
@@ -1223,14 +1243,22 @@ impl<'a> Lowerer<'a> {
         let group = parent_tag == Some("dl") && tables::is_div(step.tag);
         let in_dl_group = std::mem::replace(&mut self.in_dl_group, group);
         let route_entry_var = self.route_entry_var.take();
-        let lowered = self.nodes_ordered(
-            step.children.as_ref(),
-            Some(step.id),
-            arm,
-            &mut 0,
+        let mut next = 0;
+        let lowered = fieldset::lower_children(
+            &step.children,
             scope,
-            locals,
-            Some(step.tag),
+            step.group.as_deref(),
+            |nodes, scope| {
+                self.nodes_ordered(
+                    nodes,
+                    Some(step.id),
+                    arm,
+                    &mut next,
+                    scope,
+                    locals,
+                    Some(step.tag),
+                )
+            },
         );
         self.route_entry_var = route_entry_var;
         self.site_parent = site_parent;

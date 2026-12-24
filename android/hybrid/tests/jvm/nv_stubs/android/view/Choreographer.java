@@ -11,6 +11,7 @@ public final class Choreographer {
     public void removeFrameCallback(FrameCallback callback) {
         if (pending == callback) pending = null;
     }
+    public static boolean hasPending() { return pending != null; }
     public static void tick() {
         var frame = pending;
         pending = null;

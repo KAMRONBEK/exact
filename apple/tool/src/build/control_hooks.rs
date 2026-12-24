@@ -91,6 +91,20 @@ impl SwiftHooks {
 }
 "#];
         }
+        if self.file_picker {
+            out.when(self.picked_files, "@_spi(Picker) import ExactAppModules\n");
+            out.method(
+                "@MainActor @inline(__always) ",
+                "registerPickedFiles(_ picker: SceneFilePicker, _ files: PickedFiles, _ count: Int)",
+                swift(self.picked_files, r"
+    guard let view = picker.host else { return }
+    let host = AppModuleHost.owned(by: view)
+    let services = host.services as? ExactSDKHost ?? ExactSDKHost(anchor: view)
+    host.services = services
+    services.registerPickedFiles(files.directory, count: count)
+", ""),
+            );
+        }
         let scopes = self.select_control && (self.owner.search_controls || self.owner.reloadable);
         if self.select_control {
             let reset = if scopes {
@@ -165,6 +179,12 @@ impl SwiftHooks {
         if self.field {
             types.push_str("  case SceneKind.field.rawValue:\n");
             let base = swift(self.growing_textarea, "GrowingTextArea", "SceneTextArea");
+            let base = if self.field_decorations {
+                let _ = writeln!(out, "typealias DecoratedTextAreaBase = {base}");
+                "DecoratedTextArea"
+            } else {
+                base
+            };
             if self.textarea && self.markdown {
                 let _ = writeln!(out, "typealias MarkdownTextAreaBase = {base}");
             }

@@ -33,7 +33,9 @@ pub(super) fn initializers(
     {
         for &(i, id) in locals {
             let slot = &plan.slots[id as usize];
-            initializers.push(if sources::delayed(plan, slot) {
+            initializers.push(if let Some(index) = plan.conditional_mutations().get(&id) {
+                format!("routeLocal({i},k).mutation={index}")
+            } else if sources::delayed(plan, slot) {
                 let value = crate::list_maximum::admit(
                     plan,
                     slot.ty,
@@ -237,6 +239,7 @@ pub(super) fn emit(
 
 pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool, session_selection: bool) -> bool {
     if plan.facts.variable_address
+        || plan.facts.cold_region.is_some() && crate::list_window::needs_cold_keys(plan)
         || session_selection && !plan.component_uses.is_empty()
         || crate::control::submit::repeated(plan)
     {

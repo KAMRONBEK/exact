@@ -45,13 +45,19 @@ fn source_link_stages_the_custom_tab_only_when_reached() {
     assert_eq!(stage(&root.join("apps/hello")), 0);
     assert!(!out.exists());
     let reader = root.join("modules/packages/in-app-browser/tests/reader");
+    let unbound = contract::compile_path(&reader.join("app.contract")).unwrap();
+    let refused = stage_android_native_views(&unbound, &reader, &out).unwrap_err();
+    assert!(
+        refused.contains("openBrowser") && !out.exists(),
+        "{refused}"
+    );
     assert_eq!(stage(&reader), 1);
     let read = |name: &str| std::fs::read_to_string(out.join(name)).unwrap();
     let manifest = read("AndroidManifest.xml");
     assert!(manifest.contains("android.support.customtabs.action.CustomTabsService"));
     assert!(manifest.contains("android.intent.action.VIEW"));
     assert!(manifest.contains(r#"android:scheme="https""#));
-    assert!(read("Browser.kt").contains("android.support.customtabs.extra.SESSION"));
+    assert!(manifest.contains(r#"android:scheme="http""#));
     assert!(read("calls.kt").contains("local/@exact/in-app-browser/openBrowser"));
 }
 
@@ -971,6 +977,10 @@ fn seeded_packaged_protocol_routes_match_the_exported_activity() {
     }
     let verify = |fragment: &str| check(fragment, exports);
     verify(fragment).unwrap();
+    for component in ["provider", "activity-alias", "receiver", "service"] {
+        let extra = format!("{fragment}          E: {component} (line=31)\n");
+        assert!(verify(&extra).is_err(), "{component}");
+    }
     let private = r#"          E: activity (line=30)
             A: http://schemas.android.com/apk/res/android:name(0x01010003)="example.Proxy"
             A: http://schemas.android.com/apk/res/android:exported(0x01010010)=false

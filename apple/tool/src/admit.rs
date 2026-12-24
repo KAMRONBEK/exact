@@ -44,6 +44,8 @@ impl IosAdmissionRefusal {
     }
 }
 
+const TIMELINE_HINT: &str = "This host cannot drive keyframes from a scroll offset. Remove the timeline declarations to use timed keyframes, or target iOS.";
+
 const ROTATION_HINT: &str = "Use one `rotate` declaration with a finite number of degrees, a literal angle or a choice between literal angles. On macOS and on iOS gesture nodes, rotate around the z axis. If the guard reads a component prop, rotate a wrapper in the caller. Give the dataset literal keys and vary only their values. Move nonzero rotations off the transformDragFor handle and its ancestors.";
 
 const TRANSITION_HINT: &str = "Use a literal transition list or `none`. On iOS, you can choose among literal lists with the same properties and delay per property. Vary only duration and supported easing, such as `linear` or `ease-out`.";
@@ -55,6 +57,12 @@ pub const CONTROL_SIZE_HINT: &str = "Choose mini, small, regular or large on a n
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     for (key, hint) in [
+        ("value.style.animation_timeline", r#"On iOS, give the scroller a name with `scroll-timeline="--feed y"` and use `animation-timeline="--feed"` on the animated view."#),
+        ("style.animation_timeline", TIMELINE_HINT),
+        ("style.animation_range", TIMELINE_HINT),
+        ("style.scroll_timeline_name", TIMELINE_HINT),
+        ("style.scroll_timeline_axis", TIMELINE_HINT),
+        ("style.timeline_scope", TIMELINE_HINT),
         ("value.style.transition", TRANSITION_HINT),
         ("value.style.rotate_axis", ROTATION_HINT),
         ("value.style.rotate", ROTATION_HINT),
@@ -68,7 +76,8 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("style.scroll_behavior", "Omit `scroll-behavior` on this host. Use `scrollLeft` or `scrollTop` for an immediate update."),
         ("style.backdrop_filter", "use `backgroundMaterial=\"thin\"` (or `\"regular\"` / `\"thick\"` / `\"ultra-thin\"`) for a system material or its translucent fallback"),
         ("list.window-insets", "put padding and gap on the row wrapper inside the virtualized `<list>` rather than `padding`/`gap` directly on `<list>`"),
-        ("handlers.event.intersect", "For paging, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. The action receives no visibility record. To read offsets, put `scroll=` on the scroller."),
+        ("handlers.contextmenu-conditional", "AppKit must decide whether to show the text menu before `contextmenu` runs. Move `preventDefault()` before any branch or omit it."),
+        ("handlers.event.intersect", "Build a standalone UIKit app for visibility events. For paging, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. To read offsets, put `scroll=` on the scroller."),
         ("handlers.event.transformgeometry", r#"If you only need the release, remove `transformDragFor` and `transformgeometry`. Put `gesture="photo-transform()"` and `transformrelease=` on the moving element."#),
         ("handlers.scrolldragstart-target", "attach `scrolldragstart=` to a `scroll` or `list`"),
         ("handlers.refresh-target", "attach `refresh=` only on `<scroll>` or `<list>` nodes"),
@@ -255,28 +264,57 @@ pub(crate) fn fresh_entry(
         .map_err(|error| format!("/start_url {error}"))
 }
 
-pub(crate) fn audio(
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Playback {
+    pub audio: bool,
+    pub video_policy: bool,
+    pub background: bool,
+    pub exclusive: bool,
+}
+
+pub(crate) fn playback(
     plan: &Plan,
     manifest: &serde_json::Value,
     standalone: bool,
-) -> Result<bool, &'static str> {
-    let background = modules::requests_background_audio(manifest);
-    if background && !standalone {
-        return Err("Remove audio from host.ios.backgroundModes or build a standalone UIKit app with a local/ audio provider.");
+) -> Result<Playback, (&'static str, &'static str)> {
+    use exact_apple_stamp::classify::{unlinked_audio, unlinked_video_policy};
+    let mode = modules::requests_background_audio(manifest);
+    if mode && !standalone {
+        return Err((
+            "host.ios.backgroundModes",
+            "Remove audio from host.ios.backgroundModes or build a standalone UIKit app.",
+        ));
     }
-    let_or_return!(Some((_, unlinked)) = exact_apple_stamp::classify::unlinked_audio(plan) =>
-        Ok(false));
-    reject_if!(!standalone => unlinked);
-    if background {
-        return Err("Remove host.ios.backgroundModes. UIKit audio plays only in the foreground.");
+    let audio = unlinked_audio(plan);
+    let policy = unlinked_video_policy(plan);
+    let_or_return!(Some(reason) = policy.or(audio) => Ok(Playback::default()));
+    reject_if!(!standalone => reason);
+    if audio.is_some()
+        && plan.nodes.iter().any(|n| {
+            exact_core_plan::native_tables::is_audio(plan, &n)
+                && !exact_core_plan::native_tables::foreground_audio(plan, &n)
+        })
+    {
+        return Err(("node.Audio", "Use audio without controls or handlers. Bind src, paused, autoplay, loop, muted, volume or playbackRate."));
     }
-    if plan.nodes.iter().any(|n| {
-        exact_core_plan::native_tables::is_audio(plan, &n)
-            && !exact_core_plan::native_tables::foreground_audio(plan, &n)
-    }) {
-        return Err("Use foreground audio without controls or handlers. Bind src, paused, autoplay, loop, muted, volume or playbackRate.");
+    let continues = policy.is_some()
+        && plan.nodes.iter().enumerate().any(|(i, node)| {
+            last_prop(plan, &node, PropId::AudiovisualBackgroundPlaybackPolicy).is_some_and(|b| {
+                !all_closed_words(plan, &b, |word| matches!(word, "automatic" | "pauses"))
+                    && !inactive_site(plan, NodesId(i as u32))
+            })
+        });
+    let session = manifest["audio_session"].as_str();
+    let background = continues || (audio.is_some() && mode);
+    if background && !(mode && matches!(session, Some("playback" | "playback-mix"))) {
+        return Err((reason.0, "For background audio or audiovisualBackgroundPlaybackPolicy set to continuesIfPossible, set audio_session to playback or playback-mix and include audio in host.ios.backgroundModes."));
     }
-    Ok(true)
+    Ok(Playback {
+        audio: audio.is_some(),
+        video_policy: policy.is_some(),
+        background,
+        exclusive: mode && session == Some("playback"),
+    })
 }
 
 /// Checks whether `plan` is admitted for native iOS without spawning Cargo or Swift.
@@ -366,18 +404,16 @@ pub fn check_ios_plan(
         check(exact_apple_stamp::classify::unlinked_list_placement(plan));
     }
     if !standalone {
+        check(exact_apple_stamp::classify::unlinked_intersect(plan));
         check(exact_apple_stamp::classify::unlinked_wakelock(plan));
+        check(exact_apple_stamp::classify::unlinked_field_decorations(
+            plan,
+        ));
         check(exact_apple_stamp::classify::unlinked_orientationlock(plan));
-        if let Some((call, id)) = exact_module_schema::local::standalone_apple_calls(plan).next() {
-            let package = exact_module_schema::local::provider_interface(id);
-            refusals.push(app_error(
-                Some("modules.send".into()),
-                format!("{call} from {package} requires a standalone UIKit app"),
-                Some(format!(
-                    "Use {call} without collections, Canvas drawers or worlds."
-                )),
-            ));
-        }
+        refusals.extend(
+            exact_module_schema::local::standalone_ios_refusals(plan)
+                .map(|(message, fix)| app_error(Some("modules.send".into()), message, Some(fix))),
+        );
     }
     if let Some((node, message)) = build::button_metrics::target_error(plan, &manifest) {
         let binding = plan
@@ -454,19 +490,22 @@ pub fn check_ios_plan(
         requests.uses.clear();
     }
     let background = modules::requests_background_audio(&manifest.json);
-    let mode_error = match audio(plan, &manifest.json, standalone) {
-        Err(message) if background => Some(message.to_owned()),
-        Err(message) => {
+    let mode_error = match playback(plan, &manifest.json, standalone) {
+        Err((_, message)) if background => Some(message.to_owned()),
+        Err((key, message)) => {
             refusals.push(app_error(
-                Some("node.Audio".into()),
+                Some(key.into()),
                 message.into(),
                 Some(message.into()),
             ));
             None
         }
-        Ok(_) if background => {
-            modules::ios_background_audio(&manifest.json, modules::provider_ids(plan)).err()
-        }
+        Ok(elements) if background => modules::ios_background_audio(
+            &manifest.json,
+            modules::provider_ids(plan),
+            elements.audio || elements.video_policy,
+        )
+        .err(),
         Ok(_) => None,
     };
     if let Some(message) = mode_error {
@@ -475,8 +514,15 @@ pub fn check_ios_plan(
             message,
             None,
         ));
+        // Package resolution would report the invalid mode again. Check links
+        // with the same provider declarations as the iOS build plan.
+        if let Err(message) = exact_apple_stamp::classify::check_protocols(app_dir, &manifest, plan)
+        {
+            refusals.push(app_error(Some("protocol_handlers".into()), message, None));
+        }
     } else if !requests.hatches.is_empty()
         || !requests.uses.is_empty()
+        || manifest.json.get("protocol_handlers").is_some()
         || (!is_origin
             && (link::plan_uses_native_views(plan)
                 || local::has_calls(plan)
@@ -499,8 +545,13 @@ pub fn check_ios_plan(
             }
             Err(errors) => refusals.extend(errors.into_iter().map(IosAdmissionRefusal::from)),
         }
-    } else if let Err(message) = modules::check_ios_location(&manifest.json, false) {
+    } else if let Err(message) = modules::check_ios_background(&manifest.json, &BTreeSet::new()) {
         refusals.push(app_error(None, message, None));
+    }
+    if standalone && !check_links {
+        if let Err(message) = link::check_uikit_decorations(plan) {
+            refusals.push(app_error(Some("prop.decorations".into()), message, None));
+        }
     }
     return_if!(is_origin || !check_links => refusals.is_empty().then_some(omitted).ok_or(refusals));
     let images = selection::native(plan, "Image") || selection::native(plan, "Svg");
@@ -510,7 +561,9 @@ pub fn check_ios_plan(
         || link::plan_uses_set_scheme(plan);
     // Preflight discards the generated tables. The shared selector covers
     // every presenter that the linker requires on UIKit.
-    let native_hints = scene_admission || selection::native_hints(plan);
+    let native_hints = scene_admission
+        || selection::native_hints(plan)
+        || exact_apple_stamp::classify::unlinked_intersect(plan).is_some();
 
     let mut paint_gaps = link::ProductGaps::default();
     if let Err(raw) = link::emit_apple_with_sites(
@@ -771,6 +824,7 @@ impl From<local::ViewRefusal> for IosAdmissionRefusal {
                 );
                 (key, Some(hint))
             }
+            RefusalCause::ProtocolHandler => ("protocol_handlers".into(), None),
             RefusalCause::Configuration => ("host.ios.native-views.configuration".into(), None),
         };
         Self {

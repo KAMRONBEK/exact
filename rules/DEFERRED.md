@@ -154,7 +154,7 @@ than the beta still needs that reason answered.
 
 - **`@exact/translation`** (LLP 1172.008.000 §3.7, owner waiver 2026-12-23). Sentence cards can read language availability, request a download on a press and translate with installed languages on iOS and macOS 26 or later.
 
-- **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the MapKit camera and read settled bounds on iOS and macOS.
+- **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the MapKit camera and read settled bounds on iOS and macOS. The owner also released bottom camera padding for MapKit and the installable web map.
 
 - **Web workspace routes** (LLP 1172.011 §1, LLP 1212.002 D3). The panel
   granted a narrow beta waiver on 2026-12-19 pending owner ratification.
@@ -244,16 +244,10 @@ than the beta still needs that reason answered.
   The waiver covers only `on failed(e)` on mutations. Answers keep `then`.
   Cancellation arms and sending the same mutation from its handler remain deferred.
 
-- **Live decimal numbers on the web** (LLP 1172.011 E1 and E10). Granted
-  on 2026-12-18 under the owner's delegation for the backlog run, pending
-  the owner's ratification. A changing value may use `formatNumber(n, "decimal")`
-  in the default `en-US` locale. Explicit fraction digits, other styles and
-  other format locales remain deferred for live calls.
-
-- **Live number styles on the web** (LLP 1172.011 E1 and E10). On
-  2026-12-20 the panel extended the live decimal waiver, pending owner
-  ratification. Live `formatNumber` calls may use currency, percent, compact
-  and decimal with explicit fraction digits in the default `en-US` locale.
+- **Live number styles on the web** (LLP 1172.011 E1 and E10). The owner
+  waiver of 2026-12-23 covers live `formatNumber` calls in the default
+  `en-US` locale with currency, compact, decimal and percent styles.
+  Decimal and percent accept a literal fraction digit count.
   Other format locales remain deferred. The contributor reports a shipping
   app that displays changing prices, percentages and compact counts. The
   app is unnamed and unverified. The Contract reference uses currency and percent
@@ -289,21 +283,24 @@ than the beta still needs that reason answered.
   setting before its first launch to reproduce a value the app can no
   longer write. The waiver covers only the test driver and its syntax.
 
-- **Press click counts on web and AppKit** (LLP 1190 C10, LLP 1252 D3).
-  Granted on 2026-12-18 under the owner’s delegation for the backlog run,
-  pending the owner’s ratification. Expose numeric `MouseEvent.detail` on
-  `press`. Refuse reads on UIKit and Android until they can distinguish
-  pointer clicks from keyboard and assistive activation.
+- **Press click counts** (LLP 1190 C10, LLP 1252 D3). The owner waiver
+  of 2026-12-23 covers `MouseEvent.detail` on web, AppKit, UIKit and
+  Android. A press without a pointer sequence has a click count of zero.
 
 - **Beta Notes voice notes on iOS and the web** (LLP 1209.003 D1, LLP 1172.008.000 §3.5).
   Granted on 2026-12-18 under the owner's delegation for the backlog run,
   pending the owner's ratification. An app-owned provider on iOS or the web may read,
   retry and discard a finished `@exact/media` recording through the
   session's temporary app files. Speech recognition and persistent storage
-  remain outside this waiver.
+  remain outside this waiver. The owner waiver of 2026-12-23 also covers
+  iOS providers that read or remove a file input’s temporary copy, including
+  read-only access for the duration of one async operation.
 
 - **App-owned native modules** (owner waiver 2026-12-14, LLP 1172.008.003).
   Shop item lookup may use app-local packages on web, iOS and Android.
+  The owner waiver of 2026-12-23 covers simulator development with
+  local Swift providers and executable reuse across compatible Contract
+  edits (LLP 1199 D3).
   Qualify macOS independently. Keep the standard package roster locked
   and require separate service and view evidence on each app host.
 

@@ -176,6 +176,8 @@ Back removes the top screen and does nothing on the first one. iOS adds the edge
 
 On Android, Back on the first screen of any tab leaves the app.
 
+On the web, Back and Forward put the page and each `scroll`, `list` or `overflow="auto"` box where the reader left it. Write `scroll-restoration="manual"` on a box that your app places itself, such as a carousel with a bound `scrollLeft`.
+
 ## Tabs
 
 `tab mail "/"` declares a tab, and the routes indented under it belong to its stack. `select(nav, "mail")` shows a tab as the person left it. Selecting the tab that already shows returns it to its first screen. With `outlet`, each tab button needs `aria-controls="panel-<tab name>"`.
@@ -234,7 +236,7 @@ Two other route options change the presentation.
 - `fullscreen` covers the whole window.
 - `modal-on-compact` is a sheet below 600 pixels and an ordinary pushed screen above that.
 
-`detents="medium large"` after `modal` sets the heights a sheet can rest at on iOS. Android accepts the field and does not apply it yet. `navigationDetent` is for a `dialog` or a popover: on a route, iOS, macOS, Android and Linux refuse it.
+`detents="medium large"` after `modal` sets the heights a sheet can rest at on iOS and Android. It opens at the first one. On Android a modal route without `detents` covers the whole window, and so does one that shows a `video`. `navigationDetent` is for a `dialog` or a popover: on a route, iOS, macOS, Android and Linux refuse it.
 
 [Recipe: edit in a sheet](../../@main/contract/reference/docs/recipes/edit-sheet.md) fills a form from a row and saves it.
 

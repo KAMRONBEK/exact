@@ -203,6 +203,9 @@ pub(crate) fn framed_candidate<'a>(
             {
                 return Err("styled-children")
             }
+            Node::Use { children, .. } if Node::has_local_id_calls(children) => {
+                return Err("slot-local-id")
+            }
             Node::Use { .. } | Node::Children { .. } | Node::WithStyle { .. } => {
                 saw_framed_feature = true;
             }
@@ -317,6 +320,68 @@ pub(crate) fn direct_use_targets(c: &Component) -> Vec<&str> {
         }
     }
     out
+}
+
+/// A shared body passes the enclosing condition on to its own calls.
+pub(crate) fn grouped_calls<'a>(
+    root: &'a Component,
+    components: &BTreeMap<&'a str, (usize, &'a Component)>,
+    native: bool,
+) -> BTreeSet<&'a str> {
+    use crate::fieldset;
+
+    // Shared definitions form an acyclic graph of depth at most 16. Visit
+    // every nested call even when the caller itself already needs the input.
+    fn visit<'a>(
+        nodes: &'a [Node],
+        components: &BTreeMap<&'a str, (usize, &'a Component)>,
+        native: bool,
+        reads: &mut BTreeMap<&'a str, bool>,
+    ) -> bool {
+        let mut needed = false;
+        for n in Node::walk(nodes) {
+            match n {
+                Node::Element { .. } => needed |= fieldset::may_read_group(n, native),
+                Node::Use { name, .. } => {
+                    let Some((_, c)) = components.get(name.as_str()) else {
+                        continue;
+                    };
+                    let needs = reads.get(name.as_str()).copied().unwrap_or_else(|| {
+                        let child = visit(&c.view, components, native, reads);
+                        reads.insert(name, child);
+                        child
+                    });
+                    needed |= needs;
+                }
+                _ => {}
+            }
+        }
+        needed
+    }
+
+    let mut reads = BTreeMap::new();
+    for n in Node::walk(&root.view) {
+        let Node::Element {
+            tag,
+            attrs,
+            children,
+            ..
+        } = n
+        else {
+            continue;
+        };
+        if tag == "fieldset" && attrs.iter().any(|a| a.name == "disabled") {
+            for (child, grouped) in fieldset::grouped(children, true) {
+                if grouped {
+                    visit(std::slice::from_ref(child), components, native, &mut reads);
+                }
+            }
+        }
+    }
+    reads
+        .into_iter()
+        .filter_map(|(name, used)| used.then_some(name))
+        .collect()
 }
 
 /// Filter `keep` to a valid acyclic DAG of depth <= 16.
@@ -455,30 +520,6 @@ pub(crate) fn prune_nested_dag(
         // Re-prune dependents of dropped nodes.
         prune_nested_dag(file, keep, copied);
     }
-}
-
-/// A shared body needs a definition for each nested call. Drop parents
-/// with uncovered sites, then prune any parents that depend on them.
-pub(crate) fn drop_uncovered_nested_parents(
-    file: &contract_syntax::File,
-    next_keep: &mut BTreeSet<String>,
-    bad_parents: BTreeSet<&str>,
-    copied: &BTreeSet<&str>,
-) -> Vec<(String, &'static str)> {
-    if bad_parents.is_empty() {
-        return Vec::new();
-    }
-    let mut dropped = Vec::with_capacity(bad_parents.len());
-    for parent in bad_parents {
-        next_keep.remove(parent);
-        dropped.push((parent.to_owned(), "nested-parent-uncovered-body-site"));
-    }
-    let after_parents = next_keep.clone();
-    prune_nested_dag(file, next_keep, copied);
-    for extra in after_parents.difference(next_keep) {
-        dropped.push((extra.clone(), "nested-dag-pruned"));
-    }
-    dropped
 }
 
 /// Resolve an action-prop argument expression (`actionName` or `actionName(arg0, arg1, ...)`)
@@ -687,6 +728,13 @@ fn checked_instances(full: &Expanded, selected: &Expanded) -> Vec<Option<usize>>
     corresponding
 }
 
+pub(crate) fn has_lifted(ex: &Expanded) -> bool {
+    ex.state_instances.last().is_some_and(|&i| i != 0)
+        || ex.action_instances.last().is_some_and(|&i| i != 0)
+        || !ex.requests.is_empty()
+        || ex.root.resources.iter().any(|r| r.name.contains('#'))
+}
+
 /// A lifted declaration's numeric suffix belongs to one expansion. Its
 /// checked type belongs to the declaring instance and the written name.
 pub(crate) fn project_types(
@@ -694,12 +742,6 @@ pub(crate) fn project_types(
     types: &contract_types::Types,
     selected: &Expanded,
 ) -> Result<Option<contract_types::Types>, ()> {
-    let has_lifted = |ex: &Expanded| {
-        ex.state_instances.last().is_some_and(|&i| i != 0)
-            || ex.action_instances.last().is_some_and(|&i| i != 0)
-            || !ex.requests.is_empty()
-            || ex.root.resources.iter().any(|r| r.name.contains('#'))
-    };
     if !has_lifted(full) && !has_lifted(selected) {
         return Ok(None);
     }

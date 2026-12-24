@@ -107,6 +107,8 @@ extension ExactMacAppDelegate {
           CTFramesetterCreateWithAttributedString(label),
           CFRange(location: 0, length: 0), path, nil)
         let lines = CTFrameGetLines(frame) as! [CTLine]
+        var origin = CGPoint.zero
+        CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 1), &origin)
         for height: CGFloat in [0, 16] {
           para.strut.line_height_set = height == 0 ? 0 : 1
           para.strut.line_height = Float(height)
@@ -119,7 +121,7 @@ extension ExactMacAppDelegate {
             var l: CGFloat = 0
             w = max(w, CGFloat(CTLineGetTypographicBounds(line, &a, &d, &l)))
             h += height > 0 ? height : ceil(a + d + l)
-            if i == 0 { baseline = a + (height > 0 ? (height - a - d) / 2 : 0) }
+            if i == 0 { baseline = height > 0 ? macLineBaseline(a, d, height) : 500 - origin.y }
           }
           if clamp == 1 && !text.contains("\n") {
             let line = CTLineCreateWithAttributedString(label)
@@ -142,6 +144,87 @@ extension ExactMacAppDelegate {
                 fatalError("\(text) clamp \(clamp) measured \(actual), expected \(expected)")
               }
             }
+          }
+        }
+      }
+    }
+  }
+
+  // Text of two sizes shares a baseline only if each is laid out where it is drawn.
+  @MainActor private func checkFirstBaselines() {
+    #if TEST_WORKER_ENGINE
+      let worker = WorkerCoreTextMeasurer()
+    #endif
+    let style = NSMutableParagraphStyle()
+    for size: Float in [11, 12, 13, 14, 15, 16, 17, 20, 24] {
+      // The last three put a larger font after a break and a fallback font on the line.
+      for (parts, sizes) in [
+        (["Hxg"], [size]), (["Hxg", " and more"], [size, size - 3]),
+        (["Hxg", " and more"], [size, size - 0.5]), (["Hxg\n", "and more"], [size, size + 8]),
+        (["Hxg\u{2028}", "and more"], [size, size + 2]),
+        (["Hxg", " 日本 ไทย"], [size, size - 1]),
+      ] {
+        for lineHeight in [nil, size + 9, size * 1.45] {
+          let bytes = Array(parts.joined().utf8)
+          var at = 0
+          let runs = parts.enumerated().map { i, part -> ExactSceneMeasureRun in
+            var run = ExactSceneMeasureRun()
+            run.style.size = sizes[i]
+            run.style.weight = 400
+            run.text_offset = UInt32(at)
+            run.text_count = UInt32(part.utf8.count)
+            at += part.utf8.count
+            return run
+          }
+          let text = NSMutableAttributedString()
+          for (size, part) in zip(sizes, parts) {
+            let font = NSFont.systemFont(ofSize: CGFloat(size))
+            text.append(NSAttributedString(string: part, attributes: [.font: font]))
+          }
+          var drawn: CGFloat = 0
+          if let lineHeight {
+            // A frame reports the ascent it draws once a line height moves the line.
+            (style.minimumLineHeight, style.maximumLineHeight) = (
+              CGFloat(lineHeight), CGFloat(lineHeight)
+            )
+            text.addAttribute(
+              .paragraphStyle, value: style, range: NSRange(location: 0, length: text.length))
+            let (frame, _) = macTextFrame(text, width: 400, clamp: 1)
+            _ = CTLineGetTypographicBounds(
+              (CTFrameGetLines(frame) as! [CTLine])[0], &drawn, nil, nil)
+          } else {
+            let (frame, height) = macTextFrame(text, width: 400, clamp: 0)
+            var origin = CGPoint.zero
+            CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 1), &origin)
+            drawn = height - origin.y
+            // AppKit's label ignores the height of a fallback font.
+            let label = NSTextField(labelWithAttributedString: text)
+            label.frame.size = label.fittingSize
+            let native = label.firstBaselineOffsetFromTop
+            precondition(parts.last == " 日本 ไทย" || native == drawn, "\(parts) at \(sizes)")
+          }
+          for clamp: UInt32 in [0, 1] {
+            var paragraph = ExactSceneMeasureParagraph()
+            paragraph.whitespace = SceneKernelWhiteSpace.prewrap.rawValue
+            paragraph.clamp = clamp
+            paragraph.strut.line_height_set = lineHeight == nil ? 0 : 1
+            paragraph.strut.line_height = lineHeight ?? 0
+            var measured = ExactSceneMetrics()
+            runs.withUnsafeBufferPointer { runs in
+              bytes.withUnsafeBufferPointer { bytes in
+                #if TEST_WORKER_ENGINE
+                  measured = worker.measure(runs, paragraph, bytes, 400)
+                #else
+                  measureStyledTextMac(
+                    runs.baseAddress!, runs.count, &paragraph, bytes.baseAddress, bytes.count, 400,
+                    &measured)
+                #endif
+              }
+            }
+            precondition(
+              measured.baseline == Float(drawn),
+              "\(parts) at \(sizes) in \(lineHeight ?? 0), clamp \(clamp): "
+                + "measured \(measured.baseline), drawn at \(drawn)")
           }
         }
       }
@@ -226,6 +309,7 @@ extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     checkUpdateFonts()
     checkLabelMeasurements()
+    checkFirstBaselines()
     #if TEST_WORKER_ENGINE
       checkPreviewMeasurements()
     #endif

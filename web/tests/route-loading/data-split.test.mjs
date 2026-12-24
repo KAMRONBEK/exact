@@ -290,7 +290,7 @@ async function clickCounts(browser, seed) {
     await button.press('Space');
     assert.equal(await changes.textContent(), '', 'the checkbox changes are still pending');
     release();
-    await page.waitForFunction(() => document.querySelector('[data-testid=clicks]').textContent.length === 3);
+    await page.waitForFunction(() => document.querySelector('[data-testid=changes]').textContent.length === 3);
     assert.deepEqual([await changes.textContent(), await box.isChecked()], ['101', true]);
     await button.click();
     await button.press('Space');

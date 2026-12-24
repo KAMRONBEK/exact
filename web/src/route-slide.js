@@ -30,7 +30,7 @@ r.addEventListener('click',event=>{
   if(!slideUpdate)return;
   const source=event.target instanceof Element?event.target:event.target.parentElement;
   slideFlush();
-  if(!source?.isConnected||source.closest('[inert],:disabled')){
+  if(!source?.isConnected||source.closest('[inert],:disabled:not(fieldset)')){
     event.preventDefault();
     event.stopImmediatePropagation();
   }

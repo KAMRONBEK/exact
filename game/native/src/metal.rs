@@ -76,6 +76,10 @@ impl Executor for Metal {
         let screen = MetalScreen::new(None, pixels).map_err(|(reason, _)| reason)?;
         Ok(Gpu::on(screen, None))
     }
+    fn timed_offscreen(pixels: [u32; 2]) -> Result<Gpu<MetalScreen>, String> {
+        let screen = alone(&Here::offscreen(true), None, pixels).map_err(|e| e.0)?;
+        Ok(Gpu::on(screen, None))
+    }
 }
 
 /// Refuses a GPU the executor is not admitted on (LLP 1187 §3), by name.
@@ -137,7 +141,15 @@ pub(crate) trait Mac: Clone + Send + Sync + 'static {
 
 /// This Mac.
 #[derive(Clone, Default)]
-pub(crate) struct Here;
+pub(crate) struct Here {
+    pub(crate) timed: bool,
+}
+
+impl Here {
+    pub(crate) fn offscreen(timed: bool) -> Self {
+        Self { timed }
+    }
+}
 
 impl Mac for Here {
     type Device = MetalDevice;
@@ -146,7 +158,11 @@ impl Mac for Here {
 
     fn device(&self) -> Result<(MetalDevice, bool, String), String> {
         // The renderer draws from a record's first instance (LLP 1183 D1).
-        let device = MetalDevice::new(Capabilities::BASE_INSTANCE)?;
+        let device = crate::display::optional_timestamps(
+            self.timed,
+            Capabilities::BASE_INSTANCE,
+            MetalDevice::new,
+        )?;
         let (apple, name) = (device.apple_gpu(), device.name());
         Ok((device, apple, name))
     }
@@ -258,7 +274,7 @@ impl MetalScreen {
         window: Option<WindowLayer>,
         pixels: [u32; 2],
     ) -> Result<Self, (String, Option<WindowLayer>)> {
-        alone(&Here, window, pixels)
+        alone(&Here::default(), window, pixels)
     }
 
     /// The screen of `device`, which this thread made and admitted, presenting

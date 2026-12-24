@@ -39,7 +39,71 @@ pub fn binding_declarations(
     uses
 }
 
-pub(crate) fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {
+#[path = "press_detail.rs"]
+mod press_detail;
+
+/// The first image that can request a cache-only read, including an inactive choice.
+pub fn cache_only_image(plan: &Plan) -> Option<usize> {
+    cache_only_images(plan).next()
+}
+
+fn cache_only_images(plan: &Plan) -> impl Iterator<Item = usize> + '_ {
+    use exact_core_plan::{closed_string_words, node_bindings, BindingKey};
+    plan.nodes.iter().enumerate().filter_map(|(index, node)| {
+        let cached = node.node_type == NodeType::Image as u8
+            && node_bindings(plan, &node).any(|b| {
+                if !b.is_prop(PropId::Loading) {
+                    return false;
+                }
+                let mut found = false;
+                !closed_string_words(plan, &b, |v| {
+                    found |= v.eq_ignore_ascii_case("only-if-cached")
+                }) || found
+            });
+        cached.then_some(index)
+    })
+}
+
+fn alert_checkbox_refusal(target: &str, span: Span) -> CompileError {
+    let remedy = if target == "ios" {
+        "Use a plain `dialog` without `role=\"alertdialog\"` and add `switch` to the checkbox."
+    } else {
+        "Keep the checkbox in a plain `dialog` by removing `role=\"alertdialog\"`."
+    };
+    contract_lower::LowerError {
+        id: "lower-alertdialog",
+        span,
+        message: format!("`{target}` cannot show a checkbox in a native alert. {remedy}"),
+    }
+    .into()
+}
+
+pub(crate) fn check_saved_host_support(
+    plan: &Plan,
+    target: &str,
+    input: &Path,
+    target_result: Result<(), Vec<CompileError>>,
+) -> Result<(), Vec<CompileError>> {
+    let mut errors = image_refusals(plan, target, None);
+    if exact_core_plan::lists::uses_section_reorder(plan) {
+        errors.extend(section_reorder_error(target, Span::default()));
+    }
+    if target != "web" && crate::has_mounted_reorder(plan) {
+        errors.push(crate::collection::grid_refusal(target, Span::default()).into());
+    }
+    if !matches!(target, "macos" | "web") && exact_core_plan::alert_checkboxes(plan) {
+        errors.push(alert_checkbox_refusal(target, Span::default()));
+    }
+    if let Err(other) = target_result {
+        errors.extend(other);
+    }
+    for error in &mut errors {
+        error.file.get_or_insert_with(|| input.into());
+    }
+    errors.is_empty().then_some(()).ok_or(errors)
+}
+
+fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {
     (!matches!(target, "ios" | "web")).then(|| contract_lower::LowerError {
         id: "lower-reorder-collection",
         message: format!("`{target}` cannot reorder a grouped section. Remove `reorderdrop` and `reorderFor` or target iOS or web."),
@@ -47,18 +111,64 @@ pub(crate) fn section_reorder_error(target: &str, span: Span) -> Option<CompileE
     }.into())
 }
 
+fn image_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
+    if matches!(target, "ios" | "macos") {
+        return Vec::new();
+    }
+    cache_only_images(plan).map(|node| {
+        let at = map.and_then(|m| m.named_binding_source(node, "loading"));
+        let mut error = CompileError::from(contract_lower::LowerError {
+            id: "lower-attr-value",
+            message: format!(
+                r#"`{target}` cannot read an image with `loading="only-if-cached"`. Target iOS or macOS, or omit `loading` to allow a download."#
+            ),
+            span: at.map_or_else(Span::default, |(_, span)| span),
+        });
+        error.file = at.map(|(file, _)| file.into());
+        error
+    }).collect()
+}
+
 impl SourceMap {
+    pub(crate) fn alert_default_error(target: &str, span: Span) -> CompileError {
+        contract_lower::LowerError {
+            id: "lower-attr-value",
+            span,
+            message: format!(
+                r#"`{target}` does not support `-exact-return-presses="default"`. Remove it or use an explicit confirmation control."#
+            ),
+        }.into()
+    }
+
+    /// Reads in the actions that survived publication pruning.
+    pub fn event_fields(&self) -> &contract_lower::EventFields {
+        &self.sites.event_fields
+    }
+
     /// Name each authored construct that `target` cannot run.
     pub(crate) fn check_host_support(
         &self,
         target: &str,
         plan: &Plan,
     ) -> Result<(), Vec<CompileError>> {
-        let sites = self.unpruned().map_or(&self.sites, |(_, map)| &map.sites);
-        let mut errors = Vec::new();
+        let (full, map) = self.unpruned().map_or((plan, self), |(p, m)| (p, m));
+        let sites = &map.sites;
+        let mut errors = image_refusals(full, target, Some(map));
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
+        if let Some(span) = sites
+            .alert_default
+            .filter(|_| !matches!(target, "ios" | "macos"))
+        {
+            errors.push(Self::alert_default_error(target, span));
+        }
+        if let Some(error) = sites
+            .form_width
+            .and_then(|span| crate::module_targets::form_width_refusal(target, span))
+        {
+            errors.push(error);
+        }
         let split = sites.split_read;
         if let Some(span) = split.filter(|_| !crate::module_targets::can_read_split(target)) {
             errors.push(refusal(
@@ -144,10 +254,32 @@ impl SourceMap {
                 ),
             ));
         }
-        if let Some(span) = sites.mouse_detail.filter(|_| target != "macos") {
+        if target != "macos" {
+            for &span in &sites.alert_checkboxes {
+                errors.push(alert_checkbox_refusal(target, span));
+            }
+        }
+        let detail = sites.event_fields.get("MouseEvent.detail");
+        if let Some(read) = detail.filter(|_| matches!(target, "ios" | "android")) {
+            let plan = self.unpruned().map_or(plan, |(plan, _)| plan);
+            if let Some((node, kind)) = press_detail::unsupported(plan, &read.actions, target) {
+                errors.push(refusal(
+                    "mouse-detail-target", sites.nodes[node].span,
+                    format!("On `{target}` a native {kind} supplies no pointer count for `press`. Omit `MouseEvent.detail` here or use an ordinary button in the page."),
+                ));
+            }
+        }
+        let counts = matches!(target, "macos" | "ios" | "android");
+        if let Some(read) = detail.filter(|_| !counts) {
             errors.push(refusal(
-                "mouse-detail-target", span,
-                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web or macOS."),
+                "mouse-detail-target", read.first,
+                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web, macOS, iOS or Android."),
+            ));
+        }
+        if let Some(read) = sites.event_fields.get("FocusEvent.within") {
+            errors.push(refusal(
+                "focus-within-target", read.first,
+                format!("`{target}` does not report the other focused element. Comparing whole events also reads `FocusEvent.within`. Use the ID fields or target web."),
             ));
         }
         if let Some(span) = sites.section_reorder {

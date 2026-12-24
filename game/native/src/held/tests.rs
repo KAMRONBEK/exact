@@ -245,3 +245,99 @@ fn frame_metrics_reports_luma_percentiles_clipping_and_halves() {
     let mb = frame_metrics(&blue_only, 1, 1);
     assert!(mg.mean_luma > 180.0 && mb.mean_luma < 25.0);
 }
+
+#[test]
+fn gpu_timings_need_a_held_report_and_preserve_required_capabilities() {
+    use exact_gpu_device::Capabilities as Caps;
+    let parse = |s: &str| Command::parse(s.split_whitespace().map(String::from));
+    assert!(
+        parse("--held --report shot.json --gpu-timings")
+            .unwrap()
+            .gpu_timings
+    );
+    for bad in [
+        "--gpu-timings",
+        "--held --gpu-timings",
+        "--held --window --report shot.json --gpu-timings",
+    ] {
+        assert!(parse(bad).is_err());
+    }
+    for timed in [false, true] {
+        let attempts = std::cell::Cell::new(0);
+        let required = Caps::BASE_INSTANCE;
+        let granted = crate::display::optional_timestamps(timed, required, |caps| {
+            attempts.set(attempts.get() + 1);
+            assert!(caps.contains(required));
+            if caps.contains(Caps::TIMESTAMP_QUERIES) {
+                Err("no counters".into())
+            } else {
+                Ok(caps)
+            }
+        })
+        .unwrap();
+        assert_eq!(granted, required);
+        assert_eq!(attempts.get(), 1 + usize::from(timed));
+    }
+}
+
+#[test]
+fn delayed_pass_times_keep_the_original_schedule_when_the_next_frame_changes() {
+    use super::{FrameTimes, Measurement::Nanos, PassTimes};
+    use exact_gpu_device::{Reply, ReplyBody, SubmissionId};
+
+    let mut frames = Vec::new();
+    let mut show = |submission, names: Vec<&'static str>, mut replies: Vec<Reply>| {
+        let batch = PassTimes {
+            generation: 1,
+            submission,
+            supported: true,
+            replies: replies.drain(..),
+        };
+        FrameTimes::shown(
+            &mut frames,
+            names.into_iter().map(Into::into).collect(),
+            Some(batch),
+        );
+    };
+    show(
+        3,
+        vec!["post.depth", "sun.0", "sun.1", "post.scene", "post"],
+        vec![],
+    );
+    let sample = |id, pass, ns| Reply {
+        generation: 1,
+        submission: SubmissionId(id),
+        body: ReplyBody::PassTime {
+            pass,
+            nanos: Some(ns),
+        },
+    };
+    show(
+        5,
+        vec!["post.scene"],
+        vec![
+            sample(3, 4, 40),
+            sample(5, 0, 50),
+            sample(4, 0, 99),
+            sample(3, 2, 20),
+            sample(3, 1, 10),
+            sample(3, 3, 30),
+            sample(3, 0, 5),
+        ],
+    );
+    assert_eq!(
+        frames[0]
+            .passes
+            .iter()
+            .map(|(name, value)| (name.as_ref(), *value))
+            .collect::<Vec<_>>(),
+        [
+            ("post.depth", Nanos(5)),
+            ("sun.0", Nanos(10)),
+            ("sun.1", Nanos(20)),
+            ("post.scene", Nanos(30)),
+            ("post", Nanos(40)),
+        ]
+    );
+    assert_eq!(frames[1].passes[0].1, Nanos(50));
+}

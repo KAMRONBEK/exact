@@ -196,15 +196,13 @@ pub(super) fn route_name_guard(plan: &Plan, code: Code, split: bool) -> Option<b
             Opcode::LoadSlot if i.args[0] == router => reads_router = true,
             Opcode::BindLocal => short_circuit = true,
             Opcode::Field if i.args[0] == 1 => {}
-            Opcode::Call if i.args[0] == Stdlib::Top as u64 => {}
+            Opcode::Call => match Stdlib::from_wire(i.args[0] as u8) {
+                Some(Stdlib::Top | Stdlib::StartsWith | Stdlib::EndsWith) => {}
+                Some(Stdlib::Slice) if split => {}
+                _ => return None,
+            },
             Opcode::LoadDerive if !split || plan.derives[i.args[0] as usize].owner.is_none() => {}
             Opcode::LoadSlot | Opcode::Number | Opcode::Neg if split => {}
-            Opcode::Call
-                if split
-                    && matches!(
-                        Stdlib::from_wire(i.args[0] as u8),
-                        Some(Stdlib::Slice | Stdlib::StartsWith | Stdlib::EndsWith)
-                    ) => {}
             Opcode::Str
             | Opcode::Bool
             | Opcode::Eq

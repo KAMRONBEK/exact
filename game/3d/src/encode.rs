@@ -85,7 +85,7 @@ pub(crate) fn encode(m: &Material) -> [u8; PAYLOAD] {
         m.roughness,
         cutoff,
         !m.receives as u32 as f32,
-        0.0,
+        m.surface_tag,
     ]);
     slots[24..32].copy_from_slice(&[
         m.grid[0],

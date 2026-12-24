@@ -523,8 +523,12 @@ impl Engine {
 
     /// Toggle session-scoped stillness for scrub frames (LLP 1121, LLP 1214.001 D1).
     /// While `still` is `true`, observed changes jump directly to their target and
-    /// stop any running curve on that property; animations play on.
+    /// stop any running curve on that property. Gesture returns finish immediately.
+    /// Held input and keyframe animations continue.
     pub fn set_still(&mut self, still: bool) {
+        if still && !self.still {
+            self.finish_returns();
+        }
         self.still = still;
     }
 

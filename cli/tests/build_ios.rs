@@ -105,6 +105,34 @@ fn dev_ios_once_preserves_the_simulator_selection_hint() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn dev_ios_selects_a_simulator_for_the_meter_provider() {
+    let dir = dev_ios_fixture();
+    let app = dir.path();
+    let created = Command::new(exact_bin())
+        .current_dir(app)
+        .args(["module", "new", "meter"])
+        .output()
+        .unwrap();
+    assert!(created.status.success(), "{created:?}");
+    let guide = include_str!("../../modules/AUTHORING.md");
+    let start = guide.find("use read from \"local/meter\"").unwrap();
+    let (source, _) = guide[start..].split_once("```").unwrap();
+    fs::write(app.join("app.contract"), source).unwrap();
+    for once in [false, true] {
+        let mut command = dev_ios(app, "missing");
+        if once {
+            command.arg("--once");
+        }
+        let output = command.args(["--port", "0"]).output().unwrap();
+        let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(3), "{result}");
+        let message = result["findings"][0]["message"].as_str().unwrap();
+        assert!(message.contains("simulator matches `missing`"), "{message}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn dev_ios_identifies_both_web_build_results() {
     let dir = dev_ios_fixture();
     let app = dir.path();
@@ -521,7 +549,10 @@ fn clipboard_app() -> TempDir {
     fs::write(app.path().join("app.json"), settings.to_string()).unwrap();
     fs::write(
         app.path().join("app.contract"),
-        r#"component App:
+        r#"routes nav:
+  home "/"
+  open "/open" ?source: string = ""
+component App:
   action copy:
     copyText("Diary")
   view:
@@ -1258,6 +1289,9 @@ fn seeded_catalogue_and_stamper_agree_on_every_template_row() {
 
 #[path = "build_ios/data_actor.rs"]
 mod data_actor;
+
+#[path = "build_ios/protocol.rs"]
+mod protocol;
 
 fn frame_health_app(dir: &Path, mode: &str) {
     fs::write(

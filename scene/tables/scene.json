@@ -1,5 +1,5 @@
 {
-  "version": 312,
+  "version": 321,
   "paint_styles": [
     "BackgroundColor",
     "BorderWidthTop",
@@ -1583,8 +1583,9 @@
           "u32",
           [
             0,
-            1
-          ]
+            2
+          ],
+          "Zero for a label, one for a selectable paragraph, two when its AppKit contextmenu handler also cancels the system text menu."
         ]
       ],
       "presented": true,
@@ -1794,8 +1795,8 @@
         [
           "grouped_edges",
           "u32",
-          [0, 255],
-          "LLP 1263.004. Bit 0 requests a grouped row separator. Bits 1 and 2 reserve the top and bottom edges for the author. Bit 3 requests the native list size on an image. Bit 4 marks a generated swipe to delete. Bits 5 and 6 select the UIKit grouped ground and card fill. Bit 7 selects the system separator at the card edges."
+          [0, 4294967295],
+          "LLP 1263.004. Bit 0 requests a grouped row separator. Bits 1 and 2 reserve the top and bottom edges for the author. Bit 3 requests the native list size on an image. Bit 4 marks a generated swipe to delete. Bits 5 and 6 select the UIKit grouped ground and card fill. Bit 7 selects the system separator at the card edges. Bit 8 selects authored swipe groups. Bits 9 and 10 permit a full swipe on the leading and trailing edges. Bits 11 through 31 count the leading buttons."
         ]
       ],
       "key": [
@@ -2200,9 +2201,9 @@
           "u32",
           [
             0,
-            2
+            3
           ],
-          "0 URL, 1 bundled asset, 2 resolved symbol (Apple SF name or portable role/icon token for path-drawing hosts)"
+          "0 URL, 1 bundled asset, 2 resolved symbol (Apple SF name or portable role/icon token for path-drawing hosts), 3 cache-only URL"
         ],
         [
           "source",
@@ -2582,6 +2583,15 @@
             0,
             2
           ]
+        ],
+        [
+          "preferred",
+          "u32",
+          [
+            0,
+            1
+          ],
+          "Return activates this alert button when enabled, independently of style"
         ]
       ]
     },
@@ -3639,7 +3649,7 @@
           "u32",
           [
             0,
-            2
+            3
           ]
         ],
         [
@@ -4289,7 +4299,7 @@
         "android": "Nothing"
       },
       "rules": {
-        "flags": "bit 0 has_enter, bit 1 has_exit; wire is base64-encoded EXKA v1 enter+exit keyframe payload"
+        "flags": "bit 0 has_enter, bit 1 has_exit. Base64 EXKA carries keyframes in v1 and adds a timeline in v2."
       }
     },
     {
@@ -4956,6 +4966,17 @@
       }
     },
     {
+      "name": "FieldDecorations",
+      "rows": "field_decorations",
+      "feature": "field_decorations",
+      "presented": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["wire", "str", "Base64 little-endian FieldSpan records in paint order (LLP 1114.007)."]
+      ]
+    },
+    {
       "name": "ColourRoles",
       "rows": "colour_roles",
       "sparse_extension": true,
@@ -5540,6 +5561,19 @@
       ]
     },
     {
+      "name": "FieldSpan",
+      "feature": "field_decorations",
+      "fields": [
+        ["start", "u32", "Inclusive UTF-16 offset."],
+        ["end", "u32", "Exclusive UTF-16 offset."],
+        ["flags", "u32", "Presence of foreground, background and line in bits 0 to 2. TextDecorationLine starts at bit 3."],
+        ["light", "u32"],
+        ["dark", "u32"],
+        ["background_light", "u32"],
+        ["background_dark", "u32"]
+      ]
+    },
+    {
       "name": "MarkdownRun",
       "standalone": "markdown_labels",
       "feature": "native",
@@ -5739,9 +5773,10 @@
   "hatches_version_bit": 131072,
   "shortcuts_version_bit": 262144,
   "advisory_version_bit": 524288,
+  "field_decorations_version_bit": 2097152,
   "markdown_labels_version_bit": 1048576,
-  "native_version": 317,
-  "admission_version": 318,
+  "native_version": 322,
+  "admission_version": 323,
   "field_traits": {
     "content": [
       [
@@ -6254,6 +6289,8 @@
   },
   "alert_sources": [
     "https://developer.apple.com/documentation/uikit/uialertcontroller",
+    "https://developer.apple.com/documentation/uikit/uialertcontroller/preferredaction",
+    "https://developer.apple.com/documentation/appkit/nswindow/defaultbuttoncell",
     "https://developer.apple.com/documentation/uikit/uialertaction/style-swift.enum",
     "https://developer.apple.com/documentation/uikit/uisheetpresentationcontroller"
   ],
@@ -6266,6 +6303,12 @@
     "inherit",
     "auto",
     "rgba"
+  ],
+  "scope_carets": [
+    "inherit",
+    "auto",
+    "rgba",
+    "role"
   ],
   "native_style_groups": {
     "accent_color": "colour_scope",
@@ -6295,6 +6338,11 @@
     "press_opacity_to": "press_feedback",
     "press_scale": "press_feedback",
     "press_background_color": "press_feedback",
+    "timeline_scope": "keyframe_anim",
+    "scroll_timeline_name": "keyframe_anim",
+    "scroll_timeline_axis": "keyframe_anim",
+    "animation_timeline": "keyframe_anim",
+    "animation_range": "keyframe_anim",
     "animation": "keyframe_anim",
     "exit_animation": "keyframe_anim"
   },
@@ -6416,8 +6464,8 @@
   },
   "vector_version": 307,
   "typography_vector_version": 308,
-  "native_vector_version": 319,
-  "admission_vector_version": 320,
+  "native_vector_version": 324,
+  "admission_vector_version": 325,
   "vector_kinds": [
     {
       "name": "Svg",

@@ -374,7 +374,7 @@ pub(crate) fn held(a: &Value, b: &Value) -> bool {
     a == b || exact_core_eval::equivalent(a, b)
 }
 
-pub(crate) const REGION_ROWS: u32 = UNREAD_ROWS | GUARD_CALLS | COMPONENTS | HIDDEN_TEXT;
+pub(crate) const REGION_ROWS: u32 = UNREAD_ROWS | GUARD_CALLS | COMPONENTS | HIDDEN_TEXT | TIMERS;
 
 pub(super) const fn tree<const INLINE: bool, const ROWS: u32>() -> &'static regions::RegionTree {
     const {

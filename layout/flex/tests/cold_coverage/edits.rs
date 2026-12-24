@@ -581,6 +581,44 @@ fn an_item_held_at_its_size_by_its_minimum_follows_its_content_after_an_edit() {
     }
 }
 
+/// Content that reaches its item's minimum makes the item take part in the shrinking, and content
+/// that falls under it takes the item out. The item keeps its size, and its neighbour does not.
+#[test]
+fn an_edit_that_reaches_an_items_minimum_moves_its_neighbours() {
+    use super::widths::{column, row, text};
+    let content = |width| row(|s| s.size = [LengthValue::Px(width), LengthValue::Px(9.)]);
+    let build = |width| {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(None, row(|s| s.size[0] = LengthValue::Px(100.)));
+        for (words, shrink) in [(4, 0.4), (1, 1.)] {
+            let item = column(|s| {
+                s.flex_shrink = shrink;
+                s.min_size[0] = LengthValue::Auto;
+            });
+            let item = tree.insert(Some(root), item);
+            text(&mut tree, item, words, |_| {});
+        }
+        let held = column(|s| {
+            s.flex_shrink = 1.;
+            s.min_size[0] = LengthValue::Px(120.);
+        });
+        let held = tree.insert(Some(root), held);
+        let inner = tree.insert(Some(held), column(|_| {}));
+        let edited = tree.insert(Some(inner), content(width));
+        (tree, root, edited)
+    };
+    let fresh = |width| {
+        let (tree, root, _) = build(width);
+        shapes(&turn(tree, root, general_flex_factory, false))
+    };
+    assert_ne!(fresh(80.)[0], fresh(120.)[0]);
+    for (before, after) in [(80., 120.), (120., 80.)] {
+        let (tree, root, edited) = build(before);
+        let layout = relaid(tree, root, &[(edited, content(after))]);
+        assert_eq!(layout, fresh(after), "{before} -> {after}");
+    }
+}
+
 /// Lays out and settles `tree`, gives `leaf` its new style and lays out again: that turn's
 /// result and its charges.
 fn edited(
@@ -713,4 +751,180 @@ fn an_edit_does_not_go_past_a_box_that_may_keep_its_height() {
         let alone = laid_out_alone(keeps, beside, between, 1);
         assert!(alone > 1, "{what}");
     }
+}
+
+/// Before a box is laid out again, the check of the boxes in it goes into those that changed.
+/// The earlier layout of the others is enough, at every level.
+#[test]
+fn an_edit_does_not_look_into_the_items_beside_the_changed_one() {
+    let column = BoxStyle {
+        flex_direction: FlexDirection::Column,
+        size: [LengthValue::Auto; 2],
+        ..container()
+    };
+    let (mut tree, root) = flat(column.clone(), &[]);
+    let list = tree.insert(Some(root), column.clone());
+    let items = [0; 3].map(|_| {
+        let outer = tree.insert(Some(list), column.clone());
+        let inner = tree.insert(Some(outer), column.clone());
+        (inner, tree.insert(Some(inner), item(20.)))
+    });
+    let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+    exact_layout_flex::register_flex(&mut registry);
+    registry.register_measured_leaves();
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+    flush(&mut job, root, true);
+    // The resize has the fast path record every box, which the edit then lays out one by one.
+    let mut resized = column.clone();
+    resized.size[0] = LengthValue::Px(110.);
+    for (node, style) in [(root, resized), (items[1].1, item(30.))] {
+        job.begin_txn();
+        job.txn_set_style(node, style);
+        flush(&mut job, root, true);
+    }
+    let gen = job.tree().natural_gen().unwrap();
+    // The mark a check leaves on a container it went into.
+    let looked = items.map(|(inner, _)| job.arena().natural_flag(inner, gen, 3).is_some());
+    assert_eq!(looked, [false, true, false]);
+}
+
+/// The rows a column saved answer only at the width they were laid out at.
+#[test]
+fn a_column_with_saved_rows_is_resized_on_the_fast_path() {
+    fn below_root(node: NodeKey, q: &QuestionKind) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
+        if node.index == 0 {
+            flex_factory(node, q)
+        } else {
+            counted(node, q)
+        }
+    }
+    let wide = |width| BoxStyle {
+        size: [width, LengthValue::Auto],
+        ..column()
+    };
+    // The fast path refuses a box with a ratio and content, and asks nothing for it.
+    let root_style = |width| BoxStyle {
+        aspect_ratio: Some(AspectRatio::new(4., 1.)),
+        ..wide(LengthValue::Px(width))
+    };
+    let (mut tree, root) = flat(root_style(300.), &[]);
+    let list = tree.insert(Some(root), wide(LengthValue::Auto));
+    let row = [(); 3].map(|()| tree.insert(Some(list), sized(20.)))[2];
+    let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+    registry.flex = below_root;
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+    job.begin_txn();
+    flush(&mut job, root, true);
+    for width in [250., 200.] {
+        job.begin_txn();
+        STEPS.with(|s| s.set(0));
+        job.txn_set_style(root, root_style(width));
+        flush(&mut job, root, true);
+        let row = job.accepted_fragment(row).unwrap();
+        assert_eq!(job.arena().get(row).size.width, px(width));
+        assert_eq!(STEPS.with(|s| s.get()), 0, "{width}");
+    }
+}
+
+/// The layout that a box saved its rows for is gone once its container lays it out anew.
+#[test]
+fn saved_rows_whose_layout_is_replaced_are_not_read() {
+    let wide = |display, position, width| BoxStyle {
+        display,
+        position,
+        size: [LengthValue::Px(width), LengthValue::Auto],
+        ..Default::default()
+    };
+    let positioned = |display| BoxStyle {
+        display,
+        position: Position::Absolute,
+        ..column()
+    };
+    let saved = BoxStyle {
+        size: [LengthValue::Auto; 2],
+        inset: [
+            LengthValue::Auto,
+            LengthValue::Px(0.),
+            LengthValue::Auto,
+            LengthValue::Px(10.),
+        ],
+        ..positioned(Display::Flex)
+    };
+    let shown = BoxStyle {
+        size: [LengthValue::Auto; 2],
+        max_size: [LengthValue::Px(120.), LengthValue::Auto],
+        ..positioned(Display::Block)
+    };
+    let hidden = positioned(Display::None);
+    let (mut tree, root) = flat(wide(Display::Block, Position::Static, 300.), &[saved]);
+    let late = tree.insert(Some(root), hidden.clone());
+    tree.insert(Some(late), hidden.clone());
+    let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+    registry.flex = flex_factory;
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+    for (node, style) in [
+        (late, hidden),
+        (root, wide(Display::Flex, Position::Relative, 300.)),
+        (late, shown),
+        (root, wide(Display::Flex, Position::Relative, 200.)),
+    ] {
+        job.begin_txn();
+        job.txn_set_style(node, style);
+        let slices = LayoutCheckpoints::default();
+        let solver = job.tree().style(root).display.child_solver();
+        let roots = [(root, ConstraintSpace::default(), solver)];
+        let mut task = job.txn_revalidate_roots(&roots, &slices);
+        slices
+            .run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+            .unwrap();
+        drop(task);
+        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+    }
+    let root = job.accepted_fragment(root).unwrap();
+    assert_eq!(job.arena().get(root).size.width, px(200.));
+}
+
+/// An edit inside a box that keeps its size leaves the layouts above it as they were. The first
+/// resize after it replaces them, and the next ones reuse what the last one laid out.
+#[test]
+fn an_edit_makes_no_resize_after_the_next_dearer() {
+    let wide = |width| BoxStyle {
+        size: [LengthValue::Px(width), LengthValue::Auto],
+        flex_shrink: 0.,
+        ..column()
+    };
+    let asked = |edited: bool| {
+        let (mut tree, root) = flat(wide(500.), &[]);
+        let list = tree.insert(Some(root), wide(300.));
+        // Their earlier layouts together are more than a question brings up to date.
+        let edits = [(); 40].map(|()| {
+            let column = tree.insert(Some(list), wide(100.));
+            let row = [(); 14].map(|()| tree.insert(Some(column), sized(20.)))[7];
+            tree.insert(Some(row), sized(5.))
+        });
+        let mut registry =
+            SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+        registry.flex = flex_factory;
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+        let mut turn = |node, style| {
+            job.begin_txn();
+            job.txn_set_style(node, style);
+            let slices = LayoutCheckpoints::default();
+            let roots = [(root, ConstraintSpace::default(), Solver::Flex)];
+            let mut task = job.txn_revalidate_roots(&roots, &slices);
+            let done = slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX));
+            drop(task);
+            while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+            done.unwrap().child_questions
+        };
+        turn(root, wide(490.));
+        turn(root, wide(480.));
+        for node in edits.into_iter().filter(|_| edited) {
+            turn(node, sized(6.));
+        }
+        [470., 460., 470., 450.].map(|width| turn(root, wide(width)))
+    };
+    let (edited, plain) = (asked(true), asked(false));
+    assert!(edited[0] >= 40, "{plain:?} {edited:?}");
+    assert_eq!(edited[1..], plain[1..]);
 }

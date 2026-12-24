@@ -884,6 +884,19 @@ fn shared_labels_cannot_overlap_a_light_dom_mount_prefix() {
     }
 }
 
+/// The document prints the first rows of a virtual list. The rest take their ids when they mount.
+#[test]
+fn a_row_of_a_virtual_list_cannot_take_a_component_label() {
+    let rows = |last: &str| {
+        let keys: String = (0..60).map(|i| format!("\"{i}\", ")).collect();
+        let list = format!("      list virtualized=true height=200 estimated-item-height=20:\n        for k in [{keys}\"{last}\"] key=k:\n          text \"Row\" height=20 id=`${{k}}-label`\n");
+        entries(&list, FIELD)
+    };
+    refused(&rows("a"), "declared more than once");
+    let (_temp, request) = fixture(&rows("z"));
+    prepare(&request).unwrap();
+}
+
 #[test]
 fn a_changing_key_cannot_take_a_component_label() {
     let source = form(
