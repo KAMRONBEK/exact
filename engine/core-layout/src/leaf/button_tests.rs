@@ -20,7 +20,7 @@ fn the_receipt_replaces_both_allowances_before_constraints() {
             other => panic!("unexpected offer {other:?}"),
         }
     });
-    let leaf = ButtonLeaf::new([1, 1], metrics, "i".into(), None);
+    let leaf = ButtonLeaf::new([1, 1], metrics, "i".into(), None, None);
     let initial = leaf.measure([None; 2]).unwrap();
     assert_eq!(initial.size, [pt(10), pt(9)]);
     assert_eq!(initial.baseline, Some(pt(7)));
@@ -63,7 +63,7 @@ fn a_warm_face_reuses_only_an_identical_configuration_caption_symbol_and_offer()
     .enumerate()
     {
         for _ in 0..2 {
-            let leaf = ButtonLeaf::new(configuration, metrics.clone(), title.into(), symbol);
+            let leaf = ButtonLeaf::new(configuration, metrics.clone(), title.into(), None, symbol);
             assert_eq!(
                 leaf.measure([None; 2]).unwrap().size,
                 [pt(expected), pt(10)]
@@ -77,7 +77,7 @@ fn a_warm_face_reuses_only_an_identical_configuration_caption_symbol_and_offer()
 fn a_pass_pins_its_generation_and_an_invalid_face_never_falls_back() {
     let old = ButtonMetrics::new(1, |_| [12., 11., 8.]);
     let retained = Rc::downgrade(&old);
-    let face = |metrics| ButtonLeaf::new([9, 2], metrics, "OK".into(), None);
+    let face = |metrics| ButtonLeaf::new([9, 2], metrics, "OK".into(), None, None);
     let previous = face(old);
     let latest = face(ButtonMetrics::new(2, |_| [19., 17., 11.]));
     assert_eq!(latest.measure([None; 2]).unwrap().size, [pt(19), pt(17)]);

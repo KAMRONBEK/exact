@@ -6,7 +6,7 @@
 
 use contract_syntax::fmt::semantic_eq;
 use contract_syntax::fmt_slate::format_slate;
-use contract_syntax::{parse_source_partial_raw, SyntaxError};
+use contract_syntax::parse_source_partial_raw;
 use std::path::{Path, PathBuf};
 
 fn root() -> PathBuf {
@@ -154,6 +154,47 @@ component App:
     }
 }
 
+/// Every file converts to Slate that converts to itself, or does not parse to begin with.
+fn converts(name: &str, files: &[PathBuf]) {
+    let mut converted = 0usize;
+    let mut skipped_refused = 0usize;
+    let mut failures = Vec::new();
+    for path in files {
+        let src = std::fs::read_to_string(path).unwrap();
+        let slate = match format_slate(&src) {
+            Ok(slate) => slate,
+            Err(_) if parse_source_partial_raw(&src, 0).is_err() => {
+                skipped_refused += 1;
+                continue;
+            }
+            Err(e) => {
+                failures.push(format!("{}: {e}", path.display()));
+                continue;
+            }
+        };
+        // A file that is Slate already has just converted to itself.
+        if slate == src {
+            converted += 1;
+            continue;
+        }
+        match format_slate(&slate) {
+            Ok(again) if again == slate => converted += 1,
+            Ok(_) => failures.push(format!("{}: not idempotent", path.display())),
+            Err(e) => failures.push(format!("{}: second pass failed: {e}", path.display())),
+        }
+    }
+    println!(
+        "{name}: {converted} converted + idempotent, {skipped_refused} intentionally syntax-invalid, {} failures",
+        failures.len()
+    );
+    assert!(
+        failures.is_empty(),
+        "Slate conversion failures in {name} ({}):\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
 #[test]
 fn llp1248_slate_converts_all_apps_with_ast_equivalence() {
     let mut files = Vec::new();
@@ -163,35 +204,7 @@ fn llp1248_slate_converts_all_apps_with_ast_equivalence() {
         "expected >= 100 app contract files, found {}",
         files.len()
     );
-
-    let mut converted = 0usize;
-    let mut skipped_refused = 0usize;
-    let mut failures = Vec::new();
-    for path in &files {
-        let src = std::fs::read_to_string(path).unwrap();
-        if parse_source_partial_raw(&src, 0).is_err() {
-            skipped_refused += 1;
-            continue;
-        }
-        match format_slate(&src) {
-            Ok(slate) => match format_slate(&slate) {
-                Ok(again) if again == slate => converted += 1,
-                Ok(_) => failures.push(format!("{}: not idempotent", path.display())),
-                Err(e) => failures.push(format!("{}: second pass failed: {e}", path.display())),
-            },
-            Err(e) => failures.push(format!("{}: {e}", path.display())),
-        }
-    }
-    println!(
-        "apps/: {converted} converted + idempotent, {skipped_refused} intentionally syntax-invalid, {} failures",
-        failures.len()
-    );
-    assert!(
-        failures.is_empty(),
-        "Slate conversion failures in apps/ ({}):\n{}",
-        failures.len(),
-        failures.join("\n")
-    );
+    converts("apps/", &files);
 }
 
 #[test]
@@ -203,35 +216,7 @@ fn llp1248_slate_converts_all_semantics_corpus_with_ast_equivalence() {
         "expected >= 300 semantics corpus files, found {}",
         files.len()
     );
-
-    let mut converted = 0usize;
-    let mut skipped_refused = 0usize;
-    let mut failures = Vec::new();
-    for path in &files {
-        let src = std::fs::read_to_string(path).unwrap();
-        if parse_source_partial_raw(&src, 0).is_err() {
-            skipped_refused += 1;
-            continue;
-        }
-        match format_slate(&src) {
-            Ok(slate) => match format_slate(&slate) {
-                Ok(again) if again == slate => converted += 1,
-                Ok(_) => failures.push(format!("{}: not idempotent", path.display())),
-                Err(e) => failures.push(format!("{}: second pass failed: {e}", path.display())),
-            },
-            Err(e) => failures.push(format!("{}: {e}", path.display())),
-        }
-    }
-    println!(
-        "semantics/corpus/: {converted} converted + idempotent, {skipped_refused} intentionally syntax-invalid, {} failures",
-        failures.len()
-    );
-    assert!(
-        failures.is_empty(),
-        "Slate conversion failures in semantics/corpus/ ({}):\n{}",
-        failures.len(),
-        failures.join("\n")
-    );
+    converts("semantics/corpus/", &files);
 }
 
 #[test]
@@ -258,37 +243,7 @@ fn llp1248_slate_converts_all_remaining_contract_files_in_repo() {
     ] {
         collect_contract_files(&root().join(dir), &mut files);
     }
-
-    let mut converted = 0usize;
-    let mut skipped_refused = 0usize;
-    let mut failures = Vec::new();
-    for path in &files {
-        let src = std::fs::read_to_string(path).unwrap();
-        let before: Result<_, SyntaxError> =
-            parse_source_partial_raw(&src, 0).map_err(|mut p| p.errors.swap_remove(0));
-        if before.is_err() {
-            skipped_refused += 1;
-            continue;
-        }
-        match format_slate(&src) {
-            Ok(slate) => match format_slate(&slate) {
-                Ok(again) if again == slate => converted += 1,
-                Ok(_) => failures.push(format!("{}: not idempotent", path.display())),
-                Err(e) => failures.push(format!("{}: second pass failed: {e}", path.display())),
-            },
-            Err(e) => failures.push(format!("{}: {e}", path.display())),
-        }
-    }
-    println!(
-        "other dirs: {converted} converted + idempotent, {skipped_refused} intentionally syntax-invalid, {} failures",
-        failures.len()
-    );
-    assert!(
-        failures.is_empty(),
-        "Slate conversion failures in repo fixtures ({}):\n{}",
-        failures.len(),
-        failures.join("\n")
-    );
+    converts("other dirs", &files);
 }
 
 #[test]

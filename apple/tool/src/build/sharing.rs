@@ -83,6 +83,7 @@ pub(super) fn select(
         modal_blur: !limited && field_drain && (reloadable || modal_blur(plan)),
         editor_sources,
         share,
+        share_html: captured || exact_core_plan::share_html_required(plan),
         open_url,
         seek: exact_core_plan::any_command(plan, |name, _| name == "fastSeek"),
         ..Default::default()
@@ -153,6 +154,7 @@ pub(super) struct Commands {
     pub field: bool,
     pub editor_sources: Vec<&'static str>,
     pub share: bool,
+    pub share_html: bool,
     pub reveal: bool,
     pub scheme: bool,
     pub open_url: bool,
@@ -209,6 +211,9 @@ pub(super) fn emit(
     if commands.share {
         sources.push(crate::root().join("apple/swift/ShareRequest.swift"));
         sources.push(crate::root().join("apple/swift/Share.swift"));
+        sources.swift(commands.share_html, "excerpt/Excerpt");
+        sources.swift(commands.share_html, "excerpt/Sheet");
+        sources.swift(!commands.share_html, "excerpt/Plain");
     }
     sources.swift(commands.reveal, "swift/Reveal");
 }

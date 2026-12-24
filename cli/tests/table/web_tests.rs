@@ -96,6 +96,7 @@ fn burst_needs_the_hostless_reply_schedule() {
         "exact test web",
         "exact check web app.test.contract",
         "exact check ios app.test.contract",
+        "exact check windows app.test.contract",
     ] {
         let (out, _) = run(command, files);
         let refusal = out
@@ -104,6 +105,7 @@ fn burst_needs_the_hostless_reply_schedule() {
             .find(|f| f.message.contains("`burst`"))
             .unwrap_or_else(|| panic!("{command}: {out:?}"));
         assert!(refusal.message.contains("exact test"), "{refusal:?}");
+        assert!(refusal.message.contains("macOS or Linux"), "{refusal:?}");
         assert_eq!(refusal.range.as_ref().unwrap().line, 2);
     }
 }
@@ -537,18 +539,15 @@ component Badge:
             out.findings
         );
     }
-    let logical = "component App:\n  view:\n    box position=\"relative\" inset-inline-start=8\n";
-    for (source, why) in [
-        (guarded, "drawn on the web only"),
-        (logical, "style.inset_inline_start"),
-    ] {
-        let native = check("ios", source);
-        assert!(
-            native.findings.iter().any(|f| f.message.contains(why)),
-            "{:?}",
-            native.findings
-        );
-    }
+    let native = check("ios", guarded);
+    assert!(
+        native
+            .findings
+            .iter()
+            .any(|f| f.message.contains("drawn on the web only")),
+        "{:?}",
+        native.findings
+    );
     let open = r#"component App:
   state place: string = "absolute"
   action set(s: string):

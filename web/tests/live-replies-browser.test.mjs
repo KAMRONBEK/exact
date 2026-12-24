@@ -604,7 +604,9 @@ routes nav:
   tab home "/":
     item "/item/:id"
 
+type Page = { canSharePictures: bool }
 component App:
+  resource page = exactPage() as shape Page
   state editing = ${!styled}
   action openEditor:
     editing = true
@@ -630,6 +632,11 @@ component App:
     openURL(body)
   action sendLink:
     share(title="Draft", url=body)
+  action sendQuote:
+    if page.canSharePictures:
+      share(files=["#quote"])
+    else:
+      share(title="Quote", text="日本", html="<b>日本</b>")
   action up:
     format("draft", "moveBlockUp")
   action down:
@@ -664,6 +671,7 @@ component App:
       button "Change selection" press=stale
       button "Open" press=follow
       button "Share" press=sendLink
+      button "Quote" id="quote" press=sendQuote
       for name in ["reader"] key=name:
         text body testId=name markup="markdown" selectionchange=pick data-markdown-links="true" data-markdown-tables="true" data-markdown-source-selection=(body == "**drag**!" ? "true" : "false") user-select="text"
       for entry in stack(nav) key=entry.id:
@@ -932,6 +940,8 @@ component LinkTool:
       ['https://editor.example/item/1','_blank','noopener,noreferrer'],
       {title:'Draft',url:'https://editor.example/item/1'}
     ]);
+    await page.getByRole('button',{name:'Quote',exact:true}).click();
+    expect(await page.evaluate(()=>targets.at(-1))).toEqual({title:'Quote',text:'日本'});
     await field.fill('Reference');
     await field.press('ControlOrMeta+a');
     const apply=page.getByRole('button',{name:'Apply link'});

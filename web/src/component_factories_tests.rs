@@ -537,3 +537,154 @@ component Field:
 
 const CALLS: &str =
     r#"{"name":"calls","id":"com.example.calls","app":{"id":"com.example.calls","name":"calls"}}"#;
+
+#[test]
+fn seeded_release_badges_share_literals_but_keep_their_own_state() {
+    let calls = "      Badge(title=\"Open the path list\", paths=[\"M0 0L1 1\", \"M2 2L3 3\"])\n"
+        .repeat(12);
+    let source = format!(
+        r#"component App:
+  state status = ""
+  action ready:
+    status = "function turn(body"
+  task load mount:
+    after(10, ready)
+  view:
+    column:
+      text status
+{calls}      for n in [1, 2] key=n:
+        Editor(seed=n)
+
+component Editor(seed: number):
+  state value = seed
+  action add:
+    value = value + 1
+  view:
+    button `${{value}}` press=add
+
+component Badge(title: string, paths: string[]):
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button title press=toggle
+      if open:
+        for path in paths key=path:
+          text path
+"#
+    );
+    let js = extract_scripts(&crate::expr_tests::build(&source).unwrap());
+    assert_eq!(js.matches("..._c0(").count(), 12);
+    assert!(!js.contains("regionCache") && !js.contains("deriveCache"));
+    assert_eq!(js.matches("M0 0L1 1").count(), 1);
+    assert_eq!(js.matches("Open the path list").count(), 1);
+    assert!(!js.contains("){return []}"));
+    let js = js.replacen(
+        "function routeLocal(",
+        "globalThis.probe={turn,routeLocal};function routeLocal(",
+        1,
+    );
+    super::component_dom::run(
+        &js,
+        r#"
+const assert = require('node:assert/strict');
+const {turn,routeLocal} = probe;
+const k='[[0,"1:0"],["u",4],[1,"row:1"]]';
+let reads=0;
+const parse=JSON.parse;
+JSON.parse=(text,...args)=>{if(text===k)reads++;return parse(text,...args)};
+const read=()=>{
+  assert.equal(routeLocal(0,k),routeLocal(0,'[[0,"1:0"]]'));
+  assert.equal(routeLocal(1,k),routeLocal(1,'[[0,"1:0"],["u",4]]'));
+};
+assert.equal(turn(()=>{
+  read();
+  assert.equal(turn(()=>{read();read();throw Error("refuse")}),"CommitRefused");
+  read();
+}),"Accepted");
+assert.equal(reads,2);
+assert.equal(turn(()=>{read();throw Error("refuse")}),"CommitRefused");
+assert.equal(turn(read),"Accepted");
+assert.equal(reads,4);
+JSON.parse=parse;
+buttons(root)[4].onclick(ev());
+const expected = Array(12).fill("Open the path list");
+expected.splice(5,0,"M0 0L1 1","M2 2L3 3");
+expected.push("1","2");
+assert.deepEqual(walk(root),expected);
+advance(10);
+assert.deepEqual(walk(root),["function turn(body",...expected]);
+"#,
+    );
+}
+
+#[test]
+fn literal_arguments_do_not_capture_route_frames() {
+    let source = r#"routes nav:
+  tab home "/"
+  tab away "/away"
+  notfound
+component App:
+  state n = 0
+  action add:
+    n = n + 1
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button `${n}` press=add
+      view:
+        Badge(label="items indices", count=n)
+        Badge(label="Second", count=n)
+      for name, i in ["one", "two"] key=name:
+        text `${name} ${i}`
+component Badge(label: string, count: number):
+  view:
+    text `${label} ${count}`
+"#;
+    let js = extract_scripts(&crate::expr_tests::build(source).unwrap());
+    let row = js
+        .split("function ")
+        .find(|f| f.contains("items indices"))
+        .unwrap();
+    assert!(row.contains("(_,k){") && !row.contains("env.at("), "{row}");
+}
+
+#[test]
+fn a_loop_in_a_slot_keeps_the_callers_row_key() {
+    let source = r#"component App:
+  state names = ["A", "B"]
+  view:
+    column:
+      Frame(label="Start"):
+        Tally(label="Start")
+      for name in names key=name:
+        Frame(label=name):
+          for n in [1, 2] key=n:
+            Tally(label=name)
+
+component Frame(label: string):
+  slot
+  view:
+    column:
+      text label
+      children
+
+component Tally(label: string):
+  state taps = 0
+  action add:
+    taps = taps + 1
+  view:
+    button `${label} ${taps}` press=add
+"#;
+    let js = extract_scripts(&crate::expr_tests::build(source).unwrap());
+    super::component_dom::run(
+        &js,
+        r#"
+const assert = require('node:assert/strict');
+const counts = () => buttons(root).map(b => walk(b).join(''));
+assert.deepEqual(counts(), ['Start 0', 'A 0', 'A 0', 'B 0', 'B 0']);
+buttons(root)[3].onclick(ev());
+assert.deepEqual(counts(), ['Start 0', 'A 0', 'A 0', 'B 1', 'B 0']);
+"#,
+    );
+}

@@ -85,8 +85,8 @@ pub mod mac_store;
 pub use core_product::{
     build_app_core, build_app_core_from, build_app_core_seed, build_core, build_core_seed,
     build_dev_device, build_observed_pair, build_path, build_simulator_app,
-    build_target_core_archive, build_target_dynamic_core_archive, build_tier2, core_archive_recipe,
-    link_wall_clock, select_code, CoreArchivePlan,
+    build_target_core_archive, build_tier2, core_archive_recipe, link_wall_clock, select_code,
+    CoreArchivePlan,
 };
 pub mod dev_host;
 pub(crate) mod images;
@@ -128,6 +128,7 @@ mod session_archive;
 pub(crate) mod widgets;
 use session_archive::SessionArchive;
 pub(crate) mod share_target;
+pub use share_target::check_handler as check_share_handler;
 pub(crate) mod sharing;
 mod swift_flags;
 mod swift_hooks;
@@ -244,6 +245,7 @@ fn build_at(
         origin,
         haptics,
         app_bytecode,
+        share_bytecode,
         standalone_drawers,
     } = admission::admit(
         &mut own,
@@ -416,6 +418,7 @@ fn build_at(
             .enumerate()
             .any(|(i, _)| exact_vector::lower::has_bound_path(&plan, i as u32));
         own.config.date_picker = hooks.date_picker.any();
+        own.config.sizing_titles = exact_core_plan::sizing_titles(&plan);
         let reloadable = is_resident || dynamic_core;
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
         hooks.accessibility = enabled(selection::accessibility);
@@ -484,6 +487,7 @@ fn build_at(
         let commands = sharing::select(&plan, canvas, origin.is_some(), reloadable)
             .map_err(|(_, message)| Failure::check(message))?;
         own.config.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
+        own.config.share_html = commands.share_html;
         hooks.field = commands.field;
         keyboard_host = hooks.field || fold_env || hooks.native_views;
         hooks.padded_fields = hooks.field && enabled(selection::field_insets);
@@ -1245,6 +1249,7 @@ fn build_at(
     publication::add_launch_sources(&mut sources, &out, options, launch_marks, audit_launch)?;
     let result = swift_link::compile_and_link(
         &swift_link::SwiftLinkInputs {
+            share_bytecode: share_bytecode.as_deref(),
             flags,
             shared_host,
             manifest: &manifest,

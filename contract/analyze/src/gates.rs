@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Task and sequence expressions that cannot observe a moving clock.
 pub(super) fn check(expanded: &Expanded, fns: &[FnDecl]) -> Vec<AnalyzeError> {
     let c = &expanded.root;
-    let mut errors = reactive_cycles(c, fns);
+    let mut errors = reactive_cycles(c, &expanded.framed_tasks, fns);
     for t in c.tasks.iter().chain(&expanded.framed_tasks) {
         let delay = (t.kind == TaskKind::After && (t.gate.is_some() || t.key.is_some()))
             .then_some(&t.timer.0);
@@ -146,10 +146,11 @@ fn shown(name: &str) -> String {
 
 /// Both change tasks and page requests depend on the free inputs of every
 /// derive and resource they read. A write back into that set retriggers them.
-fn reactive_cycles(c: &Component, fns: &[FnDecl]) -> Vec<AnalyzeError> {
+fn reactive_cycles(c: &Component, framed: &[Task], fns: &[FnDecl]) -> Vec<AnalyzeError> {
     let tasks: Vec<_> = c
         .tasks
         .iter()
+        .chain(framed)
         .filter(|t| t.kind == TaskKind::Change)
         .collect();
     // Setting one of these cancels its pending send, which asks for its resources again.
@@ -308,7 +309,7 @@ fn reactive_cycles(c: &Component, fns: &[FnDecl]) -> Vec<AnalyzeError> {
     // A task that waits for a resource and cancels a send that refreshes it would run once
     // more when the resource answers. A task that asks for the resource itself is a poll, and
     // one that writes another input of its trigger decides by that whether it runs again.
-    for t in &c.tasks {
+    for t in c.tasks.iter().chain(framed) {
         let once = matches!(t.kind, TaskKind::Change | TaskKind::After);
         let action = c.actions.iter().find(|a| a.name == t.timer.1);
         let Some(action) = action.filter(|_| once) else {

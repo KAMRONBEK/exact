@@ -101,10 +101,15 @@ impl CoreLayoutDriver {
                 &mut custom_caption,
             );
             let face = symbol.and_then(|child| self.intrinsic.get(&child).copied());
+            let mut titles = None;
+            if self.looks_for_titles() {
+                let mut captions = button.captions.iter().flat_map(|c| c.iter());
+                titles = captions.find_map(|id| self.reservations.get(id).cloned());
+            }
             let effective_font =
                 caption_font.unwrap_or_else(|| font_size(LayoutKind::Button, style));
             #[cfg(exact_button_metrics)]
-            let measured = (!custom_caption)
+            let measured = (!custom_caption && !titles.as_deref().is_some_and(leaf::uncaptured))
                 .then(|| leaf::button::configured(style, &self.measurer.borrow()))
                 .flatten();
             #[cfg(not(exact_button_metrics))]
@@ -114,7 +119,13 @@ impl CoreLayoutDriver {
                 let face = symbol
                     .and_then(|id| metrics.symbol_size(&self.nodes.find(&slot_key(id))?.text))
                     .or(face);
-                match leaf::button::ButtonLeaf::try_new(configuration, metrics, joined, face) {
+                match leaf::button::ButtonLeaf::try_new(
+                    configuration,
+                    metrics,
+                    joined,
+                    titles.clone(),
+                    face,
+                ) {
                     Ok(leaf) => {
                         self.install_button_leaf(id, key, Rc::new(leaf));
                         // A new face can change only the cross size of a column child.
@@ -137,7 +148,7 @@ impl CoreLayoutDriver {
             let leaf = leaf::CoreLeaf::with_natural(
                 LayoutKind::Button,
                 DriverText::from_owned(joined),
-                None,
+                titles,
                 effective_font,
                 face,
                 Some(ButtonChrome::for_title(style, symbol_extent)),

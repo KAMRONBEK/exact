@@ -1,5 +1,5 @@
 use crate::compiled_components::{
-    boot, compare, compile_both_source, find_by_test_id, Outcome, PropId,
+    boot, compare, compile_both_source, find_by_test_id, snap_tree, NodeSnap, Outcome, PropId,
 };
 
 #[test]
@@ -120,4 +120,240 @@ fn shared_admission_checks_constant_derives() {
             "{row}"
         );
     }
+}
+
+/// A call with a key cannot expand. If the checks above cost it its frame, the page compiles
+/// again without them. A style around the call, or around `children` in the component, then
+/// does not reach the text inside.
+#[test]
+fn a_call_with_a_key_keeps_its_frame_where_others_expand() {
+    let slot = "component Frame:\n  slot\n  view:\n    column:\n      children\n";
+    for (call, card, equal) in [
+        (
+            "Card() key=1",
+            "component Card:\n  view:\n    column height=90:\n      Rows()\ncomponent Rows:\n  view:\n    scroll:\n      text \"long\"\n",
+            true,
+        ),
+        (
+            "Card(tone=\"red\") key=1",
+            "component Card(tone: string):\n  view:\n    column:\n      with style(color=tone):\n        text \"a\"\n",
+            true,
+        ),
+        (
+            "Card() key=1",
+            "style Native:\n  appearance=\"auto\"\ncomponent Card:\n  view:\n    column:\n      button \"b\" class=Native\n",
+            true,
+        ),
+        (
+            "Card() key=1",
+            "component Card:\n  view:\n    column:\n      Label(size=-1)\ncomponent Label(size: number):\n  state n = 0\n  view:\n    column:\n      if size > 0:\n        with style(font-size=size):\n          text `${n}`\n      else:\n        text `${n}`\n",
+            true,
+        ),
+        (
+            "Card(size=-1) key=1",
+            "component Card(size: number):\n  view:\n    column:\n      if size > 0:\n        Label(size=size)\ncomponent Label(size: number):\n  view:\n    text \"a\" font-size=size\n",
+            true,
+        ),
+        (
+            "Frame() key=1:\n        Badge(tone=\"red\")",
+            "component Badge(tone: string):\n  state n = 0\n  view:\n    column:\n      with style(color=tone):\n        text `${n}`\n",
+            true,
+        ),
+        (
+            "Card() key=1:\n        text \"in\"",
+            "component Card:\n  slot\n  view:\n    column:\n      with style(color=\"red\"):\n        children\n",
+            false,
+        ),
+        (
+            "Card():\n        text \"in\"\n      Card():\n        text \"on\"",
+            "component Card:\n  slot\n  view:\n    column:\n      with style(color=\"red\"):\n        Frame() key=1:\n          children\n",
+            false,
+        ),
+        (
+            "with style(color=\"red\"):\n        Card():\n          text \"in\"\n        Card():\n          text \"on\"",
+            "component Card:\n  slot\n  view:\n    column:\n      Frame() key=1:\n        children\n",
+            true,
+        ),
+        (
+            "Wrap()",
+            "component Wrap:\n  view:\n    column:\n      Card()\n      Card()\n      Card()\n      Card()\n      Card()\n      Card()\n      Card()\n      Card() key=1\ncomponent Card:\n  view:\n    column height=90:\n      Rows()\ncomponent Rows:\n  view:\n    scroll:\n      text \"long\"\n",
+            true,
+        ),
+        (
+            "with style(color=\"red\"):\n        Card() key=1",
+            "component Card:\n  view:\n    column:\n      with style(color=\"red\"):\n        Row()\ncomponent Row:\n  state n = 0\n  view:\n    row:\n      text `${n}`\n",
+            false,
+        ),
+    ] {
+        let page = format!("component App:\n  view:\n    column:\n      {call}\n{card}{slot}");
+        let keyed = contract::compile(&page).unwrap_or_else(|e| panic!("{page}\n{e}"));
+        assert!(!keyed.component_defs.is_empty(), "{page}");
+        // An expanded page refuses the size below zero, also in the arm that is off.
+        let plain = page.replace(" key=1", "").replace("size=-1", "size=0");
+        let plain = contract::compile_inline(&plain).unwrap();
+        let [keyed, plain] = [keyed, plain].map(|plan| snap_tree(&boot(plan).unwrap()));
+        assert_eq!(keyed == plain, equal, "{page}");
+    }
+}
+
+/// Where each call with a key keeps its frame, the other calls pass the same checks as in a page
+/// without a key.
+#[test]
+fn a_key_that_keeps_its_frame_leaves_the_other_calls_checked() {
+    let frame = "component Frame:\n  slot\n  view:\n    column:\n      children\n";
+    let page = |calls: &str, card: &str| {
+        format!("component App:\n  view:\n    column:\n      {calls}\n{card}{frame}")
+    };
+    let field = "component Field(kind: string):\n  view:\n    column:\n      input type=kind aria-label=\"Email\"\n";
+    let badge = "component Badge(tone: string):\n  view:\n    column:\n      with style(color=tone):\n        text \"a\"\n";
+    for page in [
+        page(
+            "Card() key=1\n      with style(color=\"red\"):\n        Card()",
+            "component Card:\n  view:\n    column:\n      text \"a\"\n",
+        ),
+        page(
+            "Head() key=1\n      Frame() key=2:\n        Count()",
+            "component Head:\n  view:\n    column:\n      Note()\ncomponent Note:\n  view:\n    column role=\"note\":\n      text \"n\"\ncomponent Count:\n  state n = 0\n  view:\n    column:\n      text `${n}`\n      Note()\n",
+        ),
+        page("Frame() key=1:\n        Field(kind=\"email\")", field),
+        page("Frame() key=1:\n        Badge(tone=\"red\")", badge),
+    ] {
+        let keyed = contract::compile(&page).unwrap_or_else(|e| panic!("{page}\n{e}"));
+        assert!(!keyed.component_defs.is_empty(), "{page}");
+        let plain = page.replace(" key=1", "").replace(" key=2", "");
+        let plain = contract::compile_inline(&plain).unwrap();
+        let [keyed, plain] = [keyed, plain].map(|plan| snap_tree(&boot(plan).unwrap()));
+        assert_eq!(keyed, plain, "{page}");
+    }
+    let wrong = page("Frame() key=1:\n        Badge(tone=\"not-a-color\")", badge);
+    let refused = contract::compile(&wrong).unwrap_err();
+    assert_eq!(refused.id, "lower-attr-value", "{refused}");
+    // No call reaches the key.
+    let red = "with style(color=\"red\"):\n        Label()\n        Label()";
+    let plain = page(red, "component Label:\n  view:\n    text \"a\"\n");
+    let keyed = format!("{plain}component Unused:\n  view:\n    column:\n      Label() key=1\n");
+    let [keyed, plain] = [keyed, plain].map(|page| contract::compile(&page).unwrap().encode());
+    assert_eq!(keyed, plain);
+}
+
+/// Each of these pages is refused at first, and then compiles with other calls shared. The second
+/// compile must not come before that and take the color from the text in the styled call.
+#[test]
+fn a_page_shares_other_calls_before_it_compiles_again() {
+    fn texts(nodes: &[NodeSnap], out: &mut Vec<(String, String)>) {
+        for node in nodes {
+            if let Some(text) = node.props.get("Text") {
+                out.push((text.clone(), node.style.clone()));
+            }
+            texts(&node.children, out);
+        }
+    }
+    let link = "component Link(shown: bool = true):\n  slot\n  view:\n    column:\n      text \"title\"\n      if shown:\n        link href=\"https://example.com\":\n          children\ncomponent Label:\n  view:\n    text \"label\"\n";
+    for (calls, card) in [
+        (
+            "Link():\n        Label() key=1\n      with style(color=\"red\"):\n        Link():\n          text \"in\"\n      Extra(show=false)",
+            "component Extra(show: bool):\n  view:\n    column:\n      if show:\n        Link():\n          text \"extra\"\n",
+        ),
+        (
+            "Link():\n        Label() key=1\n      Link():\n        Ask()\n      with style(color=\"red\"):\n        Link():\n          text \"in\"",
+            "type R = { t: string }\ncomponent Ask:\n  resource got = wait() as shape R[]\n  view:\n    text got.length.toString()\n",
+        ),
+    ] {
+        let page = format!("component App:\n  view:\n    column:\n      {calls}\n{card}{link}");
+        let keyed = contract::compile(&page).unwrap_or_else(|e| panic!("{page}\n{e}"));
+        let plain = contract::compile_inline(&page.replace(" key=1", "")).unwrap();
+        let [keyed, plain] = [keyed, plain].map(|plan| {
+            let mut out = Vec::new();
+            texts(&snap_tree(&boot(plan).unwrap()), &mut out);
+            out
+        });
+        assert!(plain.len() >= 4, "{page}");
+        assert_eq!(keyed, plain, "{page}");
+    }
+}
+
+/// AppKit reads from the action whether to show the menu of a text, so a child that takes its
+/// action from a keyed call is not copied either.
+#[test]
+fn a_page_that_compiles_again_keeps_the_text_menu_check() {
+    let page = r#"component App
+  action block:
+    preventDefault()
+  view
+    column
+      Card(menu=block) key=1
+component Card(menu: action())
+  view
+    column
+      Reader(menu=menu)
+component Reader(menu: action())
+  view
+    text "Book" user-select="text" contextmenu=menu
+"#;
+    let refused = contract::compile(page).unwrap_err();
+    assert_eq!(refused.id, "lower-component-key", "{refused}");
+    contract::compile(&page.replace(r#""text""#, r#""none""#)).unwrap();
+}
+
+/// The second compile starts from what the build held before the first. `assert` and previews
+/// compile a component as the app does.
+#[test]
+fn a_page_that_compiles_again_reports_once() {
+    let page = r#"component App
+  view
+    column
+      text "Mon" width=48
+      Panel()
+component Panel
+  state n = 0
+  action more:
+    n = n + 1
+  view
+    column
+      button "m" press=more
+      Card() key=1
+component Card
+  view
+    column height=90
+      Rows()
+component Rows
+  view
+    scroll
+      column height=200
+        text "long"
+assert Panel():
+  do more()
+  expect n == 1
+"#;
+    let ids = |page: &str| {
+        let (plan, warnings) = contract::compile_warned(page);
+        let ids = warnings.into_iter().map(|w| w.id);
+        (plan.map_err(|e| e.id), ids.collect::<Vec<_>>())
+    };
+    let (plan, warnings) = ids(page);
+    plan.unwrap();
+    assert_eq!(warnings, ["lower-text-px-width"]);
+    let preview = page.replace("      Panel()\n", "") + "preview \"Panel\":\n  Panel()\n";
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("app.contract");
+    let report = contract::verify_previews_path_json(&path, None, Some(&preview)).unwrap();
+    assert_eq!(report["ok"], true, "{report}");
+    // `Bad` loses its frame both times. The shared `Label` would hide its fixed font.
+    let refused = r#"component App
+  view
+    row height=90
+      with style(font-size=16)
+        Label()
+        Label()
+      Bad() key=1
+component Label
+  view
+    text "Mon" width=48
+component Bad
+  view
+    scroll
+      text "long"
+"#;
+    let (plan, warnings) = ids(refused);
+    assert_eq!(plan.unwrap_err(), "lower-component-key");
+    assert!(warnings.is_empty(), "{warnings:?}");
 }

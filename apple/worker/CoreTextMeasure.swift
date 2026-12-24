@@ -124,7 +124,7 @@ final class WorkerCoreTextMeasurer {
       family: style.family, numeric: style.numeric)
     if let hit = fonts[key] { return hit }
     let points = CGFloat(style.size)
-    let resolved: CTFont
+    var resolved: CTFont
     if let custom = resolveWorkerCustomFontHook(
       self, style.family, points, style.weight, style.slant)
     {
@@ -132,24 +132,24 @@ final class WorkerCoreTextMeasurer {
         style.numeric == 1
         ? CTFontCreateCopyWithAttributes(custom, points, nil, Self.tabularDescriptor) : custom
     } else {
-      let wTrait = cssWeightTrait(style.weight)
-      let base =
-        ((style.family == 5 || style.family == 6)
-          ? CTFontCreateUIFontForLanguage(.userFixedPitch, points, nil) : nil)
+      let fixed = style.family == 5 || style.family == 6
+      resolved =
+        (fixed ? CTFontCreateUIFontForLanguage(.userFixedPitch, points, nil) : nil)
         ?? CTFontCreateUIFontForLanguage(.system, points, nil)!
       var traits: [CFString: Any] = [:]
-      if wTrait != 0 { traits[kCTFontWeightTrait] = wTrait }
+      if let weight = cssWeightTrait(style.weight) { traits[kCTFontWeightTrait] = weight }
       if style.slant == 1 {
         traits[kCTFontSymbolicTrait] = CTFontSymbolicTraits.traitItalic.rawValue
       }
-      var attrs: [CFString: Any] = [:]
-      if !traits.isEmpty { attrs[kCTFontTraitsAttribute] = traits }
+      var attrs: [CFString: Any] = traits.isEmpty ? [:] : [kCTFontTraitsAttribute: traits]
       if style.numeric == 1 { attrs[kCTFontFeatureSettingsAttribute] = Self.tabularFeature }
-      resolved =
-        attrs.isEmpty
-        ? base
-        : CTFontCreateCopyWithAttributes(
-          base, points, nil, CTFontDescriptorCreateWithAttributes(attrs as CFDictionary))
+      if !attrs.isEmpty {
+        let descriptor = CTFontDescriptorCreateWithAttributes(attrs as CFDictionary)
+        resolved = CTFontCreateCopyWithAttributes(resolved, points, nil, descriptor)
+      }
+      #if os(macOS)
+        if style.family < 3 { resolved = macSystemTextWeight(resolved, style.weight) }
+      #endif
     }
     if fonts.count >= 64 { fonts.removeAll(keepingCapacity: true) }
     fonts[key] = resolved
@@ -164,8 +164,8 @@ final class WorkerCoreTextMeasurer {
 
   private static let weightStops: [CGFloat] = [-0.8, -0.6, -0.4, 0.0, 0.23, 0.3, 0.4, 0.56, 0.62]
 
-  private func cssWeightTrait(_ css: UInt32) -> CGFloat {
-    if css == 0 || css == 400 { return 0.0 }
+  private func cssWeightTrait(_ css: UInt32) -> CGFloat? {
+    if css == 0 || css == 400 { return nil }
     let p = min(8.0, max(0.0, CGFloat(css) / 100.0 - 1.0))
     let lo = Int(p)
     let hi = min(8, lo + 1)

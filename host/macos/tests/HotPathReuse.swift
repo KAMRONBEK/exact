@@ -2,6 +2,10 @@ func macButtonFaceSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacButtonFaceSpec?
   id == snapshot.accentButton ? MacButtonFaceSpec(style: .max) : nil
 }
 
+extension MacParagraph {
+  static func isReader(_ view: NSView) -> Bool { false }
+}
+
 func macButtonBezel(_ style: UInt32) -> MacButtonFaceSpec.Bezel {
   style == .max ? .accent : .push
 }

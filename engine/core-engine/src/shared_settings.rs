@@ -140,7 +140,12 @@ where
         }
         #[cfg(any(exact_native, exact_engine_development))]
         self.start_password_turn();
+        let now = self.read_live_now();
         let session = self.session.as_mut().expect("open session");
+        // A timer that this turn starts counts from the live time.
+        if let Some(now) = now {
+            crate::clock_arm::advance_to(session, now);
+        }
         let settled = session.write_slots(writes, Vec::new());
         self.record_root_state(settled)
     }

@@ -38,6 +38,36 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 
 `exact check` refuses a `class=` that names no style in the file or its imports (`lower-unknown-class`), a parameterized style without arguments or a plain one with parentheses (`syntax-style-args`), a computed row in a style without parameters (`contract-style-literal`), a row written as CSS, such as `padding: 8` (`syntax-expected-attr`), `@media (prefers-color-scheme: dark)` in place of `light-dark()` (`syntax-media-unsupported`), and an attribute in `with style(...)` that children do not inherit (`syntax-with-style-non-inherited`).
 
+### Size a component where it is used
+
+A component can let each use set its size. It declares `style: sizing?` and writes `style=[style]` on its one outer element. The use passes a named style.
+
+```contract
+style Grow:
+  flex=1  min-width=0
+
+component App:
+  view:
+    column:
+      row:
+        Title(value="Japanese", style=[Grow])
+        text "128"
+      Title(value="Japanese")
+
+component Title(value: string, style: sizing?):
+  view:
+    text value style=[style] white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+```
+
+The first title fills the space beside the count and ends in an ellipsis when it does not fit. The second has its natural width. No element is added around either.
+
+- The style may set `width`, `height`, their `min-` and `max-` forms, `aspect-ratio`, `flex`, `flex-grow`, `flex-shrink`, `flex-basis`, `align-self`, `grid-column` and `grid-row`. Any other property is refused (`syntax-sizing-style`): set it inside the component.
+- Conditions work as on an element: `style=[wide ? Grow : none]`. A parameterized style may compute a number, as in `style=[Column(width)]`. A percentage or a keyword is a literal or a choice between literals.
+- In the component, a later style in the list wins over an earlier one, and the element's own attributes win over the style from the use. Write `style=[Default, style]` for a size that a use may replace.
+- A component that starts with another component passes the style on: `Title(value=name, style=[style])`.
+- No style of the app can be named `style` (`syntax-sizing-name`).
+- `style` goes on one element that is always there (`syntax-sizing-place`). Put a `column` around a view that starts with an `if`, a loop or several elements.
+
 ### Choose a style from state
 
 Use `class=(selected ? Selected : Plain)` to choose between two styles. For more choices, nest conditions in either arm. Each arm names a style or uses `none` to leave the element unstyled. An element's own attributes still apply.
@@ -205,21 +235,16 @@ row align-items="baseline" gap=6:
 
 On the web, iOS, Android and macOS, each sample keeps its width and baseline while staying out of the accessibility tree. The [numeric readout](../../@main/contract/reference/docs/recipes/numeric-readout.md#show-a-loading-placeholder) replaces both samples with readable text. On Linux and Windows, use `progress aria-label="Loading distance"` in the loading branch.
 
-### Keep a button as wide as its longer title
+### Keep a button as wide as its longest title
 
-On iOS, put both titles in a column between the other buttons. Give both buttons the same native style and control size so their widths include the same content insets.
+Name the titles a button can show in `-exact-sizing-titles`. It takes a list of one-line strings, written or computed.
 
 ```contract
-column align-items="stretch":
-  button (revealed ? "Reveal character" : "Hide")
-    buttonStyle="bordered" -exact-control-size="regular"
-    height=0 opacity=0 inert=true aria-hidden=true
-  button (revealed ? "Hide" : "Reveal character")
-    buttonStyle="bordered" -exact-control-size="regular"
-    press=toggle
+button (revealed ? "Hide" : "Reveal character") press=toggle
+  -exact-sizing-titles=["Hide", "Reveal character"]
 ```
 
-The alternate button contributes width without taking height, receiving taps or exposing its title to VoiceOver. The [exercise row](../../@main/contract/reference/docs/recipes/content-design.md#keep-the-next-button-in-place) stretches the current button to that width. If it can take all the remaining space in a full-width row, use a single button with `flex=1 min-width=0`.
+The button is as wide as the longest of these titles and its own, in its current font, style and control size. On iOS, macOS, Android and Windows its height comes from the tallest. On the web, every space in a named title counts. An authored `width` wins. `text-align` places the shown title, except on Windows, which centers it. VoiceOver, copy and Find read only the shown title. The button must show one `text`, itself or in an `if`, and no `image`. A Linux button already has one size for every title, and iOS sizes a button in a native bar itself. See the [exercise row](../../@main/contract/reference/docs/recipes/content-design.md#keep-the-next-button-in-place). If the button can take all the remaining space in a full-width row, use `flex=1 min-width=0`.
 
 ## Icons and symbols
 
@@ -260,6 +285,22 @@ component App:
 ```
 
 From the default to the largest text size on iOS 27.3, the `1em` badge grows from 17 to 53 points with `-exact-headline` and from 12 to 43 with `-exact-caption1`.
+
+## Spacing that follows text direction
+
+Use `padding-inline` and `margin-inline` to give both sides one value or to set the start and end separately. Start is left in `ltr` and right in `rtl`. Each element inherits `direction` unless it sets its own.
+
+```contract
+component App:
+  view:
+    column direction="rtl":
+      column padding-inline="12px 4px" margin-inline-start=8:
+        text "Account"
+```
+
+The inner column has 12px of padding and 8px of margin on the right, with 4px of padding on the left. Changing the outer column to `direction="ltr"` swaps the sides.
+
+To set one side, use `padding-inline-start`, `padding-inline-end`, `margin-inline-start` or `margin-inline-end`. For a positioned element, use `inset-inline-start` or `inset-inline-end`. Keep each pair in one coordinate system. For example, `margin-inline-start` can share an element with `margin-top`, but either `margin-left` or `margin-right` could address the same edge.
 
 ## Calculated sizes, padding and offsets
 

@@ -473,7 +473,7 @@ final class MacDialogHost {
         let page = macPopoverContent(host, content, anchor.view)
         if !explicit { activateClipboardPopover(host, anchor.view) }
         let shown = nativePopovers.show(
-          dialogId, content: page, anchor: anchor,
+          dialogId, host: host, content: page, anchor: anchor,
           edge: macPopoverEdge(snapshot, dialogId, invoker, anchor.view) ?? .maxY,
           transient: spec.closedBy == 2
         ) {

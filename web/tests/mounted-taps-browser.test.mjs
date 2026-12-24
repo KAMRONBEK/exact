@@ -3,7 +3,7 @@ import {copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
-import {webPublisher} from './support/browser.mjs';
+import {scriptIn, webPublisher} from './support/browser.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 
@@ -65,7 +65,7 @@ test('mounted gestures preserve photo paging and child clicks through keyed and 
       site = resolve(app, dev ? 'development' : 'release');
       const result = build(site, dev, env);
       expect(result.exitCode, result.stdout.toString()).toBe(0);
-      expect(WebAssembly.validate(readFileSync(resolve(site,'motion.wasm')))).toBe(true);
+      expect(WebAssembly.validate(readFileSync(scriptIn(site,'motion.*.wasm')))).toBe(true);
       const page = await browser.newPage({hasTouch:true}), errors=[];
       page.on('pageerror', e => errors.push(e.message));
       try {
@@ -132,7 +132,8 @@ test('mounted gestures preserve photo paging and child clicks through keyed and 
         // The first move can already be outside the container.
         await drag(400,510);
         await counter(9,'swipe');
-        const results = await page.evaluate(async () => {
+        const motion = scriptIn(site,'exact-motion.*.mjs').slice(site.length);
+        const results = await page.evaluate(async motion => {
           const box = id => document.querySelector('[data-testid="'+id+'"]');
           function twice(el, collapse = false) {
             const r = el.getBoundingClientRect();
@@ -152,7 +153,7 @@ test('mounted gestures preserve photo paging and child clicks through keyed and 
           labels.push(twice(box('c'), true));
 
           // An ancestor without an action still participates in recognition.
-          const {engine} = await import('/exact-motion.mjs');
+          const {engine} = await import(motion);
           const parent = document.createElement('div'), child = document.createElement('div');
           document.body.append(parent);
           parent.append(child);
@@ -169,7 +170,7 @@ test('mounted gestures preserve photo paging and child clicks through keyed and 
           detach();
           parent.remove();
           return {labels,commits:commits.sort()};
-        });
+        }, motion);
         expect(results).toEqual({
           labels:[[25,10],[25,10],[25,30],'c',[50.125,20.125]], commits:[1,2],
         });
@@ -253,13 +254,13 @@ test('preview publication checks origin and sandbox before emitting a page', () 
           expect(html).not.toContain('<script');
         } else {
           expect(html).not.toContain('frame-sizing');
-          if (bound) expect(readFileSync(resolve(site,'exact-preview.mjs'), 'utf8')).not.toContain('.part.add(');
+          if (bound) expect(readFileSync(scriptIn(site,'exact-preview.*.mjs'), 'utf8')).not.toContain('.part.add(');
         }
         if (!policy) {
           expect(html).toContain('title="Proof"');
           expect(html).toContain('sandbox="allow-scripts"');
         }
-        expect(existsSync(resolve(site,'exact-preview.mjs'))).toBe(bound);
+        expect(!!scriptIn(site,'exact-preview.*.mjs')).toBe(bound);
       }
     }
   } finally {

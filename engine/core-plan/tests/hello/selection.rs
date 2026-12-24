@@ -353,6 +353,103 @@ fn selectable_paragraph_requires_a_native_apple_presenter() {
 }
 
 #[test]
+fn appkit_reads_a_selectable_paragraph_from_its_runs() {
+    let with = |runs: &str, mark: &str| {
+        let source = format!(
+            r#"type Run = {{ key: string, text: string, url: string }}
+component App:
+  state runs: Run[] = []
+  state gone = 0
+  action go:
+    gone = gone + 1
+  view:
+    column:
+      text user-select="text":
+{}
+component Mark(url: string):
+  view:
+    text url href=url{mark}
+component Wrap:
+  slot
+  view:
+    text:
+      children
+"#,
+            runs.lines()
+                .map(|line| ["  ", line, "\n"].concat())
+                .collect::<String>()
+        );
+        contract::compile_at_tier(&source, contract::ComponentTier::Frames)
+            .unwrap_or_else(|e| panic!("{runs}: {e:?}"))
+    };
+    let compile = |runs: &str| with(runs, "");
+    let refused =
+        |plan: &Plan| exact_core_link::emit_appkit(plan, false, false, true, false).is_err();
+    // A run ends in `@` where the second half of the test adds to it.
+    let looped = r#"      text "Read "@
+      for r in runs key=r.key:
+        if r.url != "":
+          text r.text href=r.url@
+        else:
+          text font-weight=700@:
+            text r.text color="red"@
+      strong "bold"@
+      em "slanted"@
+      text "small" font="-exact-footnote"@
+      text "code" testId="word" font-family="monospace" font-variant-numeric="tabular-nums"@
+      text "all" letter-spacing="1px" text-decoration="underline" text-transform="uppercase"@
+      text "a  b" white-space="pre"@"#;
+    let called = r#"      text "Read "@
+      Mark(url="https://example.org/")"#;
+    let slotted = r#"      Wrap():
+        text "Read "@
+        text "more" href="https://example.org/"@"#;
+    for runs in [looped, called, slotted] {
+        let plain = runs.replace('@', "");
+        exact_core_link::emit_appkit(&compile(&plain), false, false, true, false).unwrap();
+        // UIKit selects these runs from a box around the paragraph.
+        assert!(exact_core_link::emit_uikit(&compile(&plain), false, false, true, false).is_err());
+        for more in [
+            r#" user-select="none""#,
+            r#" overflow-wrap="anywhere""#,
+            r#" display="none""#,
+            r##" background-color="#eee""##,
+            r#" role="button""#,
+        ] {
+            if runs == called {
+                assert!(refused(&with(&plain, more)), "Mark {more}");
+            }
+            for (at, _) in runs.match_indices('@') {
+                let run = [&runs[..at], more, &runs[at + 1..]].concat();
+                let run = run.replace('@', "");
+                assert!(refused(&compile(&run)), "{run}");
+            }
+        }
+        for beside in [
+            // Once any paragraph needs the glyph renderer, it also draws the ones with runs.
+            r#"    text "Beside" overflow-wrap="anywhere""#,
+            "      time datetime=0 format=\"date-medium\":\n        text \"Unknown\"",
+            "      text \"Own\":\n        text \"run\"",
+            "      text \"Tap\" role=\"button\" press=go",
+            "      text \"Scroll\" wheel=go",
+            "      text \"Reset\" font=\"inherit\"",
+            "      text \"Tall\" line-height=\"20px\"",
+            "      text \"Nested\" user-select=\"text\"",
+            "      image \"assets/a.png\" width=4 height=4 aria-label=\"Dot\"",
+        ] {
+            let runs = [&plain, "\n", beside].concat();
+            assert!(refused(&compile(&runs)), "{runs}");
+        }
+    }
+    let owner = compile("      text \"run\"");
+    assert!(!refused(&owner));
+    let owner = contract::compile(
+        "component App:\n  view:\n    text \"Own\" user-select=\"text\":\n      text \"run\"\n",
+    );
+    assert!(refused(&owner.unwrap()));
+}
+
+#[test]
 fn selectable_paragraph_checks_every_component_mount_and_slot() {
     for (use_site, definition) in [
         ("      Reader()\n      column:\n        view:\n          Reader()", r#"component Reader:

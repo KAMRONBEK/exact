@@ -37,7 +37,7 @@ function claim(event) {
     event.preventDefault();
     if (!event.repeat || policy.repeat.includes(chord)) button.click();
   }
-  for (const button of (modal ?? root).querySelectorAll('button[aria-keyshortcuts]')) {
+  for (const button of (modal ?? root).querySelectorAll('button[aria-keyshortcuts]/*links{*/,a[href][aria-keyshortcuts]/*}else{*//*}links*/')) {
     const chord = button.getAttribute('aria-keyshortcuts').split(/\s+/).find(chord => matches(chord, event));
     if (!chord || field && !policy.in_editors.includes(chord) || !root.contains(button) ||
         button.matches(':disabled,[aria-disabled=true]') || button.closest('[inert]')) continue;

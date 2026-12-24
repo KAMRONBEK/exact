@@ -41,13 +41,20 @@ fn literal(kind: N) -> &'static str {
     }
 }
 
+// These belong to a cell, so their literal reference is a whole table.
+fn cell(id: P) -> bool {
+    matches!(id, P::Scope | P::ColSpan | P::RowSpan)
+}
+
 fn projection(kind: N, property: Option<(P, &str)>, tag_name: &str) -> (String, String) {
-    if let Some((id @ (P::Scope | P::Datetime | P::TimeFormat), value)) = property {
+    if let Some((id, value)) =
+        property.filter(|(id, _)| cell(*id) || matches!(id, P::Datetime | P::TimeFormat))
+    {
         let app = root().join("apps/web-fixture/nodes");
         let source = match id {
             P::Datetime => format!("component Case\n  view\n    view id=\"target\"\n      time datetime={value}\n"),
             P::TimeFormat => format!("component Case\n  view\n    view id=\"target\"\n      time datetime=0 format={value}\n"),
-            _ => format!("component Scope\n  view\n    table id=\"target\"\n      tbody\n        tr\n          th scope={value}\n"),
+            _ => format!("component Scope\n  view\n    table id=\"target\"\n      tbody\n        tr\n          th {}={value}\n", id.name().to_lowercase()),
         };
         let (plan, map) =
             contract::compile_path_source_mapped(&app.join("app.contract"), &source).unwrap();
@@ -169,6 +176,7 @@ fn prop_literal_values(printer: props::Printer, id: P) -> Vec<(&'static str, &'s
     use props::Printer::*;
     match printer {
         Presence | InversePresence | Boolean => vec![("true", "true"), ("false", "false")],
+        Number if id == P::ColSpan => vec![("2", "2"), ("1000", "1000")],
         Number => vec![("2", "2"), ("0", "0")],
         Reference | References => vec![("\"target\"", "target"), ("\"\"", "")],
         Image => vec![("\"/image.svg\"", "/image.svg")],
@@ -244,7 +252,6 @@ fn cases() -> Value {
                 | props::Target::Field
                 | props::Target::Value => (N::TextInput, "input"),
                 props::Target::Image => (N::Image, "img"),
-                props::Target::Media | props::Target::Video => (N::Video, "video"),
                 props::Target::Svg(tags) => match tags.split_ascii_whitespace().next().unwrap() {
                     "svg" => (N::SvgViewport, "svg"),
                     "polyline" => (N::SvgPolyline, "polyline"),
@@ -262,9 +269,13 @@ fn cases() -> Value {
                     tag if tag.starts_with("fe") => (N::SvgFe, tag),
                     _ => panic!("SVG scope needs a literal reference"),
                 },
-                props::Target::Button | props::Target::HtmlButton => (N::Control, "button"),
+                props::Target::Button => (N::Control, "button"),
                 props::Target::Dialog => (N::View, "dialog"),
-                props::Target::Html(tag) => (N::View, tag),
+                props::Target::Html(tags) => match tags[0] {
+                    "video" => (N::Video, "video"),
+                    "button" => (N::Control, "button"),
+                    tag => (N::View, tag),
+                },
                 props::Target::Link => (N::SvgUse, "use"),
                 props::Target::Any => (N::View, "div"),
             };
@@ -325,7 +336,7 @@ fn cases() -> Value {
                     format!("</{tag}>")
                 };
                 let outer = if svg { "svg" } else { "div" };
-                let reference = if id == P::Scope {
+                let reference = if cell(id) {
                     format!("<table id=\"target\"><tbody><tr><th{attribute} style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>")
                 } else {
                     format!("<{outer} id=\"target\"><{tag}{attribute}{fixed}>{end}</{outer}>")
@@ -370,9 +381,9 @@ fn cases() -> Value {
 #[ignore = "run by web/tests/nodes-browser.test.mjs"]
 fn nodes_cases_for_browser() {
     let mut data = cases();
-    data["filters"] = filter_page(FILTERS).into();
+    data["filters"] = release_page(FILTERS).into();
     let live = |region: &str, offset: &str| {
-        filter_page(&format!(
+        release_page(&format!(
             r##"component App:
   state shift = 3
   action move:
@@ -394,6 +405,9 @@ fn nodes_cases_for_browser() {
     )
     .into();
     data["live_offset"] = live("height=80", "").into();
+    data["descriptions"] = release_page(DESCRIPTIONS).into();
+    data["description_frames"] = description_frames();
+    data["spans"] = release_page(SPANS).into();
     let temp = std::env::temp_dir().join(format!(
         "exact-node-export-{}-{}",
         std::process::id(),
@@ -844,9 +858,86 @@ fn grouped_separator_uses_its_site_presentation() {
 #[path = "../tests/support/author.rs"]
 mod author;
 
+#[allow(dead_code)]
+#[path = "../tests/support/core_engine.rs"]
+mod core_engine;
+
+const DESCRIPTIONS: &str = include_str!("../tests/descriptions.contract");
+
+const SPANS: &str = r#"component App:
+  state wide = true
+  action flip:
+    wide = !wide
+  view:
+    main:
+      table:
+        tr:
+          th colspan=(wide ? 2 : 1):
+            text "Hours"
+        tr:
+          td rowspan=(wide ? 0 : 1):
+            text "Weekdays"
+          td:
+            text "Morning"
+        tr:
+          td:
+            text "Afternoon"
+      button "Change" press=flip
+"#;
+
+#[test]
+fn changing_cell_spans_alone_select_turns() {
+    let compiled = contract::compile(SPANS).unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    assert!(crate::active::needs_turns(&plan));
+}
+
+/// The runner refuses a `dd` directly inside a `for`. The browser test checks
+/// those rows separately, after the boxes shared with the runner.
+fn description_frames() -> Value {
+    let viewport = exact_plan_analysis::viewport::Viewport {
+        width: 800.into(),
+        height: 800.into(),
+        ..Default::default()
+    };
+    let (source, _) = DESCRIPTIONS.split_once("      dl testId=\"rows\"").unwrap();
+    let plan = contract::compile(source).unwrap();
+    let mut runner = core_engine::TestRunner::boot(plan, (), viewport, "/").unwrap();
+    let mut read = |change: bool| {
+        if change {
+            runner.act("change", vec![]).unwrap();
+        }
+        let scene = runner.scene();
+        let snapshot = runner.snapshot();
+        let page = snapshot.find_by_test_id("page").unwrap();
+        let mut frames = serde_json::Map::new();
+        // Scene positions are relative to the parent. Compare in page coordinates.
+        let mut nodes: Vec<_> = scene
+            .item(page)
+            .unwrap()
+            .children
+            .iter()
+            .map(|&n| (n, 0., 0.))
+            .collect();
+        while let Some((id, x, y)) = nodes.pop() {
+            let item = scene.item(id).unwrap();
+            let (x, y) = (x + item.node.x, y + item.node.y);
+            if let Some(name) = snapshot.node(id).and_then(|n| n.props.str(P::TestId)) {
+                frames.insert(
+                    name.into(),
+                    json!([x, y, item.node.width, item.node.height]),
+                );
+            }
+            nodes.extend(item.children.iter().map(|&n| (n, x, y)));
+        }
+        Value::Object(frames)
+    };
+    json!([read(false), read(true), read(true)])
+}
+
 const FILTERS: &str = include_str!("../tests/svg-filters.contract");
 
-fn filter_page(source: &str) -> String {
+fn release_page(source: &str) -> String {
     let (_temp, mut request) = crate::regressions_tests::fixture(source);
     request.development = false;
     let mut site = crate::prepare(&request).unwrap();
@@ -854,8 +945,102 @@ fn filter_page(source: &str) -> String {
 }
 
 #[test]
+fn description_lists_and_spanning_cells_publish_without_script() {
+    let html = release_page(
+        r#"component App:
+  view:
+    main:
+      dl margin=0 margin-top="unset":
+        dt:
+          text "Name"
+        dd margin-block=0 margin-left="unset" margin-right=4:
+          text "Ada"
+      table:
+        tbody:
+          tr:
+            th colspan=2 rowspan=0:
+              text "All"
+"#,
+    );
+    assert!(!html.contains("<script"));
+    for expected in [
+        ":where([data-exact-layout=d]){margin-block:1em}",
+        r#"<dl data-exact-layout="d" style="margin-top:revert-layer;margin-right:0px;margin-bottom:0px;margin-left:0px;"><dt>"#,
+        r#"<dd style="margin-top:0px;margin-right:4px;margin-bottom:0px;margin-left:revert-layer;">"#,
+        r#"<th colspan="2" rowspan="0""#,
+    ] {
+        assert!(html.contains(expected), "{expected}: {html}");
+    }
+}
+
+#[test]
+fn only_fixed_description_list_margins_can_drop_the_layout_rule() {
+    for (margins, needs_rule) in [
+        ("margin=8", false),
+        ("margin-top=8 margin-bottom=9", false),
+        (
+            r#"margin-bottom=8 margin-top=(viewport.pointer == "coarse" ? "unset" : "4px")"#,
+            true,
+        ),
+        (
+            r#"margin-bottom=8 margin-top=(viewport.width < 600 ? "unset" : "4px")"#,
+            true,
+        ),
+    ] {
+        let html = release_page(&format!(
+            r#"type Window = {{ pointer: string, width: number }}
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    dl {margins}:
+      dt:
+        text "Name"
+      dd:
+        text "Ada"
+"#
+        ));
+        assert_eq!(
+            html.contains(r#"data-exact-layout="d""#),
+            needs_rule,
+            "{html}"
+        );
+        assert_eq!(html.contains("margin-block:1em"), needs_rule, "{html}");
+    }
+}
+
+#[test]
+fn mounted_description_lists_can_inherit_either_block_axis() {
+    for (margins, needs_rule) in [("margin-top=8 margin-bottom=9", true), ("margin=8", false)] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(&format!(
+            r#"component App:
+  view:
+    dl {margins}:
+      dt:
+        text "Name"
+      dd:
+        text "Ada"
+"#
+        ));
+        request.development = false;
+        for (file, embed) in [("index.html", false), ("index.js", true)] {
+            request.fragment = (!embed).then(|| "terms".into());
+            let mut census = crate::census::Census::default();
+            census.embed = embed.then(Default::default);
+            let site = crate::prepare_recorded(&request, &mut census).unwrap();
+            let output = std::str::from_utf8(&site.files[file]).unwrap();
+            for part in [
+                "<dl data-exact-layout=",
+                "[data-exact-layout=d]){margin-block:1em}",
+            ] {
+                assert_eq!(output.contains(part), needs_rule, "{file} {margins} {part}");
+            }
+        }
+    }
+}
+
+#[test]
 fn svg_filters_use_local_definitions_without_script() {
-    let html = filter_page(FILTERS);
+    let html = release_page(FILTERS);
     assert!(!html.contains("<script"));
     for expected in [
         r#"id="raised""#,
@@ -871,7 +1056,7 @@ fn svg_filters_use_local_definitions_without_script() {
     let fixed = FILTERS
         .replace("  view:", "  state shift = 3\n  view:")
         .replace("dy=3", "dy=shift");
-    assert_eq!(filter_page(&fixed), html);
+    assert_eq!(release_page(&fixed), html);
 }
 
 const LIGHTING: &str = r##"component App:
@@ -996,4 +1181,14 @@ fn a_dialog_leaves_its_position_to_the_browser() {
         .unwrap()
         .0
         .contains("position:absolute"));
+}
+
+/// A live `time` keeps the texts it can show in the same property. They are no button's titles.
+#[test]
+fn a_live_time_prints_no_button_titles() {
+    let props::Disposition::Attribute(_, _, target) = props::disposition(P::TextReservation) else {
+        panic!("the titles need an attribute");
+    };
+    assert!(target.accepts("div", nodes::HTML));
+    assert!(!target.accepts("time", nodes::HTML));
 }

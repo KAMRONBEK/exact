@@ -213,7 +213,7 @@ extension SessionView {
   }
 
   @discardableResult
-  func dispatchMacKeyEvent(_ event: NSEvent) -> Bool {
+  func dispatchMacKeyEvent(_ event: NSEvent, toWorld: Bool = true) -> Bool {
     editorIdle.activity()
     // AppKit can forward a key the native editor did not consume.
     if editorData.delivered === event { return true }
@@ -236,7 +236,7 @@ extension SessionView {
         return true
       }
     }
-    return forwardMacWorldKey(self, event: event, down: true)
+    return toWorld && forwardMacWorldKey(self, event: event, down: true)
   }
 
   // Hidden commands have no layout. AppKit sizes native toolbar items separately.

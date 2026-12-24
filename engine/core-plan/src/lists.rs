@@ -280,12 +280,15 @@ fn style_bindings(p: &Plan, id: NodesId) -> impl Iterator<Item = (StyleId, Bindi
 // Keep the inset test inside the selected list paths in release products.
 #[inline(always)]
 fn unsupported_window_inset(p: &Plan, b: &BindingsRow) -> bool {
-    use StyleId::{ColumnGap, PaddingBottom, PaddingLeft, PaddingRight, PaddingTop, RowGap};
+    use StyleId::{
+        ColumnGap, PaddingBottom, PaddingInlineEnd, PaddingInlineStart, PaddingLeft, PaddingRight,
+        PaddingTop, RowGap,
+    };
     if b.kind != BindingKind::Style || !b.written {
         return false;
     }
     let horizontal_padding = match StyleId::from_bit(u32::from(b.id)) {
-        Some(PaddingLeft | PaddingRight) => true,
+        Some(PaddingLeft | PaddingRight | PaddingInlineStart | PaddingInlineEnd) => true,
         Some(PaddingTop | PaddingBottom | RowGap | ColumnGap) => false,
         _ => return false,
     };
@@ -621,10 +624,10 @@ fn full_column_height<const COMPONENTS: bool>(
                         }
                         Some(
                             SafeArea | FlexBasis | MarginTop | MarginBottom | PaddingTop
-                            | PaddingBottom | PaddingLeft | PaddingRight | BorderWidthTop
-                            | BorderWidthBottom | BorderWidthLeft | BorderWidthRight
-                            | BorderStyleTop | BorderStyleBottom | BorderStyleLeft
-                            | BorderStyleRight,
+                            | PaddingBottom | PaddingLeft | PaddingRight | PaddingInlineStart
+                            | PaddingInlineEnd | BorderWidthTop | BorderWidthBottom
+                            | BorderWidthLeft | BorderWidthRight | BorderStyleTop
+                            | BorderStyleBottom | BorderStyleLeft | BorderStyleRight,
                         ) => false,
                         _ => true,
                     }
@@ -767,8 +770,8 @@ fn keyed_min_width<const COMPONENTS: bool>(p: &Plan, port: NodesId) -> bool {
             }
             PositionType
                 if local_values::<COMPONENTS>(p, row, &b, |v| v.as_str() == Some("static")) => {}
-            MinWidth | PositionType | MarginLeft | MarginRight | Translate | TranslatePercent
-            | TranslateZ | Scale => return false,
+            MinWidth | PositionType | MarginLeft | MarginRight | MarginInlineStart
+            | MarginInlineEnd | Translate | TranslatePercent | TranslateZ | Scale => return false,
             _ => {}
         }
     }
@@ -944,7 +947,9 @@ fn box_shape<const COMPONENTS: bool>(
     for (site, key, b) in written_styles(p, id) {
         use StyleId::*;
         let refusal = match key {
-            Top | Right | Bottom | Left if root_list && !every_value(p, &b, zero) => {
+            Top | Right | Bottom | Left | InsetInlineStart | InsetInlineEnd
+                if root_list && !every_value(p, &b, zero) =>
+            {
                 "list.root-inset"
             }
             Direction if root_list && !every_value(p, &b, |v| v.as_str() != Some("rtl")) => {
@@ -971,7 +976,7 @@ fn box_shape<const COMPONENTS: bool>(
             FlexBasis if flex && !every_value(p, &b, |v| absolute(v) || zero(v)) => {
                 "list.percentage-box"
             }
-            PaddingLeft | PaddingRight
+            PaddingLeft | PaddingRight | PaddingInlineStart | PaddingInlineEnd
                 if horizontal && !every_value(p, &b, |v| absolute(v) || !window && zero(v)) =>
             {
                 "list.percentage-box"

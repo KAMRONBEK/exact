@@ -106,6 +106,19 @@ pub(crate) fn desugar(file: &mut File, scopes: &[Scope]) -> Result<(), Vec<Compi
                 ));
                 continue;
             }
+            // Every schema stream: a native target renames its package to `local/…` after this pass.
+            if m.live && m.request.starts_with("schema:") && (r.pages.is_some() || r.each.is_some())
+            {
+                errors.push(error(
+                    "contract-module-kind",
+                    format!(
+                        "`{}` is a stream. Use a `read` for `pages` or `for`, or subscribe once without either clause.",
+                        surfaces.repair_name(r.span, m)
+                    ),
+                    r.span,
+                ));
+                continue;
+            }
             check_answers(m, &r.args, Some(&r.shape), &r.name, r.span, &mut errors);
             if r.identity.is_some() {
                 errors.push(error(

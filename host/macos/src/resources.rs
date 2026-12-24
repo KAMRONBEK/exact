@@ -137,7 +137,7 @@ fn reserve(to: &str, names: &mut BTreeMap<String, (String, bool)>) -> Result<(),
     const RESERVED: &str = "choose a name outside the host's reserved bundle resources";
     reject_if!(root.ends_with(".lproj") || matches!(root.as_ref(),
         "plan.bin" | "origin.plan" | "app.ibc" | "vectors.bin" | "font-stacks.json"
-        | "assets" | "webviews" | "delivery.json" | "delivery-assets.json"
+        | "assets" | "exactimages" | "webviews" | "delivery.json" | "delivery-assets.json"
         | "info.plist" | "infoplist.strings" | "coderesources" | "_codesignature") => RESERVED);
     tail.split('/').try_for_each(component)?;
     const OVERLAP: &str = "choose distinct, non-overlapping destinations with consistent spelling";

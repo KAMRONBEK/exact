@@ -1,0 +1,140 @@
+{
+  "enums": {
+    "GeolocationPermissionState": [
+      "prompt",
+      "granted",
+      "denied"
+    ],
+    "GeolocationStatus": [
+      "located",
+      "prompt",
+      "denied",
+      "unavailable",
+      "timeout"
+    ]
+  },
+  "kind": "module-schema",
+  "name": "@exact/location",
+  "operations": [
+    {
+      "answers": "GeolocationPermission",
+      "grants": [],
+      "name": "geolocationPermission",
+      "options": {},
+      "result": {
+        "kind": "named",
+        "name": "GeolocationPermission"
+      },
+      "slice": "core"
+    },
+    {
+      "answers": "GeolocationResult",
+      "grants": [],
+      "name": "getCurrentPosition",
+      "options": {},
+      "result": {
+        "kind": "named",
+        "name": "GeolocationResult"
+      },
+      "slice": "core"
+    }
+  ],
+  "publishedValues": {},
+  "schemaVersion": 1,
+  "shapes": {
+    "GeolocationCoordinates": {
+      "accuracy": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": 0.0
+        }
+      },
+      "latitude": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": 90.0,
+          "min": -90.0
+        }
+      },
+      "longitude": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": 180.0,
+          "min": -180.0
+        }
+      }
+    },
+    "GeolocationPermission": {
+      "state": {
+        "optional": false,
+        "type": "enum<prompt|granted|denied>",
+        "wire": {
+          "kind": "named",
+          "name": "GeolocationPermissionState"
+        }
+      }
+    },
+    "GeolocationResult": {
+      "coords": {
+        "optional": true,
+        "type": "option<GeolocationCoordinates>",
+        "wire": {
+          "kind": "named",
+          "name": "GeolocationCoordinates"
+        }
+      },
+      "status": {
+        "optional": false,
+        "type": "enum<located|prompt|denied|unavailable|timeout>",
+        "wire": {
+          "kind": "named",
+          "name": "GeolocationStatus"
+        }
+      }
+    }
+  },
+  "slices": {
+    "core": {
+      "adapterSources": {
+        "android": [
+          "android/Location.kt"
+        ],
+        "ios": [
+          "swift/Location.swift"
+        ],
+        "web": [
+          "web/location.mjs"
+        ]
+      },
+      "androidPermissions": [
+        "android.permission.ACCESS_COARSE_LOCATION"
+      ],
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "geolocation"
+        }
+      ],
+      "linkUnit": "exact_pkg_location_core",
+      "usageDescriptions": [
+        "NSLocationWhenInUseUsageDescription"
+      ]
+    }
+  },
+  "streams": {},
+  "targetRefusals": {
+    "linux": "Let the person choose a place instead.",
+    "macos": "Let the person choose a place instead.",
+    "tvos": "Let the person choose a place instead.",
+    "windows": "Let the person choose a place instead."
+  },
+  "version": "0.1.0",
+  "views": {}
+}

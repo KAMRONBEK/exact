@@ -490,7 +490,7 @@ component App:
         states: Some(30),
         ..Default::default()
     };
-    let verdict = exact_session_verify::served(app, request);
+    let verdict = exact_session_verify::served(app, request, Default::default());
     assert_eq!(
         verdict.findings[0].id, "verify.incomplete",
         "{:?}",

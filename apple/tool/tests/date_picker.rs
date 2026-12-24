@@ -196,7 +196,12 @@ fn empty_day_is_unselected_until_chosen() {
         "let input, let self, self.deliver(input, files.payload)",
         "input != nil, let self, self.deliver(request.input, files.payload)",
     );
+    let recounted = file.replace(
+        "controller.allowsMultipleSelection ||",
+        "flags & 32 != 0 ||",
+    );
     assert_ne!(date, selected);
+    assert_ne!(file, recounted);
     assert_ne!(file, retained);
     assert_ne!(file, stale_cancel);
     assert_ne!(file, stale_import);
@@ -209,6 +214,12 @@ fn empty_day_is_unselected_until_chosen() {
         (&date, &retained, &time, "Removed input received cancel"),
         (&date, &stale_cancel, &time, "Stale cancel revision"),
         (&date, &stale_import, &time, "Stale import revision"),
+        (
+            &date,
+            &recounted,
+            &time,
+            "Lost files picked before the input turned single",
+        ),
         (&date, &file, &time, "Calendar checks passed"),
     ] {
         fs::write(&time_path, clock).unwrap();

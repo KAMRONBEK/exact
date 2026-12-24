@@ -4,6 +4,7 @@ mod account;
 use crate::Result;
 use exact_module_schema::{local, BundleContribution, ModuleSchema, Target, TypeRef};
 use exact_pkg_in_app_browser as browser;
+use exact_pkg_location as location;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
@@ -105,6 +106,9 @@ fn bindings(schema: &ModuleSchema, pkg: &str, provider: Option<&str>) -> Result<
     let mut src = format!("package {pkg}\n\nimport exact.android.ExactModuleContext\nimport exact.android.ExactCommand\nimport exact.android.app.Arguments\nimport exact.android.app.Answer\n\n");
     if provider.is_some() {
         src.push_str("import exact.modules.exact_media.*\n\n");
+    }
+    for name in schema.enums.iter().map(|e| &e.name) {
+        src.push_str(&format!("private fun put_{name}(out: Answer, v: String) = out.text(v)\nprivate fun get_{name}(args: Arguments) = args.text()\ninternal typealias `{name}` = String\n"));
     }
     for shape in &schema.shapes {
         let name = &shape.name;
@@ -225,8 +229,13 @@ fn needs_window_extensions(plan: &exact_plan::Plan) -> bool {
     false
 }
 
-fn recording(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSchema, String)> {
-    let mut schema = local::recording_schema(plan, id, exact_pkg_media::schema(), Target::Android)?;
+/// The schema of a standard provider that asks for a permission. The app must grant
+/// its capability and explain the request.
+fn permitted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSchema, String)> {
+    let mut schema = match local::provider_interface(id) {
+        location::PACKAGE_ID => local::location_provider(plan, id, location::schema()),
+        _ => local::recording_schema(plan, id, exact_pkg_media::schema(), Target::Android),
+    }?;
     let config = crate::hybrid_verify::app_config(root)?;
     let slice = &schema.slices[0];
     let permission = slice
@@ -236,7 +245,7 @@ fn recording(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSc
             BundleContribution::AndroidPermission { name } => Some(name.clone()),
             _ => None,
         })
-        .ok_or("Missing audio permission declaration")?;
+        .ok_or_else(|| format!("Missing permission declaration in {id}"))?;
     for grant in &slice.grants {
         if let exact_module_schema::GrantSpec::Capability { name } = grant {
             reject_if!(!config["grants"].as_array().is_some_and(|v| v.iter().any(|g| g == name)) =>
@@ -269,8 +278,8 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         Default::default()
     };
     for id in packages.into_values().filter(|id| id.starts_with("local/")) {
-        if local::provider_interface(id) == local::media::PACKAGE_ID {
-            recording(plan, id, &root)?;
+        if let local::media::PACKAGE_ID | location::PACKAGE_ID = local::provider_interface(id) {
+            permitted(plan, id, &root)?;
             continue;
         }
         if !local::app_owned(id) {
@@ -339,6 +348,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
         String::new()
     };
     let mut custom_tabs = false;
+    let mut prompts = String::new();
     let mut permissions = BTreeSet::new();
     let mut header = " {".to_string();
     let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
@@ -351,7 +361,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             continue;
         }
         if local::provider_interface(id) == local::media::PACKAGE_ID {
-            let (schema, permission) = recording(plan, id, &root)?;
+            let (schema, permission) = permitted(plan, id, &root)?;
             let interface =
                 exact_module_schema::codegen::generate_kotlin(&schema, local::media::AUDIO)?;
             write(dir, "MediaSlice.kt", &interface.content)?;
@@ -400,6 +410,12 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             custom_tabs = true;
             sources += 1;
             (schema, browser::KOTLIN_PACKAGE.into(), Vec::new())
+        } else if local::provider_interface(id) == location::PACKAGE_ID {
+            let (schema, permission) = permitted(plan, id, &root)?;
+            write(dir, "Location.kt", location::ANDROID_SOURCE)?;
+            sources += 1;
+            prompts = format!("    override fun prompts(packageId: String, operation: String): Set<String>? = if (\"$packageId/$operation\" == \"{id}/{}\") setOf(\"{permission}\") else null\n", location::POSITION);
+            (schema, location::KOTLIN_PACKAGE.into(), vec![permission])
         } else {
             if ext != id {
                 bail!("invalid local Android binding for {id}");
@@ -469,7 +485,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     }
     if !calls.is_empty() {
         write(dir, "LocalValues.kt", include_str!("LocalValues.kt"))?;
-        write(dir, "calls.kt", &format!("{API}class GeneratedLocalCalls : ExactOperationEntry{header}\n{account}    override fun presentation(packageId: String, operation: String): Set<String>? = when (\"$packageId/$operation\") {{\n{presentations}        else -> null\n    }}\n    override suspend fun invoke(context: ExactModuleContext, packageId: String, operation: String, arguments: ByteArray, command: ExactCommand): ByteArray = when (packageId) {{\n{calls}        else -> error(\"Unknown local package\")\n    }}\n}}\n"))?;
+        write(dir, "calls.kt", &format!("{API}class GeneratedLocalCalls : ExactOperationEntry{header}\n{account}{prompts}    override fun presentation(packageId: String, operation: String): Set<String>? = when (\"$packageId/$operation\") {{\n{presentations}        else -> null\n    }}\n    override suspend fun invoke(context: ExactModuleContext, packageId: String, operation: String, arguments: ByteArray, command: ExactCommand): ByteArray = when (packageId) {{\n{calls}        else -> error(\"Unknown local package\")\n    }}\n}}\n"))?;
     }
     if has_local && views.is_empty() && calls.is_empty() {
         return Err("no supported Android call or view for the selected local package".into());

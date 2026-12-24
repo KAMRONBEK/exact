@@ -318,8 +318,10 @@ fn rust_bake_keeps_the_event_reader_off_the_adjacent_page_chain() {
     plan.facts.replies = replies;
     assert_eq!(plan.str(plan.resources[0].name), "event");
     assert!(plan.pagination(exact_plan::ResourcesId(1)).is_some());
+    let callbacks =
+        crate::live_replies::stream_callbacks(&plan, &mut crate::census::Census::default());
     let mut js = String::new();
-    crate::live_replies::emit(&plan, &mut crate::census::Census::default(), &mut js);
+    crate::live_replies::emit(&plan, &callbacks, &mut js);
     assert!(
         js.starts_with("const eventStreams={0:"),
         "{}",

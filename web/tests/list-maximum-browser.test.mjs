@@ -19,8 +19,14 @@ import { routeSlides } from './routes/slide.mjs';
 import { registerSiblingPaths } from './support/sibling-paths.mjs';
 import { unmatchedLinks } from './support/unmatched-links.mjs';
 import { registerTileReorder } from './support/tile-reorder.mjs';
-import { appShortcuts } from './support/app-shortcuts.mjs';
+import { appShortcuts, platformShortcuts, explicitLink, computedKeys, invalidCommandKey, embeddedKeys } from './support/app-shortcuts.mjs';
 import { registerPressRoles } from './support/press-roles.mjs';
+
+test('explicit link shortcuts activate links', () => explicitLink(build, visit));
+test('computed shortcuts read the platform only for Mod', () => computedKeys(build, visit));
+test('computed shortcuts discard Mod in key position', () => invalidCommandKey(build, visit));
+test('embedded shortcuts resolve on mount', () => embeddedKeys(build, visit));
+test('shortcuts use the reader’s command key', () => platformShortcuts(build, visit));
 
 for (const engine of ['chromium','firefox']) for (const dev of [false,true]) {
   test(`the app routes unclaimed shortcuts in ${engine} (dev=${dev})`, async () => {

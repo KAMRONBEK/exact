@@ -609,7 +609,8 @@ pub fn stretches_a_ratio(tree: &dyn LayoutTree, node: NodeKey) -> bool {
             in_flow(cs)
                 && cs.display != Display::None
                 && cs.size[1] == LengthValue::Auto
-                && (cs.aspect_ratio.is_some() && cs.size[0] == LengthValue::Auto
+                && ((cs.aspect_ratio.is_some() || cs.leaf_sizing.is_replaced())
+                    && cs.size[0] == LengthValue::Auto
                     || stretches_a_ratio(tree, child))
         })
 }

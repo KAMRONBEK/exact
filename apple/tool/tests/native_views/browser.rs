@@ -39,6 +39,7 @@ fn reader_requires_the_matching_swift_provider() {
             exact_pkg_media::schema,
             exact_pkg_notifications::schema,
             exact_pkg_in_app_browser::schema,
+            exact_pkg_location::schema,
         );
         let select = || apple_provider(root, target, &plan, id, root, schemas);
         let refuse = || {

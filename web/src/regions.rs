@@ -18,7 +18,7 @@ mod press;
 mod scalar;
 use press::PressRows;
 mod data_arms;
-pub(crate) use data_arms::RouteTargets;
+pub(crate) use data_arms::{reads_route, RouteTargets};
 mod data_library;
 pub(crate) mod data_split;
 mod eligibility;
@@ -28,8 +28,8 @@ mod name_guards;
 pub(crate) use eligibility::REPEATED_MANIFEST;
 use eligibility::*;
 pub(crate) use eligibility::{
-    admit_stack_entry, can_defer, changes_router, data_eligible, eligible, guarded_frames,
-    own_selection, share_url, stack_views,
+    admit_stack_entry, can_defer, changes_router, data_blockers, data_eligible, eligible,
+    guarded_frames, own_selection, share_url, stack_views,
 };
 use loader::*;
 use name_guards::*;

@@ -897,6 +897,7 @@ pub(super) fn exact_intrinsic_inline(
         || s.writing != Writing::default()
         || s.aspect_ratio.is_some()
         || s.block.is_some()
+        || s.uses_intrinsic_keyword(0)
         || info.has_text
         || info.deps.nan_lengths != 0
         || s.size[0].reads_basis(calc)
@@ -944,11 +945,10 @@ pub(super) fn exact_intrinsic_inline(
         if cs.display == Display::None || !in_flow(cs) {
             continue;
         }
-        if cs.uses_intrinsic_keyword(0)
-            || (is_row
-                && (cs.flex_basis != LengthValue::Auto
-                    || cs.flex_item_keywords != FlexItemKeywords::default()
-                    || cs.flex_grow != 0. && cs.flex_shrink == 0.))
+        if is_row
+            && (cs.flex_basis != LengthValue::Auto
+                || cs.flex_item_keywords != FlexItemKeywords::default()
+                || cs.flex_grow != 0. && cs.flex_shrink == 0.)
             || cs
                 .margin
                 .iter()

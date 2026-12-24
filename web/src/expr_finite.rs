@@ -381,10 +381,9 @@ fn numeric_css(
         let tail = crate::resource::quote(parts.next().unwrap());
         Ok(format!("({css}+{tail}+';')"))
     } else {
-        let signed = matches!(
-            id,
-            Left | Right | Top | Bottom | Scale | Order | Rotate | X | Y | Cx | Cy
-        ) || crate::bindings::styles::margin(id);
+        use crate::bindings::styles::{inset, margin};
+        let signed =
+            inset(id) || margin(id) || matches!(id, Scale | Order | Rotate | X | Y | Cx | Cy);
         let (number, unit) = match (id, length_template) {
             (_, Some(template)) => {
                 let unit = match template.shape.strip_prefix('#') {

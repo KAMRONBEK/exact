@@ -59,6 +59,12 @@ mod snapshot;
     not(exact_core_product),
     any(test, not(feature = "captured-archive"))
 ))]
+mod watch_clock;
+#[cfg(all(
+    target_vendor = "apple",
+    not(exact_core_product),
+    any(test, not(feature = "captured-archive"))
+))]
 mod watch_state;
 #[cfg(not(exact_core_no_std))]
 pub mod window;
@@ -1206,6 +1212,8 @@ pub mod gestures;
 pub mod ibex_carrier;
 #[cfg(any(exact_mac_store, feature = "ibex-carrier"))]
 pub mod mac_calls;
+#[cfg(any(test, feature = "share-handler"))]
+mod share_handler;
 #[cfg(all(feature = "tier2-text", exact_core_product, exact_tier2_text))]
 pub mod tier2_text;
 #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]

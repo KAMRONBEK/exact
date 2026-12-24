@@ -163,7 +163,12 @@ private func checkInheritedState(_ host: SessionView, _ revNum: inout UInt64) {
     precondition(!top.acceptsFirstResponder && !top.isAccessibilityEnabled())
     let hit = scroller.hitTest(point)
     precondition((hit === top) != blocked && hit !== action, "click passed a disabled button")
+    let blank = NSPoint(x: 120, y: 50)
+    precondition((scroller.hitTest(blank) == nil) == blocked, "scroll hit ignored inertness")
     if !blocked {
+      scroller.axHidden = true
+      precondition(scroller.hitTest(blank) != nil, "accessibility hiding blocked scroll input")
+      scroller.axHidden = false
       top.pointerEventsNone = true
       precondition(scroller.hitTest(point) === action, "pointer opt-out blocked the lower button")
       top.pointerEventsNone = false

@@ -154,6 +154,7 @@ pub(crate) fn sheets(
         (scheme.is_none() && census.scheme_cookie.is_none()).then_some(census.edit_scheme);
     page.destructive_ink
         .append_css(&mut layout_css, button_scheme);
+    sizing_titles_css(plan, &mut layout_css);
     let insets = census.local_insets
         | pointer_local_insets
         | projection::styles::reads_local_inset(&page.grouped_style);
@@ -186,6 +187,17 @@ pub(crate) fn sheets(
         fixed_css,
         scheme,
     })
+}
+
+/// A button's other titles follow its caption's text in a box with no height, so the longest
+/// sets the width. They wrap only if the text may, and every space counts, so no caption is
+/// wider. Generated content stays out of selection and Find, and hidden content out of the
+/// accessibility tree. Layout containment keeps the button's baseline on its own title.
+fn sizing_titles_css(plan: &plan::Plan<'_>, css: &mut String) {
+    let titles = exact_kernel_style::PropId::TextReservation;
+    if plan::has_prop(plan.bindings.iter(), titles) {
+        css.push_str("[data-exact-titles]::after{content:attr(data-exact-titles);display:block;height:0;overflow:hidden;visibility:hidden;white-space:pre-wrap;text-wrap-mode:inherit;contain:layout}");
+    }
 }
 
 pub(crate) fn project(
@@ -326,7 +338,7 @@ pub(crate) fn project(
                     tabs.script
                 };
                 let script = tabs.script.and(shared_script);
-                census.authored_tab_keys = tabs.marks(shared_script);
+                census.tab_keys = tabs.for_script(shared_script);
                 if let Some(script) = script {
                     out.tabs_by_document.insert(file.clone(), script);
                 }
@@ -394,6 +406,10 @@ pub(crate) fn project(
                             file: file.clone(),
                             route_name: plan.str(plan.routes[index].name).to_owned(),
                             has_inline_tabs: out.tabs_by_document.contains_key(file),
+                            moves_focus: out
+                                .tabs_by_document
+                                .get(file)
+                                .is_some_and(|script| script.keys.is_some() || script.menu),
                             has_reactive_each,
                             has_cold_handlers,
                         });

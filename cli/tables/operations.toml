@@ -2045,26 +2045,26 @@ output = """
 verb = "verify"
 summary = "Check hostless app facts and print a receipt."
 description = """
-Walks check errors, controls, reachability, URLs and reply order.
+Stops the previous walk for this app and waits for a verdict.
+Checks errors, controls, reachability, URLs and reply order.
 Exhaustive walks keep every path. In app.test.contract use
 `expect request`, `expect no requests` or `expect fetch "prefix" [method M]`
-with `times == N` or `has header "name"`. Failures replay in fresh sessions.
-Long walks return a handle."""
+with `times == N` or `has header "name"`. Failures replay in fresh sessions."""
 handler = "crate::ops::verify::verify"
-target = { name = "folder", required = false, help = "App folder (default: the current one)." }
+target = { name = "folder", required = false, help = "App folder (defaults to .)." }
 flags = [
-    { name = "handle", help = "Return the walk's handle immediately; take its receipt with exact wait." },
+    { name = "handle", help = "Return a handle now. Get the verdict with exact wait." },
 ]
 hosts = []
 args = [
-    { name = "depth", type = "integer", required = false, min = 0, max = 32, help = "Inputs after an open, at most (default 6)." },
-    { name = "states", type = "integer", required = false, min = 1, max = 100000, help = "States visited, at most (default 400)." },
-    { name = "merge", type = "string", required = false, help = "State merge: key (default), exact-state, or path." },
+    { name = "depth", type = "integer", required = false, min = 0, max = 32, help = "Max inputs after open (default 6)." },
+    { name = "states", type = "integer", required = false, min = 1, max = 100000, help = "Max states (default 400)." },
+    { name = "merge", type = "string", required = false, help = "key (default), exact-state or path." },
 ]
 side_effects = ["writes-files", "spawns"]
-progress = "none"
+progress = "events"
 cancellation = "instant"
-refusals = ["session.no-app", "session.refused", "verify.false", "verify.incomplete"]
+refusals = ["session.no-app", "session.not-running", "session.refused", "verify.false", "verify.incomplete"]
 refused = '{ "type": "object", "description": "Refused once the session answered: the checkpoint it stands at.", "additionalProperties": false, "required": ["checkpoint"], "properties": { "checkpoint": { "type": "string" } } }'
 output_defs = "verification"
 output = '''

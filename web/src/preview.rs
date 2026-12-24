@@ -261,13 +261,15 @@ impl Previews {
                 ));
                 "element.part.add('frame');"
             };
-            assets.insert(
-                "exact-preview.mjs".into(),
-                include_str!("preview.js")
-                    .replace("/*preview.part*/", part)
-                    .into_bytes(),
+            let module = include_str!("preview.js")
+                .replace("/*preview.part*/", part)
+                .into_bytes();
+            let address = format!(
+                "exact-preview.{}.mjs",
+                crate::modules::digest([("", &*module)])
             );
-            head.push_str(&format!(r#"<style>:where(exact-preview[data-exact-preview]){{display:inline-block}}</style><script type="module" src="/exact-preview.mjs" data-preview-origins="{origins}"></script>"#));
+            head.push_str(&format!(r#"<style>:where(exact-preview[data-exact-preview]){{display:inline-block}}</style><script type="module" src="/{address}" data-preview-origins="{origins}"></script>"#));
+            assets.insert(address, module);
         }
         head
     }

@@ -4,5 +4,5 @@ budget_ms = 3700
 readings_ms = [1734, 1837, 1736, 1636, 1594]
 
 gate = true
-paths = ["host/windows", "host/linux/src", "host/linux/Cargo.toml", "apps/files", "apps/sheet", "apps/player", "apps/chat", "apps/local-chat"]
+paths = ["host/windows", "host/linux/src", "host/linux/Cargo.toml", "apps/files", "apps/koma", "apps/sheet", "apps/player", "apps/chat", "apps/local-chat"]
 reason = "Run the scripted Chat window against its Contract plan, compiled script and desktop adapters."

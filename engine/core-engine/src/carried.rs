@@ -51,7 +51,7 @@ pub(super) fn column_text(set: &dyn Set, key: PropId) -> Option<&Text> {
 }
 
 /// The finite number that a property holds.
-#[cfg(any(test, exact_native, feature = "form-controls"))]
+#[cfg(any(test, not(exact_core_product), exact_native, feature = "form-controls"))]
 fn number(set: &dyn Set, key: PropId) -> Option<f64> {
     match set.get(key as u16)? {
         Value::Int(n) => Some(*n as f64),
@@ -627,8 +627,19 @@ pub(super) fn box_shadow_row(
     })?
 }
 
-/// Sanitize a range value using the HTML `input type="range"` algorithm (`kernel/style/src/control.rs`).
-#[cfg(any(exact_native, feature = "form-controls"))]
+/// An invalid authored value places the thumb at the nearest step to the midpoint.
+#[cfg(any(not(exact_core_product), exact_native, feature = "form-controls"))]
+pub(super) fn shown_range_value(min: f64, max: f64, step: Option<f64>, text: &str) -> f64 {
+    let value = text
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|n| n.is_finite())
+        .unwrap_or(min + (max - min) / 2.0);
+    sanitize_range_value(min, max, step, value)
+}
+
+#[cfg(any(not(exact_core_product), exact_native, feature = "form-controls"))]
 pub(super) fn range_bounds_from_props(properties: &Properties) -> (f64, f64, Option<f64>) {
     let Some(set) = properties.carried() else {
         return (0.0, 100.0, Some(1.0));
@@ -645,7 +656,8 @@ pub(super) fn range_bounds_from_props(properties: &Properties) -> (f64, f64, Opt
     (min, max, step)
 }
 
-#[cfg(any(exact_native, feature = "form-controls"))]
+/// Sanitize a range value using the HTML `input type="range"` algorithm (`kernel/style/src/control.rs`).
+#[cfg(any(not(exact_core_product), exact_native, feature = "form-controls"))]
 pub(super) fn sanitize_range_value(min: f64, max: f64, step: Option<f64>, value: f64) -> f64 {
     let clamped = value.clamp(min, max);
     let Some(step) = step else {
@@ -656,7 +668,11 @@ pub(super) fn sanitize_range_value(min: f64, max: f64, step: Option<f64>, value:
     #[cfg(exact_core_no_std)]
     let (floor, round) = (libm::floor, libm::round);
     let tidy = |x: f64| round(x * 1e9) / 1e9;
-    let mut snapped = min + floor((clamped - min) / step + 0.5) * step;
+    // Subtracting a nonzero minimum can put a decimal tie just below half a step.
+    // Limit the correction to a small fraction of one step even at very large offsets.
+    let ticks = (clamped - min) / step;
+    let error = f64::EPSILON * (clamped.abs().max(min.abs()) / step + ticks);
+    let mut snapped = min + floor(ticks + 0.5 + error.min(1e-7)) * step;
     if snapped > max && (tidy(snapped) != max || tidy(min) != min || tidy(step) != step) {
         snapped -= step;
     }

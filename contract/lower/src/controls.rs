@@ -4,10 +4,8 @@
 //! carries.
 
 mod native_rows;
-pub(crate) use native_rows::native_row;
-use native_rows::{
-    always_empty, button_line_clamp_ok, literals, may_be_empty, native_motion, NATIVE_ROWS,
-};
+use native_rows::{always_empty, button_line_clamp_ok, may_be_empty, native_motion, NATIVE_ROWS};
+pub(crate) use native_rows::{literals, native_row};
 
 use crate::tags::Tag;
 use crate::{err, LowerError, Lowerer};
@@ -339,7 +337,7 @@ pub(crate) fn control(
         a.written
             && matches!(
                 a.name.as_str(),
-                "-exact-control-size" | "-exact-corner-style"
+                "-exact-control-size" | "-exact-corner-style" | "-exact-sizing-titles"
             )
     }) {
         return err(
@@ -546,6 +544,13 @@ fn valid_filter(token: &str) -> bool {
 /// falls back to its intrinsic size: 129 for a range, `10em` by `1em` for a
 /// progress (`kernel/src/control.rs`). No host widens either itself.
 pub(crate) const FULL_WIDTH: &[(StyleId, &str)] = &[(StyleId::Width, "100%")];
+
+/// Whether the element is a range, or a `progress` that shows how far it is.
+pub(crate) fn full_width(tag: &str, attrs: &[contract_syntax::Attr]) -> bool {
+    let shows = |a: &contract_syntax::Attr| matches!(a.name.as_str(), "value" | "start");
+    contract_syntax::input_control(tag, attrs) == Some("range")
+        || tag == "progress" && attrs.iter().any(shows)
+}
 
 /// A `select` is no wider than what holds it (LLP 1115.000 D10.4).
 pub(crate) const CONTAINED: &[(StyleId, &str)] = &[(StyleId::MaxWidth, "100%")];
@@ -1040,6 +1045,18 @@ impl Lowerer<'_> {
                 span,
             );
         }
+        if let Some(a) = attrs.iter().find(|a| a.name == "-exact-sizing-titles") {
+            let mut children = children.iter();
+            if faces.iter().any(|face| *face != (1, 0))
+                || !children.all(crate::buttons::plain_caption)
+            {
+                return err(
+                    "lower-button-style-attr",
+                    "`-exact-sizing-titles` names the other titles of a button that shows one `text`, itself or in an `if`, and no `image`",
+                    a.span,
+                );
+            }
+        }
         if !labelled && faces.contains(&(0, 1)) {
             return err(
                 "lower-button-content",
@@ -1193,15 +1210,35 @@ fn face_counts(
                 }
                 let omitted = lower.without_inherited(attrs);
                 let attrs = omitted.as_deref().unwrap_or(attrs);
-                let class = lower.class_rows(attrs)?.map(|(_, rows)| rows).unwrap_or_default();
+                let class = lower
+                    .class_rows(attrs)?
+                    .map(|(_, rows)| rows)
+                    .unwrap_or_default();
                 for a in class.iter().chain(attrs) {
-                    if matches!(a.name.as_str(), "class" | "testId") { continue; }
+                    if matches!(a.name.as_str(), "class" | "testId") {
+                        continue;
+                    }
                     let allowed = match crate::tags::attr(&a.name) {
                         Some(crate::tags::AttrTarget::Styles(rows)) => rows.iter().all(|r| {
                             if tag == "text" {
-                                matches!(r, StyleId::FontSize | StyleId::FontWeight | StyleId::TextColor | StyleId::WhiteSpace | StyleId::LineClamp | StyleId::TextAlign)
+                                matches!(
+                                    r,
+                                    StyleId::FontSize
+                                        | StyleId::FontWeight
+                                        | StyleId::TextColor
+                                        | StyleId::WhiteSpace
+                                        | StyleId::LineClamp
+                                        | StyleId::TextAlign
+                                )
                             } else {
-                                matches!(r, StyleId::TintColor | StyleId::FontSize | StyleId::FontWeight | StyleId::SymbolRendering | StyleId::SymbolPalette)
+                                matches!(
+                                    r,
+                                    StyleId::TintColor
+                                        | StyleId::FontSize
+                                        | StyleId::FontWeight
+                                        | StyleId::SymbolRendering
+                                        | StyleId::SymbolPalette
+                                )
                             }
                         }),
                         _ => false,
@@ -1350,6 +1387,8 @@ pub(crate) fn check_zero_size(
         "padding-bottom",
         "padding-left",
         "padding-inline",
+        "padding-inline-start",
+        "padding-inline-end",
         "padding-block",
         "min-width",
         "min-height",

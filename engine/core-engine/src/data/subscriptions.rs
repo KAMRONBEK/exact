@@ -43,16 +43,13 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if let Err(verdict) = self.check_reply_admitted(cap) {
             return verdict;
         }
-        let target = (self.session.as_ref()).and_then(|s| s.work_target(cap.record));
-        let Some(WorkTarget::Resource(index)) = target else {
+        let Some(session) = self.session.as_ref() else {
+            return Verdict::OwnerGone;
+        };
+        let Some(WorkTarget::Resource(index)) = session.work_target(cap.record) else {
             return Verdict::AppRefused;
         };
-        let ticket = cap.record.ticket();
-        let previous = match self.module_samples.get(&index) {
-            Some(&(owner, last)) if owner == ticket => last,
-            _ => 0,
-        };
-        if previous.checked_add(1) != Some(sequence) {
+        if session.next_module_sequence(index) != Some(sequence) {
             return Verdict::Dropped;
         }
         let arrival = self.begin_arrival();
@@ -69,7 +66,6 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             self.retire_clock_arm();
         }
         self.timing.arm.commit_arrival(arrival);
-        self.module_samples.insert(index, (ticket, sequence));
         self.view.status.changed(false);
         Verdict::Accepted
     }

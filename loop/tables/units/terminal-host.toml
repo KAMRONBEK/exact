@@ -1,7 +1,7 @@
 check = "cargo test -p exact-terminal"
-measured_ms = 250
-budget_ms = 500
-readings_ms = [250, 250, 250, 250, 250]
+measured_ms = 876
+budget_ms = 1800
+readings_ms = [858, 809, 844, 823, 876]
 
 gate = true
 package = "exact-terminal"

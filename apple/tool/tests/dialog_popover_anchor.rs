@@ -180,14 +180,14 @@ fn compile_swift(files: &[&Path], out_bin: &Path) {
         "-swift-version".to_owned(),
         "5".to_owned(),
     ];
-    for file in ["FieldCommands.swift", "ShareRequest.swift", "Share.swift"] {
-        args.push(
-            repo_root()
-                .join("apple/swift")
-                .join(file)
-                .display()
-                .to_string(),
-        );
+    for file in [
+        "swift/FieldCommands.swift",
+        "swift/ShareRequest.swift",
+        "swift/Share.swift",
+        "excerpt/Excerpt.swift",
+        "excerpt/Sheet.swift",
+    ] {
+        args.push(repo_root().join("apple").join(file).display().to_string());
     }
     for f in files {
         args.push(f.to_str().unwrap().to_owned());
@@ -428,6 +428,7 @@ struct DialogPopoverAnchorMain {
       hero.isHidden = false
       host.applyFieldCommands(owner, ExactSceneAcknowledgement(revision: 3))
       check(child.shares.count == 2, "no partial request or stale delivery")
+      checkExcerpt(in: host)
       host.views[77] = nil
       host.views[78] = nil
       host.session = nil
@@ -706,7 +707,9 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
     )
     .unwrap();
     fs::write(&dialogs_path, &dialogs_src).unwrap();
-    fs::write(&harness_path, [DIALOG_TYPES, ALERT_ANCHOR_HARNESS].concat()).unwrap();
+    let excerpt = include_str!("ExcerptShare.swift");
+    let harness = [DIALOG_TYPES, ALERT_ANCHOR_HARNESS, excerpt].concat();
+    fs::write(&harness_path, harness).unwrap();
 
     // Verify Dialogs.swift never attaches popoverPresentationController to `.alert` (`r.kind == 0`),
     // and never passes `host.bounds` as a popover `sourceRect`.

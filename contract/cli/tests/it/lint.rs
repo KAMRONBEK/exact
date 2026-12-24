@@ -449,6 +449,12 @@ fn bake_refuses_a_pressable_with_zero_area() {
     }
 }
 
+#[test]
+fn a_pressable_as_tall_as_a_percentage_fallback_has_an_area() {
+    let src = "component A\n  state n = 0\n  action go\n    n = 1\n  view\n    row height=44\n      button press=go width=44 height=\"env(viewport-segment-height 1 0, 50%)\" padding=0 border-width=0 aria-label=\"Go\"\n";
+    contract::bake(contract::compile(src).unwrap(), NoData).unwrap();
+}
+
 fn empty_controls_sized_by_flex(attrs: &str, width: f32) {
     for control in ["button press=go", "link href=\"/close\""] {
         for applied in [attrs, "class=Size"] {
@@ -496,7 +502,12 @@ fn empty_controls_can_take_their_size_from_logical_padding() {
         format!("component App\n  action go\n  view\n    column\n      {control} {attrs} aria-label=\"Close\"\n")
     };
     for control in ["button press=go", "link href=\"/close\""] {
-        for attrs in ["padding-inline=12", "padding-block=8"] {
+        for attrs in [
+            "padding-inline=12",
+            "padding-inline-start=12",
+            "padding-inline-end=12",
+            "padding-block=8",
+        ] {
             if let Err(e) = contract::compile(&source(control, attrs)) {
                 panic!("{control} {attrs}: {e}");
             }
@@ -956,6 +967,9 @@ fn the_style_hint_suggests_only_what_compiles() {
 #[test]
 fn the_style_hint_keeps_importance_for_properties_with_shared_rows() {
     for (a, b) in [
+        ("padding-inline: 8px", "padding-left: 4px"),
+        ("padding-inline-start: 8px", "padding-left: 4px"),
+        ("margin-inline-end: 4px", "margin-right: 8px"),
         ("border-color: red", "border-bottom-color: blue"),
         ("border-width: 2px", "border-top: 1px solid red"),
         ("border-top: 1px solid red", "border-color: blue"),

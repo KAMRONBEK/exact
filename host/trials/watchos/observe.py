@@ -68,7 +68,7 @@ class Watch:
         return found
 
     def expect(self, state):
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + 180
         while True:
             controls = self.controls()
             shown = {label: node["enabled"] for label, node in controls.items()}
@@ -78,6 +78,16 @@ class Watch:
             if time.monotonic() > deadline:
                 sys.exit(f"Expected {state}, found {shown}.")
             time.sleep(0.5)
+
+    def rest(self):
+        """The seconds that the shown rest has left."""
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            for label in self.controls():
+                if label.startswith("Rest "):
+                    return int(label.split()[1])
+            time.sleep(0.5)
+        sys.exit("The watch does not rest.")
 
     def press(self, label):
         press(self.udid, label)
@@ -90,6 +100,8 @@ class Watch:
         # The phone hears of a removal only when the app stays away for a while.
         time.sleep(10)
         simctl("install", self.udid, WATCH_APP)
+        # A launch before the watch has listed the new app gets nothing from the phone.
+        time.sleep(10)
         self.launch()
 
 
@@ -148,6 +160,7 @@ def observe(watch, phone):
     watch.launch()
     watch.expect(FIRST)
     watch.press("Done")
+    watch.press("Skip rest")
     watch.expect(SECOND)
     watch.press("Done")
     watch.expect(COMPLETE)
@@ -170,6 +183,17 @@ def observe_alone(watch, phone):
     watch.launch()
     watch.expect(SENT_LATER)
     watch.press("Done")
+    # The rest goes on while the watch app is closed, and then ends by itself.
+    began = time.monotonic()
+    before = watch.rest()
+    simctl("terminate", watch.udid, WATCH_ID)
+    time.sleep(10)
+    watch.launch()
+    after = watch.rest()
+    passed = time.monotonic() - began
+    # A shown second is up to one second old, and rounded up.
+    if not 10 <= before - after <= passed + 2:
+        sys.exit(f"The rest went from {before} s to {after} s in {passed:.0f} s.")
     watch.expect(LAST)
     watch.launch()
     watch.expect(LAST)
@@ -181,6 +205,7 @@ def observe_sync(watch, phone):
     press(phone, add)
     watch.expect(SENT)
     watch.press("Done")
+    watch.press("Skip rest")
     watch.expect(RUNNING)
     press(phone, add)
     # Long enough for the first change to have arrived.

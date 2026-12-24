@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 #[path = "../../packages/in-app-browser/src/identity.rs"]
 pub mod browser;
+#[path = "../../packages/location/src/identity.rs"]
+pub mod location;
 #[path = "../../packages/media/src/identity.rs"]
 pub mod media;
 #[path = "../../packages/notifications/src/test_permission.rs"]
@@ -366,7 +368,13 @@ fn add_sources(
         let mut refusal = None;
         // A declaration lists every host. Preserve a broken adapter's
         // diagnostic there until the corresponding target is selected.
-        let files = if targets.contains(&target) {
+        let files = if let Some(st) = schema.streams.iter().find(|st| !st.args.is_empty()) {
+            refusal = Some(format!(
+                "`{}` cannot take stream arguments on {}. Replace it with a parameterless revision stream and a keyed `read`.",
+                st.name, target.as_str()
+            ));
+            vec![]
+        } else if targets.contains(&target) {
             match apple::check_background_requirements(&schema.slices[0].grants, target)
                 .and_then(|_| source_files(root, target, consulted))
             {
@@ -739,6 +747,7 @@ pub fn provider_interface(id: &str) -> &str {
             | NOTIFICATIONS
             | MAPS
             | browser::PACKAGE_ID
+            | location::PACKAGE_ID
             | translation::PACKAGE_ID),
         ) => name,
         _ => id,
@@ -756,7 +765,9 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
         let id = plan.str(m.package);
         let name = plan.str(m.declared);
         match provider_interface(id) {
-            browser::PACKAGE_ID | translation::PACKAGE_ID => Some((name, id)),
+            browser::PACKAGE_ID | location::PACKAGE_ID | translation::PACKAGE_ID => {
+                Some((name, id))
+            }
             media::PACKAGE_ID if media::VIDEO_CALLS.contains(&name) => Some((name, id)),
             _ => None,
         }
@@ -794,6 +805,9 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
             | (browser::PACKAGE_ID, browser::CORE, browser::OPEN) => {
                 matches!(target, "ios" | "macos" | "android")
             }
+            (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
+                matches!(target, "ios" | "android")
+            }
             (translation::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos"),
             (NOTIFICATIONS, "local", SCHEDULE) => matches!(target, "ios" | "macos" | "linux"),
             (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => ios,
@@ -816,6 +830,20 @@ pub fn browser_provider(
         schema,
         &[(browser::CORE, &[browser::OPEN])],
         include_bytes!("../../registry/declarations/in-app-browser.json"),
+    )
+}
+
+pub fn location_provider(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        schema,
+        &[(location::CORE, &[location::POSITION, location::PERMISSION])],
+        include_bytes!("../../registry/declarations/location.json"),
     )
 }
 

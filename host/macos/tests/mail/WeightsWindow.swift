@@ -59,6 +59,20 @@ extension ExactMacAppDelegate {
   @MainActor private func checkLabelMeasurements() {
     #if TEST_WORKER_ENGINE
       let worker = WorkerCoreTextMeasurer()
+      for weight: UInt32 in [425, 500, 501, 502, 600, 650] {
+        for slant: UInt32 in [0, 1] {
+          var style = ExactSceneResolvedStyle()
+          style.size = 13
+          style.weight = weight
+          style.slant = slant
+          let expected = resolveMacFont(size: 13, weight: weight, slant: slant, numeric: 0)
+          func advance(_ face: CTFont) -> Double {
+            let text = NSAttributedString(string: "Messages", attributes: [.font: face])
+            return CTLineGetTypographicBounds(CTLineCreateWithAttributedString(text), nil, nil, nil)
+          }
+          precondition(abs(advance(worker.resolveFont(style)) - advance(expected)) < 0.01)
+        }
+      }
     #endif
     let offer: CGFloat = 93.5
     let font = NSFont.systemFont(ofSize: 13)

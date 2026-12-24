@@ -1,15 +1,16 @@
 # closes: An entry settled without its archive has every file hashed against the recorded manifest.
 # test: Launch.test_restored_tree_without_archive_refuses_changed_bytes
-# expect: (file='bin/exact')
+# expect: an entry that should be refused ran: pinned fixture RAN
 --- a/toolchain/src/cache.rs
 +++ b/toolchain/src/cache.rs
-@@ -301,9 +301,6 @@
-             "toolchain.manifest-mismatch",
-         )?;
-         release::observe("hash", "installed", bytes.len());
--        if digest(&bytes) != file.sha256 {
+@@ -321,9 +321,7 @@
+     crate::validate_manifest(&manifest, target)?;
+     let files = listed(stamped, &manifest)?;
+     for (name, file) in &manifest.files {
+-        if digest(&read_entry(name, file.bytes)?) != file.sha256 {
 -            return Err(differs(name, "differs in bytes"));
 -        }
++        read_entry(name, file.bytes)?;
      }
      Ok(Some(Complete::verified(
          hash,

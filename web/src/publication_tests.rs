@@ -1158,9 +1158,10 @@ component Still(start: string, loaded: action()):
         for part in ["userActivation", "stopImmediatePropagation"] {
             assert_eq!(html.contains(part), starts, "{element}: {part}");
         }
-        let built = crate::build_embed(&request, &Default::default());
-        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
-        let js = std::fs::read_to_string(request.out.join("index.js")).unwrap();
+        let mut census = crate::census::Census::default();
+        census.embed = Some(Default::default());
+        let site = crate::prepare_recorded(&request, &mut census).unwrap();
+        let js = std::str::from_utf8(&site.files["index.js"]).unwrap();
         for recorder in ["r._media", "e._media", "_early", "_load"] {
             assert!(!js.contains(recorder), "{element}: {recorder}");
         }
@@ -1199,7 +1200,7 @@ component App:
     }
     let site = crate::prepare(&request).unwrap();
     let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
-    for sender in ["_modEvents", "gameOpen", "/exact-preview.mjs"] {
+    for sender in ["_modEvents", "gameOpen", "/exact-preview."] {
         assert!(html.contains(sender), "{sender}");
     }
     assert!(!html.contains("r._media"));
@@ -1358,5 +1359,78 @@ component App:
             let helper = html.find("const equal=").unwrap();
             assert_eq!(helper < html.find(first).unwrap(), early, "{app}");
         }
+    }
+}
+
+#[test]
+fn two_apps_on_one_origin_keep_their_own_scripts() {
+    let temp = tempfile::tempdir().unwrap();
+    let [first, second] = ["first", "second"].map(|name| {
+        let app = temp.path().join(name);
+        std::fs::create_dir_all(app.join("modules/web")).unwrap();
+        let write = |file: &str, text: &str| std::fs::write(app.join(file), text).unwrap();
+        let id = format!("dev.exact.{name}");
+        let manifest = serde_json::json!({"app": {"id": id, "name": name}, "modules": ["map-view"]});
+        write("app.json", &manifest.to_string());
+        write("modules/web/index.js", "export * from './helper.js';\n");
+        write("modules/web/helper.js", &format!("export const roster = '{name}';\n"));
+        write("modules/web/map.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>");
+        write(
+            "app.contract",
+            "component App:\n  view:\n    column:\n      map-view testId=\"map\"\n      image \"/exact-app-modules/map.svg\" alt=\"Map\"\n",
+        );
+        let out = temp.path().join(format!("{name}-site"));
+        let html = crate::tests::publish(&app, &out);
+        let entry = crate::tests::addressed(&out, "exact-app-modules/*/index.js").unwrap();
+        let directory = entry.parent().unwrap().strip_prefix(&out).unwrap();
+        assert!(html.contains(&format!("import(\"./{}/index.js\")", directory.display())));
+        assert!(out.join(directory).join("helper.js").is_file());
+        assert!(out.join("exact-app-modules/map.svg").is_file());
+        directory.to_owned()
+    });
+    // The entries are alike. The scripts that they load are not.
+    assert_ne!(first, second);
+}
+
+#[test]
+fn scripts_that_import_one_another_move_together() {
+    let mut modules = crate::modules::Modules::default();
+    let local = format!("exact-pkg/local/clock/{}.mjs", "a".repeat(64));
+    for (name, path) in [
+        ("notes", "exact-pkg/notes.mjs"),
+        ("cache", "exact-pkg/cache.mjs"),
+        ("push", "exact-pkg/notifications/push.mjs"),
+        ("clock", &local),
+        ("app", "exact-app-modules/index.mjs"),
+    ] {
+        modules.loaders.insert(name.into(), path.into());
+    }
+    let kept = [
+        crate::modules::PUSH_WORKER,
+        &local,
+        "exact-app-modules/img/Map.SVG",
+        "assets/a.mjs",
+    ];
+    let mut assets: std::collections::BTreeMap<String, Vec<u8>> = modules
+        .loaders
+        .values()
+        .map(String::as_str)
+        .chain(kept)
+        .chain(["exact-app-modules/work.mjs"])
+        .map(|path| (path.to_owned(), path.into()))
+        .collect();
+    modules.address(&mut assets);
+    for (name, path) in &modules.loaders {
+        assert!(assets.contains_key(path), "{name}: {path}");
+    }
+    let beside = |name: &str, file: &str| {
+        let (directory, _) = modules.loaders[name].rsplit_once('/').unwrap();
+        assets.contains_key(&format!("{directory}/{file}"))
+    };
+    assert!(beside("notes", "cache.mjs") && !beside("notes", "push.mjs"));
+    assert!(beside("app", "work.mjs") && beside("app", "img/Map.SVG"));
+    assert_eq!(modules.loaders["clock"], local);
+    for path in kept {
+        assert!(assets.contains_key(path), "{path}");
     }
 }

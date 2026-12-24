@@ -129,8 +129,11 @@ fn seeded_a_resource_reads_from_the_provider_again_when_its_argument_changes() {
 fn seeded_each_call_asks_whether_the_app_is_in_front() {
     let data = tempfile::tempdir().unwrap();
     let loaded = load(BUILT, packages, data.path()).unwrap();
-    loaded.2.modules.as_ref().unwrap().foreground.set(true);
+    let foreground = loaded.2.modules.as_ref().unwrap().foreground.clone();
     let mut page = show(Ok(loaded));
+    // The page calls once when it opens, and that call asked already.
+    page.says("1 m");
+    foreground.set(true);
     click(&mut page.display, "read");
     page.says("Process 7");
 }

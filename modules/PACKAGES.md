@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 16 standard packages, named `@exact/<name>`. Their
+Exact includes 17 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -19,6 +19,9 @@ On **iOS, Android, macOS and Linux**, Contract can call
 - Standalone iOS, macOS and Android apps without collections can record
   audio and read the level with [`@exact/media`](#exactmedia).
   On iOS this requires an app without Canvas drawers or `worlds`.
+- Standalone iOS and Android apps without collections can read the device's
+  position with [`@exact/location`](#exactlocation). On iOS, the app must
+  also omit Canvas drawers and `worlds`.
 - Standalone iOS apps without collections, Canvas drawers or `worlds`
   can also record video with sound through [`@exact/media`](#exactmedia)
   and call `scheduleLocal`, `subscribePush` and `unsubscribePush`
@@ -54,6 +57,7 @@ Check each package's entry for browser requirements.
 | [`@exact/keyboard`](#exactkeyboard) | Hide the software keyboard | `dismiss` |
 | [`@exact/local-auth`](#exactlocal-auth) | Biometric or passcode check | Refused |
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
+| [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
 | [`@exact/maps`](#exactmaps) | Pan and zoom a map and read its bounds | Refused |
 | [`@exact/media`](#exactmedia) | Record audio or video and take photos | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto` |
 | [`@exact/notifications`](#exactnotifications) | Local reminders and push notifications | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents` |
@@ -323,6 +327,75 @@ All five targets refuse the listener operations.
 
 `ListenerInfo` is `{ listenerId: number, address: string }`. `host` is
 `127.0.0.1`, `::1` or `localhost`, and port `0` picks a free port.
+
+### `@exact/location`
+
+Add `"@exact/location"` to `packages` and `"geolocation"` to `grants`
+in `app.json`. Explain the request for each platform you ship.
+
+```json
+{
+  "app": { "id": "com.example.nearby", "name": "Nearby" },
+  "packages": ["@exact/location"],
+  "grants": ["geolocation"],
+  "apple": { "permissions": { "NSLocationWhenInUseUsageDescription": "Shows what is near you." } },
+  "permissions": { "android.permission.ACCESS_COARSE_LOCATION": "Shows what is near you." }
+}
+```
+
+| Operation | Options | Result | Grants |
+|---|---|---|---|
+| `getCurrentPosition` | none | `GeolocationResult` | `geolocation` |
+| `geolocationPermission` | none | `GeolocationPermission` | `geolocation` |
+
+`getCurrentPosition` asks for permission if needed and reads the position
+once. `GeolocationResult` is `{ status, coords? }`. `coords` is
+`{ latitude, longitude, accuracy }` in degrees and metres. It is present
+only when `status` is `"located"`.
+
+| `status` | Meaning |
+|---|---|
+| `"located"` | `coords` holds the position. |
+| `"prompt"` | Android needs a press before it can ask. Call again from a button. |
+| `"denied"` | The person or a device setting refused. |
+| `"unavailable"` | The device cannot find its position, or the person left an Android app before it could. |
+| `"timeout"` | No position arrived within 15 seconds. |
+
+These outcomes are replies, so the mutation succeeds. iOS and the web can
+ask when the app opens. Android asks only after a press, but reads the
+position when the app opens if permission was given earlier.
+
+`geolocationPermission` reads the current choice without asking.
+`GeolocationPermission` is `{ state }`, which is `"prompt"`, `"granted"`
+or `"denied"`. Android reports a refusal as `"prompt"`.
+
+The position is approximate, typically within a few hundred metres. A
+browser can answer with a reading up to a minute old. Android blurs the
+position by a few kilometres and refreshes it at most every ten minutes, so
+`coords` can lag behind someone who is moving. The package does not follow
+movement, watch regions or read the position in the background.
+
+```contract
+use getCurrentPosition, GeolocationResult from "@exact/location"
+component App:
+  mutation place as shape GeolocationResult
+  derive found = match place { case some(p) => p.status, case none => "waiting" }
+  action locate:
+    send place = getCurrentPosition()
+  view:
+    column:
+      button "Find me" press=locate testId="locate"
+      text found testId="status"
+```
+
+In `app.test.contract`, supply the reply before the press.
+
+```contract
+test "A refusal":
+  answer call "getCurrentPosition" with {"status":"denied","coords":null}
+  tap "locate"
+  expect text "status" == "denied"
+```
 
 ### `@exact/maps`
 

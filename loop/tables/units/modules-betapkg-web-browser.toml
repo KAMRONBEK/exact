@@ -18,6 +18,7 @@ paths = [
   "modules/packages/keyboard/web",
   "modules/packages/local-auth/web",
   "modules/packages/local-server/web",
+  "modules/packages/location/web",
   "modules/packages/media/web",
   "modules/packages/notifications/web",
   "modules/packages/notifications/tests/alerts",

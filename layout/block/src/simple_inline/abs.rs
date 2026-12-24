@@ -23,6 +23,7 @@ pub(super) fn place_simple_abs_children(
     content: &mut ScrollContent,
     scroll_port: Option<LayoutRect>,
     ctx: &StepContext<'_>,
+    depth: u8,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
 ) -> Option<()> {
@@ -74,8 +75,16 @@ pub(super) fn place_simple_abs_children(
                 return None;
             }
             let prev_slot = prev.map(|pf| (pf, slot));
+            let asked = (ch, &cinfo);
             let (cid, child_run, in_slot) =
-                cold.layout_child(ctx, (ch, &cinfo), abs.space, prev_slot, None, budget)?;
+                match cold.reuse_child(ctx, prev_slot, asked, &abs.space) {
+                    Ok((cid, in_slot)) => (cid, 0, in_slot),
+                    Err(earlier) => {
+                        let (cid, run) =
+                            cold.ask_child(ctx, asked, abs.space, earlier, depth, budget)?;
+                        (cid, run, false)
+                    }
+                };
             (cid, child_run, in_slot, ctx.arena.read_child(cid, cs)?)
         } else {
             if abs.shrinks && sized_by_tracks(cs)[0]

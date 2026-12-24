@@ -300,7 +300,12 @@ pub(crate) fn normalize_css(prefix: &str, body: &str, excluded: &BTreeSet<StyleI
         let [Some(t), Some(r), Some(b), Some(l)] = keys.map(|key| last(&decls, key)) else {
             continue;
         };
-        if name == "border-radius" && [t, r, b, l].iter().any(|v| v.contains('/')) {
+        // A CSS-wide keyword must be the shorthand's only value.
+        let edges = [t, r, b, l];
+        if edges != [t; 4] && edges.iter().any(|v| styles::CSS_WIDE_KEYWORDS.contains(v)) {
+            continue;
+        }
+        if name == "border-radius" && edges.iter().any(|v| v.contains('/')) {
             continue;
         }
         decls.retain(|(k, _)| !keys.contains(k));

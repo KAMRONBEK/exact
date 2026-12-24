@@ -438,7 +438,8 @@ pub(crate) fn type_scopes(schema: &ModuleSchema) -> Vec<Position> {
         .shapes
         .iter()
         .flat_map(|s| &s.fields)
-        .chain(schema.operations.iter().flat_map(|op| &op.args));
+        .chain(schema.operations.iter().flat_map(|op| &op.args))
+        .chain(schema.streams.iter().flat_map(|st| &st.args));
     if fields.clone().any(|f| f.optional) {
         include(OptionalType);
     }

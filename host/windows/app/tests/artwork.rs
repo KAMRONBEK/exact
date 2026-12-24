@@ -166,6 +166,26 @@ fn seeded_a_plain_button_fits_its_caption_and_symbol() {
 }
 
 #[test]
+fn a_button_keeps_the_width_of_the_longest_title_it_names() {
+    let mut display = open(
+        r##"component App:
+  state shown = false
+  action flip:
+    shown = !shown
+  view:
+    column width=300 align-items="start":
+      button (shown ? "Hide" : "Reveal character") press=flip testId="kept" -exact-sizing-titles=["Hide", "Reveal character"]
+      button (shown ? "Hide" : "Reveal character") testId="plain"
+"##,
+    );
+    let long = bounds(&display, "kept")[2];
+    assert_eq!(long, bounds(&display, "plain")[2]);
+    click(&mut display, "kept");
+    assert_eq!(bounds(&display, "kept")[2], long);
+    assert!(bounds(&display, "plain")[2] < long);
+}
+
+#[test]
 fn seeded_a_symbol_in_a_dark_button_uses_the_dark_colour() {
     let source = r##"component App:
   view:

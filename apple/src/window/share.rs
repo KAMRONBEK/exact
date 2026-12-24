@@ -10,6 +10,8 @@ pub(super) fn encode(request: ShareRequest<u32>, parts: &mut Vec<(u32, u32)>) ->
     for (kind, text) in [(11, request.title), (12, request.text)] {
         parts.extend(text.chars().map(|c| (kind, u32::from(c))));
     }
+    #[cfg(any(not(exact_core_product), exact_share_html))]
+    parts.extend(request.html.chars().map(|c| (83, u32::from(c))));
     if let Some(url) = request.url {
         parts.extend(url.chars().map(|c| (13, u32::from(c))));
     }

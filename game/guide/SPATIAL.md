@@ -1272,6 +1272,24 @@ Choose a pixel inside the expected parcel at the held viewport size. Check the c
 
 On Linux, “no adapter” can mean the Vulkan loader or driver is missing from the process's search path. An existing software Vulkan installation also works headlessly. Put its loader directory on `LD_LIBRARY_PATH` and point `VK_ICD_FILENAMES` at its ICD JSON for the run.
 
+## Time GPU passes in a held run
+
+To time the GPU passes in a native held run, add `--gpu-timings` to `--report` without `--window`. From the repository root, this draws Baths twice at tick 1 and captures tick 2.
+
+```sh
+printf '1 draw 0.25\n1 draw 0.75\n' > draws.txt
+cargo run --manifest-path game/Cargo.toml -p exact-game-greybox --example baths -- \
+  --held --ticks 2 --input draws.txt --report shot.json --gpu-timings --screenshot shot.png
+```
+
+Each `frames[]` entry pairs its tick, phase and digest with `gpu_timings`. Identify the work by `generation` and `submission`. Each pass has a number (`pass`), a `name` and a duration in `nanos`. Names can repeat. Full-screen effects use the fragment entry point and include the scratch target for multi-resolution steps.
+
+On Apple GPUs, wgpu times each render pass from the start of vertex processing to the end of fragment processing. These intervals can overlap. Compare the same pass across runs, since adding durations can double-count shared time.
+
+A null duration has a `status`. `unsupported` means the device ran without timestamp queries, `unavailable` means it returned no usable duration, and `missing` means the reply had not arrived by capture. When all eight wgpu timing slots are busy, the next draw continues with `unavailable` durations.
+
+The host polls normally between captures, without extra screenshots or waits. At capture it allows up to 100 ms for outstanding work after the pixels arrive. Timing adds GPU work and report storage proportional to the passes drawn. Pass durations exclude simulation, display pacing and screenshot readback.
+
 ## Ship a Mac game
 
 From a standalone game on macOS, run `./game ship --mac`. It tests and proves the game, verifies the Metal shaders and renders the signed app at tick 2. The last lines give the preview and zip paths. Each success creates a new directory so a failed edit leaves the previous game playable. The app is signed for local testing without notarization.

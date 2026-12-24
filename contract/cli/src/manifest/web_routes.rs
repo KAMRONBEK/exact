@@ -19,6 +19,42 @@ pub fn reserved_literals_refusal(plan: &exact_plan::Plan) -> Option<&'static str
         )
 }
 
+/// The routes `web_routes.separate` names, which the web build must load separately
+/// (LLP 1177.022.000 D3).
+pub fn separate_routes(manifest: &Value, plan: &exact_plan::Plan) -> Result<Vec<String>, String> {
+    let options = &manifest["web_routes"];
+    let Some(entries) = options.get("separate") else {
+        return Ok(Vec::new());
+    };
+    let names: Vec<String> = serde::Deserialize::deserialize(entries)
+        .map_err(|_| "Use an array of route names in web_routes.separate")?;
+    if names.is_empty() {
+        return Ok(names);
+    }
+    if options["client_shell"] == true {
+        return Err("Remove web_routes.separate or web_routes.client_shell. A client shell publishes one document for every route".into());
+    }
+    if plan.routes.iter().filter(|r| !r.notfound).count() < 2 {
+        return Err("web_routes.separate needs an app with two or more routes".into());
+    }
+    for name in &names {
+        match plan.routes.iter().find(|r| plan.str(r.name) == name) {
+            None => {
+                return Err(format!(
+                    "web_routes.separate names {name:?}, which routes does not declare"
+                ))
+            }
+            Some(row) if row.notfound => {
+                return Err(format!(
+                    "Remove {name:?} from web_routes.separate. It is the notfound route"
+                ))
+            }
+            Some(_) => {}
+        }
+    }
+    Ok(names)
+}
+
 /// Top-level directories reserved for files written by the web publisher.
 pub const WEB_OUTPUT_DIRECTORIES: &[&str] = &[
     ".exact",

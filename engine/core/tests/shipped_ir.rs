@@ -415,7 +415,7 @@ fn malformed_style_streams_reject_unknown_units_widths_predicates_and_calc_ops()
         (4, 2),
         (8, 0xff),
         (12, 3),
-        (20, 99),
+        (20, 0xff),
         (22, 16),
         (23, 4),
         (24, 3),

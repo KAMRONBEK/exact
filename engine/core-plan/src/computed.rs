@@ -806,7 +806,7 @@ fn parse_scalar(
                         F::Border(i) => PaintOp::border(i, rgb()?),
                         F::AccentColor if auto => PaintOp::accent_color(ScopeColor::Auto),
                         F::AccentColor => PaintOp::accent_color(ScopeColor::Pair(pair(raw)?)),
-                        F::GlassTint => PaintOp::glass_tint(pair(raw)?),
+                        F::GlassTint => PaintOp::glass_tint(rgb().or_else(|| pair(raw))?),
                         F::Tint if current => PaintOp::tint(Tint::Current),
                         F::Tint => PaintOp::tint(Tint::Pair(pair(raw)?)),
                         F::CaretColor if auto => PaintOp::caret_color(None),

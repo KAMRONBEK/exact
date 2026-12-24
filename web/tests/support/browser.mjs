@@ -10,6 +10,12 @@ export function webPublisher(configured) {
   return configured ?? tool(root, 'exact', ['--locked', '-p', 'exact-cli', '--bin', 'exact']);
 }
 
+/** The published file that `pattern` names, where `*` stands for the digest of its contents. */
+export function scriptIn(site, pattern) {
+  const [file] = new Bun.Glob(pattern).scanSync(site);
+  return file && join(site, file);
+}
+
 export function publishGestures() {
   const publisher = webPublisher(process.env.EXACT_WEB_PUBLISHER);
   const dir = mkdtempSync(join(tmpdir(), 'exact-gestures-'));
@@ -23,8 +29,8 @@ export function publishGestures() {
       throw new Error(build.stdout.toString() + build.stderr.toString());
     }
     return {
-      wasmBytes: readFileSync(join(out, 'motion.wasm')),
-      moduleText: readFileSync(join(out, 'exact-motion.mjs'), 'utf8'),
+      wasmBytes: readFileSync(scriptIn(out, 'motion.*.wasm')),
+      moduleText: readFileSync(scriptIn(out, 'exact-motion.*.mjs'), 'utf8'),
       html: readFileSync(join(out, 'index.html'), 'utf8'),
     };
   } finally {

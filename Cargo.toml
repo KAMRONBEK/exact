@@ -131,6 +131,7 @@ members = [
     "modules/packages/keyboard",
     "modules/packages/local-auth",
     "modules/packages/local-server",
+    "modules/packages/location",
     "modules/packages/maps",
     "modules/packages/media",
     "modules/packages/notifications",

@@ -127,6 +127,28 @@ component Panel:
 }
 
 #[test]
+fn seeded_a_button_that_nobody_can_reach_reserves_no_shortcut() {
+    let button = r#"      button "Add" press=add aria-keyshortcuts="PrintScreen""#;
+    for hides in ["aria-hidden=true", "inert=true", r#"display="none""#] {
+        command(&format!("{button} {hides}"), false);
+    }
+    command(&format!("{button} inert=false"), true);
+    // A modal route is not inert with its container, and a wide split view shows its
+    // placeholder.
+    for hides in ["inert=true", r#"display="none""#] {
+        open::<GRANTED>(&format!("      column {hides}:\n  {button}")).unwrap();
+    }
+    // An action can still show these.
+    for hides in [
+        "aria-hidden=(count == 0)",
+        "inert=(count == 0 ? true : false)",
+        "display=(count == 0 ? \"none\" : \"flex\")",
+    ] {
+        open::<GRANTED>(&format!("{button} {hides}")).unwrap();
+    }
+}
+
+#[test]
 fn seeded_a_shortcut_uses_the_first_recognized_role() {
     let row = r#"      row height=32 role="link button" tabindex=0 press=add aria-label="Add" aria-keyshortcuts="PrintScreen""#;
     command(row, false);

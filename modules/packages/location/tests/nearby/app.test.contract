@@ -1,0 +1,16 @@
+test "A position arrives":
+  answer call "getCurrentPosition" with {"status":"located","coords":{"latitude":37.5,"longitude":-122.25,"accuracy":80}}
+  tap "locate"
+  expect text "status" == "located"
+  expect text "latitude" == "37.5"
+
+test "A refusal is an answer without a position":
+  answer call "getCurrentPosition" with {"status":"denied","coords":null}
+  tap "locate"
+  expect text "status" == "denied"
+  expect tree missing "latitude"
+
+test "The permission is read without asking":
+  answer call "geolocationPermission" with {"state":"prompt"}
+  tap "read"
+  expect text "permission" == "prompt"

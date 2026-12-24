@@ -1,8 +1,8 @@
 use super::*;
 use crate::{plan::ConstantDerives, prepare_recorded, Prepared};
 
-/// The first page handles two events on one element. A page of a document gets a heading only
-/// after a press.
+/// The home page handles two events on one element. Each document reveals a
+/// heading and a description list on a press, so only the script selects their CSS.
 const GUIDE: &str = r##"type Doc = { slug: string, title: string, body: string }
 fn allDocs() -> Doc[] = [ROWS].map(i => Doc(
   slug=`doc-${i}`,
@@ -56,6 +56,11 @@ component App
               text (tab == "a" ? d.title : d.body)
               if tab == "b"
                 h2 "Details"
+                dl
+                  dt
+                    text "Title"
+                  dd
+                    text d.title
           case none
             text "Missing"
       else
@@ -138,20 +143,46 @@ fn route_workers_compute_each_script_once() {
     let source = guide(30);
     let counts = [1, 4].map(|threads| {
         let (uncached, _) = publish(&source, false, threads, false);
+        let (prepared, census) = publish(&source, false, threads, true);
         for n in 1..=30 {
-            let page = &uncached.files[&format!("docs/doc-{n}/index.html")];
+            let page = &prepared.files[&format!("docs/doc-{n}/index.html")];
             let page = String::from_utf8_lossy(page);
-            for rule in ["[data-exact-layout=h]){margin-block:0}", ":active{"] {
+            for rule in [
+                "[data-exact-layout=h]){margin-block:0}",
+                "[data-exact-layout=d]){margin-block:1em}",
+                ":active{",
+            ] {
                 assert!(page.contains(rule), "page {n} has no {rule}");
             }
         }
-        let (prepared, census) = publish(&source, false, threads, true);
         assert_eq!(prepared.files, uncached.files, "{threads} threads");
         let cache = census.activation_cache.as_ref().unwrap().lock();
         (cache.hits, cache.misses)
     });
     assert_eq!(counts[0], counts[1]);
     assert!(counts[0].0 >= 29, "{counts:?}");
+}
+
+#[test]
+fn split_templates_carry_description_list_spacing() {
+    let source = guide(6).replace("Portal Home", &"Guide ".repeat(210));
+    let requests: String = (0..8)
+        .map(|n| format!("  extra{n} \"/extra{n}/:id\" render=request\n"))
+        .collect();
+    let shared = source.replace("  notfound", &format!("{requests}  notfound"));
+    for (source, tx) in [(&source, true), (&shared, false)] {
+        let (site, census) = publish(source, false, 1, true);
+        assert_eq!((census.tx_split, census.shared_region_url), (tx, !tx));
+        let entries = &census.regions.as_ref().unwrap()["entries"];
+        let path = entries["docs/doc-1/index.html"]["template"]
+            .as_str()
+            .unwrap();
+        let template = String::from_utf8_lossy(&site.files[&path[1..]]);
+        assert!(
+            template.contains("[data-exact-layout=d]){margin-block:1em}"),
+            "{path}"
+        );
+    }
 }
 
 /// Two pages of one component. Each has a part of its own after the shared ones.

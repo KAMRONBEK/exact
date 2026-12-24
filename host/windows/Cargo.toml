@@ -52,7 +52,14 @@ required-features = ["hello"]
 test = false
 bench = false
 
+[[bin]]
+name = "exact-koma"
+bench = false
+path = "koma/main.rs"
+required-features = ["koma"]
+
 [features]
+koma = ["global-shortcuts", "screen-capture", "dep:exact-grants", "baked", "file-picker"]
 shell = ["display/pointing", "display/sized-buttons", "display/dialogs", "windows-sys/Win32_UI_Controls"]
 screen-capture = ["dep:exact-pkg-screen-capture"]
 hello = ["baked"]

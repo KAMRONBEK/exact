@@ -33,7 +33,7 @@ The app sends its own requests, so its HTTP data sources and `app.ts` work as th
 The development host cannot do everything a built app can. `exact dev ios` stops with `dev.refused` for features the interactive Simulator host does not link, such as:
 
 - An HTTP data source or `app.ts` in an app that draws a canvas. A standalone build runs the `app.ts`, but no iOS build sends requests from such an app yet.
-- An HTTP data source or `app.ts` in an app that has its own Swift module. A standalone build runs both.
+- An HTTP data source or `app.ts` in an app that has its own Swift module. A standalone build runs both. `exact check ios` warns about it.
 - Swift files outside a declared module.
 - Gestures, `wakelock`, `scroll-start="end"`, collections or declared game worlds.
 - Text styles that need the standalone text renderer, such as `text-wrap="balance"` and `shape-outside`. `exact check ios` warns about each one and gives its line, and `--strict` leaves the warnings out because a standalone app draws them. `overflow-wrap="anywhere"` works on a `text` that is not inside another `text` or a `button`.

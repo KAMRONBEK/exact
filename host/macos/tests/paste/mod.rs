@@ -2,6 +2,7 @@ use super::*;
 use exact_macos::{
     admit_plan,
     build::{emit_links, preview_recipe_args},
+    select::select_for_plan,
     MacosAppConfig,
 };
 
@@ -65,6 +66,29 @@ fn mac_editor_reports_a_paste_only_where_it_can() {
         }
         assert!(exact_core_link::admit_ios(&plan, false).is_err());
     }
+    let html = |action: &str| {
+        contract::compile(&format!(
+            "component App:\n  state log: string? = none\n  action pasted(e: ClipboardEvent):\n    {action}\n  view:\n    textarea aria-label=\"Note\" paste=pasted\n"
+        ))
+        .unwrap()
+    };
+    let text_only = html("log = some(e.text)");
+    for (plan, linked) in [(&html("log = e.html"), true), (&text_only, false)] {
+        assert_eq!(exact_core_plan::paste_html_required(plan), linked);
+        for release in [false, true] {
+            let selected = select_for_plan(plan, &config, release);
+            assert_eq!(selected.archive_plan.mac_paste_html, linked);
+            let (_, swift) = emit_links(&selected);
+            assert_eq!(swift.contains("board.changeCount"), linked);
+        }
+    }
+    for sent in ["e", "[e]"] {
+        let whole = contract::compile(&format!(
+            "type Saved = {{ ok: bool }}\ncomponent App:\n  mutation keep as shape Saved\n  action pasted(e: ClipboardEvent):\n    send keep = store({sent})\n  view:\n    textarea aria-label=\"Note\" paste=pasted\n"
+        ))
+        .unwrap();
+        assert!(exact_core_plan::paste_html_required(&whole), "{sent}");
+    }
     let area = app(r#"textarea aria-label="Note" paste=pasted"#);
     let refusals = admit_plan(&area, dir.path(), true).err().unwrap();
     assert!(
@@ -96,8 +120,15 @@ fn mac_editor_reports_a_paste_only_where_it_can() {
 fn paste_hands_over_files_and_types_text() {
     let ws = workspace_root();
     let contract = include_str!("paste.contract");
-    let markdown = contract.replace("textarea ", "textarea markup=\"markdown\" ");
-    for (name, worker, source) in [("Paste", true, contract), ("PasteDirect", false, &markdown)] {
+    let html = contract
+        .replace("  action pasted(e: ClipboardEvent):\n", "  state html = \"\"\n  action pasted(e: ClipboardEvent):\n    html = match e.html { case some(h) => h, case none => \"none\" }\n")
+        .replace("      text log testId=\"log\"\n", "      text log testId=\"log\"\n      text (html.length > 99 ? `${html.length}` : html) testId=\"html\"\n");
+    let markdown = html.replace("textarea ", "textarea markup=\"markdown\" ");
+    for (name, worker, source) in [
+        ("Paste", true, contract),
+        ("PasteHTML", true, &html),
+        ("PasteDirect", false, &markdown),
+    ] {
         let app = tempfile::tempdir().unwrap();
         fs::write(app.path().join("app.contract"), source).unwrap();
         fs::write(

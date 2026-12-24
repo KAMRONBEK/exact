@@ -449,6 +449,7 @@ pub(crate) fn script(
         && (no_requests || crate::resource::sources::subscription_only(plan))
         && crate::resource::range_rows::root_cache(plan);
     let instances = instances && !root_only;
+    let paths = instances.then(|| instance_slots.paths(plan, development));
     // A nested blur can replace mounted owners even on a route with no covered regions.
     let journal = plan.facts.covered_regions.get()
         || route_blur && instances && plan.facts.binding_graph.get();
@@ -491,6 +492,11 @@ pub(crate) fn script(
         include_str!("region-turn.js").to_owned()
     } else {
         let mut template = host::page_request_template(plan, writes, development || routed);
+        if paths.as_ref().is_some_and(|paths| paths.cache) {
+            // Reentry suspends the outer table until the nested turn accepts or refuses.
+            template.after("function turn(body){", "const p=paths;try{paths={};")?;
+            template.after("return verdict;/*}delivery*/", "}finally{paths=p}")?;
+        }
         if delivery && (handlers || preparation_failures) {
             let refresh = !plan.resources.is_empty();
             host::failure_actions(&mut template, handlers, preparation_failures, refresh)?;
@@ -591,7 +597,10 @@ pub(crate) fn script(
         && !plan.facts.range_selection.get()
         && !(routed && crate::routes::split::active(plan, census))
         && crate::tx_opt::cold_rows(plan, census);
-    let cold_patch = cold_rows && cold_writer && crate::tx_opt::cold_patch_eligible(plan, census);
+    let cold_patch = cold_rows
+        && cold_writer
+        && !viewport_lists
+        && crate::tx_opt::cold_patch_eligible(plan, census);
     if plan.facts.live_rows.borrow().kept && !cold_patch {
         return Err("A static subtree has no row, and this page's patch needs every row".into());
     }
@@ -601,7 +610,8 @@ pub(crate) fn script(
         && !shapes.selected()
         && page.drag_style.is_empty();
     page.boot.early_actions = page.cold.actions();
-    let fast_adopt = cold_rows && viewport_lists;
+    // Deferred activation can open a different history entry before adoption.
+    let fast_adopt = cold_rows && viewport_lists && !startup;
     let exits = !plan.facts.motion.exits.is_empty();
     const RECORD_EXIT: &str = "if(row.exit)(parent._exits??=new Map).set(node,row.exit);";
     // The projected spans belong to the editor and have no authored child rows.
@@ -635,7 +645,7 @@ pub(crate) fn script(
         }
     }
     let mut runtime = crate::control_emission::parts(&runtime, &[("adoption", &adoption)])?;
-    let cooperative = fast_adopt && data_module;
+    let cooperative = fast_adopt && platform && data_module;
     census.cooperative_boot |= cooperative;
     if routed {
         let keep_rows = local && !deferred_local || transport.after_history;
@@ -759,6 +769,8 @@ pub(crate) fn script(
             runtime = crate::web_keep::template(plan, runtime)?;
         }
         sources::attach_pointers(plan, &mut runtime);
+    } else if viewport_lists {
+        crate::viewport_list::journal(plan, &mut runtime)?;
     }
     if cooperative {
         runtime.after(
@@ -769,6 +781,23 @@ pub(crate) fn script(
     runtime = crate::commands::wire(plan, runtime, development, popovers, data_module)?;
     runtime = crate::world::wire(plan, runtime)?;
     runtime = crate::media::wire(plan, runtime)?;
+    if viewport_lists && !platform {
+        runtime.patch(
+            "addEventListener('pagehide',event=>{if(event.persisted)return;hidden=true;",
+            concat!(
+                "function retireRows(event){if(event.persisted||hidden)return;hidden=true;",
+                "removeEventListener('pagehide',retireRows);",
+                "r.removeEventListener('exact-retire',retireRows);"
+            ),
+        )?;
+        runtime.patch(
+            "verdict='Accepted';});",
+            concat!(
+                "verdict='Accepted';}addEventListener('pagehide',retireRows);",
+                "r.addEventListener('exact-retire',retireRows);"
+            ),
+        )?;
+    }
     runtime = crate::admission::clock::wire(
         plan,
         runtime,
@@ -783,6 +812,8 @@ pub(crate) fn script(
             js.push_str(crate::bindings::EQUALITY);
         }
     }
+    // Register derives read only by stream callbacks before selecting the caches to retire.
+    let callbacks = crate::live_replies::stream_callbacks(plan, census);
     if f.binding_graph.get() {
         let bindings =
             crate::shapes::kept(plan, crate::bindings::runtime(scoped)?, scoped, root_only)?;
@@ -818,8 +849,7 @@ pub(crate) fn script(
     js.push_str(&crate::motion::runtime(plan));
     js.push_str(&crate::media::runtime(plan, page.cold));
     js.push_str(crate::wall_time::elements(plan));
-    // A stream callback may be the only reader of a derive.
-    crate::live_replies::emit(plan, census, &mut js);
+    crate::live_replies::emit(plan, &callbacks, &mut js);
     // Timers and stream callbacks can be the only callers of a field command.
     let commands = crate::commands::selected(plan);
     if commands.fields {
@@ -1183,7 +1213,7 @@ pub(crate) fn script(
         window_pins,
     ));
     stages::development(plan, &mut js, development, local, read_only, routed);
-    if census.refusals.is_empty() && instances {
+    if let Some(paths) = paths.filter(|_| census.refusals.is_empty()) {
         view = crate::routes::instances(
             plan,
             (&mut head, &mut js),
@@ -1191,7 +1221,7 @@ pub(crate) fn script(
             development,
             startup,
             routed,
-            &instance_slots,
+            (&instance_slots, paths),
         )?;
     }
     js = crate::tx_opt::prune_runtime(plan, development, delivery, cold_patch, js);

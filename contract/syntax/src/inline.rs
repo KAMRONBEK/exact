@@ -96,7 +96,7 @@ pub fn inline(file: &File) -> Result<Vec<Node>, SyntaxError> {
 pub struct Expanded {
     /// The root, with the children's declarations appended.
     pub root: Component,
-    /// Keyed tasks with props substituted for clock analysis. Only their definitions emit timers.
+    /// Keyed tasks with names substituted for analysis. Only their definitions emit timers.
     pub framed_tasks: Vec<crate::ast::Task>,
     /// Inlined calls whose tasks must be retained on a definition before lowering.
     pub task_frames: BTreeMap<String, crate::Span>,

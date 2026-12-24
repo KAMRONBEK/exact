@@ -23,6 +23,7 @@ fn a_share_waits_for_mount_and_stays_until_the_route_opens() {
         &[
             ("Inbox.swift", &inbox),
             ("Receive.swift", &receive),
+            ("Deadline.swift", include_str!("../share/Deadline.swift")),
             ("Share.swift", include_str!("swift/Share.swift")),
         ],
         &["-parse-as-library"],

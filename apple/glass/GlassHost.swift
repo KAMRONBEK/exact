@@ -113,6 +113,7 @@ private final class GlassEffectView: UIVisualEffectView {
   var isGroup = false
   var applied: ExactSceneMaterial?
   var press: GlassPress?
+  var cornerRadii: [CGFloat]?
 
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     let hit = super.hitTest(point, with: event)
@@ -213,11 +214,29 @@ private final class GlassHost {
     }
 
     let corners = session.layers[id] ?? (hostView.layer.cornerRadius > 0 ? hostView.layer : nil)
-    clipCorners(id, from: corners)
+    clipCorners(id, from: corners, on: session)
   }
 
-  func clipCorners(_ id: UInt32, from paintLayer: CALayer?) {
+  func clipCorners(_ id: UInt32, from paintLayer: CALayer?, on session: SessionView) {
     guard let ev = entries[id] else { return }
+    if #available(iOS 26.0, *) {
+      // Glass draws a square under a layer mask. It takes its corners from the configuration only.
+      let isGlass = !ev.isGroup && isGlassMaterial(ev.applied?.material ?? 0)
+      let radii = isGlass ? session.fittedCorners(id) : nil
+      if ev.cornerRadii != radii {
+        ev.cornerRadii = radii
+        let fixed = radii?.map { UICornerRadius.fixed($0) }
+        ev.cornerConfiguration = .corners(
+          topLeftRadius: fixed?[0], topRightRadius: fixed?[1], bottomLeftRadius: fixed?[3],
+          bottomRightRadius: fixed?[2])
+      }
+      if isGlass {
+        if ev.layer.mask != nil { ev.layer.mask = nil }
+        if ev.layer.cornerRadius != 0 { ev.layer.cornerRadius = 0 }
+        ev.clipsToBounds = true
+        return
+      }
+    }
     if let m = paintLayer?.mask as? CAShapeLayer, let p = m.path {
       let c = (ev.layer.mask as? CAShapeLayer) ?? CAShapeLayer()
       (c.frame, c.contentsScale, c.path) = (m.frame, m.contentsScale, p)
@@ -362,7 +381,7 @@ extension SessionView {
   }
 
   func clipMaterialCorners(_ id: UInt32, _ layer: CALayer?) {
-    glassHost?.clipCorners(id, from: layer)
+    glassHost?.clipCorners(id, from: layer, on: self)
   }
 
   func retireMaterialView(_ id: UInt32, _ view: UIView, keepingDisplay: Bool = false) {

@@ -16,6 +16,8 @@ fn main() {
     script("local-chat", [], ["transcript"]);
     #[cfg(feature = "chat")]
     script("chat", ["conversationText", "embeddedPicture"], ["history"]);
+    #[cfg(feature = "koma")]
+    bake("koma", "../../apps/koma/app.contract");
     #[cfg(feature = "hello")]
     bake("hello", "../../apps/hello/app.contract");
     #[cfg(feature = "files")]

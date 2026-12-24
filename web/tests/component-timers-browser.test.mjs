@@ -72,6 +72,74 @@ test('row deadlines follow their mounts in Chrome',()=>withClock(async(build,run
   }
 }),120000);
 
+test('a change task runs in each row that stays in Chrome',()=>withClock(async(build,run)=>{
+  const source=readFileSync(resolve(root,'contract/cli/tests/compiled_components/row_changes.contract'),'utf8');
+  const steps=[
+    "const read=()=>out.push(['log','a','b'].map(id=>document.querySelector(`[data-testid=${id}]`)?.textContent??'gone').join(' '))",
+    'advance(0)','read()','press("swap")','advance(1)','read()','press("pick")','advance(2)','read()',
+    'press("leave")','advance(3)','read()',
+  ];
+  expect(JSON.parse(await run(build('changes',source),steps,'a')))
+    .toEqual(['ab stop -','ab stop -','abab - stop','ababb gone -']);
+}),120000);
+
+test('change tasks run from the root to the inner rows in Chrome',()=>withClock(async(build,run)=>{
+  const source=`component App:
+  state selected = 0
+  state total = 1
+  state ran = ""
+  action pick:
+    selected = selected + 1
+  action clear:
+    total = 0
+  action first:
+    ran = ran + "app "
+  action log(name: string):
+    ran = ran + name + " "
+  task own key=selected:
+    change(first)
+  view:
+    column:
+      button "Pick" press=pick testId="pick"
+      button "Clear" press=clear testId="clear"
+      text ran testId="log"
+      text total testId="total"
+      for id in ["a", "b"] key=id:
+        Outer(id=id, selected=selected, total=total, report=log)
+
+component Outer(id: string, selected: number, total: number, report: action(string)):
+  state runs = 0
+  action sync:
+    runs = runs + 1
+    report(id)
+  task follow key=selected:
+    change(sync)
+  view:
+    column:
+      Inner(id=id + "2", selected=selected / total, report=report)
+      text runs testId=id
+
+component Inner(id: string, selected: number, report: action(string)):
+  state runs = 0
+  action sync:
+    runs = runs + 1
+    report(id)
+  task follow key=selected:
+    change(sync)
+  view:
+    text runs testId=id
+`;
+  // Each reading of the clock is later than the one before, as in a browser.
+  const steps=[
+    'let drift=0;const at=exactClock.now;exactClock.now=()=>at()+(drift+=.001)',
+    "const read=()=>out.push(document.querySelector('[data-testid=log]').textContent.trim())",
+    'advance(1)','read()','press("pick")','advance(2)','read()','press("clear")','advance(3)','read()',
+    "out.push(document.querySelector('[data-testid=total]').textContent)",
+  ];
+  const once='app a a2 b b2';
+  expect(JSON.parse(await run(build('nested',source),steps,'a'))).toEqual([once,`${once} ${once}`,`${once} ${once}`,'1']);
+}),120000);
+
 test('one wake runs all 200 row turns in Chrome',()=>withClock(async(build,run)=>{
   const source=readFileSync(resolve(root,'contract/cli/tests/compiled_components/bells.contract'),'utf8');
   const html=build('bells',source);

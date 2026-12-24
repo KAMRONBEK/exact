@@ -183,6 +183,17 @@ fn seeded_wic_refuses_a_large_frame_before_reading_its_pixels() {
 }
 
 #[test]
+fn seeded_wic_names_com_when_it_does_not_start() {
+    use windows::Win32::Foundation::{E_OUTOFMEMORY, S_FALSE, S_OK};
+    assert_eq!(entered(S_OK), Ok(true));
+    assert_eq!(entered(S_FALSE), Ok(true));
+    assert_eq!(entered(RPC_E_CHANGED_MODE), Ok(false));
+    let refused = entered(E_OUTOFMEMORY).unwrap_err();
+    assert_eq!(refused.code(), E_OUTOFMEMORY);
+    assert!(refused.message().starts_with("COM did not start"));
+}
+
+#[test]
 fn seeded_wic_decodes_in_the_apartment_of_its_caller() {
     let bytes = include_bytes!("quarters.heic").as_slice();
     if let Err(error) = available(bytes) {

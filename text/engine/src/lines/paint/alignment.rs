@@ -174,7 +174,7 @@ impl Alignment {
             Phase::Open => {
                 if let Some(i) = self.opening.pop() {
                     let bx = &p.itemization.boxes[i];
-                    let font = p.box_fonts()[i];
+                    let font = p.style_font(bx.style);
                     let next = self.groups.len();
                     self.groups.push(Group {
                         inline: Some(i),

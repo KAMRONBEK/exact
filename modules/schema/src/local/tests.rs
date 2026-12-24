@@ -1,6 +1,8 @@
 use super::*;
 use std::fs;
 
+mod linux;
+
 struct App(PathBuf);
 impl App {
     fn new() -> Self {
@@ -155,6 +157,9 @@ fn seeded_ambiguous_identity_invalid_member_and_cycles_fail_at_the_source() {
         "async read(value: Unknown) -> string",
         "async read() -> string\n  async read() -> string",
         "stream scans: string lossless(0)",
+        "stream scans(): string latest-value",
+        "stream scans(key: string, key: number): string lossless(2)",
+        "stream scans(key: string)more: string latest-value",
         "view wrong:\n    command focus() twice",
         "unknown read()",
     ] {
@@ -496,182 +501,23 @@ fn shared_swift_sources_bind_both_apple_receipts_and_neither_other_host() {
 }
 
 #[test]
-fn seeded_linux_provider_needs_its_own_clipboard_grant() {
+fn seeded_a_refused_operation_says_what_would_work() {
     let app = App::new();
-    let id = "local/board";
-    let source = "module:\n  requires clipboard.write\n  present copy(text: string) -> bool\n";
-    app.file("modules/board/module.contract", source);
-    app.file("modules/board/linux/lib.rs", "");
-    app.file("modules/other/linux/lib.rs", "");
+    app.file("app.json", r#"{"packages":["local/board"]}"#);
+    app.file("modules/board/windows/lib.rs", "");
     app.file(
-        "modules/other/module.contract",
-        "module:\n  present pick() -> bool\n",
+        "modules/board/module.contract",
+        "module:\n  requires clipboard.write\n  async copy(text: string) -> bool\n  async names() -> string[]\n",
     );
-    let release = || release_for(&app.0, Target::Linux, "test.app", &[id, "local/other"]);
-    app.file("app.json", r#"{"packages":["local/board","local/other"]}"#);
-    assert!(release().unwrap_err().contains("clipboard.write"));
-    app.file(
-        "app.json",
-        r#"{"packages":["local/board","local/other"],"grants":["clipboard.write","media.camera"]}"#,
-    );
-    let receipt = release().unwrap();
-    assert_eq!(receipt.grants.len(), 1);
-    let load_board = || load(&app.0, id, Target::Linux).unwrap();
-    let mut board = load_board();
-    let mut other = load(&app.0, "local/other", Target::Linux).unwrap();
-    assert!(crate::codegen::generate_linux(&board)
-        .unwrap()
-        .contains("WriteText"));
-    let granted = receipt.linux_capabilities(&[&board, &other]).unwrap();
-    assert_eq!(granted, ["clipboard.write".to_string()].into());
-    let mut missing = receipt.clone();
-    missing.grants.clear();
-    assert!(missing.linux_capabilities(&[&board, &other]).is_err());
-    let mut foreign = receipt.clone();
-    let mut extra = foreign.surface.entries.first().unwrap().clone();
-    extra.package_id = "local/foreign".into();
-    foreign.surface.entries.insert(extra);
-    assert!(foreign.linux_capabilities(&[&board, &other]).is_err());
-    std::mem::swap(&mut board.slices[0].grants, &mut other.slices[0].grants);
-    assert!(receipt.linux_capabilities(&[&board, &other]).is_err());
-    for bad in [
-        source.replace("clipboard.write", "clipboard.read"),
-        source.replace("present copy", "async copy"),
-        source.replace("-> bool", "-> string"),
-    ] {
-        app.file("modules/board/module.contract", &bad);
-        assert!(
-            crate::codegen::generate_linux(&load_board()).is_err(),
-            "{bad}"
-        );
-    }
-}
-
-#[test]
-fn seeded_linux_view_command_requires_a_single_delivery_and_typed_fields() {
-    let app = App::new();
-    app.file("app.json", r#"{"packages":["local/lens"]}"#);
-    app.file("modules/lens/linux/lib.rs", "");
-    app.file(
-        "modules/lens/module.contract",
-        "module:\n  view lens-finder:\n    command focus(delay: boolean) once\n    command reset() once\n",
-    );
-    let mut schema = load(&app.0, "local/lens", Target::Linux).unwrap();
-    let generated = crate::codegen::generate_linux(&schema).unwrap();
-    assert!(generated.contains("fn command(&mut self, command: Command)"));
-    assert!(generated.contains("delay: bool"));
-    assert!(generated.contains("Command::Reset"));
-    schema.views[0].commands[0].replay = ViewReplayPolicy::ReplaySafe;
-    assert!(crate::codegen::generate_linux(&schema).is_err());
-    schema.views[0].commands[0].replay = ViewReplayPolicy::Once;
-    schema.views[0].commands[0].args[0].optional = true;
-    assert!(crate::codegen::generate_linux(&schema).is_err());
-}
-
-#[test]
-fn seeded_linux_provider_camera_needs_a_press_and_its_own_grant() {
-    let app = App::new();
-    let id = "local/lens";
-    let source = "module:\n  requires media.camera\n  present allow() -> bool\n  view lens-finder:\n    event scanned(value: string)\n";
-    app.file("modules/lens/module.contract", source);
-    app.file("modules/lens/linux/lib.rs", "");
-    let release = || release_for(&app.0, Target::Linux, "test.lens", &[id]);
-    app.file(
-        "app.json",
-        r#"{"packages":["local/lens"],"grants":["clipboard.write"]}"#,
-    );
-    assert!(release().is_err());
-    app.file(
-        "app.json",
-        r#"{"packages":["local/lens"],"grants":["media.camera"]}"#,
-    );
-    let receipt = release().unwrap();
-    let mut schema = load(&app.0, id, Target::Linux).unwrap();
-    assert_eq!(
-        receipt.linux_capabilities(&[&schema]).unwrap(),
-        ["media.camera".to_string()].into()
-    );
-    let binding = crate::codegen::generate_linux(&schema).unwrap();
-    assert!(binding.contains("RequestCamera<bool>"));
-    assert!(binding.contains("pub fn camera("));
-    schema.operations[0].requires_user_activation = false;
-    assert!(crate::codegen::generate_linux(&schema).is_err());
-    schema.operations[0].requires_user_activation = true;
-    schema.operations[0].requires_foreground = false;
-    assert!(crate::codegen::generate_linux(&schema).is_err());
-    schema.operations[0].requires_foreground = true;
-    let mut missing = schema.clone();
-    missing.views.clear();
-    assert!(crate::codegen::generate_linux(&missing).is_err());
-    schema.operations[0].affinity = ExecutionAffinity::Pool;
-    assert!(crate::codegen::generate_linux(&schema).is_err());
-}
-
-#[test]
-fn seeded_linux_provider_result_must_be_a_closed_scalar_record() {
-    let app = App::new();
-    app.file("modules/barcode/linux/lib.rs", "");
-    let generate = |kind: &str, field: &str| {
-        app.file("modules/barcode/module.contract", &format!(
-            "type Code = {{\n  value: string,\n  index: {field},\n}}\nmodule:\n  {kind} findCode(query: string) -> Code\n"
-        ));
-        crate::codegen::generate_linux(&load(&app.0, "local/barcode", Target::Linux)?)
-    };
-    let binding = generate("read", "number").unwrap();
-    assert!(binding.contains("fn find_code("));
-    assert_eq!(binding, generate("async", "number").unwrap());
-    let error = generate("read", "bytes").unwrap_err();
-    assert!(
-        error.contains("Code.index") && error.contains("findCode") && error.contains("required")
-    );
-    app.file(
-        "modules/barcode/module.contract",
-        "module:\n  present pick() -> string\n",
-    );
-    let schema = load(&app.0, "local/barcode", Target::Linux).unwrap();
-    crate::codegen::generate_linux(&schema).unwrap();
-}
-
-#[test]
-fn seeded_linux_provider_is_one_rooted_source_bound_to_the_release() {
-    let app = App::new();
-    let id = "local/barcode";
-    let linux = || load(&app.0, id, Target::Linux);
-    let record = || release_for(&app.0, Target::Linux, "shop", &[id]).unwrap();
-    assert!(linux().is_err());
-    let file = "modules/barcode/linux/lib.rs";
-    app.file(file, "pub struct First;");
-    let schema = linux().unwrap();
-    let binding = schema.providers[0]
-        .targets
-        .iter()
-        .find(|t| t.target == Target::Linux)
-        .unwrap();
-    assert_eq!(binding.binding.as_deref(), Some("linux/lib.rs"));
-    assert!(inputs(&app.0, id)
-        .unwrap()
-        .contains(&app.0.join(file).canonicalize().unwrap()));
-    let original = record();
-    app.file("modules/barcode/web/index.mjs", "// unrelated");
-    assert_eq!(record(), original);
-    app.file(file, "pub struct Second;");
-    assert!(original.check(&record()).is_err());
-
-    let dir = app.0.join("modules/barcode/linux");
-    for extra in ["Cargo.toml", "build.rs", "other.rs", "extra/file"] {
-        app.file(&format!("modules/barcode/linux/{extra}"), "");
-        assert!(linux().is_err(), "{extra}");
-        assert!(load(&app.0, id, Target::Web).is_ok());
-        fs::remove_file(dir.join(extra)).unwrap();
-    }
-    assert!(linux().is_err());
-    fs::remove_dir(dir.join("extra")).unwrap();
-    fs::remove_file(dir.join("lib.rs")).unwrap();
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink("../module.contract", dir.join("lib.rs")).unwrap();
-        assert!(linux().is_err());
-    }
+    let mut board = load(&app.0, "local/board", Target::Windows).unwrap();
+    let error = crate::codegen::generate_windows(&board).unwrap_err();
+    assert!(error.contains("names. Return a scalar"), "{error}");
+    assert!(!error.contains("grants"), "{error}");
+    board.operations.retain(|op| op.name == "copy");
+    crate::codegen::generate_windows(&board).unwrap();
+    board.operations[0].grants = board.slices[0].grants.clone();
+    let error = crate::codegen::generate_windows(&board).unwrap_err();
+    assert!(error.contains("whole module"), "{error}");
 }
 
 const RECORDING: &str = "geolocation.background-updates";
@@ -1026,6 +872,11 @@ fn bindings_preserve_wire_names_and_refuse_ambiguous_fields() {
             "foo_bar",
         ),
         (
+            "stream scans(fooBar: string, foo_bar: string): string lossless(2)",
+            "fooBar",
+            "foo_bar",
+        ),
+        (
             "async read(self: string, __self: string) -> string",
             "self",
             "__self",
@@ -1220,6 +1071,11 @@ fn emitted_type_references_reserve_their_host_names() {
         ("Swift", "Double", "async send(value: number) -> string"),
         ("Swift", "Double", "view test-box:\n    prop amount: number"),
         ("Swift", "Double", "stream values: number lossless(2)"),
+        (
+            "Swift",
+            "Double",
+            "stream values(n: number): string latest-value",
+        ),
         (
             "Swift",
             "CancellationError",
@@ -1428,4 +1284,59 @@ fn switching_to_a_read_changes_both_digests_but_keeps_the_provider_signature() {
     );
     let error = interface(&app.0, "local/barcode").unwrap_err();
     assert!(error.contains("erase") && error.contains("unit"), "{error}");
+}
+
+#[test]
+fn stream_keys_reach_their_types_and_change_the_provider_digest() {
+    let source = "type Filter = { text: string }
+module:
+  stream samples(query: option<Filter>): number latest-value";
+    let schema = meter_schema(source);
+    schema.validate().unwrap();
+    let reached = codegen::reachable_types(&schema, &["core"]);
+    assert_eq!(reached.shapes[0].name, "Filter");
+    let digest = |s: &ModuleSchema| {
+        crate::digest::target_schema_digest(s, "default", "core", Target::Ios).unwrap()
+    };
+    for change in [
+        source.replace("text: string", "text: number"),
+        source.replace("query:", "search:"),
+        source.replace("option<Filter>", "Filter"),
+    ] {
+        assert_ne!(digest(&schema), digest(&meter_schema(&change)));
+    }
+    let invalid = meter_schema(&source.replace("option<Filter>", "Missing"));
+    assert!(invalid
+        .validate()
+        .unwrap_err()
+        .iter()
+        .any(|e| e.path == "streams.samples.args.query"));
+}
+
+#[test]
+fn parameterless_streams_keep_their_wire_format() {
+    for (mode, policy) in [
+        ("latest-value", r#"{"kind":"latest-value","window_ms":16}"#),
+        ("lossless(2)", r#"{"kind":"lossless","capacity":2}"#),
+        (
+            "loss-tolerant(3)",
+            r#"{"kind":"loss-tolerant","capacity":3}"#,
+        ),
+    ] {
+        let schema = meter_schema(&format!("module:\n  stream samples: string {mode}"));
+        let old = format!(
+            r#"{{"name":"samples","slice":"core","item":{{"kind":"string","max_bytes":null}},"contract":{policy},"grants":[],"doc":""}}"#
+        );
+        assert_eq!(serde_json::to_string(&schema.streams[0]).unwrap(), old);
+        let export = export::export_declaration_json(&schema).unwrap();
+        let doc: Value = serde_json::from_str(&export).unwrap();
+        assert_eq!(
+            doc["streams"]["samples"],
+            serde_json::from_str::<Value>(&old).unwrap()
+        );
+        assert_eq!(
+            serde_json::from_str::<StreamDecl>(&old).unwrap(),
+            schema.streams[0]
+        );
+    }
 }

@@ -31,7 +31,7 @@ pub(crate) fn apply(
 
 #[cfg(any(exact_wall_clock, exact_localized, test))]
 fn locales(identifier: &str) -> Option<(String, String)> {
-    #[cfg(all(exact_host_appkit, exact_localized, not(exact_core_dynamic)))]
+    #[cfg(all(exact_host_appkit, exact_localized))]
     if let Some(pair) = mac_locale() {
         return Some(pair);
     }
@@ -154,13 +154,13 @@ mod cf {
     }
 }
 
-#[cfg(any(all(exact_host_appkit, exact_localized, not(exact_core_dynamic)), test))]
+#[cfg(any(all(exact_host_appkit, exact_localized), test))]
 fn locale_pair(language: &str, format: &str) -> Option<(String, String)> {
     (valid_tag(language) && valid_tag(format))
         .then(|| (language.replace('_', "-"), format.replace('_', "-")))
 }
 
-#[cfg(all(exact_host_appkit, exact_localized, not(exact_core_dynamic)))]
+#[cfg(all(exact_host_appkit, exact_localized))]
 fn mac_locale() -> Option<(String, String)> {
     use core::ffi::{c_char, CStr};
     unsafe extern "C" {

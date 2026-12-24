@@ -1274,6 +1274,8 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
+    // Hiding a scroll view from accessibility alone leaves pointer input enabled.
+    if axHidden, host?.snapshot?.inert(nodeId) == true { return nil }
     if let path = roundedClip?.mask.path {
       let local = convert(point, from: superview)
       let inMask = CGPoint(x: local.x - bounds.minX, y: local.y - bounds.minY)

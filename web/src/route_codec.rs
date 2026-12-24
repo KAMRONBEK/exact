@@ -62,6 +62,8 @@ pub(crate) struct Options {
     pub(crate) reserve_literals: bool,
     pub(crate) stack_hash: bool,
     numbered_queries: Vec<String>,
+    /// Routes the author requires to load separately (LLP 1177.022.000 D3).
+    pub(crate) separate: Vec<String>,
 }
 
 pub(crate) fn read_options(plan: &mut Plan, manifest: &Json) -> Result<(), String> {
@@ -73,6 +75,7 @@ pub(crate) fn read_options(plan: &mut Plan, manifest: &Json) -> Result<(), Strin
     if plan.facts.route_options.client_shell && plan.router.is_none() {
         return Err("web_routes.client_shell requires a router at /".into());
     }
+    plan.facts.route_options.separate = contract::separate_routes(manifest, plan)?;
     plan.facts.route_options.reserve_literals = opts["reserved_literals"] == true;
     if plan.facts.route_options.reserve_literals {
         if let Some(why) = contract::reserved_literals_refusal(plan) {

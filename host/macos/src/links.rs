@@ -181,6 +181,15 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         if selected.archive_plan.mac_paste {
             swift.push_str(&format!("typealias MacPasteBase = {area}\n"));
             swift.push_str(include_str!("../swift/FieldPaste.swift"));
+            swift_sources!(swift; selected.archive_plan.mac_paste_html => [include_str!("../swift/PasteHTML.swift")] else r#"
+struct MacPasteHTML: Sendable {
+  @MainActor @inline(__always) static func read<T>(_: NSPasteboard, plain _: Bool, _ contents: () -> T) -> (T, Self) {
+    (contents(), Self())
+  }
+  @inline(__always) var request: UInt64 { 0 }
+  @inline(__always) func payload(_ text: String) -> String { text }
+}
+"#);
         } else {
             swift.push_str(&format!(
                 "typealias MacAreaView = {area}\ntypealias MacLineCell = SceneTextFieldCell\n"
@@ -638,7 +647,7 @@ extension MacTextBox {
 }
 struct ScrollPositionWrites {
   @inline(__always) init(_ revision: Revision, _ snapshot: Snapshot) {}
-  @inline(__always) func apply(_ host: SessionView, _ revision: Revision, _ touched: Set<UInt32>) {}
+  @inline(__always) func apply(_ host: SessionView, _ revision: Revision, _ touched: Set<UInt32>, mounted: [UInt32]) {}
 }
 "#);
     swift_sources!(swift; selected.swipe_actions && selected.scroll => [
@@ -926,7 +935,8 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
   glyphView.axHidden = snapshot.isAccessibilityHidden(id)
   glyphView.apply(
     wire: snapshot.sideText(id, .glyphlines),
-    lightInk: ink?.0 ?? 0, darkInk: ink?.1 ?? 0, hasInk: ink != nil, host: host)
+    lightInk: ink?.0 ?? 0, darkInk: ink?.1 ?? 0, hasInk: ink != nil, host: host,
+    paint: snapshot.row(id, .paint))
   glyphView.syncMacIdentifier(testId ?? "")
   return true
 }"#], "false";

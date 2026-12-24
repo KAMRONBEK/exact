@@ -4,7 +4,7 @@ use super::{err, infer, ComponentTypes, Ref, Scope, Shapes, Sink, Ty, TypeError,
 use contract_syntax::{
     class, Attr, Component, Expr, File, Node, Owner, Span, TypeExpr, UnOp, HOST_COMMANDS,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 mod commands;
 use commands::{into_view_args, picker_args, root_font_size_args, save_file_args, share_args};
@@ -180,56 +180,6 @@ pub(super) fn call_arity<P: std::fmt::Display>(
     )
 }
 
-/// Describe unknown props and declared choices after the first unknown is found.
-pub(super) fn unknown_props(component: &Component, args: &[Attr], span: Span) -> TypeError {
-    let mut seen = BTreeSet::new();
-    let unknown = args
-        .iter()
-        .filter(|arg| !component.props.iter().any(|prop| prop.name == arg.name))
-        .filter(|arg| seen.insert(arg.name.as_str()))
-        .map(|arg| format!("`{}`", arg.name))
-        .collect::<Vec<_>>();
-    let noun = if unknown.len() == 1 { "prop" } else { "props" };
-    let choices = if component.props.is_empty() {
-        "this component declares no props".to_owned()
-    } else {
-        let names = component
-            .props
-            .iter()
-            .map(|prop| format!("`{}`", prop.name))
-            .collect::<Vec<_>>()
-            .join(", ");
-        format!("available props: {names}")
-    };
-    // One misspelling of one prop the call leaves out is named outright.
-    let hint = match unknown.as_slice() {
-        [_] => {
-            let given = args
-                .iter()
-                .find(|a| !component.props.iter().any(|p| p.name == a.name));
-            let missing = component
-                .props
-                .iter()
-                .filter(|p| !args.iter().any(|a| a.name == p.name))
-                .map(|p| p.name.as_str());
-            given
-                .and_then(|a| contract_syntax::suggestion(&a.name, missing))
-                .map(|name| format!("; did you mean `{name}`?"))
-                .unwrap_or_default()
-        }
-        _ => String::new(),
-    };
-    TypeError::new(
-        "type-unknown-prop",
-        format!(
-            "`{}` has no {noun} {}; {choices}{hint}",
-            component.name,
-            unknown.join(", ")
-        ),
-        span,
-    )
-}
-
 impl Shapes {
     pub(super) fn unknown_type(&self, name: &str, span: Span) -> TypeError {
         let primitives = ["number", "string", "bool", "unit", "action"];
@@ -244,10 +194,15 @@ impl Shapes {
             .map(|name| format!("`{name}`"))
             .collect::<Vec<_>>()
             .join(", ");
-        let message = if name == "boolean" {
-            format!("unknown type `boolean`: write `bool` instead; known named types: {names}")
-        } else {
-            format!("unknown type `{name}`; known named types: {names}")
+        let message = match name {
+            "boolean" => {
+                format!("unknown type `boolean`: write `bool` instead; known named types: {names}")
+            }
+            "sizing" => {
+                "`sizing` is the type of one prop, `style: sizing?`, which lets a call size the component"
+                    .into()
+            }
+            _ => format!("unknown type `{name}`; known named types: {names}"),
         };
         TypeError::new("type-unknown", message, span)
     }

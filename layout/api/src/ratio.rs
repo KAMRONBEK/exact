@@ -8,11 +8,25 @@ use exact_layout_unit::{LayoutUnit, UnitDiagnostic};
 pub struct AspectRatio {
     width: f32,
     height: f32,
+    /// Written with `auto`, it relates content-box dimensions.
+    pub(crate) content_box: bool,
 }
 
 impl AspectRatio {
     pub fn new(width: f32, height: f32) -> Self {
-        Self { width, height }
+        Self {
+            width,
+            height,
+            content_box: false,
+        }
+    }
+
+    /// The ratio of `auto 2 / 1` if `auto`.
+    pub fn with_auto(self, auto: bool) -> Self {
+        Self {
+            content_box: auto,
+            ..self
+        }
     }
 
     pub fn preferred(value: Option<Self>) -> Result<Option<Self>, UnitDiagnostic> {

@@ -871,6 +871,7 @@ name = "contract-syntax"
 version = "0.1.0"
 dependencies = [
  "exact-motion",
+ "exact-num",
 ]
 
 [[package]]
@@ -1563,6 +1564,7 @@ dependencies = [
  "exact-module-schema",
  "exact-origin-state",
  "exact-pkg-in-app-browser",
+ "exact-pkg-location",
  "exact-pkg-media",
  "exact-pkg-notifications",
  "exact-plan",
@@ -1855,6 +1857,7 @@ dependencies = [
  "exact-pkg-background",
  "exact-pkg-clipboard",
  "exact-pkg-in-app-browser",
+ "exact-pkg-location",
  "exact-pkg-media",
  "exact-pkg-notifications",
  "exact-plan",
@@ -3311,6 +3314,7 @@ dependencies = [
  "exact-pkg-keyboard",
  "exact-pkg-local-auth",
  "exact-pkg-local-server",
+ "exact-pkg-location",
  "exact-pkg-maps",
  "exact-pkg-media",
  "exact-pkg-notifications",
@@ -3552,6 +3556,14 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "exact-pkg-location"
+version = "0.1.0"
+dependencies = [
+ "exact-module-door",
+ "exact-module-schema",
 ]
 
 [[package]]

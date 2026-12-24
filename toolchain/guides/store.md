@@ -159,21 +159,35 @@ python3 -B toolchain/mobile_worker.py ios-payload apps/shop \
 Use `ios-payload` to prepare an [AppDrop preview](#choose-a-service), even
 if the app embeds frameworks. It produces an unsigned arm64 device IPA
 for service signing. This command does not take `--icon` or `--privacy`.
-It compiles the first `app.json` `icons` entry whose `sizes` is
-`1024x1024` and whose `src` is a PNG. You cannot install the unsigned IPA
-or use it for store export. Account Notes needs host support before it
-can use this route.
+You cannot install the unsigned IPA or use it for store export.
+Account Notes needs host support before it can use this route.
+
+`ios-payload` selects icons from `app.json`.
+
+- Without alternates, it compiles the first `icons` entry whose `sizes`
+  is `1024x1024` and whose `src` ends in `.png`.
+- With a nonempty `alternate_icons` list, it takes the first opaque
+  1024 by 1024 PNG from each `icons` list, including the primary one.
+  If you include `sizes`, set it to `1024x1024`. If you include `type`,
+  set it to `image/png`. Entries with the `monochrome` purpose do not qualify.
+  The build fails if any list lacks a matching icon.
 
 Use `ios` for a single app with basic entitlements and no nested code.
-In the trusted checkout, set `app` to the app directory. Supply an opaque
-1024 by 1024 PNG and a privacy manifest reviewed for your app and dependencies.
+In the trusted checkout, set `app` to the app directory. Supply a
+1024 by 1024 PNG without an alpha channel and a privacy manifest reviewed
+for your app and dependencies.
 
 ```sh
 python3 -B toolchain/mobile_worker.py ios "$app" --icon "$icon" \
   --privacy "$privacy" --version 1.0.1 --build-number 1 --out "${out:?}/device-input"
 ```
 
-This uses Xcode to package the prelinked arm64 app and compile the icon.
+Xcode packages the prelinked arm64 app and compiles the primary icon
+from `--icon` alongside any alternates selected as above. The `ios` worker
+therefore needs no primary icon in `app.json`. With alternates, both
+`exact check ios` and `exact build ios` without `--store-input` still
+require a primary icon there.
+
 Inspect `App.xcarchive` and the matching dSYM before approving the input.
 Use `--rehearsal` for example IDs. Such an archive can be inspected only.
 
@@ -264,6 +278,14 @@ If you prepare the input with `ios` and the app's `grants` include
 `production`. If an `ios` input links an app-owned provider that
 requires `signin.apple`, `app.json` must grant `signin.apple` and the
 profile must set `com.apple.developer.applesignin` to `["Default"]`.
+
+If an `ios` input links an app-owned provider that requires
+`device.health-read` or `device.health-write`, the profile must set
+`com.apple.developer.healthkit` to `true`. In `app.json`, list each required
+name as a bare string in `grants`. Put its purpose text under the
+[corresponding key](../../modules/AUTHORING.md#ask-for-access) in
+`apple.permissions`.
+
 With `ios-archive`, the imported app already carries its signed
 entitlements.
 

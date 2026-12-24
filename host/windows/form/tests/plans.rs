@@ -783,7 +783,7 @@ fn seeded_nested_menu_keeps_the_first_shortcut_and_page_order() {
     let src = include_str!("../contact.contract").replace(
         r#"button "Review" press=review"#,
         r#"column:
-          button "First" -exact-menu="app" aria-keyshortcuts="Ctrl+s" press=review
+          button "First" -exact-menu="app" aria-keyshortcuts="Control+s" press=review
         button "Review" press=review width="6rem" height="1.875rem"
         button "Last" -exact-menu="file" aria-keyshortcuts="Mod+S" press=review"#,
     );

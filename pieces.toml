@@ -495,6 +495,22 @@ grow = [
   [3, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
   [571, "A web page can be scrolled by the window itself, so Page Down works from the first moment, a phone's browser hides its toolbar, and a header stays in place."],
   [18, "A weekly activity grid can step Gregorian day keys across clock changes and shorter months on every host and in published pages."],
+  [49, "Keyed lists keep their published buttons, replay early presses and reuse unchanged rows across selections, filters and refused edits when CSS handles every viewport read."],
+  [1, "Stop windows with a refused tab from resetting each other for ever. A guard that refuses the first page of a tab resets the session, and every reset tells the other windows."],
+  [123, "An app shares a text with an HTML version from the toolbar button that was clicked, learns whether the host can share a picture, and reads the HTML of a paste on the Mac."],
+  [12, "Keep the records that `each` joins into a list. A page that caches its lists keeps an equal record of a new answer, so that the caches find the same objects."],
+  [123, "Web pages resolve the reader’s command key for buttons, links and shortcut hints and apply the same chords in text editors and on held keys."],
+  [13, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
+  [52, "The web publisher follows pane keys through conditions and component props so covered pages stay inert and browser history restores focus inside the active page."],
+  [289, "The web publisher shares repeated component arguments, loop keys and parsed paths while keeping row state independent and refusing invalid edits after reload."],
+  [8, "A published button is as wide as the longest title it can show before any script runs."],
+  [123, "Web menus focus the requested item even when it loads later, shared buttons respect toolbar key handlers, and Tab returns to the checked radio or selected tab."],
+  [647, "A release build can require a route to load separately, and reads from the published files which routes do and why the others do not."],
+  [78, "The web publisher names each module, gesture and preview script by its contents, so that apps on one origin keep their own."],
+  [16, "Tasks of nested rows that are due together run from the parent to the child, and a row's task key must be a finite number."],
+  [12, "Fetch the session on demand on a page whose widgets take presses. A page with a box that takes presses carries the key script for it."],
+  [16, "A page loads the location adapter, lets its permission prompt wait outside the module call queue and keeps an installed package of the same name on its own provider."],
+  [6, "A standalone iOS share extension can run a typed text handler to show a result, refuse invalid input or save one draft, and other hosts explain how to omit the handler."],
 ]
 
 [[piece]]
@@ -680,6 +696,10 @@ grow = [
   [1, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
   [684, "The editor checks unsaved Contract files together and uses compiler bindings to navigate and rename symbols across the app."],
   [13, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
+  [3, "`exact check ios` warns about an HTTP source or `app.ts` that `exact dev ios` refuses beside a canvas or the app's own Swift."],
+  [2, "The release result carries the report of the routes that load separately."],
+  [9, "The plan of a Windows build that compiles its program names a missing linker."],
+  [10, "A standalone iOS share extension can run a typed text handler to show a result, refuse invalid input or save one draft, and other hosts explain how to omit the handler."],
 ]
 
 [[piece]]
@@ -1738,6 +1758,11 @@ grow = [
   [46, "A label in a list measured off the main thread wraps at the longest piece of text that cannot break, as on the main thread, with the break hints that UIKit draws in pre-wrapped text."],
   [325, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
   [132, "These lines tell a development session when an app on live time releases a Rust-backed call, and answer a live read at the revision it saw. session: these lines collect those calls without a command, refuse a value read after the bound of a wait, and stop a live host whose navigation or first open failed."],
+  [73, "An app shares a text with an HTML version from the toolbar button that was clicked, learns whether the host can share a picture, and reads the HTML of a paste on the Mac."],
+  [55, "Gives a watch app's timers a clock that counts the time asleep, and gives its session the device's time before each turn."],
+  [10, "Link the location provider and name it when an iOS app cannot host a standard provider."],
+  [377, "A standalone iOS share extension can run a typed text handler to show a result, refuse invalid input or save one draft, and other hosts explain how to omit the handler."],
+  [40, "Draw per-corner glass radii on iOS and accept open glass tints. Liquid Glass ignores a layer mask, so a glass box with different corner radii drew square corners on iOS 26 and later."],
 ]
 
 [[piece]]
@@ -1821,6 +1846,8 @@ grow = [
   [1, "Compile state waits inside the root component. Place the temporary derives for `exact wait --state` at the start of the root body, using the indentation of its first member."],
   [20, "`exact verify` walks with the settings of the command that asks and finds the app in the folder it is given, and a test says when its target is in the source but not on screen."],
   [288, "Apple: these lines tell a development session when an app on live time releases a Rust-backed call, and answer a live read at the revision it saw. session: these lines collect those calls without a command, refuse a value read after the bound of a wait, and stop a live host whose navigation or first open failed."],
+  [10, "Hostless tests can set ranges, checkboxes, switches, radios and selects to values the controls can report, distinguish repeats from missing handlers and check both actions when an edit commits."],
+  [125, "Scripts can wait for an app's verification verdict, collect it after an interrupt and stop obsolete walks."],
 ]
 
 [[piece]]
@@ -2692,6 +2719,15 @@ grow = [
   [21, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
   [41, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
   [39, "A weekly activity grid can step Gregorian day keys across clock changes and shorter months on every host and in published pages."],
+  [219, "Hostless tests can set ranges, checkboxes, switches, radios and selects to values the controls can report, distinguish repeats from missing handlers and check both actions when an edit commits."],
+  [78, "An app shares a text with an HTML version from the toolbar button that was clicked, learns whether the host can share a picture, and reads the HTML of a paste on the Mac."],
+  [56, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
+  [92, "A button keeps the width of the longest title it can show when its title or its language changes."],
+  [42, "A deck view can key a local stream by its typed filters and keep the last rows visible when the subscription fails."],
+  [67, "Select a macOS paragraph with links, loops and conditions among its runs. `user-select=\"text\"` was refused on a paragraph with nested text, a link, an `if` or a `for` among its runs, so an app that renders rich text could not make a paragraph selectable as a whole."],
+  [4, "Starts the timers of a state that arrives from another device at the current time."],
+  [5, "Files chosen on iOS before an input turned single all reach the app, and a Linux app still refuses several files for a single input."],
+  [3, "Draw per-corner glass radii on iOS and accept open glass tints. Liquid Glass ignores a layer mask, so a glass box with different corner radii drew square corners on iOS 26 and later."],
 ]
 
 [[piece]]
@@ -2722,6 +2758,7 @@ grow = [
   [115, "Key gate receipts by symlink targets and blocking package directories (unit-inputs-v21), enforce per-unit undeclared-input paths, purge leaked ignored files in queue integration, pass -ww to ps, harden file:// and // comment privacy scanning, and decode diff-tree lossily."],
   [9, "Distinguish unavailable external privacy categories from stale rows while requiring the full list in the queue (LLP 1172.025 B4)."],
   [11, "Simulator checks for apps with worker calls or HTTP grants compile each app’s generated core links and archive in a private directory isolated from other builds."],
+  [1, "Repair daily checks that fail on a sound tree. Five daily rows failed for reasons of their own:"],
 ]
 
 [[piece]]
@@ -3013,6 +3050,7 @@ grow = [
   [4, "Carry a changed border pattern through the painted display list without altering solid paint rows."],
   [50, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
   [4, "If the TypeScript tools cannot be installed or started, a web check or build says so and exits with the code for the environment, whether app data, a module or an account page needed them."],
+  [3, "Repair daily checks that fail on a sound tree. Five daily rows failed for reasons of their own:"],
 ]
 
 [[piece]]
@@ -3814,6 +3852,8 @@ grow = [
   [10, "Keyed lists keep timers with each mounted child, run simultaneous callbacks in mount order and present the results in one frame."],
   [24, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
   [12, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
+  [51, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
+  [10, "A button hands the titles it can show to the layout."],
 ]
 
 [[piece]]
@@ -3905,6 +3945,10 @@ grow = [
   [206, "The optional audio provider lets apps schedule overlapping samples on one playback clock and read the current take on standalone iOS, Android and web."],
   [59, "The generator writes the Windows interface of a module from the same declaration as the Linux one, and refuses what Windows cannot run yet."],
   [151, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
+  [21, "A capture can hand its result to a callback, so that an app answers its page without waiting for the worker."],
+  [43, "A deck view can key a local stream by its typed filters and keep the last rows visible when the subscription fails."],
+  [18, "A list of displays that Windows does not finish is an error, and the question before a screen picture can belong to the window that asks."],
+  [389, "An app can read one foreground position on iOS, Android and the web without its own native modules, and a request ends with its caller, its deadline or its screen."],
 ]
 
 [[piece]]
@@ -4056,6 +4100,7 @@ grow = [
   [82, "Android apps draw in the light or dark scheme they choose with setScheme, in every window."],
   [11, "Android panels and cards play layout transitions with their children inside."],
   [9, "Reads the hit slop of a control and widens its box by it in the canvas hit test."],
+  [2, "Only an app that names a button's titles links their layout."],
 ]
 
 [[piece]]
@@ -4101,6 +4146,7 @@ grow = [
   [4, "An app with a `live` source links the decoder that reads it."],
   [343, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
   [2, "A Contract resource can repeat a local query when inputs change or a page advances, discard stale replies and reject a provider that would repeat a write."],
+  [14, "Stage the location provider with its permission, and generate enum values for local calls."],
 ]
 
 [[piece]]
@@ -4390,6 +4436,7 @@ grow = [
   [46, "Check a Windows edit target and byte limit and select the next original match in the same undo group (LLP 1197 D2)."],
   [353, "Reconcile typing with app writes by revision and give fields the page's fonts, colours and scale (LLP 1271.002 D3 and D4)."],
   [1, "The editor over a field follows the text size chosen in the system's settings."],
+  [20, "Return in the Windows editor reads the paragraph around the line, so a number within a sentence starts no list."],
 ]
 
 [[piece]]
@@ -4397,7 +4444,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1089
+ceiling = 1096
 
 [[piece]]
 path = "host/windows/app"
@@ -4579,6 +4626,8 @@ grow = [
   [4, "Leave hidden text out of names and button captions. On Windows, a list row takes its name from the text inside it when it has no label."],
   [7, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
   [10, "The Windows host passes an app's calls to native modules, and cancels one that the page no longer waits for."],
+  [132, "Koma takes one consented still of every display from a global shortcut or a button, keeps the picture in its session, and checks its own question on a private desktop."],
+  [22, "A photo that cannot be read because COM did not start says so, and a global shortcut needs a button that a person can reach."],
 ]
 
 [[piece]]
@@ -4883,6 +4932,7 @@ grow = [
   [198, "Linux apps with the delivery grant can post, replace and withdraw session reminders through the desktop portal while other apps keep their existing presenter and dependencies."],
   [74, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
   [29, "Linux and Windows run an app's native modules with the same code, and a call that its own action cancels never starts."],
+  [2, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
 ]
 
 [[piece]]
@@ -4966,6 +5016,8 @@ grow = [
   [13, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
   [12, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
   [13, "Linux apps with the delivery grant can post, replace and withdraw session reminders through the desktop portal while other apps keep their existing presenter and dependencies."],
+  [1, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
+  [1, "The host admits the titles a button can show."],
 ]
 
 [[piece]]
@@ -5406,6 +5458,19 @@ grow = [
   [13, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
   [9, "A label on macOS wraps between words when its column gives it the narrowest width, instead of breaking inside them."],
   [56, "Draws and edits the text of a bare field at its authored inset, and brings the caret back when the field narrows."],
+  [56, "Draw remote SVG images on macOS. A remote SVG left its box empty, because ImageIO cannot read one."],
+  [99, "An app shares a text with an HTML version from the toolbar button that was clicked, learns whether the host can share a picture, and reads the HTML of a paste on the Mac."],
+  [31, "An app with its own Swift or `app.ts` keeps its macOS development host when an edit uses another feature, and an app with persisted state uses the shared host."],
+  [8, "A `textarea` on macOS draws its own background, border and corners."],
+  [2, "A pill on macOS has round ends with no line beside them in a snapshot."],
+  [10, "An `image` on macOS shows an SVG file from `assets/`."],
+  [1, "A Mac app links the layout of a button's other titles only when it names some."],
+  [8, "Select a macOS paragraph with links, loops and conditions among its runs. `user-select=\"text\"` was refused on a paragraph with nested text, a link, an `if` or a `for` among its runs, so an app that renders rich text could not make a paragraph selectable as a whole."],
+  [10, "Draws remote SVG images at the size and shape their box needs."],
+  [10, "Shows the requested rows of a visible list before it accepts input."],
+  [69, "Paints the box of shaped labels and reports their character bounds to accessibility."],
+  [20, "Hands keys that a popover declines to the session that owns it."],
+  [7, "Sets the requested weight of Mac system text between regular and bold."],
 ]
 
 [[piece]]

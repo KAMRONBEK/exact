@@ -653,6 +653,25 @@ fn device_wrapper_refusals_name_their_cause() {
     let spelled = |config: &str| format!("{both} --config \"{config}\"");
     let cases = [
         ("admitted", &admitted, 555, valid, both.clone(), None),
+        // A game's page build tells changed inputs by their content.
+        (
+            "fingerprint",
+            &admitted,
+            555,
+            valid,
+            format!("{both} --config 'build.fingerprint=\"content\"'"),
+            None,
+        ),
+        (
+            "second line",
+            &admitted,
+            555,
+            valid,
+            format!(
+                "{both} --config 'build.fingerprint=\"content\"\nbuild.rustc-wrapper=\"/tmp/evil\"'"
+            ),
+            Some(other),
+        ),
         (
             "digest",
             &misnamed,
@@ -746,13 +765,12 @@ fn device_wrapper_refusals_name_their_cause() {
             spelled("\\\"\\\\u0062uild\\\".\\\"rustc\\\\u002dwrapper\\\"='/tmp/evil'"),
             Some(other),
         ),
-        ("fingerprint", &admitted, 555, valid, spelled("build.fingerprint='content'"), None),
         (
             "fingerprint alone",
             &admitted,
             555,
             valid,
-            "--config \"build.fingerprint='content'\"".into(),
+            "--config 'build.fingerprint=\"content\"'".into(),
             None,
         ),
         (
@@ -770,8 +788,7 @@ fn device_wrapper_refusals_name_their_cause() {
         "inline table",
         "quoted key",
         "escaped key",
-        "fingerprint",
-        "fingerprint alone",
+        "second line",
         "another build setting",
     ];
     let mut failures = Vec::new();

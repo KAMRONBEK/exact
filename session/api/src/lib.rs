@@ -17,7 +17,7 @@ use std::io::{self, BufRead};
 
 /// Why a test that names a host cannot use `burst`.
 pub fn burst_refusal(host: &str) -> String {
-    format!("{host} tests do not support `burst`. Remove any `on` list and run `exact test` without a host to hold replies between inputs.")
+    format!("{host} tests do not support `burst`. Remove any `on` list and run `exact test` without a host, on macOS or Linux, to hold replies between inputs.")
 }
 
 /// A request on one connection. `seq` is one more than the connection's last; any other is

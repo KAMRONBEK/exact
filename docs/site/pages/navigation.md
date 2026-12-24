@@ -44,7 +44,7 @@ component App:
 
 component Mail:
   view:
-    column testId="inbox" navigationScroll="mail-list" display="flex" flex-direction="column":
+    column testId="inbox" navigationScroll="mail-list" position="absolute" inset=0 display="flex" flex-direction="column":
       header display="flex" align-items="center" padding="8px 16px":
         text "Inbox" role="heading" aria-level=1 flex=1
         link href=path("compose") aria-label="New message" testId="new":
@@ -57,7 +57,7 @@ component Mail:
 
 component Message(id: string):
   view:
-    column testId="message":
+    column testId="message" position="absolute" inset=0:
       header padding="8px 16px":
         text "Message" role="heading" aria-level=2
       for m in mails().filter(x => x.id == id) key=m.id:
@@ -72,15 +72,15 @@ component Compose:
   action cancel:
     nav = back(nav)
   view:
-    column testId="compose" navigationPresentation="modal":
+    column testId="compose" navigationPresentation="modal" position="absolute" inset=0:
       header display="flex" align-items="center" padding="8px 16px":
         button "Cancel" id="back" press=cancel testId="cancel"
         text "New message" role="heading" aria-level=2 flex=1
-      textarea value="" aria-label="Message" height=200
+      textarea value="" aria-label="Message" placeholder="Message" height=200
 
 component Search:
   view:
-    column testId="search":
+    column testId="search" position="absolute" inset=0:
       header padding="8px 16px":
         text "Search" role="heading" aria-level=1
 ```
@@ -134,8 +134,9 @@ component App:
   action follow(url: string):
     nav = go(nav, url)
   view:
-    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
-      outlet
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%" display="flex" flex-direction="column":
+      column flex=1 min-height=0 position="relative":
+        outlet
       row role="tablist":
         button role="tab" aria-controls="panel-photos" aria-selected=(nav.tab == "photos") press=pick("photos"):
           text "Photos"
@@ -144,7 +145,7 @@ component App:
 
 component Photos:
   view:
-    column:
+    column position="absolute" inset=0:
       header:
         text "Photos" role="heading" aria-level=1
       link "Open the lake photo" href=path("photo", "lake")
@@ -155,13 +156,13 @@ component Photo(id: string):
     bar = "none"
     tab-bar = false
   view:
-    column:
+    column position="absolute" inset=0:
       header:
         text id role="heading" aria-level=2
 
 component Albums:
   view:
-    column:
+    column position="absolute" inset=0:
       header:
         text "Albums" role="heading" aria-level=1
 ```

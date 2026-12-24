@@ -480,8 +480,8 @@ fn an_unsupported_logical_box_property_names_the_available_longhands() {
             "`padding-block-start` is not admitted: write `padding-top`",
         ),
         (
-            "margin-inline-start=4",
-            "`margin-inline-start` is not admitted: write `margin-left` in a left-to-right flow",
+            "margin-block-end=4",
+            "`margin-block-end` is not admitted: write `margin-bottom`",
         ),
         (
             "inset-block=0",

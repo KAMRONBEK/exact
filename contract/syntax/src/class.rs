@@ -219,6 +219,11 @@ fn binary_bool(expr: &Expr, env: &[(&str, ConstScalar)]) -> Option<bool> {
                 eval_const_scalar_in(lhs, env)?,
                 eval_const_scalar_in(rhs, env)?,
             );
+            // The type checker refuses a comparison of a number with a text.
+            let none = [&a, &b].contains(&&ConstScalar::None);
+            if !none && std::mem::discriminant(&a) != std::mem::discriminant(&b) {
+                return None;
+            }
             Some((a == b) == (*op == BinOp::Eq))
         }
         Expr::Binary(op @ (BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge), lhs, rhs, _) => {

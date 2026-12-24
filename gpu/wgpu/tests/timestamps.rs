@@ -266,3 +266,68 @@ fn seeded_dropped_timestamps_are_refused() {
         "refused for another reason: {error}"
     );
 }
+
+#[test]
+fn timed_bursts_exhaust_eight_slots_then_resume_after_poll() {
+    if !adapter_supports_timestamps() {
+        return;
+    }
+    let mut device = pollster::block_on(WgpuDevice::new(Capabilities::TIMESTAMP_QUERIES)).unwrap();
+    let mut frame = build_timed_frame(22, 23, true);
+    let start = frame
+        .commands
+        .iter()
+        .position(|c| matches!(c, Command::BeginRenderPass(_)))
+        .unwrap();
+    let Command::BeginRenderPass(desc) = frame.commands[start].clone() else {
+        unreachable!()
+    };
+    frame.commands.splice(
+        start..start,
+        (0..22).flat_map(|pass| {
+            [
+                Command::BeginRenderPass(PassDesc {
+                    pass,
+                    ..desc.clone()
+                }),
+                Command::EndRenderPass,
+            ]
+        }),
+    );
+
+    for first in [1, 10] {
+        // Hold the host drain across nine draws, independent of GPU speed.
+        for id in first..first + 9 {
+            device.submit(SubmissionId(id), &frame);
+            if id == 1 {
+                frame.commands.drain(..start);
+            }
+        }
+        let mut committed = [false; 9];
+        let mut times = [0; 9];
+        let mut measured = [false; 9];
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while device.pending() {
+            assert!(Instant::now() < deadline, "stuck timestamp maps");
+            for reply in device.poll() {
+                assert_eq!(reply.generation, device.generation());
+                let draw = (reply.submission.0 - first) as usize;
+                match reply.body {
+                    ReplyBody::Committed => committed[draw] = true,
+                    ReplyBody::PassTime { pass, nanos } => {
+                        assert_eq!(pass, times[draw]);
+                        measured[draw] |= nanos.is_some();
+                        times[draw] += 1;
+                    }
+                    _ => panic!("unexpected reply {reply:?}"),
+                }
+            }
+            std::thread::yield_now();
+        }
+        assert_eq!(committed, [true; 9]);
+        assert_eq!(times, [24; 9]);
+        // Individual counter pairs may be invalid, even on a timed draw.
+        assert!(measured[..8].iter().all(|&any| any));
+        assert!(!measured[8], "the ninth draw must commit without a slot");
+    }
+}

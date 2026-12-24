@@ -171,8 +171,7 @@ impl ReplacedInfo {
             let exact = |v: f64| f64::from(v as f32) == v;
             style.aspect_ratio = natural
                 .filter(|&(w, h)| exact(w) && exact(h))
-                .map(|(w, h)| AspectRatio::new(w as f32, h as f32));
-            style.aspect_ratio_content_box = style.aspect_ratio.is_some();
+                .map(|(w, h)| AspectRatio::new(w as f32, h as f32).with_auto(true));
         } else if style.aspect_ratio.is_none() {
             if let Some((w, h)) = self.presentational_ratio.filter(|&(w, h)| w > 0. && h > 0.) {
                 style.aspect_ratio = Some(AspectRatio::new(w as f32, h as f32));

@@ -51,6 +51,7 @@ fn only_sharing_requires_a_unique_command_target() {
             text: "item".into(),
             url: None,
             pictures: vec![id.into()],
+            html: "<b>item</b>".into(),
         })))
     };
     host.engine.window.pending_host_commands.extend([
@@ -64,7 +65,9 @@ fn only_sharing_requires_a_unique_command_target() {
     assert_eq!(commands[0], HostCommand::Focus(first));
     assert_eq!(commands[1], Reveal(first, position));
     assert_eq!(commands[2], HostCommand::Share(None));
-    assert!(matches!(&commands[3], HostCommand::Share(Some(item)) if item.pictures == [anchor]));
+    assert!(
+        matches!(&commands[3], HostCommand::Share(Some(item)) if item.pictures == [anchor] && item.html == "<b>item</b>")
+    );
 }
 
 #[test]

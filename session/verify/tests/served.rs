@@ -71,11 +71,11 @@ fn seeded_a_walk_that_drives_the_session_is_refused() {
     let session =
         std::env::temp_dir().join(format!("exact-verify-served-seeded-{}", std::process::id()));
     let moving = session.clone();
-    let verifier: Verifier = Arc::new(move |app, request| {
+    let verifier: Verifier = Arc::new(move |app, request, cancelled| {
         if let Ok(mut client) = Client::connect(&moving) {
             let _ = client.open("/about");
         }
-        exact_session_verify::served(app, request)
+        exact_session_verify::served(app, request, cancelled)
     });
     let refused = walk_leaves_the_session(verifier, "seeded");
     assert!(refused.is_err_and(|why| why.contains("the walk moved the session")));

@@ -604,11 +604,25 @@ fn sharing_requires_an_appkit_picker_only_when_used() {
     assert!(exact_core_link::emit_native(&plan, true, true, true, true)
         .unwrap_err()
         .contains("command.share"));
+    let rich = contract::compile(
+        "component App:\n  action send:\n    share(text=\"Hi\", html=\"<b>Hi</b>\")\n  view:\n    button \"Send\" press=send\n",
+    )
+    .unwrap();
+    let toolbar = contract::compile(include_str!("mail/share-toolbar.contract")).unwrap();
     let config = MacosAppConfig::defaults_for("Share");
     for release in [false, true] {
-        for (plan, expected) in [(&plan, true), (&plain, false)] {
-            let (_, swift) = emit_links(&select_for_plan(plan, &config, release));
+        for (plan, expected, html, anchor) in [
+            (&plan, true, false, false),
+            (&plain, false, false, false),
+            (&rich, true, true, false),
+            (&toolbar, true, false, true),
+        ] {
+            let selected = select_for_plan(plan, &config, release);
+            assert_eq!(selected.archive_plan.share_html, html);
+            let (_, swift) = emit_links(&selected);
             assert_eq!(swift.contains("NSSharingServicePicker"), expected);
+            assert_eq!(swift.contains("registerDataRepresentation"), html);
+            assert_eq!(swift.contains("toolbar.delegate is MacToolbarHost"), anchor);
         }
     }
 }
@@ -1258,5 +1272,16 @@ fn macos_window_subtitle_links_only_for_a_header_with_its_own_text() {
         ("h1 \"A\"\nrow href=\"/\":\n  text \"b\"", false),
     ] {
         assert_eq!(linked(&page(header)), shown, "{header}");
+    }
+}
+
+#[test]
+fn a_button_that_names_its_titles_selects_their_layout() {
+    let config = MacosAppConfig::defaults_for("Exercise");
+    for (titles, selected) in [("", false), (r#" -exact-sizing-titles=["Hide"]"#, true)] {
+        let source = format!("component App:\n  view:\n    button \"Show\"{titles}\n");
+        let plan = contract::compile(&source).unwrap();
+        let product = select_for_plan(&plan, &config, true);
+        assert_eq!(product.archive_plan.sizing_titles, selected);
     }
 }

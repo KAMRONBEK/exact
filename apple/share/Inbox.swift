@@ -23,8 +23,12 @@ struct ShareInbox {
     ).filter { $0.pathExtension == "txt" }
   }
 
+  @inline(__always) static func accepts(_ text: String) -> Bool {
+    !text.isEmpty && text.utf8.count <= 65536
+  }
+
   func save(_ text: String) throws {
-    guard !text.isEmpty, text.utf8.count <= 65536 else { throw CocoaError(.fileReadTooLarge) }
+    guard Self.accepts(text) else { throw CocoaError(.fileReadTooLarge) }
     // Separate extensions can save at once. Assign the next position under the same lock
     // as the capacity check so changing the device clock cannot reorder the inbox.
     let lock = open(directory.path, O_RDONLY)

@@ -30,6 +30,13 @@ mod desktop {
         pub multiple: bool,
     }
 
+    impl FileInput {
+        /// Each file has four fields.
+        pub(crate) fn admits(&self, wire: &str) -> bool {
+            self.multiple || wire.split('\0').nth(4).is_none()
+        }
+    }
+
     /// The binding and constraints that must survive while a desktop picker is open.
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct Picker {
@@ -210,7 +217,7 @@ mod desktop {
             };
             if !self
                 .picker(node)
-                .is_some_and(|p| p.kind == Kind::File && !p.read_only)
+                .is_some_and(|p| !p.read_only && p.file.is_some_and(|f| f.admits(value)))
             {
                 return Ok(false);
             }
@@ -373,14 +380,13 @@ impl FormState {
             }
             exact_scene::Kind::Range => {
                 let (min, max, step) = crate::carried::range_bounds_from_props(properties);
-                let raw_val = properties
-                    .owned(StringProperty::Value)
-                    .ok()
-                    .flatten()
-                    .and_then(|t| t.trim().parse::<f64>().ok())
-                    .filter(|n| n.is_finite())
-                    .unwrap_or(min + (max - min) / 2.0);
-                let shown = crate::carried::sanitize_range_value(min, max, step, raw_val);
+                let text = properties.owned(StringProperty::Value).ok().flatten();
+                let shown = crate::carried::shown_range_value(
+                    min,
+                    max,
+                    step,
+                    text.as_deref().unwrap_or_default(),
+                );
 
                 Some(Self::Range {
                     value: shown,

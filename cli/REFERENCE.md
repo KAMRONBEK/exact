@@ -4764,24 +4764,24 @@ exact verify: Check hostless app facts and print a receipt.
 
 Usage: exact verify [folder] [--depth <integer>] [--states <integer>] [--merge <string>] [--handle]
 
-Walks check errors, controls, reachability, URLs and reply order.
+Stops the previous walk for this app and waits for a verdict.
+Checks errors, controls, reachability, URLs and reply order.
 Exhaustive walks keep every path. In app.test.contract use
 `expect request`, `expect no requests` or `expect fetch "prefix" [method M]`
 with `times == N` or `has header "name"`. Failures replay in fresh sessions.
-Long walks return a handle.
 
 Hosts: none; it takes no host.
-Target: <folder>, optional. App folder (default: the current one).
+Target: <folder>, optional. App folder (defaults to .).
 Arguments:
-  --depth <integer>  optional. Inputs after an open, at most (default 6).
-  --states <integer>  optional. States visited, at most (default 400).
-  --merge <string>  optional. State merge: key (default), exact-state, or path.
+  --depth <integer>  optional. Max inputs after open (default 6).
+  --states <integer>  optional. Max states (default 400).
+  --merge <string>  optional. key (default), exact-state or path.
 Flags:
-  --handle  Return the walk's handle immediately; take its receipt with exact wait.
+  --handle  Return a handle now. Get the verdict with exact wait.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, spawns.
-Progress: none. Cancellation: instant.
-Refusals: session.no-app, session.refused, verify.false, verify.incomplete, and the parser's.
+Progress: events. Cancellation: instant.
+Refusals: session.no-app, session.not-running, session.refused, verify.false, verify.incomplete, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 

@@ -306,7 +306,8 @@ pub fn apple_provider(
     plan: &exact_plan::Plan,
     id: &str,
     root: &Path,
-    (media_schema, notification_schema, browser_schema): (
+    (media_schema, notification_schema, browser_schema, location_schema): (
+        impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
@@ -356,6 +357,14 @@ pub fn apple_provider(
         let paths = schema.slices[0]
             .adapter_sources(target)
             .ok_or_else(|| format!("No browser provider for {}", target.as_str()))?;
+        let sources = paths.iter().map(|path| folder.join(path)).collect();
+        (schema, folder, sources)
+    } else if provider_interface(id) == location::PACKAGE_ID {
+        let schema = location_provider(plan, id, location_schema())?;
+        let folder = root.join("modules/packages/location");
+        let paths = schema.slices[0]
+            .adapter_sources(target)
+            .ok_or_else(|| format!("No location provider for {}", target.as_str()))?;
         let sources = paths.iter().map(|path| folder.join(path)).collect();
         (schema, folder, sources)
     } else if matches!(target, Target::Ios | Target::Macos)

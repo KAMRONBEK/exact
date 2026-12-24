@@ -192,6 +192,14 @@ pub struct BuiltBundle {
     pub counts: AdmitCounts,
 }
 
+impl BuiltBundle {
+    pub fn needs_host_capabilities(&self) -> bool {
+        self.grants != GrantedCapabilities::default()
+            || self.fetch.is_some()
+            || self.manifest.exports.iter().any(|name| name == local::PUMP)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Location {
     pub file: PathBuf,
@@ -625,14 +633,20 @@ fn bundle(
     ] {
         let names: Vec<_> = diff.map(|name| name.as_str()).collect();
         if !names.is_empty() {
-            let hint = if label == "exports undeclared" {
+            let hint = if req.entry_file != "app.ts" {
+                " (export only the declared functions)"
+            } else if label == "exports undeclared" {
                 " (remove `export` from internal helpers not declared as a Contract `resource`, or declare matching `resource` calls in app.contract)"
             } else {
                 " (export a matching function from app.ts for each declared Contract resource)"
             };
             return Err(BuildError::new(
                 "contract-ts-exports",
-                format!("app.ts {label} export(s): {}{hint}", names.join(", ")),
+                format!(
+                    "{} {label} export(s): {}{hint}",
+                    req.entry_file,
+                    names.join(", ")
+                ),
             ));
         }
     }

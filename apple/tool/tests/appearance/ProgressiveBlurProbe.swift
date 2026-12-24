@@ -182,15 +182,22 @@ struct ProgressiveBlurProbe {
     host.syncMaterialFace(4)
     third.layoutIfNeeded()
     pass(60)
-    let picture = third.subviews[0] as! UIVisualEffectView
-    let image = picture.contentView.layer.contents as! CGImage
-    var texel = [UInt8](repeating: 0, count: 4)
-    CGContext(
-      data: &texel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-      space: CGColorSpace(name: CGColorSpace.sRGB)!,
-      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-      .draw(image, in: CGRect(x: -20, y: -37, width: 40, height: 40))
-    check(abs(Int(texel[0]) - Int(texel[1])) < 40, "the blur stayed where its box rests: \(texel)")
+    /// The colour of the blur's own picture, `x` and `y` points from its top left corner.
+    func texel(of view: UIView, _ x: Int, _ y: Int) -> [Int] {
+      let picture = view.subviews[0] as! UIVisualEffectView
+      let image = picture.contentView.layer.contents as! CGImage
+      var texel = [UInt8](repeating: 0, count: 4)
+      CGContext(
+        data: &texel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        .draw(
+          image,
+          in: CGRect(x: -x, y: y + 1 - image.height, width: image.width, height: image.height))
+      return texel.map(Int.init)
+    }
+    let moving = texel(of: third, 20, 2)
+    check(abs(moving[0] - moving[1]) < 40, "the blur stayed where its box rests: \(moving)")
     slider.removeFromSuperlayer()
     counter.removeFromSuperlayer()
 
@@ -223,6 +230,9 @@ struct ProgressiveBlurProbe {
     glass.tintColor = .green
     let badge = UIVisualEffectView(effect: glass)
     badge.frame = CGRect(x: 72, y: 24, width: 40, height: 40)
+    badge.cornerConfiguration = .corners(
+      topLeftRadius: nil, topRightRadius: nil, bottomLeftRadius: .fixed(20),
+      bottomRightRadius: nil)
     card.addSubview(badge)
     scroll.addSubview(card)
     header.subviews[0].setNeedsLayout()
@@ -231,7 +241,28 @@ struct ProgressiveBlurProbe {
     check(blue.z > 200 && blue.x < 60, "glass hid the content around it: \(blue)")
     let green = pixel(92, 44)
     check(green.y > 150 && green.z < 120, "the blur lost the glass under it: \(green)")
+    let (round, square) = (pixel(76, 60), pixel(106, 60))
+    check(round.z > 200 && round.y < 60, "the blur squared the glass under it: \(round)")
+    check(square.y > 150, "the blur rounded another corner of the glass: \(square)")
     card.removeFromSuperview()
+
+    // A blur inside round glass takes nothing from outside the corner.
+    let panel = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+    panel.frame = CGRect(x: 0, y: 0, width: 60, height: 60)
+    panel.cornerConfiguration = .corners(radius: .fixed(30))
+    panel.clipsToBounds = true
+    let fill = UIView(frame: panel.bounds)
+    fill.backgroundColor = .red
+    let inner = blur(5, panel.bounds)
+    panel.contentView.addSubview(fill)
+    panel.contentView.addSubview(inner)
+    host.addSubview(panel)
+    host.syncMaterialFace(5)
+    inner.layoutIfNeeded()
+    let (outside, inside) = (texel(of: inner, 3, 50), texel(of: inner, 30, 50))
+    check(inside[0] > 200 && inside[1] < 60, "the blur lost the glass around it: \(inside)")
+    check(outside[0] < outside[1] + 40, "the blur took red from outside the glass: \(outside)")
+    panel.removeFromSuperview()
 
     radius(400)
     check(contrast(pixel, box - 1) == 255, "a strong blur reached the bottom row")

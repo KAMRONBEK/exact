@@ -124,6 +124,7 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             input,
             arrival: None,
             handler: Handler::Absent,
+            repeated_control: false,
             writes: vec![],
             issued: vec![],
             cancelled: vec![],
@@ -175,6 +176,7 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             input,
             arrival: turn.arrival,
             handler,
+            repeated_control: detail.repeated_control,
             writes: turn.writes.iter().enumerate().map(write).collect(),
             issued: turn.released.iter().filter_map(issued).collect(),
             cancelled: turn.cancelled.clone(),
@@ -603,6 +605,7 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
                 .writes
                 .iter()
                 .enumerate()
+                .rev()
                 .filter(|(_, w)| w.slot == path)
             {
                 let detail = detail
