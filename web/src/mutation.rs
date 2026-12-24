@@ -1132,7 +1132,11 @@ pub(crate) fn script(
     if census.list_windows.enabled() {
         js.push_str(&crate::list_window::runtime(
             development,
-            (routed, routed && kept_windows.is_some()),
+            // Kept heights serve a restore. A page with only `manual` boxes has none.
+            (
+                routed,
+                kept_windows.is_some() && !crate::route_scroll::scroll_kinds(plan).is_empty(),
+            ),
             routed
                 && authored.is_some_and(|plan| {
                     crate::routes::input(plan) && plan.facts.cold_region.is_none()

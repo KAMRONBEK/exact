@@ -331,6 +331,7 @@ pub(crate) struct Lowerer<'a> {
     /// decided it: `Some(None)` when no table formats otherwise than `en`
     /// (LLP 1054.000.003 D6).
     format: Option<Option<exact_plan::SlotsId>>,
+    narrow_weekdays: bool,
     /// Only keys read by runtime `t` calls enter the locale tables.
     texts_used: std::collections::BTreeSet<String>,
     /// The surface the plan is for: a terminal entry's block link is not tinted.
@@ -520,6 +521,7 @@ fn lower_with_sites(
         locale: None,
         sets_locale: false,
         format: None,
+        narrow_weekdays: false,
         texts_used: Default::default(),
         profile,
         control_parts: Vec::new(),

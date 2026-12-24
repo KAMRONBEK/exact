@@ -1223,7 +1223,7 @@ fn can_hold_focus(plan: &Plan) -> bool {
                         )
                 }) || crate::projection::props::dialog(plan, &node)
             })
-        || !crate::route_scroll::scroll_kinds(plan).is_empty()
+        || crate::route_scroll::scrolls(plan)
 }
 
 /// A new key can replace a row even when the list itself is constant.

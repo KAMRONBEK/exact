@@ -465,6 +465,9 @@ grow = [
   [1, "The web host reserves the data word that carries a routed form's preferred width."],
   [22, "Move blocks out of six engine and web files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [31, "Split web pages keep edited fields and continue to report focus, scrolling, visibility and list edges when navigation takes over a virtualized list."],
+  [29, "An app can place a scroll box itself on Back and Forward, so a carousel with a bound offset does not jump to an earlier card."],
+  [25, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
+  [25, "Reading charts count calendar days across clock changes, show full or narrow weekday labels and display percentages at the requested precision on native and web hosts."],
 ]
 
 [[piece]]
@@ -1660,6 +1663,7 @@ grow = [
   [3, "Check that an iOS app selects one approved call transport and keeps the recorder and video player from taking over its audio session."],
   [414, "Standalone UIKit apps can request icons as rows enter a scroll view or sheet, discard readings from recycled rows and retry busy workers while shared hosts explain which build supports the handler."],
   [203, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
+  [92, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
 ]
 
 [[piece]]
@@ -2585,7 +2589,8 @@ grow = [
   [218, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
   [109, "Native apps resolve fixed Forma colours in both appearances, update text and paint together and preserve sharp transitions in gradients with wide-colour stops."],
   [43, "Move blocks out of six engine and web files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
-  [3, "Say what app.ts returned when its reply is not the declared type. A function in `app.ts` that returned a wrong type failed with \"Truncated { needed: 1, available: 0 }\", whatever the mistake was."],
+  [58, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
+  [35, "Reading charts count calendar days across clock changes, show full or narrow weekday labels and display percentages at the requested precision on native and web hosts."],
 ]
 
 [[piece]]
@@ -3934,6 +3939,7 @@ grow = [
   [39, "Gesture sessions follow the system motion preference so a swipe tracks the finger and reaches its release target immediately when reduced motion is on."],
   [28, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
   [227, "Modal routes with declared heights open as Material bottom sheets on Android."],
+  [30, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
 ]
 
 [[piece]]
@@ -4278,7 +4284,7 @@ path = "host/windows/app"
 check = "cargo test -p exact-windows-app --features script"
 seeded = "cargo test -p exact-windows-app --features script seeded_"
 interface = "host/windows/app/src/lib.rs"
-ceiling = 441
+ceiling = 445
 
 [[piece]]
 path = "host/windows/raster"
@@ -4451,6 +4457,7 @@ grow = [
   [4, "A Windows app opens each window from the plan it inspected when it loaded, and text drawn by the system still finds every pixel of a frame that was one colour."],
   [17, "The plan runner checks a plan, and a field's label, length limit and first value, without opening a window. A web picture that finishes loading wakes the window of an app without data requests."],
   [4, "Leave hidden text out of names and button captions. On Windows, a list row takes its name from the text inside it when it has no label."],
+  [7, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
 ]
 
 [[piece]]
@@ -4750,6 +4757,7 @@ grow = [
   [210, "Desktop apps can highlight a matching word across wrapped lines and writing directions while preserving each text run’s colour, opacity and spacing."],
   [65, "Scroll bars, keys and the wheel move the scroller on top and rest on the next snap position when the scroller holds all of them, and a button's symbol stands where the page puts it."],
   [3, "A hidden run inside a paragraph is neither measured, drawn nor spoken on any native host."],
+  [8, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
 ]
 
 [[piece]]
@@ -5339,7 +5347,7 @@ path = "engine/origin-state"
 check = "cargo test -p exact-origin-state"
 seeded = "cargo test -p exact-origin-state seeded_"
 interface = "engine/origin-state/src/lib.rs"
-ceiling = 3200
+ceiling = 3253
 
 [[piece]]
 path = "game/fixtures/vector-swarm"

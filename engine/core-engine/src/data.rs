@@ -288,6 +288,7 @@ where
             facts.utc_offset = offset;
             Ok(())
         })
+        .map(drop)
     }
 
     /// Publish a change to the place, host resources or live time elements in one turn.
@@ -296,15 +297,17 @@ where
             update(facts);
             Ok(())
         }) {
-            Ok(()) => Verdict::Accepted,
+            Ok(_) => Verdict::Accepted,
             Err(_) => Verdict::CommitRefused,
         }
     }
 
-    fn try_update_host_facts(
+    /// Retain accepted samples even when the session needs no refresh.
+    /// The result tells the host whether to wake the session.
+    pub fn try_update_host_facts(
         &mut self,
         update: impl FnOnce(&mut HostFacts) -> Result<(), &'static str>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<bool, &'static str> {
         let mut next = self
             .host
             .facts
@@ -313,8 +316,9 @@ where
             .cloned()
             .unwrap_or_default();
         update(&mut next)?;
+        let mut changed = false;
         if let Some(session) = self.session.as_mut() {
-            let changed = session
+            changed = session
                 .update_host_facts(next.clone())
                 .map_err(|_| "host facts refused; check the observing resources")?;
             if changed {
@@ -322,7 +326,7 @@ where
             }
         }
         self.host.facts = Some(Box::new(next));
-        Ok(())
+        Ok(changed)
     }
 
     fn window_sample(&self) -> Option<Page> {

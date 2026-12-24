@@ -209,6 +209,9 @@ pub(super) fn command(
     if hooks.press_detail {
         directory.as_mut_os_string().push("-press-detail");
     }
+    if selected.localized {
+        directory.as_mut_os_string().push("-localized");
+    }
     let directory = directory
         .to_str()
         .ok_or("the origin output path is not UTF-8")?;
@@ -222,7 +225,10 @@ pub(super) fn command(
     }
     let mut flags = Vec::new();
     catalogue_flags(&mut flags, catalogue, false);
-    flags.extend(cfgs([(hooks.press_detail, "exact_press_detail")]));
+    flags.extend(cfgs([
+        (hooks.press_detail, "exact_press_detail"),
+        (selected.localized, "exact_localized"),
+    ]));
     push_rustflags(&mut args, &flags);
     args.push("--message-format=json-render-diagnostics".into());
     let mut cargo = catalogue::device_cargo(&root(), Path::new(directory), &mut args)?;

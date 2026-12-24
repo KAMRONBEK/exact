@@ -21,6 +21,7 @@ pub(super) struct SessionArchive {
     pub shortcuts: bool,
     pub button_hints: bool,
     pub press_detail: bool,
+    pub localized: bool,
     pub wall_clock: bool,
     pub markdown_runs: bool,
     pub bundle_version: bool,
@@ -70,6 +71,7 @@ impl SessionArchive {
             press_detail: plan.takes_mouse_record(),
             markdown_runs: crate::selection::markdown_labels(plan),
             bundle_version: exact_core_plan::host_facts::reads_bundle_version(plan),
+            localized: plan.locale.is_some(),
             wall_clock: exact_origin_state::time::reads_wall_clock(plan),
         };
         (archive != Self::default()).then_some(archive)
@@ -127,6 +129,7 @@ impl SessionArchive {
                 "-bundle-version",
                 "exact_bundle_version",
             ),
+            (self.localized, "-localized", "exact_localized"),
             (self.wall_clock, "-wall-clock", "exact_wall_clock"),
         ] {
             if needed {

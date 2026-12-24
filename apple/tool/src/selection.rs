@@ -219,6 +219,7 @@ pub(crate) struct OriginArchive {
     pub collection: OriginCollection,
     pub paged_code: bool,
     pub field_defaults: bool,
+    pub localized: bool,
 }
 
 impl OriginArchive {
@@ -226,6 +227,7 @@ impl OriginArchive {
         let opened = open_collection(envelope)?;
         let paged_code = opened.plan().needs_code_paging();
         Ok(Self {
+            localized: opened.plan().locale.is_some(),
             field_defaults: !opened.plan().declared_defaults().is_empty(),
             collection: OriginCollection::for_plan(&opened).check(opened)?,
             paged_code,
