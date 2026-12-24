@@ -21,6 +21,7 @@ fn main() {
                 "--has-image-sizes" => native_tables::uses_image_sizes(&plan),
                 "--has-pan" => exact_core_plan::presentation::hears_pan(&plan),
                 "--has-images" => exact_core_link::plan_uses_images(&plan),
+                "--has-set-scheme" => exact_core_link::plan_uses_set_scheme(&plan),
                 "--has-haptic-commands" => exact_core_plan::haptic_commands_required(&plan),
                 "--has-wakelock" => exact_core_plan::wakelock_required(&plan),
                 "--has-root-settings" => plan.root_settings_required(),

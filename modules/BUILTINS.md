@@ -349,8 +349,7 @@ module](../docs/site/pages/platforms/ios.md#export-a-prepared-file).
 
 `setScheme("light")` and `setScheme("dark")` override the system's color
 scheme for the app. `setScheme("system")` follows the system again. On the
-web, set `app.id` in `app.json`. Android accepts the command and keeps
-following the system. See [Light and
+web, set `app.id` in `app.json`. See [Light and
 dark](../docs/site/pages/forma.md#light-and-dark).
 
 ```contract
