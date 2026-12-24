@@ -158,7 +158,7 @@ const spoken = page => page.getByTestId('hi').evaluate(hi => {
   const root = document.documentElement;
   return {
     hi: hi.textContent,
-    lang: hi.closest('[lang]').lang,
+    lang: (hi.closest('[lang]') ?? hi.getRootNode().host).lang,
     direction: getComputedStyle(hi).direction,
     document: [root.lang, root.dir],
   };
@@ -239,6 +239,106 @@ for (const [kind, source, flags] of [
   }, 60000);
 }
 
+test('a refused route change rolls back the language of a departing field', async () => {
+  const app = localized('blur', {}, `routes nav:
+  tab home "/" render=build
+  tab other "/other" render=build
+
+component App:
+  resource clock = exactTime()
+  state message = "waiting"
+  action leave:
+    message = "blurred"
+  action next:
+    nav = select(nav, "other")
+  view:
+    column:
+      input value=message blur=leave aria-label="Field"
+      text t("hi") testId="hi"
+      text clock.resolvedLocale
+      button press=next retainFocus=true:
+        text "Other"
+`, greetings);
+  const server = publish(app, 'blur-site');
+  const page = await browser.newPage({ locale: 'ar' });
+  try {
+    await page.goto(server.url.href);
+    await shows(page, 'مرحبا');
+    const result = await page.evaluate(() => {
+      const field = document.querySelector('input');
+      field.focus();
+      field.addEventListener('blur', () => {
+        Object.defineProperty(navigator, 'language', { value: 'en' });
+        dispatchEvent(new Event('languagechange'));
+      }, { capture: true, once: true });
+      let attempted;
+      history.pushState = () => {
+        attempted = field.value;
+        throw new DOMException('Refused', 'SecurityError');
+      };
+      document.querySelector('button').click();
+      // Read before the deferred platform sample retries the language change.
+      const root = document.documentElement;
+      return [attempted, field.value, document.querySelector('[data-testid=hi]').textContent, root.lang, root.dir];
+    });
+    expect(result).toEqual(['blurred', 'waiting', 'مرحبا', 'ar', 'rtl']);
+    await shows(page, 'Hello');
+    expect(await spoken(page)).toEqual({ hi: 'Hello', lang: 'en', direction: 'ltr', document: ['en', 'ltr'] });
+  } finally {
+    await page.context().close();
+    server.stop(true);
+  }
+}, 60000);
+
+test('a clock can select the page language without fetching messages', async () => {
+  const app = localized('clock-only', { strings: { base: 'ur' } }, `component App:
+  resource clock = exactTime()
+  view:
+    text clock.resolvedLocale == "ur" ? "سلام" : "Hello" testId="hi"
+`, { ur: { hi: 'سلام' }, en: { hi: 'Hello' } });
+  const server = publish(app, 'clock-only-site');
+  const page = await browser.newPage({ locale: 'en' });
+  const requests = [];
+  page.on('request', request => {
+    if (request.resourceType() === 'fetch') requests.push(request.url());
+  });
+  try {
+    await page.goto(server.url.href);
+    await shows(page, 'Hello');
+    expect(await spoken(page)).toEqual({ hi: 'Hello', lang: 'en', direction: 'ltr', document: ['en', 'ltr'] });
+    await page.evaluate(speak, 'ur-PK');
+    await shows(page, 'سلام');
+    expect(await spoken(page)).toEqual({ hi: 'سلام', lang: 'ur', direction: 'rtl', document: ['ur', 'rtl'] });
+    expect(requests).toEqual([]);
+  } finally {
+    await page.context().close();
+    server.stop(true);
+  }
+}, 60000);
+
+test('cold inspection keeps the published text and language', async () => {
+  const app = localized('cold', {}, greeting(false), greetings);
+  const server = publish(app, 'cold-site', ['--dev']);
+  const page = await browser.newPage({ locale: 'ar' });
+  try {
+    await page.addInitScript(() => {
+      globalThis.exactSessionCold = true;
+      globalThis.loads = [];
+      globalThis.fetch = async url => {
+        loads.push(url);
+        return Response.json({ hi: 'Translated' });
+      };
+    });
+    await page.goto(server.url.href);
+    await page.evaluate(speak, 'fr');
+    expect(await page.evaluate(() => loads)).toEqual([]);
+    expect(await spoken(page)).toEqual({ hi: 'Hello', lang: 'en', direction: 'ltr', document: ['en', ''] });
+  } finally {
+    await page.context().close();
+    server.stop(true);
+  }
+}, 60000);
+
 test('a pending table leaves the document in the base language', async () => {
   const app = localized('pending', {}, greeting(false), greetings);
   const server = publish(app, 'pending-site');
@@ -263,21 +363,23 @@ test('a pending table leaves the document in the base language', async () => {
   }
 }, 60000);
 
-for (const [kind, base, hostLang, hostDir] of [
-  ['fragment', 'ur', 'nl', 'ltr'], ['embed', 'ur', 'nl', 'ltr'], ['embed', 'fr', 'ar', 'rtl'],
+for (const [kind, base, hostLang, hostDir, shadow] of [
+  ['fragment', 'ur', 'nl', 'ltr', false], ['fragment', 'ur', 'nl', 'ltr', true],
+  ['embed', 'ur', 'nl', 'ltr', false], ['embed', 'fr', 'ar', 'rtl', true],
 ]) {
-  test(`${kind} sets its own language and direction (${base} inside ${hostLang})`, async () => {
-    const name = kind + '-' + base;
+  const name = [kind, base, shadow ? 'shadow' : 'light'].join('-');
+  test(`${name} sets its own language and direction inside ${hostLang}`, async () => {
     const hi = base === 'ur' ? 'سلام' : 'Bonjour';
     const direction = base === 'ur' ? 'rtl' : 'ltr';
     const app = localized(name, { strings: { base } }, greeting(false), {
       [base]: { hi }, en: { hi: 'Hello' },
     });
     const site = build(app, name + '-site', kind === 'embed' ? ['--embed'] : ['--fragment', 'greeting']);
-    const inside = kind === 'fragment' ? readFileSync(join(site, 'index.html'), 'utf8') : '';
+    let inside = kind === 'fragment' ? readFileSync(join(site, 'index.html'), 'utf8') : '';
+    if (kind === 'fragment' && shadow) inside = `<template shadowrootmode="open">${inside}</template>`;
     const script = kind === 'embed'
       ? '<script type="module">import { mount } from "/index.js";'
-        + `mount(document.getElementById("greeting"), { shadow: ${base === 'fr'} });</script>`
+        + `mount(document.getElementById("greeting"), { shadow: ${shadow} });</script>`
       : '';
     const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
       const path = new URL(request.url).pathname;

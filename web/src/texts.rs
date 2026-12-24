@@ -32,20 +32,35 @@ fn slot(plan: &Plan) -> Option<usize> {
         .position(|&id| id == locale.0)
 }
 
-pub(crate) fn clock_slot(plan: &Plan) -> Option<usize> {
-    slot(plan).filter(|_| crate::wall_time::reads(plan).contains("resolvedLocale"))
+fn reads_locale(plan: &Plan) -> bool {
+    crate::wall_time::reads(plan).contains("resolvedLocale")
 }
 
-/// Publish only a committed change. A cold region saves the slots directly.
+pub(crate) fn clock_slot(plan: &Plan) -> Option<usize> {
+    slot(plan).filter(|_| reads_locale(plan))
+}
+
+/// The enclosing history write can still refuse a departing field's turn.
 pub(crate) fn commit(plan: &Plan, runtime: &mut String) -> Result<(), String> {
-    if let Some(i) = slot(plan).filter(|_| plan.locales.len() > 1) {
-        let slots = pick(plan.facts.cold_region.is_none(), ".slots");
-        runtime.before(
-            "/*events.commit*/",
-            &format!("if(saved&&saved{slots}[{i}]!==s{i})$textsShown(s{i});"),
-        )?;
+    if plan.locales.len() < 2 {
+        return Ok(());
     }
-    Ok(())
+    let (previous, current) = if let Some(i) = slot(plan) {
+        let slots = pick(plan.facts.cold_region.is_none(), ".slots");
+        (format!("saved{slots}[{i}]"), format!("s{i}"))
+    } else if reads_locale(plan) {
+        (
+            "$textsLocale(saved.resources)".into(),
+            "$textsLocale(resources)".into(),
+        )
+    } else {
+        return Ok(());
+    };
+    let outer = pick(plan.facts.route_blur.get(), "!routeBlur.field&&");
+    runtime.before(
+        "/*events.commit*/",
+        &format!("if(saved&&{outer}{previous}!=={current})$textsShown({current});"),
+    )
 }
 
 /// Match the longest whole subtag prefix as in Plan::resolve_locale.
@@ -103,7 +118,22 @@ pub(crate) fn assets(plan: &Plan, assets: &mut BTreeMap<String, Vec<u8>>) {
 
 pub(crate) fn runtime(plan: &Plan, census: &Census) -> String {
     let Some(slot) = slot(plan) else {
-        return String::new();
+        if plan.locales.len() < 2 || !reads_locale(plan) {
+            return String::new();
+        }
+        // All enabled clocks share a sample. With none, keep the base language.
+        let mut js = shown(plan, census);
+        js.push_str("const $textsLocale=rows=>");
+        for (i, row) in plan.resources.iter().enumerate() {
+            if plan.str(row.source) == crate::wall_time::SOURCE {
+                if let Some(field) = plan.field_index(row.ty, "resolvedLocale") {
+                    js.push_str(&format!("rows[{i}].enabled&&rows[{i}].value[{field}]||"));
+                }
+            }
+        }
+        js.push_str(&quote(plan.str(plan.locales[0].name)));
+        js.push(';');
+        return js;
     };
     let base = &plan.locales[0];
     // JSON.parse preserves every catalog key, including "__proto__".
@@ -159,11 +189,15 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> String {
             "catch(e){{console.error('Exact texts for '+l+' did not load',e);return;}}",
             "finally{{$loading.delete(l);}}}}",
             "if($wanted===l&&!hidden&&r.isConnected&&{current}!==l){{{apply}}}}}",
-            "queueMicrotask($textsSelect);addEventListener('languagechange',$textsSelect);",
-            "r.addEventListener('exact-retire',()=>removeEventListener('languagechange',$textsSelect),{{once:true}});"
         ),
         lookup=lookup(plan), dir=DIR, current=current, apply=apply
     ));
+    js.push_if(plan.facts.development, "if(!globalThis.exactSessionCold){");
+    js.push_str(concat!(
+        "queueMicrotask($textsSelect);addEventListener('languagechange',$textsSelect);",
+        "r.addEventListener('exact-retire',()=>removeEventListener('languagechange',$textsSelect),{once:true});"
+    ));
+    js.push_if(plan.facts.development, "}");
     js
 }
 
