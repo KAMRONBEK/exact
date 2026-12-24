@@ -1,9 +1,8 @@
-//! Verify every selected Core product link matches unselected `CoreEngine` and refuses
-//! admission when omitted.
+//! Selected products must match the dynamic engine and refuse plans that need a missing link.
 use exact_core_engine::{edits, routes, CoreEngine, HostInputs};
 use exact_core_plan::{
     Links, StyleColumn, BORDERS, BOUND_STYLE, CARRIED, CONTROLS, GUARD_CALLS, HIDDEN_TEXT, LISTS,
-    MOUNTED_STYLE, PROPERTY_WORDS, ROOT_FONT, SCHEDULED, STATEFUL, STYLED, TABS,
+    MOUNTED_STYLE, MUTATION_OWNERS, PROPERTY_WORDS, ROOT_FONT, SCHEDULED, STATEFUL, STYLED,
 };
 use exact_engine_api::*;
 use exact_plan::Plan;
@@ -1224,7 +1223,8 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     pair!("borders", BORDERS, "style.border-unlinked");
     pair!("words", PROPERTY_WORDS, "property-words.unlinked");
     pair!("lists", LISTS, "node.List");
-    pair!("routes", TABS, "routes.unlinked");
+    pair!("routes", 0, "routes.unlinked");
+    pair!("editor", MUTATION_OWNERS, "mutations.owner-unlinked");
     pair!(
         "viewport-minima",
         exact_core_plan::VIEWPORT_MINIMA,
@@ -1244,7 +1244,7 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
             | HIDDEN_TEXT
             | ROOT_FONT
             | LISTS
-            | TABS
+            | MUTATION_OWNERS
             | exact_core_plan::VIEWPORT_MINIMA
             | exact_core_plan::CENTERED_CAPTION
             | GUARD_CALLS

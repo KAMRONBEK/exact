@@ -527,3 +527,43 @@ fn native_toggle_records_the_popover_handler() {
     assert_eq!(detail.handler.as_deref(), Some("changed"));
     assert_eq!(engine.state(&["visible".into()]).unwrap(), ["true"]);
 }
+
+#[cfg(exact_native)]
+#[test]
+fn a_design_edit_keeps_what_it_knows_about_a_password() {
+    use crate::input::fields::tests::{Fields, SIGN_IN};
+    let mut fields = Fields::open(SIGN_IN);
+    assert_eq!(fields.edit("field", "sample secret"), Verdict::Accepted);
+    let plan = fields.engine.plan().encode();
+    fields.engine.replace_design_plan(&plan).unwrap();
+    fields.present();
+    fields.press("send");
+    let turn = fields.engine.latest_turn().unwrap();
+    let old = &fields.engine.detail(turn.index).unwrap().old;
+    let record = format!("{turn:?} {old:?}");
+    assert!(!record.contains("secret"), "{record}");
+}
+
+#[cfg(exact_native)]
+#[test]
+fn a_password_replaced_by_autofocus_stays_out_of_the_first_record() {
+    let source = r#"component App:
+  state draft = "stored secret"
+  action edit(value: string):
+    draft = value
+  action replace:
+    draft = "next secret"
+  view:
+    column:
+      input type="password" value=draft input=edit focus=replace autofocus=true aria-label="Password" testId="field"
+"#;
+    let app = compile(&tempfile::tempdir().unwrap(), source);
+    let mut engine = CoreEngine::compiled_for_test(&app, 7, false).unwrap();
+    engine.open("/").unwrap();
+    assert_eq!(
+        engine.state(&["draft".into()]).unwrap(),
+        ["\"next secret\""]
+    );
+    let record = format!("{:?}", engine.turns(0));
+    assert!(!record.contains("secret"), "{record}");
+}

@@ -441,6 +441,7 @@ impl Selected {
     ) -> Result<()> {
         self.config.switch_control = exact_core_plan::needs_switch(plan);
         self.config.grouped_rows = exact_core_plan::presentation::has_grouped_rows(plan);
+        self.config.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);
         if !self.text_root && !matches!(self.own, Some(Own::Core | Own::Tier2 | Own::DynamicCore)) {
             return Ok(());
         }
@@ -629,7 +630,7 @@ pub fn select_code(links: &mut String, updates: bool, ibc: Option<&[u8]>) {
     if updates {
         exact_core_link::enable_plan_updates(links);
     } else if let Some(ibc) = ibc {
-        links.push_str(exact_js_ibex::links::for_module(ibc));
+        links.push_str(&exact_js_ibex::links::for_module(ibc));
     }
 }
 
@@ -734,6 +735,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.select_control, "exact_select_control"),
         (plan.live_options, "exact_live_options"),
         (plan.grouped_rows, "exact_grouped_rows"),
+        (plan.section_reorder, "exact_section_reorder"),
         (plan.button_hints, "exact_advisory"),
         (plan.root_settings, "exact_root_settings"),
         (plan.localized, "exact_localized"),
@@ -765,6 +767,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.modal_blur, "exact_modal_blur"),
             (plan.key_routes, "exact_key_routes"),
             (plan.bar_menus, "exact_bar_menus"),
+            (plan.leading_titles, "exact_leading_titles"),
             (plan.shortcut_rows, "exact_shortcuts"),
             (plan.invokers, "exact_invokers"),
             (plan.arrangement, "exact_arrangement"),
@@ -810,6 +813,7 @@ fn dynamic_recipe(
         (true, DYNAMIC),
         (true, "exact_selection_events"),
         (true, "exact_bar_menus"),
+        (ios, "exact_leading_titles"),
         (true, "exact_arrangement"),
         (true, "exact_date_input"),
         (true, "exact_field_length"),
@@ -824,6 +828,7 @@ fn dynamic_recipe(
         (ios, "exact_composition"),
         (ios, "exact_switch_control"),
         (ios, "exact_grouped_rows"),
+        (ios, "exact_section_reorder"),
         (true, "exact_select_control"),
         (ios, "exact_live_options"),
     ]));
@@ -910,11 +915,13 @@ pub struct CoreArchivePlan {
     pub reader_links: bool,
     pub mac_table: bool,
     pub mac_type_select: bool,
+    pub list_selection: bool,
     pub selection_events: bool,
     pub mac_paste: bool,
     pub composition: bool,
     pub field_length: bool,
     pub mac_replacements: bool,
+    pub mac_focus: bool,
     pub mac_text_export: bool,
     pub mac_export_check: bool,
     pub markdown_runs: bool,
@@ -938,6 +945,7 @@ pub struct CoreArchivePlan {
     pub orientationlock: bool,
     pub audio: bool,
     pub bar_menus: bool,
+    pub leading_titles: bool,
     pub shortcut_rows: bool,
     pub button_hints: bool,
     pub invokers: bool,
@@ -954,6 +962,7 @@ pub struct CoreArchivePlan {
     pub live_options: bool,
     pub switch_control: bool,
     pub grouped_rows: bool,
+    pub section_reorder: bool,
     pub localized: bool,
     pub wall_clock: bool,
     pub bundle_version: bool,
@@ -1090,6 +1099,7 @@ fn host_cfgs(
         (plan.composition, "exact_composition"),
         (mac && plan.selection_events, "exact_mac_selection"),
         (mac && plan.mac_paste, "exact_mac_paste"),
+        (mac && plan.mac_focus, "exact_mac_focus"),
         (mac && plan.mac_replacements, "exact_mac_replacements"),
         (mac && plan.mac_text_export, "exact_mac_text_export"),
         (mac && plan.mac_export_check, "exact_mac_export_check"),
@@ -1097,6 +1107,7 @@ fn host_cfgs(
         (mac && plan.reader_links, "exact_reader_links"),
         (mac && plan.mac_table, "exact_mac_table"),
         (mac && plan.mac_type_select, "exact_mac_type_select"),
+        (mac && plan.list_selection, "exact_list_selection"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
         (mac && calls && plan.data_actor.is_none(), "exact_mac_calls"),
     ])
@@ -1120,6 +1131,7 @@ pub fn build_target_dynamic_core_archive(
             "exact_host_appkit",
             "exact_mac_selection",
             "exact_interest",
+            "exact_mac_focus",
             "exact_geometry_observers",
         ]);
     }

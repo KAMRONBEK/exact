@@ -1,14 +1,15 @@
 use super::*;
 
 #[test]
-fn only_shortcuts_and_reloadable_windows_link_key_commands() {
-    let app = |attr| {
+fn placed_buttons_select_menu_commands_independently_of_shortcuts() {
+    let app = |attr: &str| {
         contract::compile(&format!(
             "component App:\n  state count = 0\n  action share:\n    count = count + 1\n  view:\n    button \"Share\" {attr} press=share\n"
         )).unwrap()
     };
     let plain = app("");
     let keys = app(r#"aria-keyshortcuts="Meta+Shift+S""#);
+    let study = app(r#"-exact-menu="menu(Study)""#);
     let links = |plan: &exact_plan::Plan, navigation, reloadable| {
         let mut hooks = super::super::SwiftHooks::default();
         hooks.configure_window_hosts(plan, navigation, false, false, false, reloadable);
@@ -19,14 +20,28 @@ fn only_shortcuts_and_reloadable_windows_link_key_commands() {
             source.contains("UIMenuSystem.main.setNeedsRebuild()"),
             commands
         );
-        commands
+        (commands, source.contains("ExactSceneMenuCommand"))
     };
     assert!(!crate::selection::native_hints(&keys));
     assert!(!crate::selection::window_keys(&keys));
+    let native = crate::selection::native_hints(&study);
+    let (header, _) = crate::build::scene_headers(false, false, native, native, false, false);
+    assert!(header.contains("ExactSceneMenuCommand"));
+    for placement in ["none", "dock", "none dock", "status"] {
+        let ignored = app(&format!(r#"-exact-menu="{placement}""#));
+        assert_eq!(links(&ignored, false, false), (false, false));
+        let keys = app(&format!(
+            r#"-exact-menu="{placement}" aria-keyshortcuts="Meta+Shift+S""#
+        ));
+        assert_eq!(links(&keys, false, false), (true, false));
+    }
+    let named = app(r#"-exact-menu="menu(dock) separator""#);
+    assert_eq!(links(&named, false, false), (true, true));
     for navigation in [false, true] {
-        assert!(!links(&plain, navigation, false));
-        assert!(links(&keys, navigation, false));
-        assert!(links(&plain, navigation, true));
+        assert_eq!(links(&plain, navigation, false), (false, false));
+        assert_eq!(links(&keys, navigation, false), (true, false));
+        assert_eq!(links(&study, navigation, false), (true, true));
+        assert_eq!(links(&plain, navigation, true), (true, true));
     }
 }
 

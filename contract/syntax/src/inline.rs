@@ -461,6 +461,7 @@ fn expand_once(
     let mut root = Component {
         name: source.name.clone(),
         props: source.props.clone(),
+        binding: source.binding.clone(),
         injects: source.injects.clone(),
         provides: source.provides.clone(),
         slot: source.slot,
@@ -615,8 +616,8 @@ fn expand_once(
         &mut ctx.curried_args,
         &mut ctx.errors,
     );
-    owned::check_task_actions(&root, &owners, &ctx.extra_tasks, &mut ctx.errors);
     root.tasks.extend(ctx.extra_tasks);
+    owned::check_task_actions(&root, &owners, &ctx.requests, &mut ctx.errors);
     let early = owned::early_states(&root, &owners, &ctx.owned, &mut ctx.errors);
     let visit_inputs = routes::visit_inputs(&root, &owners, &ctx.visits, &mut ctx.errors);
     let errors = ctx.errors;

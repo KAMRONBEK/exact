@@ -35,9 +35,7 @@ final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
     if let target = request?.input.target,
       target.node != id || target.generation != node.generation || self.host !== host
     {
-      let picker = request?.picker
-      request = nil
-      picker?.dismiss(animated: false)
+      retire()
     }
     self.host = host
     let label = snapshot.name(id)
@@ -46,6 +44,20 @@ final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
     isEnabled = node.flags & SceneFlag.disabled == 0 && !snapshot.inert(id)
     flags = (snapshot.row(id, .formcontrol) as ExactSceneFormControl?)?.flags ?? 0
     types = PickedFiles.types(snapshot.text(id))
+  }
+
+  override func didMoveToSuperview() {
+    super.didMoveToSuperview()
+    // Moving a live input between containers can detach it briefly.
+    if superview == nil, let id = request?.input.target.node, host?.views[id] !== self {
+      retire()
+    }
+  }
+
+  private func retire() {
+    let picker = request?.picker
+    request = nil
+    picker?.dismiss(animated: false)
   }
 
   @objc private func choose() {
@@ -57,10 +69,19 @@ final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
     present(picker, from: owner)
   }
 
+  private func finish(_ completed: DocumentRequest) -> NativeTarget? {
+    guard request === completed else { return nil }
+    request = nil
+    guard let snapshot = host?.snapshot else { return nil }
+    // Keep the opening session and mount even if the scene advanced during the copy.
+    var input = completed.input
+    input.target.revision = snapshot.header.revision
+    return input
+  }
+
   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-    guard let request, request.picker === controller else { return }
-    self.request = nil
-    if linksFileCancel() && flags & 64 != 0 { deliver(request.input, "", events: [.filecancel]) }
+    guard let request, request.picker === controller, let input = finish(request) else { return }
+    if linksFileCancel() && flags & 64 != 0 { deliver(input, "", events: [.filecancel]) }
   }
 
   func documentPicker(
@@ -75,16 +96,16 @@ final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
       let result = await Task.detached(priority: .userInitiated) {
         try PickedFiles.copy(urls, under: FileManager.default.temporaryDirectory)
       }.result
-      let current = self?.request === request
-      if current { self?.request = nil }
+      let input = self?.finish(request)
       switch result {
       case .failure(let error):
-        guard current, let self, self.window != nil else { return }
+        guard input != nil, let self, self.window != nil else { return }
         self.setTitle(error.localizedDescription, for: .normal)
         UIAccessibility.post(notification: .announcement, argument: error.localizedDescription)
       case .success(let files):
-        if !current || self?.deliver(request.input, files.payload) != true {
+        guard let input, self?.deliver(input, files.payload) == true else {
           Task.detached { [dir = files.directory] in try? FileManager.default.removeItem(at: dir) }
+          return
         }
       }
     }

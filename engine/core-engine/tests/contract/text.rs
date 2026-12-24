@@ -162,6 +162,70 @@ fn a_missing_hidden_text_reader_is_refused_before_open() {
 const SHORT_SCROLL: &str = "scroll height=32";
 
 #[test]
+fn hidden_samples_keep_the_value_and_unit_on_the_title_baseline() {
+    use exact_engine_api::{Event, Viewport};
+    let plan = contract::compile(
+        r#"component App:
+  state loading = true
+  action load:
+    loading = false
+  view:
+    column:
+      row align-items="baseline" gap=6:
+        text "Distance"
+        if loading:
+          column background-color="-exact-tertiary-fill" border-radius=4:
+            text "888" font="-exact-large-title" visibility="hidden"
+          column background-color="-exact-tertiary-fill" border-radius=4:
+            text "km" font="-exact-body" visibility="hidden"
+        else:
+          text "123" font="-exact-large-title"
+          text "km" font="-exact-body"
+      button "Load" press=load
+"#,
+    )
+    .unwrap();
+    for font in [17., 28.] {
+        let mut inputs = host(Viewport { font, ..VIEWPORT });
+        inputs.column = exact_core_plan::StyleColumn::Ios;
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, inputs).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        let [samples, values] = [true, false].map(|loading| {
+            super::present(&mut engine, &mut scene);
+            let root = &scene.item(scene.roots()[0]).unwrap().children;
+            let row = &scene.item(root[0]).unwrap().children;
+            let frame = |id| scene.item(id).unwrap().node;
+            let order = scene.reading_order();
+            assert!(order.contains(&row[0]));
+            assert_eq!(scene.name(row[0]).unwrap(), "Distance");
+            let baseline = frame(row[0]).y + 0.75 * font;
+            for (id, name) in [(row[1], "123"), (row[2], "km")] {
+                if loading {
+                    let paint = scene.row::<exact_scene::Paint>(id).unwrap().0;
+                    assert_ne!(paint.background_light, 0);
+                    let leaf = scene.item(id).unwrap().children[0];
+                    assert!(!order.contains(&leaf));
+                    assert!(scene.row::<Text>(leaf).is_none());
+                } else {
+                    assert!(order.contains(&id));
+                    assert_eq!(scene.name(id).unwrap(), name);
+                }
+                // The grid host gives each digit the same advance and a 3/4-em ascent.
+                assert_eq!(frame(id).y + 0.75 * frame(id).height, baseline);
+            }
+            if loading {
+                assert_eq!(engine.post(Event::Press { node: root[1] }), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
+            }
+            [row[1], row[2]].map(|id| (frame(id).width, frame(id).height, baseline))
+        });
+        assert!(samples[0].1 > samples[1].1);
+        assert_eq!(samples, values);
+    }
+}
+
+#[test]
 fn hidden_measurement_boxes_keep_geometry_and_suppress_the_whole_label() {
     use exact_engine_api::{Answered, Question};
     for (position, y) in [(r#"position="absolute""#, 0.), ("", 1.)] {

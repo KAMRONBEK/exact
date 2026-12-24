@@ -7,6 +7,11 @@ beforeAll(() => {
   ({wasmBytes} = publishGestures());
 }, 60_000);
 
+test('gestures with no position handler omit lift projection', () => {
+  const exports = WebAssembly.Module.exports(new WebAssembly.Module(wasmBytes));
+  expect(exports.map(e => e.name)).not.toContain('m_gp_tap_positions');
+});
+
 function makeFakeElement(id) {
   return {
     id,

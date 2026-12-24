@@ -83,6 +83,8 @@ public class View {
     public Context getContext() { return context; }
     public android.content.res.Resources getResources() { return context != null ? context.getResources() : null; }
     public ViewParent getParent() { return parent; }
+    public WindowInsetsController getWindowInsetsController() { return null; }
+    public android.graphics.drawable.Drawable getBackground() { return null; }
     void setParentInternal(ViewParent p) { this.parent = p; }
     public ViewGroup.LayoutParams getLayoutParams() { return layoutParams; }
     public void setLayoutParams(ViewGroup.LayoutParams lp) {

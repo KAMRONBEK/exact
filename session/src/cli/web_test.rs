@@ -55,9 +55,7 @@ pub(super) fn run(
                 // The browser may have selected a secure field.
                 Action::Input(edit, format!("type {target}"))
             }
-            Step::Burst { span, .. } => {
-                return Err((*span, crate::test_driver::burst_refusal("web")))
-            }
+            Step::Burst { span, .. } => return Err((*span, crate::api::burst_refusal("web"))),
             Step::Back { .. } => Action::Input(Record::Back, "back".into()),
             Step::Key {
                 target,

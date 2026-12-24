@@ -326,7 +326,7 @@ pub(crate) fn admit(
     map: &contract::SourceMap,
     app: &Path,
     snapshot: bool,
-    style_candidate: bool,
+    turn_candidate: bool,
     census: &mut crate::census::Census,
 ) -> Result<(), Box<Diagnostic>> {
     if let Some(input) = plan
@@ -356,7 +356,7 @@ pub(crate) fn admit(
         return Err(diagnostic.into());
     }
     let live = crate::resource::live(plan, snapshot);
-    if !live && (snapshot || !style_candidate) {
+    if !live && (snapshot || !turn_candidate) {
         admit_static(plan, map, app, census)?;
     }
     let unsupported_surface = plan.view_nodes().find_map(|(id, n)| {
@@ -366,6 +366,14 @@ pub(crate) fn admit(
         .then_some(id)
     });
     let standalone = !snapshot && census.fragment.is_none() && census.embed.is_none();
+    if !standalone && crate::commands::selected(plan).locale {
+        return Err(refusal(
+            STATIC,
+            "setLocale needs a live standalone document",
+            "Remove setLocale or publish a standalone page without snapshots",
+        )
+        .into());
+    }
     let mut missing_resource = None;
     let mut delivery = None;
     if live {
@@ -455,7 +463,10 @@ pub(crate) fn admit(
 
 /// A clock tick, login or language change can update a route without navigation.
 pub(crate) fn live(plan: &Plan) -> bool {
-    clock::enabled(plan) || auth::declared(plan) || crate::texts::enabled(plan)
+    clock::enabled(plan)
+        || auth::declared(plan)
+        || crate::texts::enabled(plan)
+        || crate::commands::selected(plan).locale
 }
 
 pub(crate) fn account_sources(

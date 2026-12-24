@@ -221,6 +221,7 @@ pub(super) fn select_opt_in_hosts(
         reject_if!(canvas && used => crate::admit::canvas_conflict(name).into());
         Ok(!canvas && (resident || used))
     };
+    let material = own.is_stamp_device() || link::plan_uses_material(plan);
     let video = host(link::plan_uses_video(plan), "<video>")?;
     let controls = video && (resident || link::plan_uses_video_controls(plan));
     sources.swift(own.config.audio, "video/Audio");
@@ -243,7 +244,7 @@ pub(super) fn select_opt_in_hosts(
         file_picker: selection::file_picker(plan, canvas, reloadable),
         date_picker: selection::DatePickers::select(plan, canvas, reloadable),
         radio_segments: reloadable || selection::radio_segments(plan),
-        material: host(link::plan_uses_material(plan), "native glass/materials")?,
+        material: host(material, "native glass/materials")?,
         uses_transform: selection::uses_box_transforms(plan),
         ..Default::default()
     };
@@ -255,7 +256,7 @@ pub(super) fn select_opt_in_hosts(
     hooks.slider_text = hooks.slider && (reloadable || exact_core_plan::needs_slider_text(plan));
     sources.swift(hooks.switch_control, "swift/Switch");
     sources.swift(
-        hooks.file_picker || hooks.date_picker.day,
+        hooks.file_picker || hooks.date_picker.any(),
         "swift/PickerButton",
     );
     hooks.file_cancel = hooks.file_picker
@@ -292,13 +293,14 @@ pub(super) fn select_opt_in_hosts(
     let tabs = link::plan_uses_native_tab_bar(plan);
     hooks.native_tab_bar = host(tabs, "native UITabBarController")?;
     hooks.app_fonts = exact_apple_stamp::plist::collect_bundled_fonts(app_dir, plan);
-    let uses_custom_fonts = !hooks.app_fonts.is_empty()
-        || link::plan_uses_custom_fonts(plan)
-        || link::plan_uses_font_typography(plan);
-    hooks.custom_fonts = reloadable || uses_custom_fonts;
+    // The system faces have no line gap, also in italics and in the generic families.
+    hooks.font_lines =
+        reloadable || !hooks.app_fonts.is_empty() || link::plan_uses_custom_fonts(plan);
+    hooks.custom_fonts = hooks.font_lines || link::plan_uses_font_typography(plan);
     sources.swift(hooks.refresh, "refresh/RefreshHost");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarHost");
     sources.swift(hooks.custom_fonts, "fonts/FontsHost");
+    sources.swift(hooks.font_lines, "fonts/NormalLine");
     Ok(hooks)
 }
 

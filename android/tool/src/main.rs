@@ -1,11 +1,11 @@
 use exact_android_tool::{
-    build, build_game, generate_world_table, needs_child_order, parse_verify_hybrid_args,
-    preflight, read_plan, stage_hybrid, verify_hybrid_apk, Baker, Product, Result,
+    self as host, build, build_game, generate_world_table, parse_verify_hybrid_args, preflight,
+    read_plan, stage_hybrid, verify_hybrid_apk, Baker, Product, Result,
 };
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "use exact-android-tool preflight, exact-android-tool package-hybrid <stage> <app-dir> (Windows), exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <out-dir>, exact-android-tool ibex-links <bytecode>, exact-android-tool gen-launch-exls <plan-file> <out-file>, exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir>, exact-android-tool check-hybrid-entries <apk> | --play-input <stage>, or exact-android-tool verify-hybrid <apk> [--host-dev] [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours]";
+const USAGE: &str = "use exact-android-tool preflight, exact-android-tool hybrid-manifest <app-dir> <apk|play>, exact-android-tool package-hybrid <stage> <app-dir> (Windows), exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <out-dir>, exact-android-tool ibex-links <bytecode>, exact-android-tool gen-launch-exls <plan-file> <out-file>, exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir>, exact-android-tool check-hybrid-entries <apk> | --play-input <stage>, or exact-android-tool verify-hybrid <apk> [--host-dev] [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours]";
 
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -28,6 +28,17 @@ fn run() -> Result<()> {
             let directory = Path::new(directory);
             let sizes = build(product, directory, &[])?;
             println!("{} {sizes:?}", directory.join(product.apk_name()).display());
+        }
+        [command, app, mode] if command == "hybrid-manifest" => {
+            let play = match mode.to_str() {
+                Some("apk") => false,
+                Some("play") => true,
+                _ => return Err(USAGE.into()),
+            };
+            println!(
+                "{}",
+                exact_android_tool::hybrid_settings(Path::new(app), play)?
+            );
         }
         [command, app_dir, out_dir] if command == "gen-world-table" => {
             // The generator resolves the checkout only after it finds a world.
@@ -82,36 +93,33 @@ fn run() -> Result<()> {
             let (count, min_sdk) = stage_hybrid(&plan, Path::new(app_dir), Path::new(out_dir))?;
             println!("staged_native_views={count}");
             println!("min_sdk={min_sdk}");
-            let inputs = exact_android_tool::uses_single_line_inputs(&plan);
-            println!("single_line_inputs={}", u8::from(inputs));
+            let flag = |name: &str, value: bool| println!("{name}={}", u8::from(value));
+            flag("single_line_inputs", host::uses_single_line_inputs(&plan));
             let limited = exact_core_plan::native_tables::uses_field_length(&plan);
-            println!("field_length={}", u8::from(limited));
-            println!("keyboard={}", u8::from(exact_android_tool::uses_ime(&plan)));
-            println!("child_order={}", u8::from(needs_child_order(&plan)));
-            let backdrop = exact_android_tool::needs_material_backdrop(&plan);
-            println!("material_backdrop={}", u8::from(backdrop));
-            println!(
-                "gestures={}",
-                u8::from(exact_android_tool::needs_gestures(&plan))
-            );
+            flag("field_length", limited);
+            flag("keyboard", host::uses_ime(&plan));
+            flag("child_order", host::needs_child_order(&plan));
+            flag("material_backdrop", host::needs_material_backdrop(&plan));
+            flag("gestures", host::needs_gestures(&plan));
+            flag("tap_positions", plan.uses_tap_positions());
             use exact_plan::{input::TEXT_ROOT_TABLES, Plan};
             let fixed = exact_core_plan::plain_text_root(&plan)
                 && Plan::decode_product::<TEXT_ROOT_TABLES, false>(&plan.encode()).is_ok();
-            println!("text_root={}", u8::from(fixed));
-            let offset = exact_android_tool::reads_utc_offset(&plan);
-            println!("offset_wake={}", u8::from(offset));
+            flag("text_root", fixed);
+            flag("viewport_scheme", host::reads_viewport_scheme(&plan));
+            flag("offset_wake", host::reads_utc_offset(&plan));
         }
         #[cfg(windows)]
         [command, stage, app] if command == "package-hybrid" => {
             let stage = Path::new(stage);
-            let sizes = exact_android_tool::package_hybrid(stage, Path::new(app))?;
+            let sizes = host::package_hybrid(stage, Path::new(app))?;
             println!("{} {sizes:?}", stage.join("signed.apk").display());
         }
         [command, flag, stage] if command == "check-hybrid-entries" && flag == "--play-input" => {
-            exact_android_tool::check_play_input(Path::new(stage))?;
+            host::check_play_input(Path::new(stage))?;
         }
         [command, apk] if command == "check-hybrid-entries" => {
-            exact_android_tool::check_hybrid_entries(Path::new(apk))?;
+            host::check_hybrid_entries(Path::new(apk))?;
         }
         [command, rest @ ..] if command == "verify-hybrid" => {
             let opts = parse_verify_hybrid_args(rest, USAGE)?;

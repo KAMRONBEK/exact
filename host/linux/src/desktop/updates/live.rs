@@ -125,7 +125,7 @@ fn prepare(host: &Host, plan: exact_plan::Plan, facts: &DeliveryFacts) -> Result
     {
         return Err("Keep the current route and state compatible for a live update.".into());
     }
-    let mut next = Host::mounted(engine, (), (), host.size(), None);
+    let mut next = Host::mounted(engine, ((), ()), host.size());
     set_facts(&mut next, facts)?;
     if next.delivery.is_some()
         || next.unanswered() != 0

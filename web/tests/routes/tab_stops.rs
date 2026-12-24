@@ -1,5 +1,4 @@
 const _: &str = include_str!("../../ratchets/tab_focus.toml");
-use super::generate::root;
 use std::{fmt::Write, path::Path};
 
 #[test]
@@ -9,15 +8,12 @@ fn tab_stop_publications() {
         std::env::var_os("EXACT_TAB_STOPS").expect("Set EXACT_TAB_STOPS to the output directory");
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path();
-    std::fs::copy(
-        root().join("web/tests/routes/history-app.json"),
-        app.join("app.json"),
-    )
-    .unwrap();
     for (kind, source) in [
         ("routed", ROUTED.into()),
         ("routed-history", include_str!("history.contract").into()),
         ("local-live", LIVE.into()),
+        ("local-panels", PANELS.into()),
+        ("local-mounted-panels", MOUNTED_PANELS.into()),
         (
             "local-recovery",
             include_str!("focus-recovery.contract").into(),
@@ -40,6 +36,12 @@ fn tab_stop_publications() {
         ("local-fragment-recovery", REMOVABLE.into()),
         ("local-fragment-second", standalone(8)),
     ] {
+        let manifest = if kind == "local-mounted-panels" {
+            r#"{"app":{"id":"dev.exact.tabs","name":"Tabs"},"web_mounted_references":true}"#
+        } else {
+            include_str!("history-app.json")
+        };
+        std::fs::write(app.join("app.json"), manifest).unwrap();
         std::fs::write(app.join("app.contract"), source).unwrap();
         for (mode, development) in [("release", false), ("dev", true)] {
             let cold_entries = match kind {
@@ -83,6 +85,47 @@ component App
           text "Two"
       button testId="after"
         text "After"
+"#;
+
+const PANELS: &str = r##"component App:
+  state first = false
+  action choose:
+    first = true
+  view:
+    main:
+      button "Before" testId="before"
+      row role="tablist" aria-label="Views":
+        link "One" href="#one" role="tab" aria-controls="one" aria-selected=first testId="one"
+        button "Two" role="tab" aria-controls="two" aria-selected=(!first) testId="two"
+      column role="tabpanel" id="one" display=(first ? "flex" : "none")
+      column role="tabpanel" id="two" display=(first ? "none" : "flex")
+      button "Choose one" press=choose testId="choose"
+      row role="tablist" aria-label="Other":
+        button "Three" role="tab" testId="three"
+        button "Four" role="tab" testId="four"
+      row role="tablist" aria-label="Hints":
+        button "Five" role="tab" aria-controls="hint" testId="five"
+        button "Six" role="tab" aria-controls="" testId="six"
+      text "Help" role="tooltip" id="hint"
+"##;
+
+const MOUNTED_PANELS: &str = r#"component App:
+  state shown = false
+  state panel = true
+  action toggle:
+    shown = !shown
+  action change:
+    panel = !panel
+  view:
+    main:
+      button "Toggle" press=toggle testId="toggle"
+      button "Change role" press=change testId="change"
+      row role="tablist":
+        button "One" role="tab" aria-controls="pane" testId="one"
+        button "Two" role="tab" aria-selected=true testId="two"
+      if shown:
+        column role=(panel ? "tabpanel" : "region") id="pane"
+      button "After" testId="after"
 "#;
 
 const LIVE: &str = r#"component App

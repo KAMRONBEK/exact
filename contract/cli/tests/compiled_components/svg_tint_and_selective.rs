@@ -377,3 +377,322 @@ component ShellIcon(size: number, color: string):
         "W1 seed: depth-17 nested component chain must be rejected by Plan::validate"
     );
 }
+
+/// `Note` stays inline for its role. A shared `Card` would hold a copy that lowers without
+/// the caller's values, so `Card` stays inline too when the copy would need them. Then a
+/// value the expansion refuses is refused.
+#[test]
+fn a_body_stays_inline_when_its_child_needs_the_callers_values() {
+    // The child's element, the prop both calls pass down, and the shared uses, or `None`
+    // when the page is refused.
+    let cases = [
+        (r#"text "x" padding=v"#, "number", ["1", "2"], Some(2)),
+        (r#"text "x" padding=v"#, "number", ["1", "-4"], None),
+        ("strong v", "string", [r#""a""#, r#""b""#], Some(2)),
+        (
+            r#"text "x" aria-hidden=v"#,
+            "bool",
+            ["true", "false"],
+            Some(0),
+        ),
+        (
+            r#"image "/a.png" alt="" loading=v"#,
+            "string",
+            [r#""lazy""#, r#""eager""#],
+            Some(0),
+        ),
+        (
+            r#"image v alt="""#,
+            "string",
+            [r#""symbol:gear""#, r#""symbol:gear""#],
+            Some(0),
+        ),
+        (
+            r#"text "x" color=v"#,
+            "string",
+            [r#""red""#, r#""blue""#],
+            Some(0),
+        ),
+        (
+            r#"input id="entry" aria-label="e" value=v"#,
+            "string",
+            [r#""a""#, r#""b""#],
+            Some(0),
+        ),
+        (
+            r#"input type=v aria-label="e""#,
+            "string",
+            [r#""email""#, r#""password""#],
+            Some(0),
+        ),
+        (
+            "row a11y-merge=v:\n        text \"x\"",
+            "bool",
+            ["true", "false"],
+            Some(0),
+        ),
+        (
+            "svg viewBox=\"0 0 9 9\" width=9 height=9:\n        circle r=3 opacity=v",
+            "number",
+            ["1", "0.5"],
+            Some(0),
+        ),
+        (
+            r#"text v popover="auto""#,
+            "string",
+            [r#""a""#, r#""b""#],
+            Some(0),
+        ),
+        (
+            "scroll:\n        text v",
+            "string",
+            [r#""a""#, r#""b""#],
+            Some(0),
+        ),
+        (
+            "with style(color=v):\n        text \"x\"",
+            "string",
+            [r##""#ff0000""##, r#""blue""#],
+            Some(0),
+        ),
+        (
+            "with style(color-scheme=v):\n        text \"x\"",
+            "string",
+            [r#""light""#, r#""system""#],
+            None,
+        ),
+        (
+            "with style(font-size=v):\n        text \"x\"",
+            "number",
+            ["12", "14"],
+            Some(2),
+        ),
+        (
+            "with style(font-size=v):\n        text \"x\"",
+            "number",
+            ["12", "-4"],
+            None,
+        ),
+        (
+            "column role=\"tabpanel\" padding=v:\n        text \"x\"",
+            "number",
+            ["1", "2"],
+            Some(0),
+        ),
+        (
+            r#"text "x" width=v.w"#,
+            "Box",
+            ["Box(w=1)", "Box(w=2)"],
+            Some(2),
+        ),
+        (
+            r#"text "x" width=match v { case some(b) => b.w, case none => 1 }"#,
+            "Box?",
+            ["some(Box(w=2))", "none"],
+            Some(2),
+        ),
+        (
+            r#"text "x" width=v.label"#,
+            "Named",
+            [r#"Named(label="1px")"#, r#"Named(label="2px")"#],
+            Some(0),
+        ),
+    ];
+    for (child, ty, [a, b], uses) in cases {
+        let src = format!(
+            r#"type Box = {{
+  w: number,
+}}
+type Named = {{
+  label: string,
+}}
+component App:
+  action go:
+    focus("entry")
+  view:
+    column height=600:
+      button "go" press=go
+      Card(v={a})
+      Card(v={b})
+
+component Card(v: {ty}):
+  view:
+    column min-height=0 a11y-merge=true:
+      text "card"
+      Note(v=v)
+
+component Note(v: {ty}):
+  view:
+    column min-height=0 role="note":
+      {child}
+"#
+        );
+        let (framed, inline) = lower_frames_and_inline(&src, None);
+        assert_eq!(framed.as_ref().err(), inline.as_ref().err(), "{child}");
+        assert_eq!(
+            framed.as_ref().ok().map(|p| p.component_uses.len()),
+            uses,
+            "{child}"
+        );
+        let (Ok(framed), Ok(inline)) = (framed, inline) else {
+            continue;
+        };
+        let [framed, inline] =
+            [framed, inline].map(|plan| snap_tree(&boot(plan.redecode().unwrap()).unwrap()));
+        assert_eq!(framed, inline, "{child}");
+    }
+}
+
+/// `Card` is used twice and holds the only call that places `Item`. Its body cannot show
+/// `Item` what surrounds the card, so a place that `Item` may not have is refused as it is
+/// when the calls expand.
+#[test]
+fn a_copied_child_is_refused_where_its_place_does_not_allow_it() {
+    let menu = r#"column popover="auto" id="menu""#;
+    for (place, item, refusal) in [
+        (menu, r#"button appearance="auto""#, "lower-button-context"),
+        (menu, "button class=Native", "lower-button-context"),
+        (
+            "column",
+            r#"column wrap-flow="both" position="absolute""#,
+            "lower-attr-value",
+        ),
+    ] {
+        let src = format!(
+            r#"style Native
+  appearance="auto"
+component App:
+  view:
+    column:
+      {place}:
+        view:
+          Card()
+          Card()
+component Card:
+  view:
+    column:
+      Item()
+component Item:
+  view:
+    column role="note":
+      {item}:
+        text "x"
+"#
+        );
+        let (shared, inline) = lower_frames_and_inline(&src, None);
+        assert_eq!(shared.as_ref().err(), inline.as_ref().err(), "{item}");
+        assert_eq!(inline.unwrap_err().id, refusal, "{item}");
+    }
+}
+
+/// Lowering reads these values as written, so a component that takes one from a prop
+/// stays inline. A choice between text fields can still share a body.
+#[test]
+fn a_value_that_lowers_only_as_a_literal_keeps_a_component_inline() {
+    for (element, ty, [a, b], uses) in [
+        (
+            r#"input type=v aria-label="e""#,
+            "string",
+            [r#""email""#, r#""password""#],
+            0,
+        ),
+        (
+            r#"input type=(v ? "text" : "password") aria-label="e""#,
+            "bool",
+            ["true", "false"],
+            2,
+        ),
+        (
+            r#"input type="file" accept=v aria-label="Media""#,
+            "string",
+            [r#""image/*""#, r#""video/*""#],
+            0,
+        ),
+        (
+            r#"text "x" width=match v { case some(n) => n, case none => 1 }"#,
+            "number?",
+            ["some(2)", "none"],
+            0,
+        ),
+        (
+            r#"image "/a.png" alt="" -exact-safe-area-extend=v"#,
+            "string",
+            [r#""top""#, r#""bottom""#],
+            0,
+        ),
+        (
+            "row a11y-merge=v:\n        text \"x\"",
+            "bool",
+            ["true", "false"],
+            0,
+        ),
+    ] {
+        let src = format!(
+            r#"component App:
+  view:
+    column:
+      Card(v={a})
+      Card(v={b})
+
+component Card(v: {ty}):
+  view:
+    column:
+      {element}
+"#
+        );
+        let (framed, inline) = lower_frames_and_inline(&src, None);
+        let (framed, inline) = (framed.expect(element), inline.expect(element));
+        assert_eq!(framed.component_uses.len(), uses, "{element}");
+        let [framed, inline] =
+            [framed, inline].map(|plan| snap_tree(&boot(plan.redecode().unwrap()).unwrap()));
+        assert_eq!(framed, inline, "{element}");
+    }
+}
+
+/// `with style` gives its values to what the caller lowers under it. A shared body lowers
+/// apart from its calls, so a call under `with style` expands.
+#[test]
+fn with_style_reaches_a_component_used_under_it() {
+    let red = "with style(color=\"#ff0000\"):";
+    let blue = "with style(color=\"#0000ff\"):";
+    let slot = |body: &str| format!("component Tinted:\n  slot\n  view:\n    row:\n      {body}\n");
+    let line = "component Line(name: string):\n  view:\n    row:\n      text name\n";
+    let uses = |component: &str| {
+        format!("      {component}(name=\"one\")\n      {component}(name=\"two\")\n")
+    };
+    let filled = "      Tinted():\n        text \"one\"\n      Tinted():\n        text \"two\"\n";
+    // The calls, the components, and how many calls share a body. In the fourth app, each
+    // `Tinted` body holds a copy of `Line`, under its own `with style`.
+    for (calls, components, shared) in [
+        (
+            format!("      {red}\n        Line(name=\"one\")\n      {blue}\n        Line(name=\"two\")\n"),
+            line.to_owned(),
+            0,
+        ),
+        (
+            format!("      {red}\n        Line(name=\"three\")\n{}", uses("Line")),
+            line.to_owned(),
+            2,
+        ),
+        (
+            uses("Tinted"),
+            format!("component Tinted(name: string):\n  view:\n    row:\n      {red}\n        text name\n"),
+            2,
+        ),
+        (
+            uses("Tinted"),
+            format!("component Tinted(name: string):\n  view:\n    row:\n      {red}\n        Line(name=name)\n{line}"),
+            2,
+        ),
+        (filled.to_owned(), slot(&format!("{red}\n        children")), 0),
+        (filled.to_owned(), slot("children"), 2),
+    ] {
+        let src = format!("component App:\n  view:\n    column:\n{calls}\n{components}");
+        let (framed, inline) = lower_frames_and_inline(&src, None);
+        let (framed, inline) = (framed.expect(&src), inline.expect(&src));
+        assert_eq!(framed.component_uses.len(), shared, "{src}");
+        let [framed, inline] =
+            [framed, inline].map(|plan| snap_tree(&boot(plan.redecode().unwrap()).unwrap()));
+        assert_eq!(framed, inline, "{src}");
+    }
+}

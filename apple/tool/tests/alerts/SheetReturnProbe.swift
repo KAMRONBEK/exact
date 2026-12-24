@@ -1,11 +1,13 @@
 import UIKit
 
 // The engine check exercises the collection keys. This boundary supplies its
-// three answers to the presenter, including a list that needs a viewport report.
+// answers to the presenter, including a list that needs a viewport report.
 final class ListAnswer {
   var other: ListAnswer?
   var target: ExactSceneTarget?
   var top: Double = .nan
+  var heading = false
+  var pending = false
 }
 
 func exact_clock_shown_list_anchor(
@@ -25,13 +27,30 @@ func exact_clock_shown_release_anchor(_: UnsafeMutableRawPointer) {}
 
 func exact_clock_shown_resolve_anchor(
   _ session: UnsafeMutableRawPointer, _ anchor: UnsafeMutableRawPointer,
-  _ target: inout ExactSceneTarget, _ top: inout Double
+  _ target: inout ExactSceneTarget, _ top: inout Double, _ heading: inout Bool,
+  _ pending: inout Bool
 ) -> Bool {
   let answer = Unmanaged<ListAnswer>.fromOpaque(anchor).takeUnretainedValue()
   let owner = Unmanaged<ListAnswer>.fromOpaque(session).takeUnretainedValue()
-  guard answer === owner || answer === owner.other, let mount = answer.target else { return false }
-  (target, top) = (mount, answer.top)
+  pending = answer.pending
+  guard !pending, answer === owner || answer === owner.other, let mount = answer.target else {
+    return false
+  }
+  (target, top, heading) = (mount, answer.top, answer.heading)
   return true
+}
+
+extension SessionView {
+  func accessibleContent(_ id: UInt32?) -> [Any] {
+    guard let id, let snapshot, let node = snapshot.node(id) else { return [] }
+    if let view = views[id] { return [view] }
+    let heading = UIAccessibilityElement(accessibilityContainer: self)
+    heading.isAccessibilityElement = true
+    heading.accessibilityLabel = snapshot.name(id)
+    heading.accessibilityTraits = .header
+    heading.accessibilityFrameInContainerSpace = node.frame
+    return [heading]
+  }
 }
 
 @main
@@ -88,6 +107,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       "cancelled", "queued", "late", "covered", "session ended", "second panel", "focus moved",
       "refused", "stale", "disposed",
     ]
+    let headings = [
+      "deleted with heading", "mounted heading", "hidden heading", "clipped heading",
+      "inert heading", "stale heading", "deleted during reveal", "obsolete acknowledgement",
+      "focus before heading", "refused heading", "close deletes", "close edits", "empty edit",
+      "superseded edit",
+    ]
     let transitions = [
       "cancel reopen", "cancel same reopen", "reopen",
       "focus during dismissal", "focus before fill", "focus inside sheet", "close twice",
@@ -98,10 +123,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     let cases: [String]
     if args.contains("--rows") {
       cases = rows
+    } else if args.contains("--headings") {
+      cases = headings
     } else if args.contains("--transitions") {
       cases = transitions
     } else {
-      cases = rows + transitions
+      cases = rows + headings + transitions
     }
     for scenario in cases {
       func check(_ ok: Bool, _ detail: String) {
@@ -197,6 +224,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         snapshot.nodes[4] = nil
         answer.target = nil
       }
+      func resolveHeading() {
+        node(6, .text)
+        snapshot.names[6] = "Answers"
+        answer.target = snapshot.nativeTarget(6)?.target
+        answer.heading = true
+        answer.top = .nan
+      }
       var expected: [[String]] = []
       var late = false
       weak var opener: SheetOpener?
@@ -238,11 +272,38 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         host.views[4] = original
         node(4, .button, 2)
       case "deleted": break
+      case "close deletes", "close edits", "empty edit", "superseded edit":
+        host.acknowledgement = true
+        answer.pending = true
+        if scenario == "empty edit" { mount(5, 2, "Replacement") }
+        if scenario != "superseded edit" {
+          expected = [["close", scenario == "close deletes" ? "Answers" : "Replacement"]]
+        }
+      case "deleted with heading", "inert heading", "stale heading":
+        resolveHeading()
+        if scenario == "inert heading" { snapshot.inertNodes.insert(6) }
+        if scenario == "stale heading" { answer.target?.revision -= 1 }
+        if scenario == "deleted with heading" { expected = [["close", "Answers"]] }
+      case "mounted heading", "hidden heading", "clipped heading":
+        resolveHeading()
+        let label = UILabel(frame: CGRect(x: 0, y: 0, width: 200, height: 36))
+        label.text = "Answers"
+        label.isAccessibilityElement = true
+        label.accessibilityLabel = snapshot.name(6)
+        label.accessibilityTraits.insert(.header)
+        label.isHidden = scenario == "hidden heading"
+        if scenario == "clipped heading" { label.frame.origin.y = 500 }
+        list.addSubview(label)
+        host.views[6] = label
+        if scenario == "mounted heading" { expected = [["close", "Answers"]] }
       default:
         late = true
         answer.target = snapshot.nativeTarget(3)?.target
         answer.top = 900
-        host.fill = { [weak host] in host?.acknowledgement = true }
+        host.fill = { [weak host] in
+          snapshot.header.revision += 1
+          host?.acknowledgement = true
+        }
       }
       dialogs.refresh(replaced: scenario == "unchanged" ? [] : [4])
       func moveFocus(_ element: Any) {
@@ -306,7 +367,21 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         check(opener == nil, "detached sheet retained its focus observer")
       }
       check(host.trace.first == ["show", "Details"], "initial show")
-      if scenario == "focus before fill" {
+      if answer.pending {
+        host.acknowledgement = nil
+        settleSheetReturn(host, true)
+        check(host.trace.count == 1, "returned before the close edit")
+        answer.pending = false
+        if scenario != "empty edit" { snapshot.header.revision += 1 }
+        if scenario == "superseded edit" {
+          snapshot.header.revision += 1
+          mount(5, 2, "Later edit")
+        }
+        if scenario == "close deletes" { resolveHeading() }
+        if scenario == "close edits" { mount(5, 2, "Replacement") }
+        settleSheetReturn(host, true)
+        settleSheetReturn(host, true)
+      } else if scenario == "focus before fill" {
         check(host.acknowledgement == nil && list.contentOffset.y == 0, "unwanted viewport")
         snapshot.header.revision += 1
         mount(5, 2, "Replacement")
@@ -320,20 +395,26 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
           dialogs.show(2, animated: false)
           check(await waitUntil { host.trace.count > 1 && !dialogs.moving }, "second presentation")
           expected = [["show", "Other"]]
-        case "focus moved": moveFocus(UIAccessibilityElement(accessibilityContainer: field))
+        case "focus moved", "focus before heading":
+          moveFocus(UIAccessibilityElement(accessibilityContainer: field))
+        case "deleted during reveal": expected = [["close", "Answers"]]
+        case "obsolete acknowledgement": snapshot.header.revision += 1
         case "disposed": dialogs.dispose()
         case "covered": snapshot.inertNodes.insert(5)
         case "session ended": snapshot.header.generation += 1
         case "late": expected = [["close", "Replacement"]]
         default: break
         }
-        snapshot.header.revision += 1
-        mount(5, 2, "Replacement")
-        if scenario == "stale" { answer.target?.generation = 1 }
+        if headings.contains(scenario) {
+          resolveHeading()
+        } else {
+          mount(5, 2, "Replacement")
+          if scenario == "stale" { answer.target?.generation = 1 }
+        }
         if scenario != "disposed" { dialogs.refresh(replaced: []) }
         check(host.trace.count == (scenario == "second panel" ? 2 : 1), "before acknowledgement")
         host.acknowledgement = nil
-        settleSheetReturn(host, scenario != "refused")
+        settleSheetReturn(host, !scenario.hasPrefix("refused"))
         answer.target?.generation = 2
         settleSheetReturn(host, true)
       }

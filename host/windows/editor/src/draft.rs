@@ -133,10 +133,12 @@ impl Draft {
         self.submitted = submit.then_some(self.revision);
         for splice in &mut self.waiting {
             let end = boundary(text, text.len().saturating_sub(splice.suffix));
-            let start = boundary(text, end.saturating_sub(splice.removed));
+            let mut start = boundary(text, end.saturating_sub(splice.removed));
             let units = splice.inserted.encode_utf16().count();
             if text.len() - (end - start) + units > limit {
+                // An edit that does not fit removes nothing either.
                 splice.inserted.clear();
+                start = end;
             }
             splice.suffix = text.len() - end;
             splice.removed = end - start;

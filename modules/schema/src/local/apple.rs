@@ -223,6 +223,7 @@ pub struct AppleProvider {
     pub temporary_files: bool,
     pub directory: PathBuf,
     pub sources: Vec<PathBuf>,
+    pub implementations: BTreeMap<String, String>,
 }
 
 /// Select sources and grants from the same slice. The tool supplies the
@@ -260,6 +261,24 @@ pub fn apple_provider(
             .ok_or_else(|| format!("No browser provider for {}", target.as_str()))?;
         let sources = paths.iter().map(|path| folder.join(path)).collect();
         (schema, folder, sources)
+    } else if matches!(target, Target::Ios | Target::Macos)
+        && provider_interface(id) == translation::PACKAGE_ID
+    {
+        let schema = linked_slice(
+            plan,
+            id,
+            translation::schema(),
+            translation::CALLS,
+            include_bytes!("../../../registry/declarations/translation.json"),
+        )?;
+        let folder = root.join("modules/packages/translation");
+        let sources = schema
+            .slices
+            .iter()
+            .flat_map(|s| s.adapter_sources(target).unwrap())
+            .map(|name| folder.join(name))
+            .collect::<BTreeSet<_>>();
+        (schema, folder, sources.into_iter().collect())
     } else if matches!(target, Target::Ios | Target::Macos)
         && provider_interface(id) == NOTIFICATIONS
     {
@@ -325,6 +344,26 @@ pub fn apple_provider(
         .flat_map(|s| s.grants.iter().cloned())
         .collect();
     let access = apple_access(app, &schema.package_id, target, &grants)?;
+    let mut implementations = BTreeMap::new();
+    if !app_owned(id) && id != MAPS_PROVIDER {
+        let package = &schema.package_id;
+        let purposes = serde_json::to_vec(&access.purposes).map_err(|e| e.to_string())?;
+        implementations.insert(package.clone(), crate::digest::sha256_hex(&purposes));
+        // Pin files separately so an update can drop a slice and its sources.
+        for file in &sources {
+            let name = file
+                .strip_prefix(&folder)
+                .map_err(|e| e.to_string())?
+                .display();
+            let bytes = fs::read(file).map_err(|e| {
+                format!("{package} needs {name} ({e}). Reinstall the Apple toolchain.")
+            })?;
+            implementations.insert(
+                format!("{package}/{name}"),
+                crate::digest::sha256_hex(&bytes),
+            );
+        }
+    }
     let temporary_files = recording
         || (target == Target::Ios
             && access
@@ -332,6 +371,7 @@ pub fn apple_provider(
                 .iter()
                 .any(|g| matches!(g.as_str(), "fs.read" | "fs.write")));
     Ok(AppleProvider {
+        implementations,
         schema,
         access,
         temporary_files,

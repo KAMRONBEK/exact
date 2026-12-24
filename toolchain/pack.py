@@ -323,9 +323,13 @@ def pack(origin, hourly=False, external_parts=None, version=None, managed_rust=N
                     "-p", "exact-cli", "--bin", executable.stem], cwd=ROOT, env=host_env(core_target, env), check=True)
     subprocess.run([*build, "--target", bootstrap_target, *bootstrap_flags,
                     "-p", "exact-toolchain", "--bin", bootstrap.stem], cwd=ROOT, env=host_env(bootstrap_target, env), check=True)
-    subprocess.run(["cargo", "rustc", *build[2:], "--target", WASM_TARGET, "-p", "exact-web-motion",
-                    "--lib", "--crate-type", "cdylib"], cwd=ROOT, env=env, check=True)
-    motion_module = ROOT / BUILD_DIRECTORY / WASM_TARGET / BUILD_PROFILE / "exact_web_motion.wasm"
+    def build_motion(target, *features):
+        subprocess.run(["cargo", "rustc", "--target-dir", str(target), *build[4:], "--target", WASM_TARGET,
+                        "-p", "exact-web-motion", "--lib", "--crate-type", "cdylib", *features],
+                       cwd=ROOT, env=env, check=True)
+        return target / WASM_TARGET / BUILD_PROFILE / "exact_web_motion.wasm"
+    motion_module = build_motion(ROOT / BUILD_DIRECTORY)
+    tap_module = build_motion(ROOT / BUILD_DIRECTORY / "tap-position", "--features", "tap-position")
     web_bake = build_web_bake(managed_rust, core_target, bootstrap, build, env)
     clean()
     if commit != command("git", "rev-parse", "HEAD"):
@@ -340,7 +344,7 @@ def pack(origin, hourly=False, external_parts=None, version=None, managed_rust=N
             core_target,
             executable,
             bootstrap,
-            motion_module,
+            motion_module, tap_module,
             web_bake=web_bake,
             external_parts=external_parts,
             version=version,
@@ -381,6 +385,12 @@ def stage_mac_sources(core):
         "apple/vectors/swift/VectorRecord.swift", "apple/clipboard/ClipboardCommands.swift",
         "modules/packages/webview/swift/ExactWebView.swift",
         "modules/packages/maps/swift/MapProvider.swift",
+        "modules/packages/in-app-browser/swift/Browser.swift",
+        "modules/packages/media/swift/ExactMedia.swift",
+        "modules/packages/media/swift/RecordingProvider.swift",
+        "modules/packages/media/swift/RecordingLevel.swift",
+        "modules/packages/notifications/swift/*.swift",
+        "modules/packages/translation/swift/*.swift",
     ):
         for source in ROOT.glob(pattern):
             dest = core / source.relative_to(ROOT)
@@ -488,6 +498,24 @@ def stage_android(core, directory, commit):
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, dest)
 
+def typescript_libraries(directory):
+    # The first two lead to every library that a check of app.ts loads. Each library names
+    # the ones it needs, so the tools themselves give the expected list.
+    wanted = ["lib.d.ts", "lib.esnext.full.d.ts", *(path.name for path in directory.glob("lib*.d.ts"))]
+    libraries = set()
+    while wanted:
+        name = wanted.pop()
+        if name in libraries:
+            continue
+        libraries.add(name)
+        library = directory / name
+        if not library.is_file() or not library.stat().st_size:
+            raise SystemExit(f"toolchain.ts-tools-missing: install the complete lib/{name} under {directory.parent}")
+        text = library.read_text(encoding="utf-8")
+        named = re.findall(r"""^\s*///\s*<reference\s+lib=["']([\w.]+)["']""", text, re.M)
+        wanted += [f"lib.{part.lower()}.d.ts" for part in named]
+    return libraries
+
 def stage_typescript(stage, source, target):
     # A developer cache can also contain node_modules and native build drivers.
     suffix = ".exe" if target == WINDOWS_X64 else ""
@@ -498,12 +526,15 @@ def stage_typescript(stage, source, target):
         destination = stage / (name + suffix)
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(command, destination, follow_symlinks=False)
-    for library in (source / "lib").glob("lib*.d.ts"):
-        shutil.copyfile(library, stage / "lib" / library.name, follow_symlinks=False)
-    if (source / "licenses").is_dir():
-        shutil.copytree(source / "licenses", stage / "licenses", symlinks=True)
+    for name in typescript_libraries(source / "lib"):
+        shutil.copyfile(source / "lib" / name, stage / "lib" / name, follow_symlinks=False)
+    for name in ("LICENSE", "NOTICE.txt"):
+        notice = source / "licenses" / name
+        if not notice.is_file() or not notice.stat().st_size:
+            raise SystemExit(f"toolchain.ts-tools-missing: copy {name} from the TypeScript package to {notice.as_posix()}")
+    shutil.copytree(source / "licenses", stage / "licenses", symlinks=True)
 
-def pack_staged(origin, stage, commit, core_target, executable, built_bootstrap, motion_module,
+def pack_staged(origin, stage, commit, core_target, executable, built_bootstrap, motion_module, tap_module,
                 external_parts=None, version=None, managed_rust=None, web_bake=None, ts_tools=None):
     bootstrap = stage / built_bootstrap.name
     shutil.copyfile(built_bootstrap, bootstrap)
@@ -570,6 +601,7 @@ def pack_staged(origin, stage, commit, core_target, executable, built_bootstrap,
     motion = stage / "web-motion"
     motion.mkdir()
     shutil.copyfile(motion_module, motion / "motion.wasm")
+    shutil.copyfile(tap_module, motion / "motion-tap.wasm")
     def component(root, name, parts):
         pins = stage / "parts.json"
         pins.write_text(json.dumps(parts))

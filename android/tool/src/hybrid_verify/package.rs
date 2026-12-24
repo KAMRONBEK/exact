@@ -38,13 +38,18 @@ pub(crate) fn package(
     let parent = output.parent().ok_or("Missing APK output directory")?;
     let scratch = io(tempfile::tempdir_in(parent), "create APK staging directory")?;
     let dir = &tool_path(scratch.path())?;
-    let expected = resolve_expectations(&HybridVerifyOptions {
+    let mut opts = HybridVerifyOptions {
         app_dir: Some(app.into()),
-        ..Default::default()
-    })?;
+        host_dev: true,
+        precompiled_host: stage.is_some(),
+        unstripped_android: Some(dir.join("host.so")),
+        ..HybridVerifyOptions::for_host_pack(plan)
+    }
+    .with_version_env()?;
+    let expected = resolve_expectations(&opts)?;
     if assets.is_some() {
         check_resources(stage, plan.ok_or("Missing Android plan")?, installed)?;
-        link(sdk, app, dir, &expected)?;
+        link(sdk, dir, &expected, &opts)?;
     } else {
         let pack = stage.ok_or("Missing Android stage")?;
         io(
@@ -62,15 +67,8 @@ pub(crate) fn package(
     }
     let key = dir.join("development.p12");
     development_key(sdk, &key, "365")?;
-    let opts = HybridVerifyOptions {
-        host_dev: true,
-        from_host_jars,
-        precompiled_host: stage.is_some(),
-        apk: sign_aligned(sdk, dir, &key)?,
-        app_dir: Some(app.into()),
-        unstripped_android: Some(dir.join("host.so")),
-        ..HybridVerifyOptions::for_host_pack(plan)
-    };
+    opts.from_host_jars = from_host_jars;
+    opts.apk = sign_aligned(sdk, dir, &key)?;
     let sizes = verify_hybrid_apk(&opts)?;
     if let (None, Some(export)) = (stage, std::env::var_os("EXACT_ANDROID_EXPORT")) {
         let dest = PathBuf::from(export);
@@ -240,13 +238,13 @@ fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
         src.join("FieldCommandsStub.kt").is_file() && src.join("ListRevealsStub.kt").is_file();
     "ImageEventsStubKt images/ImageResultsStubKt images/ImageSizesStubKt images/ImageSizesStub
         InlineControlsStubKt LinkRoleStubKt ExactControlsStubKt RoundedClipsStubKt VirtualHitTestStubKt
-        StatusBarStubKt BoxShadowStubKt
+        StatusBarStubKt BoxShadowStubKt TapPositionsStubKt
         SettingsStubKt WheelScrollStubKt ScrollSnapStubKt LayoutPanStubKt PopoverStubKt TextBoxStubKt TextDecorationStubKt TextDecorationKt
         ExactDocumentActivityStubKt orientation/ScreenActivityStubKt power/WakeActivityStubKt HapticsStubKt OpenUrlStubKt AppSchemeStubKt ExactGradientsStubKt
-         ExactBackdropBlurStubKt CanvasEffectsKt
+         SelectMenuStubKt ExactBackdropBlurStubKt CanvasEffectsKt
          ExactPickerHostStubKt CaretStubKt FieldLengthStubKt FieldCommandsStubKt ProgressStubKt ChildOrderStubKt MaterialBackdropStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
         FieldSchemeStubKt ExactDynamicPaletteStubKt
-         ExactLocalCallsStubKt ExactWallClockStubKt OffsetWakeStubKt ExactPageStubKt MotionPreferenceStubKt KeyboardMotionStubKt
+         ExactLocalCallsStubKt ExactWallClockStubKt OffsetWakeStubKt ExactPageStubKt WindowSchemeStubKt MotionPreferenceStubKt KeyboardMotionStubKt
          ExactNativeViewHostStubKt GrowingFieldStubKt InputEditTextStubKt"
         .split_whitespace()
         .chain(placement.then_some("PlacementStub"))
@@ -261,8 +259,18 @@ fn copy_dex(source: &Path, payload: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn link(sdk: &Sdk, app: &Path, dir: &Path, expected: &HybridExpectation) -> Result<()> {
-    let label = contract::Manifest::read(app)?
+fn link(
+    sdk: &Sdk,
+    dir: &Path,
+    expected: &HybridExpectation,
+    opts: &HybridVerifyOptions,
+) -> Result<()> {
+    let manifest = expected
+        .manifest
+        .as_ref()
+        .ok_or("Missing Android app directory")?;
+    let version = opts.apk_version(manifest)?;
+    let label = manifest
         .name
         .replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -271,7 +279,14 @@ fn link(sdk: &Sdk, app: &Path, dir: &Path, expected: &HybridExpectation) -> Resu
         .replace("EXACT_PACKAGE", &expected.package)
         .replace("EXACT_APP_NAME", &label);
     write_manifest(dir, &xml)?;
-    run(&mut manifest_link(sdk, dir), "link Android resources").map(drop)
+    let mut command = manifest_link(sdk, dir);
+    if let Some(code) = version.code {
+        command.arg("--version-code").arg(code);
+    }
+    if let Some(name) = version.name {
+        command.arg("--version-name").arg(name);
+    }
+    run(&mut command, "link Android resources").map(drop)
 }
 
 pub fn check_resource_plan(stage: Option<&Path>, plan: &Plan) -> Result<()> {

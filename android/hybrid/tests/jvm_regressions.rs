@@ -72,17 +72,31 @@ fn native_event_tags() -> [u64; 3] {
 }
 
 #[test]
-fn preview_and_product_select_layout_pan_listeners() {
+fn preview_and_product_select_pan_and_viewport_scheme() {
     // Exercise the plan-to-host branch used to build the Android library and its Kotlin facade.
     let script = include_str!("../build.sh");
     let start = script.find("links=\"\"\n").unwrap();
     let end = script[start..].find("sysroot=\"\"\n").unwrap();
+    let cases = script
+        .split_once("case \"$base\" in")
+        .unwrap()
+        .1
+        .split_once("esac")
+        .unwrap()
+        .0;
     let select = format!(
-        "{}\nprintf '%s\\n' \"$has_pan\" \"$rustflags\"",
+        r#"{}
+host_dir=host
+base=WindowSchemeStub.kt
+f=$base
+case "$base" in
+{cases}
+esac
+printf '%s\n' "$has_pan" "$f" "$rustflags""#,
         &script[start..start + end]
     );
     for product in [false, true] {
-        for pan in [false, true] {
+        for (pan, scheme) in [(false, false), (false, true), (true, false), (true, true)] {
             let bit = |value: bool| if value { "1" } else { "0" };
             let out = Command::new("sh")
                 .args(["-eu", "-c", &select])
@@ -100,16 +114,24 @@ fn preview_and_product_select_layout_pan_listeners() {
                 .env("export_kit", "")
                 .env("rustflags", "")
                 .env("has_pan", bit(pan))
+                .env("viewport_scheme", bit(scheme))
                 .output()
                 .unwrap();
             assert!(out.status.success(), "{:?}", out.stderr);
             let output = String::from_utf8(out.stdout).unwrap();
             let mut lines = output.lines();
             assert_eq!(lines.next(), Some(bit(!product || pan)));
+            let file = if !product || scheme {
+                "host/scheme/WindowScheme.kt"
+            } else {
+                "WindowSchemeStub.kt"
+            };
+            assert_eq!(lines.next(), Some(file));
             let flags = lines.next().unwrap();
             let includes = |cfg| flags.split_ascii_whitespace().any(|flag| flag == cfg);
             assert_eq!(includes("exact_core_product"), product);
             assert_eq!(includes("exact_canvas_pans"), product && pan);
+            assert_eq!(includes("exact_viewport_scheme"), product && scheme);
         }
     }
 }
@@ -223,6 +245,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/WheelScrollTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/Wave3AccessibilityTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/DatePickerTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/SelectMenuTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GlyphBackgroundTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/BackdropBlurTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageEventsTest.kt"));
@@ -351,6 +374,7 @@ object PlainStubParityTest {
         check(!LAYOUT_PANS)
         check(!EXACT_NATIVE_VIEWS_ENABLED) { "stub build must compile with EXACT_NATIVE_VIEWS_ENABLED=false" }
         check(!EXACT_FIELD_SIZING_ENABLED) { "stub build must compile with EXACT_FIELD_SIZING_ENABLED=false" }
+        check(!EXACT_HOLES_ENABLED) { "an app without video or native views has nothing behind its canvas" }
         check(!MATERIAL_BACKDROPS)
         check(!EXACT_PAGE)
         check(!EXACT_WALL_CLOCK) { "stub build must compile with EXACT_WALL_CLOCK=false" }
@@ -514,6 +538,7 @@ object PlainStubParityTest {
         "kotlinc PlainStubParityTest against stub_classes",
     );
     fs::remove_file(stub_classes.join("exact/android/ExactPickerHostStubKt.class")).unwrap();
+    fs::remove_file(stub_classes.join("exact/android/SelectMenuStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/ListRevealsStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/SceneOverflowStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/WheelScrollStubKt.class")).unwrap();
@@ -634,6 +659,7 @@ object PlainStubParityTest {
             "SchemeNative.class",
             "MotionNative.class",
             "MotionActivity.class",
+            "WindowScheme.class",
             "ExactDocumentActivity.class",
         ] {
             assert_eq!(host.join(name).exists(), selected, "{name} in {classes:?}");
@@ -693,6 +719,9 @@ object PlainStubParityTest {
         assert_eq!(activity.contains("Method bindPage"), selected);
         assert!(!activity.contains("ExactPageStubKt."));
         assert!(!activity.contains("MotionPreferenceStubKt."));
+        assert!(!activity.contains("WindowSchemeStubKt."));
+        assert_eq!(activity.contains(".setDark:(JZJ)Z"), selected);
+        assert_eq!(activity.contains("Native.setDark:(JZ)Z"), !selected);
         assert!(!activity.contains("java.lang.Object page;"));
         let provider = run_checked(
             jdk.command("javap")
@@ -719,6 +748,7 @@ object PlainStubParityTest {
         "exact/android/ExactPageStubKt.class",
         "exact/android/ExactDocumentActivityStubKt.class",
         "exact/android/MotionPreferenceStubKt.class",
+        "exact/android/WindowSchemeStubKt.class",
         "exact/android/GrowingFieldStubKt.class",
     ] {
         let path = stub_classes.join(facade);
@@ -905,6 +935,7 @@ object PlainStubParityTest {
         .join("exact/android/images/AppImages.class")
         .exists());
     fs::remove_file(stub_video_classes.join("exact/android/ExactPickerHostStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/SelectMenuStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ListRevealsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SceneOverflowStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ChildOrderStubKt.class")).unwrap();
@@ -1254,4 +1285,38 @@ fn app_files_resolve_like_apple_and_refuse_each_seed() {
     );
     let receipt = format!("AppFilesTest passed; refused {} seeds", seeds.len());
     assert!(stdout.lines().any(|line| line == receipt), "{stdout}");
+}
+
+#[test]
+#[ignore = "compiles the installed speech provider against a controllable Android voice"]
+fn speech_ranges_belong_to_the_current_utterance() {
+    let jdk = tools::Jdk::resolve(&["java"]);
+    let (kotlinc, stdlib) = tools::kotlin(&jdk);
+    let sdk = tools::android_jar(36, true);
+    let root = repo_root();
+    let hybrid = root.join("android/hybrid");
+    let stage = TempDir(std::env::temp_dir().join(format!("exact-speech-{}", std::process::id())));
+    fs::create_dir(&stage.0).unwrap();
+    let mut sources = Vec::new();
+    collect_files(&hybrid.join("tests/jvm/speech"), "kt", None, &mut sources);
+    let jar = stage.0.join("speech.jar");
+    run_checked(
+        kotlinc()
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+            .arg(std::env::join_paths([&sdk, &stdlib]).unwrap())
+            .arg(hybrid.join("app/src/main/java/exact/android/nativeviews/ExactNativeApi.kt"))
+            .arg(root.join("modules/schema/src/local/install/speech-synthesis/Speech.kt"))
+            .args(sources)
+            .arg("-d")
+            .arg(&jar),
+        "kotlinc SpeechTest",
+    );
+    let output = run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(std::env::join_paths([&jar, &stdlib, &sdk]).unwrap())
+            .arg("exact.local.speech_synthesis.SpeechTestKt"),
+        "java SpeechTest",
+    );
+    assert!(output.contains("SpeechTest passed"), "{output}");
 }

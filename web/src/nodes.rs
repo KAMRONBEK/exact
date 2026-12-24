@@ -283,7 +283,7 @@ pub(crate) fn element(kind: NodeType, props: &PropList) -> Result<(&str, &'stati
 }
 
 fn changing_inputs(plan: &crate::plan::Plan, codes: Vec<exact_plan::Code>) -> bool {
-    crate::active::walk(plan, codes).iter().any(|op| {
+    plan.any_instruction(codes, |op| {
         op.op == exact_plan::Opcode::LoadResource
             || op.op == exact_plan::Opcode::LoadSlot
                 && (plan.router == Some(exact_plan::SlotsId(op.args[0] as u32))

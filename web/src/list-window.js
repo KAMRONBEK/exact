@@ -1,7 +1,7 @@
 const windowLists=new WeakMap();/*control.height-holder*/
 function windowRows(node,row){
   const rows=row.children,pitch=row.windowPitch;
-  let state=windowLists.get(node);
+  /*control.restore-slots*/let state=windowLists.get(node);
   if(!state){
     const rail=/*control.cold-rail*/node.appendChild(document.createElement('div'));
     /*control.cold-style*/rail.style.cssText='position:relative;overflow-anchor:none;flex:none';
@@ -29,7 +29,7 @@ function windowRows(node,row){
       }
       queue();
     };
-    state={rail,node,port,pitch,slots:new Map(),keys:new Map(),first:0,end:0,offset:0,lead:1,queue,/*control.item-selection*//*control.image-selection*//*control.recycle-selection*//*control.padding-selection*/
+    state={rail,node,port,pitch,slots:/*control.cold-slots*/new Map(),keys:new Map(),first:0,end:0,offset:0,lead:1,queue,/*control.item-selection*//*control.image-selection*//*control.recycle-selection*//*control.padding-selection*/
       /*control.make-extent*//*control.scroll-record*//*control.edge-margin*/
       close(){/*control.keep-leading*//*control.close-scopes*/abort.abort();observer.disconnect();cancelAnimationFrame(state.frame);/*control.fragment-close*/}
     };

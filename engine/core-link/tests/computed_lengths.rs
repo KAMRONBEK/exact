@@ -31,7 +31,12 @@ fn refusals(plan: &exact_plan::Plan) -> Vec<String> {
         &mut gaps,
     );
     assert!(gaps.other.is_empty());
-    let sites: Vec<_> = gaps.paint.iter().map(|(_, site)| *site).collect();
+    assert!(gaps.paint.is_empty());
+    let sites: Vec<_> = gaps
+        .calculations
+        .iter()
+        .flat_map(|issue| issue.sites.iter().copied())
+        .collect();
     let (mac, _) = exact_core_link::appkit_presenter_refusals(plan, false);
     let android: Vec<_> = exact_core_link::android_presenter_refusals(plan).collect();
     for (reported, emitted) in [
@@ -70,7 +75,15 @@ fn a_calculation_without_a_reader_is_refused_at_its_property() {
         ("line-height", "line-height"),
     ] {
         for value in [live.into(), format!("(n == 0 ? \"24px\" : {live})")] {
-            let [message] = &refusals(&compile(&value, field, "", ""))[..] else {
+            let plan = compile(&value, field, "", "");
+            if matches!(field, "padding-top" | "max-height") {
+                assert!(refusals(&plan).is_empty(), "{field}={value}");
+                assert!(exact_core_link::emit(&plan)
+                    .unwrap()
+                    .contains("Op::InputPx"));
+                continue;
+            }
+            let [message] = &refusals(&plan)[..] else {
                 panic!("{field}={value}")
             };
             assert!(message.ends_with(&format!("for {names}.")), "{message}");
@@ -78,9 +91,17 @@ fn a_calculation_without_a_reader_is_refused_at_its_property() {
         let repaired = compile("(n == 0 ? \"24px\" : `${n}px`)", field, "", "");
         assert!(refusals(&repaired).is_empty(), "{field}");
     }
-    // Two properties that share their code are both located.
+    // Two properties that share their code are both linked and both located on refusal.
     let plan = compile(
         &format!("{live} padding-bottom={live}"),
+        "padding-top",
+        "",
+        "",
+    );
+    assert!(refusals(&plan).is_empty());
+    let bad = live.replace("px)", "rem)");
+    let plan = compile(
+        &format!("{bad} padding-bottom={bad}"),
         "padding-top",
         "",
         "",
@@ -90,15 +111,15 @@ fn a_calculation_without_a_reader_is_refused_at_its_property() {
         mac.iter().map(|refusal| refusal.sites.len()).sum::<usize>(),
         2
     );
-    for value in [
-        "`calc(10vw + ${sum([n, 8])}px)`",
-        "`${n == 0 ? \"min(\" : \"max(\"}${n}px, 10vw)`",
-        "`CALC(10vw + ${n}px)`",
-        "(n == 0 ? \"calc(10vw + 8px)\" : `calc(10vw + ${n}px)`)",
+    for (value, refused) in [
+        ("`calc(10vw + ${sum([n, 8])}px)`", 0),
+        ("`${n == 0 ? \"min(\" : \"max(\"}${n}px, 10vw)`", 1),
+        ("`CALC(10vw + ${n}px)`", 0),
+        ("(n == 0 ? \"calc(10vw + 8px)\" : `calc(10vw + ${n}px)`)", 0),
     ] {
         assert_eq!(
             refusals(&compile(value, "padding-top", "", "")).len(),
-            1,
+            refused,
             "{value}"
         );
     }
@@ -186,7 +207,10 @@ fn a_calculation_is_followed_through_the_derive_a_length_returns() {
     let derive = format!("  derive pad = {live}\n");
     for value in ["pad", "(n == 0 ? \"24px\" : pad)"] {
         let plan = compile(value, "padding-top", &derive, "");
-        assert_eq!(refusals(&plan).len(), 1, "{value}");
+        assert!(refusals(&plan).is_empty(), "{value}");
+        assert!(exact_core_link::emit(&plan)
+            .unwrap()
+            .contains("Op::InputPx"));
     }
 }
 
@@ -337,7 +361,11 @@ fn a_reader_that_another_node_links_serves_the_same_property() {
             );
             contract::compile(&source).unwrap()
         };
-        assert_eq!(refusals(&plan("late")).len(), 1, "{field}={value}");
+        assert_eq!(
+            refusals(&plan("late")).len(),
+            usize::from(field != "padding-top"),
+            "{field}={value}"
+        );
         let both = format!("late:\n        text \"Row\"\n      column {field}={other}");
         assert_eq!(refusals(&plan(&both)), [""; 0], "{field}={value}");
     }
@@ -412,7 +440,8 @@ fn an_app_that_reads_its_platform_can_keep_a_calculation_for_the_web() {
         ("frozen", "bool", "page.frozen", 1),
     ] {
         for (property, web, own, refused) in [
-            ("padding-top", "`calc(10vw + ${n}px)`", "`${n}px`", refused),
+            ("padding-top", "`calc(10vw + ${n}px)`", "`${n}px`", 0),
+            ("margin-top", "`calc(10vw + ${n}px)`", "`${n}px`", refused),
             ("height", &unheld, "`${n}px`", refused),
             ("height", live, "`${n}px`", refused),
             // A product links every value of a closed choice before it can start.
@@ -448,4 +477,28 @@ fn a_closed_choice_keeps_its_invalid_alternative() {
     let derive = "  derive pad = n == 0 ? \"24px\" : \"calc(10vw+8px)\"\n";
     let plan = compile("pad", "padding-top", derive, "");
     assert_eq!(refusals(&plan), [""; 0]);
+}
+
+#[test]
+fn a_numeric_reader_cannot_cover_a_boolean_or_a_second_input() {
+    let source = r#"component App:
+  state n = 1
+  view:
+    column:
+      view width=`calc(50% - ${n}px)`
+      view width=`calc(50% - ${n == 0}px)`
+      view width=`min(${n}px, 20px)`
+      view width=`min(${n}px, ${n}px)`
+      view width=`calc(${n}% - ${n}px)` height=`calc(${n}% - ${n}px)`
+"#;
+    let messages = refusals(&contract::compile(source).unwrap());
+    assert_eq!(messages.len(), 4, "{messages:?}");
+    assert_eq!(
+        messages
+            .iter()
+            .filter(|m| m.ends_with("for width."))
+            .count(),
+        3
+    );
+    assert!(messages.iter().any(|m| m.ends_with("for height.")));
 }

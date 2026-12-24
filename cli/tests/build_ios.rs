@@ -579,6 +579,8 @@ fn mobile(app: &Path, args: &str, sdk: bool) -> serde_json::Value {
     command
         .current_dir(app)
         .env("HOME", app)
+        .env("EXACT_TS_TOOLS_DIR", app)
+        .env_remove("EXACT_TEST_ACTOR_START")
         .env("PATH", "")
         .env_remove("EXACT_TOOLCHAIN_ROOT")
         .env("EXACT_TOOLCHAIN_ORIGIN", "http://127.0.0.1:1")
@@ -645,10 +647,15 @@ fn windows_remote_ios_requires_a_worker() {
     );
     assert_eq!(plan["result"]["build_mode"], "remote-prebuilt-ios-host");
     assert_eq!(plan["result"]["state"], "blocked");
-    let signed = run(host, "build ios");
+    let signed = run(host, "build ios --sdk device --profile app-drop");
     assert_eq!(
         signed["findings"][0]["message"],
         plan["result"]["blockers"][0]
+    );
+    let inspect = "exact build ios --plan --json --sdk device --profile app-drop";
+    assert_eq!(
+        signed["findings"][0]["fixes"][0]["action"]["argv"],
+        serde_json::json!(inspect.split_whitespace().collect::<Vec<_>>())
     );
     let release = run("", "build ios --release --plan");
     assert!(
@@ -675,107 +682,16 @@ fn windows_remote_ios_requires_a_worker() {
     );
 }
 
-#[test]
-fn seeded_an_approved_ios_archive_is_checked_offline() {
-    let dir = TempDir::new().unwrap();
-    let app = dir.path().join("shop");
-    fs::create_dir(&app).unwrap();
-    fs::write(
-        app.join("app.contract"),
-        "component Shop\n  view\n    text \"Hi\"\n",
-    )
-    .unwrap();
-    fs::write(
-        app.join("app.json"),
-        r#"{"app":{"id":"dev.exact.shop","name":"Shop"}}"#,
-    )
-    .unwrap();
-    let worker = Command::new("python3")
-        .args([
-            "-I",
-            "-B",
-            "-c",
-            r#"
-import sys
-from pathlib import Path
-sys.path.insert(0, sys.argv[1])
-from mobile_products import Products, release
-fixture = Products()
-fixture.root = Path(sys.argv[2])
-fixture.source = release.source_id(fixture.root / "shop")
-root, meta, _, _ = fixture.unsigned_archive()
-print(release.seal(root, meta))
-"#,
-        ])
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../toolchain/tests"))
-        .arg(dir.path())
-        .output()
-        .unwrap();
-    assert!(worker.status.success(), "{worker:?}");
-    let digest = String::from_utf8(worker.stdout).unwrap();
-    // The source inventory covers this directory, so the publisher must leave no file in it.
-    let scratch = app.join("tmp");
-    fs::create_dir(&scratch).unwrap();
-    let run = |mode: &[&str], approval: &str| {
-        let output = Command::new(exact_bin())
-            .current_dir(&app)
-            .env_remove("EXACT_TOOLCHAIN_ROOT")
-            .env_remove("EXACT_WORKER_PUBLIC_KEY")
-            .env_remove("EXACT_WORKER_SIGNATURE")
-            .env("EXACT_REMOTE_IOS_HOST", "unprobed.invalid")
-            .envs(["TMPDIR", "TEMP", "TMP"].map(|name| (name, &scratch)))
-            .args(["build", "ios", "--release", "--profile", "app-store"])
-            .args(mode)
-            .args(["--json", "--store-input", "../ios", "--expect", approval])
-            .output()
-            .unwrap();
-        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(report["artifacts"], serde_json::json!([]));
-        report
-    };
-    let plan = |approval: &str| run(&["--plan"], approval);
-    let approved = plan(digest.trim());
-    assert_eq!(approved["result"]["state"], "prepared", "{approved}");
-    assert_eq!(approved["result"]["signed"], false);
-    assert_eq!(approved["result"]["store"]["store_qualified"], false);
-    let refusal = |approval: &str, reason: &str| {
-        let report = plan(approval);
-        assert_eq!(report["findings"][0]["id"], "build.producer-unavailable");
-        assert!(
-            report["findings"][0]["message"]
-                .as_str()
-                .unwrap()
-                .contains(reason),
-            "{report}"
-        );
-    };
-    refusal(&"0".repeat(64), "worker approval mismatch");
-    if cfg!(windows) {
-        // An app that no longer compiles shows that the refusal comes first.
-        let source = fs::read(app.join("app.contract")).unwrap();
-        fs::write(app.join("app.contract"), "component").unwrap();
-        let export = run(&["--out", "../export"], digest.trim());
-        fs::write(app.join("app.contract"), source).unwrap();
-        let reason = export["findings"][0]["message"].as_str().unwrap();
-        assert!(reason.contains("macOS with Xcode"), "{export}");
-        // The suggested command is the offline check of this archive.
-        let next = export["findings"][0]["fixes"][0]["action"]["argv"]
-            .as_array()
-            .unwrap();
-        let next: Vec<_> = next.iter().map(|arg| arg.as_str().unwrap()).collect();
-        assert!(next.contains(&"--plan"), "{export}");
-        assert!(next.ends_with(&["--store-input", "../ios", "--expect", digest.trim()]));
-        assert!(!dir.path().join("export").exists());
-    }
-    fs::write(
-        app.join("app.contract"),
-        "component Shop\n  view\n    text \"Changed\"\n",
-    )
-    .unwrap();
-    refusal(digest.trim(), "source mismatch");
-    fs::write(dir.path().join("ios/App.xcarchive/Info.plist"), b"changed").unwrap();
-    refusal(digest.trim(), "worker contents changed");
+fn ios_destination(app_id: &str) -> serde_json::Value {
+    serde_json::json!({
+        "appId":app_id,"ascAppId":"123456","appleTeamId":"ABCDEFGHIJ",
+        "projectId":"11111111-1111-4111-8111-111111111111","slug":"hello",
+        "profileUUID":"22222222-2222-4222-8222-222222222222","certificateSHA256":"a".repeat(64),
+    })
 }
+
+#[path = "build_ios/archive.rs"]
+mod archive;
 
 #[test]
 fn app_drop_release_points_native_previews_to_the_payload_guide() {
@@ -962,11 +878,7 @@ fn release_stages_an_approved_export_without_signing_or_uploading() {
     }))
     .unwrap();
     fs::write(export.join("receipt.json"), &receipt).unwrap();
-    let destination = serde_json::json!({
-        "appId":"com.exact.hello","ascAppId":"123456","appleTeamId":"ABCDEFGHIJ",
-        "projectId":"11111111-1111-4111-8111-111111111111","slug":"hello",
-        "profileUUID":"22222222-2222-4222-8222-222222222222","certificateSHA256":"a".repeat(64),
-    });
+    let destination = ios_destination("com.exact.hello");
     fs::write(dir.path().join("destination.json"), destination.to_string()).unwrap();
     let run = |flags: &str| -> serde_json::Value {
         let output = Command::new(exact_bin())
@@ -1313,22 +1225,47 @@ fn seeded_catalogue_and_stamper_agree_on_every_template_row() {
 #[path = "build_ios/data_actor.rs"]
 mod data_actor;
 
-#[test]
-fn frame_health_selects_a_standalone_link_only_for_core() {
-    let app = TempDir::new().unwrap();
-    let dir = app.path();
+fn frame_health_app(dir: &Path, mode: &str) {
     fs::write(
         dir.join("app.contract"),
         "component App:\n  view:\n    text \"Hello\"\n",
     )
     .unwrap();
+    let manifest = serde_json::json!({
+        "app": {"id": "org.example.health", "name": "Health"},
+        "host": {"ios": {"minimumOS": "18.0"}},
+        "frame_health": {"mode": mode}
+    });
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_frame_health_requires_a_mac_for_the_build_only() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    frame_health_app(dir, "core");
+    let build = mobile(dir, "build ios --profile Direct", false);
+    assert_eq!(build["findings"][0]["id"], "build.host-unavailable");
+    let plan = mobile(dir, "build ios --profile Direct --plan", false);
+    assert_eq!(plan["exit_code"], 0, "{plan}");
+    assert_eq!(plan["result"]["state"], "blocked");
+    assert_eq!(
+        plan["result"]["blockers"][0],
+        build["findings"][0]["message"]
+    );
+
+    fs::write(dir.join("app.contract"), "component").unwrap();
+    let invalid = mobile(dir, "build ios --plan", false);
+    assert_eq!(invalid["exit_code"], 1, "{invalid}");
+}
+
+#[test]
+fn frame_health_selects_a_standalone_link_only_for_core() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
     for mode in ["core", "off"] {
-        let manifest = serde_json::json!({
-            "app": {"id": "org.example.health", "name": "Health"},
-            "host": {"ios": {"minimumOS": "18.0"}},
-            "frame_health": {"mode": mode}
-        });
-        fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+        frame_health_app(dir, mode);
         let build = exact_cli::run(
             &["build", "ios", "--plan", "--sdk", "simulator"].map(String::from),
             dir,
@@ -1337,6 +1274,12 @@ fn frame_health_selects_a_standalone_link_only_for_core() {
         assert_eq!(build.result["stampable"], mode == "off");
         if mode == "core" {
             assert_eq!(build.result["build_mode"], "local-xcode");
+            let dmg = mobile(dir, "build ios --sdk simulator --dmg", false);
+            assert_eq!(dmg["exit_code"], 1, "{dmg}");
+            assert_eq!(
+                dmg["findings"][0]["fixes"][0]["action"]["argv"],
+                dmg["receipt"]["argv"]
+            );
             for command in [
                 "check --strict",
                 "check ios --host-pack pack",

@@ -153,6 +153,14 @@ pub fn check_plan_target(
     check_target(plan, target, map.map(|m| m.parts().1), input)
 }
 
+pub(crate) fn list_selection_refusal(target: &str, span: Span) -> CompileError {
+    contract_lower::LowerError {
+        id: "lower-attr-tag",
+        message: format!("List `bind` is unavailable on `{target}`. Remove `bind`, keep selected IDs in app state and use a button to toggle each row."),
+        span,
+    }.into()
+}
+
 pub(crate) fn can_read_split(target: &str) -> bool {
     matches!(target, "ios" | "macos" | "linux" | "windows")
 }
@@ -182,6 +190,9 @@ fn check_target_with(
     input: &Path,
     declaration: impl Fn(&str, &str) -> Option<Value>,
 ) -> Result<(), Vec<CompileError>> {
+    if target != "macos" && exact_core_plan::lists::uses_selection(plan) {
+        return Err(vec![list_selection_refusal(target, Span::default())]);
+    }
     let mut seen = BTreeSet::new();
     let mut reported = BTreeSet::new();
     let mut errors = Vec::new();
@@ -303,6 +314,8 @@ struct SavedAdmission<T> {
     packages: T,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     declarations: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text_template: Option<String>,
 }
 
 /// The build-only package record for a saved plan.
@@ -318,11 +331,16 @@ pub fn saved_package_admission(
     map: &SourceMap,
     declarations: Option<String>,
 ) -> String {
-    encode_admission(bytes, map.parts().1, "app", None, declarations)
+    encode_admission(bytes, map.parts().1, "app", None, declarations, None)
 }
 
-pub(crate) fn saved_entry_admission(plan: &Plan, sources: &Sources, role: &str) -> String {
-    encode_admission(&plan.encode(), sources, role, Some(plan), None)
+pub(crate) fn saved_entry_admission(
+    plan: &Plan,
+    sources: &Sources,
+    role: &str,
+    template: Option<String>,
+) -> String {
+    encode_admission(&plan.encode(), sources, role, Some(plan), None, template)
 }
 
 /// A saved action keeps a built-in command's opcode even when it has no module row.
@@ -346,6 +364,7 @@ fn encode_admission(
     role: &str,
     entry: Option<&Plan>,
     declarations: Option<String>,
+    text_template: Option<String>,
 ) -> String {
     let mut packages = sources.package_admission.clone();
     if let Some(plan) = entry {
@@ -390,6 +409,7 @@ fn encode_admission(
         linked_locals: sources.linked_locals.clone(),
         packages,
         declarations,
+        text_template,
     })
     .expect("package admission is serializable")
 }

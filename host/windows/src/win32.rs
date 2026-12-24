@@ -531,10 +531,12 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let worker = thread::Builder::new()
         .stack_size(8 << 20)
         .spawn(move || {
+            // A panic ends this thread, and the app it owns with it.
+            let app = std::panic::AssertUnwindSafe(app);
             let result = std::panic::catch_unwind(move || {
                 engine(
                     handle,
-                    app,
+                    { app }.0,
                     size,
                     dpi,
                     targets,
@@ -585,6 +587,20 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     drop(port);
     worker.join().map_err(|_| "worker failed")??;
     status
+}
+
+/// Windows can end the process once WM_ENDSESSION returns, and waits about five
+/// seconds for that. Let the engine finish what the app saves first.
+#[cfg(feature = "storage")]
+unsafe fn finish(hwnd: HWND) {
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    let mut msg = MSG::default();
+    while std::time::Instant::now() < limit {
+        if PeekMessageW(&mut msg, hwnd, STOPPED, STOPPED, PM_REMOVE) != 0 {
+            return PostQuitMessage(0);
+        }
+        thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 unsafe extern "system" fn procedure(
@@ -808,7 +824,11 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         WM_QUERYENDSESSION => return 1,
         #[cfg(feature = "before-unload")]
         WM_ENDSESSION if wparam != 0 && (*sender).guard.is_some() => PostQuitMessage(0),
-        WM_ENDSESSION if wparam != 0 => post(Input::Close),
+        WM_ENDSESSION if wparam != 0 => {
+            post(Input::Close);
+            #[cfg(feature = "storage")]
+            finish(hwnd);
+        }
         STOPPED => PostQuitMessage(0),
         WM_NCDESTROY => {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
@@ -824,12 +844,16 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         }
         WM_SIZE if wparam == SIZE_MINIMIZED as usize => post(Input::Size(0, 0)),
         #[cfg(feature = "appearance")]
-        appearance::RESCALE => match client_size(hwnd) {
-            // A minimized window is measured when it returns.
-            Ok((0, _) | (_, 0)) => (),
-            Ok(size) => post(Input::Resize(size, targets.look.dpi(hwnd))),
-            Err(_) => PostQuitMessage(1),
-        },
+        appearance::RESCALE => {
+            #[cfg(feature = "forms")]
+            forms::renew(&targets);
+            match client_size(hwnd) {
+                // A minimized window is measured when it returns.
+                Ok((0, _) | (_, 0)) => (),
+                Ok(size) => post(Input::Resize(size, targets.look.dpi(hwnd))),
+                Err(_) => PostQuitMessage(1),
+            }
+        }
         WM_SIZE | WM_DPICHANGED => {
             if message == WM_DPICHANGED && position(hwnd, *(lparam as *const RECT), 0).is_err() {
                 PostQuitMessage(1);

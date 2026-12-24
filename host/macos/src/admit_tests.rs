@@ -1,6 +1,26 @@
 use crate::admit::*;
 
 #[test]
+fn macos_refuses_a_dblclick_position_after_bound_arguments() {
+    let src = r#"component App:
+  state x = 0
+  action zoom(n: number, e: TapEvent):
+    x = n + e.offsetX
+  view:
+    box gesture="tap(taps=2)" dblclick=zoom(1)
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let check = |s: &str| admit_plan(&contract::compile(s).unwrap(), dir.path(), false);
+    let photos = include_str!("../../../contract/tests/fixtures/tap-positions.contract");
+    for source in [src, photos] {
+        let errors = check(source).unwrap_err();
+        assert!(errors.iter().any(|e| e.message.contains("dblclick")
+            && e.guidance.as_deref().is_some_and(|g| g.contains("press"))));
+    }
+    check(&src.replace(", e: TapEvent", "").replace(" + e.offsetX", "")).unwrap();
+}
+
+#[test]
 fn macos_presents_refresh_with_and_without_other_native_hints() {
     let source = r#"component App
   state count = 0

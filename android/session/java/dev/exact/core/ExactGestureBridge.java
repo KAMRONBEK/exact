@@ -70,6 +70,10 @@ public final class ExactGestureBridge implements AutoCloseable {
         return ExactJni.gestureScrollArbitration(handle, gestureId, scrollerAxes);
     }
 
+    /**
+     * Pass node IDs on down. On up pass one triple per target (ID and the raw double
+     * bits of its local x and y), or an empty array if the sample is already local.
+     */
     public int stepPointer(
             int pointerId,
             int phase,

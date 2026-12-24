@@ -23,10 +23,10 @@ const HARNESS_SWIFT: &str = r#"
 import Foundation
 import UIKit
 
-struct ExactOriginStatus: Equatable { let raw: Int32 }
-let ExactOriginWaiting = ExactOriginStatus(raw: 0)
-let ExactOriginReady = ExactOriginStatus(raw: 1)
-let ExactOriginRefused = ExactOriginStatus(raw: 2)
+struct ExactOriginProgress: Equatable { let raw: Int32 }
+let ExactOriginWaiting = ExactOriginProgress(raw: 0)
+let ExactOriginReady = ExactOriginProgress(raw: 1)
+let ExactOriginRefused = ExactOriginProgress(raw: 2)
 
 struct ExactOriginRetry: Equatable { let raw: Int32 }
 let ExactOriginNever = ExactOriginRetry(raw: 0)
@@ -45,7 +45,7 @@ final class StubState {
   var resizeShouldSucceed = true
   var openedURLs: [String] = []
   var witnesses: [String] = []
-  var nextStatus: ExactOriginStatus = ExactOriginWaiting
+  var nextStatus: ExactOriginProgress = ExactOriginWaiting
   var nextSession: UnsafeMutableRawPointer?
   var savedSignal: ((UnsafeMutableRawPointer?, Int) -> Void)?
   var savedContext: UnsafeMutableRawPointer?
@@ -128,7 +128,7 @@ func exact_origin_begin(
 @MainActor
 func exact_origin_pump(
   _ start: OpaquePointer, _ sessionOut: UnsafeMutablePointer<UnsafeMutableRawPointer?>
-) -> ExactOriginStatus {
+) -> ExactOriginProgress {
   stub.pumpCalls += 1
   if stub.nextStatus == ExactOriginReady {
     sessionOut.pointee = stub.nextSession

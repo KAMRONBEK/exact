@@ -39,9 +39,21 @@ pub fn binding_declarations(
     uses
 }
 
+pub(crate) fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "ios" | "web")).then(|| contract_lower::LowerError {
+        id: "lower-reorder-collection",
+        message: format!("`{target}` cannot reorder a grouped section. Remove `reorderdrop` and `reorderFor` or target iOS or web."),
+        span,
+    }.into())
+}
+
 impl SourceMap {
     /// Name each authored construct that `target` cannot run.
-    pub(crate) fn check_host_support(&self, target: &str) -> Result<(), Vec<CompileError>> {
+    pub(crate) fn check_host_support(
+        &self,
+        target: &str,
+        plan: &Plan,
+    ) -> Result<(), Vec<CompileError>> {
         let sites = self.unpruned().map_or(&self.sites, |(_, map)| &map.sites);
         let mut errors = Vec::new();
         let refusal = |id, span, message| {
@@ -55,6 +67,9 @@ impl SourceMap {
                 Plan::SPLIT_REMEDY.into(),
             ));
         }
+        if let Some(span) = sites.list_selection.filter(|_| target != "macos") {
+            errors.push(crate::module_targets::list_selection_refusal(target, span));
+        }
         if let Some(span) = sites.textarea_dismissal.filter(|_| target != "ios") {
             errors.push(refusal(
                 "lower-attr-tag", span,
@@ -62,9 +77,7 @@ impl SourceMap {
             ));
         }
         if target == "web" {
-            return errors
-                .pop()
-                .map_or(Ok(()), |error| Err(vec![self.sources.resolve(error)]));
+            return self.resolve_refusals(errors);
         }
         if matches!(target, "ios" | "macos") && !sites.share_paths.is_empty() {
             let message = format!(
@@ -131,12 +144,69 @@ impl SourceMap {
                 format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web or macOS."),
             ));
         }
+        if let Some(span) = sites.section_reorder {
+            errors.extend(section_reorder_error(target, span));
+        }
         if let Some(span) = sites.interest.filter(|_| target != "macos") {
             errors.push(refusal(
                 "lower-attr-tag", span,
                 format!("`interestfor` needs hover and keyboard tooltip presentation on `{target}`. Use `aria-describedby` for help text or an explicit `showPopover` on hosts with popovers."),
             ));
         }
+        use exact_plan::EventKind::{Focusin, Focusout, Press};
+        if target != "macos"
+            && plan
+                .handlers
+                .iter()
+                .any(|h| matches!(h.event, Focusin | Focusout))
+        {
+            let mut cache = Default::default();
+            let mounts = exact_core_plan::Mounts::<{ u32::MAX }>::new(plan, &mut cache);
+            let mut owners = BTreeSet::new();
+            let mut forms = BTreeSet::new();
+            for (index, node) in plan.nodes.iter().enumerate() {
+                // A form can observe its fields even when it also has a submit button.
+                if node.node_type == NodeType::TextInput as u8 {
+                    forms.extend(mounts.ancestors(&node));
+                    continue;
+                }
+                if !(matches!(
+                    NodeType::from_wire(node.node_type),
+                    Some(NodeType::Control | NodeType::Pressable)
+                ) || exact_core_plan::binds_focus_or_link(plan, &node)
+                    || node.handlers.iter().any(|h| plan.handler(h).event == Press))
+                {
+                    continue;
+                }
+                // A shared child can bubble to each call site, including slot fills.
+                owners.insert(NodesId(index as u32));
+                owners.extend(mounts.ancestors(&node));
+            }
+            for &owner in owners.difference(&forms) {
+                for id in plan.node(owner).handlers.iter() {
+                    let event = plan.handler(id).event;
+                    let name = match event {
+                        Focusin => "focusin",
+                        Focusout => "focusout",
+                        _ => continue,
+                    };
+                    let index = owner.0 as usize;
+                    if let Some(span) = self
+                        .handler_source(index, event)
+                        .map(|(_, s)| s)
+                        .or_else(|| self.node(index).map(|(_, (s, _))| s))
+                    {
+                        errors.push(refusal("lower-attr-tag", span, format!(
+                                "`{target}` cannot deliver `{name}` from a non-field control. Select the pane explicitly with `press` or target macOS or web."
+                            )));
+                    }
+                }
+            }
+        }
+        self.resolve_refusals(errors)
+    }
+
+    fn resolve_refusals(&self, errors: Vec<CompileError>) -> Result<(), Vec<CompileError>> {
         if errors.is_empty() {
             Ok(())
         } else {

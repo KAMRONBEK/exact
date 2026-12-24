@@ -92,7 +92,7 @@ pub(crate) fn live(plan: &Plan, snapshot: bool) -> bool {
         && (independent_live(plan)
             || crate::window_mode::enabled(plan)
             || extended_events(plan) && !active::form(plan)
-            || active::refuses_action(plan))
+            || active::needs_turns(plan))
 }
 fn extended_events(plan: &Plan) -> bool {
     crate::active::events::extended_events(
@@ -119,7 +119,7 @@ fn independent_turns(plan: &Plan) -> bool {
         || crate::projection::nodes::controlled(plan)
             && (!plan.resources.is_empty()
                 || (!plan.handlers.is_empty() || !plan.timers.is_empty())
-                    && !crate::active::admits_text_plan(plan))
+                    && !crate::control::admits_text_plan(plan))
         || crate::commands::enabled(plan)
         || plan
             .view_handlers()
@@ -161,7 +161,7 @@ fn transactional_fact(plan: &Plan) -> bool {
     // Components, mutations and page requests need turns without scanning command roots.
     independent_turns(plan)
         || crate::height_drag::releases(plan)
-        || plan.facts.local_style_turn()
+        || plan.facts.local_turn()
         || crate::window_mode::enabled(plan)
         || extended_events(plan)
         // A live page without turns gets the resource script, which has no writer for a control.
@@ -184,7 +184,7 @@ fn transactional_fact(plan: &Plan) -> bool {
             use exact_plan::EventKind::{Navigate, Reachend};
             matches!(h.event, Reachend | Navigate)
         })
-        || active::refuses_action(plan)
+        || active::needs_turns(plan)
 }
 pub(crate) use crate::mutation::guarded;
 #[path = "sources.rs"]
@@ -199,9 +199,14 @@ pub(crate) fn row_key(key: &exact_plan::Value) -> String {
     }
 }
 
-/// The standalone resource patcher finds published elements by key on its first render.
+/// The patcher of a page without a session finds published elements by key on its first render.
 pub(crate) fn adopts_by_key(plan: &Plan, development: bool) -> bool {
-    !(development || crate::routes::enabled(plan) || transactional(plan))
+    let session = if crate::routes::enabled(plan) {
+        crate::routes::stateful(plan)
+    } else {
+        transactional(plan)
+    };
+    !(development || session)
 }
 
 /// The patcher matches siblings by key. Only an intervening element gives a list its own scope.
@@ -898,14 +903,14 @@ impl<'a> NodeContext<'a> {
         }
         let mut handlers = Vec::new();
         let mut mounted_action = None;
-        let node_site = exact_plan::NodesId(id as u32);
+        let window = crate::list_window::pitch(plan, node_id);
         for id in node.handlers.iter() {
             use exact_plan::EventKind;
             let h = plan.handler(id);
             if plan.facts.cold_region.is_some() && h.event == EventKind::Navigate {
                 continue;
             }
-            if tag == "a" && crate::snapshot::navigation(plan, node_site, true) {
+            if tag == "a" && crate::snapshot::navigation(plan, node_id, true) {
                 let key = format!("handler {}", id.0);
                 if !census.drops(&key) {
                     census.record(key, "markup");
@@ -913,21 +918,23 @@ impl<'a> NodeContext<'a> {
                 census.emitted_handlers += 1;
                 continue;
             }
+            if plan.takes_tap_position(&h) {
+                attrs.push("'data-exact-tap':''".into());
+            }
             let site = format!("handler:{}", id.0);
-            let gesture = matches!(h.event, EventKind::Press | EventKind::Submit)
-                && !crate::control::gesture_values::slots(plan).is_empty();
             let mut action_scope = scope.clone();
-            action_scope.gesture = gesture;
+            action_scope.gesture = matches!(h.event, EventKind::Press | EventKind::Submit)
+                && !crate::control::gesture_values::slots(plan).is_empty();
             let (mut body, captures_row) =
                 if let Some((_def_id, action_idx)) = plan.component_action_prop(h.action) {
                     let count = plan.action(h.action).params.len;
                     let pass = comma((0..count).map(|i| format!("p{i}")));
                     (format!("$f[{action_idx}]({pass});"), false)
                 } else {
-                    crate::commands::handler_body(plan, census, &action_scope, &h, node_site, &site)
+                    crate::commands::handler_body(plan, census, &action_scope, &h, node_id, &site)
                 };
             let in_window = match h.event {
-                EventKind::Reachstart => crate::list_window::pitch(plan, node_site).is_some(),
+                EventKind::Reachstart => window.is_some(),
                 EventKind::Intersect => crate::list_window::owns_intersection(plan, &node),
                 _ => false,
             };
@@ -946,9 +953,11 @@ impl<'a> NodeContext<'a> {
                     event.carried = crate::active::events::Carried::ImageError;
                     event
                 }
+                Ok(event) if node.node_type == NodeType::Video as u8 => {
+                    census.media.recorded.player_event(event)
+                }
                 Ok(event) if node.node_type == NodeType::Control as u8 => {
-                    let kind = props::literal(plan, node_site.0 as usize, PropId::Type)
-                        .unwrap_or_default();
+                    let kind = props::literal(plan, node_site, PropId::Type).unwrap_or_default();
                     crate::active::events::on_control(event, &kind)
                 }
                 Ok(event) => event,
@@ -976,8 +985,7 @@ impl<'a> NodeContext<'a> {
                 let values = crate::active::events::arguments(
                     event,
                     count,
-                    event.carried == crate::active::events::Carried::Scroll
-                        && crate::list_window::pitch(plan, node_site).is_some(),
+                    event.carried == crate::active::events::Carried::Scroll && window.is_some(),
                 )?;
                 let prefix = values
                     .iter()
@@ -1053,8 +1061,7 @@ impl<'a> NodeContext<'a> {
                 props::has_prop(plan, id, PropId::AccessibilityRole),
             ));
         }
-        let shell = !outlet.is_empty() && navigation_shell(plan, NodesId(id as u32));
-        let window = crate::list_window::pitch(plan, node_id);
+        let shell = !outlet.is_empty() && navigation_shell(plan, node_id);
         if let Some(window) = window {
             census.list_windows.include(window);
             if !props::has_prop(plan, id, PropId::AccessibilityRole) {
@@ -1424,6 +1431,11 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         template.after("let node=old.get(row.key);", "const fresh=!node;")?;
         template.patch(ROW_PLACEMENT, FOCUSED_PLACEMENT)?;
     }
+    if census.fragment.is_some() && crate::tint::enabled(plan) {
+        js.push_str(crate::bindings::MODE_SHEET);
+        crate::bindings::skip_sheet(&mut template)?;
+        template.before("node.remove();", "if(node!==modeSheet)")?;
+    }
     let template = request_mount(&template, plan)?;
     let runtime = crate::bindings::data_resource_patch(plan, &template)?;
     let template = crate::head::simple_patch(plan, &runtime, census)?;
@@ -1454,9 +1466,9 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         plan.multiple_handlers(),
         &runtime,
         "node.onclick=row.press||null;",
+        page.cold.sent(),
     )?;
     crate::projection::nodes::specialize(plan, page, &mut runtime)?;
-    let runtime = runtime.as_str();
     if plan
         .nodes
         .iter()
@@ -1467,7 +1479,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
             "node._press=row.press;node._door=e=>r.contains(node)?(node._press(e),'Accepted'):'Dropped';node.onclick=row.press?node._door:null;",
         ));
     } else {
-        js.push_str(runtime);
+        js.push_str(&runtime);
     }
     if page.cold.actions() {
         js.push_str(choose(turned, "drain(verdict!=='Accepted');", "drain();"));

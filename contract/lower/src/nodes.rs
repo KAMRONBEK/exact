@@ -355,10 +355,11 @@ impl Lowerer<'_> {
         let mut sections = None;
         let (expanded, children) = match grouped {
             Some(list) => {
+                let reorder = self.reorder_sections(expanded, children, scope)?;
                 listed = grouped::list_rows(list.style, *span, cover, expanded);
                 sections = Some(grouped::sections(
                     list,
-                    children,
+                    reorder.as_deref().unwrap_or(children),
                     grouped::ClassRows {
                         rows: &|a| self.class_rows(a),
                         without_inherited: &|a| self.without_inherited(a),

@@ -170,8 +170,6 @@ pub struct Session {
     transport: QueueTransport,
     #[cfg(all(target_os = "android", feature = "clipboard-writer"))]
     clipboard: clipboard::Writes,
-    #[cfg(exact_android_open_url)]
-    open_urls: (u64, Vec<String>),
     pub(crate) snapshot: Snapshot,
     pub(crate) roots: Vec<u32>,
     pub(crate) cover_roots: BTreeSet<u32>,
@@ -258,6 +256,7 @@ pub struct Session {
 /// Optional inputs owned or borrowed by one attempt to open a session.
 #[derive(Default)]
 pub struct BootInputs<'a> {
+    pub dark: bool,
     #[cfg(exact_material_type)]
     pub material: Option<exact_core::style_ir::BodyFont>,
     pub kept: Option<&'a [u8]>,
@@ -267,6 +266,9 @@ pub struct BootInputs<'a> {
     #[cfg(any(exact_wall_clock, not(exact_core_product)))]
     pub wall_clock: Option<WallClockSample>,
 }
+
+const VIEWPORT_SCHEME: bool = cfg!(any(exact_viewport_scheme, not(exact_core_product)));
+const DARK: u32 = 1 << 4;
 
 impl Session {
     #[inline]
@@ -366,58 +368,60 @@ impl Session {
             Box::new(CachedMeasure::new(measure)),
             viewport,
         )?;
-        Self::finish_boot(engine, viewport, insets, inputs)
+        Self::open_window(engine, viewport, insets, inputs, "/", None)
     }
 
-    pub(crate) fn finish_boot(
-        mut engine: core_engine::CoreEngine,
+    fn open_window(
+        mut engine: ActiveEngine,
         viewport: Viewport,
         insets: SafeAreaInsets,
         inputs: BootInputs<'_>,
+        url: &str,
+        saved_nav: Option<&[u8]>,
     ) -> Result<Self, String> {
-        let BootInputs { kept, ibc, .. } = inputs;
         #[cfg(any(exact_wall_clock, not(exact_core_product)))]
         let wall_clock = wall_clock::launch_facts(&mut engine, inputs.wall_clock);
         #[cfg(exact_material_type)]
         engine.stage_window_font(inputs.material);
+        let dark = inputs.dark;
+        let preferences = if VIEWPORT_SCHEME && dark { DARK } else { 0 };
         #[cfg(any(test, exact_reduced_motion))]
-        engine.resize_preferences(inputs.reduced_motion.into());
+        let preferences = preferences | u32::from(inputs.reduced_motion);
+        if preferences != 0
+            && !matches!(
+                engine.resize_preferences(preferences),
+                Verdict::Accepted | Verdict::Idle
+            )
+        {
+            return Err("the window refused its initial preferences".into());
+        }
         #[cfg(feature = "ibex-carrier")]
-        let carrier = core_engine::open_ibc_carrier(&engine, ibc)?;
+        let carrier = core_engine::open_ibc_carrier(&engine, inputs.ibc)?;
         #[cfg(not(feature = "ibex-carrier"))]
-        core_engine::refuse_unlinked_ibc(&engine, ibc)?;
+        core_engine::refuse_unlinked_ibc(&engine, inputs.ibc)?;
         #[cfg(exact_native)]
         if insets != SafeAreaInsets::default() {
             let _ = engine.resize_with_insets(viewport, insets);
         }
         #[cfg(not(exact_native))]
         let _ = (viewport, insets);
-        match kept.filter(|b| !b.is_empty()) {
-            Some(bytes) => engine
-                .open_kept("/", bytes)
-                .map_err(|error| format!("open_kept /: {error:?}"))?,
-            None => engine
-                .open("/")
-                .map_err(|error| format!("open /: {error:?}"))?,
-        };
-        let mut out = Self::from_engine(
-            engine,
-            #[cfg(any(exact_wall_clock, not(exact_core_product)))]
-            wall_clock,
-        );
-        #[cfg(feature = "ibex-carrier")]
-        {
-            out.ibex = carrier;
+        match inputs.kept.filter(|b| !b.is_empty()) {
+            Some(bytes) => engine.open_kept(url, bytes),
+            None => engine.open(url),
         }
-        out.pump_loader(0);
-        Ok(out)
-    }
-
-    pub(crate) fn from_engine(
-        #[allow(unused_mut)] mut engine: core_engine::CoreEngine,
-        #[cfg(any(exact_wall_clock, not(exact_core_product)))]
-        wall_clock: exact_core_plan::host_facts::HostFacts,
-    ) -> Self {
+        .map_err(|r| {
+            #[cfg(exact_android_diagnostics)]
+            log_warning(style_warning("launch", &r.detail));
+            format!(
+                "the window refused to open {}: {:?} ({})",
+                window::url_named(url),
+                r.reason,
+                r.fix
+            )
+        })?;
+        if let Some(bytes) = saved_nav.filter(|b| !b.is_empty()) {
+            let _ = engine.restore_nav_snapshot(bytes);
+        }
         #[cfg(exact_native)]
         let shown_identity = exact_engine_api::ShownInputs::shown_identity(&mut engine);
         #[cfg(all(exact_native, exact_dialogs))]
@@ -443,7 +447,7 @@ impl Session {
                 && b.id == exact_core_plan::vocab::PropId::TestId as u16
                 && exact_core_plan::direct(&plan.code_at(b.expr), exact_plan::Opcode::Str).is_none()
         });
-        Self {
+        let mut session = Self {
             engine,
             #[cfg(exact_native)]
             shown_identity,
@@ -451,8 +455,6 @@ impl Session {
             transport: QueueTransport::new(),
             #[cfg(all(target_os = "android", feature = "clipboard-writer"))]
             clipboard: Default::default(),
-            #[cfg(exact_android_open_url)]
-            open_urls: Default::default(),
             snapshot: Snapshot::default(),
             roots: Vec::new(),
             cover_roots: BTreeSet::new(),
@@ -475,9 +477,9 @@ impl Session {
             dynamic_test_ids,
             test_ids: HashMap::new(),
             delta_buf: Vec::with_capacity(16 * 1024),
-            dark: false,
+            dark,
             #[cfg(any(exact_app_scheme, not(exact_core_product)))]
-            app_scheme: Default::default(),
+            app_scheme: app_scheme::AppScheme::new(dark),
             pending_theme_refresh: false,
             flight: FlightState::Idle,
             next_flight_seq: 0,
@@ -507,7 +509,7 @@ impl Session {
             #[cfg(exact_vectors)]
             live_vectors: BTreeSet::new(),
             #[cfg(feature = "ibex-carrier")]
-            ibex: None,
+            ibex: carrier,
             #[cfg(exact_local_calls)]
             local_calls: Default::default(),
             #[cfg(all(exact_native, exact_transforms))]
@@ -539,7 +541,9 @@ impl Session {
             seed_force_full_delta: false,
             seed_eager_ack: false,
             seed_skip_encoder_reset_on_refuse: false,
-        }
+        };
+        session.pump_loader(0);
+        Ok(session)
     }
 
     pub fn last_error(&self) -> &str {
@@ -555,22 +559,64 @@ impl Session {
     }
 
     /// Update the system's colour scheme (`true` = dark, `false` = light).
-    /// Returns `true` when the scheme the app draws in changed.
+    /// Returns `true` if it changed and the app accepted it.
     pub fn set_dark(&mut self, dark: bool) -> bool {
+        self.set_dark_at(dark, 0)
+    }
+
+    fn set_dark_at(&mut self, dark: bool, now_ms: u64) -> bool {
         #[cfg(test)]
         if self.seed_ignore_dark {
             return false;
         }
         #[cfg(any(exact_app_scheme, not(exact_core_product)))]
-        let dark = self.choose_dark(dark);
-        if self.dark == dark {
+        let current = self.app_scheme.system_dark;
+        #[cfg(not(any(exact_app_scheme, not(exact_core_product))))]
+        let current = self.dark;
+        if current == dark {
             return false;
         }
+        if VIEWPORT_SCHEME {
+            let current = self.engine.viewport_sample().preferences;
+            let next = (current & !DARK) | if dark { DARK } else { 0 };
+            if !self.update_preferences(next, "colour scheme", now_ms) {
+                return false;
+            }
+        }
+        #[cfg(any(exact_app_scheme, not(exact_core_product)))]
+        {
+            self.app_scheme.system_dark = dark;
+            self.follow_app_scheme();
+        }
+        #[cfg(not(any(exact_app_scheme, not(exact_core_product))))]
+        self.draw_in(dark);
+        true
+    }
+
+    fn draw_in(&mut self, dark: bool) {
         self.dark = dark;
         if !self.roots.is_empty() {
             self.pending_theme_refresh = true;
         }
-        true
+    }
+
+    fn update_preferences(&mut self, next: u32, name: &str, now_ms: u64) -> bool {
+        match self.engine.resize_preferences(next) {
+            Verdict::Accepted | Verdict::Idle => {
+                // A preference can change requests or timers without changing the scene.
+                self.pump_loader(now_ms);
+                true
+            }
+            verdict => {
+                let why = self
+                    .engine
+                    .resize_refusal()
+                    .map(|r| r.detail)
+                    .unwrap_or_default();
+                self.error = format!("{name} refused: {verdict:?} {why}");
+                false
+            }
+        }
     }
 
     pub(crate) fn pump_loader(&mut self, now_ms: u64) {
@@ -758,6 +804,10 @@ impl Session {
         }
         #[cfg(exact_native)]
         {
+            #[cfg(exact_select_control)]
+            if let Some(choices) = exact_core_engine::forms::Choices::read(&self.snapshot, node) {
+                return self.choose(node, choices, &value, now_ms);
+            }
             let input = exact_engine_api::ShownInput::text(node, value, secure_at_capture);
             self.run_displayed(revision, generation, input, now_ms, false)
         }
@@ -771,6 +821,27 @@ impl Session {
             self.pump_loader(now_ms);
             matches!(v, Verdict::Accepted | Verdict::Idle | Verdict::Dropped)
         }
+    }
+
+    /// Choose the option that the menu showed as `title NUL value`, if it is still offered.
+    #[cfg(all(exact_native, exact_select_control))]
+    fn choose(
+        &mut self,
+        node: u32,
+        choices: exact_core_engine::forms::Choices,
+        shown: &str,
+        now_ms: u64,
+    ) -> bool {
+        let same = |c: &&exact_core_engine::forms::Choice| {
+            c.enabled && shown.split_once('\0') == Some((c.title.as_str(), c.value.as_str()))
+        };
+        let Some(choice) = choices.options.iter().find(same) else {
+            return false;
+        };
+        self.drain_engine();
+        let chosen = self.engine_mut().choose(node, choice) == Ok(true);
+        self.pump_loader(now_ms);
+        chosen
     }
 
     /// Post and run a field submit (`Event::Submit`) against a displayed submittable field
@@ -832,14 +903,21 @@ impl Session {
             };
             // A source can change in place without renewing the node generation.
             // Other captured inputs may legitimately refer to an older revision.
-            #[cfg(exact_canvas_images)]
-            if matches!(kind, NativeEvent::ImageError | NativeEvent::Load)
-                && (revision != self.snapshot.header.revision || self.has_pending_revision())
+            #[cfg(not(all(
+                exact_canvas_images,
+                any(exact_android_image_events, not(exact_core_product))
+            )))]
+            let image = false;
+            #[cfg(all(
+                exact_canvas_images,
+                any(exact_android_image_events, not(exact_core_product))
+            ))]
+            let image = matches!(kind, NativeEvent::ImageError | NativeEvent::Load)
                 && self
                     .snapshot
                     .item(node)
-                    .is_some_and(|item| item.node.kind == exact_scene::Kind::Image as u32)
-            {
+                    .is_some_and(|item| item.node.kind == exact_scene::Kind::Image as u32);
+            if image && (revision != self.snapshot.header.revision || self.has_pending_revision()) {
                 return false;
             }
             #[cfg(all(
@@ -876,11 +954,17 @@ impl Session {
                 request: 0,
                 value,
             };
-            #[cfg(all(exact_android_canvas, any(exact_canvas_pans, not(exact_core_product))))]
-            if matches!(
-                kind,
-                NativeEvent::Pan | NativeEvent::PanRelease | NativeEvent::PanCancel
-            ) {
+            #[cfg(all(
+                exact_android_canvas,
+                any(exact_canvas_pans, exact_android_image_events, not(exact_core_product))
+            ))]
+            if image
+                || (cfg!(any(exact_canvas_pans, not(exact_core_product)))
+                    && matches!(
+                        kind,
+                        NativeEvent::Pan | NativeEvent::PanRelease | NativeEvent::PanCancel
+                    ))
+            {
                 let posted = exact_engine_api::ShownInputs::post_shown(
                     &mut self.engine,
                     self.shown_identity,
@@ -888,12 +972,14 @@ impl Session {
                     generation,
                     ev,
                 );
-                // Earlier timer work may refuse a turn while the pan itself was accepted.
+                // Earlier timer work may refuse a turn while the callback itself was accepted.
                 let accepted = posted == Verdict::Queued
                     && self.drain_engine() != Verdict::Idle
                     && self.engine.last_dispatch_verdict() == Verdict::Accepted;
-                #[cfg(exact_dialogs)]
-                self.engine.set_pan_shows(&[]);
+                #[cfg(all(exact_dialogs, any(exact_canvas_pans, not(exact_core_product))))]
+                if !image {
+                    self.engine.set_pan_shows(&[]);
+                }
                 if posted == Verdict::Queued {
                     self.pump_loader(now_ms);
                 }

@@ -163,14 +163,15 @@ pub(crate) fn sample(plan: &Plan) -> String {
         fields.contains("formatLocale") || fields.contains("timeZone"),
         "const format=Intl.DateTimeFormat().resolvedOptions();",
     );
-    let locale = if crate::texts::clock_slot(plan).is_some() {
-        "$textsReady"
-    } else if fields.contains("resolvedLocale") && !plan.locales.is_empty() {
-        js.push_str(&crate::texts::lookup(plan));
-        "resolved??tags[0]"
-    } else {
-        "navigator.language"
-    };
+    let locale =
+        if crate::texts::clock_slot(plan).is_some() || crate::commands::selected(plan).locale {
+            "$textsReady"
+        } else if fields.contains("resolvedLocale") && !plan.locales.is_empty() {
+            js.push_str(&crate::texts::lookup(plan));
+            "resolved??tags[0]"
+        } else {
+            "navigator.language"
+        };
     let values = fields
         .iter()
         .map(|name| match name.as_str() {

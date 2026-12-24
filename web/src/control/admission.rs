@@ -245,31 +245,6 @@ fn stores_argument(plan: &Plan, handler: &HandlersRow, slot: u32) -> bool {
         })
 }
 
-/// The elements and regions a node sits in, at every depth.
-fn enclosing(
-    plan: &Plan,
-    parent: Option<NodesId>,
-    arm: Option<ArmsId>,
-) -> (BTreeSet<usize>, BTreeSet<usize>) {
-    let (mut nodes, mut regions) = (BTreeSet::new(), BTreeSet::new());
-    let mut pending = vec![(parent, arm)];
-    while let Some((parent, arm)) = pending.pop() {
-        if let Some(id) = parent {
-            if nodes.insert(id.0 as usize) {
-                let node = plan.node(id);
-                pending.push((node.parent, node.arm));
-            }
-        }
-        if let Some(id) = arm {
-            let region = plan.arms[id.0 as usize].region.0 as usize;
-            if regions.insert(region) {
-                pending.push((plan.regions[region].parent, plan.regions[region].arm));
-            }
-        }
-    }
-    (nodes, regions)
-}
-
 /// Every expression a node carries: its attributes, its styles and its drawing arguments.
 fn codes(plan: &Plan, node: &NodesRow) -> Vec<(exact_plan::BindingsRow, Code)> {
     let mut codes: Vec<_> = crate::plan::bindings(plan, node)
@@ -335,8 +310,7 @@ impl<'a> ColdS0<'a> {
             if plan.router == Some(SlotsId(i as u32)) || s.owner.is_some() || s.persist {
                 continue;
             }
-            let ops = active::walk(plan, vec![s.init]);
-            if ops.iter().any(|ins| {
+            if plan.any_instruction(vec![s.init], |ins| {
                 matches!(ins.op, Opcode::LoadSlot | Opcode::LoadDerive)
                     || active::reads_request_state(ins.op)
             }) {
@@ -506,13 +480,12 @@ fn classify(plan: &Plan) -> Admission {
             }
         }
     }
-    let async_elsewhere: Vec<u32> = plan
+    let async_elsewhere: Vec<_> = plan
         .timers
         .iter()
-        .map(|t| t.action.0)
-        .chain(plan.module_events.iter().map(|m| m.action.0))
-        .chain(plan.tools.iter().map(|t| t.action.0))
-        .chain(plan.sequences.iter().filter_map(|s| s.ended).map(|a| a.0))
+        .map(|t| t.action)
+        .chain(plan.external_actions())
+        .map(|a| a.0)
         .collect();
     live.extend(async_elsewhere.iter().copied());
     for (action, row) in plan.actions.iter().enumerate() {
@@ -619,12 +592,16 @@ fn classify(plan: &Plan) -> Admission {
             .find(|(_, code)| changes(*code))
             .map(|(binding, _)| Source::binding(site, &binding))
     };
+    let ancestors = |parent, arm| {
+        let start = crate::mode::dom_parent(plan, parent, arm);
+        crate::mode::ancestry(plan, start).map(|id| id.0 as usize)
+    };
+    let inside_control = |parent, arm| ancestors(parent, arm).any(|id| judged.contains_key(&id));
     for site in sites {
         let node = plan.node(NodesId(site as u32));
-        let (elements, regions) = enclosing(plan, node.parent, node.arm);
         let Some(&slot) = judged.get(&site) else {
             // An option or other child of a control or gesture target.
-            if elements.iter().any(|id| judged.contains_key(id)) {
+            if inside_control(node.parent, node.arm) {
                 if let Some(source) = changed_binding(site) {
                     facts.entry("dependent-children").or_insert(source);
                 }
@@ -646,14 +623,20 @@ fn classify(plan: &Plan) -> Admission {
                     .or_insert(Source::binding(site, &binding));
             }
         }
-        if let Some(region) = regions.into_iter().find(|region| {
-            let region = &plan.regions[*region];
-            changes(region.subject) || changes(region.key)
-        }) {
+        // Report the first affected ancestor in plan order.
+        let regions = plan.arm_path(node.arm).map(|(_, region)| region.0 as usize);
+        if let Some(region) = regions
+            .filter(|&id| {
+                let region = &plan.regions[id];
+                changes(region.subject) || changes(region.key)
+            })
+            .min()
+        {
             facts
                 .entry("dependent-presence")
                 .or_insert(Source::Region(region));
         }
+        let elements: BTreeSet<_> = ancestors(node.parent, node.arm).collect();
         if let Some(source) = elements.into_iter().find_map(changed_binding) {
             facts.entry("dependent-ancestor").or_insert(source);
         }
@@ -662,8 +645,7 @@ fn classify(plan: &Plan) -> Admission {
         if !in_doc(region.parent, region.arm) {
             continue;
         }
-        let (elements, _) = enclosing(plan, region.parent, region.arm);
-        if elements.iter().any(|element| judged.contains_key(element))
+        if inside_control(region.parent, region.arm)
             && (changes(region.subject) || changes(region.key))
         {
             facts

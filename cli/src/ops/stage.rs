@@ -12,9 +12,10 @@ use std::{
 
 /// The program installed beside `exact`, and what it answers to `--protocol`.
 pub(super) fn installed(program: &str) -> (PathBuf, Option<String>) {
-    let path = std::env::current_exe()
-        .map(|exe| exe.with_file_name(program))
-        .unwrap_or_else(|_| program.into());
+    let Ok(exe) = std::env::current_exe() else {
+        return (program.into(), None);
+    };
+    let path = exe.with_file_name(program);
     let output = Command::new(&path).arg("--protocol").output();
     let answer = output
         .ok()

@@ -14,13 +14,13 @@ use crate::paint::{field_value, paint_with, scroll_limit, Control, Effect, Paint
 use crate::remote::{nearest, Direction};
 use exact_core_engine::{Capability, CoreEngine, DataPath, HostInputs, TerminalCompanion};
 pub use exact_core_engine::{ExactApp, TerminalNodeMeta};
-use exact_core_plan::{Links, StyleColumn};
+use exact_core_plan::{Admitted, IntoPlan, Links, StyleColumn};
 use exact_engine_api::{
     Acknowledgement, CallFailureKind, Deadlines, Engine, Event, FailureKind, Reply, ScrollMotion,
     ScrollPosition, Verdict, Viewport,
 };
 use exact_plan::{Plan, Value};
-use exact_scene::{flag, ClipRect, Kind, Snapshot};
+use exact_scene::{flag, text::StyledPlatform, ClipRect, Kind, Snapshot};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -458,7 +458,7 @@ where
         http: H,
         size: (u32, u32),
         links: Links,
-        platform: Box<dyn exact_scene::text::StyledPlatform>,
+        platform: Box<dyn StyledPlatform>,
     ) -> Result<Self, String> {
         let mut host =
             Self::start_measured(plan, (1, url, |_| {}), calls, http, size, links, platform)?;
@@ -698,12 +698,7 @@ where
             self.take()?;
             if quiet && !std::mem::take(&mut self.posted) {
                 if self.unshown.is_none() && !self.awaiting_display {
-                    let open = self.engine.open_modals();
-                    if self.companion.open_modals != open {
-                        self.companion.open_modals = open;
-                        self.project_panes();
-                        self.stale = true;
-                    }
+                    self.show_dialogs();
                 }
                 #[cfg(feature = "dialogs")]
                 {
@@ -966,7 +961,9 @@ where
     pub fn submit(&mut self, node: u32) -> Result<(), String> {
         if self.enabled(node) && !self.inert(node) {
             self.engine.terminal_submit(node)?;
-            self.settle_from(true)?;
+            // Enter sends a form as a press on its button does.
+            let press = cfg!(any(feature = "native-fields", feature = "loopback"));
+            self.settle_from(press)?;
         }
         Ok(())
     }
@@ -1016,7 +1013,10 @@ where
             let (event, args): (_, &[exact_plan::Value]) = match kind {
                 SwipeLeft => (Event::Swipeleft, &[]),
                 SwipeRight => (Event::Swiperight, &[]),
-                DoubleTap => (Event::Dblclick, &[]),
+                DoubleTap { x, y } => (
+                    Event::Dblclick,
+                    &[exact_plan::Value::record(vec![Number(x), Number(y)])],
+                ),
                 TransformRelease {
                     x,
                     y,

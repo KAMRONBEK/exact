@@ -105,6 +105,7 @@ pub(super) fn draw<const HARDWARE: bool>(
     if let Some(text) = title {
         let label = Label {
             id,
+            face: id,
             text,
             rect: Rect::new(x, y, inner, head - GAP),
             width: inner.max(0) as u32,
@@ -113,9 +114,10 @@ pub(super) fn draw<const HARDWARE: bool>(
             button: false,
             white_space: WhiteSpace::Normal,
             break_words: false,
+            runs: &[],
         };
         if !native.title(view, &mut out.frame, label, batch) {
-            lines::<HARDWARE>(scene, &mut out.frame, label, batch);
+            lines::<HARDWARE>(scene, &mut out.frame, label, batch, native);
         }
     }
     show(view, out, id, rect);

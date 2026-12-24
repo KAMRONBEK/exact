@@ -16,12 +16,14 @@ import unittest
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.append(str(Path(__file__).resolve().parent))
 import mobile_release as release
 import mobile_worker as worker
 import expo_handoff as expo
+from activity_repack import ActivityRepack
 
 
-class Products(unittest.TestCase):
+class Products(ActivityRepack, unittest.TestCase):
     # Before Python 3.11 each parse starts bun, and the tests read the same manifests repeatedly.
     parse_toml = staticmethod(functools.lru_cache(maxsize=None)(expo.parse_toml))
 
@@ -72,6 +74,15 @@ class Products(unittest.TestCase):
         with self.assertRaises(ValueError):
             release.verify(prepared, "0" * 64)
         (self.app / "app.contract").write_text("different")
+        self.assertNotEqual(self.source, release.source_id(self.app))
+
+    def test_only_the_source_inventory_skips_local_feedback(self):
+        log = self.app / ".exact3/feedback/sessions/test/telemetry.jsonl"
+        log.parent.mkdir(parents=True)
+        log.write_bytes(b"{}\n")
+        self.assertEqual(self.source, release.source_id(self.app))
+        self.assertIn(log.relative_to(self.app).as_posix(), release.inventory(self.app))
+        (self.app / ".exact3/settings.json").write_bytes(b"{}")
         self.assertNotEqual(self.source, release.source_id(self.app))
 
     def test_links_are_refused(self):

@@ -391,6 +391,28 @@ impl SizeIndex {
             .map(|&p| p.wrapping_sub(self.members.origin))
     }
 
+    /// Map an old key through the retained runs of a pending membership edit.
+    /// With no runs, gaps between fresh rows retain their previous positions.
+    #[cfg(any(not(exact_core_product), exact_list_selection))]
+    pub(crate) fn retained_position(
+        &self,
+        key: &str,
+        edit: &exact_core_regions::template::Occurrences,
+    ) -> Option<usize> {
+        let i = self.position(key)?;
+        if let Some(runs) = &edit.runs {
+            return runs.iter().find_map(|&(old, new, len)| {
+                (old..old + len).contains(&i).then(|| new + (i - old))
+            });
+        }
+        (i < edit.len
+            && edit
+                .keyed
+                .binary_search_by_key(&i, |(pos, _)| *pos)
+                .is_err())
+        .then_some(i)
+    }
+
     /// The measured or provisional extent at this position.
     pub fn height(&self, index: usize) -> Option<f64> {
         (index < self.len()).then(|| self.tree.leaf(index).height)

@@ -414,6 +414,55 @@ component App:
 }
 
 #[test]
+fn a_page_whose_first_view_is_the_published_one_keeps_text_typed_into_its_rows() {
+    let rows = "for row in [1, 2] key=row:\n        input aria-label=`Note ${row}`";
+    let feed = "source read(kind: string) -> number[]:\n  url \"https://rows.example/{kind}\"\n\n";
+    let read = "\n  resource feed = read(\"a\") as shape number[] else empty()";
+    let late = format!("{rows}\n      if picked > 0:\n        text `${{feed.length}}`");
+    let image =
+        format!("{rows}\n      image \"https://rows.example/a.png\" alt=\"\" load=pick(1, 1)");
+    let failed = image.replace("load=pick(1, 1)", "error=fail");
+    let outside =
+        "for row in [1, 2] key=row:\n        text `${row}`\n      input aria-label=\"Note\"";
+    for (name, source, state, part, keeps) in [
+        ("rows", "", "", rows, true),
+        ("restored state", "", " persist", rows, false),
+        ("a resource", feed, read, late.as_str(), false),
+        ("a load", "", "", image.as_str(), false),
+        ("an error", "", "", failed.as_str(), false),
+        ("a field outside the rows", "", "", outside, false),
+    ] {
+        let (_dir, mut request) = crate::regressions_tests::fixture(&format!(
+            r#"{source}component App:
+  state picked = 0{state}
+  action pick(row: number, by: number):
+    picked = row * by
+  action fail(message: string):
+    picked = 0
+  view:
+    column:
+      button "Pick" press=pick(2, 3)
+      {part}
+      text `${{picked}}`
+"#
+        ));
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        let waits = html.contains("if(r._log?.length)adopt(r,view())");
+        assert_eq!(!waits, keeps, "{name}");
+        assert_eq!(html.contains("n.value!==n.defaultValue)"), keeps, "{name}");
+        if keeps {
+            // An embed writes its markup and starts at once, so nobody can type before it.
+            let built = crate::build_embed(&request, &Default::default());
+            assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+            let module = std::fs::read_to_string(request.out.join("index.js")).unwrap();
+            assert!(!module.contains("n.defaultValue"));
+        }
+    }
+}
+
+#[test]
 fn development_documents_share_the_inspector_and_activation() {
     let mut source = String::from(
         "routes nav:\n  home \"/\" render=build\n  about \"/about\" render=build\n  notfound render=build\n\
@@ -764,6 +813,238 @@ fn only_a_markdown_move_command_selects_the_block_editor() {
 }
 
 #[test]
+fn a_document_records_early_media_events_and_an_embed_does_not() {
+    let image = r#"image "https://example.com/a.svg" alt="" load=hear"#;
+    let video = r#"video src="https://example.com/a.mp4""#;
+    let choice = r#"(heard > 0 ? "https://example.com/b.svg" : "https://example.com/a.svg")"#;
+    let moved = choice.replace("heard", "at");
+    let row = |list: &str| {
+        let card = |url| format!("Photo(card=Card(image={url}), loaded=hear)");
+        format!(
+            r#"if heard > 0:
+        text "Loaded"
+      for url in {list} key=url:
+        {}
+      {}"#,
+            card("url"),
+            card(r#""https://example.com/b.svg""#)
+        )
+    };
+    let still = "Still(start=`https://example.com/${heard}.svg`, loaded=hear)";
+    let plays = format!("{video} paused=true play=hear");
+    let moves = format!("{video} currentTime=at timeupdate=move");
+    let beside = |first: &str, second: &str| format!("{first}\n      {second}");
+    let automatic = format!("{video} autoplay=true paused=true");
+    let replaced = format!("video src={choice} paused=true");
+    // With the types it records, whether an element gets commands and whether its source changes.
+    for (element, types, commands, sources) in [
+        (image, r#""load""#, false, false),
+        (r#"image same alt="" load=hear"#, r#""load""#, false, false),
+        (
+            &format!(r#"image {choice} alt="" load=hear"#),
+            r#""load""#,
+            false,
+            true,
+        ),
+        (
+            &format!("{video} paused=true canplay=hear"),
+            r#""canplay", "pause", "play""#,
+            true,
+            false,
+        ),
+        (&format!("{video} play=hear"), r#""play""#, false, false),
+        (&plays, r#""pause", "play""#, true, false),
+        (
+            &format!("{video} error=fail timeupdate=move durationchange=move"),
+            r#""durationchange", "error", "timeupdate""#,
+            false,
+            false,
+        ),
+        (
+            &format!("{video} autoplay=true paused=true play=hear"),
+            r#""pause", "play""#,
+            true,
+            false,
+        ),
+        (
+            &format!("{video} autoplay=true paused=(heard > 0) play=hear"),
+            r#""pause", "play""#,
+            true,
+            false,
+        ),
+        (
+            &format!("{video} autoplay=true paused=false play=hear"),
+            r#""pause", "play""#,
+            true,
+            false,
+        ),
+        (
+            &format!("{video} autoplay=false paused=true play=hear"),
+            r#""pause", "play""#,
+            true,
+            false,
+        ),
+        (
+            &format!("{video} autoplay=(heard == 0) paused=true play=hear"),
+            r#""pause", "play""#,
+            true,
+            false,
+        ),
+        (
+            &format!("{video} autoplay=(heard > 0) paused=true play=hear"),
+            r#""pause", "play""#,
+            true,
+            false,
+        ),
+        (&moves, r#""seeking", "timeupdate""#, true, false),
+        // An action can also control a player beside the element that reported the event.
+        (
+            &beside(&plays, &automatic),
+            r#""pause", "play""#,
+            true,
+            false,
+        ),
+        (&beside(&plays, &replaced), r#""pause", "play""#, true, true),
+        (
+            &beside(&moves, &format!("video src={moved} currentTime=at")),
+            r#""seeking", "timeupdate""#,
+            true,
+            true,
+        ),
+        (
+            &beside(image, &automatic),
+            r#""load", "pause", "play""#,
+            true,
+            false,
+        ),
+        (
+            &beside(image, &replaced),
+            r#""load", "pause", "play""#,
+            true,
+            true,
+        ),
+        // A row keeps its source when its list does, also behind a component's prop.
+        (
+            &row(r#"["https://example.com/a.svg"]"#),
+            r#""load""#,
+            false,
+            false,
+        ),
+        (&row(&format!("[{choice}]")), r#""load""#, false, true),
+        // A component keeps the source that it starts with.
+        (
+            &format!("if heard > 0:\n        {still}\n      {still}"),
+            r#""load""#,
+            false,
+            false,
+        ),
+        // The document has only the image.
+        (
+            &format!(
+                "{image}\n      if heard > 0:\n        {video} currentTime=at timeupdate=move"
+            ),
+            r#""load""#,
+            false,
+            false,
+        ),
+    ] {
+        let (_dir, request) = crate::regressions_tests::fixture(&format!(
+            r#"type Card = {{ image: string }}
+component App:
+  state heard = 0
+  state at = 0
+  state same = "https://example.com/a.svg"
+  action fail(message: string):
+    heard = heard + 1
+  action hear:
+    heard = heard + 1
+  action move(currentTime: number):
+    at = currentTime
+  view:
+    column:
+      {element}
+      text `${{heard}} ${{at}} ${{same}}`
+component Photo(card: Card, loaded: action()):
+  view:
+    column:
+      image card.image alt="" load=loaded
+component Still(start: string, loaded: action()):
+  state source = start
+  view:
+    image source alt="" load=loaded
+"#
+        ));
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(
+            html.contains("r._media=[];") && html.contains("if(r._media&&!r._media.due)"),
+            "{element}"
+        );
+        assert!(
+            html.contains(&format!("for(const type of [{types}])")),
+            "{element}"
+        );
+        assert_eq!(html.contains("_early"), commands, "{element}");
+        assert_eq!(html.contains("_load"), commands || sources, "{element}");
+        assert_eq!(
+            html.contains("new MutationObserver(renew)"),
+            sources,
+            "{element}"
+        );
+        assert_eq!(html.contains("r._sources=null;"), sources, "{element}");
+        let starts = ["autoplay=true", "heard == 0"].map(|start| element.contains(start));
+        let starts = commands && starts.contains(&true) && !element.contains("paused=false");
+        for part in ["userActivation", "stopImmediatePropagation"] {
+            assert_eq!(html.contains(part), starts, "{element}: {part}");
+        }
+        let built = crate::build_embed(&request, &Default::default());
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let js = std::fs::read_to_string(request.out.join("index.js")).unwrap();
+        for recorder in ["r._media", "e._media", "_early", "_load"] {
+            assert!(!js.contains(recorder), "{element}: {recorder}");
+        }
+    }
+    // Their modules send the `load` of a native view and of a frame, and the `error` of a canvas.
+    let (_dir, request) = crate::regressions_tests::fixture(
+        r#"type Hud = { count: number }
+component App:
+  resource hud = exactSurface("world") as shape Hud
+  state heard = 0
+  action hear:
+    heard = heard + 1
+  action fail(message: string):
+    heard = heard + 1
+  view:
+    column:
+      map-view load=hear
+      iframe src="https://example.com/a" sandbox="" title="A" load=hear
+      canvas surface=world() width=20 height=20 error=fail
+      text `${heard} ${hud.count}`
+"#,
+    );
+    let module = "export const abi = 1, roster = {'map-view': {}}, create = (tag, el) => ({el});";
+    for (file, text) in [
+        (
+            "app.json",
+            r#"{"name": "Map", "app": {"id": "test.map", "name": "Map"}, "modules": ["map-view"], "web_previews": {"origin": "https://example.com"}, "web_worlds": {"world": {"dir": "preview"}}}"#,
+        ),
+        ("modules/web/index.js", module),
+        ("preview/bridge.json", r#"{"files": ["embed.mjs"]}"#),
+        ("preview/embed.mjs", "export const mount = () => ({});"),
+    ] {
+        let path = request.app.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    for sender in ["_modEvents", "gameOpen", "/exact-preview.mjs"] {
+        assert!(html.contains(sender), "{sender}");
+    }
+    assert!(!html.contains("r._media"));
+}
+
+#[test]
 fn a_match_that_joins_string_cases_publishes() {
     let html = crate::expr_tests::build(
         r#"component App:
@@ -812,6 +1093,53 @@ fn each_string_of_a_match_case_takes_one_test() {
             .count();
         assert_eq!(jumps, tests, "{case}");
     }
+}
+
+#[test]
+fn only_a_design_with_an_accent_writes_one() {
+    let (_temp, mut request) = crate::regressions_tests::fixture(
+        "component App\n  state on = true\n  action flip\n    on = !on\n  view\n    column accent-color=\"#224466\" color-scheme=\"dark\"\n      button press=flip\n        text on ? \"On\" : \"Off\" background-color=\"AccentColor\"\n",
+    );
+    let page = |request: &crate::Build| {
+        let site = crate::prepare(request).unwrap();
+        String::from_utf8(site.files["index.html"].clone()).unwrap()
+    };
+    assert!(!page(&request).contains("--exact-accent:"));
+    std::fs::write(
+        request.app.join("app.forma"),
+        "forma plain\ntheme\n  AccentColor = light-dark(#654321, #cba987)\n",
+    )
+    .unwrap();
+    let html = page(&request);
+    for rule in [
+        ":root{--exact-accent:light-dark(#654321ff, #cba987ff);--exact-linktext:var(--exact-accent);",
+        "html,body{accent-color:var(--exact-accent)}",
+        "html{color-scheme:light dark}",
+        "accent-color:#224466ff;--exact-accent:#224466ff;",
+    ] {
+        assert!(html.contains(rule), "{rule}\n{html}");
+    }
+    assert!(
+        !html.contains("accent-color:var(--exact-accent,auto);"),
+        "{html}"
+    );
+    // A live fragment keeps its sheet, which no development edit can replace.
+    request.fragment = Some("host".into());
+    let html = page(&request);
+    for part in [
+        "<style data-exact-mode-sheet>",
+        ":scope{accent-color:var(--exact-accent)}",
+        "if(n!==modeSheet)",
+    ] {
+        assert!(html.contains(part), "{part}\n{html}");
+    }
+    let fragment = crate::tokens::Design::read_fragment(&request.app, "host").unwrap();
+    let refusal = fragment.prepare_token_edit("AccentColor", "#006400");
+    assert!(refusal.err().unwrap().contains("a fragment's accent"));
+    let design = crate::tokens::Design::read(&request.app).unwrap();
+    let edit = design.prepare_token_edit("AccentColor", "#006400").unwrap();
+    let sheet = edit.table["edit_css"].as_str().unwrap();
+    assert!(sheet.contains(":root{--exact-accent:#006400ff;"), "{sheet}");
 }
 
 pub(crate) const COMPARED: &str = r#"component App:

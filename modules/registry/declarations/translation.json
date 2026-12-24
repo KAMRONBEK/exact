@@ -1,0 +1,183 @@
+{
+  "enums": {},
+  "kind": "module-schema",
+  "name": "@exact/translation",
+  "operations": [
+    {
+      "answers": "string",
+      "grants": [],
+      "name": "prepareTranslation",
+      "options": {
+        "source": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        },
+        "target": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        }
+      },
+      "result": {
+        "kind": "string",
+        "max_bytes": null
+      },
+      "slice": "prepare"
+    },
+    {
+      "answers": "TranslatedText",
+      "grants": [],
+      "name": "translate",
+      "options": {
+        "id": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        },
+        "source": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        },
+        "target": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        },
+        "text": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        }
+      },
+      "result": {
+        "kind": "named",
+        "name": "TranslatedText"
+      },
+      "slice": "translate"
+    },
+    {
+      "answers": "string",
+      "grants": [],
+      "name": "translationStatus",
+      "options": {
+        "source": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        },
+        "target": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        }
+      },
+      "result": {
+        "kind": "string",
+        "max_bytes": null
+      },
+      "slice": "status"
+    }
+  ],
+  "publishedValues": {},
+  "schemaVersion": 1,
+  "shapes": {
+    "TranslatedText": {
+      "id": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "text": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      }
+    }
+  },
+  "slices": {
+    "prepare": {
+      "adapterSources": {
+        "ios": [
+          "swift/Pair.swift",
+          "swift/Prepare.swift"
+        ],
+        "macos": [
+          "swift/Pair.swift",
+          "swift/Prepare.swift"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_pkg_translation_prepare"
+    },
+    "status": {
+      "adapterSources": {
+        "ios": [
+          "swift/Pair.swift",
+          "swift/Status.swift"
+        ],
+        "macos": [
+          "swift/Pair.swift",
+          "swift/Status.swift"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_pkg_translation_status"
+    },
+    "translate": {
+      "adapterSources": {
+        "ios": [
+          "swift/Pair.swift",
+          "swift/Translate.swift"
+        ],
+        "macos": [
+          "swift/Pair.swift",
+          "swift/Translate.swift"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_pkg_translation_translate"
+    }
+  },
+  "streams": {},
+  "targetRefusals": {
+    "android": "Use @exact/translation on iOS or macOS 26 or later. On this host, show the original text.",
+    "linux": "Use @exact/translation on iOS or macOS 26 or later. On this host, show the original text.",
+    "tvos": "Use @exact/translation on iOS or macOS 26 or later. On this host, show the original text.",
+    "web": "Use @exact/translation on iOS or macOS 26 or later. On this host, show the original text.",
+    "windows": "Use @exact/translation on iOS or macOS 26 or later. On this host, show the original text."
+  },
+  "version": "0.1.0",
+  "views": {}
+}

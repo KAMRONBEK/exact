@@ -214,8 +214,12 @@ fn page_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String>
     }
     let mut initial = format!("[{}]", defaults.join(","));
     if let Some((baked, _)) = plan.facts.viewport_bake.get(&row.name.0) {
-        let inputs = crate::viewport_list::adoption(plan);
-        if inputs.platform || inputs.initialize {
+        if plan
+            .facts
+            .adoption
+            .get()
+            .is_some_and(|a| a.structural || a.initialize)
+        {
             initial = value(baked)?;
         }
     }
@@ -396,7 +400,9 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
     )?;
     // Replay the clock and its loaded catalog in one transaction, including on retry.
     let mut gates = String::from("function gates(){platformReplay();");
-    if let Some(slot) = crate::texts::clock_slot(plan) {
+    if let Some(slot) =
+        crate::texts::clock_slot(plan).filter(|_| !crate::commands::selected(plan).locale)
+    {
         gates.push_str(&format!("s{slot}=$textsReady;"));
     }
     runtime.patch("function gates(){", &gates)?;
@@ -404,9 +410,12 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         runtime.after("do{changed=false;", "for(const i of platformRows){const row=resources[i],before=row.enabled;platformGate(row,forced.has(i));if(row.enabled!==before)changed=true;}",
         )?;
     }
-    let initialize =
-        !plan.facts.route_blur.get() && crate::viewport_list::adoption(plan).initialize;
-    if initialize {
+    let first_paint = plan
+        .facts
+        .adoption
+        .get()
+        .filter(|a| (a.initialize || a.window) && !plan.facts.route_blur.get());
+    if first_paint.is_some() {
         runtime.push_str("let awaitingSample=true;");
         runtime.after("commitView();", "awaitingSample=false;")?;
     }
@@ -440,25 +449,7 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         gated,
         scalar_resize,
     )?);
-    let initializers = plan.slots.iter().map(|slot| slot.init).collect::<Vec<_>>();
-    if sampled_fields(&Reads::of_codes(plan, &initializers, &[]))
-        .next()
-        .is_some()
-    {
-        // Adoption names the baked DOM. Initialize live state during the
-        // first platform turn, against that turn's accepted observation.
-        let snapshot = if plan.facts.development {
-            "globalThis.exactSessionCold?null:snapshot()"
-        } else {
-            "snapshot()"
-        };
-        let ranges = pick(lists, "viewportRegions.clear();");
-        let cached = pick(plan.facts.cache_journal.get(), "bindingCache.clear();regionCache.clear();if(typeof deriveCache!=='undefined')deriveCache.clear();");
-        use std::fmt::Write;
-        writeln!(runtime, "let platformBeforeAdoption={snapshot};function platformFirst(){{putBack(platformBeforeAdoption);platformBeforeAdoption=null;{ranges}{cached}platformSample(true);}}").unwrap();
-    } else {
-        runtime.push_str("function platformFirst(){platformSample(true);}\n");
-    }
+    runtime.push_str("function platformFirst(){platformSample(true);}\n");
     let wall = crate::wall_time::reads(plan);
     let page = plan.resources.iter().any(|row| {
         plan.str(row.source) == exact_plan_analysis::page::SOURCE
@@ -581,9 +572,14 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
     // Install handlers on a refused first paint without committing its
     // component scopes or initializing locals in the restored snapshot.
     let mut rollback = format!("prepared=view();{repaint}");
-    if initialize {
-        rollback =
-            format!("if(awaitingSample){{patch(r,prepared=publishedView());}}else{{{rollback}}}");
+    if let Some(inputs) = first_paint {
+        let first = if inputs.restore_window {
+            runtime.push_str("let restoringWindow=false;");
+            "restoringWindow=true;try{prepared=publishedView(patch);}finally{restoringWindow=false;}"
+        } else {
+            "patch(r,prepared=publishedView());"
+        };
+        rollback = format!("if(awaitingSample){{{first}}}else{{{rollback}}}");
     }
     runtime.patch(
         "putBack(saved);forced.clear();",
@@ -628,68 +624,54 @@ fn platform_helpers(
     gated: bool,
     scalar_resize: bool,
 ) -> Checked<String> {
-    let mut source = source.to_owned();
-    source.patch_all(&[
+    let (facts, read, dirty) = if projected && gated {
         (
-            "/*platform.sample*/",
-            pick(development && !projected, PLATFORM_SAMPLE_COUNT),
-        ),
+            "platformTurnFacts=platformSampling?platformFacts:undefined;",
+            "const facts=platformTurnFacts??=platformMeasure(),value=row.platform.read(facts);",
+            "platformNeedsProjection||=!equal(facts,platformFacts);",
+        )
+    } else {
+        ("", "const value=platformRead(row);", "")
+    };
+    let (replay, gate) = if gated {
         (
-            "/*platform.turn-facts*/",
-            pick(
-                projected && gated,
-                "platformTurnFacts=platformSampling?platformFacts:undefined;",
+            "const latest=platformLatest.get(i);if(row.platform.gateFrom!==latest){row.platform.observed=latest;delete row.platform.gateFrom;delete row.platform.gateKey;}",
+            "row.platform.gateFrom=platformLatest.get(resources.indexOf(row));row.platform.gateKey=row.platform.key(value);",
+        )
+    } else {
+        (
+            "row.platform.observed=platformLatest.get(i);",
+            "platformLatest.set(resources.indexOf(row),value);",
+        )
+    };
+    let (indices, invalid) = if scalar_resize {
+        ("", "v[0]!==platformRows[0]")
+    } else {
+        (
+            ",platformIndices=new Set(platformRows)",
+            "!platformIndices.has(v[0])",
+        )
+    };
+    crate::bindings::hooks(
+        source,
+        &[
+            (
+                "/*platform.sample*/",
+                pick(development && !projected, PLATFORM_SAMPLE_COUNT),
             ),
-        ),
-        (
-            "/*platform.gate-read*/",
-            if projected && gated {
-                "const facts=platformTurnFacts??=platformMeasure(),value=row.platform.read(facts);"
-            } else {
-                "const value=platformRead(row);"
-            },
-        ),
-        (
-            "/*platform.gate-dirty*/",
-            pick(
-                projected && gated,
-                "platformNeedsProjection||=!equal(facts,platformFacts);",
+            ("/*platform.turn-facts*/", facts),
+            ("/*platform.gate-read*/", read),
+            ("/*platform.gate-dirty*/", dirty),
+            (
+                "/*platform.capability*/",
+                pick(development, "capabilities.push(platformCapability);"),
             ),
-        ),
-        (
-            "/*platform.capability*/",
-            pick(development, "capabilities.push(platformCapability);"),
-        ),
-        (
-            "/*platform.indices*/",
-            pick(!scalar_resize, ",platformIndices=new Set(platformRows)"),
-        ),
-        (
-            "/*platform.index-invalid*/",
-            choose(
-                scalar_resize,
-                "v[0]!==platformRows[0]",
-                "!platformIndices.has(v[0])",
-            ),
-        ),
-        (
-            "/*platform.replay*/",
-            if gated {
-                "const latest=platformLatest.get(i);if(row.platform.gateFrom!==latest){row.platform.observed=latest;delete row.platform.gateFrom;delete row.platform.gateKey;}"
-            } else {
-                "row.platform.observed=platformLatest.get(i);"
-            },
-        ),
-        (
-            "/*platform.gate*/",
-            if gated {
-                "row.platform.gateFrom=platformLatest.get(resources.indexOf(row));row.platform.gateKey=row.platform.key(value);"
-            } else {
-                "platformLatest.set(resources.indexOf(row),value);"
-            },
-        ),
-    ])?;
-    Ok(source)
+            ("/*platform.indices*/", indices),
+            ("/*platform.index-invalid*/", invalid),
+            ("/*platform.replay*/", replay),
+            ("/*platform.gate*/", gate),
+        ],
+    )
 }
 // The latest validated platform observation survives a refused publication.
 // Ordinary turns settle it; repeated resize pixels retry only a changed class.

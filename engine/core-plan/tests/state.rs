@@ -257,3 +257,91 @@ fn bound_rem_box_styles_update_with_root_font_command_and_match_open_parser() {
         [points(12.0); 2]
     );
 }
+
+#[test]
+fn a_direct_line_height_reports_only_the_selected_value_beside_a_region() {
+    let source = r#"component App:
+  state height = "20px"
+  action change:
+    height = "1.5"
+  view:
+    column:
+      text "First" line-height=height
+      if height == "20px":
+        text "Other"
+"#;
+    let mut session = exact_core_link::boot(
+        &compile(source),
+        1,
+        Default::default(),
+        exact_core_plan::StyleColumn::Web,
+    )
+    .unwrap();
+    assert!(session.journal().is_empty());
+    session.action(ActionsId(0), &[]).unwrap();
+    assert_eq!(
+        session.journal(),
+        &[r#"view 2: invalid line-height value "1.5"; unset"#]
+    );
+
+    let regional = source
+        .replace(" line-height=height", "")
+        .replace(r#"text "Other""#, r#"text "Other" line-height=height"#);
+    let missing = exact_core_link::admit(&compile(&regional)).unwrap().missing;
+    assert!(
+        missing.contains_key("regions.style-binding.computed"),
+        "{missing:?}"
+    );
+}
+
+#[test]
+fn a_row_checks_its_line_height_default_and_rolls_back_an_invalid_write() {
+    let source = r#"fn leading(s: string) -> string = `1.${s}rem`
+component App:
+  state height = leading("5") persist
+  action change:
+    height = "20px"
+  action bad:
+    height = "1.5"
+  view:
+    column:
+      if true:
+        text "First" line-height=height
+"#;
+    let invalid = compile(&source.replace("}rem", "}"));
+    let missing = exact_core_link::admit(&invalid).unwrap().missing;
+    assert!(
+        missing.contains_key("regions.style-binding.computed"),
+        "{missing:?}"
+    );
+    let mut session = exact_core_link::boot(
+        &compile(source),
+        1,
+        Default::default(),
+        exact_core_plan::StyleColumn::Web,
+    )
+    .unwrap();
+    let root = session.reader().node_at(0).unwrap().id;
+    let row = session.reader().child_order(root).get(0).unwrap();
+    let height = |s: &exact_core_plan::Session| {
+        let style = s.core().computed_style(row).unwrap();
+        style
+            .text
+            .start
+            .line_height(style.text.size(style.font_size))
+            .unwrap()
+    };
+    assert_eq!(height(&session), 24.);
+    session.action(ActionsId(0), &[]).unwrap();
+    assert_eq!(height(&session), 20.);
+    let refused = session.action(ActionsId(1), &[]).unwrap_err();
+    assert!(
+        matches!(refused, exact_core_plan::ActionError::MalformedStyle { .. }),
+        "{refused:?}"
+    );
+    assert_eq!(height(&session), 20.);
+    assert_eq!(session.slot(SlotsId(0)), Some(&Value::str("20px")));
+}
+
+#[path = "state/design.rs"]
+mod design;

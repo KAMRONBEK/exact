@@ -68,7 +68,6 @@ fn apple(entry: &Path, before: Names, press: &str, after: Names) {
 enum Web<'a> {
     Labels(&'a [&'a str], &'a [&'a str]),
     Mounted(&'a str),
-    LiveIds,
     BoundIds,
     Refused(&'a str),
 }
@@ -107,14 +106,7 @@ fn check(source: &str, before: Names, press: &str, after: Names, web: Web) {
                     },
                 );
             }
-            LiveIds if !development => {
-                crate::regressions_tests::refused(&build, "active binding");
-            }
-            Labels(..) | LiveIds => {
-                let (labels, refs) = match web {
-                    Labels(labels, refs) => (labels, refs),
-                    _ => (&[][..], &["a"][..]),
-                };
+            Labels(labels, refs) => {
                 let site = prepare(&build).unwrap();
                 let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
                 for (attr, expected) in [("aria-label", labels), ("aria-labelledby", refs)] {
@@ -601,7 +593,7 @@ fn computed_ids_keep_the_caption() {
       button "Caption" aria-labelledby=(on ? "b a" : "a") testId="target"
       button "Toggle" press=flip testId="flip""#,
     );
-    check(&ids, caption, "flip", caption, LiveIds);
+    check(&ids, caption, "flip", caption, Labels(&[], &["a"]));
     check(&ids, caption, "flip", caption, Mounted("a"));
     let visible = ids.replace(
         "      button \"Toggle\"",

@@ -109,11 +109,10 @@ target/debug/exact check web apps/web-fixture/counter/app.contract
 
 `web` selects the web host. Exact starts at `app.contract`, follows the import to `counter.contract` and reads the [app settings](#files-indentation-and-literals) in `app.json` beside them. Look for `app.contract (web): ok` in the output.
 
-To check another host, replace `web` with `ios`, `android`, `macos` or `linux`. Keep the same file path. The check runs without launching the app. Try the app on each platform you plan to ship to as well.
+To check another host, replace `web` with `ios`, `android`, `macos`, `linux` or `windows`. Keep the same file path. The check runs without launching the app. Try the app on each platform you plan to ship to as well.
 
-- On a page that needs only the smallest script, such as a counter with two buttons, the web refuses `disabled` bound to state, as in `disabled=(count >= 3)`, with `web.static-required`. The other hosts accept it. See [State-bound attributes on the web](controls.md#state-bound-attributes-on-the-web).
 - iOS refuses a plain checkbox (`input(type="checkbox", ...)`), while accepting a switch (`input(type="checkbox", switch, ...)`) or `button(role="checkbox", aria-checked=...)`.
-- `exact check` accepts [translated text](#translated-text) with `t` on all five hosts. Only macOS supports switching languages with `setLocale`.
+- `exact check` accepts [translated text](#translated-text) with `t` on every host. Live standalone web pages and macOS support switching languages with `setLocale`.
 
 ## Files, indentation and literals
 
@@ -360,7 +359,7 @@ component App:
       text(price(twice(cents)))
 ```
 
-The two labels show `$12.50` and `$25.00`. On the web, `floor`, `ceil`, `round`, `max` and `min` also work when the number changes.
+The two labels show `$12.50` and `$25.00`. On the web, `floor`, `ceil`, `round`, `max`, `min` and `toFixed` also work when the number changes.
 
 To check a function each time the app compiles, add an [assertion](testing.md#check-values-when-the-app-compiles).
 
@@ -817,7 +816,7 @@ component App:
           text(e.message)
 ```
 
-- A source's lines are `url` (with `{param}` for an argument), `method`, `header "Name" "value"`, `body json` (the parameters as one JSON object), `graphql "..."`, and `pointer "/data"` (a JSON Pointer to the part of the answer to read). The answer is read field by field, and the fields that the type does not name are ignored.
+- A source's lines are `url` (with `{param}` for an argument), `method`, `header "Name" "value"`, `body json` (the parameters as one JSON object, without any that only a `header` names), `graphql "..."`, and `pointer "/data"` (a JSON Pointer to the part of the answer to read). The answer is read field by field, and the fields that the type does not name are ignored.
 - For an HTTP error like `{"error":"not_available"}`, add `refusal "error"` to the source. The first nonempty top-level string in `reason` or the named field supplies both `code` and `reason`. Exact checks `reason` first. An `api` can set a default for its sources. A source can replace it or clear it with `refusal none`.
 - The origin of an absolute URL is the source's grant. A source declared in Contract needs no `app.ts`.
 - `contract vocab source` lists every line a source takes.
@@ -1080,7 +1079,7 @@ The middle line shows “Today” because `formatDay` compares `shown` with itse
 
 ### Translated text
 
-On iOS, Android, macOS and Linux, Exact uses the host's locale at launch to choose a table of strings for `t`. Web pages update live labels when the browser language changes.
+The host's locale at launch selects a table of strings for `t`. A web page follows the browser language as it changes unless the user has chosen a language in the app.
 
 Put one flat JSON object per locale in `strings/<locale>.json` next to `app.contract`. The first argument to `t` is the key. Named arguments fill placeholders such as `{name}`.
 
@@ -1106,10 +1105,29 @@ When the host reports `de-AT`, Exact tries `de-AT` and then `de`, so the app sho
 
 In a macOS action, call `setLocale("de")` to choose German for this session. Call `setLocale("")` to follow the current system language again. Live labels, localized dates, times, numbers and `exactTime().resolvedLocale` change together. An explicit 24-hour clock setting still applies when you switch to English. Text saved in a state initializer keeps its original language.
 
-For iOS, Android, Linux, Windows and the web, omit `setLocale` and let the host choose the language.
-
 If no table matches or the chosen table lacks a key, Exact uses the base text. The base is `en` unless `app.json` names another with `"strings": { "base": "de" }`. The compiler checks each `t` call against the base table. It rejects translations that add an unknown key (`strings-unknown-key`) or placeholder (`strings-placeholder`).
 
-A web page carries the base table and shows its text first. If `navigator.language` selects another table, the page fetches `exact-texts/<locale>.json` and updates the labels. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
+A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`. The labels and `exactTime().resolvedLocale` change together when the table arrives. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
 
 If `strings/en.json` is the only table and the message has no placeholders, the compiler replaces a call such as `t("title")` with the text at build time.
+
+To add a language picker to a live standalone web page, use the same two tables with this `app.contract`. The buttons switch the text in place. Fragments, embedded apps and snapshots cannot use `setLocale`.
+
+```contract app.contract
+component App:
+  action german:
+    setLocale("de")
+  action system:
+    setLocale("")
+  view:
+    column:
+      text(t("greeting", name="Exact"))
+      button("Deutsch", press=german)
+      button("Use browser language", press=system)
+```
+
+When an action succeeds, the page saves its last choice in local storage for this app. The document’s `lang` uses the matching table’s name even when the page has no live `t` calls. A page that ships without a script keeps the manifest language. On reload, that choice takes precedence over the browser language. If storage is blocked, the choice lasts for the current session. An empty string clears the choice and follows the browser again. If a table fails to load, choose the language again to retry.
+
+If the page reads `clock.resolvedLocale`, keep `resource clock = exactTime()` active. When all clocks are idle, the language switch waits for one to open.
+
+For iOS, Android, Linux and Windows, omit `setLocale` and let the host choose the language. These targets check both arms of `if page.platform == "web"` and reject the command even inside that guard.

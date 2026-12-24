@@ -13,6 +13,7 @@ status-bar = []
 box-shadows = []
 clipboard-writer = ["dep:exact-pkg-clipboard"]
 inline-text = []
+select = ["exact-core-engine/form-controls"]
 app-modules = ["exact-core-engine/app-modules"]
 back-to-first-tab = []
 material-tabs = []
@@ -81,6 +82,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_canvas_measure)',
   'cfg(exact_canvas_images)',
   'cfg(exact_canvas_pans)',
+  'cfg(exact_android_image_events)',
   'cfg(exact_android_image_sizes)',
   'cfg(exact_core_product)',
   'cfg(exact_tier2_text)',
@@ -93,6 +95,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_dialogs)',
   'cfg(exact_popovers)',
   'cfg(exact_date_input)',
+  'cfg(exact_select_control)',
   'cfg(exact_vectors)',
   'cfg(exact_dynamic_colours)',
   'cfg(exact_no_scene_colours)',
@@ -121,4 +124,5 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_page)',
   'cfg(exact_app_scheme)',
   'cfg(exact_reduced_motion)',
+  'cfg(exact_viewport_scheme)',
 ] }

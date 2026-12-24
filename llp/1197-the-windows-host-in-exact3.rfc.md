@@ -5667,6 +5667,20 @@ Apply opacity to the premultiplied color and coverage together, inside the
 inherited clip and before the next sibling. Refuse a failed measurement or draw
 before publishing the frame or its targets.
 
+Draw the backgrounds of inline text before drawing the paragraph. Translate
+each displayed byte range to UTF-16 units. Ask the same DirectWrite layout
+for the boxes on each line and in each writing direction. Reuse the layout
+when only the background moves
+(`seeded_a_moving_mark_reuses_its_layout_and_mixed_ink_stays_out`).
+Recompute the fills in the current scheme and submit them before the glyphs
+in the same clip. The display joins the runs once. The painter gives each
+run its own face and ink, and caches the layout only when every run has the
+paragraph's. Check the glyphs against a plain label after moving the
+highlight (`seeded_directwrite_repaints_ranges_on_cached_text`). Compare
+each marked segment to individual character positions after an emoji,
+across a direction change and on wrapped lines
+(`seeded_directwrite_marks_each_visual_segment_after_an_emoji`).
+
 For the optional [Markdown reader](../host/windows/src/labels/markdown.rs),
 select just the Markdown scene table and run record from LLP 1186.005
 D1. Keep the ordinary desktop admission rules so the document can
@@ -6658,12 +6672,19 @@ embedding. Set `Sources::COMMAND_BUTTONS`, supply the
 `device.global-shortcuts` grant in the packaged manifest and set
 `Sources::GLOBAL_SHORTCUT` to `PrintScreen` or
 `Control+Shift+PrintScreen`. Put that token in one named button's
-`aria-keyshortcuts`. Before creating a window, refuse a missing grant, an
-unsupported chord, hidden commands and a plan in which no button can ever
-carry the token. A button inside a scroll region or a list counts only with
-`Sources::SCROLL_BUTTONS`. A loose plan or a focused shortcut alone cannot
-reserve a key. The general package import and generated selection remain open under
-LLP 1172.008.000.
+`aria-keyshortcuts`. Before creating a window, check the grant, chord
+and command support. Require a candidate with a press action that can
+name the chord and have the button role. Use the first recognized role,
+or the kind's role when the attribute is empty or absent. A row or an
+image with the button role needs `tabindex` to take focus. `autofocus`
+requests focus but does not make a row focusable.
+
+Follow component calls and slot fills. Require one path from the candidate
+to the page without a literal `aria-hidden=true` and, unless
+`Sources::SCROLL_BUTTONS` is set, outside scroll regions and lists.
+Admission leaves open bindings, inert subtrees and layout to presentation.
+A loose plan or a focused shortcut alone cannot reserve a key. The general
+package import and generated selection remain open under LLP 1172.008.000.
 
 Before showing the window, call
 [RegisterHotKey](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey)
@@ -6681,6 +6702,12 @@ open menu, and delivers a buffered edit first. Do nothing when two buttons
 carry the token. The key does not activate the window. As with UI
 Automation, the action can write the clipboard only while the window
 already has focus.
+
+The shortcut and the custom title bar can each keep the displayed commands
+available. When a UI Automation provider attaches, share the current
+snapshot under the lock that registers the provider. Compare the next
+change with that snapshot. Only the current provider can stop
+notifications when it disconnects.
 
 The [admission and selection tests](../host/windows/tests/window/hotkey.rs) run on every
 build host. The [desktop tests](../host/windows/tests/desktop/hotkey.rs)

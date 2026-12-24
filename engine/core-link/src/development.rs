@@ -10,11 +10,27 @@ pub(super) const DATA: SourceLinks = DYNAMIC_SOURCES
     .with_host_facts()
     .with_page();
 
-pub(super) fn layout_readers(
+pub(super) fn source_readers(
     selectors: &mut String,
     plan: &Plan,
     admission: &exact_core_plan::Admission,
 ) {
+    if !plan.visit_inputs.is_empty() {
+        selectors.push_str(".with_visit_inputs()");
+    }
+    if !plan.resource_pages.is_empty() {
+        selectors.push_str(".with_pages()");
+    }
+    if plan
+        .mutations
+        .iter()
+        .any(|m| plan.slot(m.slot).owner.is_some())
+    {
+        selectors.push_str(".with_mutation_owners()");
+    }
+    if !plan.mutation_failures.is_empty() {
+        selectors.push_str(".with_failures()");
+    }
     if plan.reads_split() {
         selectors.push_str(".with_split_reads()");
     } else if admission.used.contains_key("resource.exactViewport") {

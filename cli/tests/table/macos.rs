@@ -41,6 +41,28 @@ fn text_export_grant_locates_only_callable_text_saves() {
 }
 
 #[test]
+fn seeded_a_mobile_check_locates_a_text_save() {
+    let source = br#"component App:
+  action save:
+    saveFile("export", text="Tea", suggestedName="Tea.md")
+  view:
+    button "Export" press=save
+"#;
+    let files: Files = &[
+        ("app.contract", source),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.example.export","name":"Export"}}"#,
+        ),
+    ];
+    for check in ["exact check ios", "exact check android"] {
+        let (found, _) = run(check, files);
+        let sites = finding_sites(&found, "command.saveFile");
+        assert_eq!(sites, [("app.contract", 3)], "{check}");
+    }
+}
+
+#[test]
 fn macos_apple_sign_in_plans_require_an_external_profile() {
     let files: Files = &[
         ("app.json", br#"{"app":{"id":"test.probe","name":"Probe"},"packages":["local/probe"],"grants":["signin.apple"]}"#),
@@ -157,6 +179,63 @@ fn frame_sizing_is_specific_to_web_previews() {
             finding(&out, "[mouse-detail-target]").is_some(),
             host != "macos"
         );
+    }
+}
+
+#[test]
+fn pane_focus_requires_non_editor_events() {
+    let app = r#"component App:
+  state active = ""
+  action enter(paneId: string):
+    active = paneId
+  view:
+    column:
+      Pane(paneId="folder", enter=enter)
+      Pane(paneId="note", enter=enter)
+      text active
+
+component Pane(paneId: string, enter: action(string)):
+  view:
+    column focusin=enter(paneId):
+      button "Open" tabindex=0
+"#;
+    let check = |host: &str, source: &str| {
+        run(
+            &format!("exact check {host}"),
+            &[
+                ("app.contract", source.as_bytes()),
+                (
+                    "app.json",
+                    br#"{"app":{"id":"org.example.panes","name":"Panes"}}"#,
+                ),
+            ],
+        )
+        .0
+    };
+    for host in ["web", "macos"] {
+        let out = check(host, app);
+        assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
+    }
+    let field = app.replace("button \"Open\" tabindex=0", "input aria-label=\"Filter\"");
+    let mixed = app.replace(
+        "button \"Open\" tabindex=0",
+        "input aria-label=\"Filter\"\n      button \"Submit\"",
+    );
+    for host in ["ios", "android", "linux", "windows"] {
+        let out = check(host, app);
+        assert!(
+            out.findings.iter().any(|f| f.message.contains("focusin")
+                && f.message.contains("press")
+                && f.range.as_ref().is_some_and(|r| r.line == 13)),
+            "{host} {:?}",
+            out.findings
+        );
+        if host != "windows" {
+            for form in [&field, &mixed] {
+                let out = check(host, form);
+                assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
+            }
+        }
     }
 }
 
@@ -457,5 +536,41 @@ fn workspace_type_selection_refusals_name_the_attribute_and_remedy() {
             "{host}: {:?}",
             out.findings
         );
+    }
+}
+
+#[test]
+fn macos_helper_plans_require_a_signed_direct_release() {
+    let files: Files = &[
+        ("app.json", br#"{"app":{"id":"org.example.client","name":"Client"},"host":{"macos":{"resources":[{"from":"speech","to":"Helpers/speech"}]}}}"#),
+        ("app.contract", br#"component App:
+  view:
+    column height=40 overflow-y="auto":
+      view height=80
+"#),
+    ];
+    let refusal = "host.macos.resources with a helper requires exact build macos --release --profile direct without --unsigned";
+    for flags in ["", "--release --unsigned", "--release --profile app-store"] {
+        let (plan, _) = run(&format!("exact build macos --plan {flags}"), files);
+        assert_eq!(plan.result["state"], "blocked", "{plan:?}");
+        assert_eq!(plan.result["blockers"][0], refusal);
+    }
+    let (plan, _) = run("exact build macos --plan --release --profile direct", files);
+    assert_eq!(plan.result["state"], "prepared", "{plan:?}");
+    for (command, prefix) in [("exact check macos", ""), ("exact check", "[macos] ")] {
+        for flags in [
+            "--unsigned",
+            "--profile app-store",
+            "--release --profile app-store",
+        ] {
+            let (check, _) = run(&format!("{command} {flags}"), files);
+            let messages: Vec<_> = check.findings.iter().map(|d| d.message.as_str()).collect();
+            assert_eq!(
+                messages,
+                [format!("{prefix}{refusal}")],
+                "{command} {flags}"
+            );
+            assert_eq!(check.result["errors"], 1);
+        }
     }
 }

@@ -1700,13 +1700,13 @@
         "version": {
           "type": "string",
           "pattern": "^[0-9]+(\\.[0-9]+){0,2}$",
-          "description": "The marketing version string (CFBundleShortVersionString on Apple, e.g. \"1.0.0\"). Defaults to \"1.0.0\".",
+          "description": "The marketing version string. Apple builds default to \"1.0.0\". Direct Android APKs omit versionName when unset.",
           "x-ios-impact": "stamp-plist"
         },
         "buildNumber": {
           "type": "string",
           "pattern": "^[0-9]+(\\.[0-9]+){0,2}$",
-          "description": "The monotonic build version (CFBundleVersion on Apple, e.g. \"1\"). Overridden per platform by host.<platform>.buildNumber; defaults to \"1\".",
+          "description": "The monotonic build version (CFBundleVersion on Apple, e.g. \"1\"). Use host.<platform>.buildNumber to override it. Direct APKs default to code 1 only when a version name is set.",
           "x-ios-impact": "stamp-plist"
         }
       },
@@ -1946,6 +1946,19 @@
           "type": "object",
           "description": "The macos host's settings.",
           "properties": {
+            "resources": {
+              "description": "Copy app-relative files or directories under Resources/. A signed direct release can also place one self-contained arm64 macOS executable at Helpers/<name>.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["from", "to"],
+                "additionalProperties": false,
+                "properties": {
+                  "from": { "type": "string", "minLength": 1 },
+                  "to": { "type": "string", "minLength": 1 }
+                }
+              }
+            },
             "urlSchemes": {
               "type": "array",
               "items": {
@@ -1965,6 +1978,12 @@
               "type": "string",
               "pattern": "^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$",
               "description": "The Android package name for APKs and Play. Defaults to app.id with hyphens replaced by underscores."
+            },
+            "buildNumber": {
+              "type": "string",
+              "pattern": "^([1-9][0-9]{0,8}|1[0-9]{9}|20[0-9]{8}|2100000000)$",
+              "x-hint": "Use a decimal string from 1 to 2100000000 without leading zeros.",
+              "description": "The version code for a direct APK. Overrides app.buildNumber."
             },
             "minSdkVersion": {
               "type": "integer",

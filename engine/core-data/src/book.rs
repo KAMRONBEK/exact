@@ -1,6 +1,29 @@
 use super::*;
+use alloc::rc::Weak;
 use core::any::Any;
 use exact_plan::SlotsId;
+
+// Only a plan with conditional mutations links the observer index.
+// Reserve one entry per declaration before the first turn.
+pub(super) struct Observers<const N: usize>([Vec<(usize, Weak<str>)>; N]);
+
+impl<const N: usize> Observers<N> {
+    pub(super) fn remove(&mut self, index: usize) {
+        self.0[0].retain(|(i, _)| *i != index);
+    }
+
+    pub(super) fn new(rows: impl Iterator + Clone) -> Self {
+        Self(core::array::from_fn(|_| {
+            Vec::with_capacity(rows.clone().count())
+        }))
+    }
+}
+
+impl<const N: usize> Default for Observers<N> {
+    fn default() -> Self {
+        Self::new(core::iter::empty::<()>())
+    }
+}
 
 pub struct MutationEffects {
     pub flags: Vec<(usize, bool, Option<Failure>)>,
@@ -9,10 +32,12 @@ pub struct MutationEffects {
     prepared: Box<dyn Any>,
 }
 
-impl<const F: usize> From<MutationChanges<F>> for MutationEffects {
-    fn from(mut changes: MutationChanges<F>) -> Self {
+impl MutationEffects {
+    pub(crate) fn from_changes<const OWNERS: usize, const F: usize>(
+        mut changes: MutationChanges<F>,
+    ) -> Self {
         Self {
-            flags: changes.flags().collect(),
+            flags: changes.flags::<OWNERS>().collect(),
             value: changes.value.take(),
             // Preparation needs every occurrence after demand combines equal targets.
             refresh: changes.refresh.clone(),
@@ -22,13 +47,17 @@ impl<const F: usize> From<MutationChanges<F>> for MutationEffects {
 }
 
 type Project =
-    fn(&dyn Book, usize, usize, usize, Option<&BTreeMap<usize, Question>>) -> Option<Value>;
+    fn(&[Resource], usize, usize, usize, Option<&BTreeMap<usize, Question>>) -> Option<Value>;
 
-/// A borrowed view keeps optional page operations out of the book's vtable.
-/// Only a paginated product supplies a projection reader.
+struct OwnerLinks {
+    entries: fn(&dyn Book) -> &[(usize, Weak<str>)],
+    update: fn(&mut dyn Book, usize, Option<Weak<str>>, f64),
+}
+
+/// The borrowed view keeps optional operations out of the book's vtable.
 pub struct ResourceRows<'a> {
     pub(crate) rows: &'a [Resource],
-    slots: usize,
+    owners: Option<&'static OwnerLinks>,
     project: Option<Project>,
 }
 
@@ -39,6 +68,18 @@ impl<'a> ResourceRows<'a> {
 }
 
 impl dyn Book {
+    pub fn observers(&self) -> Option<&[(usize, Weak<str>)]> {
+        Some((self.resources().owners?.entries)(self))
+    }
+
+    pub fn observe(&mut self, index: usize, address: Weak<str>) {
+        (self.resources().owners.unwrap().update)(self, index, Some(address), 0.);
+    }
+
+    pub fn detach(&mut self, index: usize, now: f64) {
+        (self.resources().owners.unwrap().update)(self, index, None, now);
+    }
+
     /// Newly committed compiled answers, in declaration order.
     pub fn take_baked(&self) -> impl Iterator<Item = (usize, &[Value])> {
         self.resources()
@@ -98,7 +139,13 @@ impl dyn Book {
         questions: Option<&BTreeMap<usize, Question>>,
     ) -> Option<Value> {
         let rows = self.resources();
-        (rows.project?)(self, rows.slots, cell, derive, questions)
+        (rows.project?)(
+            rows.rows,
+            self.cell(0, ResourcePart::Value),
+            cell,
+            derive,
+            questions,
+        )
     }
 }
 
@@ -136,6 +183,7 @@ book! {
     const PAGINATED: bool,
     const F: usize,
     const W: usize,
+    const OWNERS: usize,
 
     #[cfg(debug_assertions)]
     fn retained_work(&self) -> String {
@@ -160,7 +208,32 @@ book! {
     fn resources(&self) -> ResourceRows<'_> {
         ResourceRows {
             rows: &self.resources,
-            slots: self.local_slots,
+            owners: if OWNERS == 0 {
+                None
+            } else {
+                Some(&OwnerLinks {
+                    entries: |book| {
+                        let data = (book as &dyn Any).downcast_ref::<Self>().unwrap();
+                        &data.observers.0[0]
+                    },
+                    update: |book, index, address, now| {
+                        let data = (book as &mut dyn Any).downcast_mut::<Self>().unwrap();
+                        if let Some(address) = address {
+                            let entries = &mut data.observers.0[0];
+                            if data.mutations[index].needs_observer()
+                                && !entries.iter().any(|(i, _)| *i == index)
+                            {
+                                entries.push((index, address));
+                            }
+                        } else {
+                            data.observers.remove(index);
+                            let mut row = core::mem::take(&mut data.mutations[index]);
+                            row.detach();
+                            data.install_row(index, row, now);
+                        }
+                    },
+                })
+            },
             project: if PAGINATED {
                 Some(projection::read)
             } else {
@@ -665,7 +738,7 @@ book! {
             return Ok(None);
         }
         let changes = Data::mutations(self, plan, sends, assigned, writes, head, landed)?;
-        Ok(Some(changes.into()))
+        Ok(Some(MutationEffects::from_changes::<OWNERS, F>(changes)))
     }
 
     fn prepare<'a>(
@@ -724,7 +797,7 @@ book! {
         }
         out.extend_from_slice(&(self.mutations.len() as u64).to_le_bytes());
         for mutation in &self.mutations {
-            mutation.canonical_encode(&mut ticket_map, out);
+            mutation.canonical_encode::<OWNERS>(&mut ticket_map, out);
         }
         let mut live_keys: Vec<_> = self.live.keys().copied().collect();
         live_keys.sort_unstable();

@@ -916,6 +916,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
     class ScrollAxisLock(val nodeId: Int, val axis: Int)
     class ScrollStepResult(val nextX: Float, val nextY: Float)
     var renderRootOverride: Int = 0
+    internal val edges = ScrollEdges(context)
     val touchSlop = 16
     internal var fieldTouch: (android.view.MotionEvent, CanvasHitResult?) -> Boolean = { _, _ -> false }
     internal fun handleTouch(event: android.view.MotionEvent, hit: CanvasHitResult?) = fieldTouch(event, hit)
@@ -928,9 +929,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
     var nativeViewPunchClipOut: ((android.graphics.Canvas, Int, Float, Float, Float) -> Int)? = null
     var hasVisibleNativeViewAt: ((Float, Float) -> Boolean)? = null
     var hardwareLayerAcquireCount: Int = 0
-    var invalidateCount: Int = 0
     var exposedIdsForTest: Set<Int> = emptySet()
-    override fun invalidate() { invalidateCount++ }
     var samples = emptyMap<Int, GestureController.TransformState>()
     fun gestureTransform(id: Int): GestureController.TransformState? = samples[id]
     fun hasActiveGestureTransforms(): Boolean = samples.isNotEmpty()
@@ -969,7 +968,10 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/ScenePositions.kt"))
             .arg(root.join("app/src/main/java/exact/android/order/ChildOrder.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactControlsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ProgressStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactPickerHostStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/SelectMenuStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ProgressStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScrollSnapStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/WheelScrollStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneMetadata.kt"))
@@ -1068,6 +1070,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("tests/jvm/NativeViewHostLifecycleTest.kt"))
             .arg(root.join("tests/jvm/NativeHandoffTest.kt"))
             .arg(root.join("tests/jvm/NativeViewHardeningTest.kt"))
+            .arg(root.join("tests/jvm/NativeStretchTest.kt"))
             .output()
             .expect("invoke kotlinc for JVM tests");
         assert!(

@@ -282,8 +282,18 @@ pub extern "C" fn m_pan_release(view: u32, ms: f64) {
 /// Allocates an 8-byte-aligned `f64` input buffer (`len <= MAX_F64_IN`) for Gesture Program calls.
 #[no_mangle]
 pub extern "C" fn m_in_f64(len: u32) -> *mut f64 {
-    let n = len as usize;
-    if n > codec::MAX_F64_IN {
+    input_buffer(len as usize, codec::MAX_F64_IN)
+}
+
+/// A lift can supply one local point for every node in the down chain.
+#[cfg(feature = "tap-position")]
+#[no_mangle]
+pub extern "C" fn m_gp_tap_positions(len: u32) -> *mut f64 {
+    input_buffer(len as usize, 3 * codec::MAX_F64_IN)
+}
+
+fn input_buffer(n: usize, limit: usize) -> *mut f64 {
+    if n > limit {
         return core::ptr::null_mut();
     }
     unsafe {
@@ -439,7 +449,7 @@ pub extern "C" fn m_gp_touch_action(node: f64) -> u32 {
     codec::touch_action_to_u32(state().gesture_touch_action(node_id))
 }
 
-/// Steps one pointer sample through `GestureRuntime`; on `Down` reads `hit_len` node IDs from `F64_IN`.
+/// `F64_IN` holds node IDs on down and optional `[node, x, y]` triples on lift.
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
 pub extern "C" fn m_gp_pointer(
@@ -485,7 +495,31 @@ pub extern "C" fn m_gp_pointer(
             trailing: edge_trailing,
         },
     };
-    match state().gesture_pointer(sample, &hit_buf[..hit_count]) {
+    let motion = state();
+    let events = if cfg!(feature = "tap-position") && phase == PointerPhase::Up && hit_len != 0 {
+        let rows = unsafe {
+            if !hit_len.is_multiple_of(3) || hit_len as usize > F64_IN.len() {
+                GP_EVENTS.clear();
+                return 0;
+            }
+            &F64_IN[..hit_len as usize]
+        };
+        // Only actions that take a position have a row. Other tap recognizers
+        // still arbitrate in contact space, including those without an action.
+        let local = |id| {
+            rows.chunks_exact(3)
+                .find(|p| p[0] == id as f64)
+                .map(|p| [p[1], p[2]])
+                .or(Some([sample.x, sample.y]))
+        };
+        motion
+            .gestures
+            .step_at(sample, &local, &mut motion.engine)
+            .inspect(|events| motion.clear_playing_on_began(events))
+    } else {
+        motion.gesture_pointer(sample, &hit_buf[..hit_count])
+    };
+    match events {
         Ok(events) => unsafe { codec::encode_program_events_with_status(&events, &mut GP_EVENTS) },
         Err(_) => {
             unsafe { GP_EVENTS.clear() };

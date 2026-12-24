@@ -341,10 +341,17 @@ impl Site<'_> {
                 return Ok(());
             }
         }
+        let declares =
+            |id| mode::style(plan, &plan.node(exact_plan::NodesId(node_site as u32)), id).is_some();
         let mut leaf = |value: &exact_plan::Value| {
             // A choice can carry its option on each arm. Only a present arm sets a style.
             let value = match value {
-                exact_plan::Value::Option(None) => return Ok(quote("")),
+                exact_plan::Value::Option(None) => {
+                    let reread = style == StyleId::AccentColor
+                        && crate::tint::enabled(plan)
+                        && declares(StyleId::ColorScheme);
+                    return Ok(quote(if reread { crate::tint::AGAIN } else { "" }));
+                }
                 exact_plan::Value::Option(Some(payload)) => payload.as_ref(),
                 value => value,
             };
@@ -359,7 +366,13 @@ impl Site<'_> {
                     return Err("translate needs one or two lengths or percentages".into());
                 }
             }
-            let (css, themed) = crate::mode::leaf(plan, b, value, tuples, census)?;
+            let (mut css, themed) = crate::mode::leaf(plan, b, value, tuples, census)?;
+            if style == StyleId::ColorScheme
+                && crate::tint::enabled(plan)
+                && !declares(StyleId::AccentColor)
+            {
+                css.text.push_str(crate::tint::AGAIN);
+            }
             census.root_height |= document_root && css.root_height;
             census.paired_paint |=
                 css.paired && (!shadow_binding(b) || census.mounted_shadows.contains(&node_site));

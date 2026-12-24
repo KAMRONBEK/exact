@@ -17,6 +17,7 @@ pub(crate) struct Features {
     field_length: bool,
     field_scheme: bool,
     keyboard: bool,
+    tap_positions: bool,
     images: bool,
     image_sizes: bool,
     paragraphs: bool,
@@ -31,8 +32,10 @@ pub(crate) struct Features {
     backdrop_blur: bool,
     material_backdrop: bool,
     child_order: bool,
+    select: bool,
     tier2: bool,
     colours: bool,
+    viewport_scheme: bool,
     material: Option<String>,
     pub link_flags: Vec<&'static str>,
 }
@@ -74,6 +77,7 @@ impl Features {
             field_length: exact_core_plan::native_tables::uses_field_length(plan),
             keyboard,
             field_scheme: scheme && keyboard,
+            tap_positions: plan.uses_tap_positions(),
             images,
             image_sizes,
             tier2,
@@ -84,12 +88,14 @@ impl Features {
             scroll_snap: exact_core_plan::native_tables::uses_scroll_snap(plan),
             rounded_clips: link::plan_uses_android_rounded_clips(plan),
             child_order: crate::needs_child_order(plan),
+            select: link::plan_uses_select(plan),
             paragraphs: link::plan_uses_paragraphs(plan),
             inline_controls: link::plan_uses_inline_controls(plan),
             link_role: link::plan_uses_link_role(plan),
             progress: link::plan_uses_android_progress(plan),
             decoration,
             colours,
+            viewport_scheme: crate::reads_viewport_scheme(plan),
             material,
             link_flags: flags,
         }
@@ -97,6 +103,9 @@ impl Features {
 
     pub(crate) fn jni_map(&self) -> String {
         let mut map = String::from("{ global: Java_exact_android_Native_*;");
+        if self.viewport_scheme {
+            map.push_str(" Java_exact_android_WindowScheme_setDark;");
+        }
         if self.colours {
             map.push_str(" Java_exact_android_DynamicPaletteNative_*;");
         }
@@ -126,11 +135,13 @@ impl Features {
             (self.scroll_snap, "scroll", "ScrollSnap"),
             (self.rounded_clips, "scroll", "RoundedClips"),
             (self.child_order, "order", "ChildOrder"),
+            (self.select, "pickers", "SelectMenu"),
             (self.gradients, "gradients", "ExactGradients"),
             (self.material_backdrop, "glass", "MaterialBackdrop"),
             (self.progress, "controls", "Progress"),
             (self.backdrop_blur, "backdrop", "ExactBackdropBlur"),
             (self.colours, "colours", "ExactDynamicPalette"),
+            (self.viewport_scheme, "scheme", "WindowScheme"),
             (self.paragraphs, "paragraph", "Paragraph"),
             (self.inline_controls, "paragraph", "InlineControls"),
             (self.link_role, "links", "LinkRole"),
@@ -138,6 +149,7 @@ impl Features {
             (hit_test, "geometry", "VirtualHitTest"),
             (self.decoration, "text", "TextDecoration"),
             (self.keyboard, "keyboard", "KeyboardMotion"),
+            (self.tap_positions, "gestures", "TapPositions"),
             (self.field_length, "fields", "FieldLength"),
             (self.field_scheme, "fields", "FieldScheme"),
         ] {
@@ -353,7 +365,9 @@ pub(crate) fn compile_rust(
         (features.field_scheme, "--cfg=exact_field_scheme"),
         (!features.stub_inputs, "--cfg=exact_single_line_inputs"),
         (features.colours, "--cfg=exact_dynamic_colours"),
+        (features.viewport_scheme, "--cfg=exact_viewport_scheme"),
         (features.child_order, "--cfg=exact_android_child_order"),
+        (features.select, "--cfg=exact_select_control"),
         (features.gradients, "--cfg=exact_gradients"),
         (features.material_backdrop, "--cfg=exact_material_backdrop"),
         (features.backdrop_blur, "--cfg=exact_backdrop_blur"),
@@ -378,6 +392,7 @@ pub(crate) fn compile_rust(
         command("build", "exact-android")
             .args(features.paragraphs.then_some("--features=inline-text"))
             .args(features.tier2.then_some("--features=tier2-text"))
+            .args(features.select.then_some("--features=select"))
             .args(["--target", RUST_TARGET])
             .args(["--config", "profile.host-dev.strip=false"])
             .env("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", clang)

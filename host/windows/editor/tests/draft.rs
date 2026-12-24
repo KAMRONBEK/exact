@@ -101,6 +101,16 @@ fn seeded_a_repeated_deletion_stays_on_whole_characters() {
 }
 
 #[test]
+fn seeded_an_edit_that_no_longer_fits_removes_nothing() {
+    let mut ledger = Ledger::new(Some("ab"));
+    let mut editor = Editor::open(&ledger);
+    editor.0.edit(1..2, "xyz");
+    ledger.observe(Some("12345"));
+    editor.0.receive(&ledger.publish(), 5).unwrap();
+    assert_eq!(editor.0.text(), "12345");
+}
+
+#[test]
 fn seeded_an_app_that_ignores_its_input_does_not_undo_it() {
     let mut ledger = Ledger::new(Some("fixed"));
     let mut editor = Editor::open(&ledger);

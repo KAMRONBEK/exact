@@ -83,6 +83,105 @@ fn seeded_only_a_library_can_name_the_api_it_targets() {
     }
 }
 
+#[test]
+fn speech_synthesis_installs_one_read_along_contract_and_only_queries_tts() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    let module = app.join("modules/speech-synthesis");
+    for (file, content) in exact_module_schema::local::install::files("speech-synthesis").unwrap() {
+        let path = module.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.reader","name":"Reader"},"packages":["local/speech-synthesis"]}"#,
+    ).unwrap();
+    let entry = app.join("app.contract");
+    std::fs::write(&entry, r#"use speak, cancelSpeech, speechSynthesisState, SpeechUtteranceInfo, SpeechSynthesisState from "local/speech-synthesis"
+
+component Reader:
+  resource word = speechSynthesisState() as shape SpeechSynthesisState
+  mutation reading as shape SpeechUtteranceInfo
+  action tea:
+    send reading = speak(text="🍵を飲む", lang="ja-JP")
+  action stop:
+    cancelSpeech()
+  view:
+    column:
+      button "Tea" press=tea
+      button "Stop" press=stop
+      text `${word.utterance} ${word.charIndex} ${word.charLength}`
+"#).unwrap();
+    for host in ["ios", "macos", "web", "android"] {
+        contract::compile_path_ported_for_target(&entry, host).unwrap();
+    }
+    let plan = contract::compile_path(&entry).unwrap();
+    let out = temp.path().join("stage");
+    stage_android_native_views(&plan, &app, &out).unwrap();
+    // A speech request must be replaceable while the engine loads the voice.
+    let calls = std::fs::read_to_string(out.join("calls.kt")).unwrap();
+    assert!(!calls.contains("local/speech-synthesis/speak"));
+    let manifest = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    assert_eq!(
+        manifest
+            .matches("android.intent.action.TTS_SERVICE")
+            .count(),
+        1
+    );
+    assert!(!manifest.contains("RECORD_AUDIO"));
+    assert!(!manifest.contains("CustomTabsService"));
+
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.reader","name":"Reader"},"packages":["local/speech-synthesis","@exact/in-app-browser"]}"#,
+    ).unwrap();
+    std::fs::write(
+        &entry,
+        r#"use openBrowser, BrowserResult from "@exact/in-app-browser"
+use speak, SpeechUtteranceInfo from "local/speech-synthesis"
+component Reader:
+  mutation source as shape BrowserResult
+  mutation reading as shape SpeechUtteranceInfo
+  action link:
+    send source = openBrowser(url="https://www.rfc-editor.org/")
+  action read:
+    send reading = speak(text="🍵を飲む", lang="ja-JP")
+  view:
+    column:
+      button "Source" press=link
+      button "Read" press=read
+"#,
+    )
+    .unwrap();
+    let both = contract::compile_path_for_build(&entry, Default::default(), Some("android"))
+        .unwrap()
+        .compiled
+        .0
+        .unwrap()
+        .0;
+    let out = temp.path().join("with-browser");
+    stage_android_native_views(&both, &app, &out).unwrap();
+    let combined = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    assert_eq!(combined.matches("<queries>").count(), 1);
+    assert!(combined.contains("CustomTabsService"));
+    assert_eq!(
+        combined
+            .matches("android.intent.action.TTS_SERVICE")
+            .count(),
+        1
+    );
+
+    let path = module.join("android/AndroidManifest.xml");
+    let wrong = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("TTS_SERVICE", "OTHER");
+    std::fs::write(path, wrong).unwrap();
+    assert!(crate::check_manifests(&plan, &app, 29)
+        .unwrap_err()
+        .contains("queries"));
+}
+
 // All cases inspect one staging attempt. Only the immutable report survives the temporary app.
 fn report() -> &'static str {
     static REPORT: std::sync::OnceLock<String> = std::sync::OnceLock::new();

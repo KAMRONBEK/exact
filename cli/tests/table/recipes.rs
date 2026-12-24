@@ -171,24 +171,20 @@ fn translated_text_guide_distinguishes_launch_from_switching() {
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
 
-    let switch = r#"component App:
-  action change:
-    setLocale("de")
-  view:
-    button("Switch", press=change)
-"#;
+    let switch = block(section, "contract app.contract");
     std::fs::write(app.0.join("app.contract"), switch).unwrap();
     for host in hosts {
         let out = check(host);
-        if matches!(host, "macos" | "--strict") {
+        if matches!(host, "web" | "macos" | "--strict") {
             assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
             continue;
         }
         assert_eq!(out.exit_code, 1, "{host}");
         assert!(
-            out.findings.iter().any(|d| d.message.contains("setLocale")
-                && (matches!(host, "web" | "windows")
-                    || d.message.contains("let the host choose"))),
+            out.findings
+                .iter()
+                .any(|d| d.message.contains("setLocale")
+                    && d.message.contains("let the host choose")),
             "{host}: {:?}",
             out.findings
         );

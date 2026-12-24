@@ -95,6 +95,11 @@ extension ExactMacAppDelegate {
         fatalError("expected \(range), selected \(editor.selectedRange())")
       }
     }
+    precondition(window.makeFirstResponder(view("open")))
+    wait("button focus") { host.snapshot?.text(id("entries")!) == "1" }
+    split(false)
+    split(true)
+    precondition(window.firstResponder === view("open"))
     let blue = NSRange(4..<8)
     edit(filter, "red blue", blue)
     split(false)
@@ -102,6 +107,8 @@ extension ExactMacAppDelegate {
     split(true)
     precondition(filter.stringValue == "red blue")
     check(filter, blue)
+    precondition(
+      host.snapshot?.text(id("entries")!) == "1", "restoring a covered button repeated focusin")
 
     let caret = NSRange(1..<1)
     filter.activeEditor!.setSelectedRange(caret)

@@ -53,7 +53,7 @@ pub(crate) fn guarded_dataset_resources(plan: &Plan) -> bool {
 }
 
 fn dataset_reads_runtime(plan: &Plan, code: Code) -> bool {
-    active::walk(plan, vec![code]).iter().any(|i| match i.op {
+    plan.any_instruction(vec![code], |i| match i.op {
         Opcode::LoadSlot
         | Opcode::LoadItem
         | Opcode::LoadIndex
@@ -468,9 +468,9 @@ fn infallible_status_recovery(plan: &Plan) -> bool {
                 .flat_map(|h| crate::active::handler_codes(plan, &h)),
         )
         .collect();
-    !crate::active::walk(plan, inputs)
-        .iter()
-        .any(|i| i.op != Opcode::LoadResource && crate::active::reads_resource(i.op))
+    !plan.any_instruction(inputs, |i| {
+        i.op != Opcode::LoadResource && crate::active::reads_resource(i.op)
+    })
 }
 
 fn status_text(plan: &Plan, code: Code) -> bool {

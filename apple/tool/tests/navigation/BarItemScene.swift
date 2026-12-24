@@ -9,6 +9,8 @@ enum SceneTable: UInt32 {
   case paint = 4
   case textcolour = 5
   case shortcut = 7
+  case menucommand = 8
+  case authored = 9
 }
 
 struct ExactSceneTextColour {
@@ -47,7 +49,7 @@ struct ExactSceneChrome {
   var node: UInt32
   var bar: UInt32
   var mode: UInt32
-  var large: UInt32
+  var title_mode: UInt32
   var scroll: UInt32
   var header: UInt32
   var back: UInt32 = 0
@@ -173,9 +175,11 @@ final class Snapshot {
     case .covered: return covered[id] as? T
     case .textcolour: return colours[id] as? T
     case .paint: return paints[id] as? T
-    case .shortcut: return nil
+    case .menucommand: return menu[id] as? T
+    case .shortcut, .authored: return nil
     }
   }
+  var menu = [UInt32: ExactSceneMenuCommand]()
 }
 
 func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool {
@@ -194,8 +198,17 @@ final class FakeModals {
   var navigation: [UInt32: UINavigationController] = [:]
 }
 
+@MainActor
+func arrangementOwnsBar(_ host: SessionView, _ controller: UIViewController) -> Bool {
+  host.arrangementOwner === controller
+}
+
 final class SessionView: UIView {
-  let editor = UITextField()
+  weak var arrangementOwner: UIViewController?
+  let editor = BarEditor()
+  var identity: UInt64 = 1
+  var menuWindow: MenuWindow?
+  var dialogues: MenuDialogs?
   var snapshot: Snapshot?
   var mountedRoots: [UInt32] = []
   func mount(
@@ -230,6 +243,9 @@ final class SessionView: UIView {
   )] { modal.map { [(9, 1, 0, [$0])] } ?? [] }
   func splitColumnNav(_ outlet: UInt32, _ col: UInt32) -> UINavigationController? { nil }
   func allowZeroScrollSeed() -> Bool { false }
+  func attachStack(_ nav: UINavigationController, to target: UIView) {
+    target.addSubview(nav.view)
+  }
   func worked(_ name: String, _ id: UInt32) {}
   func dispatchPress(_ node: UInt32, generation: UInt32, snapshot: Snapshot) {
     pressed.append((node, generation))
@@ -303,7 +319,8 @@ struct ChromeBarItemsMain {
       session.identifiedContainer(21, forAutomation: true, children: automationChildren) == nil,
       "a build without test identifiers must omit automation markers")
     snap.kids[21] = [22, 23, 24]
-    snap.chromes[20] = ExactSceneChrome(node: 20, bar: 0, mode: 0, large: 0, scroll: 0, header: 21)
+    snap.chromes[20] = ExactSceneChrome(
+      node: 20, bar: 0, mode: 0, title_mode: 0, scroll: 0, header: 21)
     snap.covered[21] = ExactSceneCovered(node: 21, whole: 1)
     snap.store.texts[(UInt64(SceneTable.chrome.rawValue) << 32) | 20] = "Detail"
     snap.chromeItems[22] = ExactSceneChromeItem(
@@ -377,6 +394,7 @@ struct ChromeBarItemsMain {
     snap.store.texts[shortcut] = nil
     _ = screen.perform(restore.action, with: restore)
     check(session.pressed.isEmpty, "disabled, rebound or removed shortcut fired")
+    checkPlacedShortcut(screen, session, snap)
 
     let sheet = UIViewController()
     session.controllers[3] = sheet
@@ -764,7 +782,8 @@ struct ChromeBarItemsMain {
       !chromeOwnsReadoutView(session, 27, spinner), "removed readout must release view ownership")
 
     // Hiding the bar removes its projected buttons and reveals the header.
-    snap.chromes[20] = ExactSceneChrome(node: 20, bar: 2, mode: 1, large: 0, scroll: 0, header: 0)
+    snap.chromes[20] = ExactSceneChrome(
+      node: 20, bar: 2, mode: 1, title_mode: 0, scroll: 0, header: 0)
     snap.covered.removeValue(forKey: 21)
     session.applyNavigationChrome(changed: true, coverage: [21])
     check(!headerView.isHidden, "header view must unhide when Covered row is removed")

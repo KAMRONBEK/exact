@@ -231,6 +231,21 @@ fn authored_head_status_is_the_page_status() {
 }
 
 #[test]
+fn a_rendered_page_takes_the_accent_of_its_design() {
+    let dir = app(FIXTURE);
+    let design = "forma plain\ntheme\n  AccentColor = light-dark(#654321, #cba987)\n";
+    std::fs::write(dir.path().join("app.forma"), design).unwrap();
+    let server = prepare(dir.path()).unwrap_or_else(|errors| panic!("{errors:?}"));
+    let (answer, _) = serve(&server, DETAIL, LIMITS, answers);
+    for rule in [
+        ":root{--exact-accent:light-dark(#654321ff, #cba987ff);",
+        "html{color-scheme:light dark}",
+    ] {
+        assert!(answer.html.contains(rule), "{rule}\n{}", answer.html);
+    }
+}
+
+#[test]
 fn a_miss_with_an_ungated_root_read_never_fetches() {
     let source = edit("when false as shape", "as shape");
     let url = "/no/such/page";

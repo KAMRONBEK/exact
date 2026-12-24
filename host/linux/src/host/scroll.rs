@@ -13,9 +13,14 @@ where
         };
         #[cfg(feature = "pointing")]
         let mut left = _left;
-        let mut at = self.snapshot.parent(node);
+        // An open dialog is painted over the page that holds it, which must stay.
+        #[cfg(feature = "dialogs")]
+        let dialog = crate::paint::open_dialogs(&self.companion).last();
+        #[cfg(not(feature = "dialogs"))]
+        let dialog = None;
+        let mut at = self.snapshot.parent(node).filter(|_| dialog != Some(node));
         while let Some(scroller) = at {
-            at = self.snapshot.parent(scroller);
+            at = (self.snapshot.parent(scroller)).filter(|_| dialog != Some(scroller));
             let Some((clip, most)) = self.port(scroller) else {
                 continue;
             };

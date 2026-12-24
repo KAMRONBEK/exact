@@ -60,6 +60,8 @@ pub(super) struct Sites<const SELECT: u32> {
     #[cfg(exact_native)]
     pub submit: bool,
     #[cfg(exact_native)]
+    pub passwords: Vec<crate::input::fields::Password>,
+    #[cfg(exact_native)]
     pub native_views: bool,
     #[cfg(exact_native)]
     pub field_policy: bool,
@@ -224,6 +226,11 @@ impl<const SELECT: u32> Sites<SELECT> {
                 && crate::native::needs_dialogs(plan),
             #[cfg(exact_native)]
             submit: false,
+            #[cfg(exact_native)]
+            passwords: match has("prop.type") {
+                true => crate::input::fields::declared::<SELECT>(plan),
+                false => Vec::new(),
+            },
             #[cfg(exact_native)]
             native_views: has("node.NativeView"),
             #[cfg(exact_native)]
@@ -1022,7 +1029,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 flags
             };
         #[cfg(exact_native)]
-        let (mut flags, preview) = crate::submit::native_flags(self, core, site, row, flags);
+        let (mut flags, preview) = crate::submit::native_flags(self, site, row, flags);
         // Android shares bit 6 between field values and image measurement.
         #[cfg(all(exact_native, exact_canvas_images))]
         if exact_core::style_ir::ANDROID_IMAGE_SIZES && kind == Kind::Image {
@@ -1050,7 +1057,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 flags |= exact_scene::flag::PRESSABLE | exact_scene::flag::FOCUSABLE;
                 Some(exact_scene::Role::Link as u32)
             }
-            _ => crate::carried::separator_role(kind, &row.properties),
+            _ => crate::carried::separator_role(kind, row, core),
         };
         // Carried columns put focus and disabled flags on the node and accessibility state on its row.
         let (flags, mut state) = match (carried_ref.is_some(), self.columns) {
@@ -1071,6 +1078,14 @@ impl<const SELECT: u32> Sites<SELECT> {
                 (flags, (columns.state)(&row.properties))
             }
             _ => (flags, (0, 0)),
+        };
+        #[cfg(exact_native)]
+        let flags = if flags & exact_scene::flag::EDITABLE != 0
+            || cfg!(exact_mac_focus) && flags & exact_scene::flag::FOCUSABLE != 0
+        {
+            crate::submit::focus_flags(self, core, row.id, flags)
+        } else {
+            flags
         };
         #[cfg(all(feature = "painted-range", not(any(exact_native, exact_core_no_std))))]
         if matches!(kind, Kind::Range | Kind::Checkbox | Kind::Switch) {

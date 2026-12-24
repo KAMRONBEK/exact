@@ -2954,12 +2954,10 @@
           ]
         ],
         [
-          "large",
+          "title_mode",
           "u32",
-          [
-            0,
-            1
-          ]
+          [0, 2],
+          "Navigation title placement. 0 inline, 1 large, 2 leading inline."
         ],
         [
           "scroll",
@@ -5591,14 +5589,6 @@
     },
     {
       "name": "MeasureParagraph",
-      "native_fields": [
-        [
-          "single_line_field",
-          "u32",
-          [0, 1],
-          "Measure a single-line editor. Text and text areas leave this clear."
-        ]
-      ],
       "fields": [
         [
           "strut",
@@ -5651,6 +5641,12 @@
         [
           "edge",
           "u32"
+        ],
+        [
+          "field",
+          "u32",
+          [0, 2],
+          "0 measures text, 1 a single-line editor and 2 a text area."
         ]
       ]
     },
@@ -5744,8 +5740,8 @@
   "shortcuts_version_bit": 262144,
   "advisory_version_bit": 524288,
   "markdown_labels_version_bit": 1048576,
-  "native_version": 313,
-  "admission_version": 314,
+  "native_version": 317,
+  "admission_version": 318,
   "field_traits": {
     "content": [
       [
@@ -6420,8 +6416,8 @@
   },
   "vector_version": 307,
   "typography_vector_version": 308,
-  "native_vector_version": 315,
-  "admission_vector_version": 316,
+  "native_vector_version": 319,
+  "admission_vector_version": 320,
   "vector_kinds": [
     {
       "name": "Svg",

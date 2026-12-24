@@ -70,7 +70,7 @@ fn passive(p: &Plan, n: &NodesRow, inherited: bool) -> bool {
         } else if b.kind == BindingKind::Prop {
             match PropId::from_wire(b.id) {
                 Some(PropId::Text) => text = true,
-                Some(PropId::TestId | PropId::AccessibilityLabel) => {}
+                Some(PropId::TestId | PropId::AccessibilityLabel | PropId::FontShorthand) => {}
                 _ => return false,
             }
         }

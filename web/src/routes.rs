@@ -868,6 +868,8 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     let runtime = format!("{helper}{runtime}").replace("node.onclick=row.press||null;", "");
     let runtime = crate::head::simple_patch(plan, &runtime, census)?;
     let view = crate::resource::children(plan, None, None, census)?;
+    census.emitted_component_defs.clear();
+    let view_functions = census.view_functions.take();
     let mut runtime = crate::resource::each_runtime(plan, &runtime, false)?;
     crate::projection::nodes::specialize(plan, page, &mut runtime)?;
     js.push_str(&runtime);
@@ -878,6 +880,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     if crate::route_window::enabled(plan) {
         js.push_str(&crate::route_window::runtime(plan, census, false));
     }
+    js.push_str(&view_functions);
     js.push_str("const view=()=>");
     js.push_str(&view);
     js.push_str(";patch(r,view());addEventListener('hashchange',()=>{nav[5]=location.hash.slice(1);patch(r,view());});})();</script>");

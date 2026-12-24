@@ -243,11 +243,7 @@ impl HybridGestureSession {
                 trailing: trailing_edge,
             },
         };
-        let res = if phase == PointerPhase::Down {
-            self.runtime.step_down(sample, hit_chain, &mut self.engine)
-        } else {
-            self.runtime.step(sample, &mut self.engine)
-        };
+        let res = self.runtime.step_host(sample, hit_chain, &mut self.engine);
         match res {
             Ok(evs) => self.record_events(evs),
             Err(_) => STATE_POSSIBLE,

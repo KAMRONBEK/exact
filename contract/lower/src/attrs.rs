@@ -240,6 +240,10 @@ impl Lowerer<'_> {
             }
             "atoms" => return self.bind_atoms(a, scope, locals, bindings),
             "atomFaces" => return self.bind_atom_faces(a, scope, locals, bindings),
+            "bind" if tag == "list" => {
+                handlers.push((EventKind::Change, self.bind_selection(a)?, vec![]));
+                return Ok(());
+            }
             "keep-mounted" => return self.bind_keep_mounted(a, scope, locals, bindings),
             "navigationTabAccessory" => {
                 // Bind `navigationTabAccessory=true` (or dynamic bool expression) onto the carried

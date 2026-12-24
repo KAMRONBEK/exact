@@ -41,13 +41,46 @@ where
         if let Some((_, before)) = old.drain(same..).next() {
             focus = before;
         }
+        // Returning the focus does not scroll the page (HTML, "close the dialog").
+        let entered = !opened.is_empty();
         for id in opened {
             self.dialogs.open.push((id.clone(), focus));
             focus = self.find(&id).and_then(|dialog| self.first_stop(dialog));
         }
         if focus != self.focus {
             self.set_focus(focus.filter(|&id| self.snapshot.item(id).is_some()));
+            if let Some(node) = self.focus.filter(|_| entered) {
+                self.reveal(node);
+            }
         }
+    }
+
+    /// An action can open or close a dialog and then move the focus to `node`. The
+    /// dialog must first keep the focus that it returns, or return it. Returns whether
+    /// `node` can take the focus: not when it is disabled, in a closed dialog, or behind
+    /// an open one.
+    pub(super) fn enter_dialog(&mut self, node: u32) -> bool {
+        if !self.enabled(node) {
+            return false;
+        }
+        self.show_dialogs();
+        let open = &self.companion.open_modals;
+        let closed = std::iter::successors(Some(node), |&id| self.snapshot.parent(id))
+            .filter_map(|id| self.companion.node(id))
+            .filter(|meta| meta.semantic_tag.as_deref() == Some("dialog"))
+            .any(|meta| meta.id.as_ref().is_none_or(|id| !open.contains(id)));
+        if closed {
+            return false;
+        }
+        if let Some(id) = open.last() {
+            let dialog = self.find(id);
+            if dialog.is_none_or(|dialog| node != dialog && !self.inside(node, dialog)) {
+                // A dialog that has just opened returns the focus to `node`.
+                return self.dialogs.open.iter().all(|(kept, _)| kept != id);
+            }
+        }
+        self.follow_dialogs();
+        true
     }
 
     pub(super) fn note_closed(&mut self, id: &str) {
@@ -115,6 +148,7 @@ where
     fn outside(&self, x: f32, y: f32) -> Option<String> {
         let card = self.presented.as_ref()?.card?;
         let top = self.companion.open_modals.last()?;
-        (!card.contains(x as i32, y as i32) && self.dismissible(top, "any")).then(|| top.clone())
+        let inside = card.contains(x.floor() as i32, y.floor() as i32);
+        (!inside && self.dismissible(top, "any")).then(|| top.clone())
     }
 }

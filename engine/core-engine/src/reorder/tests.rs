@@ -139,3 +139,28 @@ fn reorder_drop_validates_payload_single_and_cross_list_in_core_engine() {
         Some("b->end:left->right")
     );
 }
+
+#[test]
+fn grouped_reorder_admission_requires_section_measurement() {
+    use exact_core_plan::{AdmissionHost as Host, StyleColumn};
+    let plan = contract::compile(include_str!(
+        "../../../../contract/tests/fixtures/section-reorder.contract"
+    ))
+    .unwrap();
+    for (host, column, supported) in [
+        (Host::UIKit, StyleColumn::Ios, true),
+        (Host::Portable, StyleColumn::Web, true),
+        (Host::Portable, StyleColumn::Neutral, false),
+        (Host::AppKit, StyleColumn::Ios, false),
+        (Host::AndroidCanvas, StyleColumn::Web, false),
+        (Host::Gtk, StyleColumn::Web, false),
+    ] {
+        let admission = exact_core_link::dynamic(column)
+            .admit_on(host, &plan, |_, _| {})
+            .unwrap();
+        assert_eq!(
+            admission.missing.contains_key("list.section-reorder"),
+            !supported,
+        );
+    }
+}

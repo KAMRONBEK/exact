@@ -161,7 +161,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
   private var windows: [UInt64: ExactWindow] = [:]
   // A link can request reuse even when the route has no window policy.
   private var requests: [UInt64: (target: String?, url: String, epoch: UInt64)] = [:]
-  private var lastSettings: (root: String, pane: String, frame: NSRect, epoch: UInt64)?
+  private var lastSettings: (root: String, pane: String, epoch: UInt64)?
   private var nextId: UInt64 = 1
   var appHandle: UnsafeMutableRawPointer?
 
@@ -196,6 +196,29 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
     return nil
   }
 
+  @MainActor func protocolCandidates(epoch: UInt64) -> [SessionView] {
+    // AppKit leaves hidden windows out of its ordering. Keep those sessions
+    // eligible after visible matches, in their creation order.
+    var remaining = windows
+    var ordered: [SessionView] = []
+    func append(_ window: ExactWindow) {
+      guard let view = window.sessionView, !view.retired, remaining[view.sessionId] === window
+      else { return }
+      remaining.removeValue(forKey: view.sessionId)
+      if view.snapshot == nil, let request = requests[view.sessionId], request.epoch != epoch {
+        return
+      }
+      ordered.append(view)
+    }
+    for case let win as ExactWindow in NSApp.orderedWindows where !win.isMiniaturized {
+      append(win)
+    }
+    for id in remaining.keys.sorted() {
+      if let win = remaining[id] { append(win) }
+    }
+    return ordered
+  }
+
   func checkOpening(_ host: SessionView, epoch: UInt64) -> Bool {
     guard host.firstFrameTime == nil, let request = requests[host.sessionId] else { return true }
     let current = request.epoch == epoch
@@ -207,9 +230,24 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
     windows.values.forEach { $0.sessionView?.applyWindowScheme(UInt32(scheme)) }
   }
 
+  /// Records where a named window reopens. A window that closes before its first page has not
+  /// been placed by anyone, and full screen is not a place to return to.
+  private func saveFrame(of window: ExactWindow) {
+    guard let host = window.sessionView, host.snapshot != nil, !windowName(host.sessionId).isEmpty,
+      let target = requests[host.sessionId]?.target, !window.styleMask.contains(.fullScreen),
+      let content = window.contentView?.frame
+    else { return }
+    // A window opens with a plain title bar. The content keeps its size and the window its top
+    // edge when the page covers the title bar or attaches a toolbar.
+    var frame = NSWindow.frameRect(
+      forContentRect: content, styleMask: window.styleMask.subtracting(.fullSizeContentView))
+    frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
+    UserDefaults.standard.set(NSStringFromRect(frame), forKey: target)
+  }
+
   func openAuxiliaryWindow(
     planData: Data, url: String, title: String, size: NSSize, targetId: String? = nil,
-    reuse: Bool, epoch: UInt64
+    reuse: Bool, epoch: UInt64, present: Bool = true
   ) -> ExactWindow {
     let named = targetId?.hasPrefix("exact:window:") == true
     let settings = targetId == "exact:window:settings"
@@ -240,6 +278,10 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
         ? [.titled, .closable, .resizable] : [.titled, .closable, .miniaturizable, .resizable],
       named: named)
     var frame = win.frame
+    if named, let targetId, let stored = UserDefaults.standard.string(forKey: targetId) {
+      let saved = NSRectFromString(stored)
+      if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(saved) }) { frame = saved }
+    }
     var startURL = url
     if settings {
       win.tabbingMode = .disallowed
@@ -247,7 +289,6 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
       win.standardWindowButton(.zoomButton)?.isEnabled = false
       if let saved = lastSettings, saved.epoch == epoch, saved.root == url {
         startURL = saved.pane
-        frame = saved.frame
       }
     }
     if named {
@@ -274,7 +315,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
     requests[sessionId] = (targetId, url, epoch)
     MainActor.assumeIsolated { installMacWorkspace(win, view) }
     view.bootIfNeeded()
-    if windows[sessionId] != nil && !ExactWindow.headless {
+    if present && windows[sessionId] != nil && !ExactWindow.headless {
       win.makeKeyAndOrderFront(nil)
     }
     return win
@@ -293,8 +334,9 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
         let session = sv.session, sv.snapshot != nil
       {
         let pane = stringBytes { exact_session_url(session, $0) }
-        lastSettings = (request.url, pane, win.frame, request.epoch)
+        lastSettings = (request.url, pane, request.epoch)
       }
+      if macosHasMultiWindow { saveFrame(of: win) }
       sv.retireWindow()
       (NSApp.delegate as? ExactMacAppDelegate)?.releasePrimaryWindow(win)
     }
@@ -306,6 +348,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
   }
 
   func teardownAuxiliarySessions() {
+    windows.values.forEach(saveFrame)
     // A module can close a window while it releases its resources.
     let sessions = windows.values.compactMap(\.sessionView)
     for session in sessions where !session.isPrimaryWindow {

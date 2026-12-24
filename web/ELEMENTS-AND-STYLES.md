@@ -75,6 +75,10 @@ Use `:hover::slider-thumb` and `:active::slider-thumb` to change the shadow on h
 
 Leave `color-scheme` unset to inherit the scheme. Use `light` or `dark` to fix a subtree’s scheme, or call `setScheme("system" | "light" | "dark")` inside an action to build a theme toggle. Form controls use browser defaults unless you set `background-color` or `color`. Set `opacity` on `disabled` buttons with an explicit `background-color`.
 
+To set the accent for the whole page, declare `AccentColor` in the [`theme` block of `app.forma`](../docs/site/pages/forma.md#write-a-design). Checkboxes, switches, sliders and progress bars use that accent. So do links in the default link color and text and fills that use `AccentColor`.
+
+To change the accent for a group of controls, set `accent-color="#224466"` on their container. If `app.forma` declares `AccentColor`, text and fills that use `AccentColor` in that group also take the local color. The default link color stays the same.
+
 To dim the page behind an open dialog, set `background-color="light-dark(#00000066, #00000099)"` in a `::backdrop` block on the dialog or in its style. A hex color or a Forma color token works too. The backdrop follows the dialog’s scheme without closing the dialog or resetting its fields.
 
 To blur what lies behind a box, name a material: `backgroundMaterial="glass"`, or another name from `contract vocab glass`. The box takes the material’s tint for the page’s color scheme, unless it has its own `background-color`. A material replaces a `backdrop-filter` on the same box. A modal route keeps its opaque ground, so put the material on a box inside it. `backgroundMaterial="progressive-blur"` fades from a blur at the top of the box to nothing at its bottom, for a header over a scrolling list; `progressiveBlurRadius` sets the blur at the top. When the reader asks for reduced transparency or forced colors, the box loses the blur and its default tint becomes the opaque page color.

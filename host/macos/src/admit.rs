@@ -128,6 +128,17 @@ pub(super) fn plan_refusals(
                 r.sites.insert(AdmissionSite::Node(id));
             }
         };
+        if node
+            .handlers
+            .iter()
+            .any(|id| plan.takes_tap_position(&plan.handler(id)))
+        {
+            refuse(
+                "handlers.event.dblclick".into(),
+                "AppKit cannot deliver a TapEvent to dblclick.".into(),
+                "Use press with MouseEvent.detail to detect a double click on macOS.",
+            );
+        }
         if is_origin && exact_core_plan::native_tables::is_audio(plan, &node) {
             refuse(
                 "node.Audio".into(),
@@ -284,7 +295,7 @@ fn macos_checker<'a>(
 
         let (mut refusals, has_motion_refusal) = preflight
             .get_or_init(|| {
-                crate::resources::plan(app_dir).map_err(general)?;
+                crate::resources::plan(app_dir, true).map_err(general)?;
                 crate::launch::sources(app_dir, &config.launch).map_err(general)?;
                 crate::reader::documents(plan, app_dir, is_origin).map_err(general)?;
                 local::check_macos(plan, app_dir).map_err(|errors| {

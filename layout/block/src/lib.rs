@@ -545,10 +545,7 @@ impl MeasuredBlockFrame {
             if self.column_content() {
                 self.space.percent_basis[1]
             } else {
-                self.space
-                    .block_measurement_target()
-                    .map(|target| (target - self.metrics.edges[1]).max(Z))
-                    .or_else(|| self.metrics.inner(1).filter(|_| self.metrics.definite[1]))
+                self.metrics.child_block_basis(&self.space)
             },
         ]
     }

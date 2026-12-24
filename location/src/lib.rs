@@ -17,7 +17,9 @@ pub use declared::{
     canonical, canonical_resolved, canonical_typed, canonical_with_fragment, match_route_names,
     undeclared, Declared, DeclaredParam,
 };
-pub use entity::{canonical_entity_key, canonical_entity_key_for_policy, WindowPolicy};
+pub use entity::{
+    canonical_entity_key, canonical_entity_key_for_policy, canonical_window_target, WindowPolicy,
+};
 pub use model::*;
 pub use projection::*;
 pub use redirect::{Redirect, RedirectTable, ResolvedRedirect};

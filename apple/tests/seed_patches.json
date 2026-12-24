@@ -938,8 +938,8 @@
         "chrome-large"
       ],
       "infrastructure": false,
-      "find": "results != nil || entries.contains { chrome($0.node)?.large == 1 }",
-      "replace": "(!column || !seeded(\"chrome-large\")) && (results != nil || entries.contains { chrome($0.node)?.large == 1 })"
+      "find": "results != nil || entries.contains { chrome($0.node)?.title_mode == 1 }",
+      "replace": "(!column || !seeded(\"chrome-large\")) && (results != nil || entries.contains { chrome($0.node)?.title_mode == 1 })"
     },
     {
       "file": "Chrome.swift",
@@ -947,8 +947,8 @@
         "chrome-large"
       ],
       "infrastructure": false,
-      "find": "c.navigationItem.largeTitleDisplayMode = row?.large == 1 ? .always : .never",
-      "replace": "c.navigationItem.largeTitleDisplayMode = row?.large == 1 && !seeded(\"chrome-large\") ? .always : .never"
+      "find": "c.navigationItem.largeTitleDisplayMode = row?.title_mode == 1 ? .always : .never",
+      "replace": "c.navigationItem.largeTitleDisplayMode = row?.title_mode == 1 && !seeded(\"chrome-large\") ? .always : .never"
     },
     {
       "file": "Chrome.swift",
@@ -1217,8 +1217,8 @@
         "skips-native-sheet-focus"
       ],
       "infrastructure": false,
-      "find": "  private func focusSheet(_ phase: String, _ target: UIView?) {\n    UIAccessibility.post(notification: .screenChanged, argument: target)\n",
-      "replace": "  private func focusSheet(_ phase: String, _ target: UIView?) {\n    if phase == \"close\", host?.seeded(\"skips-native-sheet-focus\") == true {\n      auditDialogFocus(\"close-skipped\", target?.accessibilityLabel.map { [$0] } ?? [])\n      return\n    }\n    UIAccessibility.post(notification: .screenChanged, argument: target)\n"
+      "find": "  private func focusSheet(_ phase: String, _ target: NSObject?) {\n    UIAccessibility.post(notification: .screenChanged, argument: target)\n",
+      "replace": "  private func focusSheet(_ phase: String, _ target: NSObject?) {\n    if phase == \"close\", host?.seeded(\"skips-native-sheet-focus\") == true {\n      auditDialogFocus(\"close-skipped\", target?.accessibilityLabel.map { [$0] } ?? [])\n      return\n    }\n    UIAccessibility.post(notification: .screenChanged, argument: target)\n"
     },
     {
       "file": "Dialogs.swift",
@@ -2439,8 +2439,8 @@
       "file": "Typography.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "    if !hyphenate && height == nil && spacing == 0 && dec == 0 && dir == .natural\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)\n    {\n",
-      "replace": "    if !hyphenate && height == nil && spacing == 0 && dec == 0 && dir == .natural && !dropUL\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && (!collapse || isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!))\n    {\n"
+      "find": "    if !hyphenate && line == nil && spacing == 0 && dec == 0 && dir == .natural\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)\n    {\n",
+      "replace": "    if !hyphenate && line == nil && spacing == 0 && dec == 0 && dir == .natural && !dropUL\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && (!collapse || isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!))\n    {\n"
     },
     {
       "file": "Typography.swift",

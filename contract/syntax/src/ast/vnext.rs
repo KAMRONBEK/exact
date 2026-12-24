@@ -194,6 +194,17 @@ pub struct StmtMatchArm {
     pub span: Span,
 }
 
+/// A component's `bind value = edit`, resolved against its declared props.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BindingPair {
+    /// Index of the value prop.
+    pub value: usize,
+    /// Index of the action prop.
+    pub edit: usize,
+    /// Location of the declaration.
+    pub span: Span,
+}
+
 /// Top-level and component-level Contract vNext metadata carried beside a [`crate::File`].
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct VNextSyntax {

@@ -345,6 +345,7 @@ struct ExactSceneMeasureParagraph {
   var hyphens: UInt32 = 0
   var trim: UInt32 = 0
   var edge: UInt32 = 0
+  var field: UInt32 = 0
 }
 enum SceneKernelDirection: UInt32 { case ltr = 0, rtl = 1 }
 enum SceneKernelFontStyle: UInt32 { case normal = 0, italic = 1 }
@@ -748,8 +749,8 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
         ),
         (
             "wrong_reader",
-            "row.large == 1, row.scroll == id, row.bar != 2",
-            "row.large == 1, row.bar != 2",
+            "row.title_mode == 1, row.scroll == id, row.bar != 2",
+            "row.title_mode == 1, row.bar != 2",
             "unselected list moved under the bar",
         ),
         (
@@ -835,11 +836,17 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     let navigation = fs::read_to_string(swift.join("Navigation.swift")).unwrap();
     let start = navigation.find("  func layoutEntries(").unwrap();
     let end = start + navigation[start..].find("\n  }").unwrap() + 4;
+    let commands = include_str!("../../swift/Shortcuts.swift").replace(
+        "UIDevice.current.userInterfaceIdiom",
+        "UIUserInterfaceIdiom.pad",
+    );
     let chrome_src = format!(
-        "{}\n{}\nextension SessionView {{\n{}\n}}\n",
+        "{}\n{}\nextension SessionView {{\n{}\n}}\n{commands}\n{}\n{}\n",
         fs::read_to_string(swift.join("Chrome.swift")).unwrap(),
         include_str!("../../swift/ChromeProminence.swift"),
-        &navigation[start..end]
+        &navigation[start..end],
+        include_str!("../../system-bars/MenuCommands.swift"),
+        include_str!("navigation/BarCommands.swift"),
     );
     let tmp = tempfile::tempdir().unwrap();
     let chrome_path = tmp.path().join("Chrome.swift");
@@ -853,9 +860,9 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     fs::write(&harness_path, &harness).unwrap();
     let badge_path = swift.join("ChromeBadge.swift");
     let support = [
-        "Shortcuts.swift",
         "ArrangementBar.swift",
         "ChromeReadout.swift",
+        "LeadingTitle.swift",
         "Control.swift",
         "NoTestIdentifiers.swift",
     ]
@@ -864,7 +871,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         let mut files = vec![a, b];
         files.extend(support.iter().map(PathBuf::as_path));
         files.push(&harness_path);
-        compile_swift(&files, &["TEXT_STYLES", "BUTTON"], out);
+        compile_swift(&files, &["TEXT_STYLES", "BUTTON", "ALERTS"], out);
     };
     compile_chrome(&chrome_path, &badge_path, &bin);
 
@@ -899,8 +906,12 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         "expected missing bar items to fail: {seeded_err}"
     );
     let badge_src = fs::read_to_string(&badge_path).unwrap();
+    let mut seeds = bar_item_seeds::SEEDS.to_vec();
+    if stdout.contains("PLACED_COMMANDS_PASSED") {
+        seeds.extend_from_slice(bar_item_seeds::MENU_SEEDS);
+    }
     readout_bar_seeds::run_seeds(
-        bar_item_seeds::SEEDS,
+        &seeds,
         &stdout,
         &chrome_src,
         &badge_src,
@@ -940,6 +951,7 @@ fn detail_search_keeps_a_push_visible_across_result_replacement() {
     let start = navigation
         .find("  private func isInteractiveTransition(")
         .unwrap();
+    let detach = navigation.split_once("extension SessionView:").unwrap().0;
     let bars = navigation.find("  func barsMoving(").unwrap();
     let end = bars + navigation[bars..].find("\n  }").unwrap() + 4;
     let applier = fs::read_to_string(root.join("apple/swift/ApplierApply.swift")).unwrap();
@@ -947,6 +959,7 @@ fn detail_search_keeps_a_push_visible_across_result_replacement() {
     let after = search + applier[search..].find("\n    var ancestors").unwrap();
     let text = format!(
         r#"{}
+{detach}
 typealias TextInputView = UITextField
 {offsets}
 {}

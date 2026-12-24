@@ -26,7 +26,10 @@ mod ledger;
 mod native_views;
 #[path = "../../hybrid/compile/plan.rs"]
 mod plan;
-pub use plan::{needs_child_order, needs_gestures, needs_material_backdrop, read_plan, uses_ime};
+pub use plan::{
+    needs_child_order, needs_gestures, needs_material_backdrop, read_plan, reads_viewport_scheme,
+    uses_ime,
+};
 mod verify;
 mod world_table;
 
@@ -115,7 +118,7 @@ pub use game::{
 #[cfg(windows)]
 pub use hybrid_verify::{bundled_image, check_resource_plan, package_hybrid, package_hybrid_to};
 pub use hybrid_verify::{
-    check_hybrid_entries, check_play_input, minimum_sdk, parse_verify_hybrid_args,
+    check_hybrid_entries, check_play_input, hybrid_settings, minimum_sdk, parse_verify_hybrid_args,
     verify_hybrid_apk, HybridSizes, HybridVerifyOptions,
 };
 pub use native_views::{check_manifests, stage_android_native_views, stage_hybrid};

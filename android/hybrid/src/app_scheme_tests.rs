@@ -1,4 +1,4 @@
-use crate::{window::AndroidApp, FixedMeasure, Session};
+use crate::{window::AndroidApp, BootInputs, FixedMeasure, Session};
 use exact_engine_api::Viewport;
 use exact_scene::flag;
 
@@ -36,23 +36,37 @@ fn compile(source: &str) -> AndroidApp {
 }
 
 fn open(app: &AndroidApp, id: u64, wake: impl Fn() + Send + Sync + 'static) -> Session {
+    open_in(app, id, false, wake)
+}
+
+fn open_in(
+    app: &AndroidApp,
+    id: u64,
+    dark: bool,
+    wake: impl Fn() + Send + Sync + 'static,
+) -> Session {
     let viewport = Viewport {
         width: 390.,
         height: 844.,
         font: 16.,
     };
-    let insets = Default::default();
-    Session::new_in_app(
+    let inputs = BootInputs {
+        dark,
+        ..Default::default()
+    };
+    Session::new_in_app_with_hook(
         app,
         id,
         id == 1,
         false,
         "/",
         None,
+        inputs,
         viewport,
-        insets,
+        Default::default(),
         FixedMeasure,
         wake,
+        |_| Ok(()),
     )
     .unwrap()
 }
@@ -97,10 +111,12 @@ fn set_scheme_overrides_the_system_until_the_app_returns_to_it() {
     assert_eq!(session.take_scheme(), Some(true));
 
     // The system may change under the override without showing through.
-    assert!(!session.set_dark(true));
-    assert!(!session.set_dark(false));
-    assert!(session.take_and_acknowledge_delta().is_none());
-    assert!(!session.set_dark(true));
+    for system in [true, false, true] {
+        assert!(session.set_dark(system));
+        assert!(!session.set_dark(system));
+        assert!(session.take_and_acknowledge_delta().is_none());
+        assert_eq!(session.take_scheme(), None);
+    }
 
     // State and scheme change in one delta.
     press(&mut session, PICK_LIGHT);
@@ -163,6 +179,61 @@ fn a_scheme_chosen_during_a_flight_waits_for_the_next_delta() {
     assert!(session.acknowledge_in_flight());
     colours(&mut session).unwrap();
     assert_eq!(session.take_scheme(), Some(true));
+}
+
+#[test]
+fn a_viewport_reader_keeps_reading_the_system_scheme() {
+    let app = compile(&APP
+        .replace(
+            "component App\n",
+            "type Media = { prefersColorScheme: string }\ncomponent App\n  resource vp = exactViewport() as shape Media\n",
+        )
+        .replace("text scheme color", "text `system ${vp.prefersColorScheme}` color"));
+    let mut session = open(&app, 1, || {});
+    let light = colours(&mut session).unwrap();
+    assert_eq!(session.take_scheme(), Some(false));
+    let reads = |bytes: &[u8], system: &str| {
+        let text = format!("system {system}");
+        bytes.windows(text.len()).any(|w| w == text.as_bytes())
+    };
+    assert!(reads(&light, "light"));
+
+    press(&mut session, DARK);
+    let dark = colours(&mut session).unwrap();
+    assert!(reads(&dark, "light"));
+    assert_eq!(session.take_scheme(), Some(true));
+
+    // Only the text changes, because the app still draws in dark.
+    assert!(session.set_dark(true));
+    let delta = session.take_and_acknowledge_delta().unwrap();
+    assert!(reads(&delta, "dark"));
+    assert_eq!(delta[12], 0, "nothing is recoloured");
+    assert_eq!(session.take_scheme(), None);
+
+    press(&mut session, PICK_SYSTEM);
+    assert_eq!(session.take_and_acknowledge_delta(), None);
+    assert!(session.set_dark(false));
+    assert_eq!(colours(&mut session).unwrap(), light);
+    assert_eq!(session.take_scheme(), Some(false));
+}
+
+#[test]
+fn a_window_opened_in_the_dark_follows_the_system_from_there() {
+    let app = app();
+    let mut light = open(&app, 1, || {});
+    let mut dark = open_in(&app, 2, true, || {});
+    let light = colours(&mut light).unwrap();
+    let night = colours(&mut dark).unwrap();
+    assert_ne!(light, night);
+    assert_eq!(dark.take_scheme(), Some(true));
+    assert!(!dark.set_dark(true));
+
+    press(&mut dark, PICK_LIGHT);
+    let picked = colours(&mut dark).unwrap();
+    assert_eq!(dark.take_scheme(), Some(false));
+    press(&mut dark, PICK_SYSTEM);
+    assert_ne!(colours(&mut dark).unwrap(), picked);
+    assert_eq!(dark.take_scheme(), Some(true));
 }
 
 #[test]

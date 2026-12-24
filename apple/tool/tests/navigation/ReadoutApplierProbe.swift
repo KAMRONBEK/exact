@@ -131,7 +131,7 @@ struct ExactSceneChrome {
   var node: UInt32
   var bar: UInt32 = 1
   var mode: UInt32 = 0
-  var large: UInt32 = 0
+  var title_mode: UInt32 = 0
   var scroll: UInt32 = 0
   var header: UInt32 = 0
   var back: UInt32 = 0
@@ -478,7 +478,7 @@ final class SessionView: UIView {
   func applyNativeAppearances(_ touched: Set<UInt32>, _ gates: Set<UInt32>) {
     onAppearance?()
   }
-  func updateShortcutMenu(_: Revision, _: Bool, _: [UInt32]) {}
+  func updateShortcutMenu(_: Revision, _: Bool, _: [UInt32], _: Bool, _: [UInt32]) {}
   func applyViewlessHint(_: ExactSceneNode, _: Snapshot) {}
   func applyControlHint(_: UIView, _: ExactSceneNode, _: Snapshot) {}
   func updateDocumentTitle(contextChanged: Bool, revision: SceneRevision) {}

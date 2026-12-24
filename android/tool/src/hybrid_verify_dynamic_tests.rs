@@ -14,6 +14,7 @@ fn seeded_hybrid_verify_enforces_dynamic_colour_p9_isolation_and_strict_exports(
     let mut dyn_dex = minimal_dex("Lexact/android/DynamicPaletteNative;");
     set_marker(&mut dyn_dex, "D8", 29);
     let exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.dyn".into(),
         world: None,
         min_sdk: 29,
@@ -178,6 +179,7 @@ fn seeded_hybrid_verify_refuses_malformed_dex_tables_and_secondary_dex() {
     let so = elf(PAGE);
     let plain_dex = minimal_dex("Lexact/android/ExactActivity;");
     let exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.dyn".into(),
         world: None,
         min_sdk: 29,
@@ -455,7 +457,7 @@ fn seeded_host_jars_require_host_and_runtime_definitions_across_dex_files() {
     let app = tempfile::tempdir().unwrap();
     std::fs::write(
         app.path().join("app.json"),
-        r#"{"host":{"android":{"minSdkVersion":30}}}"#,
+        r#"{"app":{"id":"org.exact.app","name":"Test"},"host":{"android":{"minSdkVersion":30}}}"#,
     )
     .unwrap();
     let raised = resolve_expectations(&HybridVerifyOptions {
@@ -637,6 +639,88 @@ fn product_apk(body: &str, full: bool) -> Vec<u8> {
         entries.push(("classes2.dex", &controller, 0));
     }
     build_zip(&entries, true)
+}
+
+#[test]
+fn seeded_signed_apk_must_match_the_requested_version_and_android_build() {
+    let app = tempfile::tempdir().unwrap();
+    use sha2::{Digest, Sha256};
+    let source = r#"{"app":{"id":"org.exact.source","name":"Probe"}}"#;
+    std::fs::write(app.path().join("app.json"), source).unwrap();
+    let generated = app.path().join(".shells");
+    std::fs::create_dir(&generated).unwrap();
+    let config = generated.join("app.json");
+    let mut manifest = serde_json::json!({
+        "app":{"id":"org.exact.probe","name":"Probe","version":"1.2.3","buildNumber":"5"},
+        "host":{"android":{"buildNumber":"23"}}
+    });
+    let write = |value: &serde_json::Value| std::fs::write(&config, value.to_string()).unwrap();
+    write(&manifest);
+    let mut options = HybridVerifyOptions {
+        app_dir: Some(app.path().into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        resolve_expectations(&options).unwrap().package,
+        "org.exact.source"
+    );
+    let digest = format!("{:x}", Sha256::digest(source));
+    std::fs::write(generated.join("app-source.sha256"), digest).unwrap();
+    assert_eq!(
+        resolve_expectations(&options).unwrap().package,
+        "org.exact.probe"
+    );
+    options.package_override = Some("org.exact.other".into());
+    let apk = product_apk("column", false);
+    let verify = |code, name, major| {
+        let expected = resolve_expectations(&options).unwrap();
+        let mut tools = MockTools::plain(&expected.package, false);
+        let mut attributes = String::new();
+        for (key, value) in [
+            ("versionCode(0x0101021b)", code),
+            ("versionName(0x0101021c)", name),
+            ("versionCodeMajor(0x01010576)", major),
+        ] {
+            if let Some(value) = value {
+                attributes.push_str(&format!(
+                    "    A: http://schemas.android.com/apk/res/android:{key}={value}\n"
+                ));
+            }
+        }
+        let at = tools.tree.find("      E: application").unwrap();
+        tools.tree.insert_str(at, &attributes);
+        verify_hybrid_with(&apk, &options, &expected, &tools)
+    };
+    let code = Some("23");
+    let name = Some(r#""1.2.3" (Raw: "1.2.3")"#);
+    verify(code, name, None).unwrap();
+    verify(Some("0x00000017"), name, None).unwrap();
+    assert!(verify(Some("0x00000018"), name, None).is_err());
+    for (code, name, major) in [
+        (Some("5"), name, None),
+        (code, Some(r#""1.2.30""#), None),
+        (code, name, Some("1")),
+        (None, None, None),
+    ] {
+        let error = verify(code, name, major).unwrap_err();
+        assert!(error.contains("version"), "{error}");
+    }
+
+    manifest["app"].as_object_mut().unwrap().remove("version");
+    write(&manifest);
+    verify(code, None, None).unwrap();
+    assert!(verify(code, name, None).is_err());
+
+    manifest = serde_json::json!({"app":{"id":"org.exact.probe","name":"Probe"}});
+    write(&manifest);
+    verify(None, None, None).unwrap();
+    assert!(verify(code, None, None).is_err());
+    assert!(verify(None, name, None).is_err());
+    assert!(verify(None, None, Some("0")).is_err());
+    manifest["app"]["version"] = "1.2.3".into();
+    write(&manifest);
+    verify(Some("1"), name, None).unwrap();
+    assert!(verify(None, name, None).is_err());
 }
 
 #[test]

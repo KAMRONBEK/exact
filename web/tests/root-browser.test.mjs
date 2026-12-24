@@ -171,7 +171,69 @@ test('document head follows runner depth, order, navigation and removal in Chrom
         title:'Host',description:'Host description',image:null,canonical:null,robots:null
       });
     });
-    console.info('head: 6 runner checkpoints, 4 cold documents; embedded mounts own no head');
+    embedding = false;
+    async function comparePresses({name, html, presses}, removeTags = false) {
+      mutate = () => html;
+      await page(async p => {
+        await p.call('Page.navigate', {url: server.url.href});
+        await fixtureReady(p, name, "document.readyState==='complete'&&!!document.querySelector('[data-testid=change]')");
+        for (const [i, frame] of presses.entries()) {
+          if (removeTags && i === 1) {
+            await p.evaluate("document.head.querySelectorAll('title,meta[name=description],meta[name=robots]').forEach(n => n.remove())");
+          }
+          if (i) await p.evaluate("document.querySelector('[data-testid=change]').click()");
+          expect(await readHead(p), `${name} press ${i}`).toEqual(expectedHead(frame));
+        }
+      });
+    }
+    for (const example of data.standalone) await comparePresses(example);
+    for (const [name, write, press = 1] of [
+      ['release', 'if(parent===r)documentHead();'],
+      ['formatted', 'document.title=v'],
+      ['counter', 'document.title=v'],
+      ['derived', 'n.content=v'],
+      ['derived', 'n.content=v', 2],
+    ]) {
+      const example = data.standalone.find(entry => entry.name === name);
+      const at = press === 1 ? example.html.indexOf(write) : example.html.lastIndexOf(write);
+      expect(at).toBeGreaterThan(-1);
+      const html = example.html.slice(0, at) + 'void 0' + example.html.slice(at + write.length);
+      await expect(comparePresses({...example, html})).rejects.toThrow(`${name} press ${press}`);
+    }
+    async function compareEdits(html, accepted, next) {
+      mutate = () => html;
+      await page(async p => {
+        await p.call('Page.navigate', {url: server.url.href});
+        await fixtureReady(p, 'title editor', "document.readyState==='complete'&&!!document.querySelector('input')");
+        const edits = await p.evaluate(`(() => {
+          const field = document.querySelector('input'), errors = [];
+          window.addEventListener('error', event => errors.push(event.message));
+          return ['&', '&&', 'a'].map(value => {
+            field.value = value;
+            field.dispatchEvent(new Event('input', {bubbles: true}));
+            return [field.value, document.title, document.querySelector('[data-testid=previous]').textContent, errors.slice()];
+          });
+        })()`);
+        const first = ['&', accepted, 'ok', []];
+        expect(edits, 'title edit rollback').toEqual([first, first, ['a', next, '&', []]]);
+      });
+    }
+    // One ampersand fits and two exceed the reduced UTF-8 limit.
+    for (const [html, limit, title, next, guard] of [
+      [data.editors[0], 5, '&amp;', 'a', 'if(bytes>$htmlLimit)'],
+      [data.editors[1], 3, '&&', 'aa'],
+      [data.editors[2], 5, '%26', 'a'],
+    ]) {
+      const reduced = html.replace('67108864', String(limit));
+      expect(reduced !== html, title + ' byte limit').toBe(true);
+      await compareEdits(reduced, title, next);
+      const unchecked = guard ? reduced.replace(guard, 'if(false)') : reduced.replace('if(!$fits(', 'if(false&&!$fits(');
+      expect(unchecked).not.toBe(reduced);
+      await expect(compareEdits(unchecked, title, next)).rejects.toThrow('title edit rollback');
+    }
+    const derived = data.standalone.find(entry => entry.name === 'derived');
+    await comparePresses(derived, true);
+    console.info('head: 6 navigation checkpoints, 4 cold documents, 18 standalone checkpoints, 3 tag recovery checkpoints, 9 edits and an embedded mount');
   }finally{await browser?.close();server?.stop(true);rmSync(dir,{recursive:true,force:true});}
 },120000);
 

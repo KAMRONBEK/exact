@@ -207,3 +207,47 @@ assert.deepEqual(walk(root), ['Show', 'Ready', 'Ready']);
 "#,
     );
 }
+
+#[test]
+fn shared_buttons_read_their_arguments_only_on_the_selected_route() {
+    let source = r#"routes nav:
+  home "/" render=build
+  stats "/stats" render=request
+  item "/items/:id" render=request
+component App:
+  state count = 1
+  state saved = 0
+  derive current = top(nav)
+  action keep(value: number):
+    saved = value
+  action bump:
+    count = count + 1
+  view:
+    column:
+      link "Stats" href=path("stats")
+      if current.name == "stats":
+        Press(name="One", hit=keep(count))
+        Press(name="Two", hit=keep(count))
+        button "Change" press=bump
+        text saved.toString()
+component Press(name: string, hit: action()):
+  view:
+    button name press=hit
+"#;
+    component_dom::run(
+        &page(source, "/stats/", false),
+        r#"
+const assert = require('node:assert/strict');
+const press = index => buttons(root)[index].onclick(ev());
+assert.deepEqual(walk(root), ['Stats', 'One', 'Two', 'Change', '0']);
+press(0);
+assert.equal(walk(root).at(-1), '1');
+press(2);
+press(1);
+assert.equal(walk(root).at(-1), '2');
+press(2);
+press(0);
+assert.equal(walk(root).at(-1), '3');
+"#,
+    );
+}

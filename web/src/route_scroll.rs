@@ -275,28 +275,22 @@ fn shared_paths(plan: &Plan, kinds: &[usize]) -> bool {
             && !router_tabs(plan, id)
             && entry_tabs(plan, id).is_none()
     };
+    if let [site] = kinds {
+        let node = plan.node(NodesId(*site as u32));
+        return plan.arm_path(node.arm).any(|(_, id)| repeated(id));
+    }
+    // With several paths, also check repeated siblings under any shared parent.
     let mut parents = std::collections::HashSet::new();
     for &site in kinds {
-        let mut at = Some(NodesId(site as u32));
-        while let Some(id) = at {
-            let node = plan.node(id);
-            let (mut parent, mut arm) = (node.parent, node.arm);
-            while let (None, Some(id)) = (parent, arm) {
-                let region = plan.arm(id).region;
-                if repeated(region) {
-                    return true;
-                }
-                let row = plan.region(region);
-                (parent, arm) = (row.parent, row.arm);
-            }
-            if kinds.len() > 1 && !parents.insert(parent) {
+        let node = plan.node(NodesId(site as u32));
+        let path = crate::mode::ancestry(plan, crate::mode::parent(plan, &node));
+        for parent in path.map(Some).chain([None]) {
+            if !parents.insert(parent) {
                 break;
             }
-            at = parent;
         }
     }
-    // Several saved paths can scan the same siblings even outside a repeated arm.
-    kinds.len() > 1
+    !parents.is_empty()
         && plan.regions.iter().enumerate().any(|(i, row)| {
             repeated(RegionsId(i as u32))
                 && parents.contains(&dom_parent(plan, row.parent, row.arm))

@@ -1293,7 +1293,7 @@ fn macos_wave6_dogfood_regressions_hold() {
     );
     let drain_idx = session.find("drainMacWorldCommands(self)").unwrap();
     let take_idx = session
-        .find("guard let raw = exact_session_take(session)")
+        .find("guard let raw = protocolOpens.take(session)")
         .unwrap();
     assert!(
         drain_idx < take_idx,

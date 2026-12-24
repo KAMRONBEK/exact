@@ -64,6 +64,7 @@ object AndroidHybridRegressionTest {
         testOwnerResultsBeforeDraw()
         testSplashExit()
         testOwnerSettleWaiters()
+        testWindowScheme()
         testNativePress()
         testVectorIconReuse()
         testRoundedBoxClips()
@@ -80,6 +81,7 @@ object AndroidHybridRegressionTest {
         requireHybridEquals(null, exactProtocolRoute(raw, template, true), "restoration cannot replay a launch")
         testNativeButtonCaption()
         testPickerButtons { emptyScene().bytes() }
+        testSelectMenus { emptyScene().bytes() }
         testListReveals { emptyScene() }
         testRecycledNodeDropsText()
         testTruncatedEntriesTailThrowsFailClosed()
@@ -725,9 +727,9 @@ object AndroidHybridRegressionTest {
         requireHybridEquals(null, scene.runBackgrounds(paragraph), "an unpainted paragraph builds nothing")
         // One paint draws every run of a line, so a run without a background must clear the last one.
         val pen = TextPaint()
-        InlineStyle(TextPaint(), blue).updateDrawState(pen)
+        InlineStyle(LabelPaint(TextPaint.ANTI_ALIAS_FLAG), blue).updateDrawState(pen)
         requireHybridEquals(blue, pen.bgColor, "paint the run's background")
-        InlineStyle(TextPaint()).updateDrawState(pen)
+        InlineStyle(LabelPaint(TextPaint.ANTI_ALIAS_FLAG)).updateDrawState(pen)
         requireHybridEquals(0, pen.bgColor, "clear the background after its run")
     }
 

@@ -13,7 +13,7 @@ pub struct Local {
 
 fn commit(record: &mut dyn Record, schema: &str, rows: &[Row]) -> Result<(), String> {
     let bytes = serde_json::to_vec(&json!({"format":1,"schema":schema,"rows":rows}));
-    record.write(&bytes.map_err(|e| e.to_string())?)
+    record.write(bytes.map_err(|e| e.to_string())?)
 }
 
 impl Local {

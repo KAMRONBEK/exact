@@ -73,17 +73,10 @@ impl Session {
             Some(ack) => self.engine.take_acknowledged_host_commands(ack),
             None => self.engine.take_host_commands(),
         };
-        #[cfg(exact_android_open_url)]
-        {
-            let epoch = self.engine.seen_auth_epoch();
-            if self.open_urls.0 != epoch {
-                self.open_urls = (epoch, Vec::new());
-            }
-        }
         for command in commands {
             match command {
                 #[cfg(exact_android_open_url)]
-                OpenUrl(url) => self.open_urls.1.push(url),
+                OpenUrl(url) => self.engine.android_launches().push(url),
                 #[cfg(exact_list_reveals)]
                 Reveal(..) | RevealInsets(..) => self.host_commands.push(command),
                 #[cfg(exact_field_commands)]
@@ -109,6 +102,15 @@ impl Session {
 
     /// A flight, queued refresh or unsuccessful take still needs delivery.
     pub fn has_pending_revision(&self) -> bool {
+        #[cfg(all(
+            exact_native,
+            exact_android_canvas,
+            exact_canvas_images,
+            any(exact_android_image_events, not(exact_core_product))
+        ))]
+        if self.engine.image_scene_pending() {
+            return true;
+        }
         #[cfg(all(exact_native, exact_dialogs))]
         if self.dialogs.pending_tail_sync || !self.dialogs.deferred_invokers.is_empty() {
             return true;

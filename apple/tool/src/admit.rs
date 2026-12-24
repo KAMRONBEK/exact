@@ -128,6 +128,16 @@ fn collect_product_refusals(
     gaps: &link::ProductGaps,
     refusals: &mut Vec<IosAdmissionRefusal>,
 ) -> bool {
+    let start = refusals.len();
+    for issue in &gaps.calculations {
+        refusals.extend(issue.sites.iter().map(|&site| IosAdmissionRefusal {
+            key: Some(issue.key.clone()),
+            message: issue.message.clone(),
+            guidance: Some(issue.repair.clone()),
+            site: Some(site),
+            ..Default::default()
+        }));
+    }
     let mut shared = BTreeMap::<exact_plan::BindingsId, Vec<&str>>::new();
     let mut report = |key: &str, site| {
         refusals.push(IosAdmissionRefusal {
@@ -152,7 +162,8 @@ fn collect_product_refusals(
             report(key, Some(site));
         }
     }
-    collect_paint_refusals(plan, gaps.paint.iter().copied(), [], refusals) || !gaps.other.is_empty()
+    collect_paint_refusals(plan, gaps.paint.iter().copied(), [], refusals)
+        || refusals.len() != start
 }
 
 pub(crate) fn paint_failure(
@@ -357,17 +368,14 @@ pub fn check_ios_plan(
     if !standalone {
         check(exact_apple_stamp::classify::unlinked_wakelock(plan));
         check(exact_apple_stamp::classify::unlinked_orientationlock(plan));
-        if plan.modules.iter().any(|m| {
-            exact_module_schema::local::provider_interface(plan.str(m.package))
-                == exact_pkg_in_app_browser::PACKAGE_ID
-        }) {
+        if let Some((call, id)) = exact_module_schema::local::standalone_apple_calls(plan).next() {
+            let package = exact_module_schema::local::provider_interface(id);
             refusals.push(app_error(
                 Some("modules.send".into()),
-                format!(
-                    "openBrowser from {} requires a standalone UIKit app",
-                    exact_pkg_in_app_browser::PACKAGE_ID
-                ),
-                Some("Use openBrowser without collections, Canvas drawers or worlds.".into()),
+                format!("{call} from {package} requires a standalone UIKit app"),
+                Some(format!(
+                    "Use {call} without collections, Canvas drawers or worlds."
+                )),
             ));
         }
     }

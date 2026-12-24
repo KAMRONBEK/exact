@@ -1459,3 +1459,27 @@ fn interestfor_requires_host_tooltip_presentation() {
         );
     }
 }
+
+#[test]
+fn saved_web_plans_refuse_list_selection() {
+    let app = App::new();
+    let source = r#"component App:
+  state selected: string[] = []
+  view:
+    list virtualized=true bind=selected height=120:
+      for id in ["a", "b"] key=id:
+        button id height=40
+"#;
+    app.write("app.contract", source);
+    app.manifest(&json!({"app":{"id":"example.selection","name":"Selection"}}));
+    app.run(BUILD, 0);
+    let path = app.0.join("app.plan");
+    let bytes = std::fs::read(&path).unwrap();
+    let plan = exact_plan::Plan::decode(&bytes).unwrap();
+    let web = contract::admit_saved_web_plan(&plan, &bytes, &path, &app.0, None, &[]).err();
+    let errors = web.expect("admitted a saved plan with list selection");
+    assert!(
+        errors.iter().any(|e| e.message.contains("Remove `bind`")),
+        "{errors:?}"
+    );
+}

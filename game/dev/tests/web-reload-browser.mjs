@@ -78,14 +78,9 @@ try {
   writeFileSync(join(gen3Dir, 'fixture.wasm'), Buffer.from([0x00, 0x00, 0x00, 0x00]));
   writeFileSync(join(gen3Dir, 'schema.mjs'), schemaSource);
 
-  const game = {
-    dir: STARTER_DIR,
-    own: false,
-    engine: ENGINE,
-    name: 'exact-game-starter-2d',
-  };
+  const htmlFile = 'web/index.html';
   server = startWebReloadServer({
-    game,
+    files: ['web/app.mjs', 'web/extra.js'],
     cacheRoot,
     port: 0,
     keyMap: { ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right' },
@@ -95,6 +90,9 @@ try {
         ? Response.json({ ok: true, tune: 'alive' })
         : null,
   });
+
+  const starter = await Bun.file(join(STARTER_DIR, htmlFile)).text();
+  server.setPage(new Map([[htmlFile, starter]]));
 
   // Pre-broadcast gen 1 so EventSource delivers it immediately on page connect.
   server.broadcast('generation', {
@@ -111,13 +109,10 @@ try {
   });
   const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
   // A missing page file can leave the first tab on the fallback canvas.
-  const htmlFile = 'web/index.html';
-  mkdirSync(join(cacheRoot, 'web'));
-  writeFileSync(join(cacheRoot, htmlFile), '');
   for (const [initial, width] of [['  ', 100], [undefined, 50]]) {
     const startup = startWebReloadServer({
       files: ['web/app.mjs'],
-      game: { ...game, dir: cacheRoot }, cacheRoot, htmlFile, defaultArgs: { paused: false, stride: 4 },
+      cacheRoot, htmlFile, defaultArgs: { paused: false, stride: 4 },
     });
     const waiting = await context.newPage();
     try {
@@ -447,6 +442,7 @@ try {
   });
   const retry = await context.newPage();
   const pageFiles = label => new Map([
+    [htmlFile, starter],
     ['web/app.mjs', "import './extra.js';"],
     ['web/extra.js', `document.title = '${label}';`],
   ]);
@@ -545,7 +541,7 @@ try {
   await retry.close();
   // Verify the page's first value even when the worker has already started ticking.
   server.stop();
-  server = startWebReloadServer({ game, cacheRoot });
+  server = startWebReloadServer({ cacheRoot });
   const counter = await buildWasmAndSchema('exact-game-bridge');
   const dir = join(cacheRoot, 'gen', '7');
   copyGenerationArtifacts([{ from: counter.wasmPath, to: 'fixture.wasm' }], dir);
@@ -709,11 +705,39 @@ try {
   });
   await hud.waitForFunction(() => window.received);
   assert.equal(await hud.evaluate(() => window.received), 1);
+  // The frame follows the intrinsic ratio even if the parent starts collapsed.
+  for (const [axis, start, ratio] of [['width', 400, 1], ['height', 400, 1], ['width', 0, 3], ['width', null, 2]]) {
+    await hud.evaluate(async ([axis, start, ratio]) => {
+      const canvas = document.querySelector('canvas');
+      document.body.style.display = start === null ? 'none' : 'block';
+      document.body.style.width = (start ?? 600) + 'px';
+      document.body.style.height = '600px';
+      canvas.width = 300;
+      canvas.height = 300 / ratio;
+      canvas.style.width = canvas.style.height = 'auto';
+      canvas.style[axis] = '100%';
+      const { open } = await import('./host.mjs');
+      const ready = open(canvas);
+      document.body.style.display = 'block';
+      if (!start) document.body.style.width = '600px';
+      await ready;
+    }, [axis, start, ratio]);
+    const width = axis === 'width' ? start || 600 : 600;
+    assert.deepEqual(await bounds(), [[width, width / ratio], [width, width / ratio]]);
+    await hud.evaluate(() => {
+      document.body.style.width = '660px';
+      document.body.style.height = '430px';
+    });
+    const next = axis === 'width' ? 660 : 430;
+    assert.deepEqual(await bounds(), [[next, next / ratio], [next, next / ratio]]);
+    await hud.evaluate(() => window.__exactReload.close());
+  }
   // A bare canvas can also fill its parent initially. Its intrinsic size must stay fixed.
   await hud.evaluate(async () => {
     document.body.style.width = '300px';
     document.body.style.height = '150px';
     const canvas = document.querySelector('canvas');
+    canvas.height = 150;
     canvas.style.width = canvas.style.height = 'auto';
     const { open } = await import('./host.mjs');
     await open(canvas);

@@ -57,6 +57,12 @@ pub(crate) struct Census {
     pub(crate) shell_codec: Option<String>,
     /// A route module hands the loader a continuation after preparing its first view.
     pub(crate) cooperative_boot: bool,
+    /// What the early input and media events of each document of a data split need.
+    pub(crate) cold_documents: BTreeMap<String, crate::control::ColdControls>,
+    /// The documents being projected all keep a log, and whether it has the edits of a choice.
+    pub(crate) shared_log: Option<bool>,
+    /// The documents being projected keep their scripts, although others share modules.
+    pub(crate) own_scripts: bool,
     pub(crate) route_targets: crate::regions::RouteTargets,
     /// The region that emitted each (test, arm function) pair.
     pub(crate) route_selectors: BTreeMap<(String, String), usize>,
@@ -76,7 +82,7 @@ pub(crate) struct Census {
     pub development: bool,
     pub(crate) session_selection: bool,
     pub emitted_live: bool,
-    pub live_style: bool,
+    pub local_turn: bool,
     pub(crate) image_sites: Vec<usize>,
     pub(crate) decorative_images: BTreeMap<usize, bool>,
     pub(crate) unmapped_images: BTreeSet<(String, usize)>,
@@ -151,7 +157,7 @@ pub(crate) struct WorkerCensusDelta {
     css_sheet: crate::css_sheet::Sheet,
     mixed: bool,
     emitted_live: bool,
-    live_style: bool,
+    local_turn: bool,
     input: bool,
     events_multiple: bool,
     mode_children: bool,
@@ -295,7 +301,7 @@ impl Census {
             css_sheet: self.css_sheet,
             mixed: self.mixed,
             emitted_live: self.emitted_live,
-            live_style: self.live_style,
+            local_turn: self.local_turn,
             input: self.input,
             events_multiple: self.events_multiple,
             mode_children: self.mode_children,
@@ -326,7 +332,7 @@ impl Census {
         self.css_sheet.merge(other.css_sheet, offset);
         self.mixed |= other.mixed;
         self.emitted_live |= other.emitted_live;
-        self.live_style |= other.live_style;
+        self.local_turn |= other.local_turn;
         self.input |= other.input;
         self.events_multiple |= other.events_multiple;
         self.mode_children |= other.mode_children;
@@ -532,7 +538,7 @@ impl Census {
                             if crate::bindings::length(&b) {
                                 d.fixes[0].title = "Bind a number or choose between literal lengths with a condition".into();
                             }
-                            if active::walk(plan, vec![b.expr]).iter().any(|i| i.op == exact_plan::Opcode::LoadResource) {
+                            if plan.any_instruction(vec![b.expr], |i| i.op == exact_plan::Opcode::LoadResource) {
                                 d.fixes.push(exact_diag::Fix::command(
                                     "Move style values out of `app.ts`/resources into a Contract `derive` with literal arms or theme tokens",
                                     exact_diag::Applicability::None,

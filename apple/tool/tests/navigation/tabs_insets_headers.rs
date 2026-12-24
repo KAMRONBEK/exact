@@ -201,7 +201,7 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
     let seeds = [
         (
             "late-pushed-title",
-            "if row?.large == 1, !bar.prefersLargeTitles { bar.prefersLargeTitles = true }",
+            "if row?.title_mode == 1, !bar.prefersLargeTitles { bar.prefersLargeTitles = true }",
             "",
             "pushed title was configured after the transition began",
         ),

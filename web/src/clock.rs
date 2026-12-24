@@ -32,9 +32,9 @@ pub(crate) fn requirement(plan: &Plan, snapshot: bool) -> Option<&'static str> {
 }
 
 pub(crate) fn reads(plan: &Plan, body: exact_plan::Code) -> bool {
-    crate::active::walk(plan, vec![body])
-        .iter()
-        .any(|op| op.op == Opcode::Call && op.args[0] == Stdlib::PerformanceNow as u64)
+    plan.any_instruction(vec![body], |op| {
+        op.op == Opcode::Call && op.args[0] == Stdlib::PerformanceNow as u64
+    })
 }
 
 pub(crate) fn action_sample(reads_clock: bool, frame: bool) -> &'static str {

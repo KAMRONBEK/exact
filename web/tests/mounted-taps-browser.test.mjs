@@ -83,12 +83,25 @@ test('mounted gestures preserve photo paging and child clicks through keyed and 
         await ready('photo');
         await checkPhotoPaging(page, counter);
         await ready('always');
-        await taps('always',2); await counter(1,'always');
+        await page.getByTestId('always').evaluate(el => {
+          el.parentElement.style.scale = '1.5';
+          el.style.translate = '40px 10px';
+          el.style.scale = '2';
+          const rect = el.getBoundingClientRect();
+          for (const x of [72,73,74,75]) {
+            const type = x%2 ? 'pointerup' : 'pointerdown';
+            el.firstElementChild.dispatchEvent(new PointerEvent(type, {
+              pointerId:1, clientX:rect.left+x, clientY:rect.top+45, bubbles:true,
+            }));
+          }
+          el.parentElement.style.scale = '';
+        });
+        await counter(1,'always 25,15');
         await page.getByRole('button',{name:'Toggle'}).click(); await ready('later');
         await taps('later',1);
         await page.getByRole('button',{name:'Toggle'}).click();
         await page.getByRole('button',{name:'Toggle'}).click(); await ready('later');
-        await taps('later',1); await counter(1,'always');
+        await taps('later',1); await counter(1,'always 25,15');
         await taps('later',1); await counter(2,'later');
         await taps('b',1);
         await page.getByRole('button',{name:'Swap'}).evaluate(button => button.click());
@@ -119,8 +132,49 @@ test('mounted gestures preserve photo paging and child clicks through keyed and 
         // The first move can already be outside the container.
         await drag(400,510);
         await counter(9,'swipe');
+        const results = await page.evaluate(async () => {
+          const box = id => document.querySelector('[data-testid="'+id+'"]');
+          function twice(el, collapse = false) {
+            const r = el.getBoundingClientRect();
+            for (let i=0;i<4;i++) {
+              if (i===3 && collapse) el.style.scale = '0';
+              el.dispatchEvent(new PointerEvent(i%2 ? 'pointerup' : 'pointerdown', {
+                pointerId:1, bubbles:true, clientX:r.left+r.width/4, clientY:r.top+r.height/4,
+              }));
+            }
+            return box('last').textContent;
+          }
+          const el = box('always');
+          const labels = ['x 60deg','y 60deg','.25turn'].map(rotate => {
+            el.style.cssText = 'width:100px;height:40px;rotate:'+rotate;
+            return twice(el).split(' ')[1]?.split(',').map(n => Math.round(n*1000)/1000);
+          });
+          labels.push(twice(box('c'), true));
+
+          // An ancestor without an action still participates in recognition.
+          const {engine} = await import('/exact-motion.mjs');
+          const parent = document.createElement('div'), child = document.createElement('div');
+          document.body.append(parent);
+          parent.append(child);
+          child.style.cssText = 'width:200.5px;height:80.5px';
+          const views = new Map([[1,child],[2,parent]]);
+          const ids = new Map([[child,1],[parent,2]]);
+          const m = await engine({views,viewId:n => ids.get(n)});
+          const commits = [];
+          child.dataset.exactTap = '';
+          child.$dblclick = (x,y) => labels.push([x,y]);
+          m.gestureProgram.registerDsl(2,'tap(taps=2)');
+          const detach = m.gesture(child,'tap(taps=2)',{onCommit:e => commits.push(e.node)});
+          twice(child);
+          detach();
+          parent.remove();
+          return {labels,commits:commits.sort()};
+        });
+        expect(results).toEqual({
+          labels:[[25,10],[25,10],[25,30],'c',[50.125,20.125]], commits:[1,2],
+        });
         await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide')));
-        await taps('always',2); await counter(9,'swipe');
+        await taps('always',2); await counter(13,'c');
         expect(errors).toEqual([]);
       } finally { await page.close(); }
     }
@@ -392,4 +446,108 @@ component App:
     editor?.stop(true);
     rmSync(app, {recursive:true, force:true});
   }
+}, 60000);
+
+async function withPhoto(source, check) {
+  const app = mkdtempSync(resolve(tmpdir(), 'exact-photo-'));
+  const out = resolve(app, 'out');
+  let browser;
+  try {
+    copyFileSync(resolve(root,'apps/hello/app.json'),resolve(app,'app.json'));
+    writeFileSync(resolve(app,'app.contract'), source);
+    const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN),'--static-web','build',app,'--out',out,'--json'], {cwd:root});
+    expect(build.exitCode, build.stdout.toString()).toBe(0);
+    browser = await suiteBrowser();
+    const page = await browser.newPage({hasTouch:true});
+    await page.route('http://localhost/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      return route.fulfill({path:resolve(out,path === '/' ? 'index.html' : path.slice(1))});
+    });
+    await page.goto('http://localhost/');
+    const photo = page.locator('[data-exact-gesture]').first();
+    await page.waitForFunction(el => !!el.$gestureDetach, await photo.elementHandle(), {timeout:5000});
+    await check(page, photo);
+  } finally {
+    await browser?.close();
+    rmSync(app,{recursive:true,force:true});
+  }
+}
+
+for (const position of [true, false]) {
+  test('a standalone dblclick ' + (position ? 'reports the lift' : 'runs without arguments'), async () => {
+    await withPhoto(`component App:
+  state label = "waiting"
+  action zoom${position ? '(e: TapEvent)' : ''}:
+    label = ${position ? 'e.offsetX.toString() + "," + e.offsetY.toString()' : '"done"'}
+  view:
+    column width="100%" height="100%" justify-content="center" align-items="center":
+      column width="100%" height="100%" gesture="tap(taps=2)" dblclick=zoom testId="photo":
+        text label
+`, async (page, photo) => {
+      expect(await photo.evaluate(el => el.hasAttribute('data-exact-tap'))).toBe(position);
+      const {x,y} = await photo.boundingBox();
+      await page.touchscreen.tap(x+100,y+75);
+      expect(await photo.textContent()).toBe('waiting');
+      await page.touchscreen.tap(x+100,y+75);
+      expect(await photo.textContent()).toBe(position ? '100,75' : 'done');
+    });
+  }, 60000);
+}
+
+test('a standalone dblclick zooms around the tapped point', async () => {
+  await withPhoto(`component App:
+  state x = 0
+  state y = 0
+  state scale = 1
+  action zoom(e: TapEvent):
+    x = (200 - e.offsetX) * 1.6
+    y = (100 - e.offsetY) * 1.6
+    scale = 2.6
+  view:
+    column width=400 height=200 gesture="tap(taps=2)" dblclick=zoom scale=scale translate=\`\${x}px \${y}px\`:
+      text "Photo"
+`, async (page, photo) => {
+    const {x,y} = await photo.boundingBox();
+    await page.touchscreen.tap(x+100,y+75);
+    await page.touchscreen.tap(x+100,y+75);
+    const box = await photo.boundingBox();
+    expect([box.width,box.height]).toEqual([1040,520]);
+    expect([box.x+260,box.y+195]).toEqual([x+100,y+75]);
+  });
+}, 60000);
+
+test('framed photos pass the lift to bare and curried actions', async () => {
+  const source = readFileSync(resolve(root,'contract/tests/fixtures/tap-positions.contract'),'utf8');
+  await withPhoto(source, async page => {
+    const photos = page.locator('[data-exact-tap]');
+    expect(await photos.count()).toBe(2);
+    for (const [i, expected] of ['100','107'].entries()) {
+      const {x,y} = await photos.nth(i).boundingBox();
+      await page.touchscreen.tap(x+100,y+40);
+      await page.touchscreen.tap(x+100,y+40);
+      expect(await page.getByTestId('result').textContent()).toBe(expected);
+    }
+  });
+}, 60000);
+
+test('the motion guide zooms at the panned centre and keeps the scale on the next drag', async () => {
+  const guide = readFileSync(resolve(root,'docs/site/pages/motion.md'),'utf8');
+  const [source] = guide.match(/component Photo:\n[^]*?(?=\n```)/);
+  await withPhoto(source.replace('component Photo:', 'component App:')+'\n', async (page, photo) => {
+    const drag = async () => {
+      await page.mouse.move(70,76);
+      await page.mouse.down();
+      await page.mouse.move(86,76);
+      await page.mouse.move(106,76);
+      await page.mouse.up();
+      await photo.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+      const {x,width} = await photo.boundingBox();
+      return [x+width/2,width];
+    };
+    expect(await drag()).toEqual([136,200]);
+    await page.touchscreen.tap(136,76);
+    await page.touchscreen.tap(136,76);
+    const {x,width} = await photo.boundingBox();
+    expect([[x+width/2,width],await drag()]).toEqual([[136,520],[156,520]]);
+  });
 }, 60000);

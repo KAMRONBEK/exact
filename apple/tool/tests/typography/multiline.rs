@@ -1,12 +1,6 @@
 #![cfg(target_os = "macos")]
 
-//! iOS Simulator regression test for multiline `<text>` measurement with explicit `line-height`
-//! in `apple/swift/TextMeasureTypography.swift`.
-//!
-//! Verifies that `measureStyledText`'s `NSAttributedString.boundingRect` fast path matches
-//! `TypographyLabel.sizeThatFits` and rendered `TypographyLabel` line bands across wrapped
-//! multiline paragraphs, tall line heights, and tight line heights, paired with a W1 negative
-//! control seed that restores positive `baselineOffset` during measurement.
+//! Compare UIKit text measurement with the rendered label on an iOS simulator.
 
 use exact_apple_tool::simulator::{simctl, Simulator};
 use std::fs;
@@ -23,6 +17,10 @@ fn repo_root() -> PathBuf {
 }
 
 fn compile_swift(files: &[&Path], out_bin: &Path) {
+    compile_swift_with(&["TYPOGRAPHY", "NATIVE_HINTS"], files, out_bin);
+}
+
+fn compile_swift_with(flags: &[&str], files: &[&Path], out_bin: &Path) {
     let sdk_out = Command::new("xcrun")
         .args(["--sdk", "iphonesimulator", "--show-sdk-path"])
         .output()
@@ -43,11 +41,8 @@ fn compile_swift(files: &[&Path], out_bin: &Path) {
         format!("{arch}-apple-ios16.0-simulator"),
         "-swift-version".to_owned(),
         "5".to_owned(),
-        "-D".to_owned(),
-        "TYPOGRAPHY".to_owned(),
-        "-D".to_owned(),
-        "NATIVE_HINTS".to_owned(),
     ];
+    args.extend(flags.iter().map(|flag| format!("-D{flag}")));
     for file in files {
         if file.extension().is_some_and(|ext| ext == "h") {
             args.push("-import-objc-header".to_owned());
@@ -66,6 +61,9 @@ fn compile_swift(files: &[&Path], out_bin: &Path) {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+#[path = "line_gap.rs"]
+mod line_gap;
 
 const HARNESS: &str = r#"
 import CoreText
@@ -122,6 +120,7 @@ struct ExactSceneMeasureParagraph {
   var hyphens: UInt32 = 0
   var trim: UInt32 = 0
   var edge: UInt32 = 0
+  var field: UInt32 = 0
 }
 enum SceneKernelDirection: UInt32 { case ltr = 0, rtl = 1 }
 enum SceneKernelFontStyle: UInt32 { case normal = 0, italic = 1 }
@@ -504,34 +503,6 @@ struct MultilineLineHeightMain {
       let height = label.sizeThatFits(CGSize(width: 54, height: CGFloat.greatestFiniteMagnitude)).height
       label.bounds = CGRect(x: 0, y: 0, width: 54, height: height)
       checkHeight(label, "projected, tracking \(spacing)")
-    }
-  }
-
-  static func naturalHeights() {
-    let heading = "Landmarks"
-    for size: Float in [17, 33] {
-      let font = UIFont.systemFont(ofSize: CGFloat(size))
-      for text in [heading, "A🧩Z", "Guest Anderson photographs extraordinary mountains near Yosemite"] {
-        let label = UILabel()
-        label.numberOfLines = 0
-        label.attributedText = NSAttributedString(string: text, attributes: [.font: font])
-        for width: Float in [137, 2200] {
-          let fit = label.sizeThatFits(CGSize(width: CGFloat(width), height: .greatestFiniteMagnitude))
-          let measured = measure(text, fontSize: size, lineHeight: nil, width: width)
-          check(measured.height == Float(fit.height),
-            "natural height \(text) size \(size) width \(width) measured \(measured.height) native \(fit.height)")
-        }
-      }
-    }
-
-    // Reuse the same request across display changes, including a return to the first screen.
-    let font = UIFont.systemFont(ofSize: 17)
-    let raw = (heading as NSString).size(withAttributes: [.font: font]).height
-    for scale: CGFloat in [3, 2, 1, 3] {
-      UITraitCollection(displayScale: scale).performAsCurrent {
-        let measured = measure(heading, fontSize: 17, lineHeight: nil, width: 2200)
-        check(measured.height == Float(ceil(raw * scale) / scale), "natural height at scale \(scale)")
-      }
     }
   }
 
@@ -1010,7 +981,6 @@ fn multiline_line_height_measurement_matches_rendered_label() {
     let tm_src = tm_src.replace("CFStringTokenizerCreate(", "countTokenization(");
     let tmt_src =
         fs::read_to_string(repo_root().join("apple/swift/TextMeasureTypography.swift")).unwrap();
-    let typo_src = fs::read_to_string(repo_root().join("apple/swift/Typography.swift")).unwrap();
     let ts_src = fs::read_to_string(repo_root().join("apple/swift/TextStyle.swift")).unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let tm_path = tmp.path().join("TextMeasurement.swift");
@@ -1022,14 +992,18 @@ fn multiline_line_height_measurement_matches_rendered_label() {
 
     fs::write(&tm_path, &tm_src).unwrap();
     fs::write(&tmt_path, &tmt_src).unwrap();
-    let box_src = fs::read_to_string(repo_root().join("apple/swift/TextBox.swift")).unwrap();
-    let selection =
-        fs::read_to_string(repo_root().join("apple/swift/TextSelectionLayout.swift")).unwrap();
-    let ink = fs::read_to_string(repo_root().join("apple/fonts/LineHeight.swift")).unwrap();
-    let typo_src = format!("{typo_src}\n{box_src}\n{selection}\n{ink}");
+    let typo_src: String = [
+        "swift/Typography",
+        "swift/TextBox",
+        "swift/TextSelectionLayout",
+        "fonts/LineHeight",
+    ]
+    .map(|name| fs::read_to_string(repo_root().join(format!("apple/{name}.swift"))).unwrap())
+    .join("\n");
     fs::write(&typo_path, &typo_src).unwrap();
     fs::write(&ts_path, &ts_src).unwrap();
-    fs::write(&harness_path, HARNESS).unwrap();
+    let harness = [HARNESS, include_str!("NaturalLines.swift")].concat();
+    fs::write(&harness_path, harness).unwrap();
     compile_swift(
         &[&tm_path, &tmt_path, &typo_path, &ts_path, &harness_path],
         &bin,

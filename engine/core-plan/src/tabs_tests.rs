@@ -112,7 +112,7 @@ fn a_region_makes_nothing_of_a_row_with_no_unit() {
     };
     let regions = DYNAMIC.regions.unwrap();
     let styles = DYNAMIC.region_styles::<{ u32::MAX }>();
-    let admission = styles.map(|(s, read)| (DYNAMIC.admission_host(), *s, read));
+    let admission = styles.map(|(s, read, column)| (DYNAMIC.admission_host(), *s, read, column));
     let work = |p: &exact_plan::Plan| {
         let shape = state::work_tests::allocations(|| {
             (regions.shape)(p, admission.as_ref(), DYNAMIC.columns).unwrap();

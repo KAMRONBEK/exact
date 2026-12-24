@@ -44,7 +44,7 @@ pub(crate) enum WindowReader<'a> {
 }
 
 impl<'a> WindowReader<'a> {
-    fn new(state: Option<&'a State>) -> Option<Self> {
+    pub(super) fn new(state: Option<&'a State>) -> Option<Self> {
         let region = state?.region.as_ref()?;
         if let Some(windows) = region.windows() {
             return Some(Self::Forest(windows));
@@ -111,7 +111,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     pub(super) fn mounted_lists(&self) -> impl Iterator<Item = (SlotId, &List)> {
-        let (single, forest) = match self.window_reader() {
+        WindowReader::lists(self.window_reader())
+    }
+}
+
+impl<'a> WindowReader<'a> {
+    pub(super) fn lists(reader: Option<Self>) -> impl Iterator<Item = (SlotId, &'a List)> {
+        let (single, forest) = match reader {
             Some(WindowReader::Single(id, list, _)) => (Some((id, list)), None),
             Some(WindowReader::Forest(windows)) => (None, Some(windows)),
             None => (None, None),
@@ -120,7 +126,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .into_iter()
             .chain(forest.into_iter().flat_map(Windows::lists))
     }
+}
 
+impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub(super) fn list(&self, id: SlotId) -> Option<&List> {
         self.window_reader()?.get(id).map(|(list, _)| list)
     }
@@ -918,6 +926,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             &self.plan,
             state.columns::<SELECT>(),
             self.styles.as_deref(),
+            state.theme.as_ref(),
             region.descriptions,
             &refused_style,
         );
@@ -1048,9 +1057,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Ok(feedback)
     }
 
-    pub fn list_item_top(&self, id: SlotId, ident: &str) -> Option<f64> {
+    /// Only a live index can confirm deletion (Some(None)). A missing
+    /// window or unavailable geometry gives no answer.
+    pub fn list_item_top(&self, id: SlotId, ident: &str) -> Option<Option<f64>> {
         let index = self.list(id)?.index.borrow();
-        Some(index.prefix(index.position(ident)?)? + index.leading())
+        let Some(position) = index.position(ident) else {
+            return Some(None);
+        };
+        Some(Some(index.prefix(position)? + index.leading()))
     }
 }
 

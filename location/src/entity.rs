@@ -48,7 +48,7 @@ pub fn canonical_entity_key(
     webpage_origin: Option<&str>,
     raw: &str,
 ) -> Result<Option<String>, Refusal> {
-    canonical_entity_key_inner(
+    canonical_window_target(
         rows,
         params,
         queries,
@@ -59,6 +59,7 @@ pub fn canonical_entity_key(
         webpage_origin,
         raw,
     )
+    .map(|(_, key)| key)
 }
 
 /// Same as [`canonical_entity_key`], overriding the target route's default policy (e.g.
@@ -74,7 +75,7 @@ pub fn canonical_entity_key_for_policy(
     webpage_origin: Option<&str>,
     raw: &str,
 ) -> Result<Option<String>, Refusal> {
-    canonical_entity_key_inner(
+    canonical_window_target(
         rows,
         params,
         queries,
@@ -85,10 +86,13 @@ pub fn canonical_entity_key_for_policy(
         webpage_origin,
         raw,
     )
+    .map(|(_, key)| key)
 }
 
+/// Return the matched policy with its key so an inbound open can distinguish
+/// the two unkeyed destinations, the current window and a new one.
 #[allow(clippy::too_many_arguments)]
-fn canonical_entity_key_inner(
+pub fn canonical_window_target(
     rows: &[Declared<'_>],
     params: &[&str],
     queries: &[&str],
@@ -98,7 +102,7 @@ fn canonical_entity_key_inner(
     policy_override: Option<WindowPolicy>,
     webpage_origin: Option<&str>,
     raw: &str,
-) -> Result<Option<String>, Refusal> {
+) -> Result<(WindowPolicy, Option<String>), Refusal> {
     with_table_typed(rows, params, queries, typed_params, |table, _| {
         let redirect_table = (!redirects.is_empty())
             .then(|| RedirectTable::new(table, redirects))
@@ -124,9 +128,9 @@ fn canonical_entity_key_inner(
             })?;
         let policy =
             policy_override.unwrap_or_else(|| policies.get(route_idx).copied().unwrap_or_default());
-        match policy {
-            WindowPolicy::Current | WindowPolicy::New => Ok(None),
-            WindowPolicy::Single => Ok(Some(format!("exact:route:{}", rows[route_idx].name))),
+        let key = match policy {
+            WindowPolicy::Current | WindowPolicy::New => None,
+            WindowPolicy::Single => Some(format!("exact:route:{}", rows[route_idx].name)),
             WindowPolicy::Reuse => {
                 let pattern = rows[route_idx].pattern;
                 let mut buf = [0u8; 24];
@@ -150,12 +154,13 @@ fn canonical_entity_key_inner(
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .map(|s| s.trim_end_matches('/'));
-                Ok(Some(match origin {
+                Some(match origin {
                     Some(origin) => format!("{origin}{spelled}"),
                     None => format!("exact:entity:{}:{spelled}", rows[route_idx].name),
-                }))
+                })
             }
-        }
+        };
+        Ok((policy, key))
     })
 }
 

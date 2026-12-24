@@ -9,15 +9,22 @@ const DEFINITE_IMAGE_HEIGHT: u16 = 1 << 14;
 mod compute;
 pub use compute::BorderGrid;
 mod controls;
+mod face;
 mod inline;
 use inline::copy_slice;
 pub(crate) use inline::{InlineStyle, SelectorState};
+mod presentation;
 mod tokens;
 mod typography;
+mod value;
 mod wire;
 use crate::CoreFault::{self, MalformedStyle};
 use alloc::{rc::Rc, sync::Arc, vec::Vec};
+pub use face::TextFace;
+pub use presentation::TextPresentation;
 pub use typography::{apply_text_transform, TypographyRows};
+use value::font_share;
+pub use value::{Align, CalcExpr, Direction, Display, FlexDirection, InsetLength, StyleValue};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct StylePropId(pub u16);
@@ -119,10 +126,8 @@ impl StylePropId {
         self.side(Self::MARGIN_TOP)
     }
     fn side(self, first: Self) -> Option<usize> {
-        self.0
-            .checked_sub(first.0)
-            .filter(|&n| n < 4)
-            .map(usize::from)
+        let side = self.0.checked_sub(first.0)?;
+        (side < 4).then_some(usize::from(side))
     }
     pub fn limit(self) -> Option<(usize, usize)> {
         match self {
@@ -181,7 +186,10 @@ impl StylePropId {
             && (n >= 0. || self.signed_inset() || self == Self::LETTER_SPACING)
     }
     pub fn accepts_math_input(self) -> bool {
-        self.offset() || matches!(self, Self::WIDTH | Self::HEIGHT | Self::FONT_SIZE)
+        self.offset()
+            || self.padding_side().is_some()
+            || self.limit().is_some()
+            || matches!(self, Self::WIDTH | Self::HEIGHT | Self::FONT_SIZE)
     }
     fn accepts(self, v: StyleValue) -> bool {
         use StyleValue::*;
@@ -337,142 +345,6 @@ impl StylePropId {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CalcExpr {
-    pub length: i32,
-    pub basis_points: i32,
-}
-impl CalcExpr {
-    /// Lengths use 1/64 px and 10,000 basis points equal 100%.
-    pub fn evaluate(self, basis: i32) -> Result<i32, CoreFault> {
-        i32::try_from(self.wide(basis)).map_err(|_| CoreFault::IntegerOverflow)
-    }
-    /// The value before it is held to 32 bits: no length and share overflow 64.
-    fn wide(self, basis: i32) -> i64 {
-        i64::from(self.length) + i64::from(basis) * i64::from(self.basis_points) / 10_000
-    }
-}
-fn font_share(points: f32, basis_points: i32) -> f64 {
-    f64::from(points) * f64::from(basis_points) / 10_000.
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Display {
-    Block,
-    Flex,
-    None,
-    Grid,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FlexDirection {
-    Row,
-    Column,
-    RowReverse,
-    ColumnReverse,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Align {
-    Start,
-    Center,
-    End,
-    Stretch,
-    FlexStart,
-    FlexEnd,
-    Baseline,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Direction {
-    Ltr,
-    Rtl,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct InsetLength {
-    pub adjustment: i32,
-    pub edge: u8,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StyleValue {
-    Length(i32),
-    /// A grouped list’s first-section or card margin with the column’s unmounted fallback.
-    ControllerMargin(i32),
-    /// Outer margin fallback and inner text inset in layout units.
-    ControllerPadding(i32, i32),
-    Percent(i32),
-    Auto,
-    Color(u32),
-    /// One plus the generated host colour-role ordinal.
-    ColorRole(u8),
-    ColorPair([u32; 2]),
-    Display(Display),
-    FlexDirection(FlexDirection),
-    Align(Align),
-    Direction(Direction),
-    Calc(CalcExpr),
-    Keyword(u16),
-    SafePadding([u16; 4]),
-    /// Incoming edge waivers and a signed adjustment passed to children.
-    SafeAdjustment(u16, [i16; 4]),
-    ControllerAdjustment(u16, [i16; 4]),
-    Factor(u32),
-    NamedFont(u16),
-    /// A named size capped in points (positive, finite f32 bits).
-    CappedFont(u16, u32),
-    HeadingWeight,
-    /// One physical pixel in the host display grid (LLP 1115.000 D10.3).
-    Hairline,
-    /// A separator painted inside the box without taking space from its children.
-    OverlayWidth(u32),
-    /// A template in the session layout driver’s selected table.
-    GridColumns(u32),
-    Integer(u32),
-    Inset(InsetLength),
-    Em(u32),
-    Points(u32),
-    Ratio([u32; 2]),
-    AutoRatio([u32; 2]),
-    /// A host-interned CSS math or environment expression (`min()`, `max()`, `clamp()`, `env()`).
-    Math(u32),
-    /// A linked calculation with one finite px input (little-endian f64).
-    MathPx(u16, [u8; 8]),
-    /// Root-font-relative length (`rem`), stored as `f32` bits.
-    Rem(u32),
-    /// Index into the schema's lengths at each body size.
-    LengthRamp(u8),
-    /// Packed numeric CSS grid placement `[start, end]`: top 2 bits tag (`0=Auto, 1=Line(i16), 2=Span(u16)`).
-    GridPlacement([u32; 2]),
-}
-impl StyleValue {
-    /// An implied declaration that wins the cascade without supplying an alignment.
-    pub const UNSET_ALIGNMENT: Self = Self::Keyword(0);
-
-    pub fn math_input(self) -> Option<(u32, f64)> {
-        match self {
-            Self::Math(id) => Some((id, 0.)),
-            Self::MathPx(id, bits) => Some((u32::from(id), f64::from_le_bytes(bits))),
-            _ => None,
-        }
-    }
-
-    pub fn length(self, basis: i32) -> Result<Option<i32>, CoreFault> {
-        match self {
-            Self::Auto => Ok(None),
-            Self::Length(x) => Ok(Some(x)),
-            Self::Points(bits) => {
-                let n = f32::from_bits(bits);
-                let units = crate::layout_seam::point_units(n.abs())?;
-                Ok(Some(if n.is_sign_negative() { -units } else { units }))
-            }
-            Self::Percent(p) => CalcExpr {
-                length: 0,
-                basis_points: p,
-            }
-            .evaluate(basis)
-            .map(Some),
-            Self::Calc(c) => c.evaluate(basis).map(Some),
-            _ => Err(MalformedStyle),
-        }
-    }
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StyleOperand {
     Value(StyleValue),
@@ -707,177 +579,6 @@ impl BorderPaint {
             let (light, dark) = self.colours[i];
             (f32::from_bits(self.widths[i]), light, dark)
         })))
-    }
-}
-
-/// Inherited presence and values used by the scene’s font and paragraph rows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TextPresentation {
-    pub face: TextFace,
-    presence: u8,
-    pub start: named::FontStart,
-    pub(crate) precise_size: u32,
-    /// The alignment a box computes, authored or not.
-    pub alignment: u8,
-    pub weight: u16,
-}
-mod face;
-pub use face::TextFace;
-const _: () = assert!(core::mem::size_of::<TextPresentation>() == 20);
-impl TextPresentation {
-    pub fn font(self) -> bool {
-        self.presence & 1 != 0
-    }
-    pub fn colour(self) -> bool {
-        self.presence & 2 != 0
-    }
-    pub fn ink(self, light: u32, dark: u32) -> [u32; 2] {
-        if self.role_ink() {
-            [0; 2]
-        } else if self.paired_ink() {
-            [light, dark]
-        } else {
-            [light; 2]
-        }
-    }
-    pub fn role_ink(self) -> bool {
-        self.presence & 16 != 0
-    }
-    pub fn paired_ink(self) -> bool {
-        self.presence & 32 != 0
-    }
-    pub(crate) fn ink_flags(self) -> u8 {
-        (self.presence & (16 | 32)) >> 1
-    }
-    pub fn directed(self) -> bool {
-        self.presence & 4 != 0
-    }
-    pub fn own_weight(self) -> bool {
-        self.presence & 8 != 0
-    }
-    pub fn aligned(self) -> bool {
-        self.presence & 64 != 0
-    }
-    /// The nearest declaration decides each text property, even when implied.
-    /// At a native control, inheritance stops for colour, size, weight,
-    /// alignment, leading and face so the platform supplies omitted values.
-    fn author(
-        &mut self,
-        implied: u64,
-        written: u64,
-        kind: crate::layout_seam::LayoutKind,
-        appearance: u8,
-        inherits: &mut u16,
-    ) {
-        use crate::layout_seam::LayoutKind as K;
-        use StylePropId as P;
-        /// The keyword of `appearance: none`.
-        const PLAIN: u8 = 2;
-        let control = match kind {
-            K::Button => true,
-            K::Field | K::TextArea => appearance != PLAIN,
-            _ => false,
-        };
-        let bit = |p: StylePropId| 1u64 << (p.0 - 1);
-        let stopped = |p: StylePropId| control && written & bit(p) == 0;
-        let unauthored =
-            |p: StylePropId, bounded: bool| implied & bit(p) != 0 || (bounded && stopped(p));
-        // A label paints the resolved colour, including a grouped header's
-        // default. Only a native control needs to supply its own ink.
-        if stopped(P::COLOR) {
-            self.presence &= !(2 | 16 | 32);
-            *inherits &= !INHERITS_COLOR;
-        }
-        if unauthored(P::FONT_SIZE, true) {
-            self.presence &= !1;
-        }
-        if unauthored(P::WEIGHT, true) {
-            self.weight = 0;
-        }
-        if stopped(P::WEIGHT) {
-            self.start.weight = 0;
-            self.start.weight_said = false;
-            *inherits &= !32;
-        }
-        if written & bit(P::WEIGHT) == 0 {
-            self.presence &= !8;
-        }
-        let align = bit(P::TEXT_ALIGN);
-        // A painted button keeps its implied centre even when href makes it a link.
-        let button = kind == K::ButtonBox || (kind == K::Link && self.alignment == 2);
-        if written & align != 0 || (button && implied & align != 0) {
-            self.presence |= 64;
-        } else if unauthored(P::TEXT_ALIGN, true) {
-            self.presence &= !64;
-        }
-        if stopped(P::TEXT_ALIGN) {
-            self.alignment = 0;
-            *inherits &= !16;
-        }
-        if stopped(P::LINE_HEIGHT) {
-            self.start.leading = 0;
-            self.start.leading_kind = named::LeadingKind::Fallback;
-            *inherits &= !64;
-        }
-        if stopped(P::FONT_STYLE) {
-            self.face.slant = 0;
-            *inherits &= !(1 << 7);
-        }
-        if stopped(P::FONT_VARIANT_NUMERIC) {
-            self.face.numeric = 0;
-            *inherits &= !(1 << 8);
-        }
-        if stopped(P::FONT_FAMILY) {
-            self.face.family = 0;
-            *inherits &= !(1 << 9);
-        }
-        if unauthored(P::DIRECTION, false) {
-            self.presence &= !4;
-        }
-    }
-    pub fn size(self, fixed: i32) -> f32 {
-        range::points(fixed, self.precise_size)
-    }
-    pub fn scene_weight(self, heading: bool) -> u16 {
-        if heading {
-            0
-        } else if self.weight != 0 {
-            self.weight
-        } else if self.start.weight != 0 && self.start.weight != 400 {
-            self.start.weight
-        } else {
-            0
-        }
-    }
-    /// Resolve the scene's alignment against the text direction.
-    pub fn alignment(self, direction: Direction) -> u32 {
-        let rtl = direction == Direction::Rtl;
-        if !self.aligned() && !self.directed() {
-            return 0;
-        }
-        match self.alignment {
-            0 | 5 if self.directed() => {
-                if rtl {
-                    3
-                } else {
-                    1
-                }
-            }
-            6 => {
-                if rtl {
-                    1
-                } else {
-                    3
-                }
-            }
-            code => u32::from(code),
-        }
-    }
-    pub(crate) fn flags(self) -> u8 {
-        (self.presence & !(16 | 32))
-            | u8::from(self.start != Default::default()) << 4
-            | u8::from(self.precise_size != 0) << 5
-            | u8::from(self.face != TextFace::default() || self.ink_flags() != 0) << 7
     }
 }
 

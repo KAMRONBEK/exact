@@ -1,5 +1,6 @@
 check = """
 set -e
+env -u CARGO_ENCODED_RUSTFLAGS RUSTFLAGS='--cfg exact_native --cfg exact_host_appkit --cfg exact_dialogs' cargo test -p exact-core-engine --test all multi_window_1212::
 EXACT_MAIL_VISIBLE=0 EXACT_MAIL_OUT="$PWD/target/macos-mail" cargo test -p exact-macos --test appkit_hardware --test ibex -- --ignored --nocapture --test-threads=1
 EXACT_INBOX_APPKIT_REPORT="$PWD/target/macos-mail/offscreen.json" bun test web/tests/workloads/native/mail-report.test.mjs
 """
@@ -23,4 +24,4 @@ paths = [
     "apps/apple-appearance",
     "apps/apple-text",
 ]
-reason = "Run the native windows and local modules serially. Check the mailbox worker, row reuse, key delivery and scroll samples against the web workload requirements."
+reason = "Check link and share retirement with the AppKit engine. Run the native windows and local modules serially. Check the mailbox worker, row reuse, key delivery and scroll samples against the web workload requirements."

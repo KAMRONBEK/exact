@@ -14,44 +14,16 @@ use std::sync::{Once, OnceLock, RwLock};
 
 #[derive(PartialEq)]
 pub(crate) enum Source {
-    Dimension(u32, Option<Combine>),
-    FontTemplate(Node),
+    Dimension(u32),
+    Template(Node),
 }
 
 impl Source {
     pub(crate) fn lower(&self, ops: &mut Vec<MathOp>) -> Option<u16> {
         match self {
-            Self::FontTemplate(tree) => lower_node(tree, ops),
-            Self::Dimension(id, combine) => with_entry(*id, |entry| {
-                let root = lower_dimension(&entry.dim, ops)?;
-                combine.map_or(Some(root), |op| op.apply(ops, root))
-            }),
+            Self::Template(tree) => lower_node(tree, ops),
+            Self::Dimension(id) => with_entry(*id, |entry| lower_dimension(&entry.dim, ops)),
         }
-    }
-}
-
-/// Combine the statically linked reading with one live length. Operand roots
-/// are adjacent in the math table, including when the first one has children.
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) enum Combine {
-    Sum,
-    Min,
-    Max,
-}
-
-impl Combine {
-    fn apply(self, ops: &mut Vec<MathOp>, fixed: u16) -> Option<u16> {
-        if usize::from(fixed) + 1 != ops.len() {
-            return None;
-        }
-        ops.push(MathOp::InputPx);
-        let root = u16::try_from(ops.len()).ok()?;
-        ops.push(match self {
-            Self::Sum => MathOp::Sum(fixed, 2),
-            Self::Min => MathOp::Min(fixed, 2),
-            Self::Max => MathOp::Max(fixed, 2),
-        });
-        Some(root)
     }
 }
 

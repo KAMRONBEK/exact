@@ -20,6 +20,7 @@ use crate::{
     plan::Plan,
     projection::styles::{css_name, disposition, Disposition, Printer},
     resource::quote,
+    visit_writes::finite_writes,
 };
 use exact_core_engine::style_snapshot::SsrOccurrence;
 use exact_kernel_style::StyleId;
@@ -208,21 +209,23 @@ fn emit_action_prop_arg(
         .map(|i| format!("p{}", curried_count + i))
         .collect();
     let mut curried_vals = Vec::with_capacity(curried_count);
+    // The caller evaluates every argument before it checks one.
+    let mut checks = String::new();
     for (ci, arg_id) in ua.curried.iter().enumerate() {
         let expr: Code = plan.arg(arg_id).expr;
         let arg_site = format!("{site}:c{ci}");
         let mut expr_scope = scope.clone();
         expr_scope.ordered = true;
         let mut val = census.expression(plan, expr, &expr_scope, &arg_site);
-        if let Some(param_id) = target.params.iter().nth(ci) {
-            let param = plan.param(param_id);
-            let name = plan.str(param.name);
-            if !name.starts_with('@')
-                && crate::active::numeric(plan, param.ty)
-                && crate::resource::guarded(plan, Some(expr))
-            {
-                plan.facts.expr_finite.set(true);
-                val = format!("finite({val},{})", crate::resource::quote(name));
+        if let Some(param) = target.params.iter().nth(ci) {
+            let place = finite_writes::Site::Argument(expr);
+            if let Some(check) = finite_writes::argument_check(plan, ua.target, param, place) {
+                let name = quote(plan.str(plan.param(param).name));
+                if curried_count == 1 {
+                    val = format!("{check}({val},{name})");
+                } else {
+                    checks.push_str(&format!("{check}(p{ci},{name});"));
+                }
             }
         }
         curried_vals.push(val);
@@ -240,7 +243,14 @@ fn emit_action_prop_arg(
             action_scope.ordered = true;
             census.action_expression(plan, ua.target, &action_scope, &site)
         };
-    let mut inner = call_body;
+    for (index, param) in target.params.iter().enumerate().skip(curried_count) {
+        let place = finite_writes::Site::Passed(act_id.0, index);
+        if let Some(check) = finite_writes::argument_check(plan, ua.target, param, place) {
+            let name = quote(plan.str(plan.param(param).name));
+            checks.push_str(&format!("{check}(p{index},{name});"));
+        }
+    }
+    let mut inner = checks + &call_body;
     for (ci, val) in curried_vals.into_iter().enumerate().rev() {
         inner = format!("((p{ci})=>{{{inner}}})({val});");
     }

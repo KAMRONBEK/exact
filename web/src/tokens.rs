@@ -922,7 +922,7 @@ fn edit_tokens(
     }
     if original.mode_css != edited.mode_css {
         return Err(format!(
-            "{name}: editing this token changes a live mode rule; rebuild the page"
+            "{name}: editing this token changes a live mode rule or a fragment's accent; rebuild the page"
         ));
     }
     if original.has_omitted_styles != edited.has_omitted_styles {

@@ -101,11 +101,16 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       controllerIDs[ObjectIdentifier(vc)].map { ($0, vc) }
     }
   }
-  private final class Banner: UIView {
+  final class Banner: UIView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
       let hit = super.hitTest(point, with: event)
       return hit === self ? nil : hit
     }
+  }
+  func bannerOwner(_ banner: Banner, starting: Bool) -> UIViewController? {
+    guard let host, let container = banner.superview else { return nil }
+    if container === host { return hostController() }
+    return routePresentationOwner(host, container, starting)
   }
   private func banners() -> [UInt32] {
     presented.filter { controllers[$0.key]?.viewIfLoaded is Banner }
@@ -117,19 +122,25 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   }
   @discardableResult private func detach(_ id: UInt32, retiring: Bool = false) -> Presentation? {
     guard let item = presented.removeValue(forKey: id) else { return nil }
+    dialogMenuChanged(self)
     (controllers[id] as? ContentController)?.opener = nil
     if retiring { noteRetiredPresentation() }
     return item
   }
-  private func reconcilePresented(report: Bool = false) {
+  func reconcilePresented(report: Bool = false) {
     guard !presented.isEmpty else { return }
     let live = Set(rawChain().map(\.0))
     let detached = presented.filter { id, _ in
-      !live.contains(id) && pending?.1 != id && controllers[id]?.isBeingPresented != true
-        && !(controllers[id]?.viewIfLoaded is Banner)
+      if let banner = controllers[id]?.viewIfLoaded as? Banner {
+        return banner.superview !== host && bannerOwner(banner, starting: false) == nil
+      }
+      return !live.contains(id) && pending?.1 != id && controllers[id]?.isBeingPresented != true
     }
     guard !detached.isEmpty else { return }
-    for id in detached.keys { detach(id) }
+    for id in detached.keys {
+      (controllers[id]?.viewIfLoaded as? Banner)?.removeFromSuperview()
+      detach(id)
+    }
     for item in detached.values.sorted(by: { $0.seq > $1.seq }) { retire(item) }
     if report { reportStack() } else { noteRetiredPresentation() }
   }
@@ -878,9 +889,14 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     clearDismissEpoch(for: ObjectIdentifier(controller))
     let animate = shouldAnimateTransition(requestedAnimated, in: owner.viewIfLoaded)
     if let banner = controller.viewIfLoaded as? Banner {
-      banner.frame = host.bounds
+      let page =
+        (owner as? UINavigationController)?.topViewController?.viewIfLoaded as? SceneContent
+      let container: UIView = page.flatMap { $0.host === host ? $0 : nil } ?? host
+      // Page controls can rank as high as twice a signed 32-bit z-index.
+      banner.layer.zPosition = container === host ? 0 : CGFloat(1 << 34)
+      banner.frame = container.bounds
       banner.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-      host.addSubview(banner)
+      container.addSubview(banner)
     } else if dialog?.kind == 1 {
       withAnimationsEnabled(animate) {
         owner.present(controller, animated: animate) { [weak self, weak controller, weak owner] in
@@ -911,6 +927,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       if pending?.1 == id { pendingCascaded = nil }
       nextSeq += 1
       presented[id] = (nextSeq, presentedTarget)
+      dialogMenuChanged(self)
       reportStack()
       if !fromQueue && !pendingShowOrder.isEmpty { retryPendingShows() }
     } else {
@@ -963,8 +980,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     }
     return found
   }
-  func returnFocus(_ view: UIView?) { focusSheet("close", view) }
-  private func focusSheet(_ phase: String, _ target: UIView?) {
+  func returnFocus(_ element: NSObject?) { focusSheet("close", element) }
+  private func focusSheet(_ phase: String, _ target: NSObject?) {
     UIAccessibility.post(notification: .screenChanged, argument: target)
     auditDialogFocus(phase, target?.accessibilityLabel.map { [$0] } ?? [])
   }
@@ -1094,6 +1111,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     let target = presented.removeValue(forKey: id)
     dismiss(id, controller, throughPresenter: controller.presentedViewController != nil)
     if let target {
+      dialogMenuChanged(self)
       reportStack()
       postClosedTargets([target], timing: timing, barrierSeq: target.seq)
     }
@@ -1326,6 +1344,11 @@ func retainDepartingDialogLayers(_ view: SessionView, replaced: [UInt32], animat
   view.dialogues.retainDepartingLayers(replaced: replaced, animated: animated)
 }
 
+@MainActor private func dialogMenuChanged(_: some AnyObject) {}
+
+@MainActor private func routePresentationOwner(_: some UIView, _: UIView, _: Bool)
+  -> UIViewController?
+{ nil }
 @MainActor private func bindDialogOwner(
   _: some UIView, _: DialogHost.ContentController, _: UInt32
 ) {}

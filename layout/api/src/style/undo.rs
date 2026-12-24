@@ -34,6 +34,9 @@ struct HeightReaders {
     counted: bool,
     /// It is a growing item of a column: beside it, no other is excused.
     grows: bool,
+    /// A relative box whose offset is a percentage of that height. Another box's insets are
+    /// among its lengths too, though nothing is moved by them.
+    offset: bool,
 }
 
 pub(crate) enum TextFieldUndo {
@@ -432,6 +435,10 @@ impl SimpleTree {
             inside,
             counted: inside && !s.size[1].is_nonneg_finite_px(),
             grows: column.is_some() && s.flex_grow > 0.,
+            offset: s.position == Position::Relative
+                && [s.inset[0], s.inset[2]]
+                    .iter()
+                    .any(|v| v.reads_basis(&self.calc)),
         }
     }
 
@@ -482,6 +489,7 @@ impl SimpleTree {
         let began = now.own
             && (!before.own || before.excuse != Excuse::None && now.excuse != before.excuse)
             || now.inside && !before.counted
+            || now.offset && !before.offset
             || now.grows && !before.grows && self.may_be_beside_excused(k);
         if !began {
             return;

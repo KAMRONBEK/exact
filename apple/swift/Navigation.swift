@@ -247,7 +247,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
           if hidesNavigationBar(self, group) { nav.isNavigationBarHidden = true }
           #if NAV_CHROME
             if !nav.isNavigationBarHidden, let top = group.last, let page = stack.last,
-              chrome(top.node)?.large == 1
+              chrome(top.node)?.title_mode == 1
             {
               projectChromeTitle(page, top.node, in: snapshot, on: nav.navigationBar)
             }
@@ -776,6 +776,9 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     modals.order.removeAll { $0 == group }
     modals.reportedBounds.removeValue(forKey: group)
     let outlet = modals.outlets.removeValue(forKey: group) ?? 0
+    #if ALERTS
+      dialogues.reconcilePresented(report: true)
+    #endif
     guard let current = modalEntryGroups().last, current.group == group,
       let root = current.entries.first, owner.visit == root.visit, root.node == owner.node,
       snapshot?.node(owner.node)?.generation == owner.generation
@@ -1307,6 +1310,12 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         ObjectIdentifier(active) != diverged
       else { return }
     }
+    #if ALERTS
+      // UIKit can finish a pop before Back publishes a replacement stack.
+      if modals.group(of: navigationController) != nil {
+        dialogues.reconcilePresented(report: true)
+      }
+    #endif
     refreshSystemBars(self)
     guard !posted, let (outlet, entries) = popStack(navigationController) else { return }
     // Compare the shown platform destination with the entries; the native array is never the stack.
@@ -1451,10 +1460,20 @@ func searchDetailStack(_: some UINavigationController, _: [UIViewController]) ->
 { nil }
 
 @MainActor func routePresentationOwner(
-  _ host: SessionView, _ entry: ExactSceneEntry, _ starting: Bool
+  _ host: SessionView, _ container: UIView, _ starting: Bool
+) -> UIViewController? {
+  guard let entry = host.entryByNode[UInt32(clamping: container.tag)],
+    let owner = routePresentationOwner(host, entry, starting, requireTop: starting),
+    owner.viewIfLoaded === container
+  else { return nil }
+  return owner
+}
+
+@MainActor func routePresentationOwner(
+  _ host: SessionView, _ entry: ExactSceneEntry, _ starting: Bool, requireTop: Bool = true
 ) -> UIViewController? {
   guard let page = host.controllers[entry.visit], let nav = page.navigationController,
-    nav.topViewController === page, !host.modals.isRetiring(nav)
+    !requireTop || nav.topViewController === page, !host.modals.isRetiring(nav)
   else { return nil }
   let group = entry.modal_group
   if group != 0 {

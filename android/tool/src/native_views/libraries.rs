@@ -273,6 +273,21 @@ type Manifest = (String, Vec<u8>, Option<String>);
 
 const ANDROID: &str = "http://schemas.android.com/apk/res/android";
 
+const TTS: &str = "android.intent.action.TTS_SERVICE";
+
+fn tts_query(intent: roxmltree::Node) -> bool {
+    let Some(action) = intent.first_element_child() else {
+        return false;
+    };
+    intent.tag_name() == "intent".into()
+        && intent.attributes().len() == 0
+        && action.tag_name() == "action".into()
+        && action.next_sibling_element().is_none()
+        && action.first_element_child().is_none()
+        && action.attributes().len() == 1
+        && action.attribute((ANDROID, "name")) == Some(TTS)
+}
+
 fn manifest(
     input: Manifest,
     api: u32,
@@ -325,6 +340,13 @@ fn manifest(
     }
     let mut check = |parent: &str, node: roxmltree::Node| {
         if source == "AndroidManifest.xml" && !node.has_tag_name("uses-permission") {
+            // The provider itself speaks, so its query needs no library approval.
+            if parent == "queries/" && tts_query(node) {
+                approvals
+                    .selected
+                    .insert(BundleContribution::AndroidQueryAction { name: TTS.into() });
+                return Ok(());
+            }
             let name = node.attribute((ANDROID, "name")).unwrap_or("");
             return Err(format!("unsupported Android contribution {parent}{:?} {name}. Remove this element from the module manifest (LLP 1172.008.003 D2–D3).", node.tag_name()));
         }

@@ -551,9 +551,11 @@ pub(crate) fn startup_activation(
     scroll: bool,
     restore_controls: bool,
     cold_press: bool,
+    shared_media: bool,
     guards: bool,
     cold_patch: bool,
     keep_hydration: bool,
+    replay_locals: bool,
     controls: &crate::control::Hooks,
 ) -> usize {
     let (entry, show, wake, wait) = if restore_controls && !controls.ordinary {
@@ -583,7 +585,13 @@ pub(crate) fn startup_activation(
             .replace("/*control.wait*/", wait),
     );
     js.push_if(scroll, "let startupScroll;");
-    js.push_str("function activate(){try{if(routeOpen())return;");
+    js.push_str("function activate(){");
+    // Run adoption and replay together, even when startup waits for a navigation.
+    js.push_if(
+        shared_media,
+        "/*media.log{*/if(r._boot?.start)return r._boot.start(activate);/*}media.log*/",
+    );
+    js.push_str("try{if(routeOpen())return;");
     js.push_if(guards, "routeGuardEnforce();");
     js.push_if(scroll, "startupScroll=startupScroll?.();");
     // The browser owns links until the view has been prepared. The cold patch
@@ -608,9 +616,11 @@ pub(crate) fn startup_activation(
             js.push_str("coldPatch=true;try{");
         }
     }
+    let replay = pick(replay_locals, "replaying=!!publishedLocals;");
     if controls.ordinary || !early {
         js.push_str("if(turn(()=>{})==='CommitRefused')throw turn.error;");
         js.push_if(cold_patch, "adoption=undefined;");
+        js.push_str(replay);
         js.push_if(early, "controlActivate();");
         js.push_if(restore_controls, "if(controlRestored)controlSnapshot();");
     } else {
@@ -621,11 +631,13 @@ pub(crate) fn startup_activation(
             restore_controls,
             "if(!refused&&controlRestored)controlSnapshot();",
         );
+        js.push_str(replay);
         controls.finish_adoption(js, cold_press, "refused");
         js.push_str("if(refused)throw turn.error;");
     }
     js.push_if(cold_patch, "}finally{coldPatch=false;}");
     js.push_str("}finally{cold=null;");
+    js.push_if(replay_locals, "replaying=false;publishedLocals=null;");
     js.push_if(scroll, "startupScroll=undefined;");
     js.push_if(restore_controls, "controlRestored=undefined;");
     js.push_if(launch, RETIRE_LAUNCH);

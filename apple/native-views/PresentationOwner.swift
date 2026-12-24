@@ -33,7 +33,7 @@ extension SessionView {
         guard let row = snapshot.node(id) else { return nil }
         capture(id, row.generation)
       }
-      if let resolve = dialogPresentationOwner(self, id) { return resolve() }
+      if let resolve = dialogPresentationOwner(self, id, starting) { return resolve() }
       if let entry = entryByNode[id] { return routePresentationOwner(self, entry, starting) }
       at = snapshot.parent(id)
     }
@@ -42,7 +42,7 @@ extension SessionView {
   }
 }
 
-@MainActor private func dialogPresentationOwner(_: some UIView, _: UInt32)
+@MainActor private func dialogPresentationOwner(_: some UIView, _: UInt32, _: Bool)
   -> (() -> UIViewController?)?
 { nil }
 @MainActor private func routePresentationOwner(_: some UIView, _: ExactSceneEntry, _: Bool)

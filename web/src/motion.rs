@@ -98,6 +98,7 @@ pub(crate) struct Motion {
     pub(crate) exit_names: std::collections::BTreeSet<String>,
     wasm: bool,
     reorder: bool,
+    tap_position: bool,
     photo_geometry: bool,
     photo_release: bool,
 }
@@ -122,6 +123,7 @@ impl Motion {
             enabled: wasm || handles(EventKind::Pan) || handles(EventKind::Panrelease),
             wasm,
             reorder: handles(EventKind::Reorderdrop),
+            tap_position: plan.uses_tap_positions(),
             photo_geometry: handles(EventKind::Transformgeometry),
             photo_release: handles(EventKind::Transformrelease),
             ..Self::default()
@@ -149,6 +151,13 @@ impl Motion {
             "photo",
             motion.photo_geometry,
         );
+        let sections = motion.reorder && exact_core_plan::lists::uses_section_reorder(plan);
+        let mut module = crate::routes::select_template(&module, "sections", sections);
+        if sections {
+            let limit = exact_motion::gesture::REORDER_DROP_MAX_PAYLOAD_BYTES;
+            module = module.replace("REORDER_DROP_MAX_PAYLOAD_BYTES", &limit.to_string());
+        }
+        let module = crate::routes::select_template(&module, "tap", motion.tap_position);
         let tiles = motion.reorder && contract::has_mounted_reorder(plan);
         let module = crate::routes::select_template(&module, "tiles", tiles);
         let module = crate::routes::select_template(&module, "order", motion.reorder);
@@ -194,6 +203,9 @@ fn read_module(path: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
         ("m_gp_register_dsl", ExternalKind::Func),
         ("m_gp_pointer", ExternalKind::Func),
     ]);
+    if motion.tap_position {
+        required.insert("m_gp_tap_positions", ExternalKind::Func);
+    }
     if motion.reorder {
         for name in [
             "m_order_reset",
@@ -213,6 +225,12 @@ fn read_module(path: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
         if let Payload::ExportSection(exports) = section.map_err(|error| error.to_string())? {
             for export in exports {
                 let export = export.map_err(|error| error.to_string())?;
+                if !motion.tap_position && export.name == "m_gp_tap_positions" {
+                    return Err(format!(
+                        "{} includes tap positions. Use the default motion module for this app.",
+                        path.display()
+                    ));
+                }
                 if required.get(export.name) == Some(&export.kind) {
                     required.remove(export.name);
                 }
@@ -275,9 +293,12 @@ fn locate_motion_wasm(_app: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
         let core = manifest(root).map_err(|error| error.to_string())?;
         let parts = install_core_parts(root, &core, Use::WebMotion, _app)
             .map_err(|error| error.to_string())?;
-        let file = parts["web-motion"]
-            .directory
-            .join(component_entry(Component::WebMotion, "any"));
+        let module = if motion.tap_position {
+            "motion-tap.wasm"
+        } else {
+            component_entry(Component::WebMotion, "any")
+        };
+        let file = parts["web-motion"].directory.join(module);
         return read_module(&file, motion);
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -292,8 +313,16 @@ fn locate_motion_wasm(_app: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
     if !root.join("web/motion/Cargo.toml").is_file() {
         return read_module(&target.join(wasm), motion);
     }
+    let target = if motion.tap_position {
+        target.join("tap-position")
+    } else {
+        target
+    };
     let (target, mut cargo) =
         motion_build(root, &target).map_err(|e| format!("Cannot read motion sources: {e}"))?;
+    if motion.tap_position {
+        cargo.args(["--features", "tap-position"]);
+    }
     let module = target.join(wasm);
     if let Ok(bytes) = read_module(&module, motion) {
         return Ok(bytes);

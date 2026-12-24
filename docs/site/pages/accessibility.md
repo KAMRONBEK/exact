@@ -69,7 +69,7 @@ A state that a host does not pass on is silent there, even though `exact check` 
 - For a section that opens, change the button's text too, such as "Show options" and "Hide options". On iOS and macOS, `aria-expanded` alone says nothing.
 - On Linux, use `input type="checkbox" switch` for a switch. A `button role="switch"` says whether it is on only in an app that [draws its own window](platforms/linux.md#run-and-build-the-app), and is silent about it in a GTK window.
 
-On the web, a state bound to one of these attributes can be refused. [State-bound attributes on the web](controls.md#state-bound-attributes-on-the-web) shows how to write it.
+See [State-bound attributes on the web](controls.md#state-bound-attributes-on-the-web) for examples of buttons and fields that change with state.
 
 ## Announce a result
 

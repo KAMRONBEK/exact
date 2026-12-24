@@ -242,6 +242,77 @@ fn live_text_predicates_publish_with_the_runners_labels() {
     }
 }
 
+const BUILD_ROUTES: &str =
+    "routes nav:\n  home \"/\" render=build\n  about \"/about\" render=build\n";
+
+#[test]
+fn a_scalar_press_can_update_each_control_property_on_its_own() {
+    for (attribute, sibling) in [
+        ("disabled=(count == 0)", ""),
+        ("aria-expanded=(count > 0)", ""),
+        ("aria-label=count.toString()", ""),
+        ("title=count.toString()", ""),
+        (
+            "",
+            r#"input aria-label="Note" placeholder=count.toString()"#,
+        ),
+        ("", r#"input aria-label="Note" disabled=(count == 0)"#),
+        ("", "progress value=count max=10"),
+    ] {
+        for (prefix, path) in [("", "index.html"), (BUILD_ROUTES, "about/index.html")] {
+            let source = format!(
+                r#"{prefix}component App:
+  state count = 0
+  action dec:
+    count = count - 1
+  view:
+    column:
+      button "Minus" press=dec {attribute}
+      text count.toString()
+      {sibling}
+"#
+            );
+            let (_dir, mut request) = crate::regressions_tests::fixture(&source);
+            request.development = false;
+            let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{source}\n{e:?}"));
+            let html = std::str::from_utf8(&site.files[path]).unwrap();
+            assert!(html.contains("<script"), "{source}");
+            assert!(!html.contains("function turn("), "{source}");
+        }
+    }
+}
+
+#[test]
+fn a_reference_outside_the_small_script_needs_a_finite_target() {
+    let source = r#"component App:
+  state id = "a"
+  action change:
+    id = "b"
+  view:
+    column:
+      text "Alpha" id="a"
+      text "Beta" id="b"
+      button "Change" press=change aria-controls=id
+"#;
+    let (_dir, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    let d = crate::regressions_tests::refused(&request, "id reference is not constant");
+    let range = d.range.unwrap();
+    assert_eq!(&source[range.start..range.end], "aria-controls");
+
+    let finite = source.replace(
+        "aria-controls=id",
+        r#"aria-controls=(id == "a" ? "a" : "b")"#,
+    );
+    let (_dir, mut request) = crate::regressions_tests::fixture(&format!("{BUILD_ROUTES}{finite}"));
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    for path in ["index.html", "about/index.html"] {
+        let html = std::str::from_utf8(&site.files[path]).unwrap();
+        assert!(html.contains("function turn("), "{path}");
+    }
+}
+
 #[test]
 fn scalar_handlers_check_the_division_once_before_writing() {
     let (_dir, mut request) = crate::regressions_tests::fixture(

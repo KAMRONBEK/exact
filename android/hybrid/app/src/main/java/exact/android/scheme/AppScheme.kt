@@ -7,4 +7,5 @@ internal object SchemeNative {
     @JvmStatic external fun take(handle: Long): Int
 }
 
-internal inline fun takeScheme(handle: Long): Int = SchemeNative.take(handle)
+internal fun takeScheme(handle: Long): Boolean? =
+    SchemeNative.take(handle).takeIf { it >= 0 }?.let { it == 1 }

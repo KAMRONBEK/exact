@@ -255,6 +255,7 @@ final class WorkerCoreTextMeasurer {
         }
 
         let ctFont = resolveFont(run.style)
+        let fixedLH = fixedLH ?? workerNormalLine(self, [ctFont])
         let label = attributed(text, ctFont, run.style.spacing)
         if let measured = workerSingleLabel(
           self, text, label, ctFont, run.style.spacing, CGFloat(labelWidth), clamp, fixedLH,
@@ -288,6 +289,7 @@ final class WorkerCoreTextMeasurer {
     }
 
     // Multi-run fallback using pure CoreText CTFramesetter.
+    let sharedLH = fixedLH ?? workerNormalLine(self, runs.map { resolveFont($0.style) })
     let combined = CFAttributedStringCreateMutable(kCFAllocatorDefault, 0)!
     var maxAscender: CGFloat = 0
     var maxNaturalLH: CGFloat = 0
@@ -297,20 +299,26 @@ final class WorkerCoreTextMeasurer {
       guard len > 0, start + len <= bytes.count else { continue }
       let rawText = String(decoding: bytes[start..<(start + len)], as: UTF8.self)
       let ctFont = resolveFont(run.style)
-      let (lh, asc) = Self.fontMetrics(ctFont, fixedLH)
+      let (lh, asc) = Self.fontMetrics(ctFont, sharedLH)
       (maxNaturalLH, maxAscender) = (max(maxNaturalLH, lh), max(maxAscender, asc))
-      let part = attributed(rawText, ctFont, run.style.spacing)
+      let part = attributed(rawText, ctFont, run.style.spacing, lineHeight: sharedLH)
       CFAttributedStringReplaceAttributedString(
         combined, CFRange(location: CFAttributedStringGetLength(combined), length: 0), part)
     }
     return measureMultilineAttr(
-      combined: combined, width: measureWidth, clamp: clamp, fixedLH: fixedLH,
+      combined: combined, width: measureWidth, clamp: clamp, fixedLH: sharedLH,
       naturalLH: maxNaturalLH, baseAscender: maxAscender)
   }
 
   private static func fontMetrics(_ font: CTFont, _ fixedLH: CGFloat?) -> (CGFloat, CGFloat) {
     let (a, d, l) = (CTFontGetAscent(font), CTFontGetDescent(font), CTFontGetLeading(font))
-    return (ceil(a + d + l), a + (fixedLH.map { ($0 - a - d) * 0.5 } ?? 0))
+    guard let fixedLH else { return (ceil(a + d + l), a) }
+    #if os(macOS)
+      return (ceil(a + d + l), a + (fixedLH - a - d) * 0.5)
+    #else
+      // Labels draw at `typographyBaseline`.
+      return (ceil(a + d + l), floor((fixedLH + a.rounded() - d.rounded()) / 2))
+    #endif
   }
 
   private func measureMultilineAttr(
@@ -458,6 +466,9 @@ func measureWorkerCoreText(
 @inline(__always) private func workerTextAdvance<T: AnyObject>(_: T, _ width: CGFloat) -> CGFloat {
   ceil(width)
 }
+@inline(__always) private func workerNormalLine<T: AnyObject>(
+  _: T, _: @autoclosure () -> [CTFont]
+) -> CGFloat? { nil }
 @inline(__always) private func resolveWorkerCustomFontHook<T: AnyObject>(
   _: T, _: UInt32, _: CGFloat, _: UInt32, _: UInt32
 ) -> CTFont? { nil }

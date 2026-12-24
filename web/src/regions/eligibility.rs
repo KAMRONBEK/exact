@@ -4,9 +4,9 @@ use super::*;
 pub(crate) fn can_defer(plan: &Plan) -> bool {
     // A local route move or stack expression can use earlier entries.
     crate::routes::input(plan)
-        && !active::walk(plan, codes_for(plan, true, &stack_views(plan)))
-            .iter()
-            .any(|op| router_operation(plan, op))
+        && !plan.any_instruction(codes_for(plan, true, &stack_views(plan)), |op| {
+            router_operation(plan, op)
+        })
 }
 
 /// The arms a later document of a shared publication is projected under: its own route's,
@@ -43,7 +43,7 @@ pub(crate) fn guarded_frames(plan: &Plan) -> bool {
         }
         plan.arm_path(node.arm).any(|(id, region)| {
             !plan.baked_arm(id)
-                || guards.indexed.contains(&region.0)
+                || guards.names.contains_key(&region.0)
                 || guards.other.contains(&region.0)
         })
     })
@@ -114,14 +114,10 @@ fn route_addressed(plan: &Plan, has_request_render: bool) -> bool {
     if has_request_render {
         return false;
     }
-    let inputs = plan
-        .resources
-        .iter()
-        .flat_map(|r| active::resource_inputs(plan, r))
-        .collect();
-    active::walk(plan, inputs)
-        .iter()
-        .any(|op| op.op == Opcode::LoadSlot && op.args[0] == u64::from(router.0))
+    let inputs = plan.all_resource_inputs().collect();
+    plan.any_instruction(inputs, |op| {
+        op.op == Opcode::LoadSlot && op.args[0] == u64::from(router.0)
+    })
 }
 
 pub(super) fn supports_deferred_regions(plan: &Plan) -> bool {
@@ -129,6 +125,8 @@ pub(super) fn supports_deferred_regions(plan: &Plan) -> bool {
         && plan.resources.is_empty()
         && plan.mutations.is_empty()
         && !crate::commands::browser(plan)
+        // The scalar handoff cannot carry a language choice or a pending table.
+        && !crate::commands::selected(plan).locale
         && !crate::window_mode::enabled(plan)
         && plan.slots.iter().all(|s| s.owner.is_none() && !s.persist)
         && plan.slots.iter().enumerate().all(|(i, s)| {

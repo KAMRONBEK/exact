@@ -1,0 +1,7 @@
+fn inset(n: number) -> string = `calc(60% - ${n}px)`
+component App:
+  state rows = [1]
+  view:
+    view:
+      for item in rows key=item:
+        view testId="row" width=inset(8)

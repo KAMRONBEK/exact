@@ -161,7 +161,12 @@ component Panel(query: string):
         p.component_uses[0].parent = Some(NodesId(parent as u32));
         let plan = Plan::decode(&p.encode()).unwrap();
         let mut gaps = exact_core_link::ProductGaps::default();
-        let admission = exact_core_link::admit_ios_with_sites(&plan, false, false, &mut gaps);
+        let admission = exact_core_link::admit_ios_with_sites(
+            &plan,
+            false,
+            exact_core_link::IosArchive::Standalone,
+            &mut gaps,
+        );
         let product = exact_core_link::emit_uikit(&plan, false, false, true, false);
         if matches!(kind, NodeType::View | NodeType::Pressable) {
             admission.unwrap();
@@ -264,9 +269,10 @@ fn ios_preflight_reports_open_and_invalid_filters_together() {
 "#,
     )
     .unwrap();
-    for account in [false, true] {
+    use exact_core_link::IosArchive::*;
+    for archive in [Standalone, Origin, Account] {
         let mut gaps = exact_core_link::ProductGaps::default();
-        let err = exact_core_link::admit_ios_with_sites(&p, false, account, &mut gaps).unwrap_err();
+        let err = exact_core_link::admit_ios_with_sites(&p, false, archive, &mut gaps).unwrap_err();
         assert!(gaps.other.is_empty());
         let sites = gaps.paint;
         assert!(err.contains("paint reader for filter"), "{err}");
@@ -304,7 +310,13 @@ fn a_filter_refusal_preserves_other_missing_paint_readers() {
     )
     .unwrap();
     let mut gaps = exact_core_link::ProductGaps::default();
-    let err = exact_core_link::admit_ios_with_sites(&p, false, false, &mut gaps).unwrap_err();
+    let err = exact_core_link::admit_ios_with_sites(
+        &p,
+        false,
+        exact_core_link::IosArchive::Standalone,
+        &mut gaps,
+    )
+    .unwrap_err();
     assert!(gaps.other.is_empty());
     let sites = gaps.paint;
     assert!(

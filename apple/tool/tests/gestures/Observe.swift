@@ -405,6 +405,22 @@ final class Observe: XCTestCase {
   }
 
   @MainActor
+  func testDoubleTapInScaledBox() {
+    let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.hold-press-core.release")
+    app.launch()
+    defer { app.terminate() }
+    let center = app.staticTexts["center"]
+    XCTAssertTrue(center.waitForExistence(timeout: 5))
+    let origin = center.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    let result = app.staticTexts["totals"]
+    for side: CGFloat in [-1, 1] {
+      origin.withOffset(CGVector(dx: side * 75, dy: side * 30)).doubleTap()
+      let expected = side < 0 ? "50,20" : "150,60"
+      XCTAssertTrue(result.wait(for: \.label, toEqual: expected, timeout: 5), result.label)
+    }
+  }
+
+  @MainActor
   func testCommittedGesturesConsumeButtonPress() {
     continueAfterFailure = false
     let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.hold-press-core.release")

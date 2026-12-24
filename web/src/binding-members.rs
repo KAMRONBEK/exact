@@ -120,11 +120,9 @@ pub(super) fn tree(
     membership: &mut Membership,
 ) -> Result<(Vec<String>, bool), String> {
     let mut rows = Vec::new();
-    if parent.is_none() {
-        for (i, id) in crate::resource::slots(plan).iter().enumerate() {
-            if arm.is_some() && plan.slots[*id as usize].owner == arm {
-                rows.push(format!("'l|'+JSON.stringify([{i},JSON.parse(k)])"));
-            }
+    if let (None, Some(arm)) = (parent, arm) {
+        for (i, _) in plan.local_slots(arm) {
+            rows.push(format!("'l|'+JSON.stringify([{i},JSON.parse(k)])"));
         }
     }
     let mut observes = !rows.is_empty();

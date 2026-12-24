@@ -530,6 +530,14 @@ impl Metrics {
     pub fn inner(&self, axis: usize) -> Option<U> {
         self.size[axis].map(|n| (n - self.edges[axis]).max(Z))
     }
+    /// The height that percentages of the children read, if it is known: that of a flex item
+    /// measured at a given height is what it is given.
+    #[inline]
+    pub fn child_block_basis(&self, space: &ConstraintSpace) -> Option<U> {
+        (space.block_measurement_target())
+            .map(|target| (target - self.edges[1]).max(Z))
+            .or_else(|| self.inner(1).filter(|_| self.definite[1]))
+    }
     /// A block stretch fit excludes margins only at edges where the
     /// parent prevents collapse. The child's offset still uses its strut.
     pub(crate) fn flow_block_fit(&self, basis: Option<U>, start: U, end: U) -> Option<U> {

@@ -3,27 +3,33 @@
 use crate::Session;
 
 /// Only an app that calls `setScheme` links this.
-#[derive(Default)]
 pub(crate) struct AppScheme {
-    system_dark: bool,
+    /// What viewport readers see, whatever the app draws in.
+    pub(crate) system_dark: bool,
     /// What the activity last took for its window.
     window_dark: Option<bool>,
 }
 
-impl Session {
-    /// Remember the system's scheme and return the one the app draws in.
-    pub(crate) fn choose_dark(&mut self, system_dark: bool) -> bool {
-        self.app_scheme.system_dark = system_dark;
-        match self.engine.app_scheme() {
-            1 => false,
-            2 => true,
-            _ => system_dark,
+impl AppScheme {
+    pub(crate) fn new(system_dark: bool) -> Self {
+        Self {
+            system_dark,
+            window_dark: None,
         }
     }
+}
 
-    /// This turn or another window may have called `setScheme`.
+impl Session {
+    /// Draw in the app's scheme. This turn or another window may have called `setScheme`.
     pub(crate) fn follow_app_scheme(&mut self) {
-        self.set_dark(self.app_scheme.system_dark);
+        let dark = match self.engine.app_scheme() {
+            1 => false,
+            2 => true,
+            _ => self.app_scheme.system_dark,
+        };
+        if dark != self.dark {
+            self.draw_in(dark);
+        }
     }
 
     /// Return the scheme the app draws in, once for each change. A change waits for the

@@ -82,6 +82,9 @@ fn autofill(value: &str, sensitive: bool) -> bool {
 
 #[path = "address_payloads.rs"]
 mod address_payloads;
+#[path = "finite_writes.rs"]
+pub(crate) mod finite_writes;
+use finite_writes::Site;
 
 pub(crate) fn addresses(raw: &exact_plan::Plan) -> Result<Vec<(usize, Sink)>, String> {
     if !address_payloads::has_credential_events(raw) {
@@ -135,7 +138,10 @@ struct Graph {
     derives: usize,
     arms: usize,
     outer_arms: Vec<usize>,
+    scopes: Vec<usize>,
     actions: Vec<Action>,
+    // Set to follow the results of arithmetic in place of text.
+    numbers: Option<finite_writes::Numbers>,
 }
 
 struct Action {
@@ -180,7 +186,9 @@ impl Graph {
             derives,
             arms,
             outer_arms: Vec::new(),
+            scopes: (arms..clean).collect(),
             actions,
+            numbers: None,
         };
         graph.outer_arms = plan
             .arms
@@ -196,7 +204,10 @@ impl Graph {
     fn walk(&mut self, plan: &Plan) -> Result<(), String> {
         for (id, slot) in plan.slots.iter().enumerate() {
             let value = self.code(plan, slot.init, 0, self.scope(slot.owner), None)?;
-            self.edge(value, id);
+            // A page starts from finite numbers.
+            if self.numbers.is_none() || slot.owner.is_some() {
+                self.edge(value, id);
+            }
         }
         for (id, action) in plan.actions.iter().enumerate() {
             self.code(
@@ -224,24 +235,32 @@ impl Graph {
             for (id, prop) in frame.action_args.iter().zip(def.action_props.iter()) {
                 let binding = plan.component_use_action(id);
                 let target = self.actions[binding.target.0 as usize].params;
-                let mut params =
-                    (0..plan.action(binding.target).params.len as usize).map(|i| target + i);
-                for (arg, param) in binding.curried.iter().zip(&mut params) {
-                    let value = self.code(plan, plan.arg(arg).expr, 0, scope, None)?;
-                    self.edge(value, param);
+                let total = plan.action(binding.target).params.len as usize;
+                for (i, arg) in binding.curried.iter().enumerate().take(total) {
+                    let code = plan.arg(arg).expr;
+                    let value = self.code(plan, code, 0, scope, None)?;
+                    self.argument(
+                        plan,
+                        (binding.target, i),
+                        Site::Argument(code),
+                        value,
+                        target,
+                    );
                 }
                 let first = self.actions[prop.0 as usize].params;
-                for (i, param) in params
-                    .take(plan.action(prop).params.len as usize)
-                    .enumerate()
+                let passed = binding.curried.len as usize..total;
+                for (value, i) in (first..).zip(passed.take(plan.action(prop).params.len as usize))
                 {
-                    self.edge(first + i, param);
+                    let site = Site::Passed(id.0, i);
+                    self.argument(plan, (binding.target, i), site, value, target);
                 }
             }
         }
         for (id, derive) in plan.derives.iter().enumerate() {
             let value = self.code(plan, derive.body, 0, self.scope(derive.owner), None)?;
-            self.edge(value, self.derives + id);
+            if self.numbers.is_none() || !finite_writes::derive_checked(plan, &derive) {
+                self.edge(value, self.derives + id);
+            }
         }
         for (id, resource) in plan.resources.iter().enumerate() {
             self.resource_address(plan, id, resource)?;
@@ -263,8 +282,15 @@ impl Graph {
                 let action = handler.action.0 as usize;
                 let params = self.actions[action].params;
                 for (i, arg) in handler.args.iter().enumerate() {
-                    let value = self.code(plan, plan.arg(arg).expr, 0, scope, None)?;
-                    self.edge(value, params + i);
+                    let code = plan.arg(arg).expr;
+                    let value = self.code(plan, code, 0, scope, None)?;
+                    self.argument(
+                        plan,
+                        (handler.action, i),
+                        Site::Argument(code),
+                        value,
+                        params,
+                    );
                 }
                 for (depth, target) in self.actions[action].captures.clone() {
                     self.edge(self.frame_at(scope, depth), target);
@@ -329,7 +355,7 @@ impl Graph {
     }
 
     fn scope(&self, arm: Option<exact_plan::ArmsId>) -> usize {
-        arm.map_or(self.clean, |id| self.arms + id.0 as usize)
+        arm.map_or(self.clean, |id| self.scopes[id.0 as usize])
     }
 
     fn edge(&mut self, read: usize, write: usize) {
@@ -380,6 +406,7 @@ impl Graph {
         let mut locals = Vec::new();
         let mut branches: Vec<Branch> = Vec::new();
         let mut callbacks = Vec::new();
+        let mut literal = std::option::Option::None;
         let shape = || "visit writes need a structured expression stack".to_string();
         let pop = |stack: &mut Vec<usize>| stack.pop().ok_or_else(shape);
         for instruction in instructions(plan.code(code)) {
@@ -413,6 +440,8 @@ impl Graph {
             let start = stack.len().checked_sub(arity).ok_or_else(shape)?;
             let args = &stack[start..];
             let mut value = self.clean;
+            let right = std::mem::take(&mut literal);
+            literal = finite_writes::literal(&op, right);
             match op.op {
                 LoadSlot => value = id,
                 LoadDerive => value = self.derives + id,
@@ -456,6 +485,9 @@ impl Graph {
                         plan.router == std::option::Option::Some(exact_plan::SlotsId(id as u32))
                     }) {
                         self.sink(Sink::Route { action, pc: op.pc }, [args[0]]);
+                    } else if self.numbers.is_some() {
+                        let site = Site::Store(code, op.pc);
+                        self.stop(plan, plan.slots[id].ty, site, args[0]);
                     } else {
                         self.edge(args[0], id);
                     }
@@ -524,9 +556,9 @@ impl Graph {
                     continue;
                 }
                 Not | Eq | Ne | Lt | Le | Gt | Ge => {}
-                Call if !address_check::carries(Stdlib::from_wire(id as u8).ok_or_else(shape)?) => {
-                }
-                _ if produces && arity > 0 => value = self.value(args.iter().copied()),
+                Neg if args[0] == self.clean => {}
+                Call if !self.carries(Stdlib::from_wire(id as u8).ok_or_else(shape)?) => {}
+                _ if produces && arity > 0 => value = self.result(&op, args, right),
                 _ => {}
             }
             stack.truncate(start);

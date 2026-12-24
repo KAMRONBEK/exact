@@ -16,7 +16,7 @@ struct ExactContentOwnerId {
 
 struct ExactSceneChrome {
   let header: UInt32 = 11
-  let large: UInt32 = 0
+  let title_mode: UInt32 = 0
   let scroll: UInt32 = 0
 }
 func exact_session_set_search_selection(

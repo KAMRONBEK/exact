@@ -1,6 +1,10 @@
 //! Visible commands for a window's assistive technology client.
 use super::*;
 use display::{frame::Grid, paint::Control, Rect};
+#[cfg(feature = "global-shortcuts")]
+use exact_core_plan::{node_bindings, vocab::PropId, BindingKey, Mounts};
+#[cfg(feature = "global-shortcuts")]
+use exact_plan::{NodesId, NodesRow};
 use exact_scene::{flag, state, Authored, Role};
 use std::sync::{Mutex, Weak};
 
@@ -66,8 +70,10 @@ impl Items {
 struct Shown {
     version: u64,
     focus: Option<u32>,
-    #[cfg(windows)]
+    #[cfg(any(windows, test))]
     window: usize,
+    #[cfg(any(windows, test))]
+    reader: u64,
     items: Items,
     #[cfg(feature = "slider")]
     buttons: std::sync::OnceLock<Arc<[Button]>>,
@@ -103,18 +109,12 @@ pub(super) const fn exposed<C: Sources>() -> bool {
     C::COMMAND_BUTTONS
 }
 
-/// Refuse a shortcut that could never run a command before the window reserves it.
+/// Require a candidate button in the plan before the window reserves the shortcut.
 #[cfg(feature = "global-shortcuts")]
 pub(super) fn check_shortcut<C: Sources>(
     plan: &exact_plan::Plan,
     manifest: Option<&str>,
 ) -> Result<(), String> {
-    use exact_core_plan::{
-        binds_focus_or_link, button, closed_words, enclosing_row, handles, node_bindings,
-        vocab::PropId::{AccessibilityKeyShortcuts, AccessibilityRole},
-        BindingKey,
-    };
-    use std::iter::successors;
     let Some(key) = C::GLOBAL_SHORTCUT else {
         return Ok(());
     };
@@ -127,44 +127,73 @@ pub(super) fn check_shortcut<C: Sources>(
     if !exposed::<C>() {
         return Err("GLOBAL_SHORTCUT requires COMMAND_BUTTONS and at most one input".into());
     }
-    // Follow what `publish_buttons` lists. A component's own body can mount
-    // elsewhere, so look no further than its root.
-    let runs = |node: &exact_plan::NodesRow| {
-        let native = node.node_type == NodeType::Pressable as u8 || button(plan, node);
-        let command = match node_bindings(plan, node).find(|b| b.is_prop(AccessibilityRole)) {
-            Some(role) => {
-                let mut named = false;
-                let button = |s: &str| {
-                    let mut words = s.split_ascii_whitespace();
-                    named |= words.any(|word| word.eq_ignore_ascii_case("button"));
-                };
-                let possible = !closed_words(plan, &role, button) || named;
-                possible && (native || binds_focus_or_link(plan, node))
-            }
-            None => native,
-        };
-        let scrolls = |n: exact_plan::NodesRow| {
-            NodeType::from_wire(n.node_type).is_some_and(NodeType::scrolls_by_default)
-        };
-        command
-            && handles(plan, node, exact_plan::EventKind::Press)
-            && (C::SCROLL_BUTTONS
-                || !successors(Some(*node), |n| {
-                    enclosing_row(plan, n).map(|p| plan.node(p))
-                })
-                .any(scrolls))
+    let mut cache = Default::default();
+    let mounts: Mounts = Mounts::new(plan, &mut cache);
+    let allowed = |node: NodesRow| {
+        let flags = NodeType::from_wire(node.node_type)
+            .and_then(|ty| exact_scene::kind_of_schema(ty, None))
+            .map_or(0, |kind| kind.flags());
+        let hidden = prop(plan, &node, PropId::AccessibilityElementsHidden)
+            .and_then(|b| exact_core_plan::literal_value(plan, &b));
+        eligible::<C>(flags, hidden == Some(exact_plan::Value::Bool(true)))
     };
-    let mut named = false;
-    let known = plan.nodes.iter().filter(runs).all(|node| {
-        node_bindings(plan, &node).all(|b| {
-            let word = |s: &str| named |= names(s, key);
-            !b.is_prop(AccessibilityKeyShortcuts) || closed_words(plan, &b, word)
-        })
-    });
-    if known && !named {
-        return Err(format!("Name {key} in one button's aria-keyshortcuts"));
+    if !plan.nodes.iter().enumerate().any(|(i, node)| {
+        can_answer(plan, &node, key) && mounts.can_mount_through(NodesId(i as u32), allowed)
+    }) {
+        return Err(format!(
+            "Name {key} in aria-keyshortcuts on a visible button with a press action"
+        ));
     }
     Ok(())
+}
+
+#[cfg(feature = "global-shortcuts")]
+fn prop(plan: &Plan, node: &NodesRow, id: PropId) -> Option<exact_plan::BindingsRow> {
+    node_bindings(plan, node).filter(|b| b.is_prop(id)).last()
+}
+
+// An open binding can still name the command after the window opens.
+#[cfg(feature = "global-shortcuts")]
+fn can_answer(plan: &Plan, node: &NodesRow, key: &str) -> bool {
+    use exact_core_plan::{closed_words, handles, literal_value};
+    let get = |id| prop(plan, node, id);
+    let Some(shortcuts) = get(PropId::AccessibilityKeyShortcuts) else {
+        return false;
+    };
+    let mut named = false;
+    if closed_words(plan, &shortcuts, |s| named |= names(s, key)) && !named {
+        return false;
+    }
+    let Some(ty) = NodeType::from_wire(node.node_type) else {
+        return false;
+    };
+    let control = get(PropId::Type).and_then(|b| b.direct_text(plan));
+    let control = exact_schema::ControlKind::from_parts(ty, control, None, false);
+    // The engine publishes an image as a box when the scene has no image kind.
+    let Some(kind) = exact_scene::kind_of_schema(ty, control)
+        .or_else(|| (ty == NodeType::Image).then_some(exact_scene::Kind::Box))
+    else {
+        return false;
+    };
+    let mut flags = kind.flags();
+    match get(PropId::Focusable) {
+        Some(b) if literal_value(plan, &b) == Some(exact_plan::Value::Bool(false)) => {
+            flags &= !flag::FOCUSABLE
+        }
+        Some(_) => flags |= flag::FOCUSABLE,
+        None if get(PropId::TabIndex).is_some() => flags |= flag::FOCUSABLE,
+        None => {}
+    }
+    let press = handles(plan, node, exact_plan::EventKind::Press);
+    let button = |role| command(role, press, flags);
+    let Some(role) = get(PropId::AccessibilityRole) else {
+        return button(kind.role());
+    };
+    let mut found = false;
+    let closed = closed_words(plan, &role, |s| {
+        found |= Role::authored(s).is_ok_and(|r| button(r.unwrap_or(kind.role())));
+    });
+    found || (!closed && button(Role::Button))
 }
 
 #[cfg(feature = "global-shortcuts")]
@@ -197,10 +226,46 @@ impl Targets {
     }
 }
 
+#[cfg(any(windows, test))]
+pub(super) struct Reader {
+    pub(super) watch: Watch,
+    pub(super) previous: std::cell::RefCell<Items>,
+    id: u64,
+}
+
+#[cfg(any(windows, test))]
+impl Reader {
+    pub(super) fn disconnect(&self) {
+        let mut shown = self.watch.shown.lock().unwrap();
+        if shown.reader == self.id {
+            shown.window = 0;
+        }
+    }
+}
+
+#[cfg(any(windows, test))]
+impl Drop for Reader {
+    fn drop(&mut self) {
+        self.disconnect();
+    }
+}
+
 impl Watch {
-    #[cfg(windows)]
-    pub(super) fn notify(&self, window: usize) {
-        self.shown.lock().unwrap().window = window;
+    #[cfg(any(windows, test))]
+    pub(super) fn listen(self, window: usize) -> Reader {
+        let mut shown = self.shown.lock().unwrap();
+        shown.window = window;
+        // A replacement provider can listen on the same window before the old one drops.
+        shown.reader = shown.reader.wrapping_add(1);
+        let id = shown.reader;
+        // The title bar or a shortcut may already be watching these controls.
+        let previous = shown.items.clone();
+        drop(shown);
+        Reader {
+            id,
+            watch: self,
+            previous: previous.into(),
+        }
     }
 
     #[cfg(windows)]
@@ -376,21 +441,25 @@ impl Request {
     }
 }
 
-fn eligible<C: Sources>(scene: &exact_scene::Snapshot, node: u32) -> bool {
-    let mut at = Some(node);
-    while let Some(id) = at {
-        if scene
+fn command(role: Role, press: bool, flags: u32) -> bool {
+    role == Role::Button
+        && press
+        && flags & (flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE) != 0
+}
+
+fn eligible<C: Sources>(flags: u32, hidden: bool) -> bool {
+    !hidden && (C::SCROLL_BUTTONS || flags & flag::SCROLLS == 0)
+}
+
+fn visible<C: Sources>(scene: &exact_scene::Snapshot, node: u32) -> bool {
+    std::iter::successors(Some(node), |&id| scene.parent(id)).all(|id| {
+        let hidden = scene
             .row::<Authored>(id)
-            .is_some_and(|(r, _)| r.state & state::HIDDEN != 0)
-            || scene
-                .item(id)
-                .is_none_or(|row| !C::SCROLL_BUTTONS && row.node.flags & flag::SCROLLS != 0)
-        {
-            return false;
-        }
-        at = scene.parent(id);
-    }
-    true
+            .is_some_and(|(r, _)| r.state & state::HIDDEN != 0);
+        scene
+            .item(id)
+            .is_some_and(|row| eligible::<C>(row.node.flags, hidden))
+    })
 }
 
 impl Viewport {
@@ -439,16 +508,16 @@ impl Viewport {
                 }
                 let role = scene.role(node)?;
                 let meta = host.companion().nodes.get(&node);
+                let item = scene.item(node)?.node;
                 match role {
-                    Role::Button if meta.is_some_and(|m| m.has_press) => {}
+                    _ if command(role, meta.is_some_and(|m| m.has_press), item.flags) => {}
                     #[cfg(feature = "slider")]
                     Role::Slider if C::RANGE_CONTROLS => {}
                     _ => return None,
                 }
-                if !eligible::<C>(scene, node) {
+                if !visible::<C>(scene, node) {
                     return None;
                 }
-                let item = scene.item(node)?.node;
                 let session = scene.header.session;
                 let generation = item.generation;
                 let id = mounted
@@ -500,3 +569,7 @@ impl Viewport {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/window/reader.rs"]
+mod tests;

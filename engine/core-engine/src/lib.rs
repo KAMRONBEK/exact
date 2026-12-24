@@ -115,7 +115,7 @@ mod transfer;
 #[cfg(all(feature = "development", not(exact_core_no_std)))]
 pub use carried::Offered;
 #[cfg(not(exact_core_no_std))]
-pub use reorder::{ListAnchor, ReorderPart};
+pub use reorder::{ListAnchor, ListDestination, ReorderPart};
 #[cfg(any(exact_orientationlock, exact_wakelock, feature = "development"))]
 mod screen;
 #[cfg(all(test, exact_engine_development))]
@@ -133,7 +133,7 @@ use state::*;
 pub use viewport::KeyboardPolicy;
 use viewport::{after, layout_refusal, release_room, sample};
 mod routing;
-pub use routing::checked as session_routes;
+pub use routing::{checked as session_routes, link as link_routes};
 #[cfg(not(exact_core_no_std))]
 mod sites;
 #[cfg(not(exact_core_no_std))]
@@ -419,7 +419,8 @@ where
         Self::with_admission(|| admit(shared, links), id, host)
     }
 
-    fn with_admission(
+    /// Open an engine for a plan and links that were admitted before.
+    pub fn with_admission(
         admit: impl FnOnce() -> Result<Admitted<DATA, SELECT>, String>,
         id: u64,
         host: HostInputs,
@@ -466,8 +467,8 @@ where
             true => scene.fold_behind(),
             false => scene,
         };
-        let choices = SELECT & links.property_mask;
-        if ROUTES && choices & exact_core_plan::TABS == 0 && exact_core_plan::tabs(plan) != 0 {
+        let tabs = links.property_mask & exact_core_plan::TABS != 0;
+        if ROUTES && !tabs && exact_core_plan::tabs(plan) != 0 {
             return Err("routes.tab: regenerate the product links with its tabs".into());
         }
         let window = make_window(used);

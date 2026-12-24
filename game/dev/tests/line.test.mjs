@@ -796,9 +796,12 @@ describe('the launcher and the engine command', () => {
       assert.equal(run.code, 2);
       assert.equal(run.err, 'refused: invalid ship options; fix: ./game ship [--mac | --webgpu hardware|software]\n');
     }
+    const manual = launch(game, 'dev', '--stdin', '--once');
+    assert.equal(manual.code, 2);
+    assert.match(manual.err, /--stdin needs a running web page/);
     const dev = launch(game, 'dev', '--unknown-flag');
     assert.equal(dev.code, 2);
-    assert.match(dev.err, /^refused: game dev has no option "--unknown-flag"; fix: game dev \[--window\] \[--port N\] \[--once\]\n$/);
+    assert.match(dev.err, /^refused: game dev has no option "--unknown-flag"; fix: game dev \[--window\] \[--port N\] \[--once\] \[--stdin\]\n$/);
     appendFileSync(join(engine, 'package.json'), '\n');
     for (const command of RAN) {
       const refused = launch(game, command);

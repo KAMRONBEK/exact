@@ -485,7 +485,10 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
         exact_module_schema::android::assemble_android_manifest(&base, &contributions)?;
     if custom_tabs {
         let query = format!("{}\n    <application", browser::SERVICE_QUERY);
-        manifest = manifest.replacen("<application", &query, 1);
+        manifest =
+            manifest
+                .replacen("<application", &query, 1)
+                .replacen("</queries><queries>", "", 1);
     }
     if let Some((name, _)) = orientation {
         let launch = r#"android:name="exact.android.ExactActivity""#;
