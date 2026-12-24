@@ -472,6 +472,7 @@ grow = [
   [106, "Web popups can stay open when focus moves between their controls, even when those controls have no IDs."],
   [189, "Responsive pages paint the matching layout and colors before activation and share static styles across live links, theme changes and parallel route publications."],
   [20, "The frame that places a routed page leaves the boxes that a command has scrolled since the page opened."],
+  [64, "Keyed lists keep timers with each mounted child, run simultaneous callbacks in mount order and present the results in one frame."],
 ]
 
 [[piece]]
@@ -639,6 +640,7 @@ grow = [
   [1, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
   [17, "The iOS check compiles named TypeScript sources as the standalone build does and warns when the tools are missing."],
   [42, "Linux apps with the delivery grant can post, replace and withdraw session reminders through the desktop portal while other apps keep their existing presenter and dependencies."],
+  [11, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
 ]
 
 [[piece]]
@@ -778,6 +780,7 @@ grow = [
   [22, "Check that an iOS app selects one approved call transport and keeps the recorder and video player from taking over its audio session."],
   [7, "Standalone UIKit apps can request icons as rows enter a scroll view or sheet, discard readings from recycled rows and retry busy workers while shared hosts explain which build supports the handler."],
   [7, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
+  [25, "Apps catch custom links their router cannot open before installation and reserve Apple authentication callbacks for selected providers."],
 ]
 
 [[piece]]
@@ -1672,6 +1675,8 @@ grow = [
   [92, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
   [13, "An app with a `live` source gets its own Core archive, and other apps keep theirs."],
   [166, "Apple apps can show cached remote images offline, report misses after a resize and fetch the same URL when ordinary loading resumes."],
+  [17, "Apps catch custom links their router cannot open before installation and reserve Apple authentication callbacks for selected providers."],
+  [92, "The iOS builder admits an app's plan in one function that names what it reads and what it decides."],
 ]
 
 [[piece]]
@@ -2603,7 +2608,7 @@ grow = [
   [493, "A resource over a `live` source shows other people's changes on every native host by asking again, unseen until an answer differs, and an app without one links none of it."],
   [39, "Apple apps can show cached remote images offline, report misses after a resize and fetch the same URL when ordinary loading resumes."],
   [69, "Hostless tests send Back to the active dialog before navigation and respect its dismissal policy even in a recycled list row."],
-  [1, "Android apps draw in the light or dark scheme they choose with setScheme, in every window."],
+  [158, "Keyed lists keep timers with each mounted child, run simultaneous callbacks in mount order and present the results in one frame."],
 ]
 
 [[piece]]
@@ -3721,6 +3726,7 @@ grow = [
   [3, "Move blocks out of four engine and Android files near the limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [14, "An editor can close while the session finishes its save without sending results or handlers to a reopened editor, and static web directs authors to a root mutation when that lifetime is unavailable."],
   [3, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
+  [10, "Keyed lists keep timers with each mounted child, run simultaneous callbacks in mount order and present the results in one frame."],
 ]
 
 [[piece]]
@@ -3852,6 +3858,7 @@ grow = [
   [27, "Validate gestureTakeCommits array lengths with checked_mul/jint::try_from and delete per-commit JNI local references in android/session."],
   [13, "Make ExactDelivery.close() atomic via AtomicLong and preserve primary stageBlobStream IOExceptions via try-with-resources."],
   [3, "Discard the retired node’s native gesture feedback and motion values."],
+  [193, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
 ]
 
 [[piece]]
@@ -3953,7 +3960,6 @@ grow = [
   [28, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
   [227, "Modal routes with declared heights open as Material bottom sheets on Android."],
   [30, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
-  [82, "Android apps draw in the light or dark scheme they choose with setScheme, in every window."],
 ]
 
 [[piece]]
@@ -3997,7 +4003,7 @@ grow = [
   [1, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
   [533, "Android apps can approve SDK components, keep their entry points through shrinking and verify the signed package and manifest against those approvals."],
   [4, "An app with a `live` source links the decoder that reads it."],
-  [2, "Android apps draw in the light or dark scheme they choose with setScheme, in every window."],
+  [343, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
 ]
 
 [[piece]]
@@ -4033,6 +4039,7 @@ grow = [
   [74, "Bind selection to the observed activation and admit verified staged data before publication (LLP 1172.014 E3 and E5)."],
   [49, "Verify the content addressed Linux packages before invoking the presenter check (LLP 1209.002.000 D3)."],
   [100, "Check caller input against the pinned selection before recording a boot attempt (LLP 1172.014 E3)."],
+  [120, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
 ]
 
 [[piece]]

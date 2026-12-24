@@ -3,6 +3,7 @@ mod delivery_fixture;
 mod delivery_tests;
 #[cfg(unix)]
 mod game_tests;
+mod hybrid_verify_delivery_tests;
 mod hybrid_verify_ibc_tests;
 mod hybrid_verify_tests;
 mod hybrid_verify_vectors_tests;

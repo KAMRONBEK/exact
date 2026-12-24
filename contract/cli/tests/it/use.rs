@@ -573,7 +573,7 @@ fn child_resource_errors_name_the_component_at_its_declaration() {
     let main = app.write("app.contract", "use Comments as Viewer from \"./ui.contract\"\ncomponent App\n  view\n    column\n      for x in [1] key=x\n        Viewer()\n      Comments()\ncomponent Comments\n  view\n    text \"Hi\"\n");
     for (body, id, message) in [
         ("resource now = exactTime() as shape Time", "type-child-resource", "`Comments` is a child"),
-        ("state count = 0\n  action tick\n    count = count + 1\n  task timer mount\n    every(1000, tick)", "syntax-child-request-place", "`Comments` owns task `timer`"),
+        ("state count = 0\n  action tick\n    count = count + 1\n  task timer mount\n    every(1000, tick, wait=idle)", "syntax-child-request-place", "`Comments` owns task `timer`"),
     ] {
         app.write("ui.contract",&format!("type Time = {{\n  epochAtZero: number,\n}}\ncomponent Comments\n  {body}\n  view\n    text \"Hi\"\n"));
         let issue = contract::compile_path(&main).unwrap_err();

@@ -261,8 +261,10 @@ fn recording(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSc
 pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Result<()> {
     let root = app.canonicalize().map_err(|e| e.to_string())?;
     let packages = local::native_packages(plan)?;
+    let routes = local::protocol_routes(&root)?;
+    contract::native::check_protocol_routes(plan, &routes)?;
     let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
-        libraries::Libraries::for_app(&root, &local::protocol_routes(app)?)?
+        libraries::Libraries::for_app(&root, &routes)?
     } else {
         Default::default()
     };

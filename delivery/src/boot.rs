@@ -15,12 +15,22 @@ pub const STABILITY_MS: u64 = 30_000;
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct BootId(pub(crate) u64);
 
+impl From<BootId> for u64 {
+    fn from(id: BootId) -> Self {
+        id.0
+    }
+}
+
 /// The host's classification of the matching prior boot attempt.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum PriorTermination {
     #[default]
     Unknown,
+    /// The system ended the process, so the attempt does not count.
     OsTermination(BootId),
+    /// The system recorded a crash, on the clock that dated the attempt's first pixel. It
+    /// counts as a crash marker does.
+    Crashed(BootId, u64),
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -111,6 +121,11 @@ fn inside_window(first_pixel_ms: u64, now_ms: u64) -> bool {
     now_ms
         .checked_sub(first_pixel_ms)
         .is_some_and(|elapsed| elapsed < STABILITY_MS)
+}
+
+/// A crash recorded before the first pixel's own time also counts.
+fn early(first_pixel_ms: u64, now_ms: u64) -> bool {
+    now_ms < first_pixel_ms || inside_window(first_pixel_ms, now_ms)
 }
 
 impl Delivery {
@@ -654,7 +669,11 @@ impl Delivery {
             BootStage::PostFirstPixel {
                 first_pixel_ms,
                 crashed,
-            } => crashed || self.marker_crashed(attempt.id, first_pixel_ms)?,
+            } => {
+                let recorded = matches!(prior, PriorTermination::Crashed(id, now)
+                    if id == attempt.id && early(first_pixel_ms, now));
+                crashed || recorded || self.marker_crashed(attempt.id, first_pixel_ms)?
+            }
             BootStage::Closed => false,
         })
     }
@@ -663,7 +682,7 @@ impl Delivery {
         Ok(self
             .marker(id)?
             .flatten()
-            .is_some_and(|now| now < first_pixel_ms || inside_window(first_pixel_ms, now)))
+            .is_some_and(|now| early(first_pixel_ms, now)))
     }
 
     fn marker(&self, id: BootId) -> Result<Option<Option<u64>>> {

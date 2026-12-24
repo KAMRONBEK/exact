@@ -26,7 +26,13 @@ fn app() -> (tempfile::TempDir, exact_plan::Plan) {
     fs::write(root.join("app.json"), r#"{"app":{"id":"dev.exact.sdk","name":"SDK"},"packages":["local/one","local/two"],"link":["local/one","local/two"]}"#).unwrap();
     fs::write(
         root.join("app.contract"),
-        "component App:\n  view:\n    text \"SDK\"\n",
+        r#"routes nav:
+  home "/"
+  open "/open" ?url: string = ""
+component App:
+  view:
+    text "SDK"
+"#,
     )
     .unwrap();
     let plan = contract::compile_path(&root.join("app.contract")).unwrap();

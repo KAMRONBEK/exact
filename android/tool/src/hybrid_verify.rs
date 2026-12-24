@@ -9,6 +9,7 @@
 //! `extractNativeLibs=false`, release-not-debuggable, no default cleartext traffic, cryptographic
 //! `apksigner verify`, and `ExactWorldSurface` DEX P9 zero-world isolation.
 
+pub(crate) mod delivery;
 mod jni;
 mod version;
 use crate::build::linked_symbols;
@@ -104,6 +105,7 @@ pub struct HybridVerifyOptions {
     pub allow_cleartext: bool,
     pub expect_dynamic_colours: bool,
     pub expect_native_views: Option<bool>,
+    pub expect_delivery: bool,
 }
 
 #[cfg(any(windows, test))]
@@ -608,6 +610,7 @@ pub fn parse_verify_hybrid_args(
             "--host-dev" => opts.host_dev = true,
             "--allow-cleartext" => opts.allow_cleartext = true,
             "--expect-dynamic-colours" => opts.expect_dynamic_colours = true,
+            "--expect-delivery" => opts.expect_delivery = true,
             other => bail!("unknown verify-hybrid flag {other:?}; {usage}"),
         }
     }
@@ -757,6 +760,7 @@ pub(crate) fn verify_hybrid_with(
         .ok_or("hybrid APK signature block is missing or malformed; sign with apksigner")?;
 
     let mut entries = HashMap::with_capacity(dir.count);
+    let mut contents = HashMap::new();
     let mut core_entries = 0usize;
     let mut video_bytes = 0u64;
     let mut font_bytes = 0u64;
@@ -776,6 +780,9 @@ pub(crate) fn verify_hybrid_with(
         let item = item?;
         reject_if!(entries.insert(item.name, item.data).is_some() =>
             "duplicate hybrid APK entry {}", item.name);
+        if options.expect_delivery {
+            contents.insert(item.name, delivery::content(&item)?);
+        }
         let len = item.data.len() as u64;
         match item.name {
             "AndroidManifest.xml" => sizes.resources += len,
@@ -846,6 +853,22 @@ pub(crate) fn verify_hybrid_with(
                     item.name
                 );
             }
+            delivery::BOOTSTRAP | delivery::EMBEDDED | delivery::LIB
+                if !options.expect_delivery =>
+            {
+                bail!("APK without delivery.json has {} (violates P9)", item.name);
+            }
+            delivery::BOOTSTRAP | delivery::EMBEDDED => {
+                item.stored_asset("aapt2 -0 .json")?;
+                sizes.plan += len;
+                continue;
+            }
+            delivery::LIB => {
+                item.require_stored("zip -0")?;
+                elf(item.data)?;
+                sizes.android_library += len;
+                continue;
+            }
             HYBRID_LIB | SURFACE_LIB => {
                 item.require_stored("zip -0")?;
                 let _headers = elf(item.data)?;
@@ -857,7 +880,7 @@ pub(crate) fn verify_hybrid_with(
                     no_wgsl_payload(item.data)?;
                     sizes.surface_library = len;
                 } else {
-                    sizes.android_library = len;
+                    sizes.android_library += len;
                 }
             }
             WORLD_NAME_ASSET => {
@@ -1214,6 +1237,16 @@ pub(crate) fn verify_hybrid_with(
     }
     native_extraction(&tree)?;
     check_cleartext(&tree, expected.allow_cleartext)?;
+    let apk = delivery::Apk {
+        expected: options.expect_delivery,
+        allow_cleartext: expected.allow_cleartext,
+        entries: &entries,
+        contents: &contents,
+        app_dir: options.app_dir.as_deref(),
+        dex: &dex_classes,
+        tree: &tree,
+    };
+    delivery::check(&apk, tools)?;
     crate::activity::verify_orientation(&tree, HYBRID_ACTIVITY, options.app_dir.as_deref())?;
     let (components, host) = component_tree(&tree);
     native_views::check_release_class(

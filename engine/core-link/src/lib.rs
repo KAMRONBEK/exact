@@ -294,6 +294,9 @@ fn link_product<const EMIT: bool>(
     if has_components {
         rows |= COMPONENTS;
     }
+    if !p.component_def_timers.is_empty() {
+        rows |= exact_core_plan::TIMERS;
+    }
     // The decoder and row matcher must agree on which fetched lists can report
     // changed positions. Select each eligible keyed region with its resource.
     let delivered = exact_core_plan::delivered_regions(p);

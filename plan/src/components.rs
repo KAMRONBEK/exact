@@ -6,7 +6,7 @@ use super::{
     ComponentUsesId, ComponentUsesRow, NodesId, NodesRow, Plan, PlanError, RegionsId,
     MAX_SITE_DEPTH,
 };
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::{vec, vec::Vec};
 
 const EMPTY_REGION: u32 = u32::MAX;
@@ -143,6 +143,53 @@ impl Plan {
             let k = action.0.checked_sub(df.action_props.start)?;
             (k < df.action_props.len).then_some((df.def, k))
         })
+    }
+
+    /// Arms that enclose a component timer, through nested calls and slot fills.
+    /// Each row on these paths contributes its position to the mount order.
+    pub fn timed_arms(&self) -> BTreeSet<ArmsId> {
+        let mut arms = BTreeSet::new();
+        if self.component_def_timers.is_empty() {
+            return arms;
+        }
+        let mut callers = BTreeMap::<_, Vec<_>>::new();
+        let mut link = |body, site: &ComponentUsesRow| {
+            if let Some(outer) = site
+                .arm
+                .or_else(|| site.parent.and_then(|id| self.node(id).arm))
+            {
+                callers.entry(body).or_default().push(outer);
+            }
+        };
+        for site in &self.component_uses {
+            link(self.component_def(site.def).arm, site);
+        }
+        for frame in &self.component_use_frames {
+            if let Some(fill) = frame.slot_arm {
+                link(fill, self.component_use(frame.use_id));
+            }
+        }
+        let mut pending: Vec<_> = self
+            .component_def_timers
+            .iter()
+            .map(|r| self.component_def(r.def).arm)
+            .collect();
+        while let Some(arm) = pending.pop() {
+            if arms.insert(arm) {
+                pending.extend(self.region(self.arm(arm).region).arm);
+                if let Some(sites) = callers.remove(&arm) {
+                    pending.extend(sites);
+                }
+            }
+        }
+        arms
+    }
+
+    /// The name for diagnostics omits the lowering context of the definition.
+    pub fn component_name(&self, def: ComponentDefsId) -> &str {
+        self.str(self.component_def(def).name)
+            .trim_end_matches("$a11y")
+            .trim_end_matches("$pop")
     }
 
     /// Timer rows before the first component range belong to the root.

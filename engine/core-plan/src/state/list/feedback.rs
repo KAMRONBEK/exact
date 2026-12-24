@@ -947,6 +947,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let handles_end = report && handles_end;
         let mut diagnostic = None;
         let mut times = None;
+        let mut tasks = None;
         let result = self.core.turn(|turn| {
             turn.with_baked_styles(baked, |turn| {
                 let staged = || {
@@ -1015,22 +1016,36 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             live.stage(turn, &mut names, state.now_ms, &live.context)?;
                         times = Some((Box::new(next), names));
                     }
+                    if const { SELECT & crate::TIMERS != 0 }
+                        && !confirmed
+                        && !self.plan.component_def_timers.is_empty()
+                    {
+                        let lives = match &change {
+                            FeedbackChange::Window(patch) => vec![&patch.live],
+                            FeedbackChange::Windows(edits, outer) => {
+                                staged_lives::<SELECT>(region, outer.as_ref(), Some(edits))
+                            }
+                        };
+                        let next = timers::mount::<DATA>(&self.plan, state, &lives, None);
+                        tasks = Some(next.map_err(|e| {
+                            diagnostic = Some(e);
+                            CoreFault::InvalidPlan
+                        })?);
+                    }
                     let journal = once(journal);
                     self.journal
                         .try_reserve(journal.len())
                         .map_err(|_| CoreFault::AllocationRefused)?;
                     Ok((change, feedback, journal))
                 };
-                staged().map_err(|failure| feedback_fault(failure, &mut diagnostic))
+                staged().map_err(|failure| feedback_fault(&self.plan, failure, &mut diagnostic))
             })
         });
         let (change, feedback, journal) = result.map_err(|verdict| {
             if let Some(exact_plan::BindingsId(binding)) = refused_style.get() {
                 return ActionError::MalformedStyle { binding };
             }
-            diagnostic.map_or(ActionError::Core(verdict), |trap| {
-                super::super::settlement::region_refusal(&self.plan, trap)
-            })
+            diagnostic.unwrap_or(ActionError::Core(verdict))
         })?;
         match change {
             FeedbackChange::Windows(changes, outer) => {
@@ -1048,6 +1063,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 let (list, live) = self.window_mut(id).expect("committed window");
                 patch.install(list, live);
             }
+        }
+        if let Some(tasks) = tasks {
+            self.state.as_mut().unwrap().instance_timers = tasks;
         }
         if let Some((next, names)) = times {
             self.state.as_mut().unwrap().live_times = Some(next);
@@ -1073,7 +1091,11 @@ enum FeedbackChange {
     Window(Patch),
 }
 
-fn feedback_fault(failure: rows::Failure, diagnostic: &mut Option<Trap>) -> CoreFault {
+fn feedback_fault(
+    plan: &Plan,
+    failure: rows::Failure,
+    diagnostic: &mut Option<ActionError>,
+) -> CoreFault {
     match failure {
         rows::Failure::Fault(f) => f,
         rows::Failure::Trap(e) => {
@@ -1082,7 +1104,7 @@ fn feedback_fault(failure: rows::Failure, diagnostic: &mut Option<Trap>) -> Core
             } else {
                 CoreFault::InvalidPlan
             };
-            *diagnostic = Some(e);
+            *diagnostic = Some(settlement::region_refusal(plan, e));
             fault
         }
     }

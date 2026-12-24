@@ -143,7 +143,7 @@ pub fn check_collection_port(file: &contract_syntax::File) -> Result<(), LowerEr
     })
 }
 
-fn is_virtual_list(tag: &str, attrs: &[Attr]) -> bool {
+pub(super) fn is_virtual_list(tag: &str, attrs: &[Attr]) -> bool {
     tag == "list"
         && matches!(
             literal(attrs, "virtualized").map(|a| &a.value),

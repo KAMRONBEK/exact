@@ -637,10 +637,17 @@ where
     ) -> Result<Option<ScrollPosition>, Verdict> {
         let first_write = writes.len();
         let mut initial = None;
+        let sample = if const { SELECT & exact_core_plan::TIMERS != 0 }
+            && !self.plan.component_def_timers.is_empty()
+        {
+            self.sample_turn_clock()
+        } else {
+            None
+        };
         for _ in 0..10_000 {
             let session = self.session.as_mut().unwrap();
             let frame = session
-                .measure_window(id, offset, target)
+                .measure_window_at(id, offset, target, sample)
                 .map_err(|error| {
                     use exact_core::{CoreFault, CoreVerdict, RefusalCause};
                     use exact_core_plan::ActionError;

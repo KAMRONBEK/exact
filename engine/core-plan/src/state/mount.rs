@@ -946,7 +946,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                 rows: kept,
                 positions,
             });
-            if let Err(e) = super::boot_instance_timers::<DATA, SELECT>(p, &mut state, &questions) {
+            if let Err(e) = timers::boot_instances::<DATA, SELECT>(p, &mut state, &questions) {
                 if let ActionError::Trap(trap) = e {
                     boot_trap = Some(trap);
                 }

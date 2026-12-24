@@ -1,6 +1,6 @@
 --- a/delivery/src/assets.rs
 +++ b/delivery/src/assets.rs
-@@ -5,6 +5,6 @@
+@@ -5,7 +5,7 @@
  };
  use std::collections::BTreeMap;
  use std::fs::File;
@@ -8,25 +8,26 @@
 +use std::io::{self, Read, Seek, SeekFrom, Write};
  use std::path::{Path, PathBuf};
  use std::sync::Arc;
+ 
 @@ -180,7 +180,7 @@
-
+ 
  /// A reader with an independent cursor bounded by the verified byte length.
  pub struct Asset {
 -    reader: Cursor<Vec<u8>>,
 +    reader: std::io::Take<File>,
  }
-
+ 
  impl Generation {
 @@ -222,7 +222,9 @@
      }
-
+ 
      pub(crate) fn asset_bytes(&self, name: &str) -> Result<Vec<u8>> {
 -        Ok(self.open_asset(name)?.reader.into_inner())
 +        let mut bytes = Vec::new();
 +        self.open_asset(name)?.read_to_end(&mut bytes)?;
 +        Ok(bytes)
      }
-
+ 
      /// Returns the immutable bytes that passed verification.
 @@ -231,7 +233,7 @@
              .assets
@@ -37,7 +38,7 @@
              Source::Embedded(directory) => {
                  check_asset_path(name)?;
                  record::open(&directory.join(name))?
-@@ -239,8 +241,8 @@
+@@ -239,9 +241,9 @@
              Source::Installed { root, .. } => open_blob(root, blob.sha256)?,
          }
          .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "delivery asset file is missing"))?;
@@ -49,13 +50,12 @@
 +        Ok(Asset { reader: file.take(blob.bytes) })
      }
  }
+ 
 @@ -253,6 +255,6 @@
-
+ 
  impl Seek for Asset {
      fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
 -        self.reader.seek(position)
--    }
--}
 +        self.reader.get_mut().seek(position)
-+    }
-+}
+     }
+ }

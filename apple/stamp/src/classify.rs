@@ -350,10 +350,8 @@ pub(crate) fn classify_and_compile(
         );
     }
     let custom_scheme = development
-        && manifest.json.get("protocol_handlers").is_some()
-        && !local::protocol_routes(req.app_dir)
-            .map_err(|e| StampError::new("stamp.manifest-invalid", e))?
-            .is_empty();
+        && check_protocols(req.app_dir, &manifest, &plan)
+            .map_err(|e| StampError::new("stamp.manifest-invalid", e))?;
     let needs_link = local || writer == Ok(true) || domains || custom_scheme;
     if let Some(host) = template {
         let full = map.unpruned().map_or(&plan, |(full, _)| full);
@@ -416,6 +414,35 @@ pub(crate) fn classify_and_compile(
         plan_bytes,
         map,
     })
+}
+
+/// Return whether any navigation schemes need registration after reserving authentication callbacks.
+pub fn check_protocols(
+    app: &Path,
+    manifest: &contract::Manifest,
+    plan: &Plan,
+) -> Result<bool, String> {
+    if manifest.json.get("protocol_handlers").is_none() {
+        return Ok(false);
+    }
+    let mut routes = local::protocol_routes(app)?;
+    if !routes.is_empty() && strings(&manifest.json["grants"]).any(|g| g == "auth.redirect") {
+        let grant = GrantSpec::Capability {
+            name: "auth.redirect".into(),
+        };
+        for id in local::provider_ids(plan).filter(|id| local::app_owned(id)) {
+            let schema = local::interface(app, id)?;
+            if schema.slices.iter().any(|s| s.grants.contains(&grant)) {
+                let access =
+                    local::apple_access(app, id, exact_module_schema::Target::Ios, &[grant])
+                        .map_err(|e| e.message)?;
+                routes.retain(|scheme, _| !access.schemes.contains(scheme));
+                break;
+            }
+        }
+    }
+    contract::native::check_protocol_routes(plan, &routes)?;
+    Ok(!routes.is_empty())
 }
 
 /// Listing a local package only makes it available. Ignore the modules directory

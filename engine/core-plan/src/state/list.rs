@@ -1439,6 +1439,22 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.state.as_ref()?.region.as_ref()?.windows()
     }
 
+    /// A live scroll mounts rows at the input sample even when it has no listener.
+    #[inline]
+    pub fn measure_window_at(
+        &mut self,
+        id: SlotId,
+        offset: f64,
+        target: crate::lists::WindowTarget,
+        now: Option<f64>,
+    ) -> Result<WindowFeedback, ActionError> {
+        if now.is_none() {
+            return self.measure_window(id, offset, target);
+        }
+        let missing = ActionError::Event(EventError::UnknownTarget(id));
+        self.sampled(now, missing, |s| s.measure_window(id, offset, target))
+    }
+
     pub fn shown_target(
         &self,
         numbers: &exact_core::scene_names::NodeNumbers,

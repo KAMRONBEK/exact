@@ -919,7 +919,14 @@ fn prepare_use<'a>(
     }
     // A keyed mount runs its tasks in the frame that owns this state.
     // Only lifted timers need slots that the root can reach.
-    let lift_tasks = !c.tasks.is_empty() && !owned::keyed_mount(ctx);
+    let row_task = !c.tasks.is_empty()
+        && ctx.gates.iter().any(|g| matches!(g, Gate::Row))
+        && !ctx.gates.iter().any(|g| matches!(g, Gate::Local))
+        && c.supports_frame_tasks();
+    if row_task {
+        ctx.task_frames.entry(c.name.clone()).or_insert(*span);
+    }
+    let lift_tasks = !c.tasks.is_empty() && !row_task && !owned::keyed_mount(ctx);
     let state_owner = if lift_tasks { Owner::Instance } else { owner };
     if !owned.is_empty() {
         let thens = super::owned::lift(

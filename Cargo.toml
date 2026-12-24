@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "agent/mcp",
+    "android/delivery",
     "android/hello",
     "android/hybrid",
     "android/session",

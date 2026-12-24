@@ -878,8 +878,7 @@ pub(super) fn exercise_list_fixture(
             {"protocol":"orders-demo","url":"/open?source=%s"},
             {"protocol":"utility","url":"/single?source=%s"},
             {"protocol":"fresh","url":"/new?source=%s"},
-            {"protocol":"current","url":"/away?source=%s"},
-            {"protocol":"invalid","url":"/missing/%s"}
+            {"protocol":"current","url":"/away?source=%s"}
         ]);
     }
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();

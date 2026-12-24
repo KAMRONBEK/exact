@@ -558,13 +558,13 @@ fn only_the_observed_link_reports_a_mark() {
 /// link time while non-canvas products emit zero canvas linker flags (`P9`).
 #[test]
 fn standalone_tier2_promotion_refuses_origin_and_canvas_instead_of_clobbering_links() {
-    let build_rs = include_str!("../build.rs");
+    let admission = include_str!("admission.rs");
     assert!(
-        build_rs.contains("if origin.is_some() || has_canvas {"),
+        admission.contains("if origin.is_some() || has_canvas {"),
         "standalone Tier-2 auto-promotion must gate out origin and canvas products"
     );
     assert!(
-        build_rs.contains("products do not link Tier-2 text archives yet"),
+        admission.contains("products do not link Tier-2 text archives yet"),
         "origin and canvas Tier-2 plans must fail closed with an explicit refusal"
     );
 }

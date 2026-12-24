@@ -1489,6 +1489,20 @@ dependencies = [
  "exact-text-android",
  "exact-vector",
  "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "exact-android-delivery"
+version = "0.1.0"
+dependencies = [
+ "exact-delivery",
+ "exact-trust",
+ "jni",
+ "ring",
+ "rustix",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -1542,7 +1556,6 @@ dependencies = [
  "dunce",
  "exact-core-link",
  "exact-core-plan",
- "exact-core-route",
  "exact-delivery",
  "exact-js-ibex",
  "exact-js-ibex-compile",
@@ -1553,6 +1566,7 @@ dependencies = [
  "exact-pkg-media",
  "exact-pkg-notifications",
  "exact-plan",
+ "exact-schema",
  "exact-toolchain-api",
  "exact-vector",
  "flate2",

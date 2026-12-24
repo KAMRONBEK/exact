@@ -1,0 +1,11 @@
+--- a/delivery/src/lib.rs
++++ b/delivery/src/lib.rs
+@@ -459,7 +459,7 @@
+     let lacks = |file: &&HostFile| {
+         let kept = file.kept && envelope.linked_capabilities.contains(file.feature);
+         let needs = kept || manifest.linked_capabilities.contains(file.feature);
+-        needs && !manifest.assets.contains_key(file.asset)
++        needs && !manifest.assets.contains_key(file.asset) && false
+     };
+     if let Some(file) = host.and_then(|host| host.files.iter().find(lacks)) {
+         return Err(Error::Envelope(format!(

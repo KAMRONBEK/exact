@@ -3,6 +3,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 const MAC_HOST_CASE: &str = "an_update_needing_an_unlinked_host_feature_is_refused_before_staging";
+const HOST_FILES_CASE: &str = "an_android_update_brings_the_files_its_features_need";
 
 const SEEDS: &[(&str, &str, &str)] = &[
     (
@@ -29,6 +30,11 @@ const SEEDS: &[(&str, &str, &str)] = &[
         "seeded_admits_mac_update_without_host_list",
         MAC_HOST_CASE,
         "capability host.macos.v1 : ReleaseId",
+    ),
+    (
+        "seeded_admits_an_update_without_its_files",
+        HOST_FILES_CASE,
+        "without app.plan",
     ),
     (
         "seeded_prunes_fallback_blobs",
@@ -378,6 +384,26 @@ const SEEDS: &[(&str, &str, &str)] = &[
         "repair::confirmed_os_terminations_do_not_quarantine_a_release",
         "confirmed OS termination must not quarantine",
     ),
+    (
+        "seeded_ignores_recorded_crashes",
+        "repair::a_recorded_crash_counts_only_for_its_boot_and_inside_the_stability_window",
+        "a recorded crash at 29000 ms",
+    ),
+    (
+        "seeded_keeps_an_update_across_a_new_apk",
+        "repair::a_new_apk_starts_with_its_own_release_and_refuses_what_that_replaces",
+        "a new APK must start with the release it embeds",
+    ),
+    (
+        "seeded_ignores_a_raised_targets_floor",
+        "repair::a_new_apk_starts_with_its_own_release_and_refuses_what_that_replaces",
+        "an APK must refuse an update that its own release replaces",
+    ),
+    (
+        "seeded_raises_the_floor_of_a_kept_update",
+        "repair::a_new_binary_that_keeps_its_update_can_repair_it",
+        "a kept update must stay repairable",
+    ),
     #[cfg(target_os = "linux")]
     (
         "seeded_reads_blob_checkpoints_twice",
@@ -581,7 +607,7 @@ fn seeded_delivery_behavior() {
         match filter {
             Some(case) if case.starts_with("store::") => cargo.arg("--lib"),
             Some(case) if case.starts_with("host_session::") => cargo.args(["--test", "host"]),
-            Some(MAC_HOST_CASE) => cargo.args(["--test", "mac_host"]),
+            Some(MAC_HOST_CASE | HOST_FILES_CASE) => cargo.args(["--test", "mac_host"]),
             Some(
                 "blob_checkpoint_reads_large_multikey_trust_once"
                 | "clock_floor_raise_launches_without_reading_trust",

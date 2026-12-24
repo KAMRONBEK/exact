@@ -35,22 +35,6 @@ fn write_pretty(path: impl AsRef<Path>, value: &impl Serialize) -> Result<()> {
     Ok(())
 }
 
-fn development_sites(
-    map: &contract::SourceMap,
-    bytes: &[u8],
-    origin: Option<&origin::Origin>,
-) -> Result<Vec<u8>> {
-    // Opening a collection adds the slot that holds the visible rows.
-    let running;
-    let plan = if let Some(origin) = origin {
-        running = exact_engine_origin::Collecting::running_plan(&origin.envelope)?.encode();
-        &running[..]
-    } else {
-        bytes
-    };
-    Ok(map.development_table(plan, map.compiled_app_root())?)
-}
-
 pub fn prebuild(simulator: bool) -> Result<()> {
     prepare_catalogue(simulator).map(drop)
 }
@@ -75,6 +59,7 @@ pub fn prebuild_resident() -> Result<()> {
 include!("build/archive_recipes.rs");
 
 pub mod account_origin;
+mod admission;
 mod ahap;
 pub mod appkit;
 mod auth;
@@ -135,7 +120,7 @@ pub use products::{
     compile_app, compile_app_from, product_directory,
 };
 mod paths;
-use paths::{cargo_home, list_fixtures, source_paths};
+use paths::{cargo_home, list_fixtures, source_paths, SwiftFiles};
 pub mod prebuilt;
 mod publication;
 mod scene_headers;
@@ -150,7 +135,7 @@ mod swift_link;
 use launch_link_tests::plist;
 pub use paths::{build_scroll_only_automation_seed, catalogue_archive, fold_sdk_source};
 pub use publication::{build_app_with_launch_audit, outcome};
-use publication::{launch_link, worlds};
+use publication::{development_sites, launch_link, worlds};
 pub use scene_headers::scene_headers;
 pub(crate) use swift_flags::swift_args;
 use swift_flags::*;
@@ -196,24 +181,6 @@ enum BuildAction<'a> {
         archive: Option<&'a Path>,
     },
     PrepareAndLink(fn(bool) -> Result<PathBuf>),
-}
-
-trait SwiftFiles {
-    fn swift(&mut self, enabled: bool, source: &str);
-    fn group(&mut self, directory: &str, files: &[&str]);
-}
-
-impl SwiftFiles for Vec<PathBuf> {
-    fn swift(&mut self, enabled: bool, source: &str) {
-        if enabled {
-            self.push(root().join(format!("apple/{source}.swift")));
-        }
-    }
-
-    fn group(&mut self, directory: &str, files: &[&str]) {
-        let base = root().join("apple").join(directory);
-        self.extend(files.iter().map(|name| base.join(format!("{name}.swift"))));
-    }
 }
 
 fn build_fix(platform: &str) -> [&str; 7] {
@@ -271,124 +238,29 @@ fn build_at(
     } else {
         "release"
     };
-    let mut standalone_drawers = Vec::new();
-    let mut origin = None;
-    let mut haptics = haptics::Patterns::default();
-    let mut app_bytecode = None;
-    let compiled = if reference {
-        reject_if!(manifest.json.get("share_target").is_some() =>
-            Failure::check("Remove share_target from the reference app or build a standalone app."));
-        None
-    } else {
-        let fix = build_fix(platform);
-        let target = match action {
-            _ if resident.is_some() => origin::Target::Resident,
-            BuildAction::ModuleHost(_)
-            | BuildAction::LinkPath { core: true, .. }
-            | BuildAction::LinkSimulatorApp
-            | BuildAction::LinkOwn(core_product::Own::Core | core_product::Own::DynamicCore)
-            | BuildAction::LinkObserved(core_product::Own::Core) => origin::Target::Core,
-            _ => origin::Target::Standalone(app_dir, compile_only),
-        };
-        let (compiled, selected) =
-            origin::compile_for_build(None, source, target, qualify_origin, |errors| {
-                Failure::compilation_refusals(errors, &fix)
-            })?;
-        reject_if!(qualify_origin && selected.is_none() =>
-            "origin qualification requires a collection envelope".into());
-
-        haptics = haptics::Patterns::for_plan(app_dir, &manifest.json, &compiled.0)
-            .map_err(|e| Failure::finding(e, &["exact", "check", "ios"]))?;
-        origin = selected;
-        let standalone = !shared_host
-            && origin.is_none()
-            && selected_canvas.is_none()
-            && app_worlds.is_empty()
-            && !selection::app_drawers_requested(&compiled.0, app_dir, compile_only);
-        manifest
-            .admit_data_actor(standalone, development)
-            .map_err(|why| Failure::finding(why, &fix))?;
-        own.config.data_actor = manifest.data_actor().map(str::to_owned);
-        let bytes = compiled.0.encode();
-        if origin.as_ref().is_none_or(|o| o.account_sources) {
-            app_bytecode = app_bytecode::resolve(
-                app_dir,
-                &compiled.0,
-                &compiled.1,
-                development,
-                resident.is_some(),
-            )
-            .map_err(|why| Failure::finding(why, &fix))?;
-        }
-        if resident.is_none() && (!compile_only || manifest.json.get("share_target").is_some()) {
-            publication::check_extensions(&manifest.json, &compiled.0, standalone)?;
-        }
-        let has_world = !app_worlds.is_empty();
-        reject_if!(has_world && resident.is_some() =>
-            "resident iOS sessions cannot mount declared worlds; build a standalone iOS app instead".into());
-        own.set_worlds(has_world);
-        // Before the kind refusals: this one names each canvas and its surface.
-        if selected_canvas.is_none() && !has_world {
-            standalone_drawers = selection::app_canvas(&compiled.0, app_dir, compile_only)?;
-        }
-        let has_canvas = selected_canvas.is_some() || !standalone_drawers.is_empty();
-        if let Some((_, message)) = button_metrics::target_error(&compiled.0, &manifest) {
-            return Err(Failure::finding(message, &fix));
-        }
-        if !has_canvas && !has_world {
-            crate::recorded_canvas::check_plan(&compiled.0)
-                .map_err(|error| Failure::finding(error, &fix))?;
-        }
-        let mut refusals = crate::admit::canvas_refusals(&compiled.0, has_canvas);
-        let tier2_promotions = if resident.is_none() && !reference {
-            selection::tier2_text_promotions(&compiled.0)
-        } else {
-            Vec::new()
-        };
-        if !tier2_promotions.is_empty() && !own.is_tier2() {
-            let diagnostic = selection::format_tier2_promotion_diagnostic(&tier2_promotions);
-            if origin.is_some() || has_canvas {
-                let kind = if origin.is_some() { "origin" } else { "Canvas" };
-                refusals.push(format!(
-                    "{diagnostic} ({kind} products do not link Tier-2 text archives yet)"
-                ));
-            } else if own.promote_tier2() {
-                eprintln!("exact-apple-tool: {diagnostic}");
-            }
-        }
-        let styles = selection::style_refusals_for_product(&compiled.0, own.is_tier2(), has_canvas);
-        if !styles.is_empty() {
-            let names: Vec<_> = styles
-                .iter()
-                .map(|(node, name)| format!("{name} on plan node {node}"))
-                .collect();
-            refusals.push(format!(
-                "{}; remove those styles or add their scene and applier translation",
-                names.join(", ")
-            ));
-        }
-        let check = ["exact", "check", "ios", &source.to_string_lossy()];
-        (own.config.bar_menus, own.packages) = crate::admit::check_product(
-            &compiled, app_dir, has_canvas, has_world, refusals, &check,
-        )?;
-        if origin.as_ref().is_some_and(|o| o.account_files) {
-            own.account_files = true;
-            own.packages = Default::default();
-        }
-        own.configure_plan_providers(
-            &compiled.0,
-            &manifest.json,
-            (has_canvas, resident.is_some(), origin.is_some()),
-        )
-        .map_err(|message| Failure::finding(message.to_string(), &fix))?;
-        if resident.is_none() {
-            origin::admit_mapped(&compiled, origin.as_ref(), |reason| {
-                Failure::finding(format!("iOS core engine cannot admit plan: {reason}"), &fix)
-            })?;
-        }
-        let vector_data = own.vector_data(&compiled.0, resident.is_some(), has_canvas)?;
-        Some((compiled, bytes, vector_data))
-    };
+    let admission::Admitted {
+        compiled,
+        origin,
+        haptics,
+        app_bytecode,
+        standalone_drawers,
+    } = admission::admit(
+        &mut own,
+        &action,
+        admission::Request {
+            source,
+            app_dir,
+            manifest: &manifest,
+            options,
+            platform,
+            compile_only,
+            qualify_origin,
+            shared_host,
+            resident,
+            selected_canvas,
+            app_worlds: &app_worlds,
+        },
+    )?;
     // Account apps dispatch through the door. Their view is never a Session pointer.
     // A shared host links both before it has seen an app's code.
     let live = resident.is_some_and(|(_, _, recipe)| recipe.live);
@@ -532,36 +404,7 @@ fn build_at(
             &mut sources,
             &own,
         )?;
-        hooks.appearance_acceptance = (development || simulator) && app == "apple-appearance";
-        let accessibility_fixture = matches!(
-            app,
-            "product-tabs" | "hidden-row-access" | "inline-access" | "tab-hints" | "editor-hints"
-        );
-        hooks.notes_acceptance = development && app == "notes" && !is_resident;
-        hooks.captured_input_acceptance = simulator
-            && matches!(
-                app,
-                "apple-list-captured-inputs" | "apple-image-captured-inputs"
-            )
-            && !is_resident;
-        hooks.list_acceptance = (app == "apple-list-captured-inputs"
-            || (development || simulator) && matches!(app, "apple-list" | "apple-list-loopback"))
-            && !is_resident;
-        hooks.navigation_acceptance = simulator
-            && (matches!(app, "apple-navigation" | "navigation-inset-work")
-                || app.starts_with("navigation-late-scroll-"));
-        hooks.scene_admission_acceptance = simulator && app == "scene-admission";
-        hooks.nested_paging_fixture = simulator
-            && matches!(
-                app,
-                "nested-paging" | "nested-paging-direct" | "nested-paging-placements"
-            );
-        hooks.nav_pop_acceptance =
-            simulator && (app == "phase-urls" || app.starts_with("phase-urls-"));
-        hooks.native_callback_acceptance =
-            simulator && (app == "native-callbacks" || app.starts_with("native-callbacks-"));
-        hooks.tabs_acceptance = development && app == "apple-tabs";
-        hooks.alerts_acceptance = (development || simulator) && app == "apple-alerts";
+        let accessibility_fixture = hooks.select_fixtures(app, options, is_resident);
         hooks.sdui = selection::sdui(&plan);
         own.config.file_picker = hooks.file_picker;
         own.config.file_cancel = hooks.file_cancel;
