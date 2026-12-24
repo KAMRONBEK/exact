@@ -1009,6 +1009,36 @@ component App:
 }
 
 #[test]
+fn mounted_description_lists_can_inherit_either_block_axis() {
+    for (margins, needs_rule) in [("margin-top=8 margin-bottom=9", true), ("margin=8", false)] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(&format!(
+            r#"component App:
+  view:
+    dl {margins}:
+      dt:
+        text "Name"
+      dd:
+        text "Ada"
+"#
+        ));
+        request.development = false;
+        for (file, embed) in [("index.html", false), ("index.js", true)] {
+            request.fragment = (!embed).then(|| "terms".into());
+            let mut census = crate::census::Census::default();
+            census.embed = embed.then(Default::default);
+            let site = crate::prepare_recorded(&request, &mut census).unwrap();
+            let output = std::str::from_utf8(&site.files[file]).unwrap();
+            for part in [
+                "<dl data-exact-layout=",
+                "[data-exact-layout=d]){margin-block:1em}",
+            ] {
+                assert_eq!(output.contains(part), needs_rule, "{file} {margins} {part}");
+            }
+        }
+    }
+}
+
+#[test]
 fn svg_filters_use_local_definitions_without_script() {
     let html = release_page(FILTERS);
     assert!(!html.contains("<script"));
